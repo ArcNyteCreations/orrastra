@@ -21,7 +21,7 @@ use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 use crate::{Tree, V3};
 
 type P3 = [f64; 3];
-type Box3 = [P3; 2];
+pub(crate) type Box3 = [P3; 2];
 
 /// Farther than anything is.
 const FAR: f64 = 1e6;
@@ -31,10 +31,12 @@ const MOST: u32 = 1 << 22;
 /// A shape made ready to be measured, however many steps it has.
 #[derive(Debug)]
 pub struct Gauge {
-    nodes: Vec<Node>,
+    pub(crate) nodes: Vec<Node>,
+    /// Around each node that is a shape: [`Gauge::whole`] and [`Gauge::hold`] of it.
+    pub(crate) boxes: Vec<[Box3; 2]>,
     /// How many use each.
     users: Vec<u32>,
-    root: usize,
+    pub(crate) root: usize,
     leaves: Vec<Arc<str>>,
     materials: Vec<Arc<Material>>,
     said: Box3,
@@ -97,7 +99,7 @@ pub struct Found {
 }
 
 #[derive(Debug)]
-enum Node {
+pub(crate) enum Node {
     Nothing,
     Leaf(u32, Box<Leaf>),
     Placed(Spot, usize),
@@ -123,7 +125,7 @@ enum Node {
 
 /// A box that holds all of a node, and how fast the value grows outside of it with the distance to it, at least.
 #[derive(Clone, Copy, Debug)]
-struct Around {
+pub(crate) struct Around {
     low: V3,
     high: V3,
     grows: f64,
@@ -142,8 +144,8 @@ impl Around {
 }
 
 #[derive(Debug, Default)]
-struct Group {
-    items: Vec<Item>,
+pub(crate) struct Group {
+    pub items: Vec<Item>,
     /// Those that grow at all, to be found by their boxes.
     tree: Tree,
     sorted: Vec<u32>,
@@ -152,18 +154,18 @@ struct Group {
 }
 
 #[derive(Debug)]
-struct Item {
-    node: usize,
+pub(crate) struct Item {
+    pub node: usize,
     /// Where a copy is, and its number.
-    spot: Option<(Spot, u64)>,
+    pub spot: Option<(Spot, u64)>,
     around: Around,
 }
 
 #[derive(Debug)]
-struct Joined {
-    how: Operation,
-    seam: Seam,
-    node: usize,
+pub(crate) struct Joined {
+    pub how: Operation,
+    pub seam: Seam,
+    pub node: usize,
     around: Around,
 }
 
@@ -222,6 +224,11 @@ fn round_both([a, b]: Box3, [c, d]: Box3) -> Box3 {
     ]
 }
 
+fn with_room([low, high]: Box3) -> Box3 {
+    let long = (0..3).fold(f64::NEG_INFINITY, |a, i| a.max(high[i] - low[i]));
+    grown([low, high], 0.01 * long)
+}
+
 fn grown([low, high]: Box3, by: f64) -> Box3 {
     [low.map(|x| x - by), high.map(|x| x + by)]
 }
@@ -238,6 +245,7 @@ impl Gauge {
     pub fn new(shape: &Arc<Shape>) -> Gauge {
         let mut gauge = Gauge {
             nodes: vec![],
+            boxes: vec![],
             users: vec![],
             root: 0,
             leaves: vec![],
@@ -266,6 +274,8 @@ impl Gauge {
         for shape in order {
             let of = |s: &Arc<Shape>| (known[&key(s)], used[&key(s)] == 1);
             let made = gauge.add(shape, &of);
+            gauge.boxes.resize(gauge.nodes.len(), [EMPTY; 2]);
+            gauge.boxes[made.node] = [round_both(with_room(made.said), made.seams), made.hold];
             known.insert(key(shape), made);
         }
         let Known {
@@ -334,9 +344,7 @@ impl Gauge {
 
     /// A box around it with a little room, as the old app gives it.
     pub fn bounds(&self) -> Box3 {
-        let [low, high] = self.said;
-        let long = (0..3).fold(f64::NEG_INFINITY, |a, i| a.max(high[i] - low[i]));
-        grown(self.said, 0.01 * long)
+        with_room(self.said)
     }
 
     /// [`Gauge::bounds`], larger where a seam bulges past the parts it joins. For whoever goes through all of the shape: what is
@@ -851,7 +859,7 @@ impl Node {
         }
     }
 
-    fn from(&self, each: &mut dyn FnMut(usize)) {
+    pub fn from(&self, each: &mut dyn FnMut(usize)) {
         match self {
             Node::Nothing | Node::Leaf(..) => {}
             Node::Placed(_, a)

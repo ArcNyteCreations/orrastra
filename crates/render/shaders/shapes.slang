@@ -7,8 +7,6 @@ import paths;
 // The kinds of form. One entry a line. Each has a file of its own that says what its record is and how a ray meets it, and a line in
 // forms.slang.
 public static const uint RECIPE = 0;
-public static const uint CONE = 1;
-public static const uint TORUS = 2;
 
 public struct Form
 {

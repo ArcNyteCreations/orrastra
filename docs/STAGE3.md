@@ -394,7 +394,7 @@ What [DESIGN.md](DESIGN.md) says of stage 2 today, and the piece that changes it
 | The card's memory has one limit and one pool (`card_limit`, `store::CardMemory`, `Pool`) | The same; everything the engine keeps goes through it | 1 |
 | `view.slang` draws shapes, meshes, dots and lines; `ViewPen` adds 16 shifted pictures at rest | The engine draws them; the sum at rest replaces the 16 pictures | 4, when 3 and 26 are in |
 | What the card can't draw from a recipe is a mesh made in main memory (`view/surfaces.rs`, the choice in `view/making.rs`) | Kind by kind it gets its own form (*Which shape is drawn how*); the mesh route goes with the last kind | 3, then 11 |
-| A recipe on the card has at most 128 steps | Any number | 3 |
+| A recipe on the card has at most 128 steps, in the view (`field.slang`) | Any number: done in the engine, gone from the view with piece 4 | 3, 4 |
 | **A click asks the shape itself, never a stand-in** (`view/meet.rs`) | **Stays.** Clicks, the box pick and what is hidden keep asking the scene. The ids the engine gives out are for outlines and for what lies under the mouse in the picture; a test holds the two to each other | 4 |
 | Big geometry is drawn from trees of patches with hems, chosen by the camera (pull request 56) | *What stage 2's levels keep*, above | 26, then 10 |
 | A picture for an AI program opens a card of its own (`window/ai_eyes.rs`) | It asks the running engine for one picture through another camera: same scene on the card, no second copy. With no window, the render process makes it | 4 |
@@ -427,6 +427,15 @@ FLIP for stills (mean, the 99th of 100 and the worst tile, because a lost scratc
 Cells in levels with lists of any length; making ready on the card in slices; one box for each shape, and more boxes where a shape's box is mostly empty (a ring, a long beam on a slant) and that is measured quicker; the recipe's bounds over a stretch of a ray, tried as the exact way to clear a ray that runs beside a wall in one look; the two bodies; one box while dragged; joins that keep what both have (Intersect) and the rest of the joins; formulas and noise; the numbers; every row of *Which shape is drawn how* that names this piece. The kinds that wait for piece 11 keep stage 2's mesh, and so do `view/surfaces.rs` and the choice in `view/making.rs`. Until piece 4 the view people work in is still stage 2's; it draws the new kinds as it did.
 
 *Passes if* every kind of shape, change and seam in the code has its row, and each row of this piece its test; thousands of chance shapes give the same hit on the card as the `Gauge` gives in Rust, within the tolerance, in both bodies; the painted bench looks the same at 0, 1 km and 100 km from the middle; a shape of 10,000 steps is drawn; on the owner's PC, with leave: the hall's shapes are ready in under 1 s, moving one cut in a part of 500 steps shows a right picture in 16 ms, and rays are as test 2 passed them.
+
+How it is built:
+
+- **A shape is written as steps the card reads** (`field::Written`, src/written.rs): one row of numbers a step, in the order they are worked out, with values put aside where a join has two sides. Every step of [the table above](#which-shape-is-drawn-how) that has a formula is one. Lengths are in units of a thousandth of the shape's size, counted from its middle, so a shape is as exact 100 km away as at 0. Copies are written once and placed many times.
+- **The value of a step comes with how far around nothing is** (`Value` in recipe.slang): how fast it can grow, and where two ends of something bent meet, how near it jumps and to how little. So a ray is never told of more room than there is.
+- **Cells in three levels, 4 x 4 x 4 at a time** (cells.slang). A cell goes through its parent's list and works out between which two numbers each value lies anywhere in it. What can't change the surface is left out, also in the middle of nested joins. A cell with at most 4 steps is not cut again. A list has any length. The card does it in works of a set size, so a shape of 10,000 steps never holds it up.
+- **A march works out a value in one place of the program,** whatever it is for: a look, coming nearer, or checking a hit. Written out for each, the program was six times as long, and took a minute to get ready on the software driver.
+
+What is not done, or is not known: a second box for shapes that leave theirs mostly empty, and the bounds over a stretch of a ray. Both are ways to be quicker, and are only worth it if the 4090 says so. A ray may miss a dent that it only grazes by up to a 20,000th of a shape's size. Among 6,000 chance shapes the largest miss was a thousandth, on a twisted sweep whose own distance jumps. A shape with more than 12 values put aside, or 4 bends inside each other, is left out with a message.
 
 ### 4. The view is the engine
 

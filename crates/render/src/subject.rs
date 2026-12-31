@@ -10,8 +10,7 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
-use orrastra_field::{Cells, Packed, Recipe, V3};
+use orrastra_field::{Gauge, Shape, Spot, V3, Written};
 
 /// A place: three rows that bring a point of a form's own space to the world, in meters.
 pub type Rows = [[f64; 4]; 3];
@@ -28,33 +27,27 @@ pub struct Form {
 /// Each with what it alone needs.
 #[derive(Clone, Debug)]
 pub enum Kind {
-    Recipe {
-        /// The steps with their points ([`Recipe::packed`]), and how many of them are steps.
-        steps: Arc<[Packed]>,
-        many: u32,
-        cells: Cells,
-    },
-    Cone(Packed),
-    Torus(Packed),
+    Recipe(Arc<Written>),
 }
 
 impl Form {
-    /// From a recipe, with so many cells along its longest side. `None` when there is nothing of it.
-    pub fn recipe(recipe: &Recipe, cells: u32) -> Result<Option<Form>> {
-        let (Some((low, high)), Some(cells)) = (recipe.bounds(), recipe.cells(cells)) else {
-            return Ok(None);
+    fn recipe(written: Written) -> Form {
+        Form {
+            low: written.low,
+            high: written.high,
+            kind: Kind::Recipe(Arc::new(written)),
+        }
+    }
+
+    /// What is drawn of a shape, each with all its places in the shape's space. What the card has no steps for is left out:
+    /// [`Written::all`] says why.
+    pub fn all_of(shape: &Arc<Shape>) -> Vec<(Arc<Form>, Vec<Rows>)> {
+        let (all, _) = Written::all(&Gauge::new(shape));
+        let form = |(written, spots): (Written, Vec<Spot>)| {
+            let places = spots.iter().map(|spot| written.place(spot)).collect();
+            (Arc::new(Form::recipe(written)), places)
         };
-        let mut steps = recipe.packed()?;
-        recipe.speed_up(&mut steps);
-        Ok(Some(Form {
-            kind: Kind::Recipe {
-                steps: steps.into(),
-                many: recipe.steps.len() as u32,
-                cells,
-            },
-            low,
-            high,
-        }))
+        all.into_iter().map(form).collect()
     }
 }
 

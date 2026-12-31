@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The steps of a render that ask no ray: what each work does, new paths, and the picture.
 import table;
-import field;
 import random;
 import paths;
 import shapes;
@@ -11,13 +10,6 @@ import camera;
 import engine;
 
 [[vk::push_constant]] Told told;
-
-// Which steps of a recipe matter in each of its cells.
-struct Sorts { Field field; };
-[[vk::push_constant]] Sorts sorts;
-
-[shader("compute")] [numthreads(4, 4, 4)]
-void sort(uint3 at : SV_DispatchThreadID) { if (all(at < sorts.field.count)) sort_cell(sorts.field, at); }
 
 uint[3] groups(uint many) { return { (many + 63) / 64, 1, 1 }; }
 

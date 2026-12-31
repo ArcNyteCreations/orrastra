@@ -2,10 +2,9 @@
 // How a ray meets each kind of form, and which way that faces there. The same code for the card's ray hardware and for our own tree: both
 // only find the boxes.
 module forms;
-import field;
-import shapes;
 import recipe;
-import round;
+import shapes;
+import recipes;
 
 // One line a kind, here and in `form_facing`.
 Marched march_form(Form* f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
@@ -13,7 +12,6 @@ Marched march_form(Form* f, float3 from, float3 way, float most, float wide, flo
     switch (f.kind)
     {
         case RECIPE: return march_recipe(f, from, way, most, wide, cone, looks_most, solids_most);
-        case CONE: case TORUS: return march_round(f, from, way, most, wide, cone, looks_most, solids_most);
         default: return { PASSED, most, 0 };
     }
 }
@@ -24,7 +22,6 @@ float3 form_facing(Form* f, float3 p, float3 way)
     switch (f.kind)
     {
         case RECIPE: return recipe_facing(f, p, way);
-        case CONE: case TORUS: return round_facing(f, p);
         default: return -way;
     }
 }

@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Recipes on the card, made ready for rays: their steps, and which of them matter where. The card finds that out itself, cell by cell,
+//! in works that are all short however long a recipe is.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use bytemuck::{Pod, Zeroable};
+use orrastra_field::{V3, Written};
+use orrastra_gpu::{Buffer, Card, Compute, Memory, Turns};
+
+use crate::placed::put;
+
+pub(crate) const CODE: orrastra_gpu::Code = orrastra_gpu::code!("sort");
+
+/// What one work may cost: steps looked at, times what the hardest one of the shape costs.
+const WORK: u32 = 4 << 20;
+/// So many works go to the card before we ask whether that was all. Cells have three levels, so less can't be enough.
+const AT_ONCE: usize = 4;
+/// Shapes are made ready together until they may need so many blocks of 64 cells.
+const BLOCKS: u32 = 1 << 16;
+/// Blocks for each step of a shape, and numbers in lists for each block. When there is no room left, cells stay larger than they should
+/// be: as right, only slower.
+const BLOCKS_A_STEP: u32 = 16;
+const LISTED: u32 = 192;
+
+/// Bytes of a block of 64 cells.
+const CELLS: u64 = 64 * 12;
+
+/// The other half of shaders/recipe.slang and cells.slang, byte for byte.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct RecipeOnCard {
+    steps: u64,
+    data: u64,
+    cells: u64,
+    lists: u64,
+    low: V3,
+    size: f32,
+    count: [u32; 3],
+    many: u32,
+    block: u32,
+    first: u32,
+    spare: [u32; 2],
+}
+
+const RECIPE: u64 = size_of::<RecipeOnCard>() as u64;
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Block {
+    recipe: u64,
+    block: u32,
+    level: u32,
+    first: u32,
+    many: u32,
+    low: V3,
+    size: f32,
+    middle: V3,
+    around: f32,
+    notes: u32,
+    cost: u32,
+}
+
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+#[repr(C)]
+struct Waiting {
+    blocks: u64,
+    notes: u64,
+    cells_most: u32,
+    lists_most: u32,
+    cells: u32,
+    lists: u32,
+    most: u32,
+    notes_most: u32,
+    made: u32,
+    taken: u32,
+    from: u32,
+    many: u32,
+    groups: [u32; 3],
+    spare: u32,
+}
+
+const WAITING: u64 = size_of::<Waiting>() as u64;
+
+/// Where one lies. It stays there as long as one of these does.
+#[derive(Clone)]
+pub(crate) struct RecipeThere {
+    pub address: u64,
+    _held: Arc<[Buffer; 2]>,
+}
+
+/// Room to work in, kept for the next shapes.
+struct Scratch {
+    waiting: Buffer,
+    notes: Buffer,
+    cells: Buffer,
+    lists: Buffer,
+    counts: Buffer,
+}
+
+/// All recipes that are on the card.
+pub(crate) struct Recipes {
+    take: Compute,
+    cut: Compute,
+    scratch: Option<Scratch>,
+    known: HashMap<*const Written, (Arc<Written>, RecipeThere)>,
+}
+
+impl Recipes {
+    pub fn new(take: Compute, cut: Compute) -> Recipes {
+        Recipes {
+            take,
+            cut,
+            scratch: None,
+            known: HashMap::new(),
+        }
+    }
+
+    /// Puts these on the card, those that are not there yet, and lets go of all others.
+    pub fn ready(&mut self, card: &Arc<Card>, turns: &mut Turns, all: &[Arc<Written>]) -> Result<Vec<RecipeThere>> {
+        let mut old = std::mem::take(&mut self.known);
+        let mut new = vec![];
+        for shape in all {
+            let key = Arc::as_ptr(shape);
+            match old.remove(&key) {
+                Some(there) => drop(self.known.insert(key, there)),
+                None if self.known.contains_key(&key) => {}
+                None => {
+                    if new.iter().all(|other: &&Arc<Written>| Arc::as_ptr(other) != key) {
+                        new.push(shape);
+                    }
+                }
+            }
+        }
+        drop(old); // first, or the card has to hold both
+        let mut left = &new[..];
+        while !left.is_empty() {
+            let mut much = 0;
+            let fit = left.iter().take_while(|shape| {
+                much += blocks(shape);
+                much <= BLOCKS
+            });
+            let (now, rest) = left.split_at(fit.count().max(1));
+            let there = self.sort(card, turns, now).context("making recipes ready")?;
+            for (shape, there) in now.iter().zip(there) {
+                self.known.insert(Arc::as_ptr(shape), (Arc::clone(shape), there));
+            }
+            left = rest;
+        }
+        Ok(all
+            .iter()
+            .map(|shape| self.known[&Arc::as_ptr(shape)].1.clone())
+            .collect())
+    }
+
+    /// Bytes that they take, and the room to work in.
+    pub fn bytes(&self) -> u64 {
+        let mut held: Vec<_> = self.known.values().map(|(_, there)| &there._held).collect();
+        held.sort_by_key(|held| Arc::as_ptr(held));
+        held.dedup_by_key(|held| Arc::as_ptr(held));
+        let shapes = held.iter().flat_map(|held| held.iter()).map(Buffer::bytes).sum::<u64>();
+        shapes + self.scratch.as_ref().map_or(0, Scratch::bytes)
+    }
+
+    fn sort(&mut self, card: &Arc<Card>, turns: &mut Turns, shapes: &[&Arc<Written>]) -> Result<Vec<RecipeThere>> {
+        let cells_most = shapes.iter().map(|s| blocks(s)).sum::<u32>();
+        let steps: u32 = shapes.iter().map(|s| s.steps.len() as u32).sum();
+        let longest = shapes.iter().map(|s| s.steps.len() as u32).max().unwrap_or(0);
+        let lists_most = steps + cells_most * LISTED;
+        let notes_most = (64 * longest).max((8 * 64 * cells_most).min(1 << 22));
+        let scratch = match self.scratch.take() {
+            Some(old) if old.fits(cells_most, lists_most, notes_most) => old,
+            _ => Scratch::new(card, cells_most, lists_most, notes_most)?,
+        };
+        let scratch = &*self.scratch.insert(scratch);
+
+        // the recipes, and behind them all steps and what those read
+        let steps_from = shapes.len() as u64 * RECIPE;
+        let data_from = steps_from + shapes.iter().map(|s| size_of_val(&s.steps[..]) as u64).sum::<u64>();
+        let bytes = data_from + shapes.iter().map(|s| size_of_val(&s.data[..]) as u64).sum::<u64>();
+        let held = Buffer::new(card, bytes, Memory::Card)?;
+        let (mut steps, mut data) = (held.address() + steps_from, held.address() + data_from);
+        let (mut recipes, mut waits, mut lists) = (vec![], vec![], vec![]);
+        for shape in shapes {
+            let recipe = held.address() + recipes.len() as u64 * RECIPE;
+            let (first, many) = (lists.len() as u32, shape.steps.len() as u32);
+            lists.extend(0..many);
+            recipes.push(RecipeOnCard {
+                steps,
+                data,
+                cells: scratch.cells.address(),
+                lists: scratch.lists.address(),
+                low: shape.low,
+                size: shape.size,
+                count: shape.count,
+                many,
+                block: waits.len() as u32,
+                first,
+                spare: [0; 2],
+            });
+            steps += size_of_val(&shape.steps[..]) as u64;
+            data += size_of_val(&shape.data[..]) as u64;
+            let [x, y, z] = shape.count.map(|c| c.div_ceil(4));
+            for i in 0..x * y * z {
+                let at = [i % x, i / x % y, i / x / y];
+                waits.push(Block {
+                    recipe,
+                    block: waits.len() as u32,
+                    level: 0,
+                    first,
+                    many,
+                    low: std::array::from_fn(|k| shape.low[k] + 4.0 * shape.size * at[k] as f32),
+                    size: shape.size,
+                    // the first list holds everywhere
+                    middle: [0.0; 3],
+                    around: 1e30,
+                    notes: 0,
+                    cost: shape.cost,
+                });
+            }
+        }
+        let begins = Waiting {
+            blocks: scratch.waiting.address() + WAITING,
+            notes: scratch.notes.address(),
+            cells_most,
+            lists_most,
+            cells: waits.len() as u32,
+            lists: lists.len() as u32,
+            most: cells_most,
+            notes_most,
+            made: waits.len() as u32,
+            ..Default::default()
+        };
+
+        let mut all: Vec<u8> = Vec::with_capacity(bytes as usize);
+        all.extend_from_slice(bytemuck::cast_slice(&recipes));
+        shapes
+            .iter()
+            .for_each(|s| all.extend_from_slice(bytemuck::cast_slice(&s.steps)));
+        shapes
+            .iter()
+            .for_each(|s| all.extend_from_slice(bytemuck::cast_slice(&s.data)));
+        put(card, turns, &all, &held)?;
+        put(card, turns, bytemuck::cast_slice(&lists), &scratch.lists)?;
+        let mut first = bytemuck::bytes_of(&begins).to_vec();
+        first.extend_from_slice(bytemuck::cast_slice(&waits));
+        put(card, turns, &first, &scratch.waiting)?;
+
+        let told = [scratch.waiting.address(), u64::from(WORK)];
+        let done = loop {
+            for i in 0..AT_ONCE {
+                let mut work = begun(turns)?;
+                work.part("shapes");
+                work.compute(&self.take, &told, [1; 3]);
+                let groups = std::mem::offset_of!(Waiting, groups) as u64;
+                work.compute_by(&self.cut, &told, &scratch.waiting, groups);
+                if i + 1 == AT_ONCE {
+                    work.copy(&scratch.waiting, 0, &scratch.counts, 0, WAITING);
+                }
+                work.part("end");
+                work.send()?;
+            }
+            turns.finish()?;
+            let counts = scratch.counts.read::<Waiting>()[0];
+            if counts.taken >= counts.made.min(counts.most) {
+                break counts;
+            }
+        };
+
+        // what came of it goes where it fits exactly
+        let cells = u64::from(done.cells.min(cells_most)) * CELLS;
+        let lists = u64::from(done.lists.min(lists_most)) * 4;
+        let sorted = Buffer::new(card, cells + lists, Memory::Card)?;
+        for recipe in &mut recipes {
+            recipe.cells = sorted.address();
+            recipe.lists = sorted.address() + cells;
+        }
+        let from = Buffer::of(card, &recipes)?;
+        let mut work = begun(turns)?;
+        work.copy(&scratch.cells, 0, &sorted, 0, cells);
+        work.copy(&scratch.lists, 0, &sorted, cells, lists);
+        work.copy(&from, 0, &held, 0, from.bytes());
+        work.send()?;
+        let address = held.address();
+        let held = Arc::new([held, sorted]);
+        let there = |i: usize| RecipeThere {
+            address: address + i as u64 * RECIPE,
+            _held: held.clone(),
+        };
+        Ok((0..shapes.len()).map(there).collect())
+    }
+}
+
+/// How many blocks of cells a shape may take.
+fn blocks(shape: &Arc<Written>) -> u32 {
+    let first: u32 = shape.count.iter().map(|c| c.div_ceil(4)).product();
+    first + (shape.steps.len() as u32 * BLOCKS_A_STEP).min(BLOCKS - 8)
+}
+
+impl Scratch {
+    fn new(card: &Arc<Card>, blocks: u32, lists: u32, notes: u32) -> Result<Scratch> {
+        // a little more, so that a shape that grows step by step doesn't need new room each time
+        let more = |many: u32| u64::from(many).next_power_of_two();
+        Ok(Scratch {
+            waiting: Buffer::new(card, WAITING + more(blocks) * size_of::<Block>() as u64, Memory::Card)?,
+            notes: Buffer::new(card, more(notes) * 4, Memory::Card)?,
+            cells: Buffer::new(card, more(blocks) * CELLS, Memory::Card)?,
+            lists: Buffer::new(card, more(lists) * 4, Memory::Card)?,
+            counts: Buffer::new(card, WAITING, Memory::Read)?,
+        })
+    }
+
+    fn fits(&self, blocks: u32, lists: u32, notes: u32) -> bool {
+        self.cells.bytes() >= u64::from(blocks) * CELLS
+            && self.lists.bytes() >= u64::from(lists) * 4
+            && self.notes.bytes() >= u64::from(notes) * 4
+    }
+
+    fn bytes(&self) -> u64 {
+        let all = [&self.waiting, &self.notes, &self.cells, &self.lists, &self.counts];
+        all.map(Buffer::bytes).iter().sum()
+    }
+}
+
+fn begun(turns: &mut Turns) -> Result<orrastra_gpu::Work<'_>> {
+    turns.begin(Duration::MAX)?.context("the graphics card did not finish")
+}
+
+#[cfg(test)]
+mod tests;

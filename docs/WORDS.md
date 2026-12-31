@@ -208,6 +208,11 @@ wrong way costs a reader more than no name at all.
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
 | in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
+| `field::Written`, step, unit | A shape as rows of numbers that the card reads; one row; a thousandth of its size, the length everything in it is counted in |
+| cell, list, block | A small cube of a shape's space; the steps that matter in it; 64 cells beside each other, worked out together |
+| in `field/shaders`: `Value`, clear, jump | What a shape's value is at a place, with how far around surely nothing is, and how near it changes at once because something bent meets itself |
+| march | Following a ray through one shape, value by value |
+| `render::trials` | Made-up subjects for tests and for measuring a card |
 | `render::Tracer`, `Quality`, `Limits` | One picture in the making, work by work; what differs between a quick look and a final; how the work is cut up, which changes no bit of it |
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
 | `render::OnCard` | The renderer works on a card as long as this is there |

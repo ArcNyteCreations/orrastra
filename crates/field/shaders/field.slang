@@ -2,6 +2,7 @@
 // A recipe on the graphics card: its value at a point, and where a ray meets it. The same rules as src/lib.rs and
 // src/solid.rs, which say what the names mean; tests/card.rs holds the two together.
 module field;
+import solids;
 
 public struct Step
 {
@@ -17,7 +18,6 @@ static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW 
 static const uint DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and half_y are then the first point and how many
 static const uint WORDS = 4;     // Recipe::MOST / 32
 static const float FAR = 1.0e6;
-static const float ROOT = 0.70710678;
 static const float SPILL = 0.2;  // what a cell says holds a little outside it too, up to this share of its side
 
 // The steps that matter in one small cube of space.
@@ -34,87 +34,6 @@ public struct Field
     public Cell* cells;
     public float3 low; public float size;      // the corner of the first cell, and the side of each
     public uint3 count; public uint many;      // cells each way, and steps
-}
-
-float both(float a, float b, float r, bool flat_)
-{
-    if (flat_) return max(max(a, b), (a + b + r) * ROOT);
-    return min(max(a, b), -r) + length(max(float2(a, b) + r, 0.0));
-}
-
-// `turn` is the cosine of half a side's angle, worked out on the processor: a card's own sine and arc tangent are off by
-// enough to see.
-float regular(float2 p, uint n, float r, float turn, float round_)
-{
-    float2 half_ = float2(sqrt(1.0 - turn * turn), turn), whole = float2(2.0 * half_.x * half_.y, 1.0 - 2.0 * half_.x * half_.x);
-    float deep = r * turn;
-    round_ = min(round_, deep * 0.999);
-    deep -= round_;
-    float side = deep * half_.x / half_.y;
-    // turned back side by side until the nearest one lies between straight up and the first corner
-    p.x = abs(p.x);
-    for (uint i = 0; i < n / 2 && p.x * whole.y > p.y * whole.x; i++)
-        p = float2(p.x * whole.y - p.y * whole.x, p.x * whole.x + p.y * whole.y);
-    float ahead = dot(p, half_) - deep, across = abs(p.x * half_.y - p.y * half_.x) - side;
-    return (across <= 0.0 ? ahead : length(float2(ahead, across))) - round_;
-}
-
-// From a point to a side of an outline, squared. `e` and `p` are from the side's end.
-float side(float2 p, float2 e)
-{
-    float2 off = p - e * saturate(dot(p, e) / max(dot(e, e), 1.0e-12));
-    return dot(off, off);
-}
-
-bool left(float2 p, float2 e) { return p.x * e.y < p.y * e.x; }
-
-// The same as below from only the sides that matter near p (src/grid.rs). `grid` is where that begins.
-float drawn_near(float2 p, float4* grid)
-{
-    float2 low = grid.xy, size = grid.zw;
-    float n = grid[1].x;
-    float2 on = clamp(p, low, low + size * n);
-    float2 at = clamp(floor((on - low) / size), 0.0, n - 1.0);
-    float4 cell = grid[2 + uint(at.y * n + at.x)];
-    float v = cell.w;
-    if (cell.y > 0.0)
-    {
-        // Which side of the line p is on: the same as the cell's middle, changed by every side crossed on the way there, first
-        // along x and then along y.
-        float2 middle = low + (at + 0.5) * size;
-        bool inside = cell.z < 0.0;
-        float near = 1.0e30;
-        float4* sides = grid + uint(cell.x);
-        for (uint i = 0; i < uint(cell.y); i++)
-        {
-            float2 to = sides[i].xy, from = sides[i].zw, e = from - to;
-            near = min(near, side(on - to, e));
-            bool turn = left(float2(middle.x, on.y) - to, e);
-            if ((to.y > on.y) != (from.y > on.y) && left(on - to, e) != turn) inside = !inside;
-            if ((to.x > middle.x) != (from.x > middle.x) && left(middle - to, e) != turn) inside = !inside;
-        }
-        v = inside ? -sqrt(near) : sqrt(near);
-    }
-    // outside the grid: at least as far as this, for the grid holds all of the outline
-    float out_ = length(p - on);
-    return out_ > 0.0 ? length(float2(out_, max(v, 0.0))) : v;
-}
-
-// A closed line through these points.
-float drawn(float2 p, float4* points, uint many)
-{
-    float near = 1.0e30;
-    bool inside = false;
-    float2 from = points[many - 1].xy;
-    for (uint i = 0; i < many; i++)
-    {
-        float2 to = points[i].xy, e = from - to, w = p - to;
-        near = min(near, side(w, e));
-        // whether a line straight along x crosses this side
-        if ((to.y > p.y) != (from.y > p.y) && left(w, e) == (e.y > 0.0)) inside = !inside;
-        from = to;
-    }
-    return inside ? -sqrt(near) : sqrt(near);
 }
 
 // Round, through these points; the last number of each is the radius there.

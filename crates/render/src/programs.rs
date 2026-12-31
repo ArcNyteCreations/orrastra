@@ -6,6 +6,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute, Image, Work};
 
+use crate::recipes::{self, Recipes};
+
 const QUEUES: Code = orrastra_gpu::code!("queues");
 const SLOW: Code = orrastra_gpu::code!("slow");
 
@@ -19,7 +21,7 @@ fn by(card: &Card, own: bool) -> Code {
 
 /// Enough for a picture of one step from the eye.
 pub(crate) struct First {
-    pub sort: Compute,
+    pub recipes: Recipes,
     pub glance: Compute,
     pub screen: Compute,
 }
@@ -35,9 +37,21 @@ pub(crate) struct Rest {
 impl First {
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
-        let [glance, sort, screen] =
-            side_by_side(card, [(by(card, own), "glance"), (QUEUES, "sort"), (QUEUES, "screen")])?;
-        Ok(First { sort, glance, screen })
+        let [glance, take, cut, screen] = side_by_side(
+            card,
+            [
+                (by(card, own), "glance"),
+                (recipes::CODE, "take_blocks"),
+                (recipes::CODE, "cut_up"),
+                (QUEUES, "screen"),
+            ],
+        )?;
+        let recipes = Recipes::new(take, cut);
+        Ok(First {
+            recipes,
+            glance,
+            screen,
+        })
     }
 }
 
@@ -63,7 +77,7 @@ impl Rest {
     }
 }
 
-fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str); N]) -> Result<[Compute; N]> {
+pub(crate) fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str); N]) -> Result<[Compute; N]> {
     let made: Vec<_> = std::thread::scope(|s| {
         let all = what.map(|(code, name)| s.spawn(move || Compute::new(card, code, name)));
         all.into_iter()

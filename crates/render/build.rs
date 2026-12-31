@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 fn main() {
     orrastra_slang::compile(
-        &["queues", "by_rays", "by_own", "slow"]
-            .map(|name| format!("shaders/{name}.slang"))
-            .each_ref()
-            .map(String::as_str),
+        &[
+            "shaders/queues.slang",
+            "shaders/by_rays.slang",
+            "shaders/by_own.slang",
+            "shaders/slow.slang",
+            "shaders/sort.slang",
+            "tests/meet.slang",
+        ],
         &["shaders", "../field/shaders", "../gpu/shaders"],
     );
 }

@@ -23,15 +23,6 @@ macro_rules! shared {
     };
 }
 
-shared!(Field {
-    steps: u64,
-    cells: u64,
-    low: V3,
-    size: f32,
-    count: [u32; 3],
-    many: u32,
-});
-
 shared!(FormOnCard {
     low: V3,
     kind: u32,

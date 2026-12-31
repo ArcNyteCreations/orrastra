@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Whole pictures, on whatever card there is: Mesa's software driver will do.
 
+#[path = "../../field/tests/dice/mod.rs"]
+mod dice;
 mod exact;
 
 use std::sync::Arc;
 
+use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Card, Turns};
-use orrastra_render::trials::{self, block, look, recipe, upright};
+use orrastra_render::trials::{self, block, look, upright, within};
 use orrastra_render::{
     Form, Heard, Limits, Material, Order, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, Tracer, View,
 };
@@ -88,10 +91,7 @@ fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
     let card = card();
-    for (scene, size) in [
-        (trials::yard().unwrap(), [97, 61]),
-        (trials::leaves(300).unwrap(), [64, 48]),
-    ] {
+    for (scene, size) in [(trials::yard(), [97, 61]), (trials::leaves(300), [64, 48])] {
         let first = sums(&mut began(&card, SMALL, &scene, size, 5));
         for (name, limits) in [
             ("again", SMALL),
@@ -139,11 +139,11 @@ fn every_ray_ends_and_meets_what_is_there() {
     let card = card();
     let size = [96, 64];
     for (name, scene) in [
-        ("corridor", trials::corridor().unwrap()),
-        ("low sun", trials::low_sun().unwrap()),
-        ("slots", trials::slots(500).unwrap()),
-        ("leaves", trials::leaves(500).unwrap()),
-        ("yard", trials::yard().unwrap()),
+        ("corridor", trials::corridor()),
+        ("low sun", trials::low_sun()),
+        ("slots", trials::slots(500)),
+        ("leaves", trials::leaves(500)),
+        ("yard", trials::yard()),
     ] {
         let mut first = None;
         for own_walk in [false, true] {
@@ -173,10 +173,85 @@ fn every_ray_ends_and_meets_what_is_there() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// Shapes of all kinds, copies and bent ones among them, are met by our own walk where the ray hardware meets them.
+#[test]
+fn both_ways_of_asking_rays_meet_the_same() {
+    let card = card();
+    // an endless one would be all there is to see
+    let is_small = |shape: &Arc<Shape>| {
+        let [low, high] = Gauge::new(shape).size();
+        (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
+    };
+    let shapes: Vec<_> = (0..)
+        .map(|i| dice::Dice(i).recipe(2))
+        .filter(is_small)
+        .take(40)
+        .collect();
+    let at = |i: u32| [f64::from(i % 8) * 6.0 - 21.0, f64::from(i / 8) * 6.0 - 12.0, 0.0];
+    let places: Vec<_> = (0..40).map(|i| (i, upright(at(i), 1.0))).collect();
+    let sun = Sun {
+        to: [0.5, -0.4, 0.8],
+        light: [3.0; 3],
+        wide: 0.5,
+    };
+    let scene = (
+        trials::subject(&shapes, &places, sun),
+        look([5.0, -30.0, 25.0], [0.0; 3], 0.5),
+    );
+    let [one, two] = [false, true].map(|own_walk| {
+        let mut tracer = began(&card, Limits { own_walk, ..SMALL }, &scene, [120, 80], 1);
+        finish(&mut tracer);
+        tracer.given().unwrap()
+    });
+    let mut seen: Vec<_> = one.iter().map(|g| g.thing).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert!(seen.len() > 15, "only {} shapes are in the picture", seen.len());
+    // two programs round differently in the last bit: a hit may be off by as much as a march is exact, and at an edge the next thing met
+    let part = 0.2 * 2.0 * scene.1.half as f32 / 80.0; // of a pixel, at distance 1
+    let off = one
+        .iter()
+        .zip(&two)
+        .filter(|(a, b)| a.thing != b.thing || (a.depth - b.depth).abs() > part * a.depth);
+    let off = off.count();
+    assert!(off < 5, "{off} pixels meet something else");
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Far from the middle of a scene everything looks as it does there.
+#[test]
+fn far_from_the_middle_nothing_changes() {
+    let card = card();
+    let mut tracer = Tracer::new(&card, SMALL).unwrap();
+    tracer.ready().unwrap();
+    let mut near = None;
+    for far in [0.0, 1e3, 1e5] {
+        let (mut subject, mut view) = trials::yard();
+        for k in 0..2 {
+            subject.things.iter_mut().for_each(|thing| thing.place[k][3] += far);
+            view.at[k] += far;
+        }
+        tracer
+            .begin(&subject, false, &view, [120, 80], quality(2), None)
+            .unwrap();
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        let near = near.get_or_insert_with(|| given.clone());
+        let off = near
+            .iter()
+            .zip(&given)
+            .filter(|(a, b)| a.thing != b.thing || (a.depth - b.depth).abs() > 1e-5 * a.depth);
+        // beside an edge the last bit decides
+        let off = off.count();
+        assert!(off < 5, "{far} m away {off} pixels meet something else");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// A picture that went on from its sums on another card is the one that was never stopped.
 #[test]
 fn a_picture_goes_on_on_another_card() {
-    let scene = trials::yard().unwrap();
+    let scene = trials::yard();
     let size = [90, 57];
     let first = card();
     let whole = sums(&mut began(&first, SMALL, &scene, size, 6));
@@ -221,7 +296,7 @@ fn a_picture_goes_on_on_another_card() {
 #[test]
 fn light_is_neither_lost_nor_made() {
     let card = card();
-    let (mut subject, view) = trials::yard().unwrap();
+    let (mut subject, view) = trials::yard();
     subject.sun = None;
     subject.sky = [1.0; 3];
     subject.materials.iter_mut().for_each(|m| m.color = [1.0; 3]);
@@ -236,12 +311,12 @@ fn light_is_neither_lost_nor_made() {
     let mean = white.iter().map(|p| p[1]).sum::<f32>() / white.len() as f32;
     assert!((mean - 1.0).abs() < 0.003, "{mean}");
 
-    let floor = recipe(&[(block([500.0, 500.0, 5.0]), orrastra_field::Join::Add)]);
+    let (floor, own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
     let mut subject = Subject {
-        forms: vec![Arc::new(Form::recipe(&floor, 4).unwrap().unwrap())],
+        forms: vec![floor],
         things: vec![Thing {
             form: 0,
-            place: upright([0.0; 3], 0.1),
+            place: within(&upright([0.0; 3], 0.1), &own[0]),
             material: 0,
             id: 7,
         }],
@@ -316,7 +391,7 @@ fn a_picture_of_nothing_is_the_sky() {
 fn no_ray_meets_the_thin_plate_it_starts_on() {
     let card = card();
     let size = [64, 48];
-    let thin = recipe(&[(block([400.0, 150.0, 1.0]), orrastra_field::Join::Add)]);
+    let (thin, own) = Form::all_of(&block([400.0, 150.0, 1.0])).remove(0);
     for own_walk in [false, true] {
         let mut tracer = Tracer::new(&card, Limits { own_walk, ..SMALL }).unwrap();
         tracer.ready().unwrap();
@@ -333,10 +408,10 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
             let place = [[1.0, 0.0, 0.0, 7.0], [0.0, cos, -sin, 3.0], [0.0, sin, cos, 2.0]];
             let scale = |r: [f64; 4]| [r[0] * 1.5e-4, r[1] * 1.5e-4, r[2] * 1.5e-4, r[3]];
             let subject = Subject {
-                forms: vec![Arc::new(Form::recipe(&thin, 12).unwrap().unwrap())],
+                forms: vec![thin.clone()],
                 things: vec![Thing {
                     form: 0,
-                    place: place.map(scale),
+                    place: within(&place.map(scale), &own[0]),
                     material: 0,
                     id: 0,
                 }],
@@ -375,7 +450,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
 fn the_thread_goes_on_when_the_card_is_lost() {
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
-    let scene = trials::yard().unwrap();
+    let scene = trials::yard();
     let size = [90, 57];
     let order = |samples| Order {
         subject: Arc::new(scene.0.clone()),

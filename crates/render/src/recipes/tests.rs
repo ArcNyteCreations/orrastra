@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The card meets a shape where src/gauge.rs of the field crate does, which works everything out in full.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use orrastra_field::{Gauge, Shape, add, scale, sub, unit};
+
+use super::*;
+use crate::programs::side_by_side;
+use crate::trials;
+
+#[path = "../../../field/tests/dice/mod.rs"]
+mod dice;
+use dice::Dice;
+
+type P3 = [f64; 3];
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Ray {
+    recipe: u64,
+    from: V3,
+    most: f32,
+    way: V3,
+    wide: f32,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+struct Hit {
+    far: f32,
+    up: V3,
+    step: u32,
+    looks: u32,
+    solids: u32,
+    goes: u32,
+    value: f32,
+    clear: f32,
+}
+
+struct Bench {
+    card: Arc<Card>,
+    turns: Turns,
+    recipes: Recipes,
+    meet: Compute,
+}
+
+impl Bench {
+    fn new() -> Bench {
+        let card = Arc::new(Card::open(None).unwrap());
+        let code = orrastra_gpu::code!("meet");
+        let [take, cut, meet] = side_by_side(&card, [(CODE, "take_blocks"), (CODE, "cut_up"), (code, "meet")]).unwrap();
+        Bench {
+            turns: Turns::new(&card).unwrap(),
+            recipes: Recipes::new(take, cut),
+            meet,
+            card,
+        }
+    }
+
+    fn meet(&mut self, rays: &[Ray]) -> Vec<Hit> {
+        let (card, turns) = (&self.card, &mut self.turns);
+        let from = Buffer::of(card, rays).unwrap();
+        let hits = Buffer::new(card, (rays.len() * size_of::<Hit>()) as u64, Memory::Card).unwrap();
+        let back = Buffer::new(card, hits.bytes(), Memory::Read).unwrap();
+        let mut work = begun(turns).unwrap();
+        let told = [from.address(), hits.address(), rays.len() as u64];
+        work.compute(&self.meet, &told, [rays.len().div_ceil(64) as u32, 1, 1]);
+        work.copy(&hits, 0, &back, 0, back.bytes());
+        work.send().unwrap();
+        turns.finish().unwrap();
+        back.read()
+    }
+}
+
+/// One thing of a shape: where it lies, and the way there.
+struct Part {
+    there: RecipeThere,
+    written: Arc<Written>,
+    rows: [[f64; 4]; 3],
+}
+
+impl Part {
+    fn inside(&self, p: P3, is_place: bool) -> P3 {
+        let by = (0..3).map(|r| self.rows[r][0].powi(2)).sum::<f64>();
+        let d: P3 = std::array::from_fn(|r| p[r] - if is_place { self.rows[r][3] } else { 0.0 });
+        std::array::from_fn(|c| (0..3).map(|r| self.rows[r][c] * d[r]).sum::<f64>() / by)
+    }
+
+    /// Meters of one of its units.
+    fn unit(&self) -> f64 {
+        (0..3).map(|r| self.rows[r][0].powi(2)).sum::<f64>().sqrt()
+    }
+
+    /// From where it comes near the part.
+    fn ray(&self, from: P3, way: P3) -> (Ray, f64) {
+        let (p, w) = (self.inside(from, true), unit(self.inside(way, false)));
+        let (mut enter, mut leave) = (0f64, 1e9f64);
+        for k in 0..3 {
+            let [a, b] = [self.written.low[k], self.written.high[k]].map(|x| (f64::from(x) - p[k]) / (w[k] + 1e-12));
+            (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+        }
+        let ray = Ray {
+            recipe: self.there.address,
+            from: add(p, scale(w, enter)).map(|x| x as f32),
+            most: (leave - enter).max(0.0) as f32,
+            way: w.map(|x| x as f32),
+            wide: 0.0,
+        };
+        (ray, enter)
+    }
+}
+
+impl Bench {
+    fn parts(&mut self, gauges: &[Gauge]) -> Vec<Option<Vec<Part>>> {
+        let all: Vec<_> = gauges
+            .iter()
+            .map(|g| {
+                let (made, left_out) = Written::all(g);
+                left_out.is_empty().then_some(made)
+            })
+            .collect();
+        let all: Vec<Option<Vec<_>>> = all
+            .into_iter()
+            .map(|parts| Some(parts?.into_iter().map(|(w, spots)| (Arc::new(w), spots)).collect()))
+            .collect();
+        let every: Vec<_> = all.iter().flatten().flatten().map(|(w, _)| w.clone()).collect();
+        let there = self.recipes.ready(&self.card, &mut self.turns, &every).unwrap();
+        let mut there = there.into_iter();
+        let mut placed = |(written, spots): (Arc<Written>, Vec<orrastra_field::Spot>)| -> Vec<Part> {
+            let there = there.next().unwrap();
+            let part = |spot| Part {
+                there: there.clone(),
+                written: written.clone(),
+                rows: written.place(spot),
+            };
+            spots.iter().map(part).collect()
+        };
+        all.into_iter()
+            .map(|parts| Some(parts?.into_iter().flat_map(&mut placed).collect()))
+            .collect()
+    }
+}
+
+/// What is wrong with what the card says a ray meets. Beside an edge both may be right, so it is the surface that is asked.
+/// Where the shape bends so much that nobody knows how far it reaches, what lies outside of its box, before `enter`, is left out.
+fn wrong(gauge: &Gauge, (from, way): (P3, P3), enter: f64, hit: Option<f64>, close: f64) -> Option<String> {
+    let mut probe = gauge.probe();
+    let begins = add(from, scale(way, enter));
+    let there = probe.hit(begins, way, 1e3).map(|found| found.far + enter);
+    probe.check().ok()?;
+    let at = |far: f64| add(from, scale(way, far));
+    if let Some(far) = hit
+        && there.is_none_or(|there| far < there - close)
+    {
+        let v = probe.distance(at(far));
+        return (v > close).then(|| format!("{far} is {v} off the surface, which is at {there:?}"));
+    }
+    let there = there?;
+    if there < enter + 1e-9 || there > 40.0 {
+        return None; // it begins inside, or beyond what is shown of a shape without an end
+    }
+    let end = hit.unwrap_or(there + 20.0).min(there + 20.0);
+    let (mut far, mut step) = (there, 0.3 * close);
+    while far < end {
+        let v = probe.distance(at(far));
+        // less than that a ray may miss where it only grazes a shape
+        if v < -10.0 * close {
+            return Some(format!(
+                "{hit:?} is behind the surface at {there}: it is {v} deep at {far}"
+            ));
+        }
+        far += (0.5 * v.abs()).max(step);
+        step *= 1.03; // in some hundred steps to the end
+    }
+    None
+}
+
+fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Dice) -> (usize, Vec<String>) {
+    let gauges: Vec<_> = recipes.iter().map(Gauge::new).collect();
+    let parts = bench.parts(&gauges);
+    let (mut asked, mut all) = (vec![], vec![]);
+    for (i, parts) in parts.iter().enumerate() {
+        let Some(parts) = parts else { continue };
+        for _ in 0..rays {
+            let from = scale(unit(dice.place(1.0)), 9.0);
+            let way = unit(sub(dice.place(1.2), from));
+            asked.push((i, from, way, all.len()));
+            all.extend(parts.iter().map(|part| part.ray(from, way)));
+        }
+    }
+    let hits = bench.meet(&all.iter().map(|r| r.0).collect::<Vec<_>>());
+    let check = |(i, from, way, first): &(usize, P3, P3, usize)| {
+        let mut bad = vec![];
+        let parts = parts[*i].as_ref().unwrap();
+        let mut near = None::<(f64, Hit)>;
+        let (mut close, mut enter) = (0f64, 1e9f64);
+        for (k, part) in parts.iter().enumerate() {
+            let hit = hits[first + k];
+            close = close.max(5e-3 * part.unit());
+            enter = enter.min(all[first + k].1 * part.unit());
+            if hit.far <= -2.0 {
+                bad.push(format!(
+                    "{i} no end after {} looks: {hit:?} from {from:?} to {way:?} in {:?}",
+                    hit.looks, recipes[*i]
+                ));
+            }
+            let far = (all[first + k].1 + f64::from(hit.far)) * part.unit();
+            if hit.far >= 0.0 && near.is_none_or(|n| far < n.0) {
+                near = Some((far, hit));
+            }
+        }
+        if let Some(what) = wrong(&gauges[*i], (*from, *way), enter, near.map(|n| n.0), close) {
+            bad.push(format!(
+                "{i} {what} (close: {close}, {near:?}) from {from:?} to {way:?} in {:?}",
+                recipes[*i]
+            ));
+        }
+        bad
+    };
+    // the gauge takes far longer than the card
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let all = std::iter::from_fn(|| asked.get(next.fetch_add(1, Ordering::Relaxed)));
+        all.flat_map(check).collect::<Vec<_>>()
+    };
+    let bad = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(some)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    (asked.len(), bad)
+}
+
+fn chance_shape(number: u64) -> Arc<Shape> {
+    let all = (1..).map(|k| {
+        let mut dice = Dice(1_000_000 * k + number);
+        let deep = dice.of(4);
+        dice.recipe(deep)
+    });
+    // some have a smooth surface, which has no steps
+    all.into_iter()
+        .find(|recipe| Written::all(&Gauge::new(recipe)).1.is_empty())
+        .unwrap()
+}
+
+/// The names in recipe.slang that begin with this one, and their numbers.
+fn numbered(from: &str) -> Vec<(&'static str, u32)> {
+    let text = include_str!("../../../field/shaders/recipe.slang");
+    let list = &text[text.find(&format!("uint {from} = ")).unwrap() + 5..];
+    let one = |one: &'static str| {
+        let (name, number) = one.split_once('=').unwrap();
+        (name.trim(), number.trim().parse().unwrap())
+    };
+    list.split_once(';').unwrap().0.split(',').map(one).collect()
+}
+
+/// However a shape is put together, the card meets the surface where the gauge does.
+#[test]
+fn chance_shapes_are_met_where_they_are() {
+    let mut bench = Bench::new();
+    let (mut bad, mut seen) = (vec![], HashSet::new());
+    for seed in 0..3 {
+        let recipes: Vec<_> = (0..100).map(|i| chance_shape(1000 * seed + i)).collect();
+        for step in recipes
+            .iter()
+            .flat_map(|r| Written::all(&Gauge::new(r)).0)
+            .flat_map(|w| w.0.steps)
+        {
+            let bits = step[0][3].to_bits();
+            seen.insert(("kind", bits & 255));
+            seen.insert(("joint", bits >> 8 & 7));
+            seen.insert(("seam", bits >> 11 & 15));
+        }
+        let wrong = compare(&mut bench, &recipes, 40, &mut Dice(seed)).1;
+        bad.extend(wrong.into_iter().map(|one| format!("{seed}/{one}")));
+    }
+    // of each shape one, and the shortest first
+    bad.sort();
+    bad.dedup_by_key(|one| one.split(' ').next().map(str::to_owned));
+    bad.sort_by_key(String::len);
+    for one in bad.iter().take(6) {
+        println!("{one}\n");
+    }
+    assert!(bad.is_empty(), "{} wrong", bad.len());
+    let names = [
+        ("kind", "BOX"),
+        ("kind", "JOIN"),
+        ("kind", "MIRROR"),
+        ("joint", "BEGINS"),
+        ("seam", "SHARP"),
+    ];
+    let names = names
+        .into_iter()
+        .flat_map(|(what, from)| numbered(from).into_iter().map(move |(name, n)| (name, (what, n))));
+    let without: Vec<_> = names
+        .filter(|(_, step)| !seen.contains(step))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        without.is_empty(),
+        "no shape had these, they belong into the dice: {without:?}"
+    );
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// No number of steps is too many, and one that is moved is met where it is now.
+#[test]
+fn ten_thousand_steps_are_met() {
+    let mut bench = Bench::new();
+    let parts = [
+        trials::part(10_000, 0.0),
+        trials::part(500, 0.0),
+        trials::part(500, 0.01),
+    ];
+    let (asked, bad) = compare(&mut bench, &parts, 300, &mut Dice(7));
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}

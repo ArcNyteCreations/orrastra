@@ -47,8 +47,8 @@ impl Profile {
 /// A sweep made ready to be measured.
 #[derive(Debug)]
 pub(crate) struct Swept {
-    of: Sweep,
-    legs: Vec<Leg>,
+    pub of: Sweep,
+    pub legs: Vec<Leg>,
     tree: Tree,
     reach: f64,
     /// How much faster than the distance a value can grow.
@@ -56,12 +56,12 @@ pub(crate) struct Swept {
 }
 
 #[derive(Debug)]
-struct Leg {
-    from: Stop,
-    to: Stop,
-    long: f64,
+pub(crate) struct Leg {
+    pub from: Stop,
+    pub to: Stop,
+    pub long: f64,
     /// Along, and the two axes of the outline before the tilt.
-    axes: [P3; 3],
+    pub axes: [P3; 3],
 }
 
 impl Swept {
@@ -198,7 +198,7 @@ impl Swept {
     }
 
     /// The leg after this one or before it, unless it ends here.
-    fn neighbor(&self, i: usize, after: bool) -> Option<usize> {
+    pub fn neighbor(&self, i: usize, after: bool) -> Option<usize> {
         let many = self.legs.len();
         let next = if after { i + 1 } else { i + many - 1 };
         (self.of.closed || next / many == usize::from(!after)).then_some(next % many)

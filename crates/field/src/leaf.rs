@@ -41,19 +41,19 @@ pub(crate) enum Leaf {
 /// What [`Pulled`] says of its outline and ends.
 #[derive(Debug)]
 pub(crate) struct Outlined {
-    outline: Outline,
-    half: [f64; 2],
-    tall: f64,
-    corner: Bend,
-    low: Bend,
-    high: Bend,
-    ends: Ends,
-    wall: f64,
+    pub outline: Outline,
+    pub half: [f64; 2],
+    pub tall: f64,
+    pub corner: Bend,
+    pub low: Bend,
+    pub high: Bend,
+    pub ends: Ends,
+    pub wall: f64,
     names: Vec<Arc<str>>,
 }
 
 #[derive(Debug)]
-enum Outline {
+pub(crate) enum Outline {
     Box,
     Circle,
     Sides(u32),
@@ -63,15 +63,15 @@ enum Outline {
 /// The piece along an edge.
 #[derive(Debug)]
 pub(crate) struct Along {
-    normals: [P3; 2],
-    from: P3,
-    middle: P3,
+    pub normals: [P3; 2],
+    pub from: P3,
+    pub middle: P3,
     /// Along the edge, into the piece, and across.
-    axes: [P3; 3],
-    half: P3,
-    size: f64,
-    flat: bool,
-    outside: bool,
+    pub axes: [P3; 3],
+    pub half: P3,
+    pub size: f64,
+    pub flat: bool,
+    pub outside: bool,
 }
 
 impl Bend {

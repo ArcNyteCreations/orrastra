@@ -3,7 +3,7 @@
 // work: all it has to keep is one number and how far a march came. Both only ever grow, so every ray comes to its end, whatever the scene
 // is like. Rays that are too much for one go take this way, and every ray does on a card without ray hardware.
 module walk;
-import field;
+import recipe;
 import cost;
 import paths;
 import shapes;

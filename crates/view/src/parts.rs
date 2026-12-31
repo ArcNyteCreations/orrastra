@@ -2,7 +2,7 @@
 //! From shapes to what is drawn.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -10,6 +10,7 @@ use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::Geometry;
 use orrastra_jobs::Job;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
+use orrastra_render::{Form, Rows};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 use orrastra_store::Lost;
 
@@ -49,7 +50,9 @@ pub struct Bodies {
     pub wrong: bool,
     /// Boxes stand for what is lost: what it was called, and where the first one is, in the shape's space in meters.
     pub lost: Vec<(Arc<str>, [f64; 3])>,
-    from: Source,
+    pub(crate) from: Source,
+    /// The same for the picture engine, once it was asked for.
+    pub(crate) forms: OnceLock<Vec<(Arc<Form>, Vec<Rows>)>>,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
 }
@@ -636,6 +639,7 @@ impl Bodies {
                             wrong: true,
                             lost: vec![],
                             from: from.clone(),
+                            forms: OnceLock::new(),
                             surfaces: vec![],
                         });
                     }
@@ -656,6 +660,7 @@ impl Bodies {
                     wrong: false,
                     lost: looks.lost,
                     from: from.clone(),
+                    forms: OnceLock::new(),
                     surfaces: vec![],
                 });
             }
@@ -709,6 +714,7 @@ impl Bodies {
             wrong: false,
             lost: vec![],
             from: from.clone(),
+            forms: OnceLock::new(),
             surfaces: meshes,
         })
     }

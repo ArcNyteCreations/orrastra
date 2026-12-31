@@ -17,6 +17,7 @@ mod sweep;
 mod tiles;
 mod tree;
 mod vec3;
+mod written;
 
 use anyhow::{Result, ensure};
 
@@ -32,6 +33,7 @@ pub use sweep::{Profile, Stop, Sweep};
 pub use tiles::{Tiles, Within};
 pub use tree::Tree;
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
+pub use written::{StepOnCard, Written};
 
 /// How a step meets what the steps before it made.
 #[derive(Clone, Copy, Debug, PartialEq)]

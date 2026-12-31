@@ -360,8 +360,8 @@ impl Tracer {
         if !same || self.subject.as_ref().is_none_or(|s| s.middle != middle) {
             known = false;
             self.subject = None; // first, or the card has to hold two
-            let (card, first) = (&self.card, &self.first);
-            let there = SubjectThere::new(card, &mut self.turns, first, subject, middle, self.limits.page)?;
+            let (card, recipes) = (&self.card, &mut self.first.recipes);
+            let there = SubjectThere::new(card, &mut self.turns, recipes, subject, middle, self.limits.page)?;
             self.subject = Some(there);
         }
         self.speed = None;
@@ -574,7 +574,7 @@ impl Tracer {
         [
             self.pool.bytes(),
             pixels.map_or(0, light),
-            self.subject.as_ref().map_or(0, |s| s.bytes),
+            self.first.recipes.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }
 

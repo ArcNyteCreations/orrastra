@@ -65,25 +65,25 @@ pub struct Heights {
 #[derive(Debug)]
 pub(crate) struct Deformed {
     pub of: Deform,
-    legs: Vec<Leg>,
+    pub legs: Vec<Leg>,
     tree: Tree,
     /// Of a curve: how sharply it turns at most. Of a cage: how much two moves can differ for each meter. Of what pushes the
     /// surface: how steep it is.
-    much: f64,
+    pub much: f64,
     /// How steep what pushes the surface can really be.
-    steep: f64,
+    pub steep: f64,
     /// Of a curve: the widest angle between two legs.
     corner: f64,
 }
 
 /// One straight part of a curve.
 #[derive(Debug)]
-struct Leg {
-    at: P3,
+pub(crate) struct Leg {
+    pub at: P3,
     /// Along it, and two across.
-    axes: [P3; 3],
-    long: f64,
-    before: f64,
+    pub axes: [P3; 3],
+    pub long: f64,
+    pub before: f64,
 }
 
 /// Two legs of a curve are as near as each other when this part of the way is all that differs.
