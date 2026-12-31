@@ -3,6 +3,7 @@
 //! it on its own.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,9 @@ use crate::subject::Subject;
 /// Where the groups of each step lie in [`Counts`], for the card to read.
 const GROUPS: u64 = std::mem::offset_of!(Counts, groups) as u64;
 const COUNTS: u64 = size_of::<Counts>() as u64;
+
+/// What 1 of light is in a sum: `ONE` in shaders/engine.slang.
+const ONE: f64 = 1_048_576.0;
 
 /// Bytes that go between the card and main memory in one work.
 const STRIP: usize = 16 << 20;
@@ -260,6 +264,55 @@ impl Saved {
     /// Samples in it, of all pixels together.
     pub fn samples(&self) -> u64 {
         self.begun
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// All there is of it, to write down.
+    pub fn parts(&self) -> &[Vec<u8>] {
+        &self.all
+    }
+
+    /// The same read back. None when the parts are not as long as they have to be for a picture of this size.
+    pub fn of(size: [u32; 2], samples: u64, parts: Vec<Vec<u8>>) -> Option<Saved> {
+        let many = size.iter().map(|s| u64::from(*s)).product::<u64>();
+        let long = Saved::lengths(many);
+        let fits = parts.len() == long.len() && parts.iter().zip(long).all(|(p, l)| p.len() as u64 == l);
+        fits.then_some(Saved {
+            size,
+            begun: samples,
+            all: parts,
+        })
+    }
+
+    /// Bytes of each part, for so many pixels: as `PixelsThere::all` has them.
+    pub fn lengths(pixels: u64) -> [u64; USED.len() + 2] {
+        let mut all = [pixels * SUM; USED.len() + 2];
+        [all[USED.len()], all[USED.len() + 1]] = [pixels * 4, pixels * GIVEN];
+        all
+    }
+
+    /// The light of these pixels, row by row: the mean of all samples, as exact as 32 bits are. Black where there is none yet.
+    pub fn light(&self, pixels: Range<usize>) -> Vec<[f32; 3]> {
+        let (samples, sums) = (&self.all[USED.len()], &self.all[..USED.len()]);
+        let number = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes")) as f64;
+        let one = |i: usize| {
+            let many = u32::from_le_bytes(samples[4 * i..][..4].try_into().expect("4 bytes"));
+            let all = |k: usize| {
+                sums.iter()
+                    .map(|s| number(&s[i * SUM as usize + 8 * k..][..8]))
+                    .sum::<f64>()
+            };
+            [0, 1, 2].map(|k| (all(k) / ONE / f64::from(many.max(1))) as f32)
+        };
+        pixels.map(one).collect()
+    }
+
+    /// What the pixels give out beside their light, row by row.
+    pub fn given(&self) -> Vec<Given> {
+        bytemuck::pod_collect_to_vec(&self.all[USED.len() + 1])
     }
 }
 
@@ -761,6 +814,26 @@ impl Tracer {
         work.send()?;
         self.turns.finish()?;
         Ok(to.read())
+    }
+}
+
+impl Given {
+    /// Which way the surface faces, in the world. Length 1; all 0 where nothing is.
+    pub fn normal(&self) -> [f32; 3] {
+        if self.thing == u32::MAX {
+            return [0.0; 3];
+        }
+        let half = |bits: u32| (f32::from(bits as u16 as i16) / 32767.0).max(-1.0);
+        let p = [half(self.facing), half(self.facing >> 16)];
+        let z = 1.0 - p[0].abs() - p[1].abs();
+        let side = |x: f32| if x >= 0.0 { 1.0 } else { -1.0 };
+        let [x, y] = if z < 0.0 {
+            [(1.0 - p[1].abs()) * side(p[0]), (1.0 - p[0].abs()) * side(p[1])]
+        } else {
+            p
+        };
+        let long = (x * x + y * y + z * z).sqrt();
+        [x, y, z].map(|v| v / long)
     }
 }
 

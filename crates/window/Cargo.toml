@@ -26,7 +26,12 @@ workspace = true
 
 [dev-dependencies]
 accesskit_consumer = "0.39"
+orrastra-output = { path = "../output" }
 tempfile = "3"
+
+[[test]]
+name = "renders"
+harness = false # it starts itself
 
 [[test]]
 name = "simulations"

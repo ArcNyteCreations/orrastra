@@ -198,6 +198,8 @@ pub struct Parts {
     pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
+    /// For a render, where other objects can be hidden than in the view and none are unloaded.
+    renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
 }
@@ -207,10 +209,23 @@ pub struct Parts {
 pub const HOLD: Duration = Duration::from_millis(100);
 
 impl Parts {
+    /// Nothing, to begin with for renders: what comes of it has the objects that show there.
+    pub fn for_renders() -> Parts {
+        Parts {
+            renders: true,
+            ..Parts::default()
+        }
+    }
+
     /// What has to be worked out to draw a scene.
     pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
-        let nodes: Vec<&Name> = seen(scene, time)
-            .filter(|(_, object)| object.unloaded().is_none())
+        Parts::default().all_wanted(scene, time)
+    }
+
+    /// The same for what comes of this one next.
+    pub fn all_wanted(&self, scene: &Scene, time: Time) -> Vec<Want> {
+        let nodes: Vec<&Name> = seen(scene, time, self.renders)
+            .filter(|(_, object)| self.renders || object.unloaded().is_none())
             .filter_map(|(_, object)| shape_node(scene, object))
             .collect();
         let mut known = HashSet::new();
@@ -265,7 +280,7 @@ impl Parts {
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
-        let seen = seen(scene, time).map(|(id, object)| {
+        let seen = seen(scene, time, old.renders).map(|(id, object)| {
             while left.next_if(|p| p.object < *id).is_some() {}
             let before = left.next_if(|p| p.object == *id);
             let is_same = |before: &&Arc<Part>| before.alone.as_ref().is_some_and(|was| Arc::ptr_eq(was, object));
@@ -281,7 +296,7 @@ impl Parts {
         let seen: Vec<_> = seen.collect();
         let others = seen.iter().filter(|(.., stand)| stand.is_none());
         let others = others.map(|(id, ..)| (*id).clone()).collect();
-        let mut stands = Stand::all(scene, time, others, &bench.job)?.into_iter();
+        let mut stands = Stand::all(scene, time, others, old.renders, &bench.job)?.into_iter();
         // then an object has the shape it had
         let same_results = goes_on && nothing_new;
         for (i, (id, object, before, stand)) in seen.into_iter().enumerate() {
@@ -471,6 +486,7 @@ impl Parts {
             behind: behind.into(),
             unmeshed,
             waits: waits.then_some(since),
+            renders: old.renders,
             ahead: None,
         })
     }
@@ -720,25 +736,28 @@ enum Stand {
 
 impl Stand {
     /// How these are at a moment. In a scene where everything moves this is most of the work of a frame, so it is shared out.
-    fn all(scene: &Scene, time: Time, ids: Vec<Name>, job: &Arc<Job>) -> Result<Vec<Stand>> {
+    fn all(scene: &Scene, time: Time, ids: Vec<Name>, renders: bool, job: &Arc<Job>) -> Result<Vec<Stand>> {
         const AT_ONCE: usize = 256;
         if ids.len() <= AT_ONCE {
-            return Ok(Stand::some(scene, time, &ids));
+            return Ok(Stand::some(scene, time, &ids, renders));
         }
         let (scene, many) = (scene.clone(), ids.len());
         let some = move |i: usize| {
             let ids = ids.chunks(AT_ONCE).nth(i).unwrap_or_default();
-            Ok(Stand::some(&scene, time, ids))
+            Ok(Stand::some(&scene, time, ids, renders))
         };
         Ok(job.share(many.div_ceil(AT_ONCE), some)?.into_iter().flatten().collect())
     }
 
-    fn some(scene: &Scene, time: Time, ids: &[Name]) -> Vec<Stand> {
+    fn some(scene: &Scene, time: Time, ids: &[Name], renders: bool) -> Vec<Stand> {
         let (mut stand, selectable) = (places(scene, time), scene.all_shown("selectable"));
         let one = |id: &Name| {
             let (place, origin) = stand.world_and_origin(id).unwrap_or((Matrix::NONE, [0.0; 3]));
             let object = stand.object(id).unwrap_or_default();
-            if let Some(around) = object.unloaded().filter(|_| shape_node(scene, &object).is_some()) {
+            if let Some(around) = object
+                .unloaded()
+                .filter(|_| !renders && shape_node(scene, &object).is_some())
+            {
                 let [low, high] = around.unwrap_or([[-0.5; 3], [0.5; 3]]);
                 let half = |k: usize| (high[k] - low[k]) / 2.0;
                 let inner = Matrix {
@@ -782,10 +801,19 @@ fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
 }
 
 /// The objects that are not hidden then. By id, which is always the same order.
-fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
-    let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
-    let (now, blinks) = (at(time).object, scene.all_driven(&["view", "viewport"]));
+fn seen(scene: &Scene, time: Time, renders: bool) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+    let (sight, switches) = if renders {
+        ("render", &["render"][..])
+    } else {
+        ("view", &["view", "viewport"][..])
+    };
+    let (all, shown) = (scene.objects().iter(), scene.all_shown(sight));
+    let (now, blinks) = (at(time).object, scene.all_driven(switches));
+    let only = if renders { scene.renders_only() } else { None };
     all.filter(move |(id, object)| {
+        if only.is_some_and(|only| !only.iter().any(|o| o.text() == Some(id))) {
+            return false;
+        }
         if blinks(object.all()) {
             shown(&now(scene, id, object, time))
         } else {
