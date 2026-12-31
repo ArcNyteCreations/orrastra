@@ -4,6 +4,7 @@
 //! out is kept there for the next time, and all Orrastras that run share it.
 
 mod budget;
+mod card;
 mod disk;
 mod pack_file;
 mod system;
@@ -16,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use anyhow::{Context, Result};
 
 pub use budget::{Budget, NoRoom, Share, TooMuch};
+pub use card::{CardMemory, CardShare, CardUse};
 use disk::{Disk, Used};
 pub use pack_file::{PackFile, packs};
 pub use system::{Drive, drive, memory};

@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::Engine;
 use orrastra_scene::{Map, Name, Scene, Value, one_file};
-use orrastra_store::Store;
+use orrastra_store::{CardMemory, Store};
 
 use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
@@ -363,6 +363,7 @@ struct Shared {
     ran: Mutex<BTreeMap<&'static str, (u32, Duration)>>,
     performance: PerformanceLog,
     store: Store,
+    card_memory: Arc<CardMemory>,
     jobs: Jobs,
     engine: Engine,
     python: Python,
@@ -421,6 +422,7 @@ impl Desk {
                 frame: AtomicU64::new(f64::NAN.to_bits()),
                 behind: AtomicU64::new(0),
                 messages: Mutex::default(),
+                card_memory: CardMemory::new(crate::memory::card_limit(&preferences)),
                 preferences: Mutex::new(Arc::new(preferences)),
                 drawer: Mutex::new(drawer),
                 changes: Mutex::default(),
@@ -541,6 +543,11 @@ impl Desk {
 
     pub(crate) fn store(&self) -> &Store {
         &self.shared.store
+    }
+
+    /// The memory of the graphics card that the 3D views may take.
+    pub fn card_memory(&self) -> &Arc<CardMemory> {
+        &self.shared.card_memory
     }
 
     pub fn jobs(&self) -> &Jobs {

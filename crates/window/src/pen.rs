@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use orrastra_core::Jobs;
+use orrastra_core::Desk;
 use orrastra_gpu::{Card, Image, Work};
 use orrastra_ui::Brush;
 
@@ -20,10 +20,10 @@ pub struct Pen {
 }
 
 impl Pen {
-    pub fn new(card: &Arc<Card>, letters: orrastra_ui::Letters, jobs: &Jobs) -> Result<Pen> {
+    pub fn new(card: &Arc<Card>, letters: orrastra_ui::Letters, desk: &Desk) -> Result<Pen> {
         Ok(Pen {
             brush: Brush::new(card, letters)?,
-            view: ViewPen::new(card, jobs)?,
+            view: ViewPen::new(card, desk)?,
             gray: Image::new(card, [1, 1], orrastra_gpu::Format::Gray)?,
         })
     }

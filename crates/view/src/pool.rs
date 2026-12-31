@@ -13,7 +13,7 @@ use orrastra_field::Cells;
 use orrastra_gpu::{Buffer, Card, Memory, Work};
 use orrastra_jobs::{Jobs, Urgency};
 use orrastra_levels::{Group, Held, Levels, Page, Spot};
-use orrastra_store::{Block, Bytes, Sum};
+use orrastra_store::{Block, Bytes, CardShare, CardUse, Sum};
 
 use crate::body::Body;
 use crate::viewer::Field;
@@ -31,10 +31,6 @@ const LOADS: usize = 4;
 const SORTS: u64 = 2_000_000;
 /// The card is asked this often how much is free.
 const ASKS: Duration = Duration::from_secs(1);
-/// Of what is free, this part is for shapes. The rest is for pictures, for other programs, and for what comes and goes.
-const SHARE: f64 = 0.75;
-/// With less than this nothing sensible can be drawn, so it is tried whatever the driver says.
-const LEAST: u64 = 64 << 20;
 
 /// A sum is as good as a hash.
 #[derive(Default)]
@@ -159,7 +155,7 @@ pub(crate) struct Pool {
     /// How much all of it may take, when that was found out, and what a person or a test allows.
     limit: u64,
     asked: Option<Instant>,
-    most: Option<u64>,
+    share: CardShare,
     /// What came from the disk and is not on the card yet.
     arrived: BySum<Arc<Bytes>>,
     loading: HashSet<Sum>,
@@ -178,17 +174,17 @@ pub(crate) struct Pool {
 }
 
 impl Pool {
-    pub fn new(card: &Arc<Card>, jobs: &Jobs) -> Pool {
+    pub fn new(card: &Arc<Card>, jobs: &Jobs, share: CardShare) -> Pool {
         let (to_here, from_disk) = channel();
         Pool {
             card: card.clone(),
             jobs: jobs.clone(),
+            share,
             slabs: vec![],
             pages: HashMap::default(),
             recipes: HashMap::new(),
             limit: 0,
             asked: None,
-            most: None,
             arrived: HashMap::default(),
             loading: HashSet::new(),
             lost: HashSet::new(),
@@ -201,14 +197,6 @@ impl Pool {
         }
     }
 
-    /// No more than this, whatever the card has.
-    pub fn allow(&mut self, most: Option<u64>) {
-        if self.most != most {
-            self.most = most;
-            self.asked = None;
-        }
-    }
-
     /// Bytes of the card's memory that are taken now.
     pub fn taken(&self) -> u64 {
         self.slabs.iter().flatten().map(|s| s.buffer.bytes()).sum()
@@ -218,10 +206,7 @@ impl Pool {
     pub fn room(&mut self) -> u64 {
         if self.asked.is_none_or(|asked| asked.elapsed() > ASKS) {
             self.asked = Some(Instant::now());
-            let free = self.card.memory_free() + self.taken();
-            let limit = ((free as f64 * SHARE) as u64)
-                .max(LEAST)
-                .min(self.most.unwrap_or(u64::MAX));
+            let limit = self.share.most(self.card.memory_free());
             // others come and go: a little more room is no reason to draw everything anew
             if limit < self.limit || limit > self.limit + self.limit / 4 {
                 self.limit = limit;
@@ -229,6 +214,16 @@ impl Pool {
             }
         }
         self.limit / 8 * 7
+    }
+
+    /// Tells the desk what is taken, how many times farther from the real shapes the pictures are, and how much is left out.
+    pub fn say(&self, coarse: f64, left_out: usize) {
+        self.share.say(CardUse {
+            taken: self.taken(),
+            most: self.limit,
+            coarse,
+            left_out,
+        });
     }
 
     /// Gives slabs back until all fit in the limit.

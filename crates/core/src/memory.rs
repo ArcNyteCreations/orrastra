@@ -23,6 +23,11 @@ fn limits(of: &Preferences) -> [u64; 2] {
     [hold.min(memory()), disk]
 }
 
+/// How many bytes of the graphics card's memory the 3D view may take. 0: what the card can spare.
+pub(crate) fn card_limit(of: &Preferences) -> u64 {
+    (of.number("card_limit") * GB) as u64
+}
+
 /// Where results go. With folders they stay there for the next time. Without, they go when Orrastra ends.
 pub(crate) fn open(folders: Option<&Folders>, preferences: &Preferences) -> Store {
     let results = folders.map(|f| f.local.join("results")).unwrap_or_else(|| {
@@ -49,6 +54,7 @@ impl Desk {
     /// Has the limits of the newest preferences hold, if they are others than before. It waits until they rest for a moment, or
     /// a drag past little would empty the memory.
     pub(crate) fn follow_limits(&self, before: &Preferences) {
+        self.card_memory().limit(card_limit(&self.preferences()));
         if limits(before) == limits(&self.preferences()) {
             return;
         }

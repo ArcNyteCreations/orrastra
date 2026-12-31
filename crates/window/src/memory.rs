@@ -109,12 +109,12 @@ impl Inside {
         let work = move |_: &_, _: &_| Ok(heaviest(&scene, &engine));
         self.memory.heavy.keep_up(&self.desk, "Biggest results", version, work);
         let heavy = self.memory.heavy.get();
-        let used = self.desk.use_now();
+        let (used, card) = (self.desk.use_now(), self.desk.card_memory().use_now());
         let [undo, undo_most] = self.desk.undo_use();
         let mut draft = self.memory.draft;
 
         let rows = heavy.len().clamp(1, 8) as f32 * t::ROW;
-        let area = middle(whole, 560.0, 262.0 + rows);
+        let area = middle(whole, 560.0, 298.0 + rows);
         let (mut done, mut clear, mut chosen) = (false, false, None);
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
@@ -123,6 +123,7 @@ impl Inside {
             let lines = [
                 ("Memory", used.memory, used.most_memory, "memory_limit"),
                 ("Disk", used.disk, used.most_disk, "disk_limit"),
+                ("Card", card.taken, card.most, "card_limit"),
             ];
             for (name, used, most, id) in lines {
                 let mut row = inner.top(30.0);
@@ -152,6 +153,18 @@ impl Inside {
                 Some(short) => {
                     let short = size(short);
                     let why = format!("Nothing is kept for the next time: less than {short} are free on the drive");
+                    (why, t::WARNING)
+                }
+            };
+            let (text, color) = match (card.left_out, card.coarse) {
+                (0, ..=1.0) => (text, color),
+                (0, _) => {
+                    let why = "The 3D view shows less detail: the graphics card has no room for more";
+                    (why.into(), t::WARNING)
+                }
+                (some, _) => {
+                    let why =
+                        format!("The graphics card has no room for {some} parts in the 3D view, so they are not shown");
                     (why, t::WARNING)
                 }
             };

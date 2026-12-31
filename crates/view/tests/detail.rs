@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::{Card, Turns};
+use orrastra_store::CardMemory;
 use orrastra_view::{Parts, Viewer};
 use stage::{made, pixels, seen, wired};
 
@@ -58,10 +59,10 @@ fn it_looks_the_same_with_little_room() {
     let card = Arc::new(Card::open(None).unwrap());
     let parts = made(&desk, &rocks(), &Parts::default()).0;
     let mut turns = Turns::new(&card).unwrap();
-    let mut much = Viewer::new(&card, desk.jobs()).unwrap();
-    let mut little = Viewer::new(&card, desk.jobs()).unwrap();
+    let mut much = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
     const ROOM: u64 = 4 << 20;
-    little.allow(Some(ROOM));
+    let room = CardMemory::new(ROOM);
+    let mut little = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
     let size = [480, 270];
     // from above, where the ground is behind everything
     let views = [(80.0, 1.5), (20.0, 1.0), (3.0, 0.9), (20.0, 1.0)];
@@ -89,7 +90,9 @@ fn it_looks_the_same_with_little_room() {
         let (a, b) = (all.as_chunks::<4>().0, few.as_chunks::<4>().0);
         let others = a.iter().zip(b).filter(|(a, b)| off(a, b)).count() as f64 / a.len() as f64;
         assert!(others < 0.005, "{others} of the picture differs at {distance} m");
-        assert!(little.taken() <= ROOM);
+        let used = room.use_now();
+        assert!(used.taken <= ROOM && used.left_out == 0, "{used:?}");
+        assert_eq!(desk.card_memory().use_now().coarse, 1.0);
         before.push(few);
     }
     assert!(before[1] == before[3], "at rest it doesn't matter where the camera was");

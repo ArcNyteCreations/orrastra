@@ -526,6 +526,28 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         },
         Preference {
             part: "System",
+            words: "gpu vram video budget detail gigabytes",
+            setting: Setting {
+                unit: "GB".into(),
+                kind: Kind::Number(Range {
+                    min: 0.0,
+                    max: 1000.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 0.0.into(),
+                ..switch(
+                    "card_limit",
+                    "Graphics Card Limit",
+                    "How much of the graphics card's memory shapes in the 3D view may take. With less, far things are plainer. 0 is what the card can spare",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "System",
             words: "gpu video driver device nvidia amd intel",
             setting: Setting {
                 kind: Kind::Text,

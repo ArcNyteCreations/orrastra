@@ -11,6 +11,7 @@ use orrastra_jobs::Jobs;
 use orrastra_levels::{MeshKind, Spot};
 use orrastra_scene::Name;
 use orrastra_scene::{Turn, back};
+use orrastra_store::CardShare;
 
 use crate::cut::{COARSEST, Chosen, Cut, Drawing, Drawn, MeshDrawn, Sight, Spots};
 use crate::parts::{Part, Parts};
@@ -356,8 +357,8 @@ impl Viewer {
     /// The rough picture has so many fewer pixels each way.
     pub const ROUGH: u32 = 3;
 
-    /// Whatever has to come from the disk is loaded by these jobs.
-    pub fn new(card: &Arc<Card>, jobs: &Jobs) -> Result<Viewer> {
+    /// Whatever has to come from the disk is loaded by these jobs. Shapes get this share of the card's memory.
+    pub fn new(card: &Arc<Card>, jobs: &Jobs, share: CardShare) -> Result<Viewer> {
         let (computes, solid, marks) = std::thread::scope(|s| {
             let computes = s.spawn(|| side_by_side(["sort", "finish"], |name| Compute::new(card, CODE, name)));
             let marks = s.spawn(|| Paints::marks(card));
@@ -373,7 +374,7 @@ impl Viewer {
             solid,
             marks,
             thin: None,
-            pool: Pool::new(card, jobs),
+            pool: Pool::new(card, jobs, share),
             settles: vec![],
             images: vec![],
             rough: vec![],
@@ -384,23 +385,6 @@ impl Viewer {
     /// Whether something is missing in the last pictures, or not as fine as it will be. Drawing again adds more.
     pub fn waits(&self) -> bool {
         self.settles.iter().any(|s| s.waits)
-    }
-
-    /// Shapes get no more bytes of the card's memory than this. `None`: what the card can spare.
-    pub fn allow(&mut self, most: Option<u64>) {
-        self.pool.allow(most);
-    }
-
-    /// Bytes of the card's memory that shapes have.
-    pub fn taken(&self) -> u64 {
-        self.pool.taken()
-    }
-
-    /// How many times farther from the real shapes a view is than it would be with a bigger card, and how many things had to be
-    /// left out.
-    pub fn spared(&self, view: usize) -> Option<(f64, usize)> {
-        let settles = self.settles.get(view).filter(|s| s.coarse > 0 || s.left_out > 0)?;
-        Some((Cut::STEP.powi(settles.coarse as i32), settles.left_out))
     }
 
     /// Forgets the pictures of all but the first so many views.
@@ -547,6 +531,9 @@ impl Viewer {
             held.partly = loads.then(|| (shown.clone(), self.pool.news));
         }
         self.images[view].push(held);
+        let coarsest = self.settles.iter().map(|s| s.coarse).max().unwrap_or(0);
+        let left_out = self.settles.iter().map(|s| s.left_out).sum();
+        self.pool.say(Cut::STEP.powi(coarsest as i32), left_out);
         Ok(())
     }
 

@@ -140,7 +140,7 @@ impl Open {
             if let Some(folder) = &programs {
                 card.keep_programs(folder);
             }
-            let mut pen = Pen::new(card, letters.clone(), desk.jobs())?;
+            let mut pen = Pen::new(card, letters.clone(), &desk)?;
             let meter = meter.clone();
             Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| {
                 meter.card_took(work.times());

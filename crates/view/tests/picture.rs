@@ -45,13 +45,13 @@ fn a_picture_that_would_take_too_long_stays_rough() {
         let size = [480, 270];
         let whole = drawn(
             &mut turns,
-            &mut Viewer::new(&card, desk.jobs()).unwrap(),
+            &mut Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
             &parts,
             &camera,
             size,
         );
         for (most, all) in [(1e-3, false), (60_000.0, true)] {
-            let mut viewer = Viewer::new(&card, desk.jobs()).unwrap();
+            let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
             let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
             let shown = seen(&parts, &camera);
             viewer
@@ -96,7 +96,7 @@ fn xray_shows_what_is_behind() {
                 xray,
                 ..seen(&made(&desk, &scene, &Parts::default()).0, &camera)
             };
-            let mut viewer = Viewer::new(&card, desk.jobs()).unwrap();
+            let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
             let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
             viewer.draw(&mut work, 0, &shown, size).unwrap();
             work.send().unwrap();
@@ -143,7 +143,7 @@ fn a_tiny_part_far_away_is_drawn_as_well() {
             };
             let [from, way] = camera.ray([0.0; 2]);
             let far = parts.hit(from, way, [0.0; 2]).expect("it is right ahead").0;
-            let mut viewer = Viewer::new(&card, desk.jobs()).unwrap();
+            let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
             (drawn(&mut turns, &mut viewer, &parts, &camera, [480, 270]), far)
         })
     });
@@ -217,8 +217,11 @@ const PLACES: [&str; 6] = [
 fn a_click_picks_what_is_seen() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
-    let mut other = Viewer::new(&card, desk.jobs()).unwrap();
+    let (mut turns, mut viewer) = (
+        Turns::new(&card).unwrap(),
+        Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
+    );
+    let mut other = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
     let size = [480, 270];
     let cut = {
         let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
@@ -383,7 +386,10 @@ fn a_box_takes_what_rays_find_in_it() {
 fn zoomed_in_without_perspective_nothing_goes_missing() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
+    let (mut turns, mut viewer) = (
+        Turns::new(&card).unwrap(),
+        Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
+    );
     let size = [160, 90];
     for kind in ["field_box", "box_mesh"] {
         let parts = made(&desk, &scene(shape(kind, "{}"), &["{}"]), &Parts::default()).0;
@@ -438,7 +444,10 @@ fn no_click_goes_through_a_flat_mesh() {
 fn scale_looks_like_size() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
+    let (mut turns, mut viewer) = (
+        Turns::new(&card).unwrap(),
+        Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
+    );
     let size = [320, 240];
     let turn = r#""location": [1, 0.5, 0], "rotation": [20, 30, 40]"#;
     let bodies = |a: &str, b: &str| (a.to_owned(), b.to_owned());
@@ -1097,7 +1106,10 @@ fn shapes_made_of_themselves_do_no_harm() {
 fn lines_and_points_are_picked_where_they_are_seen() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
+    let (mut turns, mut viewer) = (
+        Turns::new(&card).unwrap(),
+        Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
+    );
     let blade = r#"{"origin": [0.1, 0, 0], "direction": [0.2, 0.3, 1], "length": 0.7, "points": 4}"#;
     let blades = wired(
         &[
