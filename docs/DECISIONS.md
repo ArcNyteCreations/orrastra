@@ -118,6 +118,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Points, edges and faces are handles on a solid that stays a field** (stage 4). The owner agreed to six choices about pulling them (December 31, 2026, from pictures and words; to be felt again in the first build): a face that is no longer flat
   folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
   until one is added; pulled through itself is allowed and marked red.
+- **What stage 4's hands do, by the owner's word** (December 31, 2026; built by its pieces, [STAGE4.md](STAGE4.md)). A wall thinner than the bevel beside it stays, and the bevel gets smaller there: a seam goes by the edge two faces make, not by nearness (*Seams*; until piece 4 a wall under 0.6 of a round bevel's size still goes). Points, edges and faces light up only with *Shape* on, so a plain drag moves the object. Claws, swords and maces only carve in stage 4; real damage comes with the solvers in stage 5. The panel's race is run against a published recording.
 
 ## Open
 
@@ -131,9 +132,6 @@ What is settled in the code and why, newest last, and what is still open. Change
   3840 x 2160. The hardest, turning the view close up on 50 crowded cuts at 3840 x 2160, trails 21 to 23 ms behind the hand, where 25 is the limit, so there is
   little to spare. Not settled: slower cards; one picture is one piece of work for the card and doesn't always fit 4 ms slices (up to 10 ms); many such parts in one
   picture; more than 128 steps; cuts into shapes that are not recipes.
-- **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
-  cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
-  thickness of what is between, or let it count only where the two surfaces meet at an angle. [STAGE4.md](STAGE4.md), *Seams*, has a rule for it, tried on a processor with a few made-up shapes.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
