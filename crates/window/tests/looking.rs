@@ -505,6 +505,32 @@ fn views_can_go_while_something_is_looked_for() {
     assert_eq!(s.window.look().views.len(), 1);
 }
 
+/// The view goes along one picture later, when the hand has moved on.
+#[test]
+fn a_tool_goes_as_far_in_a_view_that_follows() {
+    let ends = [(false, 1), (true, 1), (true, 10)].map(|(follows, moves)| {
+        let mut s = Stage::new();
+        s.window.desk().run("add_cube", []);
+        s.until(|n| n.scene.objects().len() == 1);
+        let m = middle(&s);
+        s.go(m);
+        if follows {
+            s.key("Shift+Num .");
+        }
+        s.key("G");
+        for i in 1..=moves {
+            s.go([m[0] + 120.0 * i as f32 / moves as f32, m[1]]);
+            while s.window.desk().behind() {
+                std::thread::yield_now();
+            }
+        }
+        s.until(|_| true);
+        at(&s, 0)
+    });
+    let near = |end: &[f64; 3]| (0..3).all(|i| (end[i] - ends[0][i]).abs() < 1e-3);
+    assert!(ends[0][0] > 0.1 && ends.iter().all(near), "{ends:?}");
+}
+
 /// The mouse was in the view below before the drag had begun, and that one turned.
 #[test]
 fn a_flick_out_of_a_view_turns_that_view() {

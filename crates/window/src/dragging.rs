@@ -186,8 +186,8 @@ impl Inside {
         let mut changed = false;
         if let (Some((view, _)), Some(to)) = (mouse, here) {
             let was = run.seen.replace((camera, view));
-            if let Some((was, _)) = was.filter(|was| run.inside && *was != (camera, view)) {
-                run.drag.view_jumped(&was, to);
+            if let Some((was, place)) = was.filter(|was| run.inside && *was != (camera, view)) {
+                changed |= run.drag.view_jumped(&was, to, place == view) && run.typing.is_empty();
             }
         }
         if let Some((view, mouse)) = mouse.filter(|(view, m)| !run.inside && view.has(*m)) {
