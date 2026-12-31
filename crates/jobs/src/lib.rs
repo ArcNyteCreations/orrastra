@@ -102,8 +102,12 @@ impl Line {
 
     /// Whether one of them could begin now.
     fn ready(&self, budget: &Budget) -> bool {
-        let fits = |(_, (job, _)): &(i64, Waiting)| budget.shares() + job.asks <= budget.most();
-        !self.free.is_empty() || self.asking.front().is_some_and(fits)
+        !self.free.is_empty() || (!self.asking.is_empty() && !self.waits_for_room(budget))
+    }
+
+    fn waits_for_room(&self, budget: &Budget) -> bool {
+        let first = self.asking.front();
+        first.is_some_and(|(_, (job, _))| budget.shares() + job.asks.min(budget.most()) > budget.most())
     }
 }
 
@@ -179,10 +183,18 @@ impl Job {
 
     /// To be asked before the job holds this many bytes at once, when that is more than it asked for at the start. It never
     /// waits: when there is no room now, the error is a [`NoRoom`], and the job has to end and ask for that much at the start.
-    /// More than there ever is is refused in words.
+    /// More than there ever is is refused in words. There is none either for a job that asked for nothing, while one that is as
+    /// urgent waits for room: that would wait for as long as such jobs come.
     pub fn needs(&self, bytes: u64) -> Result<()> {
         let budget = &self.workers.0.budget;
         budget.may(bytes)?;
+        if bytes > 0 && lock(&self.share).is_none() {
+            let todo = lock(&self.workers.0.todo);
+            let mut before = todo.waiting[..=self.urgency() as usize].iter();
+            if before.any(|line| line.waits_for_room(budget)) {
+                return Err(NoRoom(bytes).into());
+            }
+        }
         let mut share = lock(&self.share);
         match &mut *share {
             Some(share) => share.grow(bytes)?,

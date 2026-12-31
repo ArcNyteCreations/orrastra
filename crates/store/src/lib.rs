@@ -9,7 +9,7 @@ mod pack_file;
 mod system;
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -128,12 +128,13 @@ struct Shared {
 
 impl Store {
     /// Blocks have the memory of this budget that nobody else took, and up to `disk` bytes in this folder. With `stays` the
-    /// folder is for all Orrastras and all times, else it goes with the store.
-    pub fn new(folder: PathBuf, stays: bool, budget: &Budget, disk: u64) -> Store {
+    /// folder is for all Orrastras and all times, else it goes with the store. `room` says how much the folder's drive has: that is
+    /// [`drive`], but in a test, which must not hang on the PC it runs on.
+    pub fn new(folder: PathBuf, stays: bool, budget: &Budget, disk: u64, room: fn(&Path) -> Option<Drive>) -> Store {
         system::give_back();
         Store(Arc::new(Shared {
             budget: budget.clone(),
-            disk: Disk::new(folder, stays, disk),
+            disk: Disk::new(folder, stays, disk, room),
             clock: AtomicU64::new(0),
             known: Mutex::default(),
             line: Mutex::default(),
@@ -197,6 +198,7 @@ impl Store {
             most_memory: budget.most(),
             disk: self.0.disk.used(),
             most_disk: self.0.disk.most(),
+            short: self.0.disk.short(),
         }
     }
 
@@ -257,6 +259,8 @@ pub struct Use {
     pub most_memory: u64,
     pub disk: u64,
     pub most_disk: u64,
+    /// Nothing is kept for the next time as long as less than this is free on the drive.
+    pub short: Option<u64>,
 }
 
 impl Shared {

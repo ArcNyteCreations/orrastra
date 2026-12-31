@@ -140,13 +140,14 @@ can show one node, each with its own place and origin.
   ever waits for memory inside a job, and nothing can lock up.
   - Once a big job waits for room, later ones that are not more urgent don't pass it.
   - A job that turns out to need more asks for it (`Bench::needs`). When there is none now, it ends, gives everything back and starts anew once there is that much. When there never is, it fails in words.
+    One that asked for nothing at the start gets none while a job at least as urgent waits for room.
   - The pieces of a big node work under its share and never ask themselves.
   - Beside the budget are the recipe, the steps to undo and what the panels read. A test holds the whole process to the budget and 300 MB.
 - **Blocks that were not used for longest go to the disk** and come back when somebody reads them.
 - **The disk is a cache in the person's own folder** (`store/src/disk.rs`), 100 GB at most until they set another limit. Blocks go into *packs* of 64 MB at most, one after the other, each with its length and sum. A torn end costs its
   last block. Each Orrastra writes files of its own and reads those of all, so several share what they made. A small log beside the packs says which result a key stands for.
 - **What took over a second to work out is kept there at once,** and what is slower to make than to read once the scene is left alone for two seconds. So it is there the next time, also after a crash. Formulas and shapes are never kept: they are made quicker than they are read.
-- **When it is full** the pack goes that was not used for longest, whole. 15% of the drive stay free of what is only kept for later. What is needed right now may use more, down to the last 1 GB, because the other way is to stop working.
+- **When it is full** the pack goes that was not used for longest, whole. 15% of the drive, or 50 GB where that is less, stay free of what is only kept for later. Without that room nothing is kept for the next time, and Memory and Disk says so. What is needed right now may use more, down to the last 1 GB, because the other way is to stop working.
 - **Anything there may be gone or wrong at any moment.** Files are never mapped and can be deleted while they are open, on Windows too. Each block is checked when it is read. One that is gone or damaged fails with `store::Lost`: its
   pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
 - **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.

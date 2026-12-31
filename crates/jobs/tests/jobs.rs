@@ -104,3 +104,30 @@ fn all_jobs_find_room_in_a_small_memory() {
     let said = told.recv_timeout(Duration::from_secs(20)).unwrap();
     assert!(said.contains("of memory at once"), "{said}");
 }
+
+/// Small jobs that come all the time and find out late that they need memory don't keep a big one waiting for ever.
+#[test]
+fn a_big_job_gets_its_turn() {
+    fn small(jobs: &Jobs, asks: u64) {
+        let mine = jobs.clone();
+        jobs.start_asking(asks, "Small", Urgency::View, move |job| {
+            let asks = match job.needs(100) {
+                Ok(()) => 0,
+                Err(_) => 100, // it starts anew, as a node does
+            };
+            std::thread::sleep(Duration::from_millis(2));
+            if !job.stopped() {
+                small(&mine, asks);
+            }
+            Ok(())
+        });
+    }
+    let jobs = Jobs::new(4, &Budget::new(1000));
+    (0..16).for_each(|_| small(&jobs, 0));
+    std::thread::sleep(Duration::from_millis(20));
+    let (tell, told) = channel();
+    jobs.start_asking(1000, "Big", Urgency::View, move |_| Ok(tell.send(())?));
+    let began = told.recv_timeout(Duration::from_secs(10));
+    jobs.end();
+    began.expect("the big one never began");
+}

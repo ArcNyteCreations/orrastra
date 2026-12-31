@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use orrastra_scene::{Map, Value};
-use orrastra_store::{Budget, Store, memory, size};
+use orrastra_store::{Budget, Store, drive, memory, size};
 
 use crate::{Desk, Urgency, lock};
 
@@ -104,7 +104,13 @@ impl Memory {
             std::env::temp_dir().join(format!("orrastra-{:016x}", u64::from_le_bytes(chance)))
         });
         Memory {
-            store: Store::new(results, folder.is_some(), &Budget::new(limits.memory), limits.disk),
+            store: Store::new(
+                results,
+                folder.is_some(),
+                &Budget::new(limits.memory),
+                limits.disk,
+                drive,
+            ),
             limits: Mutex::new(limits),
             file,
         }

@@ -3,7 +3,8 @@
 //! a log that says which result a key stands for. All of it may be gone at any moment, because someone cleared it, and nothing
 //! but time is lost then.
 //!
-//! Locks are taken in this order: `writer`, `looker`, `index`, those of a pack.
+//! Locks are taken in this order: `writer`, `looker`, the `blocks` of a pack, `index`. Nobody takes another while they hold one that
+//! is not named here.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -16,12 +17,14 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 
 use crate::pack_file::{self, FIRST, Place, read_at, write_at};
-use crate::{Sum, lock, size, system};
+use crate::{Drive, Sum, lock, size};
 
 /// A pack that has this much gets no more. One is cleared as a whole, so small ones give room back sooner.
 const FULL: u64 = 64 << 20;
 /// Of the drive. Results that are only kept for later never take the last of it.
 const FREE: u64 = 15; // percent
+/// And no more than this, or a big drive would count as full with hundreds of GB free.
+const FREE_MOST: u64 = 50 << 30;
 /// What even the results that are needed now leave free, so that the person can still save.
 const LAST: u64 = 1 << 30;
 const OPEN: usize = 300; // files at a time; some systems allow a thousand
@@ -37,6 +40,10 @@ pub(crate) struct Disk {
     name: String,
     /// Kept when the program ends, for the next time.
     stays: bool,
+    /// Says how much room a drive has.
+    drive: fn(&Path) -> Option<Drive>,
+    /// What had to be free on the drive when it was looked at last and was not, or 0.
+    short: AtomicU64,
     most: AtomicU64,
     used: AtomicU64,
     writer: Mutex<Writer>,
@@ -138,13 +145,15 @@ impl Pack {
 }
 
 impl Disk {
-    pub fn new(folder: PathBuf, stays: bool, most: u64) -> Disk {
+    pub fn new(folder: PathBuf, stays: bool, most: u64, drive: fn(&Path) -> Option<Drive>) -> Disk {
         let mut chance = [0; 8];
         getrandom::fill(&mut chance).expect("every system we run on has a source of chance");
         Disk {
             folder,
             name: format!("{:016x}", u64::from_le_bytes(chance)),
             stays,
+            drive,
+            short: AtomicU64::new(0),
             most: AtomicU64::new(most),
             used: AtomicU64::new(0),
             writer: Mutex::default(),
@@ -301,8 +310,14 @@ impl Disk {
 
     /// Whether the drive has room for results that nobody may ever ask for again.
     pub fn has_room(&self) -> bool {
-        let drive = system::drive(&self.folder);
-        self.stays && drive.is_none_or(|drive| drive.free > drive.all / 100 * FREE)
+        let short = (self.drive)(&self.folder).filter(|d| d.free <= leave(d));
+        self.short.store(short.as_ref().map_or(0, leave), Ordering::Relaxed);
+        self.stays && short.is_none()
+    }
+
+    /// How much has to be free on the drive before anything is kept for the next time, when that was not so a moment ago.
+    pub fn short(&self) -> Option<u64> {
+        Some(self.short.load(Ordering::Relaxed)).filter(|short| *short > 0)
     }
 
     /// Notes what a key stands for. All its blocks have to be here already.
@@ -334,6 +349,7 @@ impl Disk {
         if !self.stays || looker.last.is_some_and(|last| last.elapsed() < LOOK) {
             return;
         }
+        self.has_room();
         let first = looker.last.is_none();
         let files = files(&self.folder, false).unwrap_or_default(); // the whole folder may be gone
         for file in files.iter().filter(|f| f.is("pack") && !f.name.starts_with(&self.name)) {
@@ -367,13 +383,13 @@ impl Disk {
             .collect();
         self.gone(&mut looker, &gone);
         self.used.store(files.iter().map(|f| f.long).sum(), Ordering::Relaxed);
-        if first {
-            self.adopt(&files);
-        }
         looker.last = Some(Instant::now());
         drop(looker);
-        // Someone cleared the folder: what comes now goes where others find it.
         let mut writer = lock(&self.writer);
+        if first {
+            self.adopt(&writer, &files);
+        }
+        // Someone cleared the folder: what comes now goes where others find it.
         if writer.now.as_ref().is_some_and(|now| !now.pack.path.exists()) {
             writer.now = None;
         }
@@ -422,8 +438,9 @@ impl Disk {
         }
     }
 
-    /// Takes over the logs of those that ended, without what is gone, so there is not one more file for each start.
-    fn adopt(&self, files: &[Entry]) {
+    /// Takes over the logs of those that ended, without what is gone, so there is not one more file for each start. It writes to
+    /// our own log, so only who has the writer may.
+    fn adopt(&self, _writer: &Writer, files: &[Entry]) {
         let Some(_only) = self.alone() else { return };
         for log in files
             .iter()
@@ -460,19 +477,19 @@ impl Disk {
             return Ok(());
         };
         let mut used: u64 = all.iter().map(|f| f.long).sum();
-        let mut drive = system::drive(&self.folder);
+        let mut drive = (self.drive)(&self.folder);
         let most = self.most();
         if let Some(_only) = self.alone() {
             all.retain(|f| f.is("pack"));
             all.sort_by_key(|f| f.used);
             for file in all {
-                let short = drive.is_some_and(|d| d.free < d.all / 100 * FREE + more);
+                let short = drive.is_some_and(|d| d.free < leave(&d) + more);
                 if used + more <= most && !short {
                     break;
                 }
                 if self.clear_pack(looker, &file) {
                     used -= file.long;
-                    drive = drive.map(|d| system::Drive {
+                    drive = drive.map(|d| Drive {
                         free: d.free + file.long,
                         ..d
                     });
@@ -523,6 +540,7 @@ impl Disk {
         let freed = files.iter().map(|f| f.long).sum();
         left -= freed;
         self.used.store(left, Ordering::Relaxed);
+        self.has_room();
         Ok(freed)
     }
 
@@ -543,6 +561,11 @@ impl Drop for Disk {
             let _ = fs::remove_dir_all(&self.folder);
         }
     }
+}
+
+/// What stays free on a drive of what is only kept for later.
+fn leave(drive: &Drive) -> u64 {
+    (drive.all / 100 * FREE).min(FREE_MOST)
 }
 
 struct Entry {

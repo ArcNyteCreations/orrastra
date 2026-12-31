@@ -31,7 +31,7 @@ impl Works {
 
     pub fn in_folder(folder: &Path, stays: bool, threads: usize, hold: u64, more: &'static [NodeCode]) -> Works {
         let budget = Budget::new(hold);
-        let store = Store::new(folder.into(), stays, &budget, 1 << 40);
+        let store = Store::new(folder.into(), stays, &budget, 1 << 40, |_| None);
         let jobs = Jobs::new(threads, &budget);
         Works {
             engine: Engine::new(&jobs, &store, more, || {}),

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use orrastra_geometry::{Domain, Formula};
 use orrastra_nodes::{NodeCode, Sort, Want, Wrong};
 use orrastra_scene::Scene;
+use orrastra_store::{Budget, Drive, Store};
 
 use works::{Works, bytes_of, node, want, wire};
 
@@ -247,4 +248,37 @@ fn a_full_disk_is_said_in_words() {
     works.store.limit(12 << 20, 1 << 40).unwrap();
     assert!(works.work(&scene, ["last"]).wrong.is_empty());
     assert!(MADE.load(Ordering::Relaxed) > 0);
+}
+
+/// Results for the next time never take the last of a drive, and a person can see why none are kept.
+#[test]
+fn nothing_is_kept_on_a_drive_that_is_almost_full() {
+    const GB: u64 = 1 << 30;
+    let folder = tempfile::tempdir().unwrap();
+    let budget = Budget::new(GB);
+    let on = |room| Store::new(folder.path().into(), true, &budget, 100 * GB, room);
+    let full = on(|_| {
+        Some(Drive {
+            free: 40 * GB,
+            all: 4000 * GB,
+        })
+    });
+    assert!(!full.keeps());
+    assert_eq!(full.use_now().short, Some(50 * GB));
+    let small = on(|_| {
+        Some(Drive {
+            free: 14 * GB,
+            all: 100 * GB,
+        })
+    });
+    assert!(!small.keeps());
+    // less than 15%, and still a lot
+    let big = on(|_| {
+        Some(Drive {
+            free: 500 * GB,
+            all: 4000 * GB,
+        })
+    });
+    assert!(big.keeps());
+    assert_eq!(big.use_now().short, None);
 }

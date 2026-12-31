@@ -156,7 +156,15 @@ impl Inside {
             row.cut_right(196.0);
             level(ui, row, "Undo", undo, undo_most);
             let help = "Results beyond the memory go to the disk. Those that took long stay there for the next time.";
-            ui.label(inner.top(26.0), help, Face::Plain, t::SMALL, t::TEXT_FAINT);
+            let (text, color) = match used.short {
+                None => (help.into(), t::TEXT_FAINT),
+                Some(short) => {
+                    let short = size(short);
+                    let why = format!("Nothing is kept for the next time: less than {short} are free on the drive");
+                    (why, t::WARNING)
+                }
+            };
+            ui.label(inner.top(26.0), &text, Face::Plain, t::SMALL, color);
             inner.top(8.0);
             let head = "What takes the most. Click one to pick it and change its settings";
             ui.label(inner.top(22.0), head, Face::Plain, t::BODY, t::TEXT_SOFT);
