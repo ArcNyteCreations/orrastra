@@ -53,6 +53,8 @@ pub struct Bodies {
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
     later: bool,
+    /// See [`Surfaces::number`].
+    number: u64,
 }
 
 /// What came out of the node.
@@ -228,6 +230,7 @@ impl Parts {
         let (mut waits, mut settled, mut unmeshed) = (false, true, false);
         let mut less = [0; 2];
         let mut behind = HashSet::new();
+        let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
         let seen = seen(scene, time).map(|(id, object)| {
@@ -320,7 +323,21 @@ impl Parts {
             if shape.waits() && before.is_some() {
                 waits |= before.is_some_and(|before| before.place != place);
                 behind.insert(id.clone());
-                all.extend(before.cloned());
+                // while a hand goes on dragging, each value it was at is shown as soon as it is ready
+                let newer = before.and_then(|before| Some((before, surfaces.since(before.shape.number, node)?)));
+                if let Some((before, from)) = newer.filter(|(before, _)| before.node == *node) {
+                    let shape = match newer_shapes.get(node) {
+                        Some(shape) => Arc::clone(shape),
+                        None => Arc::new(Bodies::of(from, &mut HashSet::new(), surfaces, bench)?),
+                    };
+                    newer_shapes.insert(node, shape.clone());
+                    all.push(Arc::new(Part {
+                        shape,
+                        ..Part::clone(before)
+                    }));
+                } else {
+                    all.extend(before.cloned());
+                }
                 continue;
             }
             less[1] += usize::from(shape.wrong);
@@ -409,6 +426,12 @@ impl Parts {
     /// Whether it shows this moment, with a mesh of each shape that is drawn as one.
     pub fn shows(&self, version: u64, time: Time) -> bool {
         self.of == (version, time) && !self.unmeshed
+    }
+
+    /// The nodes whose geometry is not ready, and that geometry.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = (&Name, &Source)> {
+        let all = self.shapes.iter().filter(|(_, shape)| shape.later && shape.waits());
+        all.map(|(node, shape)| (node, &shape.from))
     }
 
     fn empty(&self, id: &Name) -> Option<&Empty> {
@@ -641,7 +664,7 @@ impl Bodies {
         self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_lost)
     }
 
-    fn new(from: &Source) -> Bodies {
+    fn new(from: &Source, surfaces: &Surfaces) -> Bodies {
         Bodies {
             bodies: vec![],
             partly: false,
@@ -650,6 +673,7 @@ impl Bodies {
             from: from.clone(),
             surfaces: vec![],
             later: false,
+            number: surfaces.number,
         }
     }
 
@@ -660,7 +684,7 @@ impl Bodies {
             None if !surfaces.is_quick(geometry) => {
                 return Ok(Bodies {
                     later: true,
-                    ..Bodies::new(from)
+                    ..Bodies::new(from, surfaces)
                 });
             }
             None => surfaces.make(geometry, bench)?,
@@ -671,7 +695,7 @@ impl Bodies {
             return Ok(Bodies {
                 wrong: true,
                 later,
-                ..Bodies::new(from)
+                ..Bodies::new(from, surfaces)
             });
         };
         let placed = levels.bounds().map(|bounds| Placed {
@@ -684,7 +708,7 @@ impl Bodies {
             partly: levels.partly,
             lost: levels.lost.clone(),
             later,
-            ..Bodies::new(from)
+            ..Bodies::new(from, surfaces)
         })
     }
 
@@ -737,7 +761,7 @@ impl Bodies {
             bodies: placed,
             partly,
             surfaces: meshes,
-            ..Bodies::new(from)
+            ..Bodies::new(from, surfaces)
         })
     }
 }

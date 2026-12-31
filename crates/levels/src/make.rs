@@ -13,7 +13,7 @@ use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Geometry};
 use orrastra_store::{Block, Bytes, Store};
 
 use crate::record;
-use crate::soup::{KINDS, MeshPoint, Soup, V3};
+use crate::soup::{KINDS, MeshPoint, Soup, V3, morton};
 use crate::spill::{HEAP, Heap, heaps, read};
 use crate::{Group, Levels, Patch, Spot};
 
@@ -43,10 +43,26 @@ struct Node {
     finer: Vec<Node>,
 }
 
-/// A branch, and its mesh for the one above it, counted from where the geometry counts.
+/// A branch, and what is shown for it, counted from where the geometry counts: a mesh, and some of the copies.
 struct Branch {
     node: Node,
     soup: Soup,
+    crowd: Vec<Stand>,
+}
+
+/// A copy that stands for others around it too, and is larger for that.
+#[derive(Clone)]
+struct Stand {
+    /// A few triangles that look like its thing, and how far they are from it.
+    what: Arc<(Soup, f32)>,
+    turn: Turn,
+    place: [f64; 3],
+    /// The middle of its thing's lowest side, where it stands: it grows from there.
+    foot: [f64; 3],
+    /// How long it is from corner to corner.
+    long: f64,
+    /// No length grows more than this.
+    stretch: f64,
 }
 
 /// A copy, or where one is to be.
@@ -173,10 +189,9 @@ impl Maker {
         }
         let root = match roots.len() {
             0 | 1 => roots.pop(),
-            _ => Some(above(&bench.store, roots, MESH, false)?),
+            _ => Some(above(&bench.store, roots, MESH)?),
         };
-        let quick = !things.is_empty();
-        let root = root.map(|root| coarser(&bench.store, root, quick)).transpose()?;
+        let root = root.map(|root| coarser(&bench.store, root)).transpose()?;
         let levels = Levels::laid_out(root, things, partly);
         if let Some(name) = geometry.whole.get(LOST).filter(|c| c.kind == ColumnKind::Text) {
             let at = levels.patches.first().map_or([0.0; 3], |patch| patch.middle);
@@ -208,7 +223,7 @@ impl Maker {
                 false => Some(grown(&bench.store, all, false, &|| bench.job.check())?),
             }
         };
-        let root = root.map(|root| coarser(&bench.store, root, false)).transpose()?;
+        let root = root.map(|root| coarser(&bench.store, root)).transpose()?;
         Ok(Levels::laid_out(root, vec![], false))
     }
 }
@@ -241,16 +256,16 @@ impl Levels {
     }
 
     /// A few triangles that look like it from far away, counted as it counts, and how far they are from it.
-    fn far(&self) -> Result<&(Soup, f32)> {
+    fn far(&self) -> Result<&Arc<(Soup, f32)>> {
         if let Some(known) = self.far.get() {
             return Ok(known);
         }
         let mut far = (Soup::default(), 0.0);
         if let Some(patch) = self.patches.first() {
             far.0 = self.read(0)?.soup();
-            far.1 = patch.error + far.0.fewer(FAR, false);
+            far.1 = patch.error + far.0.fewer(FAR);
         }
-        Ok(self.far.get_or_init(|| far))
+        Ok(self.far.get_or_init(|| Arc::new(far)))
     }
 }
 
@@ -450,17 +465,17 @@ where
     let is_part = heaps.len() > 1;
     let roots = bench.job.share(heaps.len(), move |i| {
         let grown = grown::<N>(&store, read(&heaps[i])?, is_part, &|| job.check())?;
-        Ok(grown.node) // of thousands, the meshes would be too much
+        Ok((grown.node, vec![])) // of thousands, the meshes would be too much
     })?;
-    joined(bench, roots, MESH, false)
+    joined(bench, roots, MESH)
 }
 
 /// Ever fewer branches above these, until there is one. They lie together in their order.
-fn joined(bench: &Bench, mut nodes: Vec<Node>, most: usize, quick: bool) -> Result<Option<Branch>> {
+fn joined(bench: &Bench, mut nodes: Vec<(Node, Vec<Stand>)>, most: usize) -> Result<Option<Branch>> {
     while nodes.len() > 1 {
         let many = nodes.len().div_ceil(WIDE);
         let mut left = nodes.into_iter();
-        let groups = (0..many).map(|_| Mutex::new(Some(left.by_ref().take(WIDE).collect::<Vec<Node>>())));
+        let groups = (0..many).map(|_| Mutex::new(Some(left.by_ref().take(WIDE).collect::<Vec<_>>())));
         let (groups, store) = (groups.collect::<Vec<_>>(), bench.store.clone());
         nodes = bench.job.share(many, move |i| {
             let taken = groups[i].lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -469,25 +484,43 @@ fn joined(bench: &Bench, mut nodes: Vec<Node>, most: usize, quick: bool) -> Resu
                 return Ok(finer.remove(0));
             }
             let finer = finer.into_iter().map(Branch::read).collect::<Result<_>>()?;
-            Ok(above(&store, finer, most, quick)?.node)
+            let above = above(&store, finer, most)?;
+            Ok((above.node, above.crowd))
         })?;
     }
     nodes.pop().map(Branch::read).transpose()
 }
 
 impl Branch {
-    fn read(node: Node) -> Result<Branch> {
+    /// How many triangles, lines and dots.
+    fn many(&self) -> usize {
+        self.soup.many() + self.crowd.iter().map(Stand::many).sum::<usize>()
+    }
+
+    /// Its mesh is read again, if it is one.
+    fn read((node, crowd): (Node, Vec<Stand>)) -> Result<Branch> {
+        if !crowd.is_empty() {
+            let soup = Soup::default();
+            return Ok(Branch { node, soup, crowd });
+        }
         let bytes = node.block.read()?;
         let soup = crate::Held {
             patch: node.patch,
             bytes,
         }
         .soup();
-        Ok(Branch { node, soup })
+        Ok(Branch { node, soup, crowd })
     }
 
-    /// A patch with this mesh, which is `error` away from what it stands for. `bounds` holds all of that.
-    fn new(store: &Store, soup: Soup, bounds: [[f64; 3]; 2], error: f32, more: More) -> Result<Branch> {
+    /// A patch that shows this, which is `error` away from what it stands for. `bounds` holds all of that.
+    fn new(
+        store: &Store,
+        soup: Soup,
+        crowd: Vec<Stand>,
+        bounds: [[f64; 3]; 2],
+        error: f32,
+        more: More,
+    ) -> Result<Branch> {
         let [low, high] = bounds;
         let middle: [f64; 3] = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
         // a hair wider than it is as 64 bits have it
@@ -498,6 +531,7 @@ impl Branch {
             })
         };
         let mut drawn = soup.clone();
+        crowd.iter().for_each(|one| drawn.add(&one.soup()));
         for p in drawn.parts.iter_mut().flat_map(|part| &mut part.points) {
             p.at = std::array::from_fn(|k| (f64::from(p.at[k]) - middle[k]) as f32);
         }
@@ -538,7 +572,7 @@ impl Branch {
             block: store.put(&bytes)?,
             finer: more.finer,
         };
-        Ok(Branch { node, soup })
+        Ok(Branch { node, soup, crowd })
     }
 }
 
@@ -551,44 +585,157 @@ struct More {
     groups: Vec<Group>,
 }
 
+impl Stand {
+    fn soup(&self) -> Soup {
+        let away = for_normals(&self.turn);
+        self.what.0.placed(
+            |p| {
+                let p = turned(&self.turn, p.map(f64::from));
+                std::array::from_fn(|k| (self.place[k] + p[k]) as f32)
+            },
+            |n| turned(&away, n.map(f64::from)).map(|x| x as f32),
+            volume(&self.turn) < 0.0,
+        )
+    }
+
+    fn many(&self) -> usize {
+        self.what.0.many()
+    }
+
+    /// So many times as long.
+    fn grow(&mut self, much: f64) {
+        let foot = turned(&self.turn, self.foot);
+        self.place = std::array::from_fn(|k| self.place[k] + foot[k] * (1.0 - much));
+        self.turn = self.turn.map(|row| row.map(|x| x * much));
+        self.long *= much;
+        self.stretch *= much;
+    }
+}
+
+/// How far a crowd is from what it stands for.
+fn off(crowd: &[Stand]) -> f32 {
+    crowd
+        .iter()
+        .map(|one| one.what.1 * one.stretch as f32)
+        .fold(0.0, f32::max)
+}
+
+/// Leaves out some, so that those left have at most about so many triangles, and makes those larger: together they cover as much
+/// as all did, in the same colors. A mesh made of all of them can't do that, as what is small and stands alone is lost first.
+/// (Cook et al. 2007, Stochastic Simplification of Aggregate Detail.) Gives how far it is from what it was.
+fn fewer(crowd: &mut Vec<Stand>, most: usize) -> f32 {
+    if crowd.iter().map(Stand::many).sum::<usize>() <= most {
+        return off(crowd);
+    }
+    let ends = crowd.iter().fold([[f64::MAX; 3], [f64::MIN; 3]], |[low, high], one| {
+        [
+            std::array::from_fn(|k| low[k].min(one.place[k])),
+            std::array::from_fn(|k| high[k].max(one.place[k])),
+        ]
+    });
+    let wide = (0..3).map(|k| ends[1][k] - ends[0][k]).fold(0.0, f64::max);
+    // lines and dots are as thin as before when they are larger, so of them it counts how far apart they are
+    let apart = wide / (crowd.len() as f64).sqrt();
+    let area = |one: &Stand| {
+        let is_solid = !one.what.0.parts[0].corners.is_empty();
+        let long = if is_solid { one.long } else { one.long.max(apart) };
+        (long * long).max(f64::MIN_POSITIVE)
+    };
+    // what is larger than the others is left out less often: each one left stands for the same area, or for itself
+    let (mut low, mut high) = (0.0, crowd.iter().map(|one| area(one) * one.many() as f64).sum::<f64>());
+    for _ in 0..40 {
+        let each = (low + high) / 2.0;
+        let many: f64 = crowd
+            .iter()
+            .map(|one| (area(one) / each).min(1.0) * one.many() as f64)
+            .sum();
+        if many > most as f64 {
+            low = each;
+        } else {
+            high = each;
+        }
+    }
+    // evenly over the place: along a line that visits neighbors after each other
+    let key = |one: &Stand| {
+        let at = |k: usize| ((one.place[k] - ends[0][k]) / wide.max(f64::MIN_POSITIVE) * 2_097_151.0) as u32;
+        morton(std::array::from_fn(at))
+    };
+    crowd.sort_by_cached_key(key);
+    let largest = (0..crowd.len()).max_by(|a, b| area(&crowd[*a]).total_cmp(&area(&crowd[*b])));
+    let largest = crowd[largest.expect("there are some")].clone();
+    let mut sum = 0.5;
+    crowd.retain_mut(|one| {
+        let area = area(one);
+        sum += (area / high).min(1.0);
+        let stays = sum >= 1.0;
+        if stays {
+            sum -= 1.0;
+            one.grow((high / area).max(1.0).sqrt());
+        }
+        stays
+    });
+    if crowd.is_empty() {
+        crowd.push(largest);
+    }
+    // where one is this large in the picture, nobody sees which one it is
+    off(crowd) + (high.sqrt() / 4.0) as f32
+}
+
 /// One that stands for these.
-fn above(store: &Store, finer: Vec<Branch>, most: usize, quick: bool) -> Result<Branch> {
-    let mut soup = Soup::default();
+fn above(store: &Store, finer: Vec<Branch>, most: usize) -> Result<Branch> {
+    let (mut soup, mut crowd) = (Soup::default(), vec![]);
     let mut bounds = [[f64::MAX; 3], [f64::MIN; 3]];
     let mut error = 0f32;
-    for branch in &finer {
+    let mut nodes = vec![];
+    for branch in finer {
         let patch = &branch.node.patch;
         soup.add(&branch.soup);
+        crowd.extend(branch.crowd);
         error = error.max(patch.error);
         let end = |ends: [f32; 3], k: usize| patch.middle[k] + f64::from(ends[k]);
         bounds[0] = std::array::from_fn(|k| bounds[0][k].min(end(patch.low, k)));
         bounds[1] = std::array::from_fn(|k| bounds[1][k].max(end(patch.high, k)));
+        nodes.push(branch.node);
     }
     soup.tidy();
-    error += soup.fewer(most, quick);
+    let error = simpler(&mut soup, &mut crowd, error, most);
     let more = More {
-        finer: finer.into_iter().map(|branch| branch.node).collect(),
+        finer: nodes,
         ..More::default()
     };
-    Branch::new(store, soup, bounds, error, more)
+    Branch::new(store, soup, crowd, bounds, error, more)
+}
+
+/// Both together have at most about so many triangles then. They were `error` away. Gives how far it is now.
+fn simpler(soup: &mut Soup, crowd: &mut Vec<Stand>, error: f32, most: usize) -> f32 {
+    let own = soup.many();
+    let all = own + crowd.iter().map(Stand::many).sum::<usize>();
+    if all <= most {
+        return error;
+    }
+    let share = (own * most / all).max(1);
+    let soft = error + soup.fewer(share);
+    // those of a crowd were not moved, however many times some were left out
+    soft.max(fewer(crowd, most - share.min(most - 1)))
 }
 
 /// With ever coarser ones above it, for where it is only a few pixels wide.
-fn coarser(store: &Store, mut root: Branch, quick: bool) -> Result<Branch> {
+fn coarser(store: &Store, mut root: Branch) -> Result<Branch> {
     loop {
         let patch = &root.node.patch;
         let size = (0..3)
             .map(|k| (patch.high[k] - patch.low[k]).powi(2))
             .sum::<f32>()
             .sqrt();
-        let many = root.soup.many();
-        if many <= FAR || patch.error > size / 8.0 {
+        let many = root.many();
+        if many <= FAR || root.crowd.is_empty() && patch.error > size / 8.0 {
             return Ok(root);
         }
-        let mut soup = root.soup.clone();
-        let error = patch.error + soup.fewer((many / WIDE).max(FAR), quick);
+        let (mut soup, mut crowd) = (root.soup.clone(), root.crowd.clone());
+        let error = simpler(&mut soup, &mut crowd, patch.error, (many / WIDE).max(FAR));
         let kinds = |soup: &Soup| soup.parts.each_ref().map(|part| part.corners.is_empty());
-        if 4 * soup.many() > 3 * many || kinds(&soup) != kinds(&root.soup) {
+        let left = soup.many() + crowd.iter().map(Stand::many).sum::<usize>();
+        if 4 * left > 3 * many || kinds(&soup) != kinds(&root.soup) {
             return Ok(root); // it doesn't get any simpler
         }
         let end = |end: V3| -> [f64; 3] { std::array::from_fn(|k| patch.middle[k] + f64::from(end[k])) };
@@ -597,7 +744,7 @@ fn coarser(store: &Store, mut root: Branch, quick: bool) -> Result<Branch> {
             finer: vec![root.node],
             ..More::default()
         };
-        root = Branch::new(store, soup, bounds, error, more)?;
+        root = Branch::new(store, soup, crowd, bounds, error, more)?;
     }
 }
 
@@ -665,7 +812,7 @@ fn grown<const N: usize>(
     if N == 1 && middles.len() <= MESH {
         // points on top of each other stay as many as they are
         let bounds = soup.bounds().expect("there are some").map(|end| end.map(f64::from));
-        return Branch::new(store, soup, bounds, 0.0, More::default());
+        return Branch::new(store, soup, vec![], bounds, 0.0, More::default());
     }
     if N > 1 {
         soup.tidy();
@@ -731,7 +878,7 @@ impl Growing<'_> {
         let leaf = match tree {
             Split::Many(finer) => {
                 let finer = finer.iter().map(|one| self.branch(one)).collect::<Result<_>>()?;
-                return above(self.store, finer, MESH, false);
+                return above(self.store, finer, MESH);
             }
             Split::Leaf(range) => &self.order[range.clone()],
         };
@@ -753,7 +900,7 @@ impl Growing<'_> {
         }
         let bounds = soup.bounds().expect("a leaf is not empty");
         let bounds = bounds.map(|end| end.map(f64::from));
-        Branch::new(self.store, soup, bounds, 0.0, More::default())
+        Branch::new(self.store, soup, vec![], bounds, 0.0, More::default())
     }
 }
 
@@ -775,7 +922,7 @@ fn spread(bench: &Bench, geometry: &Arc<Geometry>, things: &[Arc<Levels>], bound
         }
         let small = |patch: &&Patch| patch.counts.iter().map(|c| c[1]).sum::<u32>() < 3 * STAND as u32;
         let whole = match thing.patches.get(i).filter(|patch| patch.is_all()).filter(small) {
-            Some(_) => Some(thing.read(i)?.soup()),
+            Some(_) => Some(Arc::new((thing.read(i)?.soup(), 0.0))),
             None => None,
         };
         thing.far()?;
@@ -824,16 +971,17 @@ fn spread(bench: &Bench, geometry: &Arc<Geometry>, things: &[Arc<Levels>], bound
     let heaps: Arc<Vec<Heap>> = Arc::new(heaps(bench, blocks, bounds, each)?);
     let job = bench.job.clone();
     let roots = bench.job.share(heaps.len(), move |i| {
-        Ok(from.grown(&read(&heaps[i])?, &|| job.check())?.node)
+        let grown = from.grown(&read(&heaps[i])?, &|| job.check())?;
+        Ok((grown.node, grown.crowd))
     })?;
-    joined(bench, roots, STAND, true)
+    joined(bench, roots, STAND)
 }
 
 struct Spreading {
     store: Store,
     things: Vec<Arc<Levels>>,
     /// Each thing itself, if it is small.
-    whole: Vec<Option<Soup>>,
+    whole: Vec<Option<Arc<(Soup, f32)>>>,
 }
 
 impl Spreading {
@@ -848,7 +996,7 @@ impl Spreading {
         let leaf = match tree {
             Split::Many(finer) => {
                 let finer = finer.iter().map(|one| self.branch(all, order, one, check));
-                return above(&self.store, finer.collect::<Result<_>>()?, STAND, true);
+                return above(&self.store, finer.collect::<Result<_>>()?, STAND);
             }
             Split::Leaf(range) => &order[range.clone()],
         };
@@ -857,14 +1005,13 @@ impl Spreading {
         leaf.sort_by_key(|one| one.thing);
         let many = |one: &&Placed| {
             let whole = self.whole[one.thing as usize].as_ref();
-            whole.map_or(usize::MAX / COPIES, Soup::many)
+            whole.map_or(usize::MAX / COPIES, |whole| whole.0.many())
         };
         // a few small things are one mesh as they are
         let as_it_is = leaf.iter().map(many).sum::<usize>() <= STAND;
         let mut more = More::default();
-        let mut soup = Soup::default();
+        let mut crowd = vec![];
         let mut bounds = [[f64::MAX; 3], [f64::MIN; 3]];
-        let mut error = 0f32;
         for one in leaf {
             let thing = &self.things[one.thing as usize];
             let patch = &thing.patches[0];
@@ -882,21 +1029,22 @@ impl Spreading {
                 bounds[1] = std::array::from_fn(|k| bounds[1][k].max(corner[k]));
             }
             // no length grows more than this
-            let stretch = turn.iter().flatten().map(|x| x * x).sum::<f64>().sqrt() as f32;
-            let (far, off) = match &self.whole[one.thing as usize] {
-                Some(whole) if as_it_is => (whole, 0.0),
-                _ => {
-                    let far = thing.far()?;
-                    (&far.0, far.1)
-                }
+            let stretch = turn.iter().flatten().map(|x| x * x).sum::<f64>().sqrt();
+            let what = match &self.whole[one.thing as usize] {
+                Some(whole) if as_it_is => whole,
+                _ => thing.far()?,
             };
-            error = error.max(off * stretch);
-            let away = for_normals(&turn);
-            soup.add(&far.placed(
-                |p| there(p.map(f64::from)).map(|x| x as f32),
-                |n| turned(&away, n.map(f64::from)).map(|x| x as f32),
-                volume(&turn) < 0.0,
-            ));
+            let across = turned(&turn, std::array::from_fn(|k| high[k] - low[k]));
+            let foot = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0, low[2]];
+            crowd.push(Stand {
+                what: what.clone(),
+                turn,
+                place,
+                foot,
+                long: across.iter().map(|x| x * x).sum::<f64>().sqrt(),
+                stretch,
+            });
+            let stretch = stretch as f32;
             match more.groups.last_mut().filter(|group| group.thing == one.thing) {
                 Some(group) => {
                     group.many += 1;
@@ -911,8 +1059,8 @@ impl Spreading {
             }
             more.copies.push((one.id, turn, there(patch.middle)));
         }
-        error += soup.fewer(STAND, true);
-        Branch::new(&self.store, soup, bounds, error, more)
+        let error = fewer(&mut crowd, STAND);
+        Branch::new(&self.store, Soup::default(), crowd, bounds, error, more)
     }
 }
 

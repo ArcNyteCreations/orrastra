@@ -36,7 +36,7 @@ pub struct Levels {
     /// Copies in it lie deeper in each other than is shown.
     pub partly: bool,
     /// A few triangles that look like it from far away, and how far they are from it.
-    far: OnceLock<(Soup, f32)>,
+    far: OnceLock<Arc<(Soup, f32)>>,
 }
 
 /// One branch of the tree. Lengths are in meters.

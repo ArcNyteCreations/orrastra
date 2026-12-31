@@ -174,8 +174,8 @@ impl Part {
         long / (1u64 << level) as f32 * 3f32.sqrt()
     }
 
-    /// Fewer triangles, and how far the surface is from where it was. `quick` is for many small things beside each other.
-    fn simplify(&mut self, most: usize, quick: bool) -> f32 {
+    /// Fewer triangles, and how far the surface is from where it was.
+    fn simplify(&mut self, most: usize) -> f32 {
         let many = self.corners.len() / 3;
         if many <= most {
             return 0.0;
@@ -184,9 +184,7 @@ impl Part {
         let points = VertexDataAdapter::new(bytes, size_of::<MeshPoint>(), 0).expect("whole points");
         let mut error = 0f32;
         let options = SimplifyOptions::ErrorAbsolute | SimplifyOptions::Prune;
-        let mut left = if quick {
-            self.corners.clone()
-        } else if self.points.iter().any(|p| p.normal != NONE) {
+        let mut left = if self.points.iter().any(|p| p.normal != NONE) {
             let normals: Vec<V3> = self.points.iter().map(|p| p.normal().unwrap_or_default()).collect();
             meshopt::simplify_with_attributes_and_locks(
                 &self.corners,
@@ -259,7 +257,7 @@ impl Soup {
     }
 
     /// At most about so many are left. Gives how far it is from what it was.
-    pub fn fewer(&mut self, most: usize, quick: bool) -> f32 {
+    pub fn fewer(&mut self, most: usize) -> f32 {
         let many = self.many();
         if many <= most {
             return 0.0;
@@ -269,7 +267,7 @@ impl Soup {
             let own = part.corners.len() / kind;
             let most = (own * most / many).max(1);
             error = error.max(match kind {
-                3 => part.simplify(most, quick),
+                3 => part.simplify(most),
                 _ => part.thin(kind, most),
             });
         }

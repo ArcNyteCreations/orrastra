@@ -141,7 +141,8 @@ pub(crate) fn is_near(levels: &Levels, place: &Matrix, from: V3, ray: &Wide) -> 
             grow: 0.0,
         };
         corners(&held, &mut |kind, ends| {
-            if found {
+            // the mesh of a patch with copies only stands for them
+            if found || patch.copies > 0 {
                 return;
             }
             let [a, b, c] = ends.map(there);

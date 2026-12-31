@@ -22,8 +22,8 @@ use crate::viewer::Field;
 const SLAB: u64 = 16 << 20;
 /// Whatever lies in one begins at a multiple of this.
 const GRAIN: u64 = 1024;
-/// So much is brought to the card for one picture. Copying more would hold the window up.
-const AT_ONCE: u64 = 16 << 20;
+/// So much is brought to the card for one picture. Copying more would hold the window up while someone turns the view.
+const AT_ONCE: u64 = 8 << 20;
 /// A job reads so much from the disk, and so many of them do so side by side.
 const LOAD: u64 = 4 << 20;
 const LOADS: usize = 4;
@@ -286,12 +286,12 @@ impl Pool {
         sort: &orrastra_gpu::Compute,
     ) -> Result<(bool, bool)> {
         wanted.sort_by(|a, b| b.first().total_cmp(&a.first()));
-        let (mut data, mut copies) = (vec![], vec![]);
+        let (mut data, mut copies) = (0, vec![]);
         let (mut sorts, mut looks) = (vec![], 0);
         let (mut to_load, mut keep) = (vec![], HashMap::default());
         let (mut came, mut fits) = (false, true);
         for want in wanted {
-            if self.brought + data.len() as u64 > AT_ONCE {
+            if self.brought + data > AT_ONCE {
                 if let Wanted::Patch { block, .. } = &want
                     && let Some(bytes) = self.arrived.remove(&block.sum())
                 {
@@ -299,7 +299,6 @@ impl Pool {
                 }
                 continue;
             }
-            let start = data.len();
             match want {
                 Wanted::Patch {
                     block, patch, spots, ..
@@ -318,8 +317,8 @@ impl Pool {
                             fits = false;
                             continue;
                         };
-                        data.extend_from_slice(&held.bytes[..long as usize]);
-                        copies.push((start, there.slab, there.at, long));
+                        data += long;
+                        copies.push((Copied::Patch(held.bytes.clone(), long as usize), there.slab, there.at));
                         let groups = held.groups().into();
                         let spots = None;
                         self.patches.insert(sum, PatchThere { there, groups, spots });
@@ -338,7 +337,7 @@ impl Pool {
                         fits = false;
                         continue;
                     };
-                    data.extend_from_slice(body.data());
+                    let mut all = body.data().to_vec();
                     let field = Field {
                         steps: there.address,
                         cells: there.address + steps as u64,
@@ -350,14 +349,15 @@ impl Pool {
                     if body.sorts() {
                         looks += many;
                         sorts.push(field);
-                        data.resize(start + long as usize, 0);
+                        all.resize(long as usize, 0);
                     } else {
                         // every step matters everywhere, after "nothing here yet"; without seams the value grows as the distance
                         let cell = [(1u32 << body.many) - 1, 0, 0, 0, 1.0e6f32.to_bits(), 1.0f32.to_bits()];
                         let cells = bytemuck::cast_slice(&cell).repeat(body.cells.many() as usize);
-                        data.extend_from_slice(&cells);
+                        all.extend_from_slice(&cells);
                     }
-                    copies.push((start, there.slab, there.at, long));
+                    data += long;
+                    copies.push((Copied::Recipe(all), there.slab, there.at));
                     self.recipes.insert(body, (there, field));
                 }
             }
@@ -365,13 +365,16 @@ impl Pool {
         }
         self.arrived = keep;
         self.load(to_load);
-        self.brought += data.len() as u64;
-        if !data.is_empty() {
-            let from = Buffer::of(&self.card, &data)?;
-            for (start, slab, at, long) in copies {
-                let to = &self.slabs[slab].as_ref().expect("it was just taken").buffer;
-                work.copy(&from, start as u64, to, at, long);
-            }
+        self.brought += data;
+        if !copies.is_empty() {
+            work.bring(copies.iter().map(|(what, slab, at)| {
+                let to = &self.slabs[*slab].as_ref().expect("it was just taken").buffer;
+                let bytes = match what {
+                    Copied::Patch(bytes, long) => &bytes[..*long],
+                    Copied::Recipe(all) => all,
+                };
+                (bytes, to, *at)
+            }))?;
         }
         for field in sorts {
             let told = crate::viewer::Told::of(field);
@@ -477,6 +480,13 @@ impl Pool {
             self.jobs.start("", "Loading what is seen", Urgency::View, work, |_| {});
         }
     }
+}
+
+/// Something on its way to the card.
+enum Copied {
+    /// So many bytes of a patch, from the first on.
+    Patch(Arc<Bytes>, usize),
+    Recipe(Vec<u8>),
 }
 
 enum Old {

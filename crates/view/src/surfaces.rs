@@ -10,7 +10,7 @@ use anyhow::Result;
 use orrastra_field::{Change, Gauge, Mesher, Shape, ShapeKind, Spot, add, dot, sub, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_levels::{Levels, Maker, MeshPoint};
-use orrastra_scene::V3;
+use orrastra_scene::{Name, V3};
 use orrastra_store::Lost;
 
 use crate::Parts;
@@ -42,6 +42,8 @@ pub struct Surfaces {
     all: HashMap<usize, Arc<Surface>>,
     /// The same of geometry. `None`: it can't be read.
     levels: HashMap<usize, (Source, Option<Arc<Levels>>)>,
+    /// By node: the last geometry of it that was made ready here.
+    last: HashMap<Name, Source>,
     maker: Arc<Maker>,
     /// Counts up, so another number means there are new ones.
     pub number: u64,
@@ -108,8 +110,10 @@ impl Surfaces {
                 levels.insert(need.key(), (need.clone(), self.make(geometry, bench)?));
             }
         }
+        let ready = parts.waiting().filter(|(_, need)| levels.contains_key(&need.key()));
         Ok(Surfaces {
             all,
+            last: ready.map(|(node, need)| (node.clone(), need.clone())).collect(),
             levels,
             maker: self.maker.clone(),
             number: self.number + 1,
@@ -139,6 +143,11 @@ impl Surfaces {
         let (from, made) = self.levels.get(&of.key())?;
         let is_lost = made.as_ref().is_some_and(|made| made.is_lost());
         (from.same(of) && !is_lost).then(|| made.clone())
+    }
+
+    /// The last geometry of a node that is ready, if that was not there yet at this number.
+    pub(crate) fn since(&self, number: u64, node: &Name) -> Option<&Source> {
+        self.last.get(node).filter(|_| self.number > number)
     }
 
     pub(crate) fn get(&self, shape: &Arc<Shape>) -> Option<&Arc<Surface>> {

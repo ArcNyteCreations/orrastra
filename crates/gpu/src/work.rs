@@ -238,7 +238,12 @@ impl Work<'_> {
 
     /// Puts `what` where programs of this turn can read it, and gives its address.
     pub fn put<T: Pod>(&mut self, what: &[T]) -> Result<u64> {
-        let bytes: &[u8] = bytemuck::cast_slice(what);
+        let (buffer, at) = self.lay(bytemuck::cast_slice(what))?;
+        Ok(buffer.address() + at)
+    }
+
+    /// Puts bytes into a buffer of this turn. Gives which, and where they are in it.
+    fn lay(&mut self, bytes: &[u8]) -> Result<(&Buffer, u64)> {
         let turn = &mut *self.turn;
         let need = bytes.len() as u64;
         let room = |(b, full): &(Buffer, u64)| b.bytes() - full >= need;
@@ -251,7 +256,32 @@ impl Work<'_> {
         let at = *full;
         buffer.write(at, bytes);
         *full = (at + need).next_multiple_of(16).min(buffer.bytes());
-        Ok(buffer.address() + at)
+        Ok((buffer, at))
+    }
+
+    /// Brings many things to the card at once: bytes, the buffer they go to, and where in it. One after the other with
+    /// [`Work::copy`], the card would wait for each.
+    ///
+    /// # Panics
+    /// When something doesn't fit.
+    pub fn bring<'b>(&mut self, all: impl IntoIterator<Item = (&'b [u8], &'b Buffer, u64)>) -> Result<()> {
+        for (bytes, to, to_at) in all {
+            let long = bytes.len() as u64;
+            assert!(fits(to_at, long, to.bytes()));
+            if long == 0 {
+                continue;
+            }
+            let (from, at) = self.lay(bytes)?;
+            let from = from.buffer;
+            let what = [vk::BufferCopy::default().src_offset(at).dst_offset(to_at).size(long)];
+            // SAFETY: `commands` is being recorded; both buffers live until this turn is done.
+            unsafe {
+                let (d, c) = (&self.turn.card.device, self.turn.commands);
+                d.cmd_copy_buffer(c, from, to.buffer, &what);
+            }
+        }
+        self.settle();
+        Ok(())
     }
 
     /// Runs a compute program `groups` times. `told` is what it reads as its push constant.
