@@ -632,7 +632,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* a pick made by a rule on a chance part is the one worked out by going through all its parts; front only takes nothing hidden; 50,000 parts are picked by a box in under 50 ms.
 
-**Built.** How it works: DESIGN.md, *Picking and tools*. On four cores in the cloud a box over 51,776 parts takes 32 to 41 ms, front only 39 to 47. The first question about such a shape takes about a second more, while its parts are worked out. Left for others: a pick that fades out with distance comes with pulling (pieces 5 and 7, M-039), weights in a named pick with piece 19, *like this one* by material with the pieces that put materials on faces.
+**Built.** How it works: DESIGN.md, *Picking and tools*. On four cores in the cloud a box over 51,776 parts takes about 33 ms, front only 35 to 43. The first question about such a shape takes about a second more, while its parts are worked out. Left for others: a pick that fades out with distance comes with pulling (pieces 5 and 7, M-039), weights in a named pick with piece 19, *like this one* by material with the pieces that put materials on faces.
 
 ### 10. Patterns and mirrors
 
