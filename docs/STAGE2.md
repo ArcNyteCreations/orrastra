@@ -280,9 +280,7 @@ Done, see DESIGN.md. The pace at 4K on the owner's PC, a real pen, touchpad and 
 
 ### 19. Panels and windows
 
-*A person can* arrange the panels, put them on other screens, find them again as they were, and use all of it at any text size, by keyboard, and in any language's letters.
-
-*Passes if* its lists do; two screens of different scale show the same sizes; a window never opens out of sight; a broken layout file gives the usual one with a message.
+Done, see DESIGN.md. Still to do: once on two real screens of different scale, when the owner says so. Shapes for sockets and picking nodes by keyboard come with 12, own colors for axes and picks with 17.
 
 ### 20. Simulations
 

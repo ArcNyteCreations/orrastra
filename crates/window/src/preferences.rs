@@ -95,7 +95,7 @@ impl Inside {
         self.page.catches = Some(what);
         self.page.why.clear();
         ui.focus = None;
-        ui.open(Id::of("catch key"), Rect::default());
+        ui.ids_of(0, |ui| ui.open(Id::of("catch key"), Rect::default()));
     }
 
     pub fn preferences_page(&mut self, ui: &mut Ui, mut area: Rect) {

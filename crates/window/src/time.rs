@@ -133,6 +133,7 @@ impl Inside {
 
     /// Shows a frame. When it plays it goes on from there, at the next picture.
     fn show_frame(&mut self, frame: f64) {
+        self.keeper.changes += u64::from(self.look.time != Some(frame)); // the other windows show it too
         self.look.time = Some(frame);
         self.clock.plays = None;
     }

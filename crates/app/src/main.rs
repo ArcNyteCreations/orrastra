@@ -8,30 +8,29 @@ mod clipboard;
 mod devices;
 mod hands;
 mod lost;
+mod open;
 mod outside;
 mod play;
 mod registry;
 mod trouble;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use orrastra_core::{Clocks, Desk, Folders};
-use orrastra_gpu::{Card, Checker, Image, News, Painter, Screen, Work};
-use orrastra_ui::accesskit::TreeUpdate;
-use orrastra_ui::{Cursor, Event};
-use orrastra_window::{Cards, File, Pen, Picture};
+use orrastra_gpu::{Checker, News, Painter};
+use orrastra_ui::Event;
+use orrastra_window::{Cards, File, Picture};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::raw_window_handle::HasDisplayHandle;
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::WindowId;
 
-use hands::Hands;
-use outside::Clipboard;
+use devices::Puck;
+use open::{Open, Shared};
 use play::Player;
 
 fn main() {
@@ -65,27 +64,33 @@ fn run() -> Result<()> {
         })
     };
     // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
-    // `--factory` starts as if the person had no preferences, and leaves theirs alone. So does the trial.
-    let mut words = std::env::args_os().skip(1).peekable();
-    let factory = words.next_if(|w| w == "--factory").is_some();
-    let word = words.next();
-    let trial = word.as_ref().is_some_and(|w| w == "--trial");
-    if factory || trial {
+    // `--factory` starts as if the person had no preferences and never moved a panel, and leaves theirs alone. So does the trial.
+    let (options, files): (Vec<_>, Vec<_>) = std::env::args_os()
+        .skip(1)
+        .partition(|a| a.to_string_lossy().starts_with("--"));
+    let has = |option| options.iter().any(|o| o == option);
+    let trial = has("--trial");
+    let factory = trial || has("--factory");
+    if factory {
         desk.use_factory();
     }
-    match word {
-        Some(file) if !trial => desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]),
-        None => desk.run("new_scene", []), // the person's own, if they made one
+    let file = files.first().map(|f| f.to_string_lossy().into_owned());
+    match file.as_deref() {
+        Some(file) if !trial => desk.run("load_scene", [("path", file.into())]),
+        None if !trial => desk.run("new_scene", []), // the person's own, if they made one
         _ => {}
     }
+    let layout = Folders::usual().map(|f| f.local.join("layout.json"));
     let mut app = App {
         to,
         awake,
         desk: desk.clone(),
-        open: None,
+        layout: layout.filter(|_| !factory),
+        all: None,
+        open: BTreeMap::new(),
         failed: None,
         left: false,
-        trial: trial.then(|| words.next().map(|f| f.to_string_lossy().into_owned())),
+        trial: trial.then_some(file),
     };
     let ran = events.run_app(&mut app);
     desk.close(); // the window is gone; what is being saved gets on disk
@@ -105,11 +110,12 @@ fn run() -> Result<()> {
 }
 
 /// What reaches the window's thread from others.
-#[derive(Debug)]
 pub enum What {
     /// The scene, a job or a script has something new.
     Wake,
-    Painter(News),
+    /// The card of this window is open, or can't be.
+    Opened(u32, Result<(Painter<Picture>, Cards)>),
+    Painter(u32, News),
     Beat,
     Access(accesskit_winit::Event),
     Pasted(String),
@@ -117,7 +123,7 @@ pub enum What {
     PastedObjects(String),
     /// From a 3D mouse.
     #[cfg_attr(not(windows), allow(dead_code))]
-    Puck(devices::Puck),
+    Puck(Puck),
     /// A file dialog is closed, maybe without a file.
     Chosen(File, Option<std::path::PathBuf>),
 }
@@ -128,14 +134,14 @@ impl From<accesskit_winit::Event> for What {
     }
 }
 
-/// A 4K screen.
-const TARGET: PhysicalSize<u32> = PhysicalSize::new(3840, 2160);
-
 struct App {
     to: EventLoopProxy<What>,
     awake: Arc<AtomicBool>,
     desk: Desk,
-    open: Option<Open>,
+    layout: Option<std::path::PathBuf>,
+    all: Option<Shared>,
+    /// By their numbers, the main window first.
+    open: BTreeMap<u32, Open>,
     failed: Option<anyhow::Error>,
     /// The person closed it when it could not ask whether to save.
     left: bool,
@@ -143,346 +149,270 @@ struct App {
     trial: Option<Option<String>>, // and its scene
 }
 
-struct Open {
-    painter: Painter<Picture>,
-    window: Arc<Window>,
-    checker: Checker,
-    inside: orrastra_window::Window,
-    access: accesskit_winit::Adapter,
-    hands: Hands,
-    clipboard: Clipboard,
-    clocks: Clocks,
-    measured: Instant,
-    began: Instant,
-    /// Something happened that the last picture does not show.
-    stale: bool,
-    /// Make a picture then, though nothing happens.
-    again: Option<Instant>,
-    typing: bool,
-    title: String,
-    cursor: Cursor,
-    asks_file: bool,
-    /// There is no graphics card right now, so no picture and no question can be shown.
-    waits: bool,
-    cards: Cards,
-    player: Option<Player>,
-}
-
 impl App {
-    fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
-        let mut look = Window::default_attributes()
-            .with_title("Orrastra")
-            .with_visible(false) // a screen reader has to know it before it is seen
-            .with_min_inner_size(LogicalSize::new(640, 400))
-            .with_inner_size(LogicalSize::new(1440, 860));
-        if self.trial.is_some() {
-            // the screen we aim at, also on a PC with a smaller one: Windows lets a window be that large when its most is
-            look = look.with_inner_size(TARGET).with_max_inner_size(TARGET);
-        }
-        let window = Arc::new(events.create_window(look)?);
-        #[cfg(windows)]
-        devices::open(&window);
-        let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
-        let wanted = self.desk.preferences().text("graphics_card");
-        let draws = |name: &str| -> Result<_> {
-            let card = Arc::new(Card::open_named(Some(window.display_handle()?.as_raw()), name)?);
-            let screen = Screen::new(&card, window.clone(), false)?;
-            Ok((card, screen))
-        };
-        // a chosen card that can't draw must not keep the person from the page where it is chosen
-        let (card, screen) = match draws(&wanted) {
-            Err(why) if !wanted.is_empty() => {
-                let other = draws("")?;
-                let text = format!("{wanted} can't draw, so Orrastra draws on {}: {why}", other.0.name());
-                self.desk.tell(&text, true);
-                other
-            }
-            did => did?,
-        };
-        if !wanted.is_empty() && !card.all().iter().any(|c| **c == *wanted) {
-            let text = format!("{wanted} is not here, so Orrastra draws on {}", card.name());
-            self.desk.tell(&text, true);
-        }
-        let mut inside = orrastra_window::Window::new(self.desk.clone());
-        let cards = Cards {
-            name: card.name().into(),
-            driver: card.driver().into(),
-            all: card.all().to_vec(),
-        };
-        inside.draws_on(cards.clone());
+    fn start(&mut self, events: &ActiveEventLoop) {
+        let mut inside = orrastra_window::Window::open(self.desk.clone(), self.layout.take());
+        inside.system(outside::system(events));
         if let Some(how) = broke::last_time().filter(|_| self.trial.is_none()) {
             inside.broke(how);
         }
-        let (to, letters) = (self.to.clone(), inside.ui.text.letters());
-        let checker = card.checker();
-        drop(card); // the painter has it, and opens another when it is lost
-        let mut losses = lost::losses();
-        let programs = Folders::usual().map(|f| f.local.join("programs"));
-        let painter = Painter::start(
-            screen,
-            move |card| {
-                if let Some(after) = losses.next() {
-                    lost::lose(card, after);
-                }
-                if let Some(folder) = &programs {
-                    card.keep_programs(folder);
-                }
-                let mut pen = Pen::new(card, letters.clone())?;
-                Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
-            },
-            move |news| {
-                let _ = to.send_event(What::Painter(news));
-            },
-        )?;
         let to = self.to.clone();
-        let clocks = Clocks::start(move || {
-            let _ = to.send_event(What::Beat);
-        });
-        window.set_visible(true);
         let now = Instant::now();
-        let open = Open {
-            painter,
-            checker,
+        self.all = Some(Shared {
+            to: self.to.clone(),
             inside,
-            access,
-            hands: Hands::default(),
-            clipboard: Clipboard::open(&window, self.to.clone()),
-            clocks,
+            checker: Checker::default(),
+            clipboard: None,
+            pastes: 0,
+            clocks: Clocks::start(move || {
+                let _ = to.send_event(What::Beat);
+            }),
             measured: now,
             began: now,
-            stale: true,
-            again: None,
-            typing: false,
-            title: String::new(),
-            cursor: Cursor::Arrow,
             asks_file: false,
-            waits: false,
-            cards,
+            cards: Cards::default(),
             player: self.trial.clone().map(Player::new),
-            window,
-        };
-        open.screen();
-        self.open = Some(open);
-        Ok(())
+        });
+        self.windows(events);
+    }
+
+    /// Opens and closes windows until those are there that the layout has.
+    fn windows(&mut self, events: &ActiveEventLoop) {
+        let Some(all) = &mut self.all else { return };
+        let wanted = all.inside.windows();
+        for gone in self
+            .open
+            .extract_if(.., |number, _| !wanted.iter().any(|w| w.0 == *number))
+        {
+            gone.1.close(false);
+        }
+        for (number, spot) in wanted {
+            if self.open.contains_key(&number) {
+                continue;
+            }
+            match Open::new(events, all, number, spot, self.trial.is_some()) {
+                Ok(open) => drop(self.open.insert(number, open)),
+                Err(e) => return self.broke(events, number, e),
+            }
+        }
+        if let Some(monitor) = all
+            .inside
+            .gathers()
+            .and_then(|front| self.open.get(&front)?.window.current_monitor())
+        {
+            for (number, spot) in all.inside.windows() {
+                if let Some(open) = self.open.get(&number) {
+                    open.comes_to(&monitor, spot);
+                }
+            }
+        }
+    }
+
+    /// Nothing can be drawn into this window. Without the main one Orrastra has to close.
+    fn broke(&mut self, events: &ActiveEventLoop, number: u32, why: anyhow::Error) {
+        match &mut self.all {
+            Some(all) if number != 0 => {
+                all.inside.gone(number);
+                let text = format!("A window could not be shown, so its panels are back in this one: {why:#}");
+                all.inside.desk().tell(&text, true);
+                self.changed(false);
+            }
+            _ => self.stop(events, why),
+        }
     }
 
     fn stop(&mut self, events: &ActiveEventLoop, why: anyhow::Error) {
         self.failed.get_or_insert(why); // the first one is the cause
-        if let Some(open) = &mut self.open {
-            open.inside.close(); // what is still being typed goes into the scene
-            open.take_in();
+        if let Some(all) = &mut self.all {
+            all.inside.close(); // what is still being typed goes into the scene
+            self.open.values_mut().for_each(|open| drop(open.take_in(all)));
         }
         self.close();
         events.exit();
     }
 
-    /// Lets go of the window while its events still run, as winit wants, and counts what Vulkan's checker saw.
+    /// Lets go of the windows while their events still run, as winit wants, and counts what Vulkan's checker saw.
     fn close(&mut self) {
-        let Some(open) = self.open.take() else { return };
-        open.window.set_visible(false); // the painter may need a moment to stop
-        let checker = open.checker.clone();
-        drop(open);
-        if checker.mistakes() > 0 {
+        let Some(mut all) = self.all.take() else { return };
+        // the main one last: it is the one a person looks at
+        while let Some((_, open)) = self.open.pop_last() {
+            open.close(true);
+        }
+        all.inside.keep();
+        let mistakes = all.checker.mistakes();
+        if mistakes > 0 {
             self.failed
-                .get_or_insert(anyhow!("Vulkan's checker found {} mistakes", checker.mistakes()));
-        }
-    }
-}
-
-impl Open {
-    /// Makes the next picture, if there is something new and room for it.
-    fn picture(&mut self, to: &EventLoopProxy<What>) {
-        let size = self.window.inner_size();
-        if !self.stale || size.width == 0 || size.height == 0 || !self.painter.ready() {
-            return;
-        }
-        if std::mem::take(&mut self.inside.look().trial) {
-            self.player = Some(Player::new(None));
-        }
-        if let Some(player) = self.player.as_mut().filter(|_| self.clocks.started()) {
-            if let Some(report) = player.play(&mut self.inside, &mut self.hands, &mut self.clocks) {
-                self.player = None;
-                println!("{report}");
-                self.inside.report(report);
-            }
-        } else if self.measured.elapsed() > Duration::from_secs(1) {
-            self.measured = Instant::now();
-            self.inside.measured(self.clocks.take());
-        }
-        self.stale = false;
-        let (picture, tree) = self.take_in();
-        self.clocks.sent();
-        if self.player.is_some() {
-            self.changed(true); // the hand never rests
-        }
-        self.painter.show(picture, size.into());
-        if let Some(tree) = tree {
-            self.access.update_if_active(|| tree);
-        }
-
-        let asks = std::mem::take(&mut self.inside.ui.asks);
-        self.again = asks.again.map(|s| Instant::now() + Duration::from_secs_f64(s));
-        if self.typing != asks.typing.is_some() {
-            self.typing = asks.typing.is_some();
-            self.window.set_ime_allowed(self.typing);
-        }
-        if let Some(r) = asks.typing {
-            let (at, size) = (LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h));
-            self.window.set_ime_cursor_area(at, size);
-        }
-        self.hands.endless(asks.endless);
-        self.hands.go_round(&self.window);
-        if self.cursor != asks.cursor {
-            self.cursor = asks.cursor;
-            self.window.set_cursor(match asks.cursor {
-                Cursor::Arrow => CursorIcon::Default,
-                Cursor::Hand => CursorIcon::Pointer,
-                Cursor::Text => CursorIcon::Text,
-                Cursor::Wide => CursorIcon::EwResize,
-                Cursor::Tall => CursorIcon::NsResize,
-                Cursor::Grab => CursorIcon::Grabbing,
-            });
-        }
-        let title = self.inside.title();
-        if self.title != title {
-            self.window.set_title(&title);
-            self.title = title;
-        }
-        if let Some(file) = self.inside.wants_file()
-            && !std::mem::replace(&mut self.asks_file, true)
-        {
-            outside::ask_file(file, &self.inside.desk().now(), &self.window, to.clone());
-        }
-        if let Some(on) = self.inside.wants_opening() {
-            let desk = self.inside.desk().clone();
-            std::thread::spawn(move || match registry::open_scenes_here(on) {
-                Ok(text) => desk.tell(&text, false),
-                Err(e) => desk.tell(&format!("Windows could not be told: {e:#}"), true),
-            });
+                .get_or_insert(anyhow!("Vulkan's checker found {mistakes} mistakes"));
         }
     }
 
-    /// Answers everything the person did since the last picture, and gives the one that shows it.
-    fn take_in(&mut self) -> (Picture, Option<TreeUpdate>) {
-        let size = self.window.inner_size();
-        let scale = self.window.scale_factor() as f32;
-        let time = self.began.elapsed().as_secs_f64();
-        loop {
-            let input = self.hands.input([size.width, size.height], scale, time);
-            let (picture, tree) = self.inside.picture(input);
-            let asks = &mut self.inside.ui.asks;
-            if let Some(text) = asks.copy.take() {
-                self.clipboard.copy(text);
-            }
-            if std::mem::take(&mut asks.paste) {
-                self.clipboard.paste();
-            }
-            if let Some(copied) = self.inside.desk().take_copied() {
-                self.clipboard.copy_objects(copied);
-            }
-            if self.inside.wants_objects() {
-                self.clipboard.paste_objects();
-            }
-            if !self.hands.more() {
-                return (picture, tree);
-            }
-        }
-    }
-
-    /// The window may be on another screen now, with another pace.
-    fn screen(&self) {
-        let pace = self.window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
-        if let Some(pace) = pace {
-            self.painter.refreshes(pace as f32 / 1000.0);
-        }
-    }
-
+    /// Something is new that any window may show.
     fn changed(&mut self, by_hand: bool) {
-        self.stale = true;
-        self.clocks.happened(by_hand);
+        self.open.values_mut().for_each(|open| open.stale = true);
+        if let Some(all) = &mut self.all {
+            all.clocks.happened(by_hand);
+        }
+    }
+
+    fn pictures(&mut self) {
+        let Some(all) = &mut self.all else { return };
+        for number in self.open.keys().copied().collect::<Vec<_>>() {
+            let Some(open) = self.open.get_mut(&number) else {
+                continue;
+            };
+            if open.wants() && open.picture(all) {
+                let others = self.open.values_mut().filter(|o| o.number != number);
+                others.for_each(|o| o.stale = true);
+            }
+        }
     }
 }
 
 impl ApplicationHandler<What> for App {
     fn resumed(&mut self, events: &ActiveEventLoop) {
-        if self.open.is_none()
-            && let Err(e) = self.open(events)
-        {
-            self.stop(events, e);
+        if self.all.is_none() {
+            self.start(events);
         }
     }
 
     fn user_event(&mut self, events: &ActiveEventLoop, what: What) {
-        let Some(open) = &mut self.open else { return };
+        let Some(all) = &mut self.all else { return };
         match what {
-            What::Beat => open.clocks.beat(),
+            What::Beat => all.clocks.beat(),
             What::Wake => {
                 self.awake.store(false, Ordering::Release);
-                open.changed(false);
+                self.changed(false);
             }
-            What::Painter(News::Ready) => {} // about_to_wait makes the next one
-            What::Painter(News::Shown(at)) => {
-                if self.trial.is_some() && !open.clocks.started() {
+            What::Opened(number, painter) => match (self.open.get_mut(&number), painter) {
+                (Some(open), Ok((painter, cards))) => {
+                    open.opened(painter);
+                    if number == 0 {
+                        all.cards = cards;
+                        all.inside.draws_on(all.cards.clone());
+                    }
+                }
+                (Some(_), Err(e)) => self.broke(events, number, e),
+                // the window was closed meanwhile
+                (None, painter) => drop(std::thread::spawn(move || drop(painter))),
+            },
+            What::Painter(_, News::Ready) => {} // about_to_wait makes the next one
+            What::Painter(0, News::Shown(at)) => {
+                if self.trial.is_some()
+                    && !all.clocks.started()
+                    && let Some(open) = self.open.get(&0)
+                {
                     let size = open.window.inner_size();
                     println!(
                         "{} x {} pixels at scale {}, first picture {:.0} ms after the window opened",
                         size.width,
                         size.height,
                         open.window.scale_factor(),
-                        (at - open.began).as_secs_f64() * 1000.0
+                        (at - all.began).as_secs_f64() * 1000.0
                     );
                 }
-                open.clocks.shown(at);
+                all.clocks.shown(at);
             }
-            What::Painter(News::Lost) => {
-                open.waits = true;
-                open.title = "Waiting for the graphics card - Orrastra".into(); // until the next picture
-                open.window.set_title(&open.title);
+            What::Painter(_, News::Shown(_)) => {}
+            What::Painter(number, News::Lost) => {
+                if let Some(open) = self.open.get_mut(&number) {
+                    open.loses();
+                }
             }
-            What::Painter(News::Back(other)) => {
-                open.waits = false;
-                if let Some(name) = &other {
+            What::Painter(number, News::Back(other)) => {
+                if let Some(open) = self.open.get_mut(&number) {
+                    open.waits = false;
+                }
+                if let Some(name) = other.as_ref().filter(|_| number == 0) {
                     // its driver is not known here
-                    (open.cards.name, open.cards.driver) = (name.to_string(), String::new());
-                    open.inside.draws_on(open.cards.clone());
+                    (all.cards.name, all.cards.driver) = (name.to_string(), String::new());
+                    all.inside.draws_on(all.cards.clone());
                 }
                 let text = match other {
                     None => "The graphics card was restarted. Nothing is lost".into(),
                     Some(card) => format!("Now drawing on {card}, as the graphics card is gone. Nothing is lost"),
                 };
-                open.inside.desk().tell(&text, false);
-                open.changed(false);
+                all.inside.desk().tell(&text, false);
+                self.changed(false);
             }
-            What::Painter(News::Broke(e)) => self.stop(events, e),
+            What::Painter(number, News::Broke(e)) if self.open.contains_key(&number) => self.broke(events, number, e),
+            What::Painter(_, News::Broke(_)) => {} // of a window that is gone
             What::Pasted(text) => {
-                open.hands.add(Event::Paste(text));
-                open.changed(true);
+                let number = all.pastes;
+                if let Some(open) = self.open.get_mut(&number) {
+                    open.add(Event::Paste(text));
+                    all.clocks.happened(true);
+                }
             }
-            What::PastedObjects(piece) => open.inside.paste(&piece),
+            What::PastedObjects(piece) => {
+                all.inside.paste(&piece);
+                self.changed(false);
+            }
             What::Puck(said) => {
-                open.hands.puck(said);
-                open.changed(true);
+                // the view it moves may be in another window than the keyboard
+                let at = all.inside.looks_in();
+                for open in self.open.values_mut() {
+                    match said {
+                        Puck::Key(_) if open.number != at => continue,
+                        said => open.hands.puck(said),
+                    }
+                    open.stale |= open.number == at;
+                    open.acts |= open.number == at && matches!(said, Puck::Key(_));
+                }
+                all.clocks.happened(true);
             }
             What::Chosen(file, path) => {
-                open.asks_file = false;
-                open.inside.chosen(file, path.as_deref());
-                open.changed(false);
+                all.asks_file = false;
+                all.inside.chosen(file, path.as_deref());
+                self.changed(false);
             }
             What::Access(e) => {
+                let Some(open) = self.open.values_mut().find(|o| o.window.id() == e.window_id) else {
+                    return;
+                };
+                let ui = all.inside.ui_of(open.number);
                 match e.window_event {
-                    accesskit_winit::WindowEvent::InitialTreeRequested => open.inside.ui.access_on = true,
-                    accesskit_winit::WindowEvent::ActionRequested(a) => open.hands.add(Event::Access(a)),
-                    accesskit_winit::WindowEvent::AccessibilityDeactivated => open.inside.ui.access_on = false,
+                    accesskit_winit::WindowEvent::InitialTreeRequested => ui.access_on = true,
+                    accesskit_winit::WindowEvent::ActionRequested(a) => open.add(Event::Access(a)),
+                    accesskit_winit::WindowEvent::AccessibilityDeactivated => ui.access_on = false,
                 }
-                open.changed(true);
+                open.stale = true;
+                all.clocks.happened(true);
             }
         }
     }
 
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(open) = &mut self.open else { return };
-        open.access.process_event(&open.window, &event);
+    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(all) = &mut self.all else { return };
+        if let WindowEvent::Focused(false) = event {
+            // nobody tells us any more how it is pushed
+            self.open
+                .values_mut()
+                .for_each(|open| open.hands.puck(Puck::Push([0.0; 6])));
+        }
+        let Some(open) = self.open.values_mut().find(|o| o.window.id() == id) else {
+            return;
+        };
+        open.access(&event);
+        match &event {
+            // Settings of the system can have changed while the person was elsewhere.
+            WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_) => {
+                if matches!(event, WindowEvent::Focused(_)) {
+                    all.inside.used(open.number);
+                }
+                all.inside.system(outside::system(events));
+                open.stale = true;
+            }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                open.moved(all);
+                open.screen();
+            }
+            _ => {}
+        }
         match event {
+            WindowEvent::CloseRequested if open.number != 0 => {
+                all.inside.gone(open.number);
+                self.changed(true);
+            }
             WindowEvent::CloseRequested if open.waits => {
                 self.left = true;
                 self.stop(
@@ -494,39 +424,50 @@ impl ApplicationHandler<What> for App {
                 if open.window.is_minimized() == Some(true) {
                     open.window.set_minimized(false); // to see the question, if there is one
                 }
-                open.inside.close();
-                open.changed(true);
+                all.inside.close();
+                self.changed(true);
             }
             WindowEvent::Resized(_) | WindowEvent::RedrawRequested | WindowEvent::ScaleFactorChanged { .. } => {
-                open.changed(false);
+                open.stale = true;
+                all.clocks.happened(false);
             }
-            WindowEvent::Moved(_) => open.screen(),
             WindowEvent::DroppedFile(path) => {
-                open.inside.dropped(&path);
-                open.changed(true);
+                all.inside.dropped(&path);
+                self.changed(true);
             }
             event => {
-                let scale = open.window.scale_factor() as f32;
-                if open.hands.take(event, scale) {
-                    open.hands.go_round(&open.window);
-                    open.changed(true);
+                // only looking around with the mouse changes nothing for the other windows
+                let acts = !matches!(event, WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. });
+                if open.event(event) {
+                    open.stale = true;
+                    open.acts |= acts;
+                    all.clocks.happened(true);
                 }
             }
         }
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        let Some(open) = &mut self.open else { return };
-        if open.again.is_some_and(|a| a <= Instant::now()) {
-            open.again = None;
-            open.changed(false);
+        let now = Instant::now();
+        for open in self.open.values_mut() {
+            if open.again.take_if(|a| *a <= now).is_some() {
+                open.stale = true;
+            }
         }
-        open.picture(&self.to);
-        events.set_control_flow(open.again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
-        if open.inside.closed() || self.trial.is_some() && open.player.is_none() {
+        self.pictures();
+        self.windows(events);
+        let Some(all) = &self.all else { return };
+        if all.inside.closed() || self.trial.is_some() && all.player.is_none() {
             self.close();
             events.exit();
+            return;
         }
+        let next = self.open.values().filter_map(|o| o.again).min();
+        events.set_control_flow(if self.open.values().any(Open::wants) {
+            ControlFlow::Poll // one window's picture made another's old
+        } else {
+            next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+        });
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {

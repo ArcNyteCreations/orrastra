@@ -9,25 +9,82 @@ use orrastra_scene::{Map, Name, Value};
 
 use crate::Camera;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Workspace {
-    Layout,
-    Modeling,
-    Shading,
-}
-
-impl Workspace {
-    pub const ALL: [(Workspace, &str); 3] = [
-        (Workspace::Layout, "Layout"),
-        (Workspace::Modeling, "Modeling"),
-        (Workspace::Shading, "Shading"),
-    ];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel {
+/// What a panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Editor {
+    View,
+    Objects,
+    Settings,
     Nodes,
     Python,
+}
+
+/// The colors of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Colors {
+    #[default]
+    Dark,
+    Light,
+    Contrast,
+    /// One of the three, as the system is set.
+    System,
+}
+
+impl Colors {
+    /// With the names they have among the preferences.
+    pub const ALL: [(Colors, &str); 4] = [
+        (Colors::Dark, "Dark"),
+        (Colors::Light, "Light"),
+        (Colors::Contrast, "High Contrast"),
+        (Colors::System, "Same as Windows"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Colors::ALL.iter().find(|c| c.0 == self).map_or("", |c| c.1)
+    }
+}
+
+/// What is asked of the panels, the windows and the workspaces. "This" panel is the one the mouse was in last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    /// Shows this editor, or hides it.
+    Toggle(Editor),
+    /// The same for the object list and the settings together.
+    Sidebar,
+    /// This panel shows another editor.
+    Become(Editor),
+    Pin,
+    Maximize,
+    /// `wide`: side by side.
+    Split {
+        wide: bool,
+    },
+    Swap,
+    Close,
+    /// Into a window of its own.
+    Out {
+        copy: bool,
+    },
+    /// The keyboard goes to the next panel, or the one before.
+    Next(bool),
+    /// Every window comes to this screen.
+    Gather,
+    Reset,
+    ResetAll,
+    /// To the workspace of this name.
+    Go(&'static str),
+    /// To the next workspace, or the one before.
+    Along(bool),
+    Add(String),
+    Rename(String),
+    /// The tab goes right, or left.
+    Shift(bool),
+    Delete,
+    /// Larger, smaller, or 0 for as the system has it.
+    Size(i8),
+    Colors(Colors),
+    /// Whether nothing glides.
+    Still,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,10 +97,11 @@ pub enum Shading {
 /// What one window shows. One value says where the person is.
 #[derive(Clone, Debug)]
 pub struct Look {
-    pub workspace: Workspace,
-    pub panel: Option<Panel>,
-    pub sidebar: bool,
+    /// What the panels and windows are to do; the window does it and clears it.
+    pub arrange: Vec<Arrange>,
     pub tools: bool,
+    /// Nothing glides: the person or the system wants it so.
+    pub still: bool,
     /// The views of all panels. A panel has one, two beside each other, or four: above, one's own, the front and the right.
     pub views: Vec<View>,
     /// The view the mouse is in, or was in last. Keys and menus go to it.
@@ -371,10 +429,9 @@ pub enum Seen {
 impl Default for Look {
     fn default() -> Look {
         Look {
-            workspace: Workspace::Layout,
-            panel: None,
-            sidebar: true,
+            arrange: vec![],
             tools: true,
+            still: false,
             views: vec![View::default()],
             at: 0,
             navigation: Navigation::default(),
@@ -398,11 +455,6 @@ impl Default for Look {
 }
 
 impl Look {
-    pub fn go(&mut self, to: Workspace) {
-        self.workspace = to;
-        self.panel = (to == Workspace::Shading).then_some(Panel::Nodes);
-    }
-
     pub fn view(&self) -> &View {
         &self.views[self.at]
     }
@@ -416,12 +468,23 @@ impl Look {
         if !self.views.iter().any(|v| v.panel == panel) {
             let view = View {
                 panel,
+                locked: false,
                 ..self.view().clone()
             };
             self.views.push(view);
         }
         let all = self.views.iter().enumerate();
         all.filter(|(_, v)| v.panel == panel).map(|(i, _)| i).collect()
+    }
+
+    /// Forgets the views of the other panels, but never the last view.
+    pub fn keep_views(&mut self, keep: impl Fn(u64) -> bool) {
+        if !self.views.iter().any(|v| keep(v.panel)) {
+            return;
+        }
+        self.at = self.views[..self.at].iter().filter(|v| keep(v.panel)).count();
+        self.views.retain(|v| keep(v.panel));
+        self.at = self.at.min(self.views.len() - 1);
     }
 
     /// The locked views of the panel show the same place, as near as the one the person is in, if that is one of them.
@@ -467,26 +530,10 @@ impl Look {
         self.views.extend(views);
     }
 
-    /// For the file of a scene: where its views look, and what is open.
+    /// For the file of a scene: where its views look.
     pub fn write(&self) -> Value {
         let views: Vec<Value> = self.views.iter().map(View::write).collect();
-        let panel = match self.panel {
-            Some(Panel::Nodes) => "nodes",
-            Some(Panel::Python) => "python",
-            None => "",
-        };
-        let workspace = Workspace::ALL
-            .iter()
-            .find(|w| w.0 == self.workspace)
-            .map_or("", |w| w.1);
-        let all = [
-            ("views", Value::List(views.into())),
-            ("at", (self.at as i64).into()),
-            ("workspace", workspace.into()),
-            ("panel", panel.into()),
-            ("sidebar", self.sidebar.into()),
-            ("tools", self.tools.into()),
-        ];
+        let all = [("views", Value::List(views.into())), ("at", (self.at as i64).into())];
         let frame = self.time.map(|t| ("frame", t.into()));
         Value::Map(all.into_iter().chain(frame).map(|(n, v)| (n.into(), v)).collect())
     }
@@ -506,23 +553,6 @@ impl Look {
             let at = all.get("at").and_then(Value::number).unwrap_or(0.0) as usize;
             (self.at, self.views) = (at.min(views.len() - 1), views);
         }
-        if let Some(w) = Workspace::ALL
-            .iter()
-            .find(|w| all.text("workspace").is_some_and(|t| **t == *w.1))
-        {
-            self.workspace = w.0;
-        }
-        match all.text("panel").map(|t| &**t) {
-            Some("nodes") => self.panel = Some(Panel::Nodes),
-            Some("python") => self.panel = Some(Panel::Python),
-            Some(_) => self.panel = None,
-            None => {}
-        }
-        for (name, on) in [("sidebar", &mut self.sidebar), ("tools", &mut self.tools)] {
-            if let Some(Value::Bool(is)) = all.get(name) {
-                *on = *is;
-            }
-        }
         says
     }
 
@@ -537,9 +567,5 @@ impl Look {
             (view.alone, view.through, view.follows, view.glide) = (None, None, None, None);
             view.before.clear();
         }
-    }
-
-    pub fn toggle(&mut self, panel: Panel) {
-        self.panel = if self.panel == Some(panel) { None } else { Some(panel) };
     }
 }
