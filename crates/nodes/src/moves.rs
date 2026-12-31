@@ -3,9 +3,11 @@
 
 use anyhow::Result;
 use orrastra_field::{Shape, ShapeKind};
+use orrastra_geometry::copies::both;
 use orrastra_geometry::{Domain, Formula, ValueKind};
 use orrastra_scene::{Matrix, Order, Rotation, V3, Value, held_frame, motion};
 
+use crate::points::with_turns;
 use crate::{Call, Data, NodeCode, Reads, Sort, Time};
 
 pub(crate) const CODES: &[NodeCode] = &[
@@ -27,7 +29,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     NodeCode {
         of: "geometry_move",
-        version: 1,
+        version: 2,
         reads: &[Reads::Time],
         sort: Sort::Rows,
         work: geometry_move,
@@ -59,7 +61,7 @@ fn taken(call: &Call, frames: f64) -> Matrix {
 }
 
 fn geometry_move(call: &Call) -> Result<Vec<Data>> {
-    let geometry = call.geometry("geometry")?;
+    let geometry = call.with_copies("geometry")?;
     let there = taken(call, 0.0);
     let turned = |v: &Formula, by: &[V3; 3]| {
         let [x, y, z] = [0, 1, 2].map(|i| v.pick(i));
@@ -85,5 +87,9 @@ fn geometry_move(call: &Call) -> Result<Vec<Data>> {
     }
     new.extend(own("v").map(|own| ("v", own + speed)));
     new.extend(own("N").map(|own| ("N", own)));
-    Ok(vec![geometry.set(call.bench, Domain::Point, &new, None)?.into()])
+    let mut moved = geometry.set(call.bench, Domain::Point, &new, None)?;
+    if geometry.may_have_copies() {
+        moved = with_turns(call, geometry, moved, None, move |turn| both(&there.turn, turn))?;
+    }
+    Ok(vec![moved.into()])
 }
