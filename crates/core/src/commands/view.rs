@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use anyhow::{Result, anyhow, bail};
-use orrastra_scene::{Map, Matrix, Value, lengths};
+use orrastra_scene::{Map, Matrix, Scene, Value, lengths};
 
 use super::{Args, Command, Run, Where, maybe, plain, text};
 use crate::look::{Look, Seen, Shading, Task, Ways};
@@ -781,6 +781,16 @@ fn saved() -> Vec<Command> {
         ..plain(id, name, ("View", 4), help, Run::Change(run))
     };
     vec![
+        Command {
+            menu: None,
+            ..plain(
+                "list_views",
+                "Saved Views",
+                ("", 0),
+                "The saved views in the order of their keys, in meters and radians",
+                Run::Answer(|s, _| Ok(Value::List(kept(&s.scene).into()))),
+            )
+        },
         one(
             "save_view",
             "Save View",
@@ -859,12 +869,11 @@ fn saved() -> Vec<Command> {
 }
 
 fn views(e: &Edit) -> Vec<Value> {
-    e.state
-        .scene
-        .top("views")
-        .and_then(Value::list)
-        .unwrap_or_default()
-        .to_vec()
+    kept(&e.state.scene).to_vec()
+}
+
+fn kept(scene: &Scene) -> &[Value] {
+    scene.top("views").and_then(Value::list).unwrap_or_default()
 }
 
 fn of(view: &Value) -> &Map {

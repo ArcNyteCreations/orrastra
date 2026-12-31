@@ -222,7 +222,8 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     at.y += told.rows.x;
     if (any(at >= e.pixels.size)) return;
     Subject* s = &e.subject;
-    Asked a = camera_ray(e.view, e.pixels.size, at, 0.5, 0.5, 0.0);
+    float share;
+    Asked a = camera_ray(e.view, e.pixels.size, at, 0.5, 0.5, 0.0, share);
     Met met;
     Stand stand;
     W.meet(s, a, met, stand);
@@ -236,5 +237,5 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
         light = glows(surface, spot) + (looks_.color + looks_.shine) * light * (0.4 + 0.2 * spot.up.z)
             + looks_.color * lights.sunlight * (max(dot(spot.up, lights.sun), 0.0) / PI);
     }
-    pictures[e.picture][at] = float4(light, 1.0);
+    pictures[e.picture][at] = float4(light * share, 1.0);
 }

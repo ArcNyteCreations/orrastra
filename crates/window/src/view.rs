@@ -56,6 +56,9 @@ impl Inside {
         if let Some(over) = over {
             self.look.at = views[over];
         }
+        for (view, area) in views.iter().zip(&areas) {
+            self.fit_camera(*view, *area);
+        }
         if let Some(n) = views.iter().position(|v| *v == self.look.at) {
             self.view_area = areas[n];
             self.view_does(ui, areas[n], &parts);
@@ -135,6 +138,7 @@ impl Inside {
             let c = &camera;
             let eye = eye_of(c);
             ui.within(*area, |ui| {
+                self.camera_frame(ui, i, *area);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
@@ -184,7 +188,9 @@ impl Inside {
             self.tool_button(ui, r, id, icon);
         }
         // in what is left; they fold up when that is little
-        let menus = ["View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object"];
+        let menus = [
+            "View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object", "Camera",
+        ];
         self.menus(ui, &mut bar, &menus);
     }
 

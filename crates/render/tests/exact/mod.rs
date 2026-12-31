@@ -3,7 +3,7 @@
 //! one along a single stretch.
 
 use orrastra_field::Packed;
-use orrastra_render::{Given, Kind, Subject, View};
+use orrastra_render::{Given, Kind, Projection, Subject, View};
 
 type P = [f64; 3];
 
@@ -82,7 +82,11 @@ impl Exact {
                         .filter(|[s, e]| s < e)
                         .collect();
                 } else {
-                    inside.push([a, b]);
+                    // solids that overlap are one, with no way out between them
+                    let (over, mut apart): (Vec<[f64; 2]>, Vec<_>) =
+                        inside.iter().copied().partition(|s| s[0] <= b && a <= s[1]);
+                    apart.push(over.iter().fold([a, b], |o, s| [o[0].min(s[0]), o[1].max(s[1])]));
+                    inside = apart;
                 }
             }
             all.extend(
@@ -101,17 +105,29 @@ impl Exact {
         let mut wrong = vec![];
         for (i, given) in given.iter().enumerate() {
             let pixel = [i as u32 % size[0], i as u32 / size[0]];
-            let inside = in_first_pixel(pixel);
+            let first_place = first_place(pixel);
             let ray = |dx: f64, dy: f64| {
-                let on: [f64; 2] = std::array::from_fn(|k| {
-                    let p = f64::from(pixel[k]) + inside[k] + [dx, dy][k];
-                    (2.0 * p - f64::from(size[k])) / f64::from(size[1]) * view.half
-                });
-                let [right, up, back] = view.axes;
-                let way: P = std::array::from_fn(|k| right[k] * on[0] - up[k] * on[1] - back[k]);
-                self.meet(view.at, way) // so long that how far is how deep
+                let place = std::array::from_fn(|k| first_place[k] + [dx, dy][k]);
+                let Some(ray) = view.ray(size, place) else {
+                    return vec![]; // the picture shows nothing here
+                };
+                // so long that how far is how deep
+                let long = match view.kind {
+                    Projection::Eye { .. } | Projection::Flat { .. } => -1.0 / dot(ray.way, view.axes[2]),
+                    _ => 1.0,
+                };
+                let (near, far) = (ray.near / long, ray.far / long);
+                let before = match view.kind {
+                    Projection::Flat { before, .. } => before,
+                    _ => 0.0,
+                };
+                let all = self.meet(ray.from, ray.way.map(|x| x * long)).into_iter();
+                // where it is met, where it ends and where the ray starts; one that the ray starts inside of is met where it ends
+                all.filter(|(s, _)| s[1] > near && s[0] < far)
+                    .map(|([a, b], id)| ([if a <= near { b } else { a }, b, near].map(|x| x - before), id))
+                    .collect::<Vec<_>>()
             };
-            let first = |stretches: &[([f64; 2], u32)]| {
+            let first = |stretches: &[([f64; 3], u32)]| {
                 let near = stretches.iter().min_by(|a, b| a.0[0].total_cmp(&b.0[0]));
                 near.map_or((f64::INFINITY, u32::MAX), |s| (s.0[0], s.1))
             };
@@ -127,19 +143,25 @@ impl Exact {
             }
             // Beside it: something of this thing has to be right there, and nothing that all of these rays meet may lie before it.
             let (mut touches, mut farthest) = (false, there.0);
+            // some of these rays start inside of it and some do not, so its surface is where they start
+            let (mut starts_in, mut starts_out) = (None, false);
             for far in [0.04, 0.08, 0.12, 0.2] {
                 for k in 0..8 {
                     let (s, c) = (f64::from(k) * std::f64::consts::FRAC_PI_4).sin_cos();
                     let these = ray(far * c, far * s);
                     farthest = farthest.max(first(&these).0);
+                    let begins = these.iter().find(|(s, id)| *id == given.thing && s[0] == s[1]);
+                    starts_in = starts_in.or(begins.map(|(s, _)| s[2]));
+                    starts_out |= begins.is_none();
                     touches |= match given.thing {
                         u32::MAX => these.is_empty(),
                         thing => these
                             .iter()
-                            .any(|([a, b], id)| *id == thing && a - slack <= depth && depth <= b + slack),
+                            .any(|([a, b, _], id)| *id == thing && a - slack <= depth && depth <= b + slack),
                     };
                 }
             }
+            touches |= starts_out && starts_in.is_some_and(|start| (start - depth).abs() < slack);
             if !touches || depth > farthest + slack {
                 wrong.push(format!(
                     "{pixel:?} has {} at {}, there is {there:?}",
@@ -188,8 +210,8 @@ impl Solid {
     }
 }
 
-/// Where in its pixel the first sample of a picture with seed 0 lies: shaders/random.slang once more.
-fn in_first_pixel(pixel: [u32; 2]) -> [f64; 2] {
+/// Where on the picture the first sample of this pixel lies, with seed 0: shaders/random.slang once more.
+pub fn first_place(pixel: [u32; 2]) -> [f64; 2] {
     let mix = |mut x: u32| {
         x ^= x >> 16;
         x = x.wrapping_mul(0x7feb_352d);
@@ -221,9 +243,9 @@ fn in_first_pixel(pixel: [u32; 2]) -> [f64; 2] {
         }
         column ^= column >> 1;
     }
-    [
+    let inside = [
         scramble(i.reverse_bits(), mix2(purpose, 1)),
         scramble(y, mix2(purpose, 2)),
-    ]
-    .map(|x| f64::from(x) / 4_294_967_296.0)
+    ];
+    std::array::from_fn(|k| f64::from(pixel[k]) + f64::from(inside[k]) / 4_294_967_296.0)
 }
