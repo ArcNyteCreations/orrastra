@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A scene in, picture files out. This is the inside of the processes that render ([`render_here`]); the window's side of them is
+//! A scene in, picture files out, and videos of them. This is the inside of the processes that render ([`render_here`]); the window's side of them is
 //! `finals` in `crates/core`.
 
 mod ahead;
+mod frames;
 mod pictures;
 mod process;
 mod sums;
+mod video;
+mod words;
 mod work;
 
 pub use pictures::is_whole;
