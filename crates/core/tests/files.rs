@@ -282,8 +282,9 @@ fn missing_files_are_found_in_one_step() {
         r#"{"graph": {"nodes": {"a": {"type": "x", "params": {"image": "/gone/oak.png", "sound": "/gone/hit.wav"}}}}}"#;
     let desk = open(folder.path(), "a.orrastra", scene);
     desk.run("find_files", [("folder", text(&file("new")))]);
-    let hit = file("new/deep/hit.wav").to_string_lossy().into_owned();
-    until(&desk, |s| s.scene.outside().contains_key(&*hit).then_some(()));
+    let hit = file("new/deep/hit.wav"); // compared as paths: Windows writes them with both slashes
+    let names_it = |s: &State| s.scene.outside().keys().any(|p| std::path::Path::new(&**p) == hit);
+    until(&desk, |s| names_it(s).then_some(()));
     let several = desk.several();
     assert_eq!(several.len(), 1);
     assert_eq!(several["/gone/oak.png"].len(), 2, "both are offered");
