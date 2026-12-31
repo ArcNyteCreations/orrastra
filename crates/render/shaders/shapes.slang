@@ -7,11 +7,9 @@ import paths;
 // The kinds of form. One entry a line. Each has a file of its own that says what its record is and how a ray meets it, and a line in
 // forms.slang.
 public static const uint RECIPE = 0;
-public static const uint CONE = 1;
-public static const uint TORUS = 2;
-public static const uint TRIANGLES = 3;              // these three are not marched, and all in plain.slang
-public static const uint LINES = 4;
-public static const uint DOTS = 5;
+public static const uint TRIANGLES = 1;              // these three are not marched, and all in plain.slang
+public static const uint LINES = 2;
+public static const uint DOTS = 3;
 public static const float DOT = 1.5;                 // so much thicker than a line a dot is
 
 public struct Form

@@ -5,46 +5,45 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
+use orrastra_field::Written;
 use orrastra_levels::{Levels, MeshKind};
 use orrastra_render::{Form, Kind, Look, Material, OpenPbr, Point, Principled, Rows, Subject, Thing};
-use orrastra_scene::{MODELS, Matrix, Name, Scene, Value, material_setting, matter};
+use orrastra_scene::{MODELS, Matrix, Name, Object, Scene, Value, material_setting, matter};
 
-use crate::body::Body;
 use crate::meet::copy_place;
-use crate::parts::{self, MM, Parts};
+use crate::parts::{self, Bodies, MM, Parts, Source};
+use crate::surfaces::Surface;
 
 impl Parts {
     /// All that is drawn of a scene, as the engine knows it, by the light of an even sky, each made of what `scene` says. A thing's id
-    /// is its place in [`Parts::all`], the same for all copies in it. Geometry comes as it is, without its plainer patches, and may be
-    /// read from the disk: for jobs only.
+    /// is its place in [`Parts::all`], the same for all copies in it. Geometry comes as it is, without its plainer patches, and so does the
+    /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
     pub fn subject(&self, scene: &Scene) -> Result<Subject> {
         let mut all = Gathered::default();
         let mut materials = Materials::default();
         for (id, part) in self.all.iter().enumerate() {
-            let object = scene.objects().get(&part.object);
-            let own = object.is_some_and(|o| scene.has_material(o));
-            for placed in &part.shape.bodies {
-                // where the object names none, its shape may say what its parts are of
-                let said = placed.made_of.as_ref().filter(|_| !own);
-                let material = match said.and_then(|said| matter(said)) {
-                    Some(of) => {
-                        materials.index(Of::Matter(of.id), || look(&orrastra_scene::Material::new(of.name, of)))
-                    }
-                    None => {
-                        let usual = || (None, orrastra_scene::Material::usual());
-                        let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
-                        materials.index(Of::Scene(id.cloned()), || look(material))
-                    }
-                };
-                let what = What {
+            let object = scene.objects().get(&part.object).map(|o| &**o);
+            let id = id as u32;
+            let own = part.shape.drawn();
+            let first = all.recipes(&part.shape, &own.recipes);
+            for (form, (what, places)) in (first..).zip(&own.recipes) {
+                let Kind::Recipe(written) = &what.kind else { continue };
+                let material = materials.of(scene, object, written.made_of.as_deref());
+                all.things.extend(places.iter().map(|own| Thing {
+                    form,
+                    place: rows(&part.place, own),
                     material,
-                    id: id as u32,
+                    id,
+                }));
+            }
+            for i in &own.meshes {
+                let placed = &part.shape.bodies[*i];
+                let parts::Look::Levels(levels, inner) = &placed.look else {
+                    continue;
                 };
-                match &placed.look {
-                    parts::Look::Recipe(body, at) => all.recipe(body, &part.place.of(&Matrix::moved(*at)), what),
-                    parts::Look::Levels(levels, None) => all.levels(levels, &part.place, what)?,
-                    parts::Look::Levels(levels, Some(inner)) => all.levels(levels, &part.place.of(inner), what)?,
-                }
+                let material = materials.of(scene, object, placed.made_of.as_deref());
+                let place = inner.as_ref().map_or(part.place, |inner| part.place.of(inner));
+                all.levels(levels, &place, What { material, id })?;
             }
         }
         Ok(Subject {
@@ -57,12 +56,52 @@ impl Parts {
     }
 }
 
+/// What the engine draws of a shape or a geometry.
+pub(crate) struct Drawn {
+    /// Each with where it stands in the shape's space.
+    recipes: Vec<(Arc<Form>, Vec<Rows>)>,
+    /// Which of [`Bodies::bodies`] it draws as the mesh that the view has: geometry, and what of a shape it has no steps for.
+    meshes: Vec<usize>,
+}
+
+impl Bodies {
+    fn drawn(&self) -> &Drawn {
+        self.drawn.get_or_init(|| {
+            let meshes = self.bodies.iter().enumerate();
+            let Source::Shape(shape) = &self.from else {
+                return Drawn {
+                    recipes: vec![],
+                    meshes: meshes.map(|(i, _)| i).collect(),
+                };
+            };
+            let needed = |surface: &Surface| !Written::all(&surface.gauge).1.is_empty();
+            let needed: Vec<(usize, &Surface)> = meshes
+                .filter_map(|(i, placed)| Some((i, placed.surface()?)))
+                .filter(|(_, surface)| needed(surface))
+                .collect();
+            // one mesh can stand for all of it: then no part of it is there a second time
+            let all = needed.iter().any(|(_, surface)| Arc::ptr_eq(&surface.shape, shape));
+            Drawn {
+                recipes: if all { vec![] } else { Form::all_of(shape) },
+                meshes: needed.into_iter().map(|(i, _)| i).collect(),
+            }
+        })
+    }
+}
+
+/// From the millimeters of a form to meters.
+const METERS: Rows = [
+    [1.0 / MM, 0.0, 0.0, 0.0],
+    [0.0, 1.0 / MM, 0.0, 0.0],
+    [0.0, 0.0, 1.0 / MM, 0.0],
+];
+
 /// Each form is there once, however often it is seen.
 #[derive(Default)]
 struct Gathered {
     forms: Vec<Arc<Form>>,
     things: Vec<Thing>,
-    recipes: HashMap<*const Body, u32>,
+    recipes: HashMap<*const Bodies, u32>,
     geometries: HashMap<*const Levels, Arc<Geometry>>,
 }
 
@@ -87,22 +126,18 @@ impl Gathered {
         self.forms.len() as u32 - 1
     }
 
-    fn recipe(&mut self, body: &Arc<Body>, place: &Matrix, what: What) {
-        let form = match self.recipes.get(&Arc::as_ptr(body)) {
-            Some(form) => *form,
-            None => {
-                let form = self.form(body.form());
-                self.recipes.insert(Arc::as_ptr(body), form);
-                form
-            }
-        };
-        self.thing(form, place, f64::from(body.unit) / MM, what);
+    /// The number of the first of a shape's recipes. Objects of the same shape share them.
+    fn recipes(&mut self, shape: &Arc<Bodies>, recipes: &[(Arc<Form>, Vec<Rows>)]) -> u32 {
+        *self.recipes.entry(Arc::as_ptr(shape)).or_insert_with(|| {
+            self.forms.extend(recipes.iter().map(|(form, _)| form.clone()));
+            (self.forms.len() - recipes.len()) as u32
+        })
     }
 
-    fn thing(&mut self, form: u32, place: &Matrix, unit: f64, what: What) {
+    fn thing(&mut self, form: u32, place: &Matrix, what: What) {
         self.things.push(Thing {
             form,
-            place: rows(place, unit),
+            place: rows(place, &METERS),
             material: what.material,
             id: what.id,
         });
@@ -123,7 +158,7 @@ impl Gathered {
         };
         let own = place.of(&Matrix::moved(levels.patches[0].middle));
         for form in &geometry.forms {
-            self.thing(*form, &own, 1.0 / MM, what);
+            self.thing(*form, &own, what);
         }
         for (thing, at) in &geometry.copies {
             self.levels(&levels.things[*thing], &place.of(at), what)?;
@@ -185,6 +220,19 @@ struct Materials {
 }
 
 impl Materials {
+    /// What a part of this object is made of. `said`: what its shape says of that part, which counts where the object names none.
+    fn of(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> u32 {
+        let said = said.filter(|_| !object.is_some_and(|o| scene.has_material(o)));
+        match said.and_then(matter) {
+            Some(of) => self.index(Of::Matter(of.id), || look(&orrastra_scene::Material::new(of.name, of))),
+            None => {
+                let usual = || (None, orrastra_scene::Material::usual());
+                let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
+                self.index(Of::Scene(id.cloned()), || look(material))
+            }
+        }
+    }
+
     fn index(&mut self, of: Of, make: impl FnOnce() -> Material) -> u32 {
         *self.known.entry(of).or_insert_with(|| {
             self.all.push(make());
@@ -277,11 +325,11 @@ fn open_pbr(from: &orrastra_scene::Material) -> OpenPbr {
         emission_luminance emission_color geometry_opacity geometry_thin_walled)
 }
 
-/// From a body's own space to the world.
-fn rows(place: &Matrix, unit: f64) -> Rows {
+/// From a form's own space to the world.
+fn rows(place: &Matrix, own: &Rows) -> Rows {
     std::array::from_fn(|r| {
-        let [x, y, z] = place.turn[r].map(|x| x * unit);
-        [x, y, z, place.at[r]]
+        let on = |c: usize| (0..3).map(|k| place.turn[r][k] * own[k][c]).sum::<f64>();
+        [on(0), on(1), on(2), on(3) + place.at[r]]
     })
 }
 

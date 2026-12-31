@@ -7,7 +7,7 @@
 // picture's eye. It has nothing to do with the ray, so whatever ray comes, it meets the same form.
 module plain;
 import cost;
-import field;
+import recipe;
 import material;
 import paths;
 import shapes;

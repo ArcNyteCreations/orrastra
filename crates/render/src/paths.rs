@@ -25,15 +25,6 @@ pub(crate) const GIVEN: u64 = 32;
 pub(crate) const SUMS: usize = 5;
 pub(crate) const USED: [usize; 2] = [0, 1];
 
-shared!(Field {
-    steps: u64,
-    cells: u64,
-    low: V3,
-    size: f32,
-    count: [u32; 3],
-    many: u32,
-});
-
 shared!(FormOnCard {
     low: V3,
     kind: u32,

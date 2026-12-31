@@ -3,7 +3,7 @@
 
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -16,6 +16,7 @@ use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::Body;
+use crate::engine::Drawn;
 use crate::making::{Making, What, plain, shorter};
 use crate::ray::Ray;
 use crate::surfaces::{Surface, Surfaces};
@@ -52,7 +53,9 @@ pub struct Bodies {
     pub wrong: bool,
     /// Boxes stand for what is lost: what it was called, and where the first one is, in the shape's space in meters.
     pub lost: Vec<(Arc<str>, [f64; 3])>,
-    from: Source,
+    pub(crate) from: Source,
+    /// The same for the picture engine, once it was asked for.
+    pub(crate) drawn: OnceLock<Drawn>,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
@@ -107,6 +110,11 @@ pub(crate) enum Look {
 }
 
 impl Placed {
+    /// What it is a mesh of, for a shape that the view draws as one.
+    pub(crate) fn surface(&self) -> Option<&Surface> {
+        self.exact.as_ref().map(|(surface, _)| &**surface)
+    }
+
     /// What is drawn, for geometry.
     pub fn levels(&self) -> Option<&Arc<Levels>> {
         match &self.look {
@@ -788,6 +796,7 @@ impl Bodies {
             wrong: false,
             lost: vec![],
             from: from.clone(),
+            drawn: OnceLock::new(),
             surfaces: vec![],
             later: false,
             number: surfaces.number,

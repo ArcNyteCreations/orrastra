@@ -18,6 +18,7 @@ mod paths;
 mod placed;
 mod plain;
 mod programs;
+mod recipes;
 mod reference;
 mod renderer;
 mod screen;

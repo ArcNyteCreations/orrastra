@@ -19,6 +19,7 @@ use crate::paths::{
 use crate::placed::{SubjectThere, sent};
 use crate::plain::Wires;
 use crate::programs::{First, Rest};
+use crate::recipes::Recipes;
 use crate::screen::ToScreen;
 use crate::subject::Subject;
 
@@ -287,6 +288,7 @@ pub struct Tracer {
     first: Arc<First>,
     rest: Option<Arc<Rest>>,
     pool: Pool,
+    recipes: Recipes,
     subject: Option<SubjectThere>,
     pixels: Option<PixelsThere>,
     engine: Option<Buffer>,
@@ -334,6 +336,7 @@ impl Tracer {
         Ok(Tracer {
             line: Turns::of(card, in_line)?,
             slots: (0..in_line).map(slot).collect::<Result<_>>()?,
+            recipes: Recipes::new(first.sorting.clone()),
             first,
             to_screen,
             rest,
@@ -399,9 +402,9 @@ impl Tracer {
         if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
             self.subject = None; // first, or the card has to hold two
-            let (card, first) = (&self.card, &self.first);
+            let (card, recipes) = (&self.card, &mut self.recipes);
             let (page, roomy) = (self.limits.page, Wires::roomy(view, size));
-            let there = SubjectThere::new(card, &mut self.turns, first, subject, middle, page, roomy)?;
+            let there = SubjectThere::new(card, &mut self.turns, recipes, subject, middle, page, roomy)?;
             self.subject = Some(there);
         }
         self.speed = None;
@@ -627,7 +630,7 @@ impl Tracer {
         [
             self.pool.bytes(),
             pixels.map_or(0, light),
-            self.subject.as_ref().map_or(0, |s| s.bytes),
+            self.recipes.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }
 

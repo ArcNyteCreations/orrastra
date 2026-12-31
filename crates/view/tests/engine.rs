@@ -45,6 +45,11 @@ fn the_picture_engine_shows_the_same() {
     let mut bent = Object::new("bent", Some("bent"));
     bent.set("location", [1.5, -1.5, 1.5].into());
     both.set_object("bent", bent);
+    // and one that it has no steps for comes as the mesh that the view has
+    both.set_node("smooth", shape("field_nurbs_surface", "{}"));
+    let mut smooth = Object::new("smooth", Some("smooth"));
+    smooth.set("location", [-1.5, -1.5, 1.5].into());
+    both.set_object("smooth", smooth);
     let size = [240, 136];
     let mut engine = engine();
     let tracer = engine.get_or_insert_with(ready);
@@ -57,8 +62,9 @@ fn the_picture_engine_shows_the_same() {
         let parts = made(&desk, &scene, &Parts::default()).0;
         let subject = parts.subject(&scene).unwrap();
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
-        assert!(!subject.forms.iter().any(marched), "{name}");
-        assert_eq!(subject.forms.len(), if name == "faces" { 2 } else { 1 }, "{name}");
+        let marched = subject.forms.iter().filter(|f| marched(f)).count();
+        let (forms, of_steps) = if name == "faces" { (3, 1) } else { (1, 0) };
+        assert_eq!((subject.forms.len(), marched), (forms, of_steps), "{name}");
         for (distance, flat) in [(9.0, false), (1.0, false), (9.0, true)] {
             let camera = Camera {
                 target: [0.0, 0.0, 0.3],

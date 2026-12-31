@@ -8,29 +8,26 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use orrastra_color::{Check, Colors, Grade, Output};
-use orrastra_field::Join;
-use orrastra_gpu::{Card, Image, Turns};
-use orrastra_render::trials::{self, block, look, recipe, upright};
+use orrastra_gpu::{Buffer, Card, Image, Turns};
+use orrastra_render::trials::{self, block, cut, look, upright, within};
 use orrastra_render::{Done, Form, Limits, Load, Quality, Subject, Thing, ToScreen, Tracer, View};
 
 use crate::{Asked, color_view, subject_of, watch};
 
 /// The hall with a roof and no way out: no path ends in the sky.
-fn closed(open: &Subject) -> Result<Subject> {
+fn closed(open: &Subject) -> Subject {
     let mut all = open.clone();
-    let shell = recipe(&[
-        (block([500.0, 210.0, 80.0]), Join::Add),
-        (block([495.0, 205.0, 75.0]), Join::Cut),
-    ]);
-    all.forms
-        .push(Arc::new(Form::recipe(&shell, 12)?.context("not empty")?));
-    all.things.push(Thing {
-        form: all.forms.len() as u32 - 1,
-        place: upright([0.0, 0.0, 4.0], 0.0625),
-        material: 0,
-        id: u32::MAX - 1,
-    });
-    Ok(all)
+    let shell = cut(block([500.0, 210.0, 80.0]), vec![block([495.0, 205.0, 75.0])]);
+    for (form, own) in Form::all_of(&shell) {
+        all.forms.push(form);
+        all.things.push(Thing {
+            form: all.forms.len() as u32 - 1,
+            place: within(&upright([0.0, 0.0, 4.0], 0.0625), &own[0]),
+            material: 0,
+            id: u32::MAX - 1,
+        });
+    }
+    all
 }
 
 /// What a while of work came to.
@@ -81,6 +78,72 @@ pub fn run(tracer: &mut Tracer, warm: Duration, long: Duration) -> Result<Row> {
     })
 }
 
+/// Waits until all that went to the card is done, by a tiny work behind it.
+fn settled(card: &Arc<Card>, turns: &mut Turns) -> Result<()> {
+    let (from, into) = (Buffer::of(card, &[0u32])?, Buffer::of(card, &[0u32])?);
+    let mut work = turns
+        .begin(Duration::MAX)?
+        .context("the graphics card did not finish")?;
+    work.copy(&from, 0, &into, 0, 4);
+    work.send()?;
+    turns.finish()?;
+    Ok(())
+}
+
+/// How soon shapes can be seen: from their steps as the scene has them to a first picture.
+fn shapes(
+    card: &Arc<Card>,
+    asked: &Asked,
+    open: &Subject,
+    size: [u32; 2],
+    say: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    let ms = |began: Instant| 1e3 * began.elapsed().as_secs_f32();
+    let view = look([1.2, -2.0, 1.6], [0.0, 0.0, 0.0], 0.45);
+    let quality = Quality {
+        samples: 1,
+        ..asked.quality
+    };
+    let mut tracer = Tracer::new(card, asked.limits)?;
+    tracer.ready()?;
+    let mut turns = Turns::new(card)?;
+    let forms = |subject: &Subject| subject.forms.len();
+    let began = Instant::now();
+    tracer.begin(open, false, &view, [64, 64], quality, None)?;
+    settled(card, &mut turns)?;
+    say(&format!(
+        "{} forms of the hall ready after {:.1} ms\n",
+        forms(open),
+        ms(began)
+    ))?;
+    say("a part, one cut moved             steps written  a picture: middle and longest of the times, ms\n")?;
+    for cuts in [50, 500, 10_000] {
+        let many = if asked.quick { 3 } else { 40 };
+        let (mut writes, mut all) = (vec![], vec![]);
+        for i in 0..=many {
+            let shape = trials::part(cuts, 1e-4 * f64::from(i));
+            let began = Instant::now();
+            let subject = trials::subject(&[shape], &[(0, upright([0.0; 3], 1.0))], trials::NOON);
+            let written = ms(began);
+            tracer.begin(&subject, false, &view, size, quality, None)?;
+            settled(card, &mut turns)?;
+            // the first one also makes room
+            if i > 0 {
+                writes.push(written);
+                all.push(ms(began));
+            }
+        }
+        writes.sort_by(f32::total_cmp);
+        all.sort_by(f32::total_cmp);
+        let (middle, last) = (all.len() / 2, all.len() - 1);
+        say(&format!(
+            "    of {cuts:>6} cuts at {} x {}   {:>10.2}  {:>10.2}{:>10.2}\n",
+            size[0], size[1], writes[middle], all[middle], all[last]
+        ))?;
+    }
+    Ok(())
+}
+
 pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     let mut report = String::new();
     let mut say = |text: &str| {
@@ -128,8 +191,9 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     run(&mut tracer, warm, long)?;
     let [pool, pixels, there] = tracer.memory().map(|b| b as f32 / 1e6);
     drop(tracer);
+    shapes(&card, asked, &open, sizes[0], &mut say)?;
 
-    let shut = closed(&open)?;
+    let shut = closed(&open);
     let ways: Vec<(String, Limits)> = std::iter::once(("as it is".into(), asked.limits))
         .chain((!own).then(|| {
             (
@@ -191,21 +255,21 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     say(&row.text(&format!("the first 0.3 s after {} s of rest", rest.as_secs())))?;
 
     let cases: [(&str, (Subject, View)); 10] = [
-        ("a corridor along its wall", trials::corridor()?),
-        ("a sun low over a floor", trials::low_sun()?),
-        ("through 40 slots", trials::slots(40)?),
-        ("through 500 slots", trials::slots(500)?),
-        ("20,000 thin leaves", trials::leaves(20_000)?),
+        ("a corridor along its wall", trials::corridor()),
+        ("a sun low over a floor", trials::low_sun()),
+        ("through 40 slots", trials::slots(40)),
+        ("through 500 slots", trials::slots(500)),
+        ("20,000 thin leaves", trials::leaves(20_000)),
         ("triangles, lines and dots, few", trials::mixed()?),
         (
             "10 million triangles",
-            trials::rows(vec![trials::ball(300.0, 420, true)?])?,
+            trials::rows(vec![trials::ball(300.0, 420, true)?]),
         ),
-        ("6 million short lines", trials::rows(vec![trials::strands(4000)?])?),
-        ("6 million dots", trials::rows(vec![trials::cloud(200_000)?])?),
+        ("6 million short lines", trials::rows(vec![trials::strands(4000)?])),
+        ("6 million dots", trials::rows(vec![trials::cloud(200_000)?])),
         (
             "6 million lines, hundreds in one",
-            trials::rows(vec![trials::coil(200_000)?])?,
+            trials::rows(vec![trials::coil(200_000)?]),
         ),
     ];
     for (name, (subject, view)) in &cases {
