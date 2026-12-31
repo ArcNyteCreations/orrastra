@@ -48,8 +48,8 @@ pub use canvas::{
 };
 pub use clocks::{Clocks, Speeds, WindowMeter};
 pub use commands::{
-    Args, Command, names_things, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, command, commands, count_pattern, custom_values, help, link,
-    saved, unused, with_ids, with_labels,
+    Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, command, commands, count_pattern, custom_values,
+    help, link, names_things, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, Start, State, Who, change};

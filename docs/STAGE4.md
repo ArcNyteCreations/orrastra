@@ -439,12 +439,12 @@ pub struct Handle { pub kind: HandleKind, pub of: Vec<Face> }  // sorted by name
 - **`"every"` in place of a number means every copy there is,** also those that come when the count goes up. It is for what comes after the row: the rims of a row of holes are there only once the row is cut. Picking a rim gives that one; *All Copies* in the strip, on for bevels, writes `"every"`.
 - **Before the row or after it.** What stands before the row is on the solid, so on all copies.
 - **A shape that is wired in twice** is one solid in two places. Both light up, and a pull on one moves both. The hand that picks one writes the entry of the join, so a drawn cut, a pin or a measure can hang on that one. Something written before there were two wires has no entry: it is on both, and what needs one place says `Several`.
-- In `field` now: rows, rings, mirrors, copies on points, `Every`. Zones and joins need the shape to say who entered where; that comes with the crate `tools`, before the first tool that writes a place.
+- In `field` now: rows, rings, mirrors, copies on points, `Every`. Zones and joins need the shape to say who entered where; that comes before the first tool that writes a place.
 
 **Anchors.** What a pick, a step or a pin writes down to say *there*. One form for all, in the scene's file:
 
 ```rust
-/// scene. `{"object": "…", "kind": "edge", "of": [{"shape": "plate", "face": "+z"}, {"shape": "cut", "face": "+x", "solid": 1, "copies": [["row", 3]]}],
+/// nodes. `{"object": "…", "kind": "edge", "of": [{"shape": "plate", "face": "+z"}, {"shape": "cut", "face": "+x", "solid": 1, "copies": [["row", 3]]}],
 ///          "on": 1, "rest": [u, v, w], "at": [x, y, z]}`
 pub struct Anchor {
     pub object: Option<Name>,  // none inside the object's own steps
@@ -509,38 +509,40 @@ impl Twin {
 - As with objects, no undo step, but part of *Previous Selection*, the journal, a session's copies and the scene's file (an older build ignores it).
 - **The list is how `State` holds it, not a promise for the file.** Piece 9 can pick thousands at once, and gets a shorter form for the journal and the file: a rule like *all edges of this face* with what is left out.
 - A part whose place is gone stays picked, grayed, and counts as gone in the panel; tools say so. Undo brings it back, because the name never left.
-- `select_parts(parts, how)` is the command, for the hand, scripts and AI alike. A setting can be of the new kind *parts*: a command that has one takes what is picked, or what a script names.
+- `select_parts(parts, how)` is the command, for the hand, scripts and AI alike, and `get_parts()` says what is picked. The same name is the same part, so a click on the other half of a split edge lets go of both. With the first tool that works on parts, a setting can be of the new kind *parts*: a command that has one takes what is picked, or what a script names.
 
-**A tool is data around a command.** The new crate `tools` stands on `core`, `nodes` and `field`; it knows no view, no toolkit and no card. What is in `core/tools.rs` moves there when `window` is free, and `Look::tool` becomes the tool's id.
+**A tool is data around a command.** The crate `tools` (`crates/tools`) stands on `core`; it knows no view, no toolkit and no card. Moving, turning and sizing objects (`core/tools.rs`) go over to it when `window` is free, and `Look::tool` becomes the tool's id. The frame is built, no tool uses it yet:
 
 ```rust
 /// tools
 pub struct Tool {
-    pub command: &'static str,              // its name, help, icon, settings, and why it can't be used now are the command's
-    pub takes: Takes,                       // objects, parts of these kinds, or a place on a face
-    pub numbers: &'static [Number],         // which inputs the hand moves, in order: a click goes on to the next
-    pub keeps: &'static [&'static str],     // inputs remembered for the next time. Never a length the hand gave, a mirror or a pattern
-    pub way: Option<fn(&Hold) -> Box<dyn Way>>,  // for the cutter and pulling, which read the hand in their own way
+    pub command: &'static Command,          // its name, help, icon, settings, and why it can't be used now are the command's
+    pub numbers: Vec<Number>,               // which inputs the hand moves, in order: a click goes on to the next
+    pub keys: Vec<(&'static str, &'static str)>,  // keys that turn a setting on while it runs
+    pub keeps: Vec<&'static str>,           // inputs remembered for the next time. Never a length the hand gave, a mirror or a pattern
 }
-pub struct Number { pub input: &'static str, pub follows: Follows }
-pub enum Follows { Out, Along, Across, Around, Away, Wheel }  // out of the picked face; along an axis; in the plane; an angle; a distance; a count
-pub struct Drag { .. }                      // one use of a tool, from first to last: `core::Drag`, for any tool
-pub enum Input { Pointer([f64; 2]), Press, Release, Wheel(f64), Axis(usize, bool), Typed(usize, Option<f64>), Set(Name, Value), Nudge([f64; 2]), Back, Keep, GiveUp }
-pub struct Told { pub ask: Option<Ask>, pub ahead: Option<Ahead>, pub end: Option<End> }
+pub struct Number { pub input: &'static str, pub follows: Follows, pub from: f64 }
+pub enum Follows { Out, Along(usize), Across, Around, Away, Wheel }  // out of the held face; along an axis; in the plane; an angle; a distance; a count
+pub struct Hold { pub given: Map, pub middle: V3, pub axes: Turn }   // what the hand took hold of
+pub struct Drag { .. }                      // one use of a tool, from first to last
+pub enum Input { Pointer(Pointer), Next, Wheel(f64), Axis(usize), Typed(usize, Option<f64>), Set(Name, Value), Nudge([f64; 2]), Back, Keep, GiveUp }
+pub struct Told { pub ask: Option<Ask>, pub end: Option<End>, pub refused: Option<String> }
 impl Drag {
-    pub fn new(tool: &'static Tool, hold: Hold, kept: &Map, number: u64) -> Result<Drag, String>;  // or why not
+    pub fn new(tool: Arc<Tool>, hold: Hold, kept: &Map, number: u64, camera: &Camera, from: Pointer) -> Drag;
     pub fn take(&mut self, input: Input, camera: &Camera) -> Told;
-    pub fn guides(&self) -> Vec<Guide>;     // points, lines, a face, an arrow, a number: what is drawn over the view, in the world
+    pub fn key(&self, key: &str) -> Option<Input>;
+    pub fn guides(&self) -> Vec<Guide>;     // lines and a number: what is drawn over the view, in the world
     pub fn strip(&self) -> Strip;
-    pub fn keys(&self) -> Vec<(Name, &'static str)>;  // what works right now, by the person's own keys
 }
 ```
 
+Still to come, each with the first that uses it: what a tool takes hold of (objects, parts of some kinds, a place on a face), `Way` for the cutter and pulling, and the words at the bottom by the person's own keys.
+
 - **A new tool is a `Tool` with a command and its numbers,** and has the rest: strip, typing, locks, steps, fine, arrows, cancel, one undo step, the words below. A test makes such a tool and tries all of it.
-- **`Way`** has a default for everything. The cutter and pulling say what a pointer means; everything else about them is as for all.
+- **`Way`**, how a tool reads the hand in its own way, will have a default for everything. The cutter and pulling say what a pointer means; everything else about them is as for all.
 - `Back` takes a clicked point away, not a step of the scene. With none left it ends the tool. Ctrl+Z in a tool is `Back`.
 - Letters become numbers in the window (`ui::reckon` knows units); the crate gets numbers. So a script's or a test's hand has no text to write.
-- **The strip** is made from the settings of the command, one control each, with its key and, where the shape held a number back, what it was held to. The same strip shows for a drag that runs, for the last operation (`adjust_last`), and for a finished step that is clicked (`set_node_param`). Which of the three it is, it knows; nobody else has to. It closes when anything newer changed the scene.
+- **The strip** is made from the settings of the command, one control each, with its key; and, from the first tool with a limit on (piece 4), what the shape held a number to. The same strip shows for a drag that runs, for the last operation (`adjust_last`), and for a finished step that is clicked (`set_node_param`). Which of the three it is, it knows; nobody else has to. It closes when anything newer changed the scene.
 - **The ring** is a list of commands with icons, in eight places, and a last-used row. Brushes and Add fill the same one.
 - **A key that is tapped switches, one that is held lends.** Held means: let go after something was done with it, or after 0.3 s. One small type decides it from times it is given, so a test can.
 - **By keys alone:** with *Shape* on, the arrows go from a handle to the next one that way in the view, Return picks it, then a tool's key, digits and Return. (Not Space: that is *Play*, and in one way of looking around it turns the view.) The words at the bottom say that the arrows walk handles now; without *Shape* they step frames, as ever.
@@ -549,14 +551,20 @@ impl Drag {
 
 ```rust
 /// nodes
-pub fn ahead(shape: &Arc<Shape>, scene: &Scene, node: &str, change: &Map) -> Option<Arc<Shape>>;
+impl Engine {
+    pub fn ahead(&self, scene: &Scene, time: Time, held: &Name, shown: &Name) -> Option<Ahead>;  // once, in a job, when the drag begins
+}
+impl Ahead {
+    pub fn shown(&self, change: &Map, bench: &Bench) -> Option<Arc<[Data]>>;  // at each move
+}
 ```
 
-- It works out the one held step with the very function of its node type, and puts what comes out in the place of what the step made before, everything else shared. The view draws that shape for the object; when the engine's own arrives, it is the same shape.
-- It says no, and the drag goes the long way, when something else in the object hangs on that step (an expression, an anchor), when a filter, a mesh or the like was worked out from it, or when the step is not in the shape as it was.
-- So the side of a plate with 50 cuts hanging on it goes the long way, the one that took too long at 500 steps. Test 1b times that drag by name.
+- When the drag begins it writes down the way from the held step to the node that shows the object, with all that comes in beside it, as the engine has it. At each move the nodes on that way do their work again, the very functions the engine calls, one after the other on one thread. Nothing is planned, no key is made, no thread is woken: that is what the long way spends its time on.
+  *Changed when it was built.* The design put the new step in the place of the old one in the finished shape. That is wrong as soon as a later step asks the shape it stands on, such as a bevel or a cut that hangs on a face. This way they are asked again.
+- It says no, and the drag goes the long way, when a node on the way takes longer than microseconds (a filter, a mesh, a mirror that cuts), when an expression looks at the held step, or when what comes in beside it is not worked out yet. A setting that keys or an expression say can't be dragged this way either.
+- **Measured** in the cloud (one slow thread, the first of all cuts moved): 50 steps 0.015 ms, 500 steps 0.17 ms, 0.29 in 99 of 100. Getting ready 1.6 and 7.3 ms. The engine took 4.8 ms for 500, 9.3 in 99 of 100 (test 1a). So the side of a plate with 500 cuts can go the short way too; test 1b times that drag by name, with cuts that hang on it.
 - When piece 4 keeps sizes along edges, `ahead` and the engine get them from one function.
-- A test runs both on thousands of chance parts and compares them, step for step.
+- A test drags hundreds of steps of chance parts and compares every one with what the engine makes of the changed scene.
 
 **The third clock.** A picture says which version of the scene its shapes are of, or which `ahead`. The clock starts at the input that made it and ends with the first picture that has it.
 

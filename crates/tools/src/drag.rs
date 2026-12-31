@@ -72,7 +72,11 @@ pub enum End {
 pub enum Guide {
     Line([V3; 2]),
     /// The number the hand moves, beside this place.
-    Number { at: V3, input: &'static str, by: Vec<f64> },
+    Number {
+        at: V3,
+        input: &'static str,
+        by: Vec<f64>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -231,12 +235,21 @@ impl Drag {
             }
             Input::Nudge([side, up]) => self.nudge(side + up),
             Input::Back => {
-                let before = (0..self.at).rev().find(|i| self.tool.numbers[*i].follows != Follows::Wheel);
+                let before = (0..self.at)
+                    .rev()
+                    .find(|i| self.tool.numbers[*i].follows != Follows::Wheel);
                 let Some(before) = before else {
                     return self.take(Input::GiveUp, camera);
                 };
                 if self.at < self.moved.len() {
-                    let from = Drag::new(self.tool.clone(), self.hold.clone(), &Map::default(), 0, camera, self.last);
+                    let from = Drag::new(
+                        self.tool.clone(),
+                        self.hold.clone(),
+                        &Map::default(),
+                        0,
+                        camera,
+                        self.last,
+                    );
                     self.moved[self.at] = from.moved[self.at].clone();
                 }
                 (self.at, self.lock, self.start) = (before, None, self.last.at);
@@ -291,7 +304,9 @@ impl Drag {
     }
 
     fn within(&self, number: usize, x: f64) -> f64 {
-        self.setting(number).and_then(range).map_or(x, |r| x.max(r.min).min(r.max))
+        self.setting(number)
+            .and_then(range)
+            .map_or(x, |r| x.max(r.min).min(r.max))
     }
 
     /// Counts anew from here, from how far it has come.
@@ -320,7 +335,11 @@ impl Drag {
                 let by = camera.moved_across(from, self.hold.axis(2), self.start, to);
                 [0, 1].map(|i| {
                     let axis = self.hold.axis(i);
-                    if self.lock.is_none_or(|l| l == i) { (0..3).map(|k| by[k] * axis[k]).sum() } else { 0.0 }
+                    if self.lock.is_none_or(|l| l == i) {
+                        (0..3).map(|k| by[k] * axis[k]).sum()
+                    } else {
+                        0.0
+                    }
                 })
             }
             Some(Follows::Around) => {
@@ -348,7 +367,13 @@ impl Drag {
 
     fn step(&self, fine: bool) -> f64 {
         match self.follows() {
-            Some(Follows::Around) => if fine { 1.0 } else { 5.0 },
+            Some(Follows::Around) => {
+                if fine {
+                    1.0
+                } else {
+                    5.0
+                }
+            }
             _ => self.seen.round_step(self.hold.middle) * if fine { 0.1 } else { 1.0 },
         }
     }
@@ -366,8 +391,13 @@ impl Drag {
     /// The numbers a person can type, by the number of the tool and which part of it: the one that moves now first.
     pub fn slots(&self) -> Vec<(usize, usize)> {
         let all = 0..self.moved.len();
-        let order = all.clone().filter(|i| *i == self.at).chain(all.filter(|i| *i != self.at));
-        order.flat_map(|i| (0..self.tool.numbers[i].follows.many()).map(move |k| (i, k))).collect()
+        let order = all
+            .clone()
+            .filter(|i| *i == self.at)
+            .chain(all.filter(|i| *i != self.at));
+        order
+            .flat_map(|i| (0..self.tool.numbers[i].follows.many()).map(move |k| (i, k)))
+            .collect()
     }
 
     /// A number as it is now: typed, or by the hand in round steps.
@@ -393,12 +423,24 @@ impl Drag {
     fn value(&self, setting: &Setting) -> Value {
         if let Some(i) = self.tool.numbers.iter().position(|n| *n.input == *setting.id) {
             let whole = range(setting).is_some_and(|r| r.whole);
-            let one = |x: f64| if whole { Value::Int(x.round() as i64) } else { Value::Real(x) };
+            let one = |x: f64| {
+                if whole {
+                    Value::Int(x.round() as i64)
+                } else {
+                    Value::Real(x)
+                }
+            };
             let by: Vec<Value> = self.numbers(i).into_iter().map(one).collect();
             return match &setting.kind {
                 Kind::Numbers(_) => {
                     // the rest of them as the setting has them
-                    let usual = setting.default.list().unwrap_or_default().iter().skip(by.len()).cloned();
+                    let usual = setting
+                        .default
+                        .list()
+                        .unwrap_or_default()
+                        .iter()
+                        .skip(by.len())
+                        .cloned();
                     Value::List(by.iter().cloned().chain(usual).collect())
                 }
                 _ => by[0].clone(),
@@ -429,13 +471,21 @@ impl Drag {
 
     pub fn strip(&self) -> Strip {
         let command = self.tool.command;
-        let shown = command.inputs.iter().filter(|s| self.hold.given.get(&s.id).is_none() || self.number_of(s).is_some());
+        let shown = command
+            .inputs
+            .iter()
+            .filter(|s| self.hold.given.get(&s.id).is_none() || self.number_of(s).is_some());
         let control = |s: &Setting| {
             let number = self.number_of(s);
             Control {
                 setting: s.clone(),
                 value: self.value(s),
-                key: self.tool.keys.iter().find(|(_, input)| **input == *s.id).map(|(key, _)| *key),
+                key: self
+                    .tool
+                    .keys
+                    .iter()
+                    .find(|(_, input)| **input == *s.id)
+                    .map(|(key, _)| *key),
                 moves: number == Some(self.at),
                 typed: number.is_some_and(|i| self.moved[i].typed.iter().any(Option::is_some)),
             }
@@ -453,7 +503,9 @@ impl Drag {
 
     /// What helps to see what the hand does.
     pub fn guides(&self) -> Vec<Guide> {
-        let Some(number) = self.tool.numbers.get(self.at) else { return vec![] };
+        let Some(number) = self.tool.numbers.get(self.at) else {
+            return vec![];
+        };
         let (by, middle) = (self.numbers(self.at), self.hold.middle);
         let mut all = vec![];
         let end = match number.follows {

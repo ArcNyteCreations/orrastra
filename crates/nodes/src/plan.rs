@@ -21,6 +21,7 @@ use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
 pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
 
 /// All that a result is made from. Two nodes that do the same with the same have the same key, and share the result.
+#[derive(Clone)]
 pub(crate) struct Spec {
     /// The node, or one of those that share the result.
     pub node: Name,
@@ -36,6 +37,7 @@ pub(crate) struct Spec {
     pub passing: bool,
 }
 
+#[derive(Clone)]
 pub(crate) enum How {
     Code {
         code: &'static NodeCode,
@@ -192,7 +194,7 @@ pub(crate) struct Plan {
     /// Those that hang on the pass of a simulation, and which of them feel the others.
     steppers: HashMap<Name, bool>,
     /// By node or object: whose expressions read its settings, or looked for it in vain.
-    read_by: HashMap<User, HashSet<Name>>,
+    pub read_by: HashMap<User, HashSet<Name>>,
     /// The world of each simulation that was looked at in this version, by its end.
     pub worlds: HashMap<Name, Result<World, Wrong>>,
     /// The keys of their frames.

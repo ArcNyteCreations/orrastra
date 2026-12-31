@@ -15,6 +15,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
+| `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `ui` | Our own toolkit | scenes |
 | `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
@@ -113,7 +114,7 @@ can show one node, each with its own place and origin.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
 - **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
-- **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
+- **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Points, edges and faces (`State::parts`) are picked with their object and let go with it. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
 ## Keys, time and constraints
 

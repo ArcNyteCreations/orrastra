@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
-use orrastra_nodes::Engine;
+use orrastra_nodes::{Anchor, Engine};
 use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, Value, one_file};
 use orrastra_store::Store;
 
@@ -41,6 +41,9 @@ pub struct State {
     pub picked: Arc<[Name]>,
     /// The one of them that others go by: its settings show, and it stays in a join. It can be one that is not picked.
     pub active: Option<Name>,
+    /// The points, edges and faces that are picked, each of an object that is picked. The last is the active one. One whose place is gone
+    /// stays: undo brings it back.
+    pub parts: Arc<[Anchor]>,
     /// The nodes that are picked in the node editor.
     pub nodes: Arc<[Name]>,
     /// The collections that are picked in the scene list. The last is the active one: what is made goes into it. None: the
@@ -319,8 +322,14 @@ pub(crate) struct OnDisk {
     pub newest: bool,
 }
 
-/// What is picked: the objects, the active one, the nodes.
-pub(crate) type Picked = (Arc<[Name]>, Option<Name>, Arc<[Name]>);
+/// What is picked, but for the collections.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Picked {
+    pub objects: Arc<[Name]>,
+    pub active: Option<Name>,
+    pub nodes: Arc<[Name]>,
+    pub parts: Arc<[Anchor]>,
+}
 
 /// And the collections: what comes back after a crash.
 pub(crate) type WholePick = (Picked, Arc<[Name]>);
@@ -333,6 +342,7 @@ impl State {
         to.set("active", self.active.clone().map_or(Value::Null, Value::Text));
         to.set("nodes", list(&self.nodes));
         to.set("collections", list(&self.collections));
+        to.set("parts", Value::List(self.parts.iter().map(Anchor::write).collect()));
     }
 
     /// Picks what the scene's file says, as far as it is there.
@@ -352,12 +362,19 @@ impl State {
         (edit.state.picked, edit.state.nodes, edit.state.collections) =
             (list("picked"), list("nodes"), list("collections"));
         edit.state.active = window.text("active").cloned();
+        let parts = window.get("parts").and_then(Value::list).unwrap_or_default();
+        edit.state.parts = parts.iter().filter_map(|p| Anchor::read(p).ok()).collect();
         edit.pick_what_is_left();
         *self = edit.state;
     }
 
     pub(crate) fn all_picked(&self) -> Picked {
-        (self.picked.clone(), self.active.clone(), self.nodes.clone())
+        Picked {
+            objects: self.picked.clone(),
+            active: self.active.clone(),
+            nodes: self.nodes.clone(),
+            parts: self.parts.clone(),
+        }
     }
 
     /// The same, with the collections.
@@ -368,7 +385,14 @@ impl State {
     /// Picks as it was, but for what is gone.
     pub(crate) fn pick_again(&mut self, picked: &Picked) {
         let mut edit = Edit::new(std::mem::take(self));
-        (edit.state.picked, edit.state.active, edit.state.nodes) = picked.clone();
+        let Picked {
+            objects,
+            active,
+            nodes,
+            parts,
+        } = picked.clone();
+        (edit.state.picked, edit.state.active) = (objects, active);
+        (edit.state.nodes, edit.state.parts) = (nodes, parts);
         edit.pick_what_is_left();
         *self = edit.state;
     }

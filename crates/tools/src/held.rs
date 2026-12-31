@@ -22,7 +22,10 @@ pub enum Let {
 
 impl Held {
     pub fn down(now: f64) -> Held {
-        Held { since: now, used: false }
+        Held {
+            since: now,
+            used: false,
+        }
     }
 
     /// Something was done while it is down.
@@ -31,6 +34,10 @@ impl Held {
     }
 
     pub fn let_go(self, now: f64) -> Let {
-        if self.used || now - self.since > TAP { Let::Lent } else { Let::Tapped }
+        if self.used || now - self.since > TAP {
+            Let::Lent
+        } else {
+            Let::Tapped
+        }
     }
 }

@@ -131,7 +131,9 @@ impl Camera {
             let long = dot(ray, ray).sqrt().max(1e-12);
             ray.map(|x| x / long)
         };
-        (ray, move |p: V3| flat || dot(std::array::from_fn(|i| p[i] - eye[i]), ray) > 0.0)
+        (ray, move |p: V3| {
+            flat || dot(std::array::from_fn(|i| p[i] - eye[i]), ray) > 0.0
+        })
     }
 
     /// The same when it can only go along an axis of length 1: so many meters.

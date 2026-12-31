@@ -36,6 +36,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/geometry` | Points, faces and curves as columns, and formulas over them |
 | `crates/nodes` | What each type of node does, and the engine that works out what is wanted. A new type: `NodeCode` here, its answers in `tests` |
 | `crates/core` | The one list of tools, undo, Python, what the panels read. Knows no toolkit and no graphics card |
+| `crates/tools` | The frame around every tool: a tool is data around a command. Knows no window; no tool uses it yet |
 | `crates/mcp` | What stands between an AI and the app: the program AI programs start, and the walled-in Python for their scripts |
 | `crates/view` | The 3D view, drawn into an image. Knows no toolkit |
 | `crates/render` | The picture engine. So far only `judge`: compares pictures by numbers, and makes blind pairs (`orrastra-judge`) |

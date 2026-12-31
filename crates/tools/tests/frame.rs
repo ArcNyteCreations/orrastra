@@ -47,7 +47,11 @@ fn put_block() -> Arc<Tool> {
             setting("size", Kind::Numbers(range(0.0, 3.0, 0.01)), [0.0, 0.0].into()),
             setting("high", Kind::Number(range(-1.0, 1.0, 0.01)), 0.0.into()),
             setting("many", Kind::Number(range(1.0, 9.0, 1.0)), Value::Int(1)),
-            setting("ends", Kind::Choice(vec!["round".into(), "flat".into()]), "round".into()),
+            setting(
+                "ends",
+                Kind::Choice(vec!["round".into(), "flat".into()]),
+                "round".into(),
+            ),
             setting("both", Kind::Switch, false.into()),
         ],
         long: false,
@@ -120,7 +124,10 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
     near(given(&told).get("size"), &[0.6, 0.4]);
     assert_eq!(given(&told).get("node"), Some(&"plate".into()));
     assert_eq!(told.ask.as_ref().unwrap().drag, Some(7));
-    assert!(drag.take(Input::Pointer(seen(&camera, corner)), &camera).ask.is_none(), "nothing is new");
+    assert!(
+        drag.take(Input::Pointer(seen(&camera, corner)), &camera).ask.is_none(),
+        "nothing is new"
+    );
     // looking from elsewhere on the way changes nothing
     let mut other = camera;
     (other.turn, other.distance) = (0.3, 4.0);
@@ -129,8 +136,14 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
     let told = drag.take(Input::Axis(0), &other);
     assert!(told.refused.is_none());
     let far = [corner[0] + 0.33, corner[1] + 0.5, corner[2]];
-    let steps = Pointer { steps: true, ..seen(&other, far) };
-    near(given(&drag.take(Input::Pointer(steps), &other)).get("size"), &[0.9, 0.4]);
+    let steps = Pointer {
+        steps: true,
+        ..seen(&other, far)
+    };
+    near(
+        given(&drag.take(Input::Pointer(steps), &other)).get("size"),
+        &[0.9, 0.4],
+    );
     drag.take(Input::Axis(0), &other);
 
     // the click goes on to the height, which starts at nothing
@@ -143,7 +156,10 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
     assert_eq!(drag.numbers(0), numbers, "the first stays as it was");
     // typed is exact, whatever the hand does, and what can't be is said
     assert_eq!(drag.slots()[0], (1, 0));
-    near(given(&drag.take(Input::Typed(0, Some(0.123)), &other)).get("high"), &[0.123]);
+    near(
+        given(&drag.take(Input::Typed(0, Some(0.123)), &other)).get("high"),
+        &[0.123],
+    );
     drag.take(Input::Pointer(seen(&other, high(0.7))), &other);
     assert_eq!(drag.numbers(1), [0.123]);
     let why = drag.take(Input::Typed(0, Some(4.0)), &other).refused.unwrap();
@@ -154,7 +170,11 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
     let flat = drag.key("C").unwrap();
     assert_eq!(given(&drag.take(flat, &other)).get("ends"), Some(&"flat".into()));
     let strip = drag.strip();
-    let shown: Vec<_> = strip.controls.iter().map(|c| (&*c.setting.id, c.key, c.moves, c.typed)).collect();
+    let shown: Vec<_> = strip
+        .controls
+        .iter()
+        .map(|c| (&*c.setting.id, c.key, c.moves, c.typed))
+        .collect();
     let all = [
         ("size", None, false, false),
         ("high", None, true, true),
@@ -164,12 +184,16 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
     ];
     assert_eq!(shown, all);
     // a control of the strip goes the same way
-    let Ok(Turned::Tool(input)) = strip.set("both", true.into(), None) else { panic!("it is of a tool") };
+    let Ok(Turned::Tool(input)) = strip.set("both", true.into(), None) else {
+        panic!("it is of a tool")
+    };
     assert_eq!(given(&drag.take(input, &other)).get("both"), Some(&true.into()));
 
     // the last click done keeps it, and only what may be remembered is
     let told = drag.take(Input::Next, &other);
-    let Some(End::Kept(kept)) = told.end else { panic!("it is over") };
+    let Some(End::Kept(kept)) = told.end else {
+        panic!("it is over")
+    };
     assert_eq!(kept.iter().map(|(name, _)| &**name).collect::<Vec<_>>(), ["ends"]);
     assert!(drag.take(Input::Wheel(1.0), &other).ask.is_none(), "it is over");
     let mut again = begin(&kept, &camera);
@@ -207,7 +231,11 @@ fn until(desk: &Desk, what: impl Fn(&State) -> bool) -> Arc<State> {
         if what(&now) {
             return now;
         }
-        assert!(began.elapsed() < Duration::from_secs(20), "it never came: {:?}", desk.notice());
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "it never came: {:?}",
+            desk.notice()
+        );
         std::thread::sleep(Duration::from_millis(1));
     }
 }
@@ -243,7 +271,9 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
         assert!(told.ask.is_none(), "it was given already");
         told.end.unwrap()
     };
-    let End::GivenUp(number) = use_it(1, Input::GiveUp) else { panic!("it was given up") };
+    let End::GivenUp(number) = use_it(1, Input::GiveUp) else {
+        panic!("it was given up")
+    };
     until(&desk, |s| s.scene.write() != before);
     desk.take_back(number);
     until(&desk, |s| s.scene.write() == before);
@@ -254,7 +284,9 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     assert_eq!(desk.history().done.len(), done + 1, "one step");
     let strip = Strip::of_last(&now).unwrap();
     assert!(strip.is_current(&now) && matches!(strip.of, Of::Last(_)));
-    let Ok(Turned::Ask(Ask { id, args, .. })) = strip.set("unit_scale", 2.5.into(), None) else { panic!("a command") };
+    let Ok(Turned::Ask(Ask { id, args, .. })) = strip.set("unit_scale", 2.5.into(), None) else {
+        panic!("a command")
+    };
     let mut args = args.0;
     desk.run("adjust_last", [("inputs", args.take("inputs").unwrap())]);
     assert_eq!(&*id, "adjust_last");
@@ -266,12 +298,22 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     // a finished step, by its node
     let node = now.scene.nodes().iter().next().unwrap().0.clone();
     let strip = Strip::of_step(&now, &node).unwrap();
-    let size = strip.controls.iter().find(|c| *c.setting.id == *"size").expect("a cube has a size");
-    let Value::List(all) = &size.value else { panic!("three numbers") };
+    let size = strip
+        .controls
+        .iter()
+        .find(|c| *c.setting.id == *"size")
+        .expect("a cube has a size");
+    let Value::List(all) = &size.value else {
+        panic!("three numbers")
+    };
     let more = Value::List(all.iter().map(|x| (x.number().unwrap() * 3.0).into()).collect());
-    let Ok(Turned::Ask(ask)) = strip.set("size", more.clone(), Some(9)) else { panic!("a command") };
+    let Ok(Turned::Ask(ask)) = strip.set("size", more.clone(), Some(9)) else {
+        panic!("a command")
+    };
     desk.ask(ask);
-    until(&desk, |s| s.scene.nodes().get(&node).unwrap().setting("size") == Some(&more));
+    until(&desk, |s| {
+        s.scene.nodes().get(&node).unwrap().setting("size") == Some(&more)
+    });
     assert!(strip.set("no such", 1.0.into(), None).is_err());
     desk.close();
 }

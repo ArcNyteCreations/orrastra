@@ -102,7 +102,11 @@ impl Strip {
         if let Some(why) = control.setting.refuses(&value) {
             return Err(why);
         }
-        let map = |all: [(&str, Value); 1]| all.map(|(name, value)| (name.into(), value)).into_iter().collect::<Map>();
+        let map = |all: [(&str, Value); 1]| {
+            all.map(|(name, value)| (name.into(), value))
+                .into_iter()
+                .collect::<Map>()
+        };
         let (id, args) = match &self.of {
             Of::Drag => return Ok(Turned::Tool(Input::Set(input.into(), value))),
             Of::Last(_) => ("adjust_last", map([("inputs", Value::Map(map([(input, value)])))])),

@@ -20,9 +20,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use orrastra_nodes::Anchor;
 use orrastra_scene::{FORMAT, Map, Name, Scene, Stamp, Value};
 
-use crate::desk::WholePick;
+use crate::desk::{Picked, WholePick};
 use crate::simulations::RUNS;
 use crate::{State, Who};
 
@@ -530,10 +531,12 @@ pub(crate) fn way(from: u64, to: u64, after: impl Fn(u64) -> Option<u64>) -> Opt
     Some((down_to(from), up))
 }
 
-pub(crate) fn write_picked(((objects, active, nodes), collections): &WholePick) -> Value {
+pub(crate) fn write_picked((picked, collections): &WholePick) -> Value {
     let names = |all: &[Name]| Value::List(all.iter().map(|n| Value::Text(n.clone())).collect());
-    let active = active.clone().map_or(Value::Null, Value::Text);
-    Value::List([names(objects), active, names(nodes), names(collections)].into())
+    let active = picked.active.clone().map_or(Value::Null, Value::Text);
+    let parts = Value::List(picked.parts.iter().map(Anchor::write).collect());
+    let (objects, nodes) = (names(&picked.objects), names(&picked.nodes));
+    Value::List([objects, active, nodes, names(collections), parts].into())
 }
 
 fn read_picked(value: &Value) -> Option<WholePick> {
@@ -541,11 +544,18 @@ fn read_picked(value: &Value) -> Option<WholePick> {
         Value::Text(name) => Some(name.clone()),
         _ => None,
     };
-    let [objects, active, nodes, collections] = value.list()? else {
+    let [objects, active, nodes, collections, parts @ ..] = value.list()? else {
         return None;
     };
+    let parts = parts.first().and_then(Value::list).unwrap_or_default(); // older sessions have none
     let names = |v: &Value| v.list()?.iter().map(name).collect::<Option<Arc<[Name]>>>();
-    Some(((names(objects)?, name(active), names(nodes)?), names(collections)?))
+    let picked = Picked {
+        objects: names(objects)?,
+        active: name(active),
+        nodes: names(nodes)?,
+        parts: parts.iter().filter_map(|p| Anchor::read(p).ok()).collect(),
+    };
+    Some((picked, names(collections)?))
 }
 
 /// A whole copy as it lies on disk: a sum over all that follows it, a line with what a scene file doesn't say, the file.

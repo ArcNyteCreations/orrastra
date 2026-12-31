@@ -2,13 +2,14 @@
 //! What is picked: objects, in the order they were picked, and the active one among them.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::hash::Hash;
 
 use anyhow::{Result, anyhow, ensure};
+use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Object, Scene, Setting, Value};
 
 use super::objects::tidy;
-use super::{Args, Command, PICKED, Run, Unseen, Where, maybe, objects, one_of, plain, text};
+use super::{Args, Command, PICKED, Run, Unseen, Where, find_object, maybe, objects, one_of, plain, text};
 use crate::{Edit, State};
 
 pub(super) fn list() -> Vec<Command> {
@@ -100,6 +101,29 @@ pub(super) fn list() -> Vec<Command> {
                 ("Select", 1),
                 "Pick objects by name",
                 change(select),
+            )
+        },
+        Command {
+            menu: None,
+            words: "vertex vertices edges faces points handles sub",
+            inputs: vec![
+                Setting {
+                    default: Value::Null,
+                    ..text(
+                        "parts",
+                        "Parts",
+                        "A list of points, edges and faces, as app.get_parts() gives it. With an empty one only objects stay picked",
+                    )
+                },
+                how(),
+            ],
+            unseen: Unseen::Changed,
+            ..plain(
+                "select_parts",
+                "Points, Edges, Faces",
+                ("", 0),
+                "Pick points, edges and faces, and the objects they are on",
+                change(select_parts),
             )
         },
         Command {
@@ -339,6 +363,16 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             menu: None,
             ..plain(
+                "get_parts",
+                "Picked Points, Edges, Faces",
+                ("", 0),
+                "The points, edges and faces that are picked, each with its object and the names of the sides that make it",
+                answer(|s, _| Ok(Value::List(s.parts.iter().map(Anchor::write).collect()))),
+            )
+        },
+        Command {
+            menu: None,
+            ..plain(
                 "get_active",
                 "Active",
                 ("", 0),
@@ -460,9 +494,17 @@ pub fn count_pattern(state: &State, pattern: &str, counts: impl Fn(&Name) -> boo
 }
 
 fn pick(edit: &mut Edit, given: Vec<Name>, how: &str) {
-    let all = picked(&edit.state.picked, given, how);
-    edit.pick(all.to_vec());
+    let all = picked(&edit.state.picked, &given, how, |n| n);
+    pick_objects(edit, all, how);
     say_picked(edit);
+}
+
+/// Objects picked anew leave no parts picked.
+fn pick_objects(edit: &mut Edit, all: Vec<Name>, how: &str) {
+    if how == "new" {
+        edit.state.parts = [].into();
+    }
+    edit.pick(all);
 }
 
 fn say_picked(edit: &mut Edit) {
@@ -642,14 +684,20 @@ fn unlock_all(edit: &mut Edit, _: &Args) -> Result<()> {
 }
 
 /// What is picked after these are picked too, alone, or in one of the other ways of [`how`].
-pub(super) fn picked(before: &Arc<[Name]>, given: Vec<Name>, how: &str) -> Arc<[Name]> {
+/// By `name` it knows which are the same.
+pub(super) fn picked<'a, T: Clone, N: Eq + Hash>(
+    before: &'a [T],
+    given: &'a [T],
+    how: &str,
+    name: impl Fn(&'a T) -> N,
+) -> Vec<T> {
     let before = if how == "new" { &[][..] } else { before };
-    let old: HashSet<&Name> = before.iter().collect();
-    let new: HashSet<&Name> = given.iter().collect();
-    let stay = before.iter().filter(|n| new.contains(n) == (how == "both"));
+    let old: HashSet<N> = before.iter().map(&name).collect();
+    let new: HashSet<N> = given.iter().map(&name).collect();
+    let stay = before.iter().filter(|n| new.contains(&name(n)) == (how == "both"));
     let come = given.iter().filter(|n| match how {
         "less" | "both" => false,
-        "toggle" => !old.contains(n),
+        "toggle" => !old.contains(&name(n)),
         _ => true,
     });
     stay.chain(come).cloned().collect()
@@ -670,8 +718,8 @@ fn select(edit: &mut Edit, args: &Args) -> Result<()> {
         return click(edit, given);
     }
     let active = edit.state.active.clone();
-    let all = picked(&edit.state.picked, given, how);
-    edit.pick(all.to_vec());
+    let all = picked(&edit.state.picked, &given, how, |n| n);
+    pick_objects(edit, all.clone(), how);
     // what is taken out makes no other one active
     if ["less", "both"].contains(&how) {
         make_active(edit, active.filter(|a| all.contains(a)));
@@ -690,6 +738,61 @@ fn select(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// Picks points, edges and faces, and the objects they are on.
+fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
+    let given = args.0.get("parts").and_then(Value::list);
+    let given = given.ok_or_else(|| anyhow!("Parts are a list, as app.get_parts() gives it"))?;
+    let mut parts: Vec<Anchor> = vec![];
+    for part in given {
+        let mut part = Anchor::read(part)?;
+        let object = match &part.object {
+            Some(name) => find_object(&edit.state, name)?,
+            None => active(edit)?,
+        };
+        part.object = Some(object);
+        if !parts.iter().any(|p| p.name() == part.name()) {
+            parts.push(part);
+        }
+    }
+    let how = args.text("how");
+    let before = edit.state.parts.clone();
+    // as with objects: one that is picked becomes the active one, and the active one is taken out
+    let how = match (how, &parts[..]) {
+        ("click", [one]) if before.last().is_some_and(|p| p.name() == one.name()) => "less",
+        ("click", _) => "more",
+        _ => how,
+    };
+    let all = picked(&before, &parts, how, Anchor::name);
+    if !["less", "both"].contains(&how) {
+        let mut seen = HashSet::new();
+        let on: Vec<Name> = parts.iter().filter_map(|p| p.object.clone()).collect();
+        // an object comes where its last part is, so the last part is on the active object
+        let mut on: Vec<Name> = on.into_iter().rev().filter(|o| seen.insert(o.clone())).collect();
+        on.reverse();
+        let how = if how == "new" && !on.is_empty() { "new" } else { "more" };
+        let objects = picked(&edit.state.picked, &on, how, |n| n);
+        if !on.is_empty() {
+            edit.pick(objects);
+        }
+    }
+    edit.state.parts = all.into();
+    edit.leave_parts();
+    let said = match &edit.state.parts[..] {
+        [] => "No points, edges or faces are picked".into(),
+        [one] => {
+            let on = one.object.as_ref().map(|o| edit.label(o)).unwrap_or_default();
+            format!(
+                "{} {} of {on} is picked",
+                if one.kind() == "edge" { "An" } else { "A" },
+                one.kind()
+            )
+        }
+        many => format!("{} points, edges and faces are picked", many.len()),
+    };
+    edit.say(said);
+    Ok(())
+}
+
 /// Shift and a click, as in Blender: what is not picked is added, what is picked becomes the active one, and the active one is
 /// taken out. It stays active, so its settings still show, but tools that need an active one don't take one that isn't picked.
 fn click(edit: &mut Edit, given: Vec<Name>) -> Result<()> {
@@ -697,6 +800,7 @@ fn click(edit: &mut Edit, given: Vec<Name>) -> Result<()> {
         let is_picked = edit.state.picked.contains(&id);
         if is_picked && edit.state.active.as_ref() == Some(&id) {
             edit.state.picked = edit.state.picked.iter().filter(|p| **p != id).cloned().collect();
+            edit.leave_parts();
             continue;
         }
         if !is_picked {
