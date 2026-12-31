@@ -101,6 +101,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Cards hold all settings, and the sidebar the same once more** (stage 2, the owner's wish): the old app had them only beside the canvas.
 - **The small picture is off until it is switched on for a node** (stage 2). It needs the whole result, where the counts need only its facts.
 - **Node cards keep their body and colored head at every zoom.** Words turn into lines when they are too small to read (owner, 2026-12-30, from pictures).
+- **"The same" as a picture of the old app is a limit on how different the two look** (stage 3), by FLIP: its mean, its 99th of 100 and its worst tile.
+  Not pixel for pixel, for the engine is another one. Each of the nine finals has its own limits, from its own grain (`tests/old-app/README.md`).
+- **FLIP is written here, in Rust** (stage 3), and a test holds it to the numbers of NVIDIA's own program. The bindings to that program need a C++
+  compiler, and the flicker measure needs what lies inside.
 - **A person's keys win over those of a new version** (stage 2). A key that a new tool brings and the person has given away is left out, and the tool has no key until they choose one.
 - **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
 - **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.

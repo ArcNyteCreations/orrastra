@@ -36,6 +36,9 @@ opt-level = 2
 [profile.dev.package.orrastra-geometry]
 opt-level = 2
 
+[profile.dev.package.orrastra-render]
+opt-level = 2
+
 [profile.dev.package.orrastra-view]
 opt-level = 2
 
