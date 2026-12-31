@@ -227,6 +227,31 @@ fn heap() -> (Subject, View) {
     (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
 }
 
+/// Shapes put together by chance, bent and joined, none much larger than the others. An endless one would be all there is to see.
+fn chance(from: u64, many: usize) -> Vec<Arc<Shape>> {
+    let is_small = |shape: &Arc<Shape>| {
+        let [low, high] = Gauge::new(shape).size();
+        (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
+    };
+    let shapes = (from..).map(|i| dice::Dice(i).recipe(2));
+    shapes.filter(is_small).take(many).collect()
+}
+
+/// Twenty of them near each other.
+fn crowd() -> (Subject, View) {
+    let at = |i: u32| [f64::from(i % 5) * 3.0 - 6.0, f64::from(i / 5) * 3.0 - 6.0, 0.0];
+    let places: Vec<_> = (0..20).map(|i| (i, upright(at(i), 1.0))).collect();
+    let sun = Sun {
+        to: [0.5, -0.4, 0.8],
+        light: [3.0; 3],
+        wide: 3.0,
+    };
+    (
+        trials::subject(&chance(300, 20), &places, sun),
+        look([4.0, -14.0, 11.0], [0.0; 3], 0.5),
+    )
+}
+
 /// However the work is cut up and whichever way rays are asked, not a bit of the picture changes.
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
@@ -238,6 +263,7 @@ fn the_same_picture_whatever_the_works_are_like() {
         (small_and_far(), [64, 48]),
         (trials::plates(trials::looks::clear_and_shiny()), [96, 24]),
         (heap(), [48, 32]),
+        (crowd(), [60, 40]),
     ] {
         let first = sums(&mut stage.began(SMALL, &scene, size, 5));
         for (name, limits) in [
@@ -325,16 +351,8 @@ fn every_ray_ends_and_meets_what_is_there() {
 fn both_ways_of_asking_rays_meet_the_same() {
     let mut turn = turn();
     let stage = stage(&mut turn);
-    // an endless one would be all there is to see. Number 13 and some others, laid along a curve and bent once more, take a minute alone
-    let is_small = |shape: &Arc<Shape>| {
-        let [low, high] = Gauge::new(shape).size();
-        (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
-    };
-    let shapes: Vec<_> = (100..)
-        .map(|i| dice::Dice(i).recipe(2))
-        .filter(is_small)
-        .take(40)
-        .collect();
+    // number 13 and some others, laid along a curve and bent once more, take a minute alone
+    let shapes = chance(100, 40);
     let at = |i: u32| [f64::from(i % 8) * 6.0 - 21.0, f64::from(i / 8) * 6.0 - 12.0, 0.0];
     let places: Vec<_> = (0..40).map(|i| (i, upright(at(i), 1.0))).collect();
     let sun = Sun {
