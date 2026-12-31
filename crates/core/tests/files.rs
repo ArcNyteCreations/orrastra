@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Copy in one Orrastra, paste in another.
+//! Scenes and their files: what a person does with them, and copy in one Orrastra and paste in another.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Copied, Desk, State};
+use orrastra_core::{Copied, Desk, Home, State};
 use orrastra_scene::{Name, Scene, Value};
 
 fn until<T>(desk: &Desk, what: impl Fn(&State) -> Option<T>) -> T {
@@ -109,6 +109,14 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     assert!(text.contains("Another wobble") && text.contains("\"Wobble\"") && !text.contains("asset.unused"));
     let said = to.notice().map(|n| n.text).unwrap_or_default();
     assert!(said.contains("1 thing that stayed"), "the room: {said}");
+    let looks = scene
+        .nodes()
+        .get(leg_is.node().unwrap())
+        .unwrap()
+        .all()
+        .map("expr")
+        .unwrap();
+    assert_eq!(**looks.text("radius").unwrap(), format!("ch(\"{board}.size.x\") / 10"));
 
     let again = paste(&to, &piece);
     assert_eq!(again.scene.objects().len(), 5);
@@ -170,4 +178,169 @@ fn copied_nodes_keep_their_wires_and_expressions() {
         desk.run("undo", []);
         until(&desk, |s| (s.scene.nodes().len() == before).then_some(()));
     }
+}
+
+fn text(path: &std::path::Path) -> Value {
+    path.to_string_lossy().as_ref().into()
+}
+
+/// Waits for a message with these words.
+fn told(desk: &Desk, words: &str) {
+    until(desk, |_| desk.notice().filter(|n| n.text.contains(words)));
+}
+
+#[test]
+fn saving_opening_and_going_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| folder.path().join(name);
+    let at = |name: &str| file(name).to_string_lossy().into_owned();
+    let desk = Desk::open(|| ());
+    desk.live_in(Home::new(file("home")));
+    let is_at = |name: &str| {
+        until(&desk, |s| {
+            (s.file.as_ref() == Some(&file(name)) && !s.changed()).then_some(())
+        })
+    };
+    let labels = |s: &State| {
+        s.scene
+            .objects()
+            .iter()
+            .map(|(id, _)| s.scene.label(id).to_string())
+            .collect::<Vec<_>>()
+    };
+
+    desk.run("add_cube", []);
+    desk.run("save_scene", [("path", text(&file("shot_002")))]);
+    is_at("shot_002.orrastra");
+    desk.run("add_cone", []);
+    desk.run("save_copy", [("path", text(&file("copy.orrastra")))]);
+    told(&desk, "Saved a copy");
+    assert!(
+        desk.now().changed() && desk.now().file == Some(file("shot_002.orrastra")),
+        "a copy changes nothing here"
+    );
+    std::fs::write(file("shot_003.orrastra"), "somebody else's").unwrap();
+    desk.run("save_incremental", []);
+    is_at("shot_004.orrastra");
+    desk.run("add_sphere", []);
+    desk.run("save", []);
+    is_at("shot_004.orrastra");
+
+    // undo back to what is saved is saved; back to the file after more changes too
+    desk.run("add_torus", []);
+    until(&desk, |s| s.changed().then_some(()));
+    desk.run("undo", []);
+    until(&desk, |s| (!s.changed()).then_some(()));
+    desk.run("delete", []);
+    until(&desk, |s| s.changed().then_some(()));
+    desk.run("revert", []);
+    let now = until(&desk, |s| {
+        (s.scene.objects().len() == 3 && !s.changed()).then(|| s.clone())
+    });
+    assert_eq!(
+        now.active.as_ref().map(|a| now.scene.label(a).to_string()).as_deref(),
+        Some("Sphere"),
+        "picked as it was saved"
+    );
+
+    // the version from before the last save, as a scene without a file
+    let older = orrastra_scene::older(&file("shot_004.orrastra"));
+    desk.run("open_older", [("path", text(&older[0]))]);
+    let now = until(&desk, |s| s.beside.is_some().then(|| s.clone()));
+    assert_eq!(
+        (now.name().as_str(), now.file.clone(), now.scene.objects().len()),
+        ("shot_004 (older version)", None, 2)
+    );
+    desk.run("save", []);
+    told(&desk, "Use Save As");
+
+    // a damaged file is refused, with the kept ones to open instead, and what was open stays
+    std::fs::write(file("shot_004.orrastra"), "\0\0\0\0").unwrap();
+    desk.run("load_scene", [("path", text(&file("shot_004.orrastra")))]);
+    let broken = until(&desk, |_| desk.take_broken());
+    assert!(
+        broken.why.contains("shot_004.orrastra is damaged") && broken.older == older,
+        "{broken:?}"
+    );
+    assert_eq!(desk.now().scene.objects().len(), 2);
+
+    // what was open is remembered, the newest first, and what is gone is still shown
+    let recent = || desk.home().unwrap().recent();
+    until(&desk, |_| (recent().len() == 2).then_some(()));
+    std::fs::remove_file(file("shot_002.orrastra")).unwrap();
+    let all: Vec<_> = recent().into_iter().map(|r| (r.path, r.objects, r.there)).collect();
+    assert_eq!(
+        all,
+        [
+            (file("shot_004.orrastra"), 3, true),
+            (file("shot_002.orrastra"), 1, false)
+        ]
+    );
+    desk.run("forget_recent", [("path", text(&file("shot_002.orrastra")))]);
+    until(&desk, |_| (recent().len() == 1).then_some(()));
+
+    // New starts with the startup scene, and with our own again when that is damaged
+    desk.run("save_startup", []);
+    told(&desk, "startup");
+    desk.run("new_scene", []);
+    let now = until(&desk, |s| s.beside.is_none().then(|| s.clone()));
+    assert_eq!(
+        (labels(&now).len(), now.name().as_str(), now.changed()),
+        (2, "untitled", false)
+    );
+    std::fs::write(file("home/startup.orrastra"), "broken").unwrap();
+    desk.run("new_scene", []);
+    until(&desk, |s| s.scene.objects().is_empty().then_some(()));
+    assert!(file("home/startup-damaged.orrastra").exists(), "{}", at("home"));
+    assert!(
+        !std::fs::read_to_string(file("copy.orrastra"))
+            .unwrap()
+            .contains(&at("")),
+        "no folder of this computer is in it"
+    );
+}
+
+#[test]
+fn missing_files_are_found_in_one_step() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| folder.path().join(name);
+    for name in ["new/a/oak.png", "new/b/oak.png", "new/deep/hit.wav"] {
+        std::fs::create_dir_all(file(name).parent().unwrap()).unwrap();
+        std::fs::write(file(name), name).unwrap();
+    }
+    let scene =
+        r#"{"graph": {"nodes": {"a": {"type": "x", "params": {"image": "/gone/oak.png", "sound": "/gone/hit.wav"}}}}}"#;
+    let desk = open(folder.path(), "a.orrastra", scene);
+    desk.run("find_files", [("folder", text(&file("new")))]);
+    let hit = file("new/deep/hit.wav").to_string_lossy().into_owned();
+    until(&desk, |s| s.scene.outside().contains_key(&*hit).then_some(()));
+    let several = desk.several();
+    assert_eq!(several.len(), 1);
+    assert_eq!(several["/gone/oak.png"].len(), 2, "both are offered");
+    desk.run("undo", []);
+    until(&desk, |s| s.scene.outside().contains_key("/gone/hit.wav").then_some(()));
+}
+
+#[test]
+fn a_collection_of_another_scene_comes_in_with_all_that_is_in_it() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("from.orrastra"), FROM).unwrap();
+    let to = open(folder.path(), "to.orrastra", TO);
+    to.run(
+        "bring_in",
+        [
+            ("path", text(&folder.path().join("from.orrastra"))),
+            ("things", "Old".into()),
+        ],
+    );
+    let now = until(&to, |s| (s.scene.objects().len() == 3).then(|| s.clone()));
+    let old = now
+        .scene
+        .collections()
+        .iter()
+        .find(|(_, c)| c.label().is_some_and(|l| **l == *"Old"));
+    let (old, _) = old.expect("the collection came too");
+    let table = now.scene.called("Table.001").next().unwrap();
+    assert!(now.scene.objects().get(table).unwrap().collections().eq([&**old]));
+    assert_eq!(now.scene.called("Leg").count(), 1, "what goes along with the table");
 }

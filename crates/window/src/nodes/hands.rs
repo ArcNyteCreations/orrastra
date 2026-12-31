@@ -552,7 +552,7 @@ impl Inside {
                 let ([x, y], [w, h]) = (in_file([x, y]), in_file([w, h]));
                 let place = ("rect", Value::from([x, y, w, h].map(f64::round)));
                 let (what, name, id, number) = if *note {
-                    ("set_note", "note", id.clone(), *number)
+                    ("set_sticky_note", "note", id.clone(), *number)
                 } else {
                     ("size_frame", "frame", id.clone(), *number)
                 };

@@ -120,7 +120,7 @@ impl Inside {
                     self.nodes.renames = None;
                     if *text != *note.text {
                         self.desk.run(
-                            "set_note",
+                            "set_sticky_note",
                             [("note", Value::Text(note.id.clone())), ("text", text.as_str().into())],
                         );
                     }

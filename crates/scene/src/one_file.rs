@@ -88,6 +88,7 @@ fn write(
     file.write_all(scene.write().as_bytes())?;
     let long = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
     let all: u64 = parts.iter().map(|(_, p)| long(p)).sum();
+    crate::files::room(fresh, all / 2)?;
     let mut done = 0;
     let mut piece = vec![0; 1 << 20];
     for (place, path) in &parts {

@@ -196,6 +196,15 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("disconnect", args([("target", NODE.into()), ("input", "a".into())])),
         ("delete_nodes", args([("nodes", NODE.into())])),
+        (
+            "add_node",
+            args([("type", "field_boolean".into()), ("new", NODE.into())]),
+        ),
+        ("keep_nodes", args([("nodes", NODE.into()), ("keep", true.into())])),
+        ("add_node", args([("type", "field_boolean".into())])),
+        ("remove_unused", args([])),
+        ("set_note", args([("note", "For the film".into())])),
+        ("change_paths", args([("paths", r#"{"/a/x.png": "/b/x.png"}"#.into())])),
     ]
     .into_iter()
     .chain(some_with_nodes())
@@ -276,7 +285,10 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("put_in_frame", with(nodes(&[TURN]), &[("frame", FRAME.into())])),
         ("leave_frame", nodes(&[TURN])),
         ("add_note", args([("text", "Look here".into()), ("new", NOTE.into())])),
-        ("set_note", args([("note", NOTE.into()), ("text", "And here".into())])),
+        (
+            "set_sticky_note",
+            args([("note", NOTE.into()), ("text", "And here".into())]),
+        ),
         (
             "bookmark_nodes",
             args([
@@ -828,7 +840,7 @@ fn no_command_takes_long_in_a_huge_scene() {
     let slow = if cfg!(debug_assertions) { 10 } else { 1 };
     let limit = Duration::from_millis(slow);
     // These two change every object there is: about 100 ms on a cloud machine, more on a busy one.
-    let every = |id| matches!(id, "hide_others" | "show_all");
+    let every = |id| matches!(id, "hide_others" | "show_all" | "remove_unused");
     // Many picked at once: that grows with how many, and no faster.
     let many: Vec<Value> = (0..5_000).map(|i| format!("part{i}").as_str().into()).collect();
     let mut picked = Edit::new(edit.state.clone());

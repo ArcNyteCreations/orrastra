@@ -247,6 +247,64 @@ impl Scene {
         piece
     }
 
+    /// What nothing uses: nodes that no object is made of, that nothing looks at and that do nothing by themselves (`does` says
+    /// so for a type), and nodes made of nodes that are in no node. What is marked with "keep" stays, with all it is made of.
+    pub fn unused(&self, does: impl Fn(&str) -> bool) -> (Vec<Name>, Vec<Name>) {
+        let mut next: Vec<Name> = self.display().cloned().into_iter().collect();
+        for (_, object) in self.objects().iter() {
+            next.extend(object.node().cloned());
+            each_id(object.all(), &mut |may| {
+                next.extend(may.iter().map(|id| Name::from(*id)));
+                None
+            });
+        }
+        for (id, node) in self.nodes().iter() {
+            if does(&node.kind) || node.all().get("keep") == Some(&Value::Bool(true)) {
+                next.push(id.clone());
+            }
+        }
+        // other parts of the file may name a node
+        self.each_text(&["format", "window", "files", "info"], &mut |text| {
+            next.extend(self.nodes().name(text).cloned());
+        });
+        let mut used = HashSet::new();
+        while let Some(id) = next.pop() {
+            let Some((id, node)) = self.nodes().full(&id).filter(|(id, _)| !used.contains(*id)) else {
+                continue;
+            };
+            used.insert(id.clone());
+            next.extend(self.wires_in(id).map(|w| w.from.clone()));
+            each_id(node.all(), &mut |may| {
+                next.extend(may.iter().map(|id| Name::from(*id)));
+                None
+            });
+        }
+        let nodes = self
+            .nodes()
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| !used.contains(*id))
+            .cloned()
+            .collect();
+        let known = self.assets_of(self);
+        let assets = self.graph_part("assets").into_iter().flat_map(Map::iter);
+        (
+            nodes,
+            assets
+                .map(|(kind, _)| kind)
+                .filter(|k| known.get(k).is_none())
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Takes out nodes made of nodes.
+    pub fn remove_assets(&mut self, kinds: &[Name]) {
+        let mut all = self.graph_part("assets").cloned().unwrap_or_default();
+        kinds.iter().for_each(|kind| drop(all.take(kind)));
+        self.set_graph_part("assets", all);
+    }
+
     /// What this piece points at and doesn't hold: an object that is followed or an expression looks at.
     pub fn left_behind(&self) -> BTreeSet<Name> {
         let ids = self.ids();
@@ -295,8 +353,10 @@ type How<'a> = &'a mut dyn FnMut(&[&str]) -> Option<(usize, Name)>;
 fn each_id(all: &Map, how: How) -> Map {
     // one of ours is one wherever it stands. One of the old app only where nothing but ids can be
     let ours = |t: &str| crate::Ids::from(t).is_some();
-    let one = |(name, value): (&Name, &Value)| {
+    let mut changed = all.clone();
+    for (name, value) in all.iter() {
         let new = match &**name {
+            "label" | "note" | "type" => None,
             key if POINTS.contains(&key) => value.changed(&[], &mut |v| one_id(v, how)),
             "constraints" => value.list().map(|all| {
                 let one = |v: &Value| match v {
@@ -312,12 +372,13 @@ fn each_id(all: &Map, how: How) -> Map {
                 one.set("target", setting(one.text("target")?, how)?.as_str().into());
                 Some(Value::Map(one))
             }),
-            "label" | "note" => None,
             _ => value.changed(&[], &mut |v| one_id(v.text().is_some_and(ours).then_some(v)?, how)),
         };
-        (name.clone(), new.unwrap_or_else(|| value.clone()))
-    };
-    all.iter().map(one).collect()
+        if let Some(new) = new {
+            changed.set(name, new);
+        }
+    }
+    changed
 }
 
 fn one_id(value: &Value, how: How) -> Option<Value> {

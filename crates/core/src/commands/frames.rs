@@ -490,7 +490,7 @@ pub(super) fn list() -> Vec<Command> {
                 maybe(text("rect", "Place", "[left, top, width, height]")),
             ],
             ..plain(
-                "set_note",
+                "set_sticky_note",
                 "Change a Note...",
                 ("Node", 7),
                 "Write something else on a note, or give it another size",

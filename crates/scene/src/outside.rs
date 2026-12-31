@@ -329,9 +329,12 @@ impl Scene {
             let mut place = path.to_string();
             match looker.find(&path) {
                 Some(there) => {
-                    let now = fs::metadata(&there).ok().map(|m| (m.len(), date(&m)));
-                    let known = Print::read(&about).filter(|p| Some((p.size, p.date)) == now);
-                    if let Some(print) = known.or_else(|| Print::of(&there).ok()) {
+                    let now = fs::metadata(&there).ok();
+                    let known = Print::read(&about)
+                        .filter(|p| now.as_ref().is_some_and(|m| (p.size, p.date) == (m.len(), date(m))));
+                    // a save doesn't fetch what is kept online only
+                    let away = now.as_ref().is_some_and(crate::files::is_away);
+                    if let Some(print) = known.or_else(|| if away { None } else { Print::of(&there).ok() }) {
                         about.set("size", (print.size as i64).into());
                         about.set("date", print.date.into());
                         about.set("sum", print.sum.to_string().as_str().into());

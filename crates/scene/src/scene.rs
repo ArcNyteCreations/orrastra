@@ -193,6 +193,16 @@ impl Node {
         self.all.set("params", Value::Map(settings));
     }
 
+    /// The same, to stay when what is unused is removed, or not.
+    pub fn kept(&self, keep: bool) -> Node {
+        let mut node = self.clone();
+        match keep {
+            true => node.all.set("keep", true.into()),
+            false => drop(node.all.take("keep")),
+        }
+        node
+    }
+
     /// Where its card lies in the node editor.
     pub fn at(&self) -> [f64; 2] {
         self.all.get("pos").and_then(Value::numbers).unwrap_or_default()
@@ -659,6 +669,21 @@ impl Scene {
             }
         }
         new
+    }
+
+    /// Every text outside nodes, objects and collections.
+    pub(crate) fn each_text(&self, but: &[&str], how: &mut dyn FnMut(&str)) {
+        for (_, value) in self
+            .top
+            .iter()
+            .chain(self.graph.iter())
+            .filter(|(name, _)| !but.contains(&&***name))
+        {
+            value.changed(but, &mut |v| {
+                v.text().into_iter().for_each(&mut *how);
+                None
+            });
+        }
     }
 
     // What follows changes this copy.

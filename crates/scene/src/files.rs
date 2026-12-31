@@ -90,6 +90,12 @@ pub fn save(scene: &Scene, path: &Path, how: How) -> Result<()> {
     let folder = folder_of(path);
     let (scene, big) = scene.with_table(&folder, how.from.map(folder_of).as_deref()).apart();
     let blocks: Vec<_> = big.iter().map(|(sum, text)| (*sum, text.as_bytes())).collect();
+    let text = scene.write();
+    room(
+        path,
+        (text.len() + big.iter().map(|(_, text)| text.len() / 4).sum::<usize>()) as u64,
+    )
+    .map_err(not_saved)?;
     data::write(&data::folder(path), &blocks).map_err(not_saved)?;
     step().map_err(not_saved)?;
     if let Some(from) = how.from
@@ -98,7 +104,7 @@ pub fn save(scene: &Scene, path: &Path, how: How) -> Result<()> {
     {
         bring(&bricks(from), &bricks(path)).map_err(not_saved)?;
     }
-    let fresh = write_beside(path, &mut scene.write().as_bytes()).map_err(not_saved)?;
+    let fresh = write_beside(path, &mut text.as_bytes()).map_err(not_saved)?;
     let did = (|| {
         if let Some(there) = &there {
             keep_original(path, there)?;
@@ -180,12 +186,44 @@ pub(crate) fn in_words(e: io::Error, what: &str) -> anyhow::Error {
         io::ErrorKind::NotFound => "It is not there any more, or its folder isn't".into(),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "The disk is full. Make room and try again".into(),
         io::ErrorKind::ReadOnlyFilesystem => "That disk can only be read. Choose another place".into(),
+        // what Windows says of files that a sync tool keeps elsewhere
+        _ if cfg!(windows) && matches!(e.raw_os_error(), Some(358..=404 | 426)) => {
+            "It is kept online only, and can't be fetched now. Check the connection and try again".into()
+        }
         _ if is_held(&e) => {
             "Another program has it open, or it may not be changed. Try again, or save under another name".into()
         }
         _ => format!("The disk or the network said: {e}"),
     };
     anyhow::anyhow!("{what}. {why}")
+}
+
+/// Fails when the disk clearly has no room for this many bytes. Better said before than halfway.
+pub(crate) fn room(path: &Path, needed: u64) -> Result<()> {
+    let free = fs4::available_space(folder_of(path)).unwrap_or(u64::MAX); // some shares don't say
+    let mb = |bytes: u64| bytes.div_ceil(1 << 20);
+    ensure!(
+        needed <= free,
+        "The disk is full: this needs {} MB, and {} MB are free. Make room and try again",
+        mb(needed),
+        mb(free)
+    );
+    Ok(())
+}
+
+/// Whether a file is only a name so far, and reading it would fetch it from OneDrive or the like.
+pub(crate) fn is_away(about: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const OFFLINE_OR_RECALL: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
+        about.file_attributes() & OFFLINE_OR_RECALL != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = about;
+        false
+    }
 }
 
 /// Whether another program may just have the file for a moment, such as a virus scanner or a backup.
@@ -285,7 +323,7 @@ fn keep_older(path: &Path, many: usize) -> Result<()> {
 }
 
 /// Writes beside the place, then moves it there, so a crash or a full disk never leaves half a file.
-pub(crate) fn write_whole(path: &Path, what: &mut impl Read) -> Result<()> {
+pub fn write_whole(path: &Path, what: &mut impl Read) -> Result<()> {
     let fresh = write_beside(path, what)?;
     let did = swap_in(&fresh, path);
     if did.is_err() {
