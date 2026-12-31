@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_geometry::{Bench, Domain};
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_scene::{Name, Scene};
+use orrastra_scene::{Frames, Name, Scene};
 use orrastra_store::{Lost, NoRoom, Store, Sum, TooMuch};
 
 use crate::call::muted;
@@ -54,8 +54,8 @@ pub struct Outcome {
     pub data: Option<Arc<[Data]>>,
     /// The scene is further by now, and this shows how it was.
     pub old: bool,
-    /// At another frame of the same scene it can be another one.
-    pub timed: bool,
+    /// At these frames of the same scene it is the same one.
+    pub frames: Frames,
     pub wrong: Option<Wrong>,
 }
 
@@ -731,7 +731,7 @@ impl State {
         let mut both = last.wants.iter().zip(&*wants);
         if last.wants.len() != wants.len()
             || !last.needs.is_empty()
-            || !both.all(|(a, b)| a.0 == b.0 && (a.1.key, a.1.timed) == (b.1.key, b.1.timed))
+            || !both.all(|(a, b)| a.0 == b.0 && (a.1.key, a.1.frames) == (b.1.key, b.1.frames))
         {
             return false;
         }
@@ -1223,7 +1223,7 @@ impl State {
             let outcome = Outcome {
                 data: shown.map(|(.., data)| data.clone()),
                 old: shown.is_some_and(|(_, key, _)| *key != spec.key),
-                timed: spec.timed,
+                frames: spec.frames,
                 wrong: broke.then(|| reason(&self.made, spec, &mut wrong)),
             };
             (want.clone(), outcome)

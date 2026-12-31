@@ -33,7 +33,7 @@ wrong way costs a reader more than no name at all.
 | target | What a constraint goes by | |
 | driven | Changes by itself over time: has keys or an expression | |
 | mover, `Scene::movers` | An object that can stand elsewhere, or be another way, at another frame: driven itself, or going along with one that is | |
-| timed, `nodes::Outcome` | Of a result: it can be another one at another frame | |
+| frames, `nodes::Outcome` | Of a result: the frames at which it is this same one | |
 | bare | Of an object or node: as the scene has it, without what its keys make of it at a frame | |
 | time, `scene::Time` | A frame, whole or not, and how many go by in a second | Time on the clock |
 | picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |

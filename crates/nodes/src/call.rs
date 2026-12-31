@@ -26,6 +26,8 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
+    /// The time, but only for as long as [`orrastra_scene::motion`] makes another place of its settings at another frame.
+    Motion,
     /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
     File(&'static str),
 }

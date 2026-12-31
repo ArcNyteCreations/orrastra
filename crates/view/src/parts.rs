@@ -12,7 +12,7 @@ use orrastra_field::{
 use orrastra_geometry::Geometry;
 use orrastra_jobs::Job;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
-use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value};
+use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::{Body, Round, RoundKind};
 use crate::mesh::Mesh;
@@ -33,8 +33,8 @@ pub struct Part {
     pub color: [f32; 3],
     /// A click can pick it.
     pub selectable: bool,
-    /// The shape can be another one at another frame.
-    timed: bool,
+    /// The frames at which it has the same shape.
+    frames: Frames,
 }
 
 /// What a node makes, as it is drawn. All objects that show the node share it.
@@ -140,7 +140,7 @@ impl Parts {
             ..old.clone()
         };
         // nothing has to be worked out to know that an object and its shape will both change
-        let both = |p: &Arc<Part>| p.timed && !still(&p.object);
+        let both = |p: &Arc<Part>| !p.frames.has(time.frame) && !still(&p.object);
         if goes_on && results.time != time && since.elapsed() < HOLD && old.all.iter().any(both) {
             return Ok(held(movers));
         }
@@ -148,7 +148,10 @@ impl Parts {
         let mut all = Vec::with_capacity(old.all.len());
         let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
         let same_scene = results.version == version || scene.differs(&results.scene).is_empty();
-        let of_now = |outcome: &Outcome| same_scene && (results.time == time || !outcome.timed);
+        let of_now = |outcome: &Outcome| {
+            let same_pace = results.time.fps == time.fps;
+            same_scene && (results.time == time || same_pace && outcome.frames.has(time.frame))
+        };
         let (mut waits, mut settled) = (false, true);
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
@@ -181,7 +184,8 @@ impl Parts {
                 }
                 (Stand::Shape(..), None) => continue,
             };
-            if let Some(before) = before.filter(|b| same_results && (!b.timed || results.time == time)) {
+            if let Some(before) = before.filter(|b| same_results && (b.frames.has(time.frame) || results.time == time))
+            {
                 if (before.place, before.origin) == (place, origin) {
                     all.push(before.clone());
                 } else if let Some(back) = place.back() {
@@ -229,12 +233,12 @@ impl Parts {
             }
             let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
             let selectable = selectable(object);
-            let timed = outcome.is_some_and(|o| o.timed);
+            let frames = outcome.map_or(Frames::ALL, |o| o.frames);
             if let Some(before) = before
                 && (before.place, before.origin) == (place, origin)
                 && before.node == *node
                 && before.selectable == selectable
-                && before.timed == timed
+                && before.frames == frames
                 && Arc::ptr_eq(&before.shape, &shape)
             {
                 all.push(before.clone());
@@ -249,7 +253,7 @@ impl Parts {
                 shape,
                 color: color(id),
                 selectable,
-                timed,
+                frames,
             }));
         }
         if waits && since.elapsed() < HOLD {

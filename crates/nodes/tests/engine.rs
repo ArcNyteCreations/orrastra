@@ -11,7 +11,7 @@ use anyhow::{Result, bail, ensure};
 use orrastra_geometry::{Domain, Evaluator, Formula, Ids, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Reads, Sort, Time, Want, Wrong};
-use orrastra_scene::{Scene, outside};
+use orrastra_scene::{Frames, Scene, outside};
 
 use works::{Works, bytes, geometry, node, want, wire};
 
@@ -619,7 +619,7 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
         let results = works.ask_at(&scene, time, vec![want("a")], Urgency::View);
         let outcome = &results.all[&want("a")];
         assert_eq!(
-            outcome.timed,
+            outcome.frames == Frames::NONE,
             file.contains('#'),
             "whether the view waits for it while playing"
         );

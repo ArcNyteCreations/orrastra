@@ -7,7 +7,7 @@ use crate::curves::ease;
 use crate::matrix::{Matrix, V3, across, after, dot, minus, plus, sized, turned, unit};
 use crate::places::Moment;
 use crate::recipes::{MOVES, PLACES, Recipes};
-use crate::{CurvePath, Name, Node, Scene, Time, Value};
+use crate::{CurvePath, Frames, Name, Node, Scene, Time, Value};
 
 /// Turned and sized about a point, then moved.
 pub(crate) fn pivoted(pivot: V3, translate: V3, rotate: V3, scale: V3) -> Matrix {
@@ -89,6 +89,27 @@ pub fn motion<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Matrix {
     }
     let there = Matrix { turn, at };
     there.of(&Matrix::moved(three("pivot").map(|x| 0.0 - x)))
+}
+
+/// The frames around this one at which [`motion`] gives the same: before it begins, and after it is over. A frame less on
+/// either side, for those who ask how fast it goes.
+pub fn still_frames<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Frames {
+    let number = |id: &str| setting(id).number().unwrap_or_default();
+    let start = number("start_frame");
+    let before = Frames {
+        to: start - 1.0,
+        ..Frames::ALL
+    };
+    let over = Frames {
+        from: start + time.fps.max(1e-6) * number("seconds").max(0.0) + 1.0,
+        ..Frames::ALL
+    };
+    match time.frame {
+        _ if number("bob") > 0.0 => Frames::NONE,
+        now if before.has(now) => before,
+        now if over.has(now) && setting("repeat").text().is_some_and(|r| r == "once") => over,
+        _ => Frames::NONE,
+    }
 }
 
 fn along_bow(curve: &dyn Fn(f64) -> V3, done: f64) -> f64 {

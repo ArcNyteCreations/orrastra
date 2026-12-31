@@ -540,6 +540,7 @@ fn everything_moves(shapes_too: bool) -> Scene {
             "box": {"type": "field_box"},
             "grows": {"type": "field_sphere", "action": "grow"},
             "goes": {"type": "field_move", "params": {"end": [3, 0, 0], "seconds": 1}},
+            "arrives": {"type": "field_move", "params": {"end": [0, 3, 0], "start_frame": 2, "seconds": 0.1}},
             "ring": {"type": "curve_shape"}},
         "objects": {
             "still": {"node": "box", "location": [9, 9, 9], "origin": [1, 0, 0]},
@@ -570,8 +571,10 @@ fn everything_moves(shapes_too: bool) -> Scene {
             "grow": {"channels": {"radius": [[0, 0.5], [10, 2]]}}}}}"#;
     let mut scene = Scene::read(text).unwrap();
     scene.add_wire(Wire::new("box", "field", "goes", "field"));
+    scene.add_wire(Wire::new("box", "field", "arrives", "field"));
     if shapes_too {
         scene.set_object("grower", Object::new("grower", Some("grows")));
+        scene.set_object("comer", Object::new("comer", Some("arrives")));
         scene.set_object("goer", Object::new("goer", Some("goes")));
         let mut hangs = Object::new("hangs", Some("box"));
         hangs.set("parent", "goer".into());
@@ -650,7 +653,13 @@ fn only_a_shape_that_changes_with_time_is_waited_for() {
     let mut grower = Object::new("grower", Some("grows"));
     grower.set("action", "walk".into());
     moving.set_object("grower", grower);
-    for (scene, waits) in [(still, false), (moving, true)] {
+    // one that moves, but not between these frames
+    let mut over = still.clone();
+    over.set_object("comer", Object::new("comer", Some("arrives")));
+    let mut comer = Object::new("moving comer", Some("arrives"));
+    comer.set("action", "walk".into());
+    over.set_object("moving comer", comer);
+    for (scene, waits) in [(still, false), (over, false), (moving, true)] {
         let first = made_at(&desk, &scene, at(0.0), &Parts::default()).0;
         // the results are still those of frame 0
         let results = desk.engine().results("view");
