@@ -311,7 +311,6 @@ fn a_copy_that_is_refused_holds_up_no_step() {
     let last = *numbered(&folder, "journal-").last().unwrap();
     (last..last + 1000).for_each(|n| fs::create_dir(there(n)).unwrap());
     let mut after = 0;
-    let mut longest = Duration::ZERO;
     while after < 300 {
         go(&desk, "move", [("by", [0.1, 0.2, 0.3].into())]);
         let step = format!("\"step\": {},", desk.now().version);
@@ -321,13 +320,11 @@ fn a_copy_that_is_refused_holds_up_no_step() {
             all.any(|n| fs::read_to_string(folder.join(format!("journal-{n}"))).is_ok_and(|text| text.contains(&step)))
         };
         while !written() {
-            assert!(began.elapsed() < LONGEST, "it never came");
+            assert!(began.elapsed() < Duration::from_millis(1000), "a step is held up");
             std::thread::sleep(Duration::from_millis(1));
         }
-        longest = longest.max(began.elapsed());
         after += usize::from(desk.trouble().is_some());
     }
-    assert!(longest < Duration::from_millis(1000), "a step came after {longest:?}");
     (last..last + 1000).for_each(|n| fs::remove_dir(there(n)).unwrap());
     while desk.trouble().is_some() {
         std::thread::sleep(Duration::from_millis(1));
