@@ -122,7 +122,7 @@ fn push_apart(call: &Call) -> Result<Vec<Data>> {
             let ((here, own), id) = (from[row as usize], their_ids[row as usize]);
             let mut found = vec![];
             near.within(here, size, |i| {
-                found.extend(Some(i).filter(|_| own != Some(i)));
+                found.extend((own != Some(i)).then_some(i));
                 true
             });
             found.sort_unstable(); // sums hang on their order

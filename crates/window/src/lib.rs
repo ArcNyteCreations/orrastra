@@ -842,6 +842,12 @@ impl Inside {
         }
     }
 
+    /// Another one when there is something new in the results or in the frames of simulations.
+    fn results_number(&self) -> u64 {
+        let engine = self.desk.engine();
+        engine.number() + engine.runs().number()
+    }
+
     fn title(&self, window: u32) -> String {
         if window != 0 {
             let shown = self.layout.panels(window);
@@ -906,7 +912,7 @@ impl Inside {
             });
             self.wanted = wanted;
         }
-        let version = (number, engine.number() + engine.runs().number(), time.frame.to_bits());
+        let version = (number, self.results_number(), time.frame.to_bits());
         let of = (scene.clone(), self.desk.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
         if let Some(left) = held.filter(|left| !left.is_zero()) {

@@ -50,7 +50,7 @@ pub(crate) fn simulations(scene: &Scene, desk: &Desk) -> Vec<Simulation> {
     let ends = scene.nodes().iter().filter(|(_, node)| node.all().get(BAKED).is_some());
     let baked = ends.filter_map(|(end, node)| {
         let [first, last] = desk.frames_of_bake(node)?;
-        Some(one(&[end.clone()], first, vec![[first, last]], false, true))
+        Some(one(std::slice::from_ref(end), first, vec![[first, last]], false, true))
     });
     runs.chain(baked).collect()
 }

@@ -31,7 +31,7 @@ const OTHERS: usize = 8;
 
 /// A frame that is looked up.
 pub(crate) enum Kept {
-    Run(Wish),
+    Run(Box<Wish>),
     /// Of a run that a person said is to stay as it is, whatever changes in the scene.
     Baked {
         id: Sum,
@@ -193,7 +193,7 @@ impl Runs {
                 if let Some((_, why)) = self.failure(&wish.run).filter(|(frame, _)| *frame <= wish.frame) {
                     return Err(Broke::Outside(Wrong::Failed(why)));
                 }
-                lock(&self.0.wishes).insert(wish.run.id().clone(), wish.clone());
+                lock(&self.0.wishes).insert(wish.run.id().clone(), (**wish).clone());
                 if let Some(call) = &*lock(&self.0.wished) {
                     call();
                 }

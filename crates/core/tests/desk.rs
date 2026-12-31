@@ -327,6 +327,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     ]
     .into_iter()
     .chain(some_with_nodes())
+    .chain(some_with_simulations())
     .collect()
 }
 
@@ -445,6 +446,16 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
     ]
 }
 
+/// What a bake writes into the scene, and what takes it out.
+fn some_with_simulations() -> [(&'static str, Args); 3] {
+    let bakes = [(END.into(), Value::from("ab"))].into_iter().collect();
+    [
+        ("add_node", args([("type", "sim_end".into()), ("new", END.into())])),
+        ("keep_bakes", args([("bakes", Value::Map(bakes))])),
+        ("free_bake", args([])),
+    ]
+}
+
 const BOX: &str = "~00000000000000000000010000";
 const BALL: &str = "~00000000000000000000020000";
 const BOTH: &str = "~00000000000000000000030000";
@@ -454,6 +465,8 @@ const NOTE: &str = "~00000000000000000000060000";
 const GROUP: &str = "~00000000000000000000070000";
 const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
+
+const END: &str = "~000000000000000000000a0000";
 
 const PIECE: &str =
     r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
@@ -1316,7 +1329,8 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            matches!(c.run, Run::Answer(_) | Run::Data(_)),
+            // the end of what "Bake Simulation" began, which nobody asks for by itself
+            matches!(c.run, Run::Answer(_) | Run::Data(_)) || c.id == "keep_bakes",
             "{} has no place on screen",
             c.id
         );

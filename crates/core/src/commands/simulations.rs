@@ -54,6 +54,7 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            long: true, // looks through all nodes
             words: "unbake release physics solver cache",
             inputs: vec![ends()],
             refuses: |s| (!baked(&s.scene).any(|_| true)).then_some("Nothing is baked"),
@@ -143,7 +144,7 @@ fn baked(scene: &Scene) -> impl Iterator<Item = &Name> {
     scene
         .nodes()
         .iter()
-        .filter(|(_, node)| node.all().get(BAKED).is_some())
+        .filter(|(_, node)| &*node.kind == "sim_end" && node.all().get(BAKED).is_some())
         .map(|(id, _)| id)
 }
 

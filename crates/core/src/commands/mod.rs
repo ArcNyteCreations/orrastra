@@ -60,7 +60,8 @@ pub struct Command {
     pub words: &'static str,
     /// "Ctrl+Z"; the first is shown.
     pub keys: &'static [&'static str],
-    /// The menu it is in; a line is drawn where the number changes. None only for what scripts ask.
+    /// The menu it is in; a line is drawn where the number changes. None only for what scripts ask, and
+    /// for what writes down the end of long work that another command began.
     pub menu: Option<(&'static str, u8)>,
     /// In the tool column, with this icon.
     pub icon: Option<&'static str>,

@@ -4,9 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -59,7 +59,7 @@ pub(crate) struct Simulations {
     /// The opened scene whose frames are at hand, and where they lie.
     place: Mutex<Option<(u64, Shelf)>>,
     /// One look is under way.
-    asked: AtomicBool,
+    asked: Arc<AtomicBool>,
 }
 
 enum Message {
@@ -184,20 +184,26 @@ fn runs_of(file: &Path) -> PathBuf {
     data::folder(file).join(RUNS)
 }
 
+fn look(to: &Sender<Message>, asked: &AtomicBool) {
+    if !asked.swap(true, Ordering::AcqRel) {
+        let _ = to.send(Message::Look);
+    }
+}
+
 impl Simulations {
     pub fn new() -> (Simulations, impl FnOnce(Desk)) {
         let (to, from) = channel();
+        let asked = Arc::<AtomicBool>::default();
         let all = Simulations {
             to: to.clone(),
             shown: Mutex::default(),
             place: Mutex::default(),
-            asked: AtomicBool::new(false),
+            asked: asked.clone(),
         };
         let begin = move |desk: Desk| {
-            let wished = desk.clone();
-            desk.engine()
-                .runs()
-                .when_wished(move || wished.shared.simulations.look());
+            // without the desk: it holds the engine, which would hold this
+            let wished = to.clone();
+            desk.engine().runs().when_wished(move || look(&wished, &asked));
             let manager = Manager {
                 desk,
                 to,
@@ -222,9 +228,7 @@ impl Simulations {
 
     /// Has it see what changed. Many before it comes round are one.
     pub fn look(&self) {
-        if !self.asked.swap(true, Ordering::AcqRel) {
-            let _ = self.to.send(Message::Look);
-        }
+        look(&self.to, &self.asked);
     }
 
     pub fn simulate(&self, scene: Scene, nodes: Option<Vec<Name>>, bake: bool) {
@@ -281,6 +285,7 @@ impl Manager {
                 match message {
                     Message::End(done) => {
                         self.end(from);
+                        drop(self); // the desk is free once this is answered, so the next one finds nothing taken
                         let _ = done.send(());
                         return;
                     }

@@ -54,7 +54,7 @@ pub(crate) enum How {
         step: Option<Step>,
     },
     /// A frame that another process made, and that is only looked up.
-    Kept(Box<Kept>),
+    Kept(Kept),
     /// There already.
     There(Vec<Data>),
     /// The facts about each thing that comes in.
@@ -495,21 +495,21 @@ impl Plan {
             self.within.time = now;
             match run {
                 Err(why) => return cannot(end, title, why),
-                Ok(run) => Kept::Run(Wish {
+                Ok(run) => Kept::Run(Box::new(Wish {
                     scene: self.scene().clone(),
                     fps: self.within.time.fps,
                     part: end.clone(),
                     frame,
                     run,
                     codes: self.codes.clone(),
-                }),
+                })),
             }
         };
         Spec {
             node: end.clone(),
             title,
             key: kept.key(),
-            how: How::Kept(Box::new(kept)),
+            how: How::Kept(kept),
             inputs: vec![],
             frames: Frames::NONE,
             passing: false,
