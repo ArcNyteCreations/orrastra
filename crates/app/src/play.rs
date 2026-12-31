@@ -2,6 +2,7 @@
 //! Plays the speed trial: moves the mouse and presses keys as a person would, from the same place winit's events come in.
 
 use std::f32::consts::TAU;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use orrastra_core::{Clocks, Editor, Part, Seen, Trial};
@@ -21,6 +22,8 @@ pub struct Player {
     asked: bool,
     /// Which opened scene was there before the one that is being opened. The rest is worth nothing without that one.
     before: Option<u64>,
+    /// Prints which version of the scene is there at each picture, for tests/killed.rs.
+    tells: bool,
 }
 
 impl Player {
@@ -33,12 +36,17 @@ impl Player {
             held: None,
             asked: false,
             before: None,
+            tells: std::env::var_os("ORRASTRA_TELL_VERSIONS").is_some(),
         }
     }
 
     /// Does the next bit. Gives the report when all is done, or why it stopped before that.
     pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<Result<String>> {
         let desk = window.desk();
+        if self.tells {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            println!("at {} version {}", now.as_millis(), desk.now().version);
+        }
         let opens = self.before == Some(desk.now().opened);
         let goes_on = opens && (desk.behind() || !desk.jobs().now().is_empty());
         let Some((part, t)) = self.trial.now(clocks, goes_on, desk.performance()) else {
@@ -68,7 +76,9 @@ impl Player {
             Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
             Part::Drag => {
                 let [x, y] = number.middle();
-                self.hold(hands, Button::Left, [x + (t * 4.0 * TAU).sin() * 60.0, y]);
+                // pressed in the middle: it may be three numbers in a row, with a gap beside the middle one
+                let by = self.held.map_or(0.0, |_| (t * 4.0 * TAU).sin() * 60.0);
+                self.hold(hands, Button::Left, [x + by, y]);
             }
             Part::Type => {
                 if !std::mem::replace(&mut self.asked, true) {

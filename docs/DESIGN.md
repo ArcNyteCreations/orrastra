@@ -35,6 +35,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | Draw | Owns the screen; draws the newest list. The only one that waits for the card and the screen | Making programs once the window is open |
 | Scene | Decides the order of changes and publishes the new version | Files, long work |
 | Workers, one a core | Jobs: opening, saving, long commands, scripts' changes, working out nodes, what panels read, making programs, freeing old versions | Changing the published scene |
+| Journal | Writes down what changed, and forces it to the disk | Holding up the scene |
 | Python | Processes of their own (below) | |
 
 **One way in, one way out.** Whoever wants a change sends a command to the scene thread. Whoever wants to know reads the newest
@@ -119,7 +120,10 @@ can show one node, each with its own place and origin.
 - **Tools see things as they are at the frame, and what they change becomes keys where there are keys** (`Edit::object`, `put_object`). So a tool needs to know nothing of time, and no typed or dragged number is lost at the next frame. Where there are no keys, nothing makes any. What must see the keys themselves uses `bare_object`.
 - **Tools that write a place another way** (Apply, Set Origin, deltas) take its keys along (`core/remake.rs`), and check every frame. Where one amount for all keys is not enough, *A Key on Each Frame* does it; without that, or with an expression, the tool refuses and says so.
 - **The frame belongs to Orrastra on this PC**, the same in all windows, and not to the scene: `Look::time`, handed to the scene's thread with `Desk::go_to`, and to each command as the input `frame`, so a command that is written down does the same again.
-- **Playing keeps the clock.** When pictures take longer than a frame, frames are left out, and the bar says how many came. It plays the scene's own range over and over.
+- **Playing keeps the clock.** When a frame takes longer to work out than it lasts, frames are left out, and the bar says how many the view came to show. It plays the scene's own range over and over.
+  The view is asked for the next frame once the last one is seen, so each it shows is whole.
+- **At another frame of the same scene only what can change is worked out** (`view::Parts::of`): the objects in `Scene::movers`, by their keys, expressions, parents, constraints and the nodes that carry them, shared out over the
+  workers. A new way for an object to change with time goes in there, also a setting driven by the values of nodes once there is one, or it stands still while playing; a test compares played frames with frames jumped to. Of the shapes only those are waited for that are not the same at the frame, by `nodes::Outcome::frames`: a movement that is over (`scene::still_frames`) is not worked out again.
 - **Constraints** (`scene::Constraint`) come after the parent, from first to last, in `scene/places.rs`. Each has an id that keys go by, and a target by id. What they do to a place is worked out from places alone, so jumping to a frame gives the same as playing to it; *Lag* and *Spring* look back over the frames before.
 - **A circle is refused in words** by the tool that would close it: whether by parents, targets or a parent that comes later. A file that holds one still opens, and those in it don't follow each other.
 - **A parent can change over time**: a list on the object says from which frame which parent counts, each with its own `kept`, so nothing jumps.
@@ -336,6 +340,39 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   itself in the next. It shows the add-ons all the same, so that the one at fault can be turned off.
 - `orrastra-run` is the same `core` without a window.
 
+## Never losing work
+
+**A session** is a folder in the person's local app folder (`core::Folders`), one for each scene that is open: a journal, whole copies, a small picture, and
+a file that is locked while Orrastra lives. A folder whose lock is free and that nobody closed is a crash. It begins with the first change; a scene that was only
+looked at leaves nothing.
+
+**The journal holds changes, not commands.** Doing the commands over would run the very one that crashed, and need the same version of each. A line is one step:
+which settings, objects, keys and wires changed, as they were and as they are, its name and who did it, with a sum so a damaged line is noticed. A scene notes
+what a command touches while it is made (`scene::Touched`), so writing costs by the change and not by the scene. Undo writes only where the scene is now. So the journal is a tree of versions, and any of them is
+found from any other by going down and up its branches. A text of more than 64 KB goes into a file of its own, named by its sum.
+
+**When.** The scene's thread hands each step to the journal's thread and goes on. That one hands it to the system at once, so a crash of the app loses nothing, and has it forced to the disk
+once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. In a drag, every 0.7 seconds, so with the rest of the way no more than a second is lost, and only the last entry counts; one of more than 1 MB every ten seconds and when it is let go. Windows
+waits for the disk when it shuts down (`app/shutdown.rs`).
+
+**Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the
+disk. Until the first one is there, the journal starts from the person's file, and Save waits for that copy, 10 seconds at most (a crash right after a longer wait leaves only the file just saved); opening waits for the saves asked for before it, so the file isn't written again once it was read; a scene without a file is written beside the first line at once. The last two copies stay, and every journal that undo, redo or a mark still reaches into. So a damaged copy costs nothing: the one before and the journals give the same. The person's own file is never
+touched by any of this.
+
+**Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is
+left out, and the person is told. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
+back without its undo history.
+
+**On screen** (`window/recover.rs`). Start offers every crashed session. *File > Recover* also has those of the last seven days that were closed, saved or not, up to 20 GB. One that ended Orrastra while it was opened says
+so. While the disk takes nothing the window says it, the work goes on, and it is tried again every two seconds.
+
+**Someone else's changes.** A scene remembers size, date and sum of its file (`scene::Stamp`). When Save finds another one there, it asks; *Save Over* keeps theirs as `shot (theirs).orrastra`.
+
+**Going back on purpose.** *Hold* keeps the scene under a name, outside the limit of undo; *Fetch* brings it back as one step. Undone steps that a change drops stay until the next change, for *Bring Back Undone Steps*.
+
+**Tests.** `core/tests/journal.rs` kills a program at 30 moments, fills the disk and moves 50,000 objects; `core/src/sessions/tests.rs` cuts a journal at every byte, stops at every step of a copy, and damages both; `app/tests/killed.rs`
+kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
+
 ## Drawing
 
 - Every program on the card has the same layout: 128 bytes told, buffers by address, images by number. Dropping something the
@@ -423,5 +460,4 @@ Once a second Orrastra writes down how busy the PC was and what it was doing its
 
 ## Not in this stage
 
-Autosave and the journal, recovery, loading in chunks, sandboxing, AI connection: stage 2. How they are built, and what they change in the
-above (the journal holds changes and not commands), is in [STAGE2.md](STAGE2.md).
+Loading in chunks, sandboxing, AI connection: later in stage 2. How they are built is in [STAGE2.md](STAGE2.md).

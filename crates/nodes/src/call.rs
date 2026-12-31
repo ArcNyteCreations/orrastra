@@ -27,6 +27,8 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
+    /// The time, but only for as long as [`orrastra_scene::motion`] makes another place of its settings at another frame.
+    Motion,
     /// Its own id: a shape says who made each of its faces.
     Id,
     /// Only when this setting isn't 0: how fast something moves.

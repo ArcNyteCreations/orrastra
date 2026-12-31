@@ -46,6 +46,14 @@ impl Desk {
         [self.history().bytes as u64, most as u64]
     }
 
+    /// How many steps can be undone at most, and what they may hold together.
+    pub(crate) fn undo_limits(&self) -> [usize; 2] {
+        [
+            self.preferences().number("undo_steps") as usize,
+            self.undo_use()[1] as usize,
+        ]
+    }
+
     /// Has the limits of the newest preferences hold, if they are others than before. It waits until they rest for a moment, or
     /// a drag past little would empty the memory.
     pub(crate) fn follow_limits(&self, before: &Preferences) {

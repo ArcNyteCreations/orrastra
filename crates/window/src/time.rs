@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::Instant;
 
 use orrastra_core::{Go, STEPS, command};
 use orrastra_nodes::{Time, at};
@@ -13,17 +14,21 @@ use orrastra_scene::{
 use orrastra_ui::accesskit::{Action as Does, Role};
 use orrastra_ui::{Button, Face, Id, Numeric, Rect, Ui, Unit, What, rect, theme as t};
 
+use orrastra_view::HOLD;
+
 use crate::Inside;
 use crate::form::after;
 use crate::side::{Of, axis};
 
 /// What the window keeps about time.
-#[derive(Default)]
 pub(crate) struct Clock {
     /// Since when it plays, in the window's seconds, and from which frame.
     plays: Option<(f64, f64)>,
-    /// When the pictures of the last second came that showed another frame.
+    /// When the view came to show another frame, in the last second, and which one it shows.
     shown: Vec<f64>,
+    shows: f64,
+    /// When the view was asked for a frame.
+    pub asked: Instant,
     /// The frames of what is picked that have keys, and which scene and picks they are of.
     marks: Vec<f64>,
     of: Option<Picks>,
@@ -31,6 +36,21 @@ pub(crate) struct Clock {
     dragged: f64,
     /// The opened scene the frame belongs to.
     opened: u64,
+}
+
+impl Default for Clock {
+    fn default() -> Clock {
+        Clock {
+            plays: None,
+            shown: vec![],
+            shows: 0.0,
+            asked: Instant::now(),
+            marks: vec![],
+            of: None,
+            dragged: 0.0,
+            opened: 0,
+        }
+    }
 }
 
 /// A version of the scene, and the objects and nodes that are picked.
@@ -48,6 +68,17 @@ impl Inside {
             frame: self.look.time.unwrap_or(first.frame),
             ..first
         }
+    }
+
+    /// The moment the view is asked for. While it plays the next frame waits until the last one is seen, or a scene whose frames
+    /// take longer than they last would show none of them whole.
+    pub(crate) fn time_asked(&self) -> Time {
+        let (version, asked, _) = &self.wanted;
+        let waits = self.look.plays
+            && *version == self.now.version
+            && !self.parts.get().shows(*version, *asked)
+            && self.clock.asked.elapsed() < 2 * HOLD;
+        if waits { *asked } else { self.time() }
     }
 
     pub(crate) fn object_now(&self, id: &Name, object: &Arc<Object>) -> Arc<Object> {
@@ -74,8 +105,10 @@ impl Inside {
                 opened: self.now.opened,
                 ..Clock::default()
             };
-            let look = self.now.scene.top("window").and_then(|w| w.map()?.map("look"));
-            let frame = look.and_then(|l| l.get("frame")?.number()).filter(|f| f.abs() < 1e6);
+            let look = self.desk.kept(&self.now, "look");
+            let frame = look
+                .and_then(|l| l.map()?.get("frame")?.number())
+                .filter(|f| f.abs() < 1e6);
             (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("scene_views")), false);
         }
         let scene = &self.now.scene;
@@ -117,7 +150,6 @@ impl Inside {
                 let to = first + (from - first + gone).rem_euclid(all.max(1.0));
                 if to != was {
                     self.look.time = Some(to);
-                    self.clock.shown.push(ui.input.time);
                 }
             }
             (false, _) => self.clock.plays = None,
@@ -126,9 +158,17 @@ impl Inside {
             let next = ((ui.input.time - since) * fps + 1e-6).floor() + 1.0;
             ui.again((since + next / fps - ui.input.time).max(0.0));
             let now = ui.input.time;
+            let shows = self.parts.get().of.1.frame;
+            if std::mem::replace(&mut self.clock.shows, shows) != shows {
+                self.clock.shown.push(now);
+            }
             self.clock.shown.retain(|t| now - t <= 1.0);
         }
-        self.desk.go_to(self.time().frame);
+        let frame = self.time().frame;
+        self.desk.go_to(frame);
+        if !self.look.plays && self.look.time.is_some() {
+            self.desk.keep(self.now.opened, "frame", frame.into());
+        }
     }
 
     /// Shows a frame. When it plays it goes on from there, at the next picture.
