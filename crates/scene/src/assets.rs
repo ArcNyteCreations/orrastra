@@ -12,6 +12,12 @@ pub const ASSET: &str = "asset.";
 /// Where a setting's keys and expressions are kept in a node.
 const DRIVERS: [&str; 3] = ["anim", "expr", "curves"];
 const DEEPEST: usize = 32; // assets in assets
+const MOST: usize = 100_000; // nodes one asset may open into
+const HOLDS_ITSELF: &str = "It holds itself, so it never ends. Take it out of its own inside";
+const TOO_MANY: &str =
+    "It opens into more than 100,000 nodes, or has assets in assets more than 32 deep. Make it of fewer";
+const TAKEN: &str =
+    "A node of this scene has the same id as a node inside it. Copy that node, paste it and delete the old one";
 
 /// One version of an asset.
 #[derive(Debug)]
@@ -208,8 +214,8 @@ impl Scene {
 pub struct Opened {
     own: Scene,
     all: Scene,
-    /// The nodes that came out of each asset.
-    inside: HashMap<Name, Vec<Name>>,
+    /// The nodes that came out of each asset, or why it stays shut.
+    inside: HashMap<Name, Result<Vec<Name>, &'static str>>,
 }
 
 impl Opened {
@@ -222,9 +228,9 @@ impl Opened {
         &self.all
     }
 
-    /// Whether the nodes inside an asset are there. Not when it has itself inside.
-    pub fn is_open(&self, node: &str) -> bool {
-        self.inside.contains_key(node) || node.contains('/') // one inside another came out with it
+    /// Why the nodes inside an asset are not there. One with an asset in it that can't be opened stays shut as a whole.
+    pub fn shut(&self, node: &str) -> Option<&'static str> {
+        self.inside.get(node)?.as_ref().err().copied()
     }
 
     /// Goes to another version of the scene. Gives the nodes that are not as they were, or may not be.
@@ -244,7 +250,7 @@ impl Opened {
         (all.nodes, all.wires) = (self.all.nodes.clone(), self.all.wires.clone());
         let mut more = vec![];
         for id in &changed {
-            for inner in self.inside.remove(id).into_iter().flatten() {
+            for inner in self.inside.remove(id).into_iter().flatten().flatten() {
                 all.remove_node(&inner);
                 more.push(inner);
             }
@@ -254,10 +260,14 @@ impl Opened {
             if let Some(node) = scene.nodes().get(id)
                 && !self.inside.contains_key(id)
                 && let Some(asset) = scene.asset(node)
-                && let Some(inside) = open(&mut all, id, node, asset, &mut vec![])
             {
+                let mut inside = vec![];
+                let opened = open(&mut all, id, node, asset, &mut vec![], &mut inside);
+                if opened.is_err() {
+                    inside.drain(..).for_each(|inner| all.remove_node(&inner));
+                }
                 more.extend(inside.iter().cloned());
-                self.inside.insert(id.clone(), inside);
+                self.inside.insert(id.clone(), opened.map(|()| inside));
             }
         }
         changed.extend(more);
@@ -266,21 +276,23 @@ impl Opened {
     }
 }
 
-/// Puts in the nodes inside an asset. None, and nothing put in, when it has itself inside.
+/// Puts in the nodes inside an asset and adds their ids to `inside`. The error says why it can't be opened.
 fn open(
     all: &mut Scene,
     id: &str,
     node: &Node,
     asset: &'static Asset,
     around: &mut Vec<&'static str>,
-) -> Option<Vec<Name>> {
-    if around.contains(&&*asset.kind.id) || around.len() == DEEPEST {
-        return None;
+    inside: &mut Vec<Name>,
+) -> Result<(), &'static str> {
+    if around.contains(&&*asset.kind.id) {
+        return Err(HOLDS_ITSELF);
+    }
+    if around.len() == DEEPEST || inside.len() + asset.nodes.len() > MOST {
+        return Err(TOO_MANY);
     }
     around.push(&asset.kind.id);
     let name = |inner: &str| format!("{id}/{inner}");
-    let mut inside = vec![];
-    let mut whole = true;
     for (inner, one) in &asset.nodes {
         let mut one = one.clone();
         for ((of, setting), shown) in asset.settings.iter().zip(&asset.kind.settings) {
@@ -289,6 +301,9 @@ fn open(
             }
         }
         let inner = Name::from(name(inner));
+        if all.nodes.get(&inner).is_some() {
+            return Err(TAKEN);
+        }
         all.nodes.set(&inner, one);
         inside.push(inner);
     }
@@ -306,19 +321,13 @@ fn open(
     for (inner, one) in &asset.nodes {
         if let Some(asset) = all.asset(one) {
             let inner = name(inner);
-            let one = all.nodes.get(&inner)?.clone();
-            match open(all, &inner, &one, asset, around) {
-                Some(more) => inside.extend(more),
-                None => whole = false,
+            if let Some(one) = all.nodes.get(&inner).cloned() {
+                open(all, &inner, &one, asset, around, inside)?;
             }
         }
     }
     around.pop();
-    if !whole {
-        inside.iter().for_each(|inner| all.remove_node(inner));
-        return None;
-    }
-    Some(inside)
+    Ok(())
 }
 
 impl Node {

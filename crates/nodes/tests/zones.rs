@@ -143,7 +143,7 @@ fn an_asset_is_worked_out_as_the_nodes_in_it() {
 }
 
 #[test]
-fn an_asset_that_holds_itself_is_refused_in_words() {
+fn what_would_never_end_or_fill_the_memory_is_refused_in_words() {
     let works = Works::new(2, 1 << 30, &[]);
     let mut inner = Scene::new();
     node(&mut inner, "again", "asset.snake", []);
@@ -158,4 +158,30 @@ fn an_asset_that_holds_itself_is_refused_in_words() {
     scene.set_node("it", muted);
     let results = works.work(&scene, ["it", "both"]);
     assert!(bytes(&geometry(&results, "it")) == bytes(&geometry(&results, "both")));
+
+    // each holds two of the one before: a few KB that open into half a million nodes
+    let ids: Vec<String> = (0..19).map(|i| format!("a{i}")).collect();
+    let twice = |i: usize| {
+        let mut inner = Scene::new();
+        let kind = i
+            .checked_sub(1)
+            .map_or("asset.none".into(), |i| format!("asset.{}", ids[i]));
+        node(&mut inner, "one", &kind, []);
+        node(&mut inner, "two", &kind, []);
+        asset(&ids[i], &inner, "one.geometry", "two.geometry", "one.up")
+    };
+    let all: [(&str, Value); 19] = std::array::from_fn(|i| (&*ids[i], twice(i)));
+    let mut scene = with_assets(things(), &all);
+    node(&mut scene, "it", "asset.a18", []);
+    // a file can ask for more copies than the setting goes to
+    node(
+        &mut scene,
+        "a",
+        "foreach_begin",
+        [("over", "copy".into()), ("copies", 1e9.into())],
+    );
+    wire(&mut scene, "both.geometry", "a.geometry");
+    let results = works.work(&scene, ["it", "a"]);
+    assert!(matches!(&results.wrong["it"], Wrong::Failed(why) if why.contains("more than 100,000 nodes")));
+    assert!(matches!(&results.wrong["a"], Wrong::Failed(why) if why.contains("is the most")));
 }

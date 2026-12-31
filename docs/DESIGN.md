@@ -157,8 +157,8 @@ can show one node, each with its own place and origin.
 
 - **A group is only a look** (`scene/groups.rs`). The graph stays flat: a node says which group it is in, and nothing that works nodes out knows of groups. So making or opening one changes no result. Files hold them as "nets", as the old app did.
 - **An asset is a type of node made of nodes.** The scene holds every version that it uses. Before anything is worked out, each node of such a type is opened up into the nodes inside (`scene::Opened`); the node itself lets through what they made. Opening it in the editor turns it into a group for a while,
-  *Save Asset* makes the next version of it, and all its nodes go to that version. One that holds itself is refused.
-- **A zone** (`nodes/zones.rs`) is a start and an end. The end is of the sort *upstream*: it has what lies between them worked out once for each piece, or many times, all in its own job. Runs for equal pieces are one result. A node in between that is looked at by itself shows the first run.
+  *Save Asset* makes the next version of it, and all its nodes go to that version. One that holds itself is refused, and so is one that opens into more than 100,000 nodes.
+- **A zone** (`nodes/zones.rs`) is a start and an end. The end is of the sort *upstream*: it has what lies between them worked out once for each piece, or many times, all in its own job. Runs for equal pieces are one result. 100,000 runs at most for *For Each*. What each run made is kept like any result, for as long as there is room; its size counts with what a small geometry takes beside its blocks. A node in between that is looked at by itself shows the first run.
 - **An order or a panel of a group's inputs** is the order of `params` and `sockets` in the file. What we don't know there stays, so named panels (stage 4) have a place.
 
 ## The node editor

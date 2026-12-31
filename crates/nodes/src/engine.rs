@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use orrastra_geometry::{Bench, Domain};
+use orrastra_geometry::{Bench, Domain, Geometry};
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{Name, Scene};
 use orrastra_store::{Block, Store, Sum};
@@ -21,6 +21,9 @@ const GRACE: Duration = Duration::from_millis(300);
 const BATCH: usize = 64;
 /// Results that are kept though nobody wants them now, for undo and for going back and forth.
 const SPARE: usize = 20_000;
+/// About what a small geometry takes in memory beside its blocks: names, columns, where its blocks are. Counted, for a zone
+/// can make 100,000 of them.
+const BESIDE: u64 = 2 << 10;
 
 /// Something to be worked out.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -110,7 +113,7 @@ struct State {
     count: u64,
     /// The blocks of all results: how many times each is in them, and how long it is.
     blocks: HashMap<Sum, (usize, u64)>,
-    /// All of them together, each counted once.
+    /// All of them together, each counted once, and what the results take beside them.
     bytes: u64,
     /// Not before the count is here, results are thrown away again.
     swept: u64,
@@ -123,6 +126,8 @@ struct Made {
     /// How long it took.
     took: Duration,
     used: u64,
+    /// What it takes in memory and in blocks, also those that others share.
+    bytes: u64,
 }
 
 type Did = Result<Arc<[Data]>, Broke>;
@@ -408,7 +413,11 @@ impl Engine {
     }
 
     pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>, took: Duration) {
-        self.state().keep(key, Ok(data.clone()), took);
+        let mut state = self.state();
+        state.keep(key, Ok(data.clone()), took);
+        let gone = state.sweep(self.0.store.hold()); // a zone makes many before its own job ends
+        drop(state);
+        drop(gone);
     }
 
     /// Works something out in this thread. The error says why not.
@@ -840,7 +849,11 @@ impl State {
     }
 
     fn keep(&mut self, key: Key, data: Did, took: Duration) {
+        let beside = beside(&data);
+        let mut bytes = beside;
+        self.bytes += beside;
         for block in blocks(&data) {
+            bytes += block.len() as u64;
             let known = self.blocks.entry(block.sum()).or_insert((0, block.len() as u64));
             if known.0 == 0 {
                 self.bytes += known.1;
@@ -848,12 +861,21 @@ impl State {
             known.0 += 1;
         }
         let used = self.next();
-        if let Some(old) = self.made.insert(key, Made { data, took, used }) {
+        if let Some(old) = self.made.insert(
+            key,
+            Made {
+                data,
+                took,
+                used,
+                bytes,
+            },
+        ) {
             self.uncount(&old.data);
         }
     }
 
     fn uncount(&mut self, data: &Did) {
+        self.bytes -= beside(data);
         for block in blocks(data) {
             let known = self.blocks.get_mut(&block.sum()).expect("it was counted");
             known.0 -= 1;
@@ -880,11 +902,14 @@ impl State {
             .map(|(_, s)| s.key)
             .chain(inputs)
             .collect();
+        // what has to stay may be more than all we want to hold: the others are not to pay for it
+        let kept = stay.iter().filter_map(|key| self.made.get(key)).map(|made| made.bytes);
+        let goal = 2 * hold + kept.sum::<u64>();
         let mut all: Vec<(u64, Key)> = self.made.iter().map(|(key, made)| (made.used, *key)).collect();
         all.sort_unstable_by_key(|(used, _)| *used);
         let mut gone = vec![];
         for (_, key) in all {
-            if self.made.len() <= many / 2 && self.bytes <= 2 * hold {
+            if self.made.len() <= many / 2 && self.bytes <= goal {
                 break;
             }
             if !stay.contains(&key)
@@ -949,13 +974,20 @@ impl State {
     }
 }
 
-fn blocks(data: &Did) -> impl Iterator<Item = &Block> {
-    let geometry = data.iter().flat_map(|d| d.iter()).flat_map(|d| match d {
+fn geometries(data: &Did) -> impl Iterator<Item = &Arc<Geometry>> {
+    data.iter().flat_map(|d| d.iter()).flat_map(|d| match d {
         Data::Geometry(geometry) | Data::Zone(Zone::Repeat(_, geometry)) => std::slice::from_ref(geometry),
         Data::Zone(Zone::Each(pieces)) => pieces,
         _ => &[],
-    });
-    geometry.flat_map(|g| g.blocks())
+    })
+}
+
+fn blocks(data: &Did) -> impl Iterator<Item = &Block> {
+    geometries(data).flat_map(|g| g.blocks())
+}
+
+fn beside(data: &Did) -> u64 {
+    BESIDE * geometries(data).count() as u64
 }
 
 impl Who {

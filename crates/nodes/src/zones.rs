@@ -104,6 +104,14 @@ fn zone(call: &Call) -> Result<Option<(orrastra_scene::Name, Zone)>> {
     })
 }
 
+fn few_enough(many: usize) -> Result<()> {
+    ensure!(
+        many <= MOST,
+        "It would run {many} times, and {MOST} is the most. Use fewer copies or bigger pieces"
+    );
+    Ok(())
+}
+
 fn pieces(call: &Call) -> Result<Vec<Arc<Geometry>>> {
     let geometry = match call.geometries("geometry").next() {
         Some(geometry) => geometry.clone(),
@@ -114,7 +122,11 @@ fn pieces(call: &Call) -> Result<Vec<Arc<Geometry>>> {
     let every = |domain| (0..geometry.rows(domain).many() as i64).collect::<Vec<i64>>();
     let attribute = call.word("attribute").trim();
     let (domain, labels) = match over {
-        "copy" => return Ok(vec![geometry.into(); call.number("copies") as usize]),
+        "copy" => {
+            let many = call.number("copies") as usize;
+            few_enough(many)?;
+            return Ok(vec![geometry.into(); many]);
+        }
         "object" => return Ok(vec![]), // nothing that is wired in holds objects yet
         "point" => (Domain::Point, every(Domain::Point)),
         "primitive" => (Domain::Face, every(Domain::Face)),
@@ -132,10 +144,7 @@ fn pieces(call: &Call) -> Result<Vec<Arc<Geometry>>> {
         }
     };
     let many = labels.iter().collect::<std::collections::HashSet<_>>().len();
-    ensure!(
-        many <= MOST,
-        "It would run {many} times, and {MOST} is the most. Split into bigger pieces"
-    );
+    few_enough(many)?;
     let pieces = geometry.pieces(bench, domain, &labels)?;
     Ok(pieces.into_iter().map(Arc::new).collect())
 }

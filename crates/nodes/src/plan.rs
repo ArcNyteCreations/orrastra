@@ -267,7 +267,7 @@ impl Plan {
         let scene = self.within.scene();
         let node = scene.nodes().get(name).filter(|n| !n.muted())?;
         let asset = scene.asset(node)?;
-        if !self.within.opened.is_open(name) {
+        if self.within.opened.shut(name).is_some() {
             return Some(vec![]);
         }
         let from = asset.outputs.iter().enumerate().filter_map(|(i, (inner, out))| {
@@ -301,7 +301,8 @@ impl Plan {
             for (output, _) in kind.outputs.iter().enumerate() {
                 let from = before.iter().find(|(i, ..)| *i == output);
                 let Some((_, from, out)) = from else {
-                    return cannot(name, Wrong::Failed(HOLDS_ITSELF.into()));
+                    let why = self.within.opened.shut(name).unwrap_or("Something in it is missing");
+                    return cannot(name, Wrong::Failed(why.into()));
                 };
                 let from = self.found[from].clone();
                 key.key(&from.key).number(*out as u64);
@@ -400,7 +401,6 @@ impl Plan {
     }
 }
 
-const HOLDS_ITSELF: &str = "It holds itself, or something in it is missing";
 const CIRCLE: &str = "Its wires go in a circle";
 
 fn cannot(node: &Name, why: Wrong) -> Spec {
