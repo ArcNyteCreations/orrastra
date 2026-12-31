@@ -10,6 +10,7 @@ import subject;
 import forms;
 import walk;
 import bounce;
+import shadow;
 import engine;
 import values;
 
@@ -30,8 +31,7 @@ void slow(uint i : SV_DispatchThreadID)
     if ((p.sample_state & SHADOW) != 0)
     {
         ShadowRay* r = e.shadows + path;
-        float2 wide = unpack_wide(r.wide);
-        Asked a = { r.from, unpack_way(r.way), 0.0, r.far, wide.x, wide.y, float(r.time_wave & 0xffff) / 65535.0, true, (r.sample_sum & ASKS) != 0 };
+        Asked a = asked(r);
         Met met = { p.far, p.page, p.thing, p.box, p.step };
         Stand stand = { r.at, r.reached };
         bool done = walk(s, a, met, stand, BOXES, SOLIDS);
@@ -41,32 +41,15 @@ void slow(uint i : SV_DispatchThreadID)
         {
             float3 light = r.light;
             goes = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light);
-            r.light = light;
-            r.from = a.from;
-            r.far = a.far;
-            r.sample_sum |= ASKS;
-            r.wide = pack_wide(float2(a.wide, a.grows));
+            keep(r, a, light);
             stand = START;
             met = nothing(a.far);
         }
-        if (!done || goes)
-        {
-            Path held = *p;
-            found(held, met);
-            *p = held;
-            r.at = stand.at;
-            r.reached = stand.reached;
-            put_slow(e, path);
-            return;
-        }
-        if (met.thing == NONE) give(e, r.pixel, sample_of(r.sample_sum), bounce_of(r.sample_sum), sum_of(r.sample_sum), r.light);
+        if (!done || goes) { wait_slow(e, path, met, stand); return; }
         Path held = *p;
         found(held, nothing(ENDLESS));
         *p = held;
-        bool last = (p.sample_state & LAST) != 0;
-        p.sample_state &= ~(SHADOW | LAST);
-        if (last) end(e, path, p.pixel);
-        else put_ready(e, path);
+        arrives(e, path, met.thing == NONE ? r.light : 0.0);
         return;
     }
     Path here = *p;

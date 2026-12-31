@@ -558,7 +558,7 @@ impl Tracer {
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
-        let [bounce, slow] = rest.follow(&self.card, self.limits.own_walk, formulas)?;
+        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, formulas)?;
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
@@ -574,7 +574,14 @@ impl Tracer {
         if let Some(sent) = slot.sent.take() {
             // the card is done with that one
             let counts = slot.counts.read::<Counts>()[0];
-            let [bounces, slow] = [took(&work, "bounces"), took(&work, "slow")];
+            // bounces, with their shadow rays, and slow rays run side by side, so each has the part of the time that it cost
+            let time = took(&work, "bounces").zip(took(&work, "shadows")).map(|(a, b)| a + b);
+            let cost = [
+                counts.spent as f32 + counts.shadow_spent as f32,
+                counts.slow_spent as f32,
+            ];
+            let every = cost[0] + cost[1];
+            let [bounces, slow] = cost.map(|c| time.map(|t| t * c / every.max(1.0)));
             let all = work.times().iter().map(|t| t.1).sum::<f32>();
             self.load.works += 1;
             self.load.busy += all;
@@ -583,8 +590,8 @@ impl Tracer {
             if sent.picture == self.picture {
                 self.pace[0].took(sent.most[0], counts.many[1], bounces);
                 self.pace[1].took(sent.most[1], counts.many[2], slow);
-                if let Some(time) = bounces.filter(|t| *t > 0.05) {
-                    self.speed = Some(counts.spent as f32 / time);
+                if let Some(time) = time.filter(|t| *t > 0.05) {
+                    self.speed = Some(every / time);
                 }
                 self.done.add(&self.counted, &counts);
                 let c = &counts;
@@ -621,9 +628,11 @@ impl Tracer {
         work.compute(&rest.plan, &told, [1; 3]);
         work.compute_by(&rest.make, &told, counts, GROUPS);
         work.part("bounces");
-        work.compute_by(bounce, &told, counts, GROUPS + 12);
-        work.part("slow");
-        work.compute_by(slow, &told, counts, GROUPS + 24);
+        // The slow rays beside the bounces: a single one of them can take as long as thousands of quick ones, and nothing should wait for it.
+        // The two have no path in common, and what both write is only ever added to.
+        work.compute_beside(&[(bounce, GROUPS + 12), (slow, GROUPS + 24)], &told, counts);
+        work.part("shadows");
+        work.compute_by(shadows, &told, counts, GROUPS + 12);
         work.part("counts");
         work.copy(counts, 0, &slot.counts, 0, COUNTS);
         if let Some((from, many, strip)) = &rows {

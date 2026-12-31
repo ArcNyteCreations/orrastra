@@ -901,13 +901,20 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
 // part of the light goes on.
 public bool is_solid(Materials* all, uint material) { return (all.all[material].flags & (OPEN_SHADOWS | HIDDEN_BACK_SHADOWS)) == 0; }
 
+// Whether `lets_through` has to work out the whole material.
+public bool takes_all(Materials* all, uint material)
+{
+    Material* m = all.all + material;
+    return (m.flags & THIN) != 0 && (m.flags & OPEN_SHADOWS) != 0 && (m.words_many > 0 || m.values[TRANSMISSION] > 0.0);
+}
+
 public float3 lets_through(Shapes* s, Materials* all, Spot spot)
 {
     Material* m = all.all + spot.material;
     if ((m.flags & HIDDEN_BACK_SHADOWS) != 0 && spot.inside) return 1.0;
     if ((m.flags & OPEN_SHADOWS) == 0) return 0.0;
     // clear thin glass has layers above it that take of the light. For all else only the formula that says how open it is count
-    if ((m.flags & THIN) != 0 && (m.words_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at(s, all, spot).open;
+    if (takes_all(all, spot.material)) return surface_at(s, all, spot).open;
     Thing thing = thing_at(s, spot.met.thing, spot.time);
     work_out(m, here_of(axes_of(thing), spot, all.objects + thing.object), true);
     return THERE_ARE_FORMULAS && (m.flags & MIXED) != 0 ? three(m, MIXED_OPEN, 0.0, MOST_LIGHT) : 1.0 - alpha_of(m);
