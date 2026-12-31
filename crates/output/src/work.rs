@@ -12,16 +12,19 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use orrastra_core::{
-    Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, long,
+    Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, long, now_in_words,
     scripts_of_render, size,
 };
 use orrastra_gpu::Card;
+use orrastra_nodes::camera::Shot;
 use orrastra_render::{Done, Limits, Part, Projection, Quality, Saved, Tracer, View};
 use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Meshes, Ready};
 use crate::pictures::{How, Picture, is_other, is_whole};
 use crate::sums::{Kept, Pace, SumsFiles};
+use crate::video::Video;
+use crate::words::About;
 
 /// The sums come down to main memory this often: so much a lost card costs.
 const SAVES: Duration = Duration::from_secs(10);
@@ -86,6 +89,8 @@ struct Work<'a> {
     saves: Duration,
     /// Told one by one, as they came.
     notes: Vec<String>,
+    /// Once it is made.
+    video: Option<PathBuf>,
 }
 
 /// What is under way on the card.
@@ -97,6 +102,9 @@ struct OnCard {
 /// Renders it, and says at the end how that went. Whoever calls is alone with it.
 pub fn work(finals: &Finals, id: &str) -> Result<()> {
     let one = finals.get(id).context("There is no such render")?;
+    if !one.renders {
+        return only_video(finals, &one);
+    }
     let local = finals
         .folder()
         .parent()
@@ -147,6 +155,7 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
             took: (Duration::ZERO, 0),
             there: made.len(),
             notes: vec![],
+            video: None,
             now: now.clone(),
         };
         for name in failed {
@@ -175,16 +184,109 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
         id,
         &format!("Ends: {}, after {}. {}", now.stage.word(), long(now.spent), now.why),
     );
-    let mut said = finals.say(id, &now);
+    let said = says_the_end(finals, id, &now);
+    desk.close();
+    said
+}
+
+fn says_the_end(finals: &Finals, id: &str, now: &Progress) -> Result<()> {
+    let mut said = finals.say(id, now);
     while said.as_ref().is_err_and(is_full) {
         std::thread::sleep(ROOM); // whoever started this would start it again, not knowing how it ended
-        said = finals.say(id, &now);
+        said = finals.say(id, now);
     }
     if now.stage == Stage::Done && said.is_ok() {
         finals.settle(id); // only now: without its scene and that word it would count as failed
     }
-    desk.close();
     said
+}
+
+/// Makes a video of pictures that were there before. It needs no card, and nothing of the scene but its settings.
+fn only_video(finals: &Finals, one: &Final) -> Result<()> {
+    let id = &one.id;
+    let mut now = finals.progress(id).unwrap_or_default();
+    let (before, began) = (now.spent, Instant::now());
+    now.stage = Stage::Renders;
+    now.frame = None;
+    let _ = finals.say(id, &now);
+    let did = finals.scene(one).and_then(|scene| {
+        make_video(finals, one, &scene, &mut |part, does| {
+            (now.part, now.does) = (part, does.into());
+            now.spent = before + began.elapsed().as_secs_f64();
+            let went = began.elapsed().as_secs_f64();
+            now.left = (went > 2.0 && part > 0.002).then(|| went * (1.0 - part) / part);
+            let _ = finals.say(id, &now); // the next one comes soon
+        })
+    });
+    now.spent = before + began.elapsed().as_secs_f64();
+    (now.does, now.part, now.left, now.why) = (String::new(), 0.0, None, String::new());
+    now.stage = match did {
+        Ok(note) => {
+            now.file.clone_from(&one.video);
+            now.why = note.unwrap_or_default();
+            Stage::Done
+        }
+        Err(e) => match e.downcast_ref() {
+            Some(Break::Stopped) => Stage::Stopped,
+            Some(Break::Paused) => Stage::Paused,
+            None => {
+                now.why = words(&e);
+                Stage::Failed
+            }
+        },
+    };
+    finals.log(id, &format!("Ends: {}. {}", now.stage.word(), now.why));
+    says_the_end(finals, id, &now)
+}
+
+/// Makes the video of a final whose pictures are all there. A drive without room is waited for. `says` hears twice a second how far it
+/// is and what it does.
+fn make_video(finals: &Finals, one: &Final, scene: &Scene, says: &mut dyn FnMut(f64, &str)) -> Result<Option<String>> {
+    let place = one.video.as_ref().context("No video was asked for")?;
+    let video = Video::of(scene)?;
+    let began = Instant::now();
+    let (mut looked, mut said) = (None::<Instant>, None::<Instant>);
+    let mut goes = |part: f64, does: &str| -> Result<()> {
+        if looked.is_none_or(|l| l.elapsed() > LOOKS) {
+            looked = Some(Instant::now());
+            if let Some(ends) = Break::wanted(finals.wanted(&one.id)) {
+                return Err(ends.into());
+            }
+        }
+        if said.is_none_or(|s| s.elapsed() > SAYS) {
+            said = Some(Instant::now());
+            says(part, does);
+        }
+        Ok(())
+    };
+    loop {
+        match video.make(one, place, &mut |part| goes(part, "Makes the video")) {
+            Err(e) if is_full(&e) => {
+                let words = format!(
+                    "Waits: the drive of {} is full",
+                    place.parent().unwrap_or(place).display()
+                );
+                finals.log(&one.id, &words);
+                let until = Instant::now() + ROOM;
+                while Instant::now() < until {
+                    goes(0.0, &words)?;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            Err(e) => return Err(e),
+            Ok(note) => {
+                finals.log(
+                    &one.id,
+                    &format!(
+                        "{} is made, in {}",
+                        place.display(),
+                        long(began.elapsed().as_secs_f64())
+                    ),
+                );
+                return Ok(note);
+            }
+        }
+    }
 }
 
 impl Work<'_> {
@@ -269,7 +371,52 @@ impl Work<'_> {
             std::thread::sleep(Duration::from_millis(10));
         }
         self.writer.finish()?;
+        drop(on_card); // its memory is of no use to a video
+        self.video()?;
         Ok(None)
+    }
+
+    /// Of all its pictures, when one is wanted.
+    fn video(&mut self) -> Result<()> {
+        let one = self.one.clone();
+        if one.video.is_none() {
+            return Ok(());
+        }
+        let missing: Vec<String> = one
+            .frames
+            .iter()
+            .filter(|f| !is_whole(&one.file(**f)))
+            .take(8)
+            .map(i64::to_string)
+            .collect();
+        if !missing.is_empty() {
+            self.note(format!(
+                "There is no video yet, as frames are missing: {}. Once they are there, take Render > Make Video",
+                missing.join(", ")
+            ));
+            return Ok(());
+        }
+        self.now.frame = None; // the next try would count it as failed
+        let (finals, scene) = (self.finals, self.scene.clone());
+        let did = make_video(finals, &one, &scene, &mut |part, does| {
+            self.now.does = match does.starts_with("Waits") {
+                true => does.into(),
+                false => format!("{does}, {:.0} %", part * 100.0),
+            };
+            self.say();
+        });
+        match did {
+            Ok(note) => {
+                note.into_iter().for_each(|note| self.note(note));
+                self.video = one.video.clone();
+                Ok(())
+            }
+            Err(e) if e.is::<Break>() => Err(e),
+            Err(e) => Err(anyhow!(
+                "The pictures are all there, but not the video. {}. Render > Make Video tries it again",
+                words(&e)
+            )),
+        }
     }
 
     fn programs(&self) -> PathBuf {
@@ -417,7 +564,7 @@ impl Work<'_> {
                             spent: time,
                             done: tracer.done().since(&from),
                             view: *view,
-                            camera: ready.shot.as_ref().map(|(_, name)| name.clone()),
+                            shot: ready.shot.clone(),
                         }));
                     }
                     None if !tracer.is_finished() => self.sums.offer(of, &new, *spent),
@@ -561,7 +708,11 @@ impl Work<'_> {
                 long(made.spent.as_secs_f64())
             ),
         );
-        let about = self.about(frame, &made);
+        let mut about = self.about(frame, &made);
+        let burned = self.how.burn.as_ref().map(|burn| burn.words(&about));
+        if self.scene.render_setting("metadata") != &true.into() {
+            about.retain(|(name, _)| *name == "Note");
+        }
         let is = |id| self.scene.render_setting(id) == &true.into();
         let fill = is("region") && !is("region_crop");
         let layers = self.scene.render_setting("layers") == &true.into() && Format::of(&place)? == Format::Exr;
@@ -571,6 +722,7 @@ impl Work<'_> {
             place,
             made,
             about,
+            words: burned.unwrap_or_default(),
             layers,
             fill,
             how,
@@ -589,21 +741,29 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn about(&self, frame: i64, made: &Made) -> Vec<(&'static str, String)> {
-        let mut about = vec![];
-        if self.scene.render_setting("metadata") == &true.into() {
-            let [width, height] = made.saved.size();
-            about = vec![
-                ("Software", format!("Orrastra {}", env!("CARGO_PKG_VERSION"))),
-                ("Scene", self.one.title.to_string()),
-                ("Frame", frame.to_string()),
-                ("Size", format!("{width} x {height}")),
-                ("Samples", made.samples().to_string()),
-                ("RenderTime", long(made.spent.as_secs_f64())),
-            ];
-        }
-        if let (false, Some(camera)) = (about.is_empty(), &made.camera) {
-            about.push(("Camera", camera.to_string()));
+    /// All there is to say about a picture.
+    fn about(&self, frame: i64, made: &Made) -> About {
+        let [width, height] = made.saved.size();
+        let [date, time] = now_in_words();
+        let mut about = vec![
+            ("Software", format!("Orrastra {}", env!("CARGO_PKG_VERSION"))),
+            ("Scene", self.one.title.to_string()),
+            ("Frame", frame.to_string()),
+            ("Size", format!("{width} x {height}")),
+            ("Samples", made.samples().to_string()),
+            ("RenderTime", long(made.spent.as_secs_f64())),
+            ("Date", date),
+            ("Time", time),
+        ];
+        if let Some((shot, name)) = &made.shot {
+            let [width, height] = made.view.part.map_or([width, height], |part| part.whole).map(f64::from);
+            let lens = (shot.lens.focal(width * made.view.pixel / height) * 10.0).round() / 10.0;
+            about.push(("Camera", name.to_string()));
+            about.push(("Lens", format!("{lens} mm")));
+            // a camera that has everything sharp is focused nowhere
+            if shot.lens.number("fstop") > 0.0 {
+                about.push(("Focus", format!("{:.2} m", shot.lens.number("focus"))));
+            }
         }
         let note = self.scene.render_setting("note").text().unwrap_or_default();
         if !note.is_empty() {
@@ -636,7 +796,7 @@ impl Work<'_> {
     fn say(&mut self) {
         self.said = Instant::now();
         self.now.spent = self.before + self.began.elapsed().as_secs_f64();
-        self.now.file = self.writer.newest();
+        self.now.file = self.video.clone().or_else(|| self.writer.newest());
         let _ = self.finals.say(&self.one.id, &self.now); // the next one comes soon
     }
 
@@ -745,8 +905,8 @@ struct Made {
     spent: Duration,
     done: Done,
     view: View,
-    /// Its name.
-    camera: Option<Name>,
+    /// The camera with its name.
+    shot: Option<(Shot, Name)>,
 }
 
 impl Made {
@@ -761,7 +921,8 @@ struct Next {
     frame: i64,
     place: PathBuf,
     made: Made,
-    about: Vec<(&'static str, String)>,
+    about: About,
+    words: Vec<String>,
     layers: bool,
     /// Around a region goes what the file had there before.
     fill: bool,
@@ -912,6 +1073,7 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
         place,
         made,
         about,
+        words,
         layers,
         fill,
         how,
@@ -931,6 +1093,7 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
         light,
         given: if layers { made.saved.given() } else { vec![] },
         about,
+        words,
     };
     drop(made); // the sums of a large picture are a gigabyte
     let folder = place.parent().unwrap_or(&place);

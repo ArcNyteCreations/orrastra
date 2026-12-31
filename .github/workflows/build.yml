@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # to get what another job of the same run made
 
 concurrency:
   group: build-${{ github.ref }}
@@ -51,6 +52,32 @@ jobs:
             done < <(git diff --name-only --no-renames HEAD^1 HEAD)
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  # The program that makes the videos, for Windows and Linux. It is built when ci/ffmpeg.sh changes, in about four minutes, and kept.
+  # Who needs it gets it with ci/get-ffmpeg.sh when it comes to that, so nobody waits for this job to begin.
+  encoder:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: encoder
+        with:
+          path: encoder
+          key: encoder-${{ hashFiles('ci/ffmpeg.sh') }}
+      - name: Build it
+        if: steps.encoder.outputs.cache-hit != 'true'
+        run: |
+          ci/linux-packages.sh ~/linux-packages nasm gcc-mingw-w64-x86-64
+          ci/ffmpeg.sh encoder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: encoder
+          path: encoder
+          if-no-files-found: error
+          overwrite: true  # when the job runs again
 
   # The licences of everything inside. They take the whole processor for a minute and a half and change only with these files, so
   # they are gathered beside the build and wait in GitHub's cache for the job "windows".
@@ -117,6 +144,8 @@ jobs:
         run: ci/licences.sh
       - name: Pack
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist cutting
           cp licences/app.txt dist/THIRD_PARTY_LICENCES.txt
@@ -134,6 +163,9 @@ jobs:
           curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
           echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
           tar -xzf python.tar.gz -C dist
+          # makes the videos, a program of its own too, with its licences in its folder
+          ci/get-ffmpeg.sh windows
+          mv ffmpeg dist/
           # measures the picture engine on a real card, until a render has its own command (stage 3)
           mkdir -p picture
           cp dist/THIRD_PARTY_LICENCES.txt dist/RUST_LIBRARY_LICENCES.html dist/COLOR_LICENCES.md target/release/orrastra-picture.exe LICENSE picture/
@@ -279,6 +311,14 @@ jobs:
       - name: Build
         id: build
         run: cargo test --locked --no-run ${{ matrix.crates }}
+      - name: Get what makes the videos
+        if: matrix.part == 'files'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci/get-ffmpeg.sh windows
+          echo "ORRASTRA_FFMPEG=$(cygpath -w "$PWD/ffmpeg/ffmpeg.exe")" >> "$GITHUB_ENV"
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
@@ -355,6 +395,13 @@ jobs:
       - name: Build
         id: build
         run: cargo ${{ matrix.crates && format('test --no-run {0}', matrix.crates) || 'build' }} --locked
+      - name: Get what makes the videos
+        if: matrix.part == 'files'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci/get-ffmpeg.sh linux
+          echo "ORRASTRA_FFMPEG=$PWD/ffmpeg/ffmpeg" >> "$GITHUB_ENV"
       - run: cargo test --locked ${{ matrix.crates }}
         if: matrix.crates
       - name: Resize, hide and close the window under Vulkan's checker

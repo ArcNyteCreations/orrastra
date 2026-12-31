@@ -17,8 +17,17 @@ use orrastra_store::Sum;
 use crate::{Map, Name, Node, Object, Scene, User, Value};
 
 /// Entries whose text is for people, or says where something will be written.
-const NO_PATHS: [&str; 9] = [
-    "format", "files", "window", "label", "note", "title", "help", "expr", "output",
+const NO_PATHS: [&str; 10] = [
+    "format",
+    "files",
+    "window",
+    "label",
+    "note",
+    "title",
+    "help",
+    "expr",
+    "output",
+    "video_file",
 ];
 const WHOLE: u64 = 3 << 20; // files up to this size are read whole to know them again: a save looks at every new one
 const PIECE: u64 = 1 << 20; // of bigger ones the beginning, the middle and the end

@@ -267,6 +267,30 @@ impl Parts {
         nodes.into_iter().filter(|node| known.insert(*node)).map(want).collect()
     }
 
+    /// The same as [`Parts::of`] with everything ready: a view shows what there is so far, and a render needs all of it. `surfaces` is
+    /// what was ready before.
+    pub fn whole(
+        scene: &Scene,
+        version: u64,
+        time: Time,
+        results: &Results,
+        mut surfaces: Arc<Surfaces>,
+        old: &Parts,
+        bench: &Bench,
+    ) -> Result<(Parts, Arc<Surfaces>)> {
+        loop {
+            let parts = Parts::of(scene, version, time, results, &surfaces, old, bench)?;
+            if !surfaces.lack(&parts, true) {
+                return Ok((parts, surfaces));
+            }
+            // all these first: to look through a large scene again takes longer than some of them
+            while surfaces.lack(&parts, true) {
+                bench.job.check()?;
+                surfaces = Arc::new(surfaces.more(&parts, bench)?);
+            }
+        }
+    }
+
     /// What this version of a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is
     /// taken from `old`, and for up to [`HOLD`] all of it, see [`Parts::waits`].
     pub fn of(
