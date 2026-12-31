@@ -32,6 +32,8 @@ pub(super) fn list() -> Vec<Command> {
                 by(),
                 places::orientation(&["GLOBAL", "LOCAL", "AXES"]),
                 places::axes(),
+                places::facing(),
+                places::base(),
                 new(),
             ],
             refuses: PICKED,
@@ -52,6 +54,8 @@ pub(super) fn list() -> Vec<Command> {
                 by(),
                 places::orientation(&["GLOBAL", "LOCAL", "AXES"]),
                 places::axes(),
+                places::facing(),
+                places::base(),
                 new(),
             ],
             refuses: PICKED,
@@ -444,7 +448,7 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
         picked.push(active);
     }
     edit.pick(picked.clone());
-    if args.three("by") != [0.0; 3] {
+    if args.three("by") != [0.0; 3] || args.0.get("facing").is_some() {
         places::move_all(edit, picked, args)?;
     }
     Ok(())

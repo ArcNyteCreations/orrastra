@@ -6,15 +6,15 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use orrastra_core::{Axes, Camera, Pointer, Targets, command};
-use orrastra_scene::{Map, Name, Units, V3, Value, flipped};
-use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, tool};
+use orrastra_scene::{Map, Name, Units, Value, flipped};
+use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, Tool, tool};
 use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
 use orrastra_view::Parts;
 
 use crate::Inside;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::side::shown_unit;
-use crate::snapping::{Seeks, WAITS, landing_mark, name_of};
+use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
 use crate::strip::line_beside;
 use crate::view::pointer;
 
@@ -26,6 +26,8 @@ const OF_OBJECTS: [&str; 3] = ["move", "rotate", "scale"];
 /// A tool that runs.
 pub(crate) struct Running {
     pub drag: Drag,
+    /// Those it began with.
+    axes: Axes,
     /// Whether the mouse was in the view yet. From a button it comes from outside, and the drag starts where it comes in.
     pub inside: bool,
     /// Where the view looked from when the tool went on last, and where it was in the window.
@@ -190,8 +192,8 @@ impl Inside {
 
     fn begin(&mut self, ui: &mut Ui, id: &str, pressed: Option<[f32; 2]>, lock: Option<Lock>) {
         let Some(tool) = tool(id) else { return };
-        let objects = self.in_reach();
-        let Some(hold) = self.hold_of(&objects, &tool, None) else {
+        let objects: Arc<[Name]> = self.in_reach().into();
+        let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
             self.desk.tell("Nothing is picked", true);
             return;
         };
@@ -211,11 +213,12 @@ impl Inside {
         }
         self.drag = Some(Running {
             drag,
+            axes: self.look.handling.axes,
             inside: from.is_some(),
             seen: None,
             pressed: pressed.is_some(),
             typing: Typing::default(),
-            held: Arc::new(objects.into_iter().collect()),
+            held: Arc::new(objects.iter().cloned().collect()),
             chooses: None,
             waits: None,
             taken: lock.and(pressed),
@@ -229,24 +232,34 @@ impl Inside {
         }
     }
 
-    /// What a tool takes hold of: these objects, by the axes and the pivot that are chosen.
-    pub(crate) fn hold_of(&self, objects: &[Name], tool: &orrastra_tools::Tool, pivot: Option<V3>) -> Option<Hold> {
+    /// What a tool takes hold of: these objects, by the axes and the pivot that are chosen. Of thousands it takes long to work out.
+    pub(crate) fn hold_of(
+        &self,
+        objects: Arc<[Name]>,
+        tool: &Arc<Tool>,
+    ) -> impl FnOnce() -> Option<Hold> + Send + 'static {
         /// Of more objects not every corner is asked whether it is the nearest.
         const CORNERS: usize = 200;
         let parts = self.parts.get();
-        let mine = || {
-            objects
-                .iter()
-                .filter_map(|id| parts.all.get(*parts.places.get(id)? as usize))
-        };
         let around = Around {
             view: flipped(&self.look.view().camera.axes()),
             normal: self.normal_of(&parts),
-            bounds: Parts::bounds(mine()).map(|(low, high)| [low, high]),
-            corners: mine().take(CORNERS).flat_map(|p| p.corners()).collect(),
-            pivot: pivot.or(self.chosen_pivot()),
+            pivot: self.look.pivot_at,
+            ..Around::default()
         };
-        Hold::of_objects(&self.now, self.time(), objects, tool, self.look.handling, around)
+        let (now, time, tool, handling) = (self.now.clone(), self.time(), tool.clone(), self.look.handling);
+        move || {
+            let mine = || {
+                let place = |id| parts.all.get(*parts.places.get(id)? as usize);
+                objects.iter().filter_map(place)
+            };
+            let around = Around {
+                bounds: Parts::bounds(mine()).map(|(low, high)| [low, high]),
+                corners: mine().take(CORNERS).flat_map(|p| p.corners()).collect(),
+                ..around
+            };
+            Hold::of_objects(&now, time, &objects, &tool, handling, around)
+        }
     }
 
     /// What the tool could land on under the pointer is told to it. False while that is still being found out.
@@ -257,20 +270,23 @@ impl Inside {
                 to: Targets::ALL,
                 from: None,
                 held: run.held.clone(),
-                only_held: chooses == Chooses::Base,
+                among: match chooses {
+                    Chooses::Base => Among::Held,
+                    Chooses::Pivot => Among::All,
+                },
             },
             (None, Some((to, from))) => Seeks {
                 to,
                 from: Some(from),
                 held: run.held.clone(),
-                only_held: false,
+                among: Among::Others,
             },
             (None, None) => {
                 self.told(run, Input::Snap(None), &camera);
                 return true;
             }
         };
-        let (landing, fresh) = self.seek(ui, view, mouse, parts, seeks);
+        let (landing, fresh) = self.seek(self.spot(ui, view, mouse, parts), seeks);
         self.told(run, Input::Snap(landing), &camera);
         fresh
     }
@@ -287,15 +303,11 @@ impl Inside {
         };
         run.chooses = None;
         self.forget_snaps();
-        if chooses == Chooses::Base {
-            self.told(run, Input::Base(at), &camera);
-        } else {
-            let objects: Vec<Name> = self.in_reach();
-            let tool = Arc::new(run.drag.tool().clone());
-            if let Some(hold) = self.hold_of(&objects, &tool, Some(at)) {
-                run.drag = Drag::new(tool, hold, &Map::default(), run.drag.number(), &camera, here);
-            }
-        }
+        let input = match chooses {
+            Chooses::Base => Input::Base(at),
+            Chooses::Pivot => Input::About(at),
+        };
+        self.told(run, input, &camera);
         self.told(run, Input::Here(here), &camera);
     }
 
@@ -629,7 +641,7 @@ impl Inside {
             };
             format!("{name} {}", value.trim_end()).trim_start().to_owned()
         };
-        let axes = match self.look.handling.axes {
+        let axes = match run.axes {
             _ if !local || lock == Lock::Free => "",
             Axes::Global | Axes::Local => "   own axes",
             Axes::Normal => "   axes of the face",

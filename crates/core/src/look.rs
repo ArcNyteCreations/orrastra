@@ -124,6 +124,8 @@ pub struct Look {
     pub handling: Handling,
     /// The next click says where this is.
     pub aim: Option<Aim>,
+    /// The point a click gave to turn about. Another pivot or another selection ends it.
+    pub pivot_at: Option<orrastra_scene::V3>,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -557,6 +559,7 @@ impl Default for Look {
             only: None,
             handling: Handling::default(),
             aim: None,
+            pivot_at: None,
             outline: None,
             wholly: false,
             keys: false,

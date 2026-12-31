@@ -2,6 +2,7 @@
 //! The arrows, squares and rings of the tools that move, turn and size, drawn over the view and taken by the mouse.
 
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use orrastra_core::{Axes, Camera, Handling, State};
 use orrastra_scene::Time;
@@ -12,10 +13,11 @@ use orrastra_view::Parts;
 use crate::Inside;
 use crate::overlays::{X, Y, Z};
 
-/// What the tool would take hold of, for as long as nothing changes.
+/// What the tool would take hold of. It is worked out beside the window; until it is, the arrows stay where they were.
 #[derive(Default)]
 pub(crate) struct Gizmo {
-    hold: Option<(Of, Hold)>,
+    hold: Option<(Of, Option<Hold>)>,
+    coming: Option<(Of, Receiver<Option<Hold>>)>,
     /// What the pointer is on.
     lit: Option<(&'static str, Lock, bool)>,
 }
@@ -48,15 +50,21 @@ impl Inside {
             Axes::View => self.look.view().camera,
             _ => Camera::FIRST,
         };
-        let (time, pivot) = (self.time(), self.chosen_pivot());
+        let (time, pivot) = (self.time(), self.look.pivot_at);
         let place = Arc::as_ptr(&parts.all).cast::<()>() as usize;
         let same = |of: &Of| {
             Arc::ptr_eq(&of.now, &self.now)
                 && (of.tool, of.time, of.handling, of.camera, of.pivot, of.parts)
                     == (id, time, handling, by_view, pivot, place)
         };
-        if !self.gizmo.hold.as_ref().is_some_and(|(of, _)| same(of)) {
-            let objects = self.now.picked.to_vec();
+        if let Some((of, answer)) = self.gizmo.coming.take() {
+            match answer.try_recv() {
+                Ok(hold) => self.gizmo.hold = Some((of, hold)),
+                Err(TryRecvError::Empty) => self.gizmo.coming = Some((of, answer)),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
+        if self.gizmo.coming.is_none() && !self.gizmo.hold.as_ref().is_some_and(|(of, _)| same(of)) {
             let of = Of {
                 tool: id,
                 now: self.now.clone(),
@@ -67,11 +75,11 @@ impl Inside {
                 parts: place,
             };
             let tool = tool(if id == TRANSFORM { "move" } else { id })?;
-            let hold = self.hold_of(&objects, &tool, None)?;
-            self.gizmo.hold = Some((of, hold));
+            let hold = self.hold_of(self.now.picked.clone(), &tool);
+            self.gizmo.coming = Some((of, self.work_out(move |_| Ok(hold()))));
         }
         let point = 2.0 / f64::from(view.h.max(1.0));
-        let (_, hold) = self.gizmo.hold.as_ref()?;
+        let hold = self.gizmo.hold.as_ref()?.1.as_ref()?;
         Some((grips(id, hold, camera, point), point))
     }
 

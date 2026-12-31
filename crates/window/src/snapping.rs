@@ -31,9 +31,19 @@ pub(crate) struct Seeks {
     pub to: Targets,
     /// Where the tool began.
     pub from: Option<V3>,
-    /// These objects, and what hangs on them: left out, or the only ones that count.
+    /// What a tool moves, with what hangs on it.
     pub held: Arc<HashSet<Name>>,
-    pub only_held: bool,
+    pub among: Among,
+}
+
+/// Which objects count.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Among {
+    /// All but the held ones: while those move, all else stands still.
+    Others,
+    /// Only the held ones, also those that nothing else snaps to.
+    Held,
+    All,
 }
 
 /// What is known of the places near the pointer.
@@ -41,8 +51,9 @@ pub(crate) struct Seeks {
 pub(crate) struct Snaps {
     finds: Option<(Asked, Receiver<Answer>)>,
     have: Option<(Asked, Option<Landing>)>,
-    /// Middles and centers of what the pointer went over.
+    /// Middles and centers of what the pointer went over, for as long as the view stays: from elsewhere the thing itself can hide them.
     known: Vec<Landing>,
+    seen: Option<Camera>,
     /// What the next click would land on, when no tool runs.
     shown: Option<Landing>,
     /// A press that places something, until the button is let go of and what is under it is known.
@@ -54,6 +65,9 @@ struct Placing {
     button: Button,
     /// All of it is one step to undo.
     drag: u64,
+    /// Where the pointer was last with the button down. The hand goes on, and maybe out of the view, before it is known what is there.
+    spot: Spot,
+    /// When the button was let go of.
     since: Option<f64>,
 }
 
@@ -74,15 +88,14 @@ struct Asked {
     spot: Spot,
     to: Targets,
     from: Option<V3>,
-    only_held: bool,
+    among: Among,
 }
 
 impl Asked {
     fn same(&self, o: &Asked) -> bool {
-        (self.to, self.from, self.only_held) == (o.to, o.from, o.only_held)
+        (self.to, self.from, self.among) == (o.to, o.from, o.among)
             && self.spot.same_place(&o.spot)
-            // what is moved changes all the time, and all else stands still meanwhile
-            && (!self.only_held || Arc::ptr_eq(&self.spot.parts.all, &o.spot.parts.all))
+            && (self.among == Among::Others || Arc::ptr_eq(&self.spot.parts.all, &o.spot.parts.all))
     }
 }
 
@@ -100,7 +113,12 @@ impl Spot {
         let counts = |id: &Name| {
             let held = !seeks.held.is_empty() && scene.line(id).iter().any(|(n, _)| seeks.held.contains(*n));
             let lets = || scene.objects().get(id).is_none_or(|o| o.is("snaps"));
-            held == seeks.only_held && lets() && !self.is_hidden(id)
+            let counts = match seeks.among {
+                Among::Others => !held && lets(),
+                Among::Held => held,
+                Among::All => held || lets(),
+            };
+            counts && !self.is_hidden(id)
         };
         let ray = self.camera.ray(self.at);
         let slack = self.camera.wide(REACH * self.point);
@@ -188,30 +206,28 @@ impl Spot {
 
 impl Inside {
     /// What is near the pointer, and whether that is the answer for this very place. Until it is, the one from a moment ago stays.
-    pub(crate) fn seek(
-        &mut self,
-        ui: &Ui,
-        view: Rect,
-        mouse: [f32; 2],
-        parts: &Parts,
-        seeks: Seeks,
-    ) -> (Option<Landing>, bool) {
+    pub(crate) fn seek(&mut self, spot: Spot, seeks: Seeks) -> (Option<Landing>, bool) {
         let asked = Asked {
-            spot: self.spot(ui, view, mouse, parts),
+            spot,
             to: seeks.to,
             from: seeks.from,
-            only_held: seeks.only_held,
+            among: seeks.among,
         };
         // what was shown a while ago can stand elsewhere now. While a tool runs only what it holds does
         let stands = |of: &Asked| Arc::ptr_eq(&of.spot.parts.all, &asked.spot.parts.all);
-        if seeks.held.is_empty() && self.snaps.have.as_ref().is_some_and(|(of, _)| !stands(of)) {
+        let still = seeks.among == Among::Others && !seeks.held.is_empty();
+        if !still && self.snaps.have.as_ref().is_some_and(|(of, _)| !stands(of)) {
             (self.snaps.have, self.snaps.finds) = (None, None);
+            self.snaps.known.clear();
+        }
+        let camera = asked.spot.camera;
+        if self.snaps.seen.replace(camera) != Some(camera) {
             self.snaps.known.clear();
         }
         if let Some((of, answer)) = self.snaps.finds.take() {
             match answer.try_recv() {
                 Ok(answer) => {
-                    for one in answer.known {
+                    for one in answer.known.into_iter().filter(|_| of.spot.camera == camera) {
                         let same = |k: &Landing| k.target == one.target && k.at == one.at;
                         self.snaps.known.retain(|k| !same(k));
                         self.snaps.known.push(one);
@@ -225,7 +241,8 @@ impl Inside {
             }
         }
         let have = self.snaps.have.as_ref();
-        let fresh = have.is_some_and(|(of, _)| of.same(&asked)) && (!seeks.only_held || !self.desk.behind());
+        let fresh =
+            have.is_some_and(|(of, _)| of.same(&asked)) && (seeks.among == Among::Others || !self.desk.behind());
         if !fresh && self.snaps.finds.is_none() {
             let (spot, known) = (asked.spot.clone(), self.snaps.known.clone());
             let scene = self.now.scene.clone();
@@ -286,8 +303,12 @@ impl Inside {
                 return false; // the menu
             }
         }
-        let Some(mouse) = ui.mouse().filter(|_| touch.hover || self.snaps.placing.is_some()) else {
-            return false;
+        let placing = self.snaps.placing.as_ref();
+        let spot = match (placing, ui.mouse()) {
+            (Some(placing), _) if placing.since.is_some() => placing.spot.clone(),
+            (placing, Some(mouse)) if touch.hover || placing.is_some() => self.spot(ui, view, mouse, parts),
+            (Some(placing), _) => placing.spot.clone(),
+            _ => return false,
         };
         if touch.pressed && self.snaps.placing.is_none() && (by_key || ui.pressed(Button::Left)) {
             let drag = (1 << 62) + ui.drag;
@@ -296,6 +317,7 @@ impl Inside {
                 what,
                 button: if by_key { Button::Right } else { Button::Left },
                 drag,
+                spot: spot.clone(),
                 since: None,
             });
         }
@@ -305,14 +327,15 @@ impl Inside {
             to: Targets::of(&to),
             from: None,
             held: Arc::default(),
-            only_held: false,
+            among: Among::Others,
         };
-        let (landing, fresh) = self.seek(ui, view, mouse, parts, seeks);
+        let (landing, fresh) = self.seek(spot.clone(), seeks);
         self.snaps.shown = landing.clone();
         ui.asks.cursor = Cursor::Hand;
         let Some(mut placing) = self.snaps.placing.take() else {
             return true;
         };
+        placing.spot = spot.clone();
         let holds = ui.held(placing.button);
         if !holds {
             let since = *placing.since.get_or_insert(ui.input.time);
@@ -323,7 +346,7 @@ impl Inside {
             }
         }
         if fresh || !holds {
-            self.put(ui, &placing, landing, mouse, view);
+            self.put(&placing, landing, &spot);
         }
         if holds {
             ui.again(0.0);
@@ -335,15 +358,15 @@ impl Inside {
     }
 
     /// Gives it its place.
-    fn put(&mut self, ui: &Ui, placing: &Placing, landing: Option<Landing>, mouse: [f32; 2], view: Rect) {
-        let camera = self.look.view().camera;
+    fn put(&mut self, placing: &Placing, landing: Option<Landing>, spot: &Spot) {
+        let (camera, at) = (spot.camera, spot.at);
         let scene = &self.now.scene;
         let (id, was) = match placing.what {
             Placed::Pivot => {
                 let Some(landing) = landing else {
                     return self.desk.note("There is nothing here to turn about");
                 };
-                self.pivot = Some((self.now.picked.clone(), landing.at));
+                self.look.pivot_at = Some(landing.at);
                 return;
             }
             Placed::Plane => ("set_work_plane", scene.plane()),
@@ -365,7 +388,6 @@ impl Inside {
             None => {
                 let (zero, degrees) = scene.plane().unwrap_or_default();
                 let out = turned(degrees).map(|row| row[2]);
-                let at = crate::view::pointer(ui, view, mouse).at;
                 let [from, along] = camera.ray(at);
                 let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
                 let far = dot(minus(zero, from), out) / dot(along, out);
@@ -387,12 +409,6 @@ impl Inside {
         });
     }
 
-    /// The point tools turn about for now, as long as the same is picked.
-    pub(crate) fn chosen_pivot(&self) -> Option<V3> {
-        let (picked, at) = self.pivot.as_ref()?;
-        (*picked == self.now.picked).then_some(*at)
-    }
-
     /// What the next click lands on, and the lines of the work plane.
     pub(crate) fn snap_marks(&self, ui: &mut Ui, i: usize, view: Rect, camera: &Camera, grid: f64) {
         let look = &self.look.views[i];
@@ -402,7 +418,7 @@ impl Inside {
         if i != self.look.at {
             return;
         }
-        if let Some([x, y]) = self.chosen_pivot().and_then(|at| on_screen(camera, view, at)) {
+        if let Some([x, y]) = self.look.pivot_at.and_then(|at| on_screen(camera, view, at)) {
             let ring = Quad::plain(ui.px(rect(x - 6.0, y - 6.0, 12.0, 12.0)), t::APP.thin(0.4)).round(ui.at(6.0));
             ui.quad(ring.border(t::CYAN, ui.at(2.0)));
             ui.fill(rect(x - 1.5, y - 1.5, 3.0, 3.0), t::CYAN, 1.5);

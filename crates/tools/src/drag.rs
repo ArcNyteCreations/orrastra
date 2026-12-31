@@ -47,6 +47,9 @@ pub struct Hold {
     pub given: Map,
     /// The place it goes about, in the world.
     pub middle: V3,
+    /// The origin of the active object, when places and sizes go along different axes: with *Global* a place goes along the world's, a
+    /// size along the object's own.
+    pub apart: Option<V3>,
     /// By columns, each of length 1. Of a face: two in its plane, and the way out of it. Of objects: the axes of the active one,
     /// or others that were chosen.
     pub axes: Turn,
@@ -65,6 +68,7 @@ impl Default for Hold {
         Hold {
             given: Map::default(),
             middle: [0.0; 3],
+            apart: None,
             axes: STILL,
             speaks: Speaks::Own,
             local: false,
@@ -160,8 +164,9 @@ impl Hold {
             Base::Pivot => vec![],
         };
         Some(Hold {
-            given,
             middle,
+            apart: (handling.axes == Axes::Global).then_some(frame.at),
+            given,
             axes,
             speaks,
             local,
@@ -221,6 +226,8 @@ pub enum Input {
     Rest,
     /// This place of the held thing lands on what it snaps to.
     Base(V3),
+    /// It goes about this point, and all else stays as it was chosen.
+    About(V3),
     /// What it lands on now counts from here on, together with what comes: it lands in the middle of them all.
     Add,
     /// Turns like a ball under the hand, or no longer.
@@ -504,6 +511,13 @@ impl Drag {
                 (self.start, self.snap) = (self.last.at, None);
             }
             Input::Base(at) => (self.base, self.snap) = (Some(at), None),
+            Input::About(at) => {
+                self.hold.middle = at;
+                self.hold.given.set("about", at.into());
+                (self.base, self.snap) = (None, None);
+                self.added.clear();
+                self.grip = grip(camera, at, self.last.at);
+            }
             Input::Add => {
                 let Some(landing) = self.snap.as_ref().filter(|_| self.seeks().is_some()) else {
                     return refused("There is nothing to land on under the pointer");
@@ -785,6 +799,8 @@ impl Drag {
                 };
                 let times = match moved.lock {
                     Lock::Free => all(None),
+                    // its origin goes one way and the rest of it another: as near as it comes
+                    Lock::Axis(i) if let Some(goes) = self.goes_apart(base, i) => 1.0 + dot(by, goes) / dot(goes, goes),
                     Lock::Axis(i) => one(i),
                     Lock::Plane(i) => all(Some(i)),
                 };
@@ -803,6 +819,15 @@ impl Drag {
             Follows::Away => [long(by), 0.0, 0.0],
             Follows::Wheel => return None,
         })
+    }
+
+    /// How far a place goes when it gets one time bigger along an axis, if that is not along the held one.
+    fn goes_apart(&self, base: V3, i: usize) -> Option<V3> {
+        let origin = self.hold.apart.filter(|_| self.hold.given.get("about").is_some())?;
+        let (world, own) = (STILL[i], self.hold.axis(i));
+        let part = |from: V3, to: V3, axis: V3| axis.map(|a| a * dot(minus(to, from), axis));
+        let goes = plus(part(self.hold.middle, origin, world), part(origin, base, own));
+        (long(goes) > 1e-9).then_some(goes)
     }
 
     /// How a ball has turned under the hand.
@@ -1080,10 +1105,12 @@ impl Drag {
                 _ => by[0].clone(),
             };
         }
-        let held = || (0..self.moved.len()).any(|i| self.is_local(i) || self.sizes_along(i));
+        let sizes = |i: usize| self.tool.numbers[i].follows == Follows::Times;
+        let held = || (0..self.moved.len()).any(|i| self.is_local(i) || sizes(i));
         match (&*setting.id, self.hold.speaks) {
             (ORIENTATION, speaks) if held() => {
                 return match speaks {
+                    Speaks::Own if self.hold.apart.is_some() && !self.is_local(self.at) => "GLOBAL",
                     Speaks::Own => "LOCAL",
                     Speaks::These(_) => "AXES",
                     Speaks::Gimbal => "GIMBAL",
@@ -1097,11 +1124,6 @@ impl Drag {
         }
         let given = self.set.get(&setting.id).or_else(|| self.hold.given.get(&setting.id));
         given.unwrap_or(&setting.default).clone()
-    }
-
-    /// A size along axes that are not the object's own.
-    fn sizes_along(&self, number: usize) -> bool {
-        self.tool.numbers[number].follows == Follows::Times && matches!(self.hold.speaks, Speaks::These(_))
     }
 
     /// Which way what is moved turns to stand on what it lands on, and the place it turns about.

@@ -135,8 +135,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What people make on the card is data, read by fixed programs** (stage 3, piece 5). Slang does not ship to make programs of materials. Measured on an RTX 4090 with 200 different materials mixed: as quick as
   with programs made for them. A new material never waits.
 
-- **Placing the 3D cursor or the work plane is an undo step** (stage 4, piece 2), one for each press however far it is dragged, as both are in the scene. The pivot of the moment is not in the scene and no step: it goes when something else is picked.
-- **A size goes along an object's own axes** (stage 4, piece 2) unless other axes are chosen by name. Along those an object that is turned gets a slant, which it can hold.
+- **Placing the 3D cursor or the work plane is an undo step** (stage 4, piece 2), one for each press however far it is dragged, as both are in the scene. The pivot of the moment is not in the scene and no step: it goes when something else is picked or another pivot is chosen, and doesn't come back.
+- **A size goes along an object's own axes** (stage 4, piece 2) unless other axes are chosen by name. Along those an object that is turned gets a slant, which it can hold. **The places** of several objects sized about one point go along the chosen axes: with *Global* the world's, with *Local* each object's own.
 
 ## Open
 

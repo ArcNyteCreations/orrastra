@@ -40,6 +40,7 @@ fn icon(name: &str) -> &'static str {
 
 /// Whether what this command turns on in the view is on.
 fn is_on(look: &Look, id: &str) -> Option<bool> {
+    let pivot = |one| look.handling.pivot == one && look.pivot_at.is_none();
     Some(match id {
         "toggle_tools" => look.tools,
         "toggle_script_names" => look.script_names,
@@ -54,12 +55,12 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "shape_edges" => look.only == Some(HandleKind::Edge),
         "shape_faces" => look.only == Some(HandleKind::Face),
         "tool_cursor" => look.tool == Some(CURSOR),
-        "pivot_median" => look.handling.pivot == Pivot::Median,
-        "pivot_active" => look.handling.pivot == Pivot::Active,
-        "pivot_cursor" => look.handling.pivot == Pivot::Cursor,
-        "pivot_individual" => look.handling.pivot == Pivot::Individual,
-        "pivot_bounds" => look.handling.pivot == Pivot::Bounds,
-        "pivot_here" => look.aim == Some(Aim::Pivot),
+        "pivot_median" => pivot(Pivot::Median),
+        "pivot_active" => pivot(Pivot::Active),
+        "pivot_cursor" => pivot(Pivot::Cursor),
+        "pivot_individual" => pivot(Pivot::Individual),
+        "pivot_bounds" => pivot(Pivot::Bounds),
+        "pivot_here" => look.aim == Some(Aim::Pivot) || look.pivot_at.is_some(),
         "work_plane_to_face" => look.aim == Some(Aim::Plane),
         "toggle_local" => look.handling.axes == Axes::Local,
         "axes_global" => look.handling.axes == Axes::Global,

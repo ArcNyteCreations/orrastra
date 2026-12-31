@@ -230,12 +230,16 @@ dissolve_nodes
 dissolve_nodes.nodes - None
 duplicate
 duplicate.axes ° None
+duplicate.base m None
 duplicate.by m [0.0, 0.0, 0.0]
+duplicate.facing - None
 duplicate.objects - None
 duplicate.orientation - "GLOBAL"
 duplicate_linked
 duplicate_linked.axes ° None
+duplicate_linked.base m None
 duplicate_linked.by m [0.0, 0.0, 0.0]
+duplicate_linked.facing - None
 duplicate_linked.objects - None
 duplicate_linked.orientation - "GLOBAL"
 duplicate_nodes
@@ -654,7 +658,7 @@ scale.about m None
 scale.axes ° None
 scale.by - [1.0, 1.0, 1.0]
 scale.objects - None
-scale.orientation - "LOCAL"
+scale.orientation - "GLOBAL"
 script_memory
 script_memory.limit GB 8.0
 search

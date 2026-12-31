@@ -1753,3 +1753,52 @@ fn points_edges_and_faces_are_picked_with_their_object() {
     }
     desk.close();
 }
+
+/// With Y at 90 degrees one place can be said by many numbers: the one that is turned changes, and no other.
+#[test]
+fn a_gimbal_turn_changes_one_number() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let one = id(&edit.state, "Cube");
+    let object = || ("object", one.as_ref().into());
+    let was = [10.0, 90.0, 20.0];
+    go(
+        &mut edit,
+        "set_object_param",
+        args([object(), ("param", "rotation".into()), ("value", was.into())]),
+    );
+    go(
+        &mut edit,
+        "rotate",
+        args([("by", [0.0, 0.0, 400.0].into()), ("orientation", "GIMBAL".into())]),
+    );
+    let now = edit
+        .state
+        .scene
+        .objects()
+        .get(&one)
+        .unwrap()
+        .transform()
+        .rotation
+        .degrees()
+        .1;
+    assert_eq!(now, [10.0, 90.0, 420.0]);
+}
+
+/// What another build wrote stays.
+#[test]
+fn kept_planes_in_an_unknown_form_are_not_written_over() {
+    let mut edit = Edit::new(State::default());
+    let roof = Value::List(vec!["Roof".into()].into());
+    edit.scene().set_top("planes", roof.clone());
+    go(
+        &mut edit,
+        "set_work_plane",
+        args([("location", [0.0, 0.0, 2.0].into())]),
+    );
+    let keep = command("keep_work_plane")
+        .unwrap()
+        .ready(&args([("name", "New".into())]));
+    assert!(change(&mut edit, "keep_work_plane", &keep).is_err());
+    assert_eq!(edit.state.scene.top("planes"), Some(&roof));
+}

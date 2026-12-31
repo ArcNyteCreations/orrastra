@@ -6,7 +6,7 @@ use std::sync::Arc;
 use orrastra_core::{Args, Ask, Camera, Edit, Pivot, Pointer, State, Target, Targets, change, command, commands};
 use orrastra_field::{Bend, Contour, Ends, Pulled, Shape, ShapeKind, Twin};
 use orrastra_nodes::{Time, places};
-use orrastra_scene::{Matrix, V3, Value, after, minus, plus, sized, turned};
+use orrastra_scene::{Matrix, V3, Value, after, flipped, minus, plus, sized, turned};
 use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Landing, Lock, Search, Tool, tool};
 
 const HALF: V3 = [0.2, 0.13, 0.04];
@@ -129,6 +129,7 @@ fn begin(tool: &Arc<Tool>, state: &State, camera: &Camera, set: impl Fn(&mut orr
     (snapping.on, snapping.moves, snapping.turns, snapping.sizes) = (true, true, true, true);
     set(&mut handling);
     let around = Around {
+        view: flipped(&camera.axes()),
         corners: corners(state),
         ..Around::default()
     };
@@ -292,6 +293,15 @@ fn a_locked_axis_and_a_place_to_land_on_hold_together() {
             }
         }
     }
+    // about a point elsewhere its origin goes along the world's axis and the rest along its own: as near to the dot as that comes
+    let scale = tool("scale").unwrap();
+    let mut drag = begin(&scale, &state, &camera, |h| h.pivot = Pivot::Cursor);
+    drag.take(Input::Lock(Lock::Axis(0)), &camera);
+    drag.take(Input::Base(held), &camera);
+    drag.take(Input::Pointer(pointer(&camera, corner, 3e-3)), &camera);
+    drag.take(Input::Snap(Some(to)), &camera);
+    let now = drag.moved(&state);
+    assert!(far(now, held) > 1e-3 && dot(minus(corner, now), minus(now, held)).abs() < 1e-12);
 }
 
 #[test]
@@ -339,4 +349,34 @@ fn all_kinds_of_places_are_found_where_they_are() {
     for way in [place.way([1.0, 0.0, 0.0]), place.way([0.0, 1.0, 0.0])] {
         assert!(dot(out, way).abs() < 1e-12);
     }
+}
+
+/// Two cubes on the X axis of the world, the second a quarter turn about Z, sized along X with the axes that are usual.
+#[test]
+fn places_go_along_the_axis_and_sizes_along_each_own() {
+    let mut edit = Edit::new(State::default());
+    for (x, turn) in [(1.0, 0.0), (-1.0, 90.0)] {
+        go(&mut edit, "add_cube", []);
+        go(&mut edit, "move", [("by", [x, 0.0, 0.0].into())]);
+        go(&mut edit, "rotate", [("by", [0.0, 0.0, turn].into())]);
+    }
+    go(&mut edit, "select_all", []);
+    let (state, camera) = (edit.state, camera());
+    let mut drag = begin(&tool("scale").unwrap(), &state, &camera, |_| {});
+    drag.take(Input::Lock(Lock::Axis(0)), &camera);
+    drag.take(Input::Typed(0, Some(2.0)), &camera);
+    let ask = drag.ask.unwrap();
+    let mut edit = Edit::new(state);
+    change(&mut edit, "scale", &command("scale").unwrap().ready(&ask.args)).unwrap();
+    let mut places = places(&edit.state.scene, Time::default());
+    let mut stand: Vec<(f64, V3)> = (edit.state.picked.iter())
+        .map(|id| {
+            (
+                places.frame(id).unwrap().at[0],
+                edit.state.scene.objects().get(id).unwrap().transform().scale,
+            )
+        })
+        .collect();
+    stand.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(stand, [(-2.0, [2.0, 1.0, 1.0]), (2.0, [2.0, 1.0, 1.0])]);
 }

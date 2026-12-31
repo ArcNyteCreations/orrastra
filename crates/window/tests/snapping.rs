@@ -323,3 +323,142 @@ fn arrows_and_rings_are_taken_by_the_mouse() {
     s.release();
     s.until(|n| frame(&n.scene, "Cube.001").at != was.at);
 }
+
+fn pick(s: &mut Stage, label: &str) {
+    let id = s.now().scene.called(label).next().unwrap().clone();
+    let objects = orrastra_scene::Value::Text(id.clone());
+    s.window
+        .desk()
+        .run("select", [("objects", objects), ("how", "new".into())]);
+    s.until(|n| *n.picked == [id.clone()]);
+}
+
+fn turns(s: &mut Stage, keys: &[&str]) {
+    for key in keys {
+        s.key(key);
+    }
+    s.write("9");
+    s.write("0");
+    s.key("Return");
+}
+
+#[test]
+fn a_point_to_turn_about_is_kept_until_another_is_chosen() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let was = frame(&s.now().scene, "Cube.001");
+    let target = corner(&s, "Cube", TOP);
+    let aim = |s: &mut Stage| {
+        s.key("Alt+.");
+        let on = at(s, target);
+        s.go(on);
+        // quick hands: what was clicked counts, wherever the pointer is when it is known what is there
+        s.step(vec![Event::Press(Button::Left, 1), Event::Release(Button::Left)]);
+        s.go([on[0] + 160.0, on[1] + 60.0]);
+        for _ in 0..400 {
+            if s.window.look().pivot_at.is_some() {
+                break;
+            }
+            s.step(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let about = s.window.look().pivot_at.unwrap();
+        assert!(far(about, target) < 1e-12, "{about:?} is not {target:?}");
+    };
+    let goes = |s: &mut Stage| {
+        s.go(view(s).middle());
+        turns(s, &["R", "Z"]);
+        s.until(|n| frame(&n.scene, "Cube.001").turn != was.turn);
+        let went = far(frame(&s.now().scene, "Cube.001").at, was.at);
+        s.key("Ctrl+Z");
+        s.until(|n| frame(&n.scene, "Cube.001").turn == was.turn);
+        went
+    };
+    aim(&mut s);
+    assert!(goes(&mut s) > 1.0);
+    // the pivot that was chosen all along, chosen again
+    let median = orrastra_core::command("pivot_median").unwrap();
+    let orrastra_core::Run::Window(choose) = median.run else {
+        panic!("it is done by the window");
+    };
+    choose(s.window.look(), &Default::default());
+    assert!(goes(&mut s) < 1e-9);
+    aim(&mut s);
+    pick(&mut s, "Cube");
+    s.step(vec![]);
+    pick(&mut s, "Cube.001");
+    assert!(goes(&mut s) < 1e-9);
+}
+
+/// R, X, V and a corner of the thing itself: it turns about X, like a door on that corner. Also one that nothing snaps to.
+#[test]
+fn a_hinge_is_chosen_while_it_turns() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let id = s.now().scene.called("Cube.001").next().unwrap().clone();
+    let args = [
+        ("object", orrastra_scene::Value::Text(id.clone())),
+        ("param", "snaps".into()),
+        ("value", false.into()),
+    ];
+    s.window.desk().run("set_object_param", args);
+    s.until(|n| !n.scene.objects().get(&id).unwrap().is("snaps"));
+    let was = frame(&s.now().scene, "Cube.001");
+    let mine = corner(&s, "Cube.001", [-1.0, -1.0, 1.0]);
+    s.go(view(&s).middle());
+    for key in ["R", "X", "V"] {
+        s.key(key);
+    }
+    let on = over(&mut s, mine);
+    s.click(on);
+    s.go([on[0] + 60.0, on[1]]);
+    for _ in 0..20 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    turns(&mut s, &[]);
+    s.until(|n| frame(&n.scene, "Cube.001").turn != was.turn && n.scene.objects().len() == 2);
+    let x = |now: &State| frame(&now.scene, "Cube.001").way([1.0, 0.0, 0.0]);
+    let up = |now: &State| frame(&now.scene, "Cube.001").way([0.0, 0.0, 1.0])[1];
+    s.until(|n| (up(n) + was.way([0.0, 0.0, 1.0])[2]).abs() < 1e-9);
+    assert!(far(x(&s.now()), was.way([1.0, 0.0, 0.0])) < 1e-9);
+    let now = corner(&s, "Cube.001", [-1.0, -1.0, 1.0]);
+    assert!(far(now, mine) < 1e-9, "{now:?} is not {mine:?}");
+}
+
+/// A middle that was gone over is not landed on through the object once the view is on its other side.
+#[test]
+fn a_middle_on_the_far_side_is_not_there() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let ends = [corner(&s, "Cube", [1.0; 3]), corner(&s, "Cube", [-1.0, -1.0, 1.0])];
+    let top: V3 = std::array::from_fn(|i| 0.5 * (ends[0][i] + ends[1][i]));
+    s.go(view(&s).middle());
+    s.key("Shift+Tab");
+    s.key("G");
+    let on = over(&mut s, top);
+    s.step(vec![]);
+    assert!(s.now().scene.objects().len() == 2 && on[0] > 0.0);
+    s.key("Ctrl+Num 7");
+    for _ in 0..80 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(s.window.look().view().camera.axes()[2][2] < -0.99);
+    let on = over(&mut s, top);
+    s.click(on);
+    let was = frame(&s.now().scene, "Cube.001").at;
+    for _ in 0..40 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let signs = [-1.0, 1.0];
+    let all = signs.map(|x| signs.map(|y| signs.map(|z| corner(&s, "Cube.001", [x, y, z]))));
+    let least = all
+        .iter()
+        .flatten()
+        .flatten()
+        .map(|p| far(*p, top))
+        .fold(f64::MAX, f64::min);
+    assert!(least > 0.1, "it is on it, {least:e} beside: {was:?}");
+}

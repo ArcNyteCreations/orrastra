@@ -295,7 +295,7 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
                 "pivot middle center",
                 "Turn and scale about the middle of all origins",
             ),
-            |l, _| l.handling.pivot = Pivot::Median,
+            |l, _| (l.handling.pivot, l.pivot_at) = (Pivot::Median, None),
         ),
         (
             (
@@ -305,7 +305,7 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
                 "pivot middle around",
                 "Turn and scale about the middle of the box around what is picked",
             ),
-            |l, _| l.handling.pivot = Pivot::Bounds,
+            |l, _| (l.handling.pivot, l.pivot_at) = (Pivot::Bounds, None),
         ),
         (
             (
@@ -315,7 +315,7 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
                 "pivot",
                 "Turn and scale about the origin of the active object",
             ),
-            |l, _| l.handling.pivot = Pivot::Active,
+            |l, _| (l.handling.pivot, l.pivot_at) = (Pivot::Active, None),
         ),
         (
             (
@@ -325,7 +325,7 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
                 "about",
                 "Turn and scale about the 3D cursor",
             ),
-            |l, _| l.handling.pivot = Pivot::Cursor,
+            |l, _| (l.handling.pivot, l.pivot_at) = (Pivot::Cursor, None),
         ),
         (
             (
@@ -335,7 +335,7 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
                 "pivot each own",
                 "Turn and scale each object about its own origin",
             ),
-            |l, _| l.handling.pivot = Pivot::Individual,
+            |l, _| (l.handling.pivot, l.pivot_at) = (Pivot::Individual, None),
         ),
         (
             (

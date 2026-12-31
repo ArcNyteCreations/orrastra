@@ -217,8 +217,6 @@ struct Inside {
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
     gizmo: gizmo::Gizmo,
-    /// The point tools turn about for now, and what was picked when it was chosen.
-    pivot: Option<(Arc<[orrastra_scene::Name]>, orrastra_scene::V3)>,
     /// What can be added, round the mouse.
     ring: orrastra_tools::Ring,
     /// The keys and buttons that were down last, and when.
@@ -533,7 +531,6 @@ impl Window {
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
                 gizmo: gizmo::Gizmo::default(),
-                pivot: None,
                 ring: orrastra_tools::Ring {
                     places: [
                         Some("add_cube"),
@@ -968,7 +965,10 @@ impl Inside {
                 self.desk.used(std::mem::take(&mut self.grab));
                 self.sooner.forget(&self.desk);
                 self.forget_snaps();
-                (self.gizmo, self.pivot) = (gizmo::Gizmo::default(), None);
+                (self.gizmo, self.look.pivot_at) = (gizmo::Gizmo::default(), None);
+            }
+            if now.picked != self.now.picked {
+                self.look.pivot_at = None;
             }
             self.desk.used(std::mem::replace(&mut self.now, now));
             self.look_after_pins();

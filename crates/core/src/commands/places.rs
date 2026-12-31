@@ -63,15 +63,8 @@ pub(super) fn list() -> Vec<Command> {
                 three("by", "By", "m", 2.0),
                 orientation(&["GLOBAL", "LOCAL", "AXES"]),
                 axes(),
-                maybe(Setting {
-                    help: "Turned too, the shortest way, so that the own Z of each points this way in the world".into(),
-                    ..three("facing", "Facing", "", 1.0)
-                }),
-                maybe(Setting {
-                    help: "The point it turns about when it is to face a way, as it stood before; its origin when left out"
-                        .into(),
-                    ..three("base", "Base", "m", 10.0)
-                }),
+                facing(),
+                base(),
             ],
             keys: &["G"],
             at: Where::View,
@@ -97,7 +90,12 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![
                 objects(),
                 factor("by", "By"),
-                orientation(&["LOCAL", "AXES"]),
+                Setting {
+                    help: "Global: the places go along the world's axes, each size along the object's own. Local: the place goes \
+                           along those too. Axes: all along those given as axes, which can slant what is turned"
+                        .into(),
+                    ..orientation(&["GLOBAL", "LOCAL", "AXES"])
+                },
                 axes(),
                 about(),
             ],
@@ -267,6 +265,20 @@ pub(super) fn axes() -> Setting {
     })
 }
 
+pub(super) fn facing() -> Setting {
+    maybe(Setting {
+        help: "Turned too, the shortest way, so that the own Z of each points this way in the world".into(),
+        ..three("facing", "Facing", "", 1.0)
+    })
+}
+
+pub(super) fn base() -> Setting {
+    maybe(Setting {
+        help: "The point it turns about when it is to face a way, as it stood before; its origin when left out".into(),
+        ..three("base", "Base", "m", 10.0)
+    })
+}
+
 /// The axes the numbers go along, the same ones for all objects. None: each its own.
 fn axes_of(args: &Args) -> Option<Turn> {
     match args.text("orientation") {
@@ -397,7 +409,7 @@ pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<(
         let turn = onto(own.map(|row| row[2]), facing);
         let from = base.map_or([0.0; 3], |base| less(at, base));
         let turned = less(way(&turn, from), from);
-        held += usize::from(turn_by(edit, &id, &turn, None, plus(by, turned))?);
+        held += usize::from(turn_by(edit, &id, &turn, Numbers::Any, plus(by, turned))?);
     }
     say_held(edit, held);
     Ok(())
@@ -470,43 +482,51 @@ fn less(a: V3, b: V3) -> V3 {
 fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
     let (by, about) = (args.three("by"), args.0.get("about").and_then(Value::numbers::<3>));
     let (axes, world) = (axes_of(args), turned(by));
-    let plain = args.text("orientation") == "GLOBAL";
     let mut locked = 0;
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
         let at = edit.frame_of(&id).at;
-        let turn = match (args.text("orientation"), edit.object(&id)?.transform().rotation) {
-            ("GIMBAL", Rotation::Euler(..)) => gimbal(edit, &id, by)?,
-            _ => {
+        let (turn, numbers) = match (args.text("orientation"), edit.object(&id)?.transform().rotation) {
+            ("GIMBAL", Rotation::Euler(order, degrees)) => {
+                let to = Rotation::Euler(order, plus(degrees, by).map(neat));
+                (gimbal(edit, &id, &to)?, Numbers::These(to))
+            }
+            (orientation, _) => {
                 let own = axes.unwrap_or_else(|| own_axes(edit, &id));
-                after(&own, &after(&world, &flipped(&own)))
+                let turn = after(&own, &after(&world, &flipped(&own)));
+                let is_world = orientation == "GLOBAL";
+                (turn, if is_world { Numbers::On(by) } else { Numbers::Any })
             }
         };
         let shift_by = about.map_or([0.0; 3], |about| {
             let from = less(at, about);
             less(way(&turn, from), from)
         });
-        locked += usize::from(turn_by(edit, &id, &turn, plain.then_some(by), shift_by)?);
+        locked += usize::from(turn_by(edit, &id, &turn, numbers, shift_by)?);
     }
     say_held(edit, locked);
     Ok(())
 }
 
-/// The turn in the world that adds these degrees to the three numbers of an object's rotation.
-fn gimbal(edit: &Edit, id: &Name, by: V3) -> Result<Turn> {
+/// The turn in the world that gives an object this rotation.
+fn gimbal(edit: &Edit, id: &Name, to: &Rotation) -> Result<Turn> {
     let was = edit.object(id)?.transform();
-    let Rotation::Euler(order, degrees) = was.rotation else {
-        return Ok(Matrix::NONE.turn);
-    };
-    let to = Rotation::Euler(order, plus(degrees, by));
     let parent = edit.carried(id).apart().ok_or_else(|| parent_flat(edit, id))?.0;
     let before = after(&parent, &turned(was.delta.rotation));
     let own = after(&to.turn(), &flipped(&was.rotation.turn()));
     Ok(after(&before, &after(&own, &flipped(&before))))
 }
 
-/// Turns an object about its origin and moves it, both in the world. `plain` are the same degrees about the world's axes, which
-/// are kept as they were typed where they can be. True when a lock held it back.
-fn turn_by(edit: &mut Edit, id: &Name, turn: &Turn, plain: Option<V3>, by: V3) -> Result<bool> {
+/// How a turn is to be written in an object. One place can be said by many numbers.
+enum Numbers {
+    /// The nearest to those it had.
+    Any,
+    /// With these degrees about the world's axes added, as they were typed where that can be.
+    On(V3),
+    These(Rotation),
+}
+
+/// Turns an object about its origin and moves it, both in the world. True when a lock held it back.
+fn turn_by(edit: &mut Edit, id: &Name, turn: &Turn, numbers: Numbers, by: V3) -> Result<bool> {
     let locked = Cell::new(false);
     let held = edit.carried(id);
     let apart = held.apart().ok_or_else(|| parent_flat(edit, id))?;
@@ -514,13 +534,13 @@ fn turn_by(edit: &mut Edit, id: &Name, turn: &Turn, plain: Option<V3>, by: V3) -
     let straight = apart.0 == Matrix::NONE.turn;
     let moves = shift(edit, id, by, |was| {
         let delta = turned(was.delta.rotation);
-        let plain = plain.filter(|_| straight && was.delta.rotation == [0.0; 3]);
         // as the parent, and what is added on top, see this turn
         let seen = after(&flipped(&apart.0), &after(turn, &apart.0));
         let own = after(&flipped(&delta), &after(&seen, &delta));
-        let rotation = match plain {
-            Some(by) => was.rotation.on(by),
-            None => was.rotation.with(&after(&own, &was.rotation.turn())),
+        let rotation = match numbers {
+            Numbers::These(rotation) => rotation,
+            Numbers::On(by) if straight && was.delta.rotation == [0.0; 3] => was.rotation.on(by),
+            _ => was.rotation.with(&after(&own, &was.rotation.turn())),
         };
         let mut to = object.unlocked(&was, Transform { rotation, ..was });
         locked.set(to.rotation != rotation);
@@ -540,11 +560,12 @@ fn turn_by(edit: &mut Edit, id: &Name, turn: &Turn, plain: Option<V3>, by: V3) -
 
 fn scale(edit: &mut Edit, args: &Args) -> Result<()> {
     let (by, about) = (args.three("by"), args.0.get("about").and_then(Value::numbers::<3>));
-    let axes = axes_of(args);
+    let places = axes_of(args);
+    let axes = places.filter(|_| args.text("orientation") != "GLOBAL");
     let mut held = 0;
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
         let at = edit.frame_of(&id).at;
-        let own = axes.unwrap_or_else(|| own_axes(edit, &id));
+        let own = places.unwrap_or_else(|| own_axes(edit, &id));
         // along these axes, as the world sees it
         let much = after(&own, &after(&sized(by), &flipped(&own)));
         let shift_by = about.map_or([0.0; 3], |about| {

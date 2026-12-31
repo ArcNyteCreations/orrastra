@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The 3D cursor, the work plane, and putting objects where one of them is.
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Map, Matrix, Name, Object, Rotation, Scene, Setting, V3, Value, minus, turned};
 
 use super::places::{shift, tops};
@@ -225,6 +225,11 @@ pub(super) fn list() -> Vec<Command> {
                     let Some(Value::Map(mut plane)) = e.state.scene.top("plane").cloned() else {
                         return Ok(());
                     };
+                    if !matches!(e.state.scene.top(KEPT), None | Some(Value::Map(_) | Value::Null)) {
+                        bail!(
+                            "The kept work planes of this scene are written in a way this version doesn't know, so they are left as they are"
+                        );
+                    }
                     let mut all = kept(&e.state);
                     // the same name again is the same plane, in another place
                     let id = match find(&all, &label) {
