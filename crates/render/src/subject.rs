@@ -13,6 +13,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_field::{Cells, Packed, Recipe, V3};
 
+use crate::material::Material;
+
 /// A place: three rows that bring a point of a form's own space to the world, in meters.
 pub type Rows = [[f64; 4]; 3];
 
@@ -68,12 +70,6 @@ pub struct Thing {
     pub material: u32,
     /// Whatever tells the caller which one it is. Given out for each pixel.
     pub id: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Material {
-    /// How much of each color it gives back, 0 to 1.
-    pub color: V3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -34,14 +34,14 @@ fn closed(open: &Subject) -> Result<Subject> {
 }
 
 /// What a while of work came to.
-struct Row {
+pub struct Row {
     seconds: f32,
     done: Done,
     load: Load,
 }
 
 impl Row {
-    fn text(&self, name: &str) -> String {
+    pub fn text(&self, name: &str) -> String {
         let (d, s) = (&self.done, self.seconds.max(1e-6));
         let each = |x: u64| x as f32 / s / 1e6;
         let slowed = 1e6 * (d.slowed[0] + d.slowed[1]) as f64 / (d.samples + d.bounces + d.shadows).max(1) as f64;
@@ -61,10 +61,10 @@ impl Row {
     }
 }
 
-const HEAD: &str = "                                               paths/s bounces/s   rays/s  busy %  mean ms  longest   works  slow/mill    goes   bad\n";
+pub const HEAD: &str = "                                               paths/s bounces/s   rays/s  busy %  mean ms  longest   works  slow/mill    goes   bad\n";
 
 /// Follows paths for a while, after a while that doesn't count.
-fn run(tracer: &mut Tracer, warm: Duration, long: Duration) -> Result<Row> {
+pub fn run(tracer: &mut Tracer, warm: Duration, long: Duration) -> Result<Row> {
     let until = Instant::now() + warm;
     while Instant::now() < until && !tracer.is_finished() {
         tracer.work()?;

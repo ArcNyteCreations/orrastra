@@ -128,6 +128,8 @@ What is settled in the code and why, newest last, and what is still open. Change
   folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
   until one is added; pulled through itself is allowed and marked red.
 - **What stage 4's hands do, by the owner's word** (December 31, 2026; built by its pieces, [STAGE4.md](STAGE4.md)). A wall thinner than the bevel beside it stays, and the bevel gets smaller there: a seam goes by the edge two faces make, not by nearness (*Seams*; until piece 4 a wall under 0.6 of a round bevel's size still goes). Points, edges and faces light up only with *Shape* on, so a plain drag moves the object. Claws, swords and maces only carve in stage 4; real damage comes with the solvers in stage 5. The panel's race is run against a published recording.
+- **What people make on the card is data, read by fixed programs** (stage 3, piece 5). Slang does not ship to make programs of materials. Measured on an RTX 4090 with 200 different materials mixed: as quick as
+  with programs made for them. A new material never waits.
 
 ## Open
 
@@ -145,8 +147,6 @@ What is settled in the code and why, newest last, and what is still open. Change
   over several pictures and missing until then. 4 ms slices need smaller pieces. At most 16 MB go to the card for one picture.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **The picture engine and the window on one card** (stage 3, piece 1). Both send to one queue, each work under a few milliseconds. A second queue was not tried: no driver promises that two run side by side. Two windows can show pictures of one `Renderer` only on the same card object, and each window has one of its own, so piece 4 settles this.
-- **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
-  never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.
 - **Assets in files of their own** (stage 4): today a scene holds the assets it uses, and copying a node takes its asset along.

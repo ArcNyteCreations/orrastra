@@ -65,10 +65,10 @@ Spot spot_of(Shapes* s, Asked a, Met met, bool seen)
 public bool goes_through(Subject* s, inout Asked a, Met met, inout float3 light)
 {
     Spot spot = spot_of(&s.shapes, a, met, false);
-    light *= lets_through(surface_at(&s.shapes, s.materials, spot), spot);
+    light *= lets_through(&s.shapes, s.materials, spot);
     a.from = start_of(spot, a.way);
     a.far -= met.far;
-    a.wide = spot.wide;
+    a.wide = unpack_wide(pack_wide(float2(spot.wide, a.grows))).x;
     return any(light > 0.0);
 }
 
@@ -116,14 +116,17 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     Met in_way = nothing(ENDLESS);
     bool stops = false;
     Asks lamp = ask_lamp(lights, spot.at, spot.up, chance.two(turn, WHICH_LAMP).x, chance.two(turn, ON_LAMP));
-    float3 light = p.through * gives(surface, spot, lamp.to) * lamp.light * weigh(lamp.chance, chance_to(surface, spot, lamp.to));
+    Light given_on = gives(surface, spot, lamp.to);
+    float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
     if (any(light > 0.0))
     {
         InterlockedAdd(e.counts.shadows, 1);
         Stand stand;
-        Asked b = { start_of(spot, lamp.to), lamp.to, 0.0, lamp.far, spot.wide, a.grows, a.time, true };
+        // rounded as the ray is when it is kept, so it is the same one whether it is done at once or later
+        float2 kept = unpack_wide(wide);
+        Asked b = { start_of(spot, lamp.to), unpack_way(pack_way(lamp.to)), 0.0, lamp.far, kept.x, kept.y, a.time, true };
         bool known = false;
         for (uint i = 0; i < PANES; i++)
         {
@@ -140,7 +143,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
             shadow.pixel = p.pixel;
             shadow.sample_sum = sample | (bounce << 18) | (sum << 24);
             shadow.from = b.from;
-            shadow.way = pack_way(b.way);
+            shadow.way = pack_way(lamp.to);
             shadow.far = b.far;
             shadow.light = light;
             shadow.lamp = lamp.lamp;
@@ -229,7 +232,9 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     {
         Spot spot = spot_of(&s.shapes, a, met, true);
         Surface surface = surface_at(&s.shapes, e.subject.materials, spot);
-        light = given_of(surface, spot).color * light * (0.4 + 0.2 * spot.up.z) + gives(surface, spot, lights.sun) * lights.sunlight;
+        Looks looks_ = given_of(surface, spot);
+        light = glows(surface, spot) + (looks_.color + looks_.shine) * light * (0.4 + 0.2 * spot.up.z)
+            + looks_.color * lights.sunlight * (max(dot(spot.up, lights.sun), 0.0) / PI);
     }
     pictures[e.picture][at] = float4(light, 1.0);
 }

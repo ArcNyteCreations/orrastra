@@ -17,6 +17,7 @@ use orrastra_render::trials::look;
 use orrastra_render::{Limits, Quality, Subject, Sun, Tracer};
 use orrastra_view::{Parts, Surfaces};
 
+mod materials;
 mod measure;
 mod window;
 
@@ -25,6 +26,7 @@ Makes a picture of a scene, without a window. Without a scene it is a storage ha
 
   orrastra-picture [scene.orrastra] [options] picture.png
   orrastra-picture --measure report.txt     how fast this PC's card is
+  orrastra-picture --materials --measure report.txt     what costly materials cost on it
   orrastra-picture --window                 the picture in a window, getting cleaner. Drag to turn, wheel to go nearer,
                                             V: next view, E and D: brighter, darker, F: false color, C: clipping, H: HDR on or off, right click: what is there
   orrastra-picture --window --measure report.txt --minutes 60     and whether the window keeps its pace meanwhile
@@ -55,6 +57,7 @@ struct Asked {
     limits: Limits,
     quick: bool,
     window: bool,
+    materials: bool,
     minutes: f32,
     longest: Option<f32>,
 }
@@ -64,6 +67,7 @@ fn main() -> ExitCode {
         None => Ok(()),
         Some(asked) if asked.window => window::run(asked),
         Some(asked) => match &asked.measure {
+            Some(to) if asked.materials => materials::measure(&asked, to),
             Some(to) => measure::measure(&asked, to),
             None => picture(&asked),
         },
@@ -100,6 +104,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
         limits: Limits::default(),
         quick: false,
         window: false,
+        materials: false,
         minutes: 1.0,
         longest: None,
     };
@@ -131,6 +136,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
             "--own-walk" => a.limits.own_walk = true,
             "--longest" => a.longest = Some(next()?.parse().with_context(wrong)?),
             "--window" => a.window = true,
+            "--materials" => a.materials = true,
             "--minutes" => a.minutes = next()?.parse().with_context(wrong)?,
             "--quick" => a.quick = true,
             word if word.starts_with('-') => bail!("There is no option {word}. --help lists them"),
