@@ -9,6 +9,7 @@ mod color;
 mod draw;
 mod icons;
 mod number;
+mod pie;
 mod reckon;
 mod text;
 mod text_field;

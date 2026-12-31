@@ -68,6 +68,8 @@ pub enum Event {
     /// In lines, to the right and down.
     Wheel([f32; 2]),
     Key(Stroke),
+    /// A key was let go.
+    KeyUp,
     /// Letters that were typed, also by an input method at its end.
     Text(String),
     /// Letters an input method is still at, and where its own cursor is in them.
@@ -145,8 +147,15 @@ pub(crate) struct Popup {
     fresh: bool,
     /// Picked with the keys.
     pub row: Option<usize>,
-    /// What was typed to find a line of a long list.
+    /// The line of a menu the mouse is on.
+    pub over: Option<usize>,
+    pub is_menu: bool,
+    /// What was typed to find a line of a list.
     pub query: String,
+    /// The mouse button that opened it is still down: letting it go on a line takes that one.
+    pub by_hold: Option<Button>,
+    /// The key that opened it is still down.
+    pub by_key: bool,
 }
 
 /// Something Tab reaches.
@@ -186,6 +195,7 @@ pub struct Ui {
     pub(crate) typed: Vec<Event>,
     pressed: [u8; 3],
     pub(crate) released: [bool; 3],
+    pub(crate) key_up: bool,
     /// The person went to another window: what they held is let go of.
     pub away: bool,
     held: [bool; 3],
@@ -212,9 +222,15 @@ pub struct Ui {
     /// The parts that scroll around what is described now, the innermost last.
     pub(crate) scrollers: Vec<(Id, Rect)>,
     hover_since: Option<(Id, f64)>,
-    /// A line of a menu that was clicked with the right button.
-    pub(crate) asked: Option<(Id, usize)>,
     tip: Option<(Rect, String)>,
+    /// When a tooltip was last on screen: the next one comes sooner.
+    tip_seen: f64,
+    /// Something was pressed, so there are no tooltips until the mouse moves on.
+    hushed: bool,
+    /// Whether to say what things are. Why something can't be used is said in any case.
+    pub tips: bool,
+    /// What the mouse is on, in the words of its tooltip.
+    told: Option<String>,
     /// A screen reader is listening.
     pub access_on: bool,
     nodes: Vec<(NodeId, Node)>,
@@ -243,6 +259,7 @@ impl Default for Ui {
             typed: vec![],
             pressed: [0; 3],
             released: [false; 3],
+            key_up: false,
             away: false,
             held: [false; 3],
             start: [0.0; 2],
@@ -260,11 +277,14 @@ impl Default for Ui {
             sheets: vec![],
             editors: HashMap::new(),
             popup: None,
-            asked: None,
             scrolls: HashMap::new(),
             scrollers: vec![],
             hover_since: None,
             tip: None,
+            tip_seen: -1.0,
+            hushed: false,
+            tips: true,
+            told: None,
             access_on: false,
             nodes: vec![],
             parents: vec![],
@@ -280,11 +300,17 @@ impl Ui {
         self.asks = Asks::default();
         self.last_mouse = self.input.mouse.unwrap_or(self.last_mouse);
         (self.pressed, self.released, self.wheel) = ([0; 3], [false; 3], [0.0; 2]);
+        self.key_up = false;
+        self.told = None;
         self.keys.clear();
         self.away = false;
         self.typed.clear();
         self.actions.clear();
+        if self.input.mouse != input.mouse {
+            (self.hover_since, self.hushed) = (None, false);
+        }
         for event in input.events.drain(..) {
+            self.hushed |= matches!(event, Event::Press(..) | Event::Wheel(_) | Event::Key(_));
             match event {
                 Event::Press(b, times) => {
                     self.pressed[b as usize] = times;
@@ -308,13 +334,11 @@ impl Ui {
                     self.typed.push(Event::Key(k.clone()));
                     self.keys.push(k);
                 }
+                Event::KeyUp => self.key_up = true,
                 Event::Access(a) => self.actions.push(a),
                 Event::Away => self.away = true,
                 e => self.typed.push(e),
             }
-        }
-        if self.input.mouse != input.mouse {
-            self.hover_since = None;
         }
         self.input = input;
         self.clip = vec![rect(0.0, 0.0, self.input.size[0], self.input.size[1])];
@@ -379,6 +403,7 @@ impl Ui {
         }
         self.left = None;
         if let Some((near, tip)) = self.tip.take() {
+            self.tip_seen = self.input.time;
             self.draw_tip(near, &tip);
         }
         if self.remark.as_ref().is_some_and(|r| r.2 <= self.input.time) {
@@ -540,14 +565,23 @@ impl Ui {
         (touch, by_key || over || swept)
     }
 
-    /// Whether the right button went down here, for a menu.
+    /// Whether the right button went down here, or the key for menus, and opens a menu there.
     pub fn asks_menu(&mut self, id: Id, r: Rect) -> bool {
-        let asked = self.pressed(Button::Right) && self.over(r) && self.scrub.is_none();
+        if !self.over(r) || self.scrub.is_some() {
+            return false;
+        }
+        let asked = self.pressed(Button::Right) || self.key("ContextMenu") || self.key("Shift+F10");
         if asked {
-            let [x, y] = self.start;
-            self.open(id, rect(x, y, 0.0, 0.0));
+            self.open_at_mouse(id);
         }
         asked
+    }
+
+    /// Opens something where the mouse is.
+    pub fn open_at_mouse(&mut self, id: Id) {
+        let [w, h] = self.input.size;
+        let [x, y] = self.mouse().unwrap_or([w / 2.0, h / 3.0]);
+        self.open(id, rect(x, y, 0.0, 0.0));
     }
 
     /// Says something about one field, beside it, for a few seconds.
@@ -721,7 +755,11 @@ impl Ui {
             area: by,
             fresh: true,
             row: None,
+            over: None,
+            is_menu: false,
             query: String::new(),
+            by_hold: Button::ALL.into_iter().find(|b| self.held(*b)),
+            by_key: true,
         });
         self.asks.again = Some(0.0);
     }
@@ -731,8 +769,22 @@ impl Ui {
         self.popup.as_ref().map_or("", |p| &p.query)
     }
 
+    /// Where what is open was opened.
+    pub fn anchor(&self) -> [f32; 2] {
+        self.popup.as_ref().map_or([0.0; 2], |p| [p.by.x, p.by.y])
+    }
+
+    /// The line of the open menu the mouse is on.
+    pub fn row_over(&self, id: Id) -> Option<usize> {
+        self.popup.as_ref().filter(|p| p.id == id)?.over
+    }
+
     pub fn is_open(&self, id: Id) -> bool {
         self.popup.as_ref().is_some_and(|p| p.id == id)
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.popup.as_ref().is_some_and(|p| p.is_menu)
     }
 
     pub fn something_open(&self) -> bool {
@@ -742,6 +794,14 @@ impl Ui {
     pub fn shut(&mut self) {
         self.popup = None;
         self.asks.again = Some(0.0);
+    }
+
+    /// What is open takes the whole window: no click is beside it.
+    pub(crate) fn over_all(&mut self) {
+        let [w, h] = self.input.size;
+        if let Some(popup) = &mut self.popup {
+            popup.area = rect(0.0, 0.0, w, h);
+        }
     }
 
     /// Everything `inside` draws lies over the rest, on this part of the window.
@@ -765,7 +825,30 @@ impl Ui {
 
     /// Says what a thing is once the mouse rests on it.
     pub fn tip(&mut self, id: Id, r: Rect, hover: bool, text: &str) {
-        if !hover || text.is_empty() || self.held.iter().any(|h| *h) {
+        if !hover || text.is_empty() {
+            return;
+        }
+        self.told = Some(text.to_owned());
+        if self.tips {
+            self.rest(id, r, text);
+        }
+    }
+
+    /// Says why something can't be used, also to those who don't want tooltips.
+    pub fn why(&mut self, id: Id, r: Rect, hover: bool, help: &str, why: &str) {
+        self.tip(id, r, hover, &format!("{help}\n{why}"));
+        if hover && !self.tips {
+            self.rest(id, r, why);
+        }
+    }
+
+    /// What the mouse is on, in the words of its tooltip, whether that is on screen yet or not.
+    pub fn told(&self) -> Option<&str> {
+        self.told.as_deref()
+    }
+
+    fn rest(&mut self, id: Id, r: Rect, text: &str) {
+        if self.hushed || self.held.iter().any(|h| *h) {
             return;
         }
         let now = self.input.time;
@@ -776,7 +859,8 @@ impl Ui {
                 now
             }
         };
-        let left = 0.5 - (now - since);
+        let wait = if since - self.tip_seen < 0.4 { 0.2 } else { 0.5 };
+        let left = wait - (now - since);
         if left <= 0.0 {
             self.tip = Some((r, text.to_owned()));
         } else {

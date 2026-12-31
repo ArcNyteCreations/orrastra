@@ -18,34 +18,36 @@ mod near;
 mod outliner;
 mod paper;
 mod practice;
+mod preferences;
 mod pulse;
 mod python;
 mod reading;
 mod rights;
 mod scripts;
+mod search;
 mod tools;
 mod trial;
 
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{
-    Args, Command, EXAMPLES, Found, Run, STEPS, Where, WhichStep, command, commands, custom_values, help, search,
-};
+pub use commands::{Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, custom_values, help};
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Desk, History, Last, Notice, Start, State, Who, change};
 pub use edit::Edit;
-pub use events::{Allow, Kept, kept};
+pub use events::{Allow, SceneScript, scene_scripts};
 pub use folders::Folders;
 pub use lines::{line, lines, python as python_value};
-pub use look::{Alone, Kinds, Look, Navigation, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
+pub use look::{Alone, Kinds, Look, Navigation, Opens, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
+pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
 pub use scripts::{Page, Scripts};
+pub use search::{Found, FoundKind, Search, search};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

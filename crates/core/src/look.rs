@@ -68,6 +68,27 @@ pub struct Look {
     pub script_names: bool,
     /// Set to run what is selected in the editor; the window does it and clears it.
     pub run_selection: bool,
+    /// The preferences are shown, in place of the scene.
+    pub preferences: bool,
+    /// Set to open one of these over the window; the window does it and clears it.
+    pub opens: Option<Opens>,
+}
+
+/// What a command opens over the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Messages,
+    Jobs,
+    Help,
+    About,
+    Favorites,
+    /// The Add menu, under the mouse.
+    Add,
+    ViewPie,
+    /// The first of the menus at the top, to go on with the arrow keys.
+    Menus,
+    /// Puts what a report of a mistake needs on the clipboard.
+    Report,
 }
 
 /// One 3D view: where it looks from and what it shows.
@@ -353,6 +374,8 @@ impl Default for Look {
             quit: false,
             script_names: false,
             run_selection: false,
+            preferences: false,
+            opens: None,
         }
     }
 }

@@ -20,7 +20,7 @@ pub(crate) const WHEN: [&str; 3] = ["never", "opened", "saved"];
 
 /// A script a scene brings along.
 #[derive(Clone, Debug)]
-pub struct Kept {
+pub struct SceneScript {
     pub name: Name,
     pub code: Name,
     /// One of `never`, `opened` and `saved`.
@@ -47,18 +47,18 @@ pub(crate) struct Events {
 struct Now {
     once: HashSet<String>,
     refused: HashSet<String>,
-    waiting: Arc<[Kept]>,
+    waiting: Arc<[SceneScript]>,
 }
 
 /// The scripts in a scene.
-pub fn kept(scene: &Scene) -> Vec<Kept> {
+pub fn scene_scripts(scene: &Scene) -> Vec<SceneScript> {
     let Some(Value::Map(all)) = scene.top("scripts") else {
         return vec![];
     };
     let read = |(name, v): (&Name, &Value)| {
         let Value::Map(v) = v else { return None };
         let when = v.text("on").filter(|w| WHEN.contains(&&***w));
-        Some(Kept {
+        Some(SceneScript {
             name: name.clone(),
             code: v.text("code")?.clone(),
             when: when.cloned().unwrap_or("never".into()),
@@ -69,13 +69,13 @@ pub fn kept(scene: &Scene) -> Vec<Kept> {
 
 impl Events {
     /// The scripts that would run by themselves and wait for the person's word.
-    pub fn waiting(&self) -> Arc<[Kept]> {
+    pub fn waiting(&self) -> Arc<[SceneScript]> {
         lock(&self.now).waiting.clone()
     }
 
     /// Something happened to the scene. Only starts a thread.
     pub fn happened(&self, desk: &Desk, rights: &Rights, event: &'static str) {
-        let all: Vec<Kept> = kept(&desk.now().scene)
+        let all: Vec<SceneScript> = scene_scripts(&desk.now().scene)
             .into_iter()
             .filter(|k| *k.when != *WHEN[0])
             .collect();
@@ -122,7 +122,7 @@ impl Events {
     }
 
     /// Runs these one after the other, and then the add-ons that listen.
-    fn go(&self, desk: &Desk, scripts: Vec<Kept>, event: &'static str) {
+    fn go(&self, desk: &Desk, scripts: Vec<SceneScript>, event: &'static str) {
         let listens = desk.addons().all().iter().any(|a| a.on && a.hears(event));
         if scripts.is_empty() && !listens {
             return;
@@ -169,7 +169,7 @@ pub(crate) fn start(desk: &Desk, startup: &Path, local: &Path) {
         return;
     }
     let held = File::create(&mark).ok().filter(|f| f.try_lock().is_ok());
-    desk.addons().read();
+    desk.addons().read(desk);
     let mut files: Vec<_> = fs::read_dir(startup)
         .into_iter()
         .flatten()

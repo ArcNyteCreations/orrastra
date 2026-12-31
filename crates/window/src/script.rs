@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Allow, CONSOLE, EXAMPLES, LineKind, Offered, Page, commands, complete, help, kept, lines, search};
+use orrastra_core::{
+    Allow, CONSOLE, EXAMPLES, FoundKind, LineKind, Offered, Page, commands, complete, help, lines, scene_scripts,
+    search,
+};
 use orrastra_scene::Name;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Code, CodeLook, Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
@@ -88,7 +91,7 @@ impl Inside {
         for (beside, name) in [
             (Beside::Output, "Output"),
             (Beside::Done, "Commands"),
-            (Beside::Help, "Help"),
+            (Beside::Help, "Tools"),
         ] {
             let wide = ui.width(name, Face::Plain, t::BODY) + 24.0;
             if ui.button(
@@ -128,12 +131,8 @@ impl Inside {
         if ui.button(Id::of("run"), r, name, false) {
             self.go(ui, id);
         }
-        let keys = if some {
-            "Run Selection   Alt+Return"
-        } else {
-            "Run   Ctrl+Return"
-        };
-        let help = format!("{keys}\nEach run begins without the variables of the last");
+        let keys = orrastra_core::command(id).map_or("", |c| self.chosen.key(c));
+        let help = format!("{name}   {keys}\nEach run begins without the variables of the last");
         ui.tip(Id::of("run"), r, ui.over(r), &help);
         bar.cut_right(8.0);
 
@@ -141,7 +140,7 @@ impl Inside {
         if ui.button(menu, more, "+", false) {
             ui.open(menu, more);
         }
-        let here = kept(&self.now.scene);
+        let here = scene_scripts(&self.now.scene);
         let mut items = vec![
             ("New Script", false),
             ("Open Script...", false),
@@ -601,9 +600,11 @@ impl Inside {
         let query = self.scripting.query.to_lowercase();
         // by what scripts call them first, then by the words people use
         let mut all: Vec<_> = commands().iter().filter(|c| c.id.contains(&query)).copied().collect();
-        for found in search(&self.scripting.query).iter().filter(|f| f.args.0.is_empty()) {
-            if all.iter().all(|c| c.id != found.command.id) {
-                all.push(found.command);
+        for (_, found) in search(&self.scripting.query, &self.chosen) {
+            if let FoundKind::Command(command) = found.what
+                && all.iter().all(|c| c.id != command.id)
+            {
+                all.push(command);
             }
         }
         let list = area.left(area.w * 0.4);

@@ -107,6 +107,7 @@ fn an_addon_comes_works_and_goes_without_a_trace() {
     assert_eq!((&*addon.version, addon.panels[0].rows.len()), ("1.0", 2));
     let row = commands().iter().find(|c| c.id == "tiles_row").unwrap();
     assert!(matches!(row.run, Run::Addon("tiles")) && row.keys == ["Ctrl+Alt+F9"]);
+    assert_eq!(desk.preferences().key(row), "Ctrl+Alt+F9");
     assert!(
         addon.taken[0].contains("Ctrl+Z is the key of Undo"),
         "{:?}",

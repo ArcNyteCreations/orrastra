@@ -133,7 +133,7 @@ impl Addons {
     }
 
     /// Reads the folder, and puts the tools of those that are on into the one list.
-    pub(crate) fn read(&self) {
+    pub(crate) fn read(&self, desk: &Desk) {
         let Ok(folder) = self.folder() else { return };
         let mut folders: Vec<PathBuf> = fs::read_dir(folder)
             .into_iter()
@@ -197,6 +197,7 @@ impl Addons {
                 .flat_map(|a| a.commands.iter().copied())
                 .collect(),
         );
+        desk.tools_changed();
         {
             let mut hosts = lock(&self.0.hosts);
             hosts.retain(|id, _| all.iter().any(|a| a.id == *id && a.on));
@@ -338,11 +339,11 @@ impl Addons {
 
     /// Does something to the folder in a job, reads it again, and says how it went.
     fn change(&self, desk: &Desk, name: &str, what: impl FnOnce(&Addons) -> Result<String> + Send + 'static) {
-        let (all, then) = (self.clone(), desk.clone());
+        let (all, then, own) = (self.clone(), desk.clone(), desk.clone());
         let work = move |_: &Arc<crate::Job>| {
             let _busy = lock(&all.0.busy);
             let did = what(&all);
-            all.read();
+            all.read(&own);
             did
         };
         desk.jobs().must(name, work, move |did| match did {

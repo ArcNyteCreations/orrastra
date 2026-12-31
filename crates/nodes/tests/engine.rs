@@ -290,13 +290,16 @@ fn stopping_is_quick() {
     let mut scene = Scene::new();
     node(&mut scene, "slow", "attribute_create", []);
     works.want(&scene, vec![works::want("slow")], Urgency::View);
-    std::thread::sleep(Duration::from_millis(50));
+    let asked = Instant::now();
+    let jobs = loop {
+        let jobs = works.jobs.now();
+        if jobs.iter().any(|j| j.progress().is_some_and(|p| p < 1.0)) {
+            break jobs;
+        }
+        assert!(asked.elapsed().as_secs() < 10, "it doesn't say how far it is");
+        std::thread::sleep(Duration::from_millis(1));
+    };
     let began = Instant::now();
-    let jobs = works.jobs.now();
-    assert!(
-        jobs.iter().any(|j| j.progress().is_some_and(|p| p < 1.0)),
-        "it doesn't say how far it is"
-    );
     jobs.iter().for_each(|j| j.stop());
     let results = works.wait();
     assert_eq!(results.wrong["slow"], Wrong::Failed("It was stopped".into()));

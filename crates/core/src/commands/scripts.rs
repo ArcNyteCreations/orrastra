@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, ensure};
 use orrastra_scene::{Kind, Map, Range, Setting, Value};
 
 use super::{Args, Command, Run, command, commands, maybe, one_of, plain, switch, text, unknown};
-use crate::events::{Kept, WHEN, kept};
+use crate::events::{SceneScript, WHEN, scene_scripts};
 use crate::lines::python;
 use crate::near::meant;
 use crate::python::{get_data, list_data};
@@ -229,7 +229,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("Script", 2),
                 "Take a script out of the scene",
                 Run::Change(|e, a| {
-                    let (name, all) = (a.text("name"), kept(&e.state.scene));
+                    let (name, all) = (a.text("name"), scene_scripts(&e.state.scene));
                     let there = all.iter().any(|k| *k.name == *name);
                     let have = all.iter().map(|k| &*k.name);
                     ensure!(there, "The scene has no script {name}{}", meant(name, have));
@@ -246,11 +246,11 @@ pub(super) fn list() -> Vec<Command> {
                 ("", 0),
                 "The scripts in the scene, and when each runs",
                 Run::Answer(|s, _| {
-                    let one = |k: Kept| {
+                    let one = |k: SceneScript| {
                         let said = [("code".into(), Value::Text(k.code)), ("on".into(), Value::Text(k.when))];
                         (k.name, Value::Map(said.into_iter().collect()))
                     };
-                    Ok(Value::Map(kept(&s.scene).into_iter().map(one).collect()))
+                    Ok(Value::Map(scene_scripts(&s.scene).into_iter().map(one).collect()))
                 }),
             )
         },

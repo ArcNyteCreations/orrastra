@@ -114,7 +114,7 @@ fn a_script_is_written_run_and_put_right() {
     let made = s.window.desk().scripts().active().unwrap();
     assert!(made.text.contains("app.add_sphere("), "{}", made.text);
 
-    s.click_on("Help");
+    s.click_on("Tools");
     s.step(vec![]);
     s.click_on("Search the tools");
     s.write("add_c");
