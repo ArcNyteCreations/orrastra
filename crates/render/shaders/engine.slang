@@ -28,7 +28,7 @@ public struct Counts
     public uint slowed, slowed_shadows;          // rays that one go was not enough for
     public uint goes;                            // works those took, one ray each
     public uint bad, capped;                     // light that was no number, or more than a sum takes at once
-    public uint spent, slow_spent, spare;         // what the bounces and the slow rays of this work cost: `spent` in cost.slang
+    public uint spent, slow_spent, shadow_spent;  // what the bounces, the slow rays and the shadow rays of this work cost: `spent` in cost.slang
 };
 
 public struct Engine
@@ -53,7 +53,7 @@ public struct Told
     public uint most_slow;           // rays that go on
     public uint64_t until;           // no sample begins from this number on
     public uint2 rows;               // `glance`: from here on, so many
-    public uint spent_most;          // once its bounces cost so much, the paths left wait for the next work; and the slow rays too
+    public uint spent_most;          // once its bounces cost so much, the paths left wait for the next work; the slow rays too, and shadow rays at half of it
     public uint spare;
 };
 

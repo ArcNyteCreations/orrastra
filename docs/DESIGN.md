@@ -18,6 +18,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
+| `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
@@ -109,6 +110,9 @@ can show one node, each with its own place and origin.
   delta added to the location and coming over rotation and scale. `kept` is the parent's inverse from the moment of parenting. `slant` holds what a rotation and a scale can't, such as what is left after unparenting from an unevenly scaled parent; nearly always there is none. It sits
   inside the location, so the location is always where the origin stands. Numbers are 64-bit, in meters and degrees, and stay as they were typed, also past 360 degrees and in the rotation's own mode.
 - **An origin is set once and stays.** Set Origin changes origin and location (and, for turned axes, the rotation), never the shape, and only this object. What changes a parent's origin works the children's `kept` out anew. Nothing moves on screen.
+- **Origins alone** (`core/commands/origins.rs`): `move_origin` and `rotate_origin` are tools of their own. With *Only Origins* (`Look::only_origins`, *D*) the keys and arrows of Move and Rotate begin them. That is of the window, not of the scene, so no scene opens with it on.
+  They land on the held shapes too (`Among::Shapes`), since those stand still. Under uneven sizes no turn of the origin gives the wanted axes at once, so `seen_from` goes there in steps, to 1e-13.
+- **An origin on what is picked** is worked out in a job through the `Twin`, as `set_origins` then needs it. In a hole it is the middle of the wall that is left (`Twin::axis`), not of the drill. A click in the view (`Aim::Origin`) asks for `set_origin` with what was landed on.
 - **Center of mass and median** (`nodes/center.rs`) need the finished shape, so a job measures it and then asks for `set_origins`, the one step to undo. A shape is measured on a mesh of 160 cells along its longest side: on a cone the center is right to 0.2 mm in a meter. Every part weighs the same until materials come. A shape that doesn't close, has no points or goes on without end says so.
 - **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, else as a step: Transform for a turn with an even scale, Stretch (`field_stretch`, a type of our own) for one that is uneven, mirrored or leaning (`slant`). The points of geometry can't lean yet, and it says so; with several objects it does all or none. On a shape that others show too it refuses unless
   *Own Copy* is on. Cut, Join and Geometry to Origin change a shared shape for all who show it, and say how many.
@@ -281,6 +285,10 @@ An object has one material: what it is made of, how that looks, and what lies on
   has a mesh made from theirs, a quarter as fine. Copies are patches with a list of places, and what stands there has levels of its own. So a town costs its houses and its places, not their product, and from far away many copies in one patch are one plain mesh.
 - **A plain mesh of a crowd is some of its copies, made larger** (`levels/make.rs`, `some_of`): evenly spread over the place, and together as wide as all were, so the ground stays as covered and the picture as bright. Making one mesh of all and then simplifying it loses what is small first, and the ground shines through. So the small loose pieces of one mesh, such as the leaves of an imported tree, are taken as a crowd too, where making the mesh simpler loses a tenth of its area (`Soup::loose`).
 - **Levels are made once for each geometry,** in a job, a few patches at a time, whatever its size, and are blocks of the store: they count in the budget for memory and go to the disk like anything else. What took long to make is kept on the disk for the next time, once nothing has changed for 2 s. What a worker holds for a moment while it makes them is part of the job's share.
+- **Where only points moved, the levels move along** (`levels/moved.rs`): a frame of a simulation, or a mesh under a hand. Finding out which triangles a coarse patch can do without takes nearly all of the time, and with the same faces the answer of the frame before is still good. Each point of a
+  patch knows its row in the geometry, so it goes where that row went. How far a coarse patch is from the surface now is worked out from how the points right below it moved, so where the shape changed much, finer ones are drawn. The finest are the geometry itself, but a face of more than three corners keeps the way it was cut into triangles. Only while it plays or a hand drags: at rest they are made
+  anew, and are as if nothing had moved. Where faces, or how many points there are, change from frame to frame, or points in one place part, each frame is made from scratch.
+  While it plays that is done along with the objects (`Maker::at_once`): a frame that waits for the window three or four times in turn, once for each job, misses 24 a second at 60 pictures.
 - **Which copies lie together depends only on their places,** and is remembered for the last few crowds of up to 8 million (`Maker::order`). A hand that drags a number changes how copies look far more often than where they are, and then only their patches are made anew.
 - **The view draws what the camera can see** (`view/choose.rs`): patches outside the picture are left out, and one whose mesh is less than half a pixel from the real surface is drawn as it is. Else those it stands for are, once the card has them; until then the plainer one stays, so
   there is never a hole. What counts most in the picture comes first. Jobs read it, from the disk if need be, and lay it out where the card copies it from (`Pool::get_ready`), so whoever draws copies nothing and waits for no disk. At most 32 MB are on their way at a time.
@@ -362,6 +370,15 @@ A simulation is a start, an end, and nodes between them that take what it was an
 - **A preview belongs to the sitting.** The view gets a copy of the scene in which the objects that hang on the node show it instead. The scene itself, and so what is saved and rendered, stays as it is.
 - **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
 - **What expressions and settings look at follows.** Copies look at the copies; deleting a node says who will miss it.
+
+## The step list
+
+- **A step is a node, and nothing else is written down.** `core::Steps` reads the graph below an object's shape as a list: the steps one after the other along the wire that brings each what it changes (`main_wire`), first to last, and under a step what goes into it from beside, such as the cylinder that is cut out. So every scene of the old app opens in it, and the node editor, scripts and the list always agree.
+- **What a step hangs on is asked before anything moves** (`Steps::hang`): a face named in its settings (`{"shape": id, "face": …}`, wherever it stands in them), or a wire from a step before it. `Steps::goes_after` is the one rule for the hand and for `move_steps`: the list shows its answer while a step is still held, and never lets go of one where it can't go. Edges of zones stay where they are.
+- **Deleting** joins what is left, and takes along only what nothing else uses. What hung on the deleted step stays where it was, and the message says so.
+- **Copied to another object,** a step goes on the same face there: a face of the first Box becomes that of the other shape's first Box, counted from the start, because the end is where shapes differ. What stands at a place of its own keeps it from the origin; of what goes into the step from beside, that is where its last turn or stretch puts it. What finds no such face, or has no place to move, is said.
+- **With a list on screen, a step that is picked shows in the settings of its object,** before all else (`Inside::is_at_step`). Without one the node editor works as before: a node picked by itself shows by itself.
+- **From the view to the step:** a click on an object asks its solids in a job which of them made the face there (`find_step`), and the list marks that row and goes to it. It picks nothing, so a click in the view still means the object.
 
 ## When a result is "the same"
 
@@ -516,7 +533,7 @@ what a command touches while it is made (`scene::Touched`), so writing costs by 
 found from any other by going down and up its branches. A text of more than 64 KB goes into a file of its own, named by its sum.
 
 **When.** The scene's thread hands each step to the journal's thread and goes on. That one hands it to the system at once, so a crash of the app loses nothing, and has it forced to the disk
-once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. In a drag, every 0.7 seconds, so with the rest of the way no more than a second is lost, and only the last entry counts; one of more than 1 MB every ten seconds and when it is let go. Windows
+once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. No more than five seconds may be lost (the owner, December 31, 2026). After a power cut that holds for a disk that takes up to 2.4 seconds to force: when one takes over a second, the newest of a drag is written right before each forcing, so at most two forcings are missing. Mostly it is well under one: a drag is written every 0.7 seconds, and only the last entry counts. While Windows forces files to a busy disk it can hold up every other call to that disk, and the journal's thread waits with it: up to 2.4 seconds on GitHub's machines. A drag that writes more than 1 MB each time is written every 2.5 seconds, and when it is let go. Windows
 waits for the disk when it shuts down (`app/shutdown.rs`).
 
 **Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the
@@ -578,8 +595,10 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   side, then what is scattered; `gives` and `goes_on` read only that. Both models, Principled and OpenPBR, end in the same layers. **`src/surface.rs` is the same on the processor: whoever changes one changes both,** and a test asks both the same 16,000 questions. Others' pictures (Blender's own, and OpenPBR's makers') hold it to what each input means.
 - **Whatever a material says, it makes numbers and ends.** Every number is brought to what it may be when it is read (`sane`), instructions and octaves have a limit and count in `spent`, and a list that is too long draws as pink light and says so (`Material::wrong`).
 - **Only two flags concern a shadow ray.** `is_solid` reads them; behind it `lets_through` runs the few instructions that say how open the surface is, and not the rest. *Thin* means a sheet: what goes through is not bent, and each face of a solid counts as one. *Hidden back* means that the inside of a shape is not there for the camera, or for shadows.
-- **A path is 112 bytes and waits in a queue between two bounces.** `Tracer::work` hands the card one work: `plan` settles how much is done, `make` begins new paths, `bounce` takes each path to its next surface and gives it light there, `slow` goes on with rays that one go was
-  not enough for. Finding (`find`) and shading (`shade`) are two parts of a bounce, and between them there is nothing but the columns of the hit. The queues are rings on the card; nobody reads a count back before the next work is sent.
+- **A path is 112 bytes and waits in a queue between two bounces.** `Tracer::work` hands the card one work: `plan` settles how much is done, `make` begins new paths, `bounce` takes each path to its next surface and works out what that does with light, `slow` goes on with rays that one go was
+  not enough for, and `shadows` follows the rays to the lamps that the bounce asked. The shadow rays have a program of their own because all rays got slower beside the code of the materials. `bounce` and `slow` run side by side: a work of thousands of quick rays must not wait for three slow ones, and a slow ray does only a little in each work. So neither may count on what the other writes in the same work.
+  A shadow ray that finds its work full waits for the same program in the next: another program may round differently, and when a work is full is up to the clock.
+  Finding (`find`) and shading (`shade`) are two parts of a bounce, and between them there is nothing but the columns of the hit. The queues are rings on the card; nobody reads a count back before the next work is sent.
 - **What a ray meets** comes from one of two walks with the same marches inside the boxes: the card's ray hardware, or a tree of our own. The hardware can't be stopped and taken up again, so a ray that is too much for it (192 boxes, or a march that ran out) begins anew in our own walk, which can stop
   anywhere: all it keeps is a number in the tree and how far a march came, and both only grow. So every ray ends and none is given up. Both walks give the same hits to the bit, and the tests hold them to an exact answer in scenes that are bad for rays.
 - **Triangles, lines and dots** come as they are (`plain.rs`, `plain.slang`), each form with a tree of its own that our walk goes through box by box, so it can stop in there too. The card's ray hardware goes through triangles by itself and only says which one it
@@ -627,6 +646,10 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Each frame goes through the camera in use then**, with the scene's cuts, and has that camera's size. A final can have one camera for all of it (*Render All Cameras* makes one final for each, all from the same simulation) or an eye of its own (*Render View*). Without a camera nothing begins.
 - **A part of a picture is made of the same paths as the whole one** (`render::Part`), to the bit: chance goes by the pixel's place in the whole. So a region can go into the file that is there, in the middle of what it shows, and *Overscan* adds around the picture without changing it. An EXR says where in the camera's picture its pixels lie.
 - **An EXR holds the light as it is**, linear with the colors of sRGB; with *Layers* also depth, the way surfaces face and the number of the object, under the names Blender gives them. PNG, TIFF and JPEG hold what the scene's view makes of it. `orrastra-render` does the same from a command line, without the two processes.
+- **A video is made of picture files that are there**, never of what is still in memory (`output::video`). So a render that ends for whatever reason has its pictures, a video can be made of them later without rendering (*Make Video*), and a drive that is full holds up the video only. It grows beside its place under a name that begins with a dot, and is moved when it is whole.
+  Each picture stays until the next one's turn comes, so with every second frame or a gap the rest keeps its speed and its place in the sound. A video of an EXR goes through the scene's view as the picture beside it does. In .mov, ProRes and DNxHR carry the number of the first frame as time code, so an editing program counts as we do.
+- **FFmpeg packs the videos, as a program of its own** in the folder `ffmpeg` beside ours: a fault in it can't take a render down. `ci/ffmpeg.sh` builds it with nothing inside but what we ask for. For tests, `ORRASTRA_FFMPEG` says where it is; on Linux the system's own does when there is none.
+- **Words are burned into what is to be looked at** (`output::words`): PNG, TIFF, JPEG and the video, never into the light of an EXR. A file says that it has them, so a video of it doesn't burn them a second time. A region that goes into a picture that is there gets none.
 
 ## Judging pictures
 
@@ -706,7 +729,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Axes that are not an object's own go to the command as a rotation** (`Speaks`), so a step done again does the same after the view was turned or the part is gone.
 - **The work plane is a place in the scene** (`Scene::plane`; none is the floor), and kept ones are under `planes` with an id each. A free move stays in it, and new shapes stand on it.
 - **The arrows and rings** are worked out in `tools/gizmo` from the camera and the same `Hold` as the tool, with no window, and are lines over the picture. What they stand on (`hold_of`) comes from a job, because of thousands of objects it takes long; until then they stay where they were. A drag on one is the tool with its lock already set. A click without a drag leaves the tool running for a typed number.
-- **The active tool** is one value, `Look::tool`, the id of its command, `SHAPE`, `CURSOR` or `TRANSFORM`; none means Select, with which a drag on what is picked moves it. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
+- **The active tool** is one value, `Look::tool`, its id, `SHAPE`, `CURSOR` or `TRANSFORM`; none means Select, with which a drag on what is picked moves it. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
 - **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
   numbers then count there, the mouse only in the view (`Inside::view_is_here`). A menu or list that waits for a pick opens in the window it was asked for in.
 - **What is under the pointer is found in a job,** and so is what is in a box or a lasso (`window/picking.rs`). A click is remembered with the view as it was at that moment, and
@@ -716,6 +739,33 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What is left alone:** objects that are hidden or can't be picked are not touched by tools in the view, though they may be picked in the list; the person is told how many. Scripts reach them by name.
 - **Lines around things** are put there after the picture is drawn: a thin one around what is picked, a white one twice as thick around the active object, a blue one around what a click would take, a faint one where
   something picked is behind something else. A new hover draws only the lines anew, not the view.
+
+## The cutter
+
+- **A cut is one step, the node `cut`** (`nodes/shapes/cut.rs`): what comes in, less, with or only inside its outline. The way of cutting, the outline and the depth are settings of it, so all can be changed later without other nodes. *Through* is kept as a word: it still goes through when the part gets thicker.
+- **It rides on its face.** `on` names the face as a pick does, with the place where it lay (`Anchor`, now with its axes). The node asks the shape for that face as it is now (`field::stand`) and goes along with what changed since. `stand` leaves out of the shape all that can't hold the face, so 500 cuts before it cost little. A face that is gone leaves the cut
+  where it stood; *Stay Put* does so always. A place on the wall of a pocket is counted from the middle of that pocket's solid, so it goes half the way when the pocket gets deeper.
+- **`draw_cut` takes the outline in the world** and gives each object it reaches a step of its own, in the space of that object, at the end of its steps. Objects that share a shape are cut once. A depth below 0 turns a cut into something put on.
+- **Five tools give that one command** (`tools::Tool::id`, `always`): one for each outline. The hand draws, then sets the depth. The other lengths are numbers with a key (`Number::key`): the key gives them to the hand and gives the hand back. A point by point outline takes clicks in place of numbers (`Follows::Drawn`, `tools/outline.rs`).
+- **Where it will lie is seen before the press** (`window/cutting.rs`): a job finds the face under the pointer and its axes, and a press waits for the answer of its own place. While it is drawn it lands only on what was there before it: the cut would else land on itself.
+- **The picture comes the short way** also for a step that the drag makes: once the view has the new step, only its settings change (`window/sooner.rs`). With several objects it goes the long way.
+- **What the last cut was set to is kept on this PC** (`Kept::Tools`), once a cut is kept. Bevels and corners wait for their key.
+- **A drawn outline with round corners** is the line pushed outward by the corner's size. The card does so too (`solid` in `field.slang`), and the grid of its sides reaches so much farther. *Keep inside* still goes through a mesh.
+
+## Brushes and strokes
+
+`crates/strokes`. Nothing in the program uses it yet; sculpting, paint and hair do (docs/STAGE4.md, pieces 18 to 21).
+
+- **A brush is its settings by name** (`strokes/src/settings.json`, described like those of nodes), and curves. Whoever needs more for what a dab does puts it there too, and it is kept.
+- **The hand becomes points, the points become dabs.** `Laying` takes the samples of the hand one by one: the middle of the last few, a string that pulls the brush, a curve through the places, and along it a point at each spacing, measured in meters of the world on the surface.
+  `Stroke::dabs` makes dabs of them: pressure, tilt, chance, dashes, the turn of the tip, copies. It goes by the stroke alone, so a file gives the same dabs.
+- **How quickly pictures come makes no difference,** because each sample is taken for itself, and rays ask the surface **as it was when the stroke began**. Whoever lays dabs keeps that surface until the hand lets go.
+- **What is laid stays,** but for strokes that are one thing until the hand lets go (a line, a stamp, one sized by the drag): `Laying::ready` says how many points are sure.
+- **One pass does what the strength says, at any spacing:** each dab gets its `share`, so that all that go over a place add up to 1. A point knows how far the next one was to be, as dabs lie no closer than a quarter of a pixel. `strength` is the most one stroke does to a place unless the brush accumulates, `flow` how much of it a dab lays.
+- **Round in the world, kept in the shape's space.** A stroke knows how the object was stretched when it was drawn (`Stroke::world`), so a brush is round on it and stays so.
+- **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
+- **In a file** a stroke is a map: `made` (the version of the code that makes dabs; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
+- `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
 
 ## Measuring the window
 

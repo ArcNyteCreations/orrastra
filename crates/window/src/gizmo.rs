@@ -35,9 +35,11 @@ struct Of {
 
 impl Inside {
     fn gizmo_tool(&self) -> Option<&'static str> {
-        let tool = self.look.tool?;
+        let origins = self.look.only_origins;
+        let tool = self.look.tool.or(origins.then_some(TRANSFORM))?;
         let is_one = [TRANSFORM, "move", "rotate", "scale"].contains(&tool);
         let free = self.drag.is_none() && self.dropper.is_none() && self.look.aim.is_none() && !self.look.plays;
+        let is_one = is_one && !(origins && tool == "scale");
         (is_one && free && !self.now.picked.is_empty()).then_some(tool)
     }
 
@@ -80,7 +82,10 @@ impl Inside {
         }
         let point = 2.0 / f64::from(view.h.max(1.0));
         let hold = self.gizmo.hold.as_ref()?.1.as_ref()?;
-        Some((grips(id, hold, camera, point), point))
+        let mut all = grips(id, hold, camera, point);
+        // an origin has no size
+        all.retain(|grip| !self.look.only_origins || grip.tool != "scale");
+        Some((all, point))
     }
 
     /// Takes the mouse when it is on one. True when it is.

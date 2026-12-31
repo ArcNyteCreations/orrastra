@@ -168,7 +168,7 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 - **The hand never waits.** A dab changes the tiles on the card at once. The same tiles then come to main memory in the background, for undo, picking and the file. If the difference ever grows steeper than the drawing allows, that tile is evened out behind the hand.
 - **Undo gives back the changed tiles** and plays nothing again. Within one build strokes are played again when a step below changes, when the detail is raised, or when a stroke in the middle is switched off; the last picture stays meanwhile, and the work can be stopped.
 - **The tiles are the kept result, the strokes say how it was made, and both are in the saved file.** Opening a scene plays nothing again, and it is the same shape, bit for bit, on every PC. Dabs are worked out on the card, so playing them again on another card or by a later build can differ a little, and more after many smears. So playing again is a new result: it happens only when something below changed or the person asked, it is an undo step, and the step's line says so. The same holds for paint that depends on what lies under it (smear, clone, blur); other paint follows from its strokes alone.
-- **What goes to the disk, counted.** The journal gets the stroke when the pen is lifted: 40 bytes a dab, some 10 KB. A cell is a part of the brush's size, so a stroke touches a few hundred to a few thousand tiles however big it is, 0.3 to 3 MB. Changed tiles are written to the session's folder once a minute, each once however often it was gone over, packed: under 1 GB for an hour of a thousand strokes, where a render writes up to 24. After a crash the strokes since the last such write are played on top, on the same card, so nothing is lost. Test 4 measures all three numbers.
+- **What goes to the disk, counted.** The journal gets the stroke when the pen is lifted: 48 letters a dab, some 10 KB. A cell is a part of the brush's size, so a stroke touches a few hundred to a few thousand tiles however big it is, 0.3 to 3 MB. Changed tiles are written to the session's folder once a minute, each once however often it was gone over, packed: under 1 GB for an hour of a thousand strokes, where a render writes up to 24. After a crash the strokes since the last such write are played on top, on the same card, so nothing is lost. Test 4 measures all three numbers.
 - **While an older cut is dragged under a sculpt, the sculpt rides along at once:** the new recipe with the old differences is right everywhere but near the moved cut. Tiles with whole distances don't know the recipe; those near the cut are shown as they were, marked by a faint tint, and are played again when the hand lets go. No drag ever waits for that.
 - **When the recipe below changes,** strokes go with the face they are on, as paint does. One whose face is gone stays in the list, marked.
 - **Sculpt layers** are such steps with a strength.
@@ -590,6 +590,11 @@ Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The n
 
 *A person can* press a key, pick an outline from the ring, draw it on a face and see the real cut from the first pixel; set the depth, switch between cut, add, slice, intersect and mark, change every setting in the strip, and keep it with a click.
 
+**Built:** the cut as one step that rides on its face, its command and its tool, with box, circle, equal sides, clicked points and freehand; cut, add and keep inside; to a depth or through; bevels at the mouth, the floor and the corners; several objects at once. How it works: DESIGN.md, *The cutter*. **Left,** in two pull requests:
+
+- *second:* slice with a gap, make and mark, inset and wall, taper and wedge, up to a face, both ways and to the first wall, from the view and the work plane and from beside the part, own shapes, other objects as cutters, the last cut again and earlier ones, a cut left open to be changed by its handles, objects that stay tied, a cut done on letting go
+- *third:* arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
+
 Outlines: box, circle, any number of sides, clicked points with arcs, freehand, own shapes and what lies in a file. Several objects at once, through or up to a face, on curved faces, from the view. A cut that leaves nothing or that comes loose is said. The keys of BoxCutter come as a set to choose, beside our own.
 
 *Passes if* every key of the old app's cutter and of BoxCutter's public manual has its control in the strip or a written reason; a cut drawn, changed ten times and given up leaves the file byte for byte as it was; the trial of 114 cases, now through the app, stays within 25 ms at 3840 x 2160; 50 cuts drawn by a script's hand give the same scene as 50 commands.
@@ -616,6 +621,8 @@ The first two rows of the ladder and all tools on faces of solids: push, inset, 
 
 *Passes if* each row of M-004 holds; a step in the middle of 500 changes the picture within 25 ms; reordering says before what it would break; *Apply* says what is given up and undo brings it back; every step the old app's scenes hold opens in it.
 
+**First part built:** the list with moving, copying, repeating, deleting, naming, switching off and searching, and the way from a click in the view to the step. How it works: DESIGN.md, *The step list*. **Left:** red for a step whose face is gone, with *Attach Again*; off in the view or in renders alone; the part as it was after a step; *Apply* with a way back; what each step costs; the 25 ms on a real card.
+
 ### 7. Cages
 
 *A person can* pull any corner anywhere, and build with loop cuts, knife, bridge, fill and merge.
@@ -627,6 +634,8 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 ### 8. Origins, copies, order among objects
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
+
+*Built so far:* origins (O-008 to O-011, O-016, O-019). Following a feature (O-009, *Follow*) comes with O-102, because the file has to keep it.
 
 *Passes if* setting an origin never moves anything a person sees, also in a turned, sized and mirrored family; Separate and Join give back the same picture; ten copies made by repeating stand in equal steps.
 
@@ -683,6 +692,8 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 *Passes if* measures on chance solids agree with a formula to 1e-9 of their size; a check of a part of 500 steps runs beside the window and can be stopped.
 
 ### 17. Brushes and strokes
+
+**Built:** the crate `strokes`, all that sculpting and paint stand on (DESIGN.md, *Brushes and strokes*). **Left:** the pen's pressure and tilt from Windows, and each move of the hand between two pictures; the ring on the surface, sizing by a drag, the settings with a strip to try them; brushes in the person's folder; pictures as tips; strokes in the scene file and the journal.
 
 *A person can* use a pen with pressure and tilt, size the brush by a drag, steady it, mirror it, shape its tip, save it, and find it again.
 

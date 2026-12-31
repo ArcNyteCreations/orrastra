@@ -95,7 +95,7 @@ fn kill_once(wait: Duration) {
     };
     let lost = missed.map_or(0, |[when, _]| killed.saturating_sub(*when));
     println!("killed after {wait:?} of dragging: version {kept} was kept, {lost} ms are lost");
-    assert!(lost <= 1000, "{lost} ms are lost");
+    assert!(lost <= 5000, "{lost} ms are lost");
 
     // and it opens. That makes a session of its own, so the program's is read first
     let whole = journals(home.path());

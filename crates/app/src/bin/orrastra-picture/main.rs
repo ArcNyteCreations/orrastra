@@ -235,15 +235,8 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     let (engine, shown, worked) = (engine.clone(), scene.clone(), results.clone());
     let work = move |job: &Arc<Job>| {
         let bench = engine.bench(job);
-        Parts::of(
-            &shown,
-            1,
-            time,
-            &worked,
-            &Surfaces::default(),
-            &Parts::default(),
-            &bench,
-        )
+        let (none, old) = (Arc::<Surfaces>::default(), Parts::default());
+        Ok(Parts::whole(&shown, 1, time, &worked, none, &old, &bench)?.0)
     };
     let after = move |made| drop(send.send(made));
     desk.jobs()

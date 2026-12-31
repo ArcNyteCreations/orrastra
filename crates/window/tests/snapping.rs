@@ -469,6 +469,137 @@ fn a_middle_on_the_far_side_is_not_there() {
     assert!(least > 0.1, "it is on it, {least:e} beside: {was:?}");
 }
 
+/// Where the shape itself stands.
+fn stands(scene: &Scene, label: &str) -> Matrix {
+    let id: Name = scene.called(label).next().unwrap().clone();
+    places(scene, Time::first(scene)).world(&id).unwrap()
+}
+
+/// With D, G and the arrows take the origin and leave the shape. It lands on the thing itself too.
+#[test]
+fn an_origin_is_moved_by_hand() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let (was, shape) = (frame(&s.now().scene, "Cube.001"), stands(&s.now().scene, "Cube.001"));
+    let mine = corner(&s, "Cube.001", [1.0, -1.0, 1.0]);
+    s.go(view(&s).middle());
+    s.key("Shift+Tab");
+    s.key("D");
+    assert!(s.window.look().only_origins);
+    s.key("G");
+    let on = over(&mut s, mine);
+    photo(&mut s, &mut camera, "origin-by-hand");
+    s.click(on);
+    s.until(|n| far(frame(&n.scene, "Cube.001").at, mine) < 1e-12);
+    assert!(stands(&s.now().scene, "Cube.001").same(&shape, 1.0), "the shape moved");
+    // turned by a number, and it has no size
+    turns(&mut s, &["R", "Z"]);
+    s.until(|n| frame(&n.scene, "Cube.001").turn != was.turn);
+    assert!(stands(&s.now().scene, "Cube.001").same(&shape, 1.0), "the shape turned");
+    s.key("S");
+    assert!(s.says("An origin has no size. Leave Only Origins to scale"));
+    // by an arrow, which is there without a tool in the hand, and all of a drag is one step
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube.001").turn == was.turn);
+    for _ in 0..20 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "origin-arrows");
+    let seen = s.window.look().view().camera;
+    let long = 60.0 / (f64::from(view(&s).h) / 2.0) * seen.half_at(mine);
+    let from = at(&mut s, [mine[0], mine[1], mine[2] + long]);
+    s.drag(from, [from[0], from[1] - 40.0]);
+    s.until(|n| frame(&n.scene, "Cube.001").at[2] > mine[2] + 1e-3);
+    assert!(stands(&s.now().scene, "Cube.001").same(&shape, 1.0));
+    s.key("Ctrl+Z");
+    s.until(|n| far(frame(&n.scene, "Cube.001").at, mine) < 1e-12);
+    s.key("Escape");
+    assert!(!s.window.look().only_origins);
+    // held down it is there only for as long
+    s.down = vec!["D".into()];
+    s.key("D");
+    assert!(s.window.look().only_origins);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    s.down.clear();
+    s.step(vec![]);
+    assert!(!s.window.look().only_origins);
+    // a tap stays one, however long the next picture takes
+    s.key("D");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    s.step(vec![]);
+    assert!(s.window.look().only_origins);
+}
+
+/// One click: on a face its Z goes out of it, for what is picked or else for what is clicked.
+#[test]
+fn an_origin_goes_where_a_click_says() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let (a, b) = (
+        corner(&s, "Cube", [1.0, 1.0, 1.0]),
+        corner(&s, "Cube", [-1.0, -1.0, 1.0]),
+    );
+    let middle = std::array::from_fn(|i| 0.5 * (a[i] + b[i]));
+    let out = {
+        let (a, b) = (
+            corner(&s, "Cube", [1.0, 1.0, 1.0]),
+            corner(&s, "Cube", [1.0, 1.0, -1.0]),
+        );
+        orrastra_scene::unit(minus(a, b)).unwrap()
+    };
+    let shapes = |n: &State| ["Cube", "Cube.001"].map(|label| stands(&n.scene, label));
+    let before = shapes(&s.now());
+    for picked in ["Cube.001", ""] {
+        let label = if picked.is_empty() { "Cube" } else { picked };
+        if picked.is_empty() {
+            s.window.desk().run("select_none", []);
+            s.until(|n| n.picked.is_empty());
+        }
+        s.window.look().aim = Some(orrastra_core::Aim::Origin);
+        let on = over(&mut s, middle);
+        photo(&mut s, &mut camera, "origin-click");
+        s.click(on);
+        s.until(|n| far(frame(&n.scene, label).at, middle) < 1e-9);
+        let z = frame(&s.now().scene, label).apart().unwrap().0.map(|row| row[2]);
+        assert!(far(z, out) < 1e-7, "{z:?} is not {out:?}");
+        let now = shapes(&s.now());
+        assert!(now.iter().zip(&before).all(|(a, b)| a.same(b, 1.0)), "something moved");
+    }
+}
+
+/// A pinned pivot outlives another selection, and becomes the origin when asked to.
+#[test]
+fn a_pivot_is_pinned_and_made_the_origin() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let to = [1.0, 2.0, 3.0];
+    let window = |s: &mut Stage, id: &str| {
+        let orrastra_core::Run::Window(run) = orrastra_core::command(id).unwrap().run else {
+            panic!("it is done by the window");
+        };
+        run(s.window.look(), &Default::default());
+    };
+    s.window.look().pivot_at = Some(to);
+    window(&mut s, "pin_pivot");
+    pick(&mut s, "Cube");
+    s.step(vec![]);
+    assert_eq!(s.window.look().pivot_at, Some(to));
+    let shape = stands(&s.now().scene, "Cube");
+    s.go(view(&s).middle());
+    s.key("F3");
+    s.write("Origin to Pivot");
+    s.key("Return");
+    s.until(|n| far(frame(&n.scene, "Cube").at, to) < 1e-9);
+    assert!(stands(&s.now().scene, "Cube").same(&shape, 1.0));
+    window(&mut s, "pin_pivot");
+    pick(&mut s, "Cube.001");
+    s.step(vec![]);
+    assert_eq!(s.window.look().pivot_at, None);
+}
+
 /// Presses End, and what floats comes down onto what is under it. The bar then says how, and does it over another way; a script gets
 /// the same.
 #[test]

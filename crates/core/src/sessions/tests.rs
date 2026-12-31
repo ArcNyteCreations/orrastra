@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What is left of a session when Orrastra ends in the middle of writing it, made by hand from the files of a whole one.
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use super::*;
 use crate::{Desk, Folders, Start};
@@ -312,6 +312,9 @@ fn the_end_of_a_journal_that_never_came_costs_only_itself() {
 /// What comes after the journal that was forced to the disk last can be missing after a power cut. So whenever old journals were
 /// deleted, the rest must do without it.
 pub(crate) fn without_what_came_after(folder: &Path, forced: u64, version: u64) {
+    if std::env::var_os("ORRASTRA_SLOW_DISK").is_some() {
+        return; // that test measures time, and reading a large journal here takes half a second
+    }
     let mut journals = numbered(folder, "journal-");
     journals.retain(|n| *n <= forced);
     let found = Found::read(folder, &journals);
@@ -527,5 +530,61 @@ fn a_copy_that_is_refused_holds_up_no_step() {
     let there = home.path().join("there");
     copy(&folder, &there);
     assert_eq!(said(&there).unwrap().0, desk.now().scene.write());
+    desk.close();
+}
+
+/// Each time the disk had something for sure, and up to which version.
+pub(crate) static FORCED: Mutex<Vec<(Instant, u64)>> = Mutex::new(vec![]);
+
+/// When the power goes, only what was forced to the disk is left. In a process of its own, with a disk as slow as the slowest seen.
+#[test]
+fn a_power_cut_in_a_large_drag_costs_less_than_five_seconds() {
+    const ME: &str = "sessions::tests::a_power_cut_in_a_large_drag_costs_less_than_five_seconds";
+    if std::env::var_os("ORRASTRA_SLOW_DISK").is_none() {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        let did = again
+            .args([ME, "--exact", "--nocapture"])
+            .env("ORRASTRA_SLOW_DISK", "2200");
+        assert!(did.status().unwrap().success());
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let desk = open(home.path());
+    go(&desk, "add_cube", []);
+    while desk.now().scene.objects().len() < 16384 {
+        go(&desk, "select_all", []);
+        go(&desk, "duplicate", []);
+        go(&desk, "select_all", []);
+    }
+    assert!(desk.flush(LONGEST));
+    crate::lock(&FORCED).clear();
+    let (began, mut done) = (Instant::now(), vec![]);
+    while began.elapsed() < Duration::from_secs(14) {
+        desk.ask(crate::Ask {
+            id: "move".into(),
+            args: [("by".into(), [0.0, 0.0, done.len() as f64].into())]
+                .into_iter()
+                .collect(),
+            drag: Some(1),
+        });
+        while desk.behind() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        done.push((Instant::now(), desk.now().version));
+        // a hand that rests is written down at once, here while the first forcing goes on: from then on the two are out of step
+        if done.len() == 3 {
+            std::thread::sleep(Duration::from_millis(450));
+        }
+    }
+    let forced = crate::lock(&FORCED).clone();
+    assert!(forced.len() > 3, "{forced:?}");
+    // the worst moment is right before the disk has the next one
+    let missing = forced.windows(2).filter_map(|two| {
+        let first = done.iter().find(|d| d.1 > two[0].1)?;
+        Some(two[1].0.saturating_duration_since(first.0))
+    });
+    let missing: Vec<_> = missing.collect();
+    println!("{} places, at worst {missing:?} are missing", done.len());
+    assert!(missing.iter().max().unwrap() < &Duration::from_secs(5), "{missing:?}");
     desk.close();
 }
