@@ -338,7 +338,7 @@ impl Inside {
             Drawn::New { start, .. } => start.clone().expect("it was found above"),
             Drawn::Other(_, ruler, _) => ruler.start.clone(),
         };
-        if d.clicked && (ui.key("Enter") || ui.key("NumpadEnter")) {
+        if d.clicked && ui.key("Return") {
             self.make(Draft::Ruler(Box::new(alone(of_its_own(start)))), parts);
             return None;
         }

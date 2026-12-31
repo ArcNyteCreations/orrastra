@@ -537,7 +537,7 @@ fn rulers_are_drawn_changed_and_taken_out_by_hand() {
     let low = corner(&s, "Cube.001", [1.0, 1.0, -1.0]);
     let on = over(&mut s, mix(b, low, 0.3));
     s.click(on);
-    s.key("Enter");
+    s.key("Return");
     s.until(|n| many(n) == 3);
     is(&rulers(&mut s)[2], "length", 0.5);
     let on = over(&mut s, on_top(0.4, 0.6));
