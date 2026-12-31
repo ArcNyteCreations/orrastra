@@ -60,7 +60,7 @@ fn the_picture_engine_shows_the_same() {
         ("dots", points, true),
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
-        let subject = parts.subject(&scene).unwrap();
+        let subject = parts.subject(&scene, &desk.engine().results("view")).unwrap().0;
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         let marched = subject.forms.iter().filter(|f| marched(f)).count();
         let (forms, of_steps) = if name == "faces" { (3, 1) } else { (1, 0) };
@@ -152,7 +152,7 @@ fn the_picture_engine_takes_a_million_copies() {
     ];
     let scene = wired(&nodes, &["ground.geometry all.points", "box.geometry all.things"]);
     let parts = made(&desk, &scene, &Parts::default()).0;
-    let subject = parts.subject(&scene).unwrap();
+    let subject = parts.subject(&scene, &desk.engine().results("view")).unwrap().0;
     println!("{} things", subject.things.len());
     assert!(subject.things.len() >= 1_000_000);
     assert_eq!(subject.forms.len(), 1);

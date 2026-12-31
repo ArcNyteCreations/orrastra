@@ -76,6 +76,23 @@ pub fn standing(z: V3, x: Option<V3>) -> Option<Turn> {
     Some(flipped(&[x, across(z, x), z]))
 }
 
+/// The shortest turn from one way to another, both of length 1.
+pub fn onto(from: V3, to: V3) -> Turn {
+    let half = unit(plus(from, to)).unwrap_or_else(|| {
+        // half a turn, about any way across
+        let least = (0..3)
+            .min_by(|a, b| from[*a].abs().total_cmp(&from[*b].abs()))
+            .unwrap_or(0);
+        let one = std::array::from_fn(|i| f64::from(u8::from(i == least)));
+        unit(across(from, one)).unwrap_or(from)
+    });
+    // two mirrors make a turn: across the first way, then across the one halfway
+    let mirror = |n: V3| -> Turn {
+        std::array::from_fn(|r| std::array::from_fn(|c| f64::from(u8::from(r == c)) - 2.0 * n[r] * n[c]))
+    };
+    after(&mirror(half), &mirror(from))
+}
+
 pub fn flipped(a: &Turn) -> Turn {
     std::array::from_fn(|r| std::array::from_fn(|c| a[c][r]))
 }

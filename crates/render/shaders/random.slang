@@ -12,7 +12,7 @@ module random;
 public static const uint IN_PIXEL = 0;       // where in the pixel
 public static const uint IN_LENS = 1;        // where on the lens
 public static const uint IN_SHUTTER = 2;     // when
-public static const uint WHICH_LAMP = 3;     // x: which lamp
+public static const uint WHICH_LAMP = 3;     // x: which lamp. y: which part of a mixed material
 public static const uint ON_LAMP = 4;        // where on it
 public static const uint WHICH_WAY = 5;      // where a path goes on
 public static const uint WHICH_LAYER = 6;    // x: which part of a material it takes. y: whether it goes on at all

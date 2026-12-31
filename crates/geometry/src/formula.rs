@@ -3,7 +3,7 @@
 //! formulas. It is worked out where it is used, a block of rows at a time, with 32-bit numbers as in the old app and later
 //! on the card.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -148,6 +148,12 @@ pub(crate) struct Asked {
 /// Two are the same when they are one thing in memory.
 pub struct Shared<T: ?Sized>(pub(crate) Arc<T>);
 
+impl<T: ?Sized> Shared<T> {
+    pub fn held(&self) -> &Arc<T> {
+        &self.0
+    }
+}
+
 impl<T: ?Sized> Clone for Shared<T> {
     fn clone(&self) -> Self {
         Shared(self.0.clone())
@@ -242,6 +248,12 @@ impl Drop for Term {
                 Step::Look(asked, _) => inside(Arc::into_inner(asked.0).map(|a| a.asks).unwrap_or_default()),
             }
         }
+    }
+}
+
+impl std::fmt::Debug for Formula {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a formula of {} steps", Formula::long(std::slice::from_ref(self)))
     }
 }
 
@@ -384,6 +396,18 @@ impl Formula {
             Step::Attribute(name, _) => Some(name),
             _ => None,
         }
+    }
+
+    /// The attributes these read that are 0 where there is none of the name.
+    pub fn attributes(all: &[Formula]) -> BTreeSet<Arc<str>> {
+        let read = |f: &Formula| match &f.term.step {
+            Step::Attribute(name, without) => {
+                let nothing = without.everywhere().is_some_and(|x| x.iter().all(|x| *x == 0.0));
+                nothing.then(|| name.clone())
+            }
+            _ => None,
+        };
+        steps(all).iter().filter_map(read).collect()
     }
 
     /// Fails when it can't be worked out, or has become too long to work with.

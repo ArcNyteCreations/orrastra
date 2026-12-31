@@ -3,9 +3,9 @@
 
 mod stage;
 
-use orrastra_core::State;
+use orrastra_core::{Script, State};
 use orrastra_nodes::{Time, places};
-use orrastra_scene::{Matrix, Name, Scene, V3, minus};
+use orrastra_scene::{Matrix, Name, Scene, V3, Value, minus};
 use orrastra_ui::{Button, Event, Rect, rect};
 use stage::{Camera, Stage};
 
@@ -593,4 +593,290 @@ fn a_pivot_is_pinned_and_made_the_origin() {
     pick(&mut s, "Cube.001");
     s.step(vec![]);
     assert_eq!(s.window.look().pivot_at, None);
+}
+
+/// Presses End, and what floats comes down onto what is under it. The bar then says how, and does it over another way; a script gets
+/// the same.
+#[test]
+fn a_dropped_thing_lands_on_what_is_below() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let desk = s.window.desk().clone();
+    desk.run("move", [("by", [-0.4, 2.3, 2.0].into())]);
+    s.until(|n| frame(&n.scene, "Cube.001").at[2] > 1.5);
+    let was = frame(&s.now().scene, "Cube.001").at;
+    let plate = frame(&s.now().scene, "Cube");
+    let up = plate.turn.map(|row| row[2] / 0.4);
+    let over = |p: V3| (0..3).map(|k| (p[k] - plate.at[k]) * up[k]).sum::<f64>();
+    let top = over(corner(&s, "Cube", TOP));
+    photo(&mut s, &mut camera, "drop-before");
+
+    s.go(view(&s).middle());
+    s.key("End");
+    s.until(|n| frame(&n.scene, "Cube.001").at != was);
+    // a corner of it touches the plate, and none is in it
+    let lowest = |s: &Stage| {
+        let corners = (0..4).map(|k| {
+            corner(
+                s,
+                "Cube.001",
+                [0, 1]
+                    .map(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 })
+                    .into_iter()
+                    .chain([-1.0])
+                    .collect::<Vec<f64>>()
+                    .try_into()
+                    .unwrap(),
+            )
+        });
+        corners.map(over).fold(f64::MAX, f64::min) - top
+    };
+    assert!(lowest(&s).abs() < 1e-9, "{:e} off", lowest(&s));
+    let level = frame(&s.now().scene, "Cube.001");
+    assert_eq!([level.at[0], level.at[1]], [was[0], was[1]]);
+    photo(&mut s, &mut camera, "drop-below");
+
+    // the same step, now standing square on it
+    let how = Value::Map([("align".into(), true.into())].into_iter().collect());
+    desk.run("adjust_last", [("inputs", how)]);
+    s.until(|n| frame(&n.scene, "Cube.001").turn != level.turn);
+    let stands = frame(&s.now().scene, "Cube.001").turn.map(|row| row[2] / 0.5);
+    assert!(far(stands, up) < 1e-9, "{stands:?} instead of {up:?}");
+    assert!(lowest(&s).abs() < 1e-9, "{:e} off", lowest(&s));
+    photo(&mut s, &mut camera, "drop-aligned");
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube.001").at == was);
+
+    // away from the eye: it is as far to the side in the view as before
+    s.key("Shift+End");
+    s.until(|n| frame(&n.scene, "Cube.001").at != was);
+    let look = s.window.look().view().camera;
+    let [before, after] = [was, frame(&s.now().scene, "Cube.001").at].map(|p| look.place(p));
+    assert!((0..2).all(|k| (before[k] - after[k]).abs() < 1e-9) && after[2] > before[2]);
+    photo(&mut s, &mut camera, "drop-behind");
+
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube.001").at == was);
+    let script = Script {
+        code: "app.drop_to_floor(objects='Cube.001')".into(),
+        ..Script::default()
+    };
+    assert!(desk.python().wait(&desk, script));
+    s.until(|n| frame(&n.scene, "Cube.001").at[2] < was[2]);
+    let floor = corner(&s, "Cube.001", [-1.0; 3])[2];
+    assert!(floor.abs() < 1e-14, "{floor:e} over the floor");
+}
+
+/// Quick hands, a script beside them, and things that are elsewhere at another frame.
+#[test]
+fn drops_get_out_of_each_others_way() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    desk.run("move", [("by", [0.3, 0.2, 4.0].into())]);
+    desk.run("rotate", [("by", [10.0, 20.0, 5.0].into())]);
+    let lowest = |s: &Stage| {
+        let all = (0..8).map(|k| corner(s, "Cube", [0, 1, 2].map(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 })));
+        all.map(|p| p[2]).fold(f64::MAX, f64::min)
+    };
+    let lies = |s: &Stage| lowest(s).abs() < 1e-8;
+    let is_bad = |s: &Stage| s.window.desk().messages().iter().any(|m| m.bad);
+    s.until(|n| n.scene.objects().len() == 1 && frame(&n.scene, "Cube").at[2] > 3.0);
+
+    // a second change in the strip goes on from the first, which has not landed yet
+    desk.run("drop_onto_below", []);
+    desk.run("drop_onto_below", []);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "drop_onto_below"));
+    assert!(lies(&s), "{}", lowest(&s));
+    for how in ["align", "together"] {
+        let how = Value::Map([(how.into(), true.into())].into_iter().collect());
+        desk.run("adjust_last", [("inputs", how)]);
+    }
+    let is_on = |n: &State, name: &str| {
+        let last = n.last.as_ref().unwrap();
+        last.args.0.get(name) == Some(&Value::Bool(true))
+    };
+    s.until(|n| is_on(n, "together"));
+    assert!(is_on(&s.now(), "align") && !is_bad(&s));
+
+    // a script never ends with the hand's drop, nor puts things into the floor because of it
+    desk.run("move", [("by", [0.0, 0.0, 3.0].into())]);
+    s.until(|n| frame(&n.scene, "Cube").at[2] > 3.0);
+    let (to, code) = (
+        desk.clone(),
+        "for i in range(4):\n    app.drop_to_floor(objects='Cube')\n",
+    );
+    let script = std::thread::spawn(move || {
+        let script = Script {
+            code: code.into(),
+            ..Script::default()
+        };
+        to.python().wait(&to, script)
+    });
+    while !script.is_finished() {
+        desk.run("drop_onto_below", []);
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    s.until(|n| frame(&n.scene, "Cube").at[2] < 1.0);
+    assert!(lies(&s), "{}", lowest(&s));
+    let all = desk.messages();
+    assert!(
+        !all.iter()
+            .any(|m| m.text.contains("closed") || m.text.contains("stopped"))
+    );
+
+    // with keys, it lands at the frame it was dropped at and stays elsewhere at another
+    desk.run("move", [("by", [0.0, 0.0, 3.0].into())]);
+    for frame in [1.0, 20.0] {
+        desk.run("insert_key", [("frame", frame.into())]);
+    }
+    let high = |n: &State, frame: f64| {
+        let id: Name = n.scene.called("Cube").next().unwrap().clone();
+        let time = Time {
+            frame,
+            ..Time::first(&n.scene)
+        };
+        places(&n.scene, time).frame(&id).unwrap().at[2]
+    };
+    s.until(|n| high(n, 20.0) > 3.0);
+    let was = high(&s.now(), 1.0);
+    desk.run("drop_onto_below", [("frame", 20.0.into())]);
+    s.until(|n| high(n, 20.0) < 1.0);
+    assert_eq!(high(&s.now(), 1.0), was);
+}
+
+/// How high a place is over a plane.
+fn off(plane: (V3, V3), p: V3) -> f64 {
+    let out = orrastra_scene::turned(plane.1).map(|row| row[2]);
+    (0..3).map(|i| (p[i] - plane.0[i]) * out[i]).sum()
+}
+
+/// A face picked by hand is the work plane with one key, and the view looks straight onto it. Then a corner beside a plane counts where it
+/// lies in it.
+#[test]
+fn the_work_plane_goes_by_what_is_picked() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let tops = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0], [1.0, -1.0, 1.0]].map(|c| corner(&s, "Cube", c));
+    pick(&mut s, "Cube");
+    s.go(view(&s).middle());
+    s.key("Tab");
+    let on: V3 = std::array::from_fn(|i| 0.4 * tops[0][i] + 0.6 * tops[1][i]);
+    let on = over(&mut s, on);
+    s.click(on);
+    s.until(|n| n.parts.len() == 1 && n.parts[0].kind() == "face");
+    s.key("Alt+W");
+    s.until(|n| n.scene.plane().is_some());
+    let plane = s.now().scene.plane().unwrap();
+    for p in tops {
+        assert!(off(plane, p).abs() < 1e-9, "{p:?} is {:e} off", off(plane, p));
+    }
+    for _ in 0..40 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let look = s.window.look().view().camera;
+    let deep = tops.map(|p| look.place(p)[2]);
+    assert!(
+        look.flat && (deep[0] - deep[1]).abs() < 1e-9 && (deep[0] - deep[2]).abs() < 1e-9,
+        "{deep:?}"
+    );
+    photo(&mut s, &mut camera, "plane-by-face");
+}
+
+#[test]
+fn places_beside_the_work_plane_count_in_it() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let how = |s: &mut Stage, id: &str| {
+        let orrastra_core::Run::Window(does) = orrastra_core::command(id).unwrap().run else {
+            panic!("it is done by the window");
+        };
+        does(s.window.look(), &Default::default());
+    };
+    // without a plane it says so and does nothing
+    let refuses = orrastra_core::command("snap_onto_plane").unwrap().refuses;
+    assert!(refuses(&s.now()).is_some());
+    let plane = ([0.1, 0.2, 0.05], [8.0, -5.0, 0.0]);
+    let set = [("location", plane.0.into()), ("rotation", plane.1.into())];
+    s.window.desk().run("set_work_plane", set);
+    s.until(|n| n.scene.plane().is_some() && refuses(n).is_none());
+    how(&mut s, "snap_onto_plane");
+    let target = corner(&s, "Cube", TOP);
+    let out = orrastra_scene::turned(plane.1).map(|row| row[2]);
+    let high = off(plane, target);
+    assert!(high > 0.05, "{high}");
+    let in_it: V3 = std::array::from_fn(|i| target[i] - high * out[i]);
+    s.go(view(&s).middle());
+    s.key("Shift+Tab");
+    let was = frame(&s.now().scene, "Cube.001").at;
+    let mine = corner(&s, "Cube.001", [-1.0, -1.0, 1.0]);
+    s.key("G");
+    s.key("B");
+    let on = over(&mut s, mine);
+    s.click(on);
+    let on = over(&mut s, target);
+    photo(&mut s, &mut camera, "snap-laid");
+    s.click(on);
+    s.until(|n| frame(&n.scene, "Cube.001").at != was);
+    let now = corner(&s, "Cube.001", [-1.0, -1.0, 1.0]);
+    assert!(far(now, in_it) < 1e-12, "{now:?} is not {in_it:?}");
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube.001").at == was);
+    how(&mut s, "snap_onto_plane");
+
+    // where the front edge goes through a plane is a place of its own
+    let ends = [[1.0, -1.0, -1.0], TOP].map(|c| corner(&s, "Cube", c));
+    let plane = (std::array::from_fn(|i| target[i] - 0.15 * out[i]), plane.1);
+    let set = [("location", plane.0.into()), ("rotation", plane.1.into())];
+    s.window.desk().run("set_work_plane", set);
+    s.until(|n| n.scene.plane() == Some(plane));
+    let [a, b] = ends.map(|p| off(plane, p));
+    assert!(a < 0.0 && b > 0.0, "{a} {b}");
+    let there: V3 = std::array::from_fn(|i| ends[0][i] + (ends[1][i] - ends[0][i]) * a / (a - b));
+    hand(&mut s, "Cursor Tool");
+    let puts = |s: &mut Stage, camera: &mut Camera, there: V3, name: &str, says: &str| {
+        let on = over(s, there);
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let mut said = nodes.iter().filter_map(|n| n.1.label().or(n.1.value()));
+        assert!(said.any(|l| l.contains(says)), "it doesn't say {says}");
+        photo(s, camera, name);
+        s.click(on);
+        s.until(|n| n.scene.cursor().is_some_and(|(at, _)| far(at, there) < 1e-12));
+    };
+    puts(
+        &mut s,
+        &mut camera,
+        there,
+        "snap-crossing",
+        "Edge of Cube at the work plane",
+    );
+
+    // and where the shape is mirrored, though there is no point
+    s.key("Ctrl+Shift+W");
+    s.until(|n| n.scene.plane().is_none());
+    let desk = s.window.desk().clone();
+    let cube = s.now().scene.called("Cube").next().unwrap().clone();
+    let made_by = |n: &State| n.scene.objects().get(&cube).unwrap().node().unwrap().clone();
+    let first = made_by(&s.now());
+    let there = frame(&s.now().scene, "Cube").turn.map(|row| -0.2 * row[0]);
+    let [left, right] = [-1.0, 1.0].map(|x| corner(&s, "Cube", [x, -1.0, 1.0]));
+    let there: V3 = std::array::from_fn(|i| (left[i] + right[i]) / 2.0 + there[i]);
+    let on = [("type", "field_mirror"), ("source", &*first), ("output", "field")];
+    desk.run("add_node", on.map(|(name, value)| (name, value.into())));
+    s.until(|n| n.scene.wires().count() == 1);
+    let mirror = s.now().nodes[0].clone();
+    let set = [
+        ("node", Value::from(&*mirror)),
+        ("param", "center".into()),
+        ("value", [-0.2, 0.0, 0.0].into()),
+    ];
+    desk.run("set_node_param", set);
+    desk.run("show_node", [("node", (&*mirror).into()), ("object", (&*cube).into())]);
+    s.until(|n| made_by(n) == mirror);
+    puts(&mut s, &mut camera, there, "snap-mirror", "Edge of Cube at its mirror");
 }

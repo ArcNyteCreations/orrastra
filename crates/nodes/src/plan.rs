@@ -155,6 +155,11 @@ impl Spec {
         }
     }
 
+    /// It shows another scene.
+    pub fn is_link(&self) -> bool {
+        matches!(&self.how, How::Code { code, muted: false, .. } if code.reads.iter().any(|r| matches!(r, Reads::Scene(_))))
+    }
+
     pub fn facts(self: &Arc<Spec>) -> Arc<Spec> {
         let outputs = match &self.how {
             How::Code { kind, .. } => kind.outputs.len(),

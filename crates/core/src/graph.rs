@@ -289,8 +289,33 @@ impl Edit {
                 }
             });
         }
+        for (material, to, out) in self.fed_by(id) {
+            let carries = kind.outputs.iter().find(|o| *o.id == *out).map(|o| &o.carries);
+            let mut fits = kind.inputs.iter().filter(|i| Some(&i.carries) == carries);
+            let source = fits.find_map(|i| came.iter().find(|w| w.into == i.id && !w.muted()));
+            self.feed(&material, &to, source.map(|w| (&*w.from, &*w.out)));
+        }
         self.wires_into(id, Vec::clear);
         Ok(())
+    }
+
+    /// The materials that this node feeds: each with what of it, and by which output.
+    pub(crate) fn fed_by(&self, node: &str) -> Vec<(Name, Name, Name)> {
+        let materials = self.state.scene.materials().iter();
+        let feeds = materials.flat_map(|(id, m)| m.feeds().map(move |(to, from, out)| (id, to, from, out)));
+        let ours = feeds.filter(|(.., from, _)| *from == node);
+        ours.map(|(id, to, _, out)| (id.clone(), to.clone(), out.into()))
+            .collect()
+    }
+
+    /// Feeds a part of a material, or nothing any more.
+    pub(crate) fn feed(&mut self, material: &str, to: &str, from: Option<(&str, &str)>) {
+        let Some(old) = self.state.scene.materials().get(material) else {
+            return;
+        };
+        let mut material_now = orrastra_scene::Material::clone(old);
+        material_now.feed(to, from);
+        self.put_material(material, material_now);
     }
 
     /// Lets the objects that show one node show another.

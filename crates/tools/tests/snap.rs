@@ -84,6 +84,7 @@ fn landing(camera: &Camera, on: V3, to: &[Target], from: Option<V3>) -> Landing 
         reach: 12.0,
         to: Targets::of(to),
         from,
+        planes: &[],
     };
     let found = search.of_shape(&Twin::new(&plate()), &place(), &"plate".into());
     let all = search.sorted(found.near.into_iter().chain(found.known));
@@ -429,6 +430,7 @@ fn the_center_of_a_rim_faces_along_the_axis() {
                 reach: 40.0,
                 to: Targets::of(&[Target::Center]),
                 from: None,
+                planes: &[],
             };
             let found = search.of_shape(&Twin::new(&round), &place, &"round".into());
             let rims = [[0.0, 0.0, 0.4], [0.0, 0.0, -0.4]].map(|p| place.point(p));

@@ -302,7 +302,7 @@ fn move_origins(edit: &mut Edit, args: &Args) -> Result<()> {
     places::each(edit, args, |edit, id| {
         let (at, own) = (edit.frame_of(id).at, places::own_axes(edit, id));
         let by = orrastra_scene::way(&axes.unwrap_or(own), by);
-        let turn = facing.map(|facing| places::onto(own.map(|row| row[2]), facing));
+        let turn = facing.map(|facing| orrastra_scene::onto(own.map(|row| row[2]), facing));
         // what lands is `base`, and the origin turns about it
         let from = base.filter(|_| turn.is_some()).map_or([0.0; 3], |base| minus(at, base));
         let turned = turn.map_or([0.0; 3], |turn| minus(orrastra_scene::way(&turn, from), from));
