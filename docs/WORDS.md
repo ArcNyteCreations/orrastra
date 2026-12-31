@@ -117,6 +117,8 @@ wrong way costs a reader more than no name at all.
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
 | crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
+| plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |
+| wire (in the picture engine), `Kind::is_wire` | A line or a dot, as thick as a pixel or two wherever it is | A wire between nodes |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |

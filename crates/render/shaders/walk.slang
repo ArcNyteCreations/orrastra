@@ -7,11 +7,16 @@ import field;
 import paths;
 import subject;
 import forms;
+import plain;
 
 // So much of a march is done at once. What a ray meets in a thing depends on the ray and the thing alone only because these are the same
 // everywhere: a march that stops starts again a little differently.
 public static const uint MARCH_LOOKS = 96;
 public static const uint MARCH_SOLIDS = 512;
+
+// Boxes in triangles, lines or dots that are looked at in one go.
+public static const uint PLAIN_BOXES = 256;
+static const uint LEAST_NUMBER = 0x00800000;
 
 public interface IWalk
 {
@@ -43,7 +48,15 @@ public bool walk(Subject* s, Asked a, inout Met met, inout Stand stand, uint box
         float enter = max(max(n.x, max(n.y, n.z)), a.near), leave = min(min(x.x, min(x.y, x.z)), met.far);
         bool outside = enter > leave + 1.0e-6 * abs(leave);
         if (!outside && node.thing == NONE) { stand.at++; continue; }
-        if (!outside)
+        if (!outside && is_plain(s.forms[thing_at(s, node.thing, a.time).form].kind))
+        {
+            // where it stands in there is a number of a box, kept as the bits of a plain number above 0
+            uint at = stand.reached < 0.0 ? 0 : asuint(stand.reached) - LEAST_NUMBER;
+            bool done = meet_plain(s, page_of(s, node.thing), node.thing, a, met, at, PLAIN_BOXES);
+            if (a.any && met.thing != NONE) return true;
+            if (!done) { stand.reached = asfloat(at + LEAST_NUMBER); continue; }
+        }
+        else if (!outside)
         {
             Marched m = meet_thing(s, node.thing, a, met.far, stand.reached, MARCH_LOOKS, MARCH_SOLIDS);
             if (m.how == MET && is_nearer(m.far, node.thing, met))

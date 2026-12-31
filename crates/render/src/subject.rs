@@ -6,6 +6,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_field::{Cells, Packed, Recipe, V3};
 
+use crate::plain::Plain;
+
 /// A place: three rows that bring a point of a form's own space to the world, in meters.
 pub type Rows = [[f64; 4]; 3];
 
@@ -21,6 +23,8 @@ pub struct Form {
     /// The box around it. It should be 100 to 1,000 units long: then the card's numbers are fine enough for it.
     pub low: V3,
     pub high: V3,
+    /// Of triangles, lines and dots, which have no steps: [`Form::plain`].
+    pub plain: Option<Plain>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +32,9 @@ pub enum Kind {
     Recipe,
     Cone,
     Torus,
+    Triangles,
+    Lines,
+    Dots,
 }
 
 impl Form {
@@ -45,6 +52,7 @@ impl Form {
             cells,
             low,
             high,
+            plain: None,
         }))
     }
 }
@@ -100,6 +108,9 @@ pub struct View {
 }
 
 impl View {
+    /// The eye is no farther from [`View::middle`].
+    pub(crate) const OFF_MIDDLE: f32 = 56.0;
+
     /// The point the card counts from. It is near the eye, where its numbers have to be finest, and stays the same for small moves.
     pub(crate) fn middle(&self) -> [f64; 3] {
         self.at.map(|x| (x / 64.0).round() * 64.0)

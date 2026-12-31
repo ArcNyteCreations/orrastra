@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step};
+use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step, Tree, V3};
 
-use crate::subject::{Form, Material, Rows, Subject, Sun, Thing, View};
+use crate::plain::Point;
+use crate::subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};
 
 /// A block around its middle, from half its sides.
 pub fn block(half: [f32; 3]) -> Solid {
@@ -36,6 +37,60 @@ pub fn recipe(solids: &[(Solid, Join)]) -> Recipe {
         steps: solids.iter().map(step).collect(),
         ..Default::default()
     }
+}
+
+/// Triangles, lines or dots, each with a facing of its points or none.
+pub fn plain(kind: Kind, points: &[(V3, Option<V3>)], corners: &[u32]) -> Result<Form> {
+    let points: Vec<Point> = points.iter().map(|(at, up)| Point::new(*at, *up)).collect();
+    let boxes = corners.chunks(kind.corners()).map(|all| {
+        let all = all.iter().map(|c| points[*c as usize].at);
+        all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
+            [
+                std::array::from_fn(|k| low[k].min(p[k])),
+                std::array::from_fn(|k| high[k].max(p[k])),
+            ]
+        })
+    });
+    let tree = Tree::new(&boxes.collect::<Vec<_>>(), &|| Ok(()))?;
+    Form::plain(kind, &points, corners, &tree)?.context("nothing of it")
+}
+
+/// A ball of triangles, `around` of them from one side to the other.
+pub fn ball(radius: f32, around: u32, smooth: bool) -> Result<Form> {
+    let (wide, high) = (2 * around, around);
+    let mut points = vec![];
+    for i in 0..=high {
+        for k in 0..wide {
+            let (up, turn) = (
+                std::f32::consts::PI * i as f32 / high as f32,
+                std::f32::consts::TAU * k as f32 / wide as f32,
+            );
+            let way = [up.sin() * turn.cos(), up.sin() * turn.sin(), up.cos()];
+            points.push((way.map(|x| x * radius), smooth.then_some(way)));
+        }
+    }
+    let mut corners = vec![];
+    for i in 0..high {
+        for k in 0..wide {
+            let at = |i: u32, k: u32| i * wide + k % wide;
+            // at its two ends there is only one point
+            if i > 0 {
+                corners.extend([at(i, k), at(i + 1, k), at(i, k + 1)]);
+            }
+            if i + 1 < high {
+                corners.extend([at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)]);
+            }
+        }
+    }
+    // all points at an end are the same one
+    corners.iter_mut().for_each(|c| {
+        if *c < wide {
+            *c = 0;
+        } else if *c >= high * wide {
+            *c = high * wide;
+        }
+    });
+    plain(Kind::Triangles, &points, &corners)
 }
 
 /// Not turned, with so many meters for each unit of the form.
@@ -151,6 +206,58 @@ pub fn low_sun() -> Result<(Subject, View)> {
     Ok((subject(&[floor, plate], things, sun)?, view))
 }
 
+/// What has no recipe: balls of triangles, round and flat, stretched and mirrored, a coil of lines and a cloud of dots, among recipes.
+/// `around` is how many triangles a ball has from one side to the other, and `many` how many lines and dots there are in each.
+pub fn mixed(around: u32, many: u32) -> Result<(Subject, View)> {
+    let floor = recipe(&[(block([500.0, 500.0, 5.0]), Join::Add)]);
+    let brick = recipe(&[(block([300.0, 200.0, 300.0]), Join::Add)]);
+    let coil = |i: u32| {
+        let turn = i as f32 * 0.4;
+        let up = 500.0 * i as f32 / many as f32 - 250.0;
+        [250.0 * turn.cos(), 250.0 * turn.sin(), up]
+    };
+    let line: Vec<_> = (0..many).map(|i| (coil(i), None)).collect();
+    let ends: Vec<u32> = (0..many - 1).flat_map(|i| [i, i + 1]).collect();
+    let cloud: Vec<_> = (0..many)
+        .map(|i| {
+            (
+                std::array::from_fn(|k| 500.0 * some(3 * i + k as u32) as f32 - 250.0),
+                None,
+            )
+        })
+        .collect();
+    let dots: Vec<u32> = (0..many).collect();
+    let mut things = vec![(0, upright([0.0, 0.0, -0.1], 0.02))];
+    for i in 0..30 {
+        let at = [f64::from(i % 6) * 1.4 - 3.5, f64::from(i / 6) * 1.5 - 3.0, 0.3];
+        let mut place = upright(at, 0.001);
+        // turned, stretched and mirrored a little more each time
+        let (sin, cos) = (f64::from(i) * 0.7).sin_cos();
+        let size = 0.001 * (1.0 + 0.02 * f64::from(i)) * if i % 4 == 3 { -1.0 } else { 1.0 };
+        (place[0][0], place[0][1]) = (cos * size, -sin * 0.001);
+        (place[1][0], place[1][1]) = (sin * size, cos * 0.001);
+        things.push((1 + i % 5, place));
+    }
+    let view = look([5.0, -7.5, 3.0], [0.0, 0.0, 0.2], 0.4);
+    let mut subject = subject(&[floor, brick], things, NOON)?;
+    for form in [
+        ball(300.0, around, true)?,
+        ball(300.0, around, false)?,
+        plain(Kind::Lines, &line, &ends)?,
+        plain(Kind::Dots, &cloud, &dots)?,
+    ] {
+        subject.forms.push(Arc::new(form));
+        subject.materials.push(Material { color: [0.7, 0.4, 0.3] });
+    }
+    Ok((subject, view))
+}
+
+/// Comes from chance, and is always the same: from 0 to 1.
+pub fn some(i: u32) -> f64 {
+    let x = i.wrapping_mul(0x9E37_79B9);
+    f64::from((x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B) >> 8) / f64::from(1 << 24)
+}
+
 /// So many plates one behind the other, each with a slot, and the eye looks through all the slots: rays through many boxes that hit
 /// nothing.
 pub fn slots(many: u32) -> Result<(Subject, View)> {
@@ -182,11 +289,6 @@ pub fn leaves(many: u32) -> Result<(Subject, View)> {
         off.place = Place::on([250.0 * side, 200.0, 0.0], [0.0, 0.0, 1.0], [0.8, -0.6 * side, 0.0]);
         leaf.push((off, Join::Cut));
     }
-    // comes from chance, and is always the same
-    let some = |i: u32| {
-        let x = i.wrapping_mul(0x9E37_79B9);
-        f64::from((x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B) >> 8) / f64::from(1 << 24)
-    };
     let things = (0..many).map(|i| {
         let at: [f64; 3] = std::array::from_fn(|k| (some(6 * i + k as u32) - 0.5) * [3.0, 3.0, 2.0][k]);
         let (a, b) = (some(6 * i + 3) * std::f64::consts::TAU, some(6 * i + 4) * 1.2);

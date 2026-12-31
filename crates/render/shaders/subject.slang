@@ -9,10 +9,13 @@ import paths;
 public static const uint RECIPE = 0;
 public static const uint CONE = 1;
 public static const uint TORUS = 2;
+public static const uint TRIANGLES = 3;              // these three are in plain.slang
+public static const uint LINES = 4;
+public static const uint DOTS = 5;
 
 public struct Form
 {
-    public Field field;                      // or, for a cone or a torus, only its one step: see Round
+    public Field field;                      // for a cone or a torus, only its one step: see Round. For triangles, lines and dots: see Plain
     public float3 low; public uint kind;     // the box around it
     public float3 high; public uint spare;
 };
@@ -57,8 +60,12 @@ public struct Subject
     public float3 sun; public float sun_wide;       // the way to it; the cosine of half the angle it is wide
     public float3 sunlight;                         // what falls on a surface that faces it; 0: no sun
     public uint spare;
-    public float3 sky; public uint spare2;          // the same from everywhere
+    public float3 sky;                              // the same from everywhere
+    public float wire_wide;                         // half of how thick lines are, and how much more with each meter from the eye
+    public float3 eye; public float wire_grows;
 };
+
+public static const float DOT = 1.5;            // so much thicker than a line a dot is
 
 // A ray that is asked what it meets.
 public struct Asked

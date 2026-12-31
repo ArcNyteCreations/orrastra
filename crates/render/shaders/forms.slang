@@ -5,6 +5,7 @@ module forms;
 import field;
 import paths;
 import subject;
+import plain;
 
 struct Round { float4 x, y, z, numbers; };
 
@@ -100,8 +101,9 @@ public Touched touched(Subject* s, Asked a, Met m)
 {
     Thing t = thing_at(s, m.thing, a.time);
     Form* f = s.forms + t.form;
-    Inner i = inner(t, f, a);
     Touched o;
+    if (is_plain(f.kind)) { touch_plain(s, a, m, o.at, o.own, o.up, o.off); return o; }
+    Inner i = inner(t, f, a);
     o.own = i.from + i.way * (m.far * i.scale - i.enter);
     float3 up = f.kind == RECIPE ? facing(f.field, o.own, i.way) : round_facing(f, o.own);
     up = t.back[0] * up.x + t.back[1] * up.y + t.back[2] * up.z;

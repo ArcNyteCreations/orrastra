@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use anyhow::Result;
-use bytemuck::{Pod, Zeroable};
 use orrastra_field::{Tree, V3, add, cross, dot, scale, sub};
+
+pub use orrastra_render::Point as MeshPoint;
+use orrastra_render::{Form, Kind};
 
 use crate::body::{Beam, Seen};
 
@@ -20,29 +22,6 @@ pub enum MeshKind {
     Dots = 1,
     Lines = 2,
     Triangles = 3,
-}
-
-/// As the card reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-#[repr(C)]
-pub struct MeshPoint {
-    pub at: V3,
-    normal: u32,
-}
-
-impl MeshPoint {
-    /// Without a normal its triangles look flat.
-    pub fn new(at: V3, normal: Option<V3>) -> MeshPoint {
-        // on an octahedron whose lower half is unfolded to a square
-        let packed = normal.map(|n| {
-            let [x, y, z] = scale(n, 1.0 / n.iter().map(|x| x.abs()).sum::<f32>().max(f32::MIN_POSITIVE));
-            let fold = |a: f32, b: f32| if z < 0.0 { (1.0 - b.abs()).copysign(a) } else { a };
-            let [x, y] = [fold(x, y), fold(y, x)].map(|x| (x * 32767.0).round() as i16 as u16);
-            u32::from(x) | u32::from(y) << 16
-        });
-        let normal = packed.unwrap_or(0x8000_8000);
-        MeshPoint { at, normal }
-    }
 }
 
 /// A ray, and how far beside it a line or a dot is still met: so far where it starts, and so much more for each length along it.
@@ -140,6 +119,18 @@ impl Mesh {
             kind,
             tree,
         }
+    }
+
+    /// What the picture engine makes of it.
+    pub(crate) fn form(&self) -> Option<Form> {
+        let kind = match self.kind {
+            MeshKind::Triangles => Kind::Triangles,
+            MeshKind::Lines => Kind::Lines,
+            MeshKind::Dots => Kind::Dots,
+        };
+        Form::plain(kind, &self.points, &self.corners, &self.tree)
+            .ok()
+            .flatten()
     }
 
     pub(crate) fn data(&self) -> [&[u8]; 2] {

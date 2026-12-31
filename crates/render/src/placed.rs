@@ -9,6 +9,7 @@ use orrastra_field::V3;
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
 
 use crate::paths::{Field, FormOnCard, Page, SubjectOnCard, ThingOnCard};
+use crate::plain::{PlainThere, Wires};
 use crate::programs::First;
 use crate::subject::{Kind, Rows, Subject};
 use crate::tree::{NONE, Node, Tree};
@@ -22,13 +23,21 @@ pub(crate) struct SubjectThere {
     pub told: SubjectOnCard,
     pub middle: [f64; 3],
     pub bytes: u64,
+    /// How thick lines and dots may get before their boxes are too small. None without any.
+    wires: Option<Wires>,
+    _plain: PlainThere,
     _held: Vec<Buffer>,
     _trees: Vec<PlacedTree>,
     _box: Option<BoxTree>,
 }
 
 impl SubjectThere {
-    /// `most` is how many things a page holds.
+    /// Whether it is good for lines this thick.
+    pub fn holds(&self, wires: &Wires) -> bool {
+        self.wires.is_none_or(|w| w.holds(wires))
+    }
+
+    /// `most` is how many things a page holds, and `wires` how thick lines may get.
     pub fn new(
         card: &Arc<Card>,
         turns: &mut Turns,
@@ -36,6 +45,7 @@ impl SubjectThere {
         subject: &Subject,
         middle: [f64; 3],
         most: usize,
+        wires: Wires,
     ) -> Result<SubjectThere> {
         let mut held = vec![];
         let mut send = |turns: &mut Turns, what: &[u8]| -> Result<u64> {
@@ -46,6 +56,7 @@ impl SubjectThere {
         };
 
         // the steps of all forms one after the other, and the cells
+        let plain = PlainThere::new(card, turns, &subject.forms)?;
         let (mut steps, mut forms, mut cells) = (vec![], Vec::with_capacity(subject.forms.len()), 0);
         for form in &subject.forms {
             let field = Field {
@@ -70,8 +81,8 @@ impl SubjectThere {
         }
         let steps = send(turns, &steps)?;
         let room = Buffer::new(card, cells.max(1), Memory::Card)?;
-        for form in &mut forms {
-            form.field.steps += steps;
+        for (form, plain) in forms.iter_mut().zip(&plain.at) {
+            form.field.steps = plain.unwrap_or(form.field.steps + steps);
             form.field.cells += room.address();
         }
         let forms_at = send(turns, bytemuck::cast_slice(&forms))?;
@@ -98,7 +109,22 @@ impl SubjectThere {
                 material: thing.material,
                 id: thing.id,
             });
-            let (around, rows) = box_of(&thing.place, middle, form.low, form.high);
+            let (mut around, mut rows) = box_of(&thing.place, middle, form.low, form.high);
+            if form.kind.is_wire() {
+                let thick = wires.most(around);
+                let wider = back.map(|row| thick * row.iter().map(|x| x * x).sum::<f32>().sqrt());
+                let (low, high) = (0..3).fold((form.low, form.high), |(mut low, mut high), k| {
+                    (low[k], high[k]) = (low[k] - wider[k], high[k] + wider[k]);
+                    (low, high)
+                });
+                (around, rows) = box_of(&thing.place, middle, low, high);
+            }
+            if plain.trees[thing.form as usize].is_some() {
+                rows = std::array::from_fn(|r| {
+                    let [x, y, z, at] = thing.place[r];
+                    [x, y, z, at - middle[r]].map(|x| x as f32)
+                });
+            }
             boxes.push(around);
             placed.push(rows);
         }
@@ -137,7 +163,13 @@ impl SubjectThere {
                 .pages
                 .iter()
                 .flat_map(|(run, _)| run.clone().zip(run.clone().map(|i| i - run.start)))
-                .map(|(i, number)| Placed::new(placed[tree.order[i as usize] as usize], number, 0xff, &one))
+                .map(|(i, number)| {
+                    let rows = placed[tree.order[i as usize] as usize];
+                    match &plain.trees[things[i as usize].form as usize] {
+                        Some(triangles) => Placed::triangles(rows, number, 0xff, triangles),
+                        None => Placed::new(rows, number, 0xff, &one),
+                    }
+                })
                 .collect();
             for (run, _) in &tree.pages {
                 let from = sent(
@@ -211,7 +243,11 @@ impl SubjectThere {
                 ..Default::default()
             },
             middle,
-            bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
+            bytes: plain.bytes()
+                + held.iter().map(Buffer::bytes).sum::<u64>()
+                + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
+            wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
+            _plain: plain,
             _held: held,
             _trees: trees,
             _box: one_box,
@@ -221,14 +257,33 @@ impl SubjectThere {
 
 /// A new buffer on the card with these bytes, sent there in pieces.
 pub(crate) fn sent(card: &Arc<Card>, turns: &mut Turns, what: &[u8]) -> Result<Buffer> {
-    let to = Buffer::new(card, what.len().max(4) as u64, Memory::Card)?;
-    for (i, piece) in what.chunks(BYTES).enumerate() {
-        let from = Buffer::of(card, piece)?;
+    sent_all(card, turns, &[what])
+}
+
+/// The same with several, one right after the other.
+pub(crate) fn sent_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]]) -> Result<Buffer> {
+    let bytes = all.iter().map(|what| what.len()).sum::<usize>();
+    let to = Buffer::new(card, bytes.max(4) as u64, Memory::Card)?;
+    let mut all = all.iter().filter(|what| !what.is_empty());
+    let (mut left, mut at): (&[u8], _) = (&[], 0);
+    while at < bytes {
+        // as much as fits one work
+        let (mut from, mut full) = (Buffer::new(card, BYTES.min(bytes - at) as u64, Memory::Write)?, 0);
+        while full < from.bytes() as usize {
+            if left.is_empty() {
+                left = all.next().expect("all together are so many bytes");
+            }
+            let (now, rest) = left.split_at(left.len().min(from.bytes() as usize - full));
+            from.write(full as u64, now);
+            full += now.len();
+            left = rest;
+        }
         let mut work = turns
             .begin(Duration::MAX)?
             .context("the graphics card did not finish")?;
-        work.copy(&from, 0, &to, (i * BYTES) as u64, piece.len() as u64);
+        work.copy(&from, 0, &to, at as u64, full as u64);
         work.send()?;
+        at += full;
     }
     Ok(to)
 }

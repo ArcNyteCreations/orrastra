@@ -70,7 +70,17 @@ shared!(SubjectOnCard {
     sunlight: V3,
     spare: u32,
     sky: V3,
-    spare2: u32,
+    wire_wide: f32,
+    eye: V3,
+    wire_grows: f32,
+});
+
+shared!(PlainOnCard {
+    points: u64,
+    corners: u64,
+    boxes: u64,
+    boxes_many: u32,
+    spare: u32,
 });
 
 shared!(ViewOnCard {

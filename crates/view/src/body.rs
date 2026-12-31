@@ -171,7 +171,7 @@ impl Body {
         }
     }
 
-    /// The same for the picture engine. `None` for a mesh.
+    /// The same for the picture engine. `None` when there is nothing of it to see.
     pub(crate) fn form(&self) -> Option<Form> {
         let kind = match &self.shape {
             Shape::Recipe(_) => Kind::Recipe,
@@ -179,7 +179,7 @@ impl Body {
                 RoundKind::Cone(_) => Kind::Cone,
                 RoundKind::Torus(_) => Kind::Torus,
             },
-            Shape::Mesh(_) => return None,
+            Shape::Mesh(mesh) => return mesh.form(),
         };
         Some(Form {
             kind,
@@ -188,6 +188,7 @@ impl Body {
             cells: self.cells,
             low: self.low,
             high: self.high,
+            plain: None,
         })
     }
 

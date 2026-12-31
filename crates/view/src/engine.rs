@@ -11,8 +11,8 @@ use crate::body::Body;
 use crate::parts::{MM, Parts};
 
 impl Parts {
-    /// All shapes that are recipes, as the engine knows them, by the light of an even sky. A thing's id is its place in
-    /// [`Parts::all`]. Meshes, and copies of them, are not in it yet.
+    /// All that is drawn of a scene, as the engine knows it, by the light of an even sky. A thing's id is its place in [`Parts::all`],
+    /// the same for all copies in it.
     pub fn subject(&self) -> Subject {
         let (mut forms, mut known) = (vec![], HashMap::<*const Body, Option<u32>>::new());
         let mut things = vec![];
@@ -22,16 +22,21 @@ impl Parts {
                     forms.push(Arc::new(placed.body.form()?));
                     Some(forms.len() as u32 - 1)
                 });
-                let Some(form) = form.filter(|_| placed.crowd.is_none()) else {
-                    continue;
-                };
+                let Some(form) = form else { continue };
                 let unit = f64::from(placed.body.unit) / MM;
-                things.push(Thing {
+                let thing = |place: &Matrix| Thing {
                     form,
-                    place: rows(&part.place, placed.at, unit),
+                    place: rows(place, unit),
                     material: id as u32,
                     id: id as u32,
-                });
+                };
+                match &placed.crowd {
+                    Some(crowd) => {
+                        let copies = 0..crowd.spots.len() as u32;
+                        things.extend(copies.map(|i| thing(&part.place.of(&crowd.place(i, placed.at)))));
+                    }
+                    None => things.push(thing(&part.place.of(&Matrix::moved(placed.at)))),
+                }
             }
         }
         Subject {
@@ -45,10 +50,9 @@ impl Parts {
 }
 
 /// From a body's own space to the world.
-fn rows(place: &Matrix, at: [f64; 3], unit: f64) -> Rows {
+fn rows(place: &Matrix, unit: f64) -> Rows {
     std::array::from_fn(|r| {
-        let turn = place.turn[r];
-        let there = place.at[r] + (0..3).map(|k| turn[k] * at[k]).sum::<f64>();
-        [turn[0] * unit, turn[1] * unit, turn[2] * unit, there]
+        let [x, y, z] = place.turn[r].map(|x| x * unit);
+        [x, y, z, place.at[r]]
     })
 }

@@ -12,8 +12,9 @@ use orrastra_field::V3;
 use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns, Work};
 
 use crate::pace::Pace;
-use crate::paths::{Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, Told, USED, ViewOnCard};
+use crate::paths::{Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, SubjectOnCard, Told, USED, ViewOnCard};
 use crate::placed::{SubjectThere, sent};
+use crate::plain::Wires;
 use crate::programs::{First, Rest};
 use crate::subject::{Subject, View};
 
@@ -354,12 +355,14 @@ impl Tracer {
         (self.stopped, self.still) = (false, false);
         self.picture += 1;
         let middle = view.middle();
-        let mut known = same;
-        if !same || self.subject.as_ref().is_none_or(|s| s.middle != middle) {
+        let (mut known, wires) = (same, Wires::of(view, size));
+        let fits = |s: &SubjectThere| s.middle == middle && s.holds(&wires);
+        if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
             self.subject = None; // first, or the card has to hold two
             let (card, first) = (&self.card, &self.first);
-            let there = SubjectThere::new(card, &mut self.turns, first, subject, middle, self.limits.page)?;
+            let (page, roomy) = (self.limits.page, Wires::roomy(view, size));
+            let there = SubjectThere::new(card, &mut self.turns, first, subject, middle, page, roomy)?;
             self.subject = Some(there);
         }
         self.speed = None;
@@ -374,9 +377,15 @@ impl Tracer {
         let (there, pixels, pool) = (there.expect("just made"), pixels.expect("just made"), &self.pool);
         self.samples_all = pixels.many() * u64::from(quality.samples);
         let saved = saved.filter(|s| s.size == size);
+        let view = on_card(view, middle);
         let engine = Engine {
-            subject: there.told,
-            view: on_card(view, middle),
+            subject: SubjectOnCard {
+                eye: view.at,
+                wire_wide: wires.wide,
+                wire_grows: wires.grows,
+                ..there.told
+            },
+            view,
             pixels: Pixels {
                 size,
                 sums: std::array::from_fn(|i| pixels.sums[i].as_ref().map_or(0, Buffer::address)),

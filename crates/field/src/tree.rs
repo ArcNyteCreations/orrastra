@@ -20,6 +20,19 @@ struct Node {
     many: u32,
 }
 
+/// A box of a [`Tree`] as a program on the card walks through it: see [`Tree::steps`].
+#[derive(Clone, Copy, Debug)]
+pub struct TreeStep {
+    pub low: V3,
+    pub high: V3,
+    /// Where a walk goes on that has nothing to do in here. Otherwise it goes on at the next one.
+    pub past: u32,
+    /// So many of [`Tree::items`], from `first` on. None: there are boxes in it.
+    pub first: u32,
+    pub many: u32,
+}
+
+/// Things in one box, at most.
 const FEW: usize = 4;
 /// Sorting this many takes about a millisecond.
 const MANY: usize = 1 << 16;
@@ -75,6 +88,28 @@ impl Tree {
         self.split(boxes, b, first + half as u32, stop)?;
         (self.nodes[me].first, self.nodes[me].many) = (second, 0);
         Ok(())
+    }
+
+    /// All boxes in the order of a walk that keeps nothing but the number of the one it is at, and only ever goes forward.
+    pub fn steps(&self) -> Vec<TreeStep> {
+        let mut past = vec![self.nodes.len() as u32; self.nodes.len()];
+        for (i, node) in self.nodes.iter().enumerate().filter(|(_, node)| node.many == 0) {
+            past[i + 1] = node.first;
+            past[node.first as usize] = past[i];
+        }
+        let step = |(node, past): (&Node, u32)| TreeStep {
+            low: node.low,
+            high: node.high,
+            past,
+            first: node.first,
+            many: node.many,
+        };
+        self.nodes.iter().zip(past).map(step).collect()
+    }
+
+    /// The things, those of one box beside each other.
+    pub fn items(&self) -> &[u32] {
+        &self.items
     }
 
     /// Goes through what may be nearer than `most`, roughly the nearest first. `how_far` says how far a box is away, `look`

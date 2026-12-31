@@ -199,12 +199,14 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     let row = run(&mut tracer, Duration::ZERO, Duration::from_millis(300))?;
     say(&row.text(&format!("the first 0.3 s after {} s of rest", rest.as_secs())))?;
 
-    let cases: [(&str, (Subject, View)); 5] = [
+    let cases: [(&str, (Subject, View)); 7] = [
         ("a corridor along its wall", trials::corridor()?),
         ("a sun low over a floor", trials::low_sun()?),
         ("through 40 slots", trials::slots(40)?),
         ("through 500 slots", trials::slots(500)?),
         ("20,000 thin leaves", trials::leaves(20_000)?),
+        ("triangles, lines and dots, few", trials::mixed(12, 400)?),
+        ("1.4 million triangles, 400,000 wires", trials::mixed(420, 200_000)?),
     ];
     for (name, (subject, view)) in &cases {
         tracer.begin(subject, false, view, sizes[1], quality, None)?;

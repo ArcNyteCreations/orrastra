@@ -11,6 +11,7 @@
 mod pace;
 mod paths;
 mod placed;
+mod plain;
 mod programs;
 mod renderer;
 mod subject;
@@ -18,6 +19,7 @@ mod tracer;
 mod tree;
 pub mod trials;
 
+pub use plain::{Plain, Point};
 pub use programs::Lay;
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
 pub use subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};

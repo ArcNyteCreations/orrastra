@@ -8,7 +8,8 @@ use std::sync::Arc;
 use orrastra_gpu::{Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{
-    Form, Heard, Limits, Material, Order, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, Tracer, View,
+    Form, Given, Heard, Kind, Limits, Material, Order, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, Tracer,
+    View,
 };
 
 use exact::Exact;
@@ -92,6 +93,7 @@ fn the_same_picture_whatever_the_works_are_like() {
     for (scene, size) in [
         (trials::yard().unwrap(), [97, 61]),
         (trials::leaves(300).unwrap(), [64, 48]),
+        (trials::mixed(9, 150).unwrap(), [64, 48]),
     ] {
         let first = sums(&mut began(&card, SMALL, &scene, size, 5));
         for (name, limits) in [
@@ -274,6 +276,98 @@ fn light_is_neither_lost_nor_made() {
             .iter()
             .all(|g| g.thing == 7 && (g.depth - 4.5).abs() < 0.1)
     );
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// From inside a ball of triangles nothing outside is seen, not between two of them either, on any way that light goes on: no light of
+/// the sky comes in. In all sizes, and far from the middle. From outside, in white, it can't be told from a white sky.
+#[test]
+fn nothing_shines_through_triangles() {
+    let card = card();
+    for own_walk in [false, true] {
+        let mut tracer = Tracer::new(&card, Limits { own_walk, ..SMALL }).unwrap();
+        tracer.ready().unwrap();
+        for (size, at, smooth, around) in [
+            (1e-3, [0.0; 3], false, 40),
+            (1.0, [1000.0, -2000.0, 30.0], true, 9),
+            (1e-5, [0.3, 0.2, 0.1], true, 40),
+        ] {
+            let subject = Subject {
+                forms: vec![Arc::new(trials::ball(400.0, around, smooth).unwrap())],
+                things: vec![Thing {
+                    form: 0,
+                    place: upright(at, size),
+                    material: 0,
+                    id: 0,
+                }],
+                materials: vec![Material { color: [1.0; 3] }],
+                sun: None,
+                sky: [1.0; 3],
+            };
+            let away = |x: f64| [at[0] + x * size, at[1] + 0.3 * x * size, at[2] + 0.1 * x * size];
+            let (inside, outside) = (look(at, away(1.0), 3.0), look(away(1500.0), at, 0.2));
+            let many = Quality {
+                bounces: 40,
+                ..quality(4)
+            };
+            tracer.begin(&subject, false, &inside, [96, 96], many, None).unwrap();
+            let shines = light(&mut tracer).iter().filter(|l| l[0] > 0.0).count();
+            assert_eq!(shines, 0, "{size}, own walk {own_walk}");
+            tracer.begin(&subject, false, &outside, [48, 48], many, None).unwrap();
+            let white = light(&mut tracer);
+            let mean = white.iter().map(|l| l[0]).sum::<f32>() / white.len() as f32;
+            assert!((mean - 1.0).abs() < 1e-3, "{size}, own walk {own_walk}: {mean}");
+        }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// A block of twelve triangles gives the picture of the block itself: its place, its shadow, and the light it hands on.
+#[test]
+fn a_block_of_triangles_looks_like_the_block() {
+    let card = card();
+    let half = [300.0, 200.0, 250.0];
+    let corner = |i: u32| std::array::from_fn(|k| if i >> k & 1 == 0 { -half[k] } else { half[k] });
+    let points: Vec<_> = (0..8).map(|i| (corner(i), None)).collect();
+    let sides = [
+        [0, 2, 1, 3],
+        [4, 5, 6, 7],
+        [0, 1, 4, 5],
+        [2, 6, 3, 7],
+        [0, 4, 2, 6],
+        [1, 3, 5, 7],
+    ];
+    let corners: Vec<u32> = sides.iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *c, *b, *d]).collect();
+    let (mut subject, view) = trials::yard().unwrap();
+    let size = [120, 80];
+    let mut pictures = vec![];
+    for form in [
+        Form::recipe(&recipe(&[(block(half), orrastra_field::Join::Add)]), 4)
+            .unwrap()
+            .unwrap(),
+        trials::plain(Kind::Triangles, &points, &corners).unwrap(),
+    ] {
+        subject.forms[1] = Arc::new(form);
+        let mut tracer = began(&card, SMALL, &(subject.clone(), view), size, 16);
+        pictures.push((light(&mut tracer), tracer.given().unwrap()));
+    }
+    let [(light, given), (other_light, other_given)] = &pictures[..] else {
+        unreachable!()
+    };
+    // each pixel had the same chances in both, so only at edges a path may go another way
+    let differs = |a: f32, b: f32| (a - b).abs() > 0.02 * (a + b);
+    let off = light
+        .iter()
+        .zip(other_light)
+        .filter(|(a, b)| differs(a[1], b[1]))
+        .count();
+    let elsewhere = |(a, b): &(&Given, &Given)| a.thing != b.thing || (a.depth - b.depth).abs() > 1e-3 * a.depth;
+    let moved = given.iter().zip(other_given).filter(elsewhere).count();
+    let shade = light.iter().filter(|l| l[1] < 0.35).count();
+    let all = |l: &[[f32; 3]]| l.iter().map(|l| l[1]).sum::<f32>();
+    let more = all(other_light) / all(light) - 1.0;
+    println!("{off} pixels have other light, {more} more in all, {moved} show something else, {shade} are in shade");
+    assert!(off < 300 && more.abs() < 5e-4 && moved < 10 && shade > 100);
     assert_eq!(card.mistakes(), 0);
 }
 
