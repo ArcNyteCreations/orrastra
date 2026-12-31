@@ -68,7 +68,7 @@ public bool goes_through(Subject* s, inout Asked a, Met met, inout float3 light)
     light *= lets_through(&s.shapes, s.materials, spot);
     a.from = start_of(spot, a.way);
     a.far -= met.far;
-    a.wide = spot.wide;
+    a.wide = unpack_wide(pack_wide(float2(spot.wide, a.grows))).x;
     return any(light > 0.0);
 }
 
@@ -124,7 +124,9 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     {
         InterlockedAdd(e.counts.shadows, 1);
         Stand stand;
-        Asked b = { start_of(spot, lamp.to), lamp.to, 0.0, lamp.far, spot.wide, a.grows, a.time, true };
+        // rounded as the ray is when it is kept, so it is the same one whether it is done at once or later
+        float2 kept = unpack_wide(wide);
+        Asked b = { start_of(spot, lamp.to), unpack_way(pack_way(lamp.to)), 0.0, lamp.far, kept.x, kept.y, a.time, true };
         bool known = false;
         for (uint i = 0; i < PANES; i++)
         {
@@ -141,7 +143,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
             shadow.pixel = p.pixel;
             shadow.sample_sum = sample | (bounce << 18) | (sum << 24);
             shadow.from = b.from;
-            shadow.way = pack_way(b.way);
+            shadow.way = pack_way(lamp.to);
             shadow.far = b.far;
             shadow.light = light;
             shadow.lamp = lamp.lamp;

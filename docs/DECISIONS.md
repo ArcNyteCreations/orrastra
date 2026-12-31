@@ -119,6 +119,8 @@ What is settled in the code and why, newest last, and what is still open. Change
   folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
   until one is added; pulled through itself is allowed and marked red.
 - **What a shape says of its parts wins for the weight, and an object's material for the look** (stage 3, piece 5). In the old app a look was only how a thing looks, and *Physical Material* said what its parts are made of, so old scenes keep both. Somebody who gives a thing gold sees gold; a rubber grip in it still weighs as rubber, and the panel says so.
+- **What people make on the card is data, read by fixed programs** (stage 3, piece 5). Slang does not ship to make programs of materials. Measured on an RTX 4090 with 200 different materials mixed: as quick as
+  with programs made for them. A new material never waits.
 
 ## Open
 
@@ -139,8 +141,6 @@ What is settled in the code and why, newest last, and what is still open. Change
   over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **The picture engine and the window on one card** (stage 3, piece 1). Both send to one queue, each work under a few milliseconds. A second queue was not tried: no driver promises that two run side by side. Two windows can show pictures of one `Renderer` only on the same card object, and each window has one of its own, so piece 4 settles this.
-- **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
-  never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **How "the same" is judged for pictures against the old app's** (stage 3).
 - **A picture of a million copies on the software driver takes seconds**, and what it takes on a real card is not measured. Copies far away are drawn in full; simpler ones come with huge scenes (piece 21).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until

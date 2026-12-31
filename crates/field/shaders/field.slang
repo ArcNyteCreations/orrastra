@@ -446,6 +446,7 @@ public float depth_at(Field f, float3 p)
 
 // The same as march_some for a ray that starts inside: to where it comes out. Between two solids that touch, the value says that a surface
 // is there, but there is no way out, so this only ends where it is outside. That may be a little behind `most`, the end of what holds it all.
+// No solid reaches the edge of its cells (`Recipe::cells`), so nothing is asked outside them.
 public Marched march_out(Field f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
 {
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);

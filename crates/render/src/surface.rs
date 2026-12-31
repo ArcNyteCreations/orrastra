@@ -328,11 +328,13 @@ fn clear(t: &Tables, film: &Film, cos: f64, ior: f64, f0: P) -> P {
     }
     let with = std::array::from_fn(|k| {
         let f = film.on_clear(t, k, cos, ior);
-        if real > 1.0e-5 && f < 1.0 {
-            f * mix(1.0, f0[k] / real, ((1.0 - f) / (1.0 - real)).clamp(0.0, 1.0))
+        // seen through a coat a thing can shine more than its own numbers say (f0 over real), but nothing gives more than it gets
+        let more = if real > 1.0e-5 {
+            mix(1.0, f0[k] / real, ((1.0 - f) / (1.0 - real)).clamp(0.0, 1.0))
         } else {
-            f
-        }
+            1.0
+        };
+        (f * more).min(1.0)
     });
     mixed(bare, with, film.weight)
 }
@@ -679,7 +681,12 @@ impl Surface {
                 if spot.inside {
                     o.glass_film.ior *= o.glass_ior;
                 }
-                let more = scaled(much, t.glass(alpha, cos, o.glass_ior));
+                // what goes straight on loses nothing between the facets
+                let more = if o.glass_sharp() {
+                    much
+                } else {
+                    scaled(much, t.glass(alpha, cos, o.glass_ior))
+                };
                 o.glass_off = times(more, if spot.inside { [1.0; 3] } else { off });
                 o.glass_through = times(more, tints);
             }
@@ -767,12 +774,18 @@ impl Surface {
     /// How much of the light from `to` goes on to the eye, for a light that covers one unit of angle, slant included; and how likely
     /// [`Surface::goes_on`] takes this way, for each unit of angle. Mirrors are not in it: no lamp finds the way by chance.
     pub fn gives(&self, to: P) -> (P, f64) {
+        let (light, chances) = self.lobes(to);
+        (light, chances.iter().sum())
+    }
+
+    /// The same with the chance of each part.
+    fn lobes(&self, to: P) -> (P, [f64; PARTS]) {
         let t = tables();
-        let (mut sum, mut chance) = ([0.0; 3], 0.0);
+        let (mut sum, mut chances) = ([0.0; 3], [0.0; PARTS]);
         let above = dot(self.up, to) > 0.0;
-        let mut add = |light: P, much: f64| {
+        let mut add = |part: usize, light: P, much: f64| {
             sum = plus(sum, light);
-            chance += much;
+            chances[part] = much * self.parts[part];
         };
         if above {
             if self.parts[SHEEN] > 0.0 {
@@ -780,7 +793,7 @@ impl Surface {
                 if w[2] > 0.0 {
                     let long = (a * w[0] + b * w[2]).powi(2) + (a * w[1]).powi(2) + w[2] * w[2];
                     let f = w[2] / PI * (a / long).powi(2);
-                    add(scaled(self.sheen, f), f * self.parts[SHEEN]);
+                    add(SHEEN, scaled(self.sheen, f), f);
                 }
             }
             let off = |facets: &Facets| {
@@ -792,17 +805,17 @@ impl Surface {
                 && let Some(((f, p), cos)) = off(&self.coat_facets)
             {
                 let f = f * dielectric(cos, self.coat_ior).0;
-                add(scaled(self.coat, f), p * self.parts[COAT]);
+                add(COAT, scaled(self.coat, f), p);
             }
             if self.parts[SHINE] > 0.0
                 && let Some(((f, p), cos)) = off(&self.facets)
             {
-                add(scaled(self.off(t, cos), f), p * self.parts[SHINE]);
+                add(SHINE, scaled(self.off(t, cos), f), p);
             }
             let slant = dot(self.n, to);
             if slant > 0.0 {
                 let f = times(self.flat, self.grain.gives(self.n, self.eye, to));
-                add(f, slant / PI * self.parts[FLAT]);
+                add(FLAT, f, slant / PI);
             }
         } else {
             let w = self.facets.inward(to);
@@ -816,20 +829,20 @@ impl Surface {
                 let on = each(clear(t, &self.glass_film, cos, self.glass_ior, self.glass_f0), |f| {
                     1.0 - f
                 });
-                add(scaled(times(self.glass_through, on), f), p * self.parts[GLASS]);
+                add(GLASS, scaled(times(self.glass_through, on), f), p);
             }
             let mirrored = plus(to, scaled(self.n, -2.0 * dot(self.n, to)));
             let slant = dot(self.n, mirrored);
             if slant > 0.0 {
                 if self.parts[PANE] > 0.0 && eye[2] > 0.0 {
                     let (f, p) = off_facets([self.behind_alpha; 2], eye, self.facets.inward(mirrored));
-                    add(scaled(self.behind, f), p * self.parts[PANE]);
+                    add(PANE, scaled(self.behind, f), p);
                 }
                 let f = times(self.flat_behind, self.grain.gives(self.n, self.eye, mirrored));
-                add(f, slant / PI * self.parts[FLAT_BEHIND]);
+                add(FLAT_BEHIND, f, slant / PI);
             }
         }
-        (sum, chance)
+        (sum, chances)
     }
 
     fn glass_sharp(&self) -> bool {
@@ -938,10 +951,12 @@ impl Surface {
                 }
             }
         };
-        // a facet can send light to the wrong side, where another part would answer for it
+        // A facet can send light to the wrong side, or below the side its own part stands on. Another part may answer for that way, but by its
+        // own chance alone, and the light would be too much.
         let behind = matches!(part, GLASS | PANE | FLAT_BEHIND);
-        let (light, chance) = self.gives(to);
-        (chance > 0.0 && behind == (dot(self.up, to) < 0.0)).then(|| Way {
+        let (light, chances) = self.lobes(to);
+        let chance: f64 = chances.iter().sum();
+        (chances[part] > 0.0 && behind == (dot(self.up, to) < 0.0)).then(|| Way {
             to,
             share: scaled(light, 1.0 / chance),
             chance,
@@ -1359,6 +1374,26 @@ mod tests {
                 }),
             ),
             (
+                "rough glass that bends nothing",
+                0.01,
+                principled(&|p| {
+                    p.transmission_weight = 1.0;
+                    p.roughness = 1.0;
+                    p.ior = 1.0;
+                }),
+            ),
+            (
+                "its film on a pane below a coat",
+                0.01,
+                open_pbr(&|p| {
+                    p.transmission_weight = 1.0;
+                    p.specular_ior = 1.1;
+                    p.geometry_thin_walled = true;
+                    p.thin_film_weight = 1.0;
+                    p.coat_weight = 1.0;
+                }),
+            ),
+            (
                 "its dust",
                 0.01,
                 open_pbr(&|p| {
@@ -1583,6 +1618,122 @@ mod tests {
     }
 
     /// The card's answers are those of this file, for materials nobody would make, on a thing that is turned and small.
+    /// White things of all kinds, mixed by chance. Near grazing a few give a little too much, as the tables are for one lobe at a time; a wrong
+    /// mixture gives many times what it gets.
+    #[test]
+    fn no_mixture_makes_light() {
+        let mut dice = Dice(21);
+        for _ in 0..3000 {
+            let mut look = dice.look();
+            match &mut look {
+                Look::Principled(p) => {
+                    p.base_color = [1.0; 3];
+                    (p.specular_tint, p.coat_tint, p.sheen_tint) = ([1.0; 3], [1.0; 3], [1.0; 3]);
+                    p.ior = if dice.number() < 0.2 {
+                        1.0
+                    } else {
+                        dice.between(1.0, 3.0)
+                    };
+                }
+                Look::OpenPbr(p) => {
+                    (p.base_weight, p.base_color, p.specular_color) = (1.0, [1.0; 3], [1.0; 3]);
+                    (p.transmission_color, p.subsurface_color) = ([1.0; 3], [1.0; 3]);
+                    (p.coat_color, p.fuzz_color) = ([1.0; 3], [1.0; 3]);
+                }
+            }
+            let cos = [1.0, 0.7, 0.4, 0.15, 0.04][(dice.number() * 5.0) as usize];
+            let spot = Spot {
+                place: [0.3, 0.2, 0.0],
+                up: [0.0, 0.0, 1.0],
+                eye: [f64::sqrt(1.0 - cos * cos), 0.0, cos],
+                wide: 0.0,
+                inside: dice.number() < 0.4,
+                seen: true,
+            };
+            let m = Material::new(look);
+            let (surface, many) = (m.at(&spot), 2000.0);
+            let (mut light, mut squares) = (0.0, 0.0);
+            for _ in 0..many as u32 {
+                let way = surface.goes_on([dice.number(), dice.number()], dice.number());
+                let share = way.map_or(0.0, |w| mean(w.share));
+                assert!(share >= 0.0, "{m:?} from {cos}: {share}");
+                light += share / many;
+                squares += share * share;
+            }
+            let grain = squares.sqrt() / many;
+            assert!(light < 1.35 + 4.0 * grain, "{m:?} from {cos}: {light}");
+        }
+    }
+
+    /// Parts that stand on different sides, as a shine on a relief and a coat above it, must not answer for each other's ways.
+    #[test]
+    fn ways_are_taken_as_often_as_it_is_said() {
+        const HEIGHTS: usize = 10;
+        let (mut tried, mut off) = (0, 0);
+        for i in 0..300 {
+            let mut dice = Dice(1000 * i as u64);
+            let m = dice.material();
+            let cos = [0.25_f64, 0.6, 0.95][i % 3];
+            let spot = Spot {
+                place: [0.3, 0.2, 0.0],
+                up: [0.0, 0.0, 1.0],
+                eye: [(1.0 - cos * cos).sqrt(), 0.0, cos],
+                wide: 0.0,
+                inside: dice.number() < 0.4,
+                seen: true,
+            };
+            let surface = m.at(&spot);
+            let narrow = |parts: &[usize], alpha: [f64; 2]| {
+                parts.iter().any(|p| surface.parts[*p] > 0.0) && alpha[0].min(alpha[1]) < 0.15
+            };
+            if narrow(&[COAT], surface.coat_facets.alpha)
+                || narrow(&[SHINE, GLASS], surface.facets.alpha)
+                || narrow(&[PANE], [surface.behind_alpha; 2])
+                || narrow(&[GLASS], [(surface.glass_ior - 1.0).abs(); 2])
+            {
+                continue; // than the sum below can see
+            }
+            tried += 1;
+            // summed over all directions, evenly
+            let (high, around) = (200, 200);
+            let each = 4.0 * PI / f64::from(high * around);
+            let (mut said, mut light) = ([0.0; HEIGHTS], [0.0; HEIGHTS]);
+            for a in 0..high {
+                let z = 2.0 * (f64::from(a) + 0.5) / f64::from(high) - 1.0;
+                for b in 0..around {
+                    let turn = 2.0 * PI * (f64::from(b) + 0.5) / f64::from(around);
+                    let r = (1.0 - z * z).sqrt();
+                    let (l, chance) = surface.gives([r * turn.cos(), r * turn.sin(), z]);
+                    let at = a as usize * HEIGHTS / high as usize;
+                    said[at] += chance * each;
+                    light[at] += mean(l) * each;
+                }
+            }
+            let many = 20_000;
+            let (mut taken, mut brought) = ([0.0; HEIGHTS], [0.0; HEIGHTS]);
+            for _ in 0..many {
+                let (u, which) = ([dice.number(), dice.number()], dice.number());
+                let Some(way) = surface.goes_on(u, which).filter(|w| w.chance < ONLY_WAY) else {
+                    continue;
+                };
+                let at = ((way.to[2] + 1.0) * 0.5 * HEIGHTS as f64) as usize;
+                taken[at.min(HEIGHTS - 1)] += 1.0 / f64::from(many);
+                brought[at.min(HEIGHTS - 1)] += mean(way.share) / f64::from(many);
+            }
+            for k in 0..HEIGHTS {
+                if (taken[k] - said[k]).abs() > 0.02 || (brought[k] - light[k]).abs() > 0.02 {
+                    off += 1;
+                    println!(
+                        "{i} height {k}: {} for {}, light {} for {}",
+                        taken[k], said[k], brought[k], light[k]
+                    );
+                }
+            }
+        }
+        println!("{tried} tried");
+        assert!(tried > 50 && off == 0);
+    }
+
     #[test]
     fn the_card_answers_the_same() {
         let card = std::sync::Arc::new(Card::open(None).unwrap());
