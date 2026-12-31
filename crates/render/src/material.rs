@@ -614,6 +614,9 @@ impl Material {
             self.instructions.only_for(&[Slot::ALPHA])
         };
         values.extend_from_slice(&self.instructions.kept);
+        // a place that belongs to another list reads as 0, not as what the material before left there
+        let named = list.iter().flat_map(|i| i.from).max().map_or(0, |k| k as usize + 1);
+        values.resize(values.len().max(named), 0.0);
         Packed {
             values,
             instructions: list.clone(),

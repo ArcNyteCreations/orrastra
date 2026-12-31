@@ -641,11 +641,13 @@ public struct Light { public float3 light; public float chance; };
 
 // How much of the light from `to` goes on to the eye, for a light that covers one unit of angle, slant included; and how likely `goes_on`
 // takes this way, for each unit of angle. Mirrors are not in it: no lamp finds the way by chance.
-public Light gives(Surface m, Spot spot, float3 to) { return lobes(m, spot, to, PARTS, 0.0); }
+public Light gives(Surface m, Spot spot, float3 to) { float own; return lobes(m, spot, to, PARTS, PARTS, 0.0, own); }
 
 // `mirror`: a part so smooth that `to` is the only way it takes, off a facet met so far `aslant`. Then the answer is that part's share alone, and `chance` counts nothing.
-Light lobes(Surface m, Spot spot, float3 to, uint mirror, float aslant)
+// `own`: how likely the part `maker` by itself takes this way.
+Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float aslant, out float own)
 {
+    own = 0.0;
     float3 sum = 0.0;
     float chance = 0.0;
     if (dot(spot.up, to) > 0.0)
@@ -657,6 +659,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint mirror, float aslant)
             float f = max(w.z, 0.0) / PI * k * k;
             sum += m.sheen * f;
             chance += f * m.parts[SHEEN_PART];
+            if (maker == SHEEN_PART) own = f;
         }
         float3 eye = m.coat_facets.inward(spot.eye), w = m.coat_facets.inward(to);
         bool asked = mirror == PARTS && !m.coat_facets.sharp() || mirror == COAT_PART;
@@ -665,6 +668,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint mirror, float aslant)
             float2 f = mirror == PARTS ? off_facets(m.coat_facets.alpha, eye, w) : 1.0;
             sum += m.coat * (f.x * dielectric(dot(normalize(eye + w), eye), m.coat_ior).x);
             chance += f.y * m.parts[COAT_PART];
+            if (maker == COAT_PART) own = f.y;
         }
         eye = m.facets.inward(spot.eye);
         w = m.facets.inward(to);
@@ -674,12 +678,14 @@ Light lobes(Surface m, Spot spot, float3 to, uint mirror, float aslant)
             float2 f = mirror == PARTS ? off_facets(m.facets.alpha, eye, w) : 1.0;
             sum += off_them(m, dot(normalize(eye + w), eye)) * f.x;
             chance += f.y * m.parts[SHINE_PART];
+            if (maker == SHINE_PART) own = f.y;
         }
         float slant = dot(m.n, to);
         if (slant > 0.0 && mirror == PARTS)
         {
             sum += m.flat_ * grain_gives(m.grain, m.n, spot.eye, to);
             chance += slant / PI * m.parts[FLAT_PART];
+            if (maker == FLAT_PART) own = slant / PI;
         }
         return { sum, chance };
     }
@@ -692,6 +698,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint mirror, float aslant)
         {
             sum += m.glass_through * (1.0 - clear(m.tables, m.glass_film, f.z, m.glass_ior, m.glass_f0)) * f.x;
             chance += f.y * m.parts[GLASS_PART];
+            if (maker == GLASS_PART) own = f.y;
         }
     }
     float3 mirrored = to - m.n * (2.0 * dot(m.n, to));
@@ -702,11 +709,13 @@ Light lobes(Surface m, Spot spot, float3 to, uint mirror, float aslant)
         float2 f = off_facets(m.behind_alpha, eye, m.facets.inward(mirrored));
         sum += m.behind * f.x;
         chance += f.y * m.parts[PANE_PART];
+        if (maker == PANE_PART) own = f.y;
     }
     if (m.parts[FLAT_BEHIND_PART] > 0.0)
     {
         sum += m.flat_behind * grain_gives(m.grain, m.n, spot.eye, mirrored);
         chance += slant / PI * m.parts[FLAT_BEHIND_PART];
+        if (maker == FLAT_BEHIND_PART) own = slant / PI;
     }
     return { sum, chance };
 }
@@ -785,11 +794,13 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
             sharp = f.sharp();
         }
     }
-    // a facet can send light to the wrong side, where another part would answer for it
+    // A facet can send light to the wrong side, or below the side its own part stands on. Another part may answer for that way, but by its own
+    // chance alone, and the light would be too much.
     if (behind != (dot(spot.up, to) < 0.0)) return none;
-    Light g = lobes(m, spot, to, sharp ? part : PARTS, aslant);
+    float own;
+    Light g = lobes(m, spot, to, part, sharp ? part : PARTS, aslant, own);
     if (sharp) return { to, g.light / p, ONLY_WAY, false };
-    if (g.chance <= 0.0) return none;
+    if (own <= 0.0) return none;
     return { to, g.light / g.chance, g.chance, false };
 }
 
