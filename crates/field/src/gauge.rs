@@ -660,9 +660,11 @@ impl Gauge {
             Change::Deform(deform) => {
                 let made = Deformed::new(deform);
                 if let Deform::Noise { height, .. } | Deform::Picture { height, .. } = deform {
+                    let near = a.near / made.slows();
                     let made = Node::Deform(of, Box::new(made), [[f64::NEG_INFINITY; 3], [f64::INFINITY; 3]]);
                     return Known {
                         grows: 0.0,
+                        near,
                         ..more(made, height.abs())
                     };
                 }

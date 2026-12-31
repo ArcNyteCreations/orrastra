@@ -221,6 +221,14 @@ impl Deformed {
         matches!(self.of, Deform::Noise { .. } | Deform::Picture { .. })
     }
 
+    /// How much slower the value grows away from a surface that was pushed.
+    pub fn slows(&self) -> f64 {
+        match &self.of {
+            Deform::Noise { height, .. } | Deform::Picture { height, .. } => 1.0 + height.abs() * self.much,
+            _ => 1.0,
+        }
+    }
+
     /// From where the places at most `d` away from `p` come: calls `each` with places and how far around them the rest lies.
     /// The first is where `p` itself comes from. Gives the least and the most that distances got longer.
     pub fn back(&self, p: P3, d: f64, each: &mut dyn FnMut(P3, f64)) -> [f64; 2] {
@@ -431,7 +439,7 @@ impl Deformed {
             return [low, high];
         }
         let push = [(at - self.steep * d).max(least), (at + self.steep * d).min(1.0)].map(|h| h * height);
-        let by = 1.0 + height.abs() * self.much;
+        let by = self.slows();
         [(low - push[0].max(push[1])) / by, (high - push[0].min(push[1])) / by]
     }
 

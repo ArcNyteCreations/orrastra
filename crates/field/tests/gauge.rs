@@ -181,8 +181,8 @@ impl Dice {
         let axis = self.of(3) as usize;
         let toward = (axis + 1) % 3;
         let change = match self.of(17) {
-            0 => Change::Shell(self.roll(0.02, 0.2)),
-            1 => Change::Offset(self.roll(-0.1, 0.1)),
+            0 => Change::Shell(self.roll(0.02, 0.5)),
+            1 => Change::Offset(self.roll(-0.1, 0.5)),
             2 => Change::Mirror(axis),
             3 => Change::Array {
                 count: 1 + self.of(5),
@@ -227,8 +227,8 @@ impl Dice {
                 })
             }
             12 => Change::Deform(Deform::Noise {
-                height: 0.05,
-                scale: 0.8,
+                height: self.roll(0.05, 0.3),
+                scale: self.roll(0.2, 1.0),
                 octaves: 2,
                 seed: 4,
             }),
@@ -257,7 +257,15 @@ impl Dice {
             }),
             _ => Change::Matrix([self.place(1.5), self.place(1.5), self.place(1.5), self.place(1.0)]),
         };
-        shape(ShapeKind::Changed { of: a, change })
+        let made = shape(ShapeKind::Changed { of: a, change });
+        // what makes values wrong a little shows most when the surface moves out after it
+        match self.of(3) {
+            0 => shape(ShapeKind::Changed {
+                of: made,
+                change: Change::Offset(self.roll(0.1, 0.5)),
+            }),
+            _ => made,
+        }
     }
 
     fn spot(&mut self) -> Spot {
