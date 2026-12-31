@@ -231,8 +231,8 @@ impl Inside {
                 self.select(std::slice::from_ref(object), "new");
             }
             FoundKind::Setting(name) => {
-                (self.look.preferences, self.look.sidebar) = (false, true);
-                (self.settings_filter, self.changed_only) = (name.to_string(), false);
+                self.look.preferences = false;
+                self.find_setting(name);
             }
         }
         ui.again(0.0);

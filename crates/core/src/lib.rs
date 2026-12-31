@@ -29,7 +29,9 @@ pub use commands::{Args, Command, Run, STEPS, Where, WhichStep, command, command
 pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use folders::Folders;
-pub use look::{Alone, Go, Kinds, Look, Navigation, Opens, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
+pub use look::{
+    Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Seen, Shading, Task, Through, View, Ways,
+};
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::size;

@@ -11,7 +11,7 @@ struct Quad
     uint border;
     uint kind;
     float radius, edge;         // edge: a border's width, a shadow's softness, half a line's width
-    uint image; uint _gap;
+    uint image; uint fixed_;    // fixed: src/draw.rs has seen to it
 };
 static const uint BOX = 0, SHADOW = 1, LETTER = 2, PICTURE = 3, LINE = 4;
 
