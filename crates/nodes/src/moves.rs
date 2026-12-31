@@ -14,7 +14,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         of: "field_move",
         version: 2,
-        reads: &[Reads::Id, Reads::Time],
+        reads: &[Reads::Id, Reads::Motion],
         sort: Sort::Quick,
         work: |call| {
             let (of, there) = (call.shape("field")?, taken(call, 0.0));
@@ -29,7 +29,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         of: "geometry_move",
         version: 2,
-        reads: &[Reads::Time],
+        reads: &[Reads::Motion],
         sort: Sort::Rows,
         work: geometry_move,
     },

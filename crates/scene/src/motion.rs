@@ -7,7 +7,7 @@ use crate::curves::ease;
 use crate::matrix::{Matrix, V3, across, after, dot, minus, plus, sized, turned, unit};
 use crate::places::Moment;
 use crate::recipes::{MOVES, PLACES, Recipes, put};
-use crate::{CurvePath, Name, Node, Scene, Time, Value};
+use crate::{CurvePath, Frames, Name, Node, Scene, Time, Value};
 
 /// Turned and sized about a point, then moved.
 pub(crate) fn pivoted(pivot: V3, translate: V3, rotate: V3, scale: V3) -> Matrix {
@@ -89,6 +89,27 @@ pub fn motion<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Matrix {
     }
     let there = Matrix { turn, at };
     there.of(&Matrix::moved(three("pivot").map(|x| 0.0 - x)))
+}
+
+/// The frames around this one at which [`motion`] gives the same: before it begins, and after it is over. A frame less on
+/// either side, for those who ask how fast it goes.
+pub fn still_frames<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Frames {
+    let number = |id: &str| setting(id).number().unwrap_or_default();
+    let start = number("start_frame");
+    let before = Frames {
+        to: start - 1.0,
+        ..Frames::ALL
+    };
+    let over = Frames {
+        from: start + time.fps.max(1e-6) * number("seconds").max(0.0) + 1.0,
+        ..Frames::ALL
+    };
+    match time.frame {
+        _ if number("bob") > 0.0 => Frames::NONE,
+        now if before.has(now) => before,
+        now if over.has(now) && setting("repeat").text().is_some_and(|r| r == "once") => over,
+        _ => Frames::NONE,
+    }
 }
 
 fn along_bow(curve: &dyn Fn(f64) -> V3, done: f64) -> f64 {
@@ -202,16 +223,19 @@ fn placed(node: &Node, time: Time) -> Option<Matrix> {
     PLACES.contains(&&*node.kind).then(|| put(&node.kind, three))
 }
 
+/// Whether a node can take its shape elsewhere in the course of time.
+pub(crate) fn is_timed(scene: &Scene, node: &Name) -> bool {
+    scene
+        .nodes()
+        .get(node)
+        .is_some_and(|n| MOVES.contains(&&*n.kind) || PLACES.contains(&&*n.kind) && !scene.driven(n.all()).is_empty())
+}
+
 /// How far the nodes of a chain that change with time have taken their shape from where it is at rest, in the shape's space. What
 /// hangs on the object goes along. None when there are no such nodes.
 pub(crate) fn carried_off(scene: &Scene, node: &Name, moment: &Moment, time: Time) -> Option<Matrix> {
     let chain = Recipes::chain(scene, node);
-    let timed = |id: &Name| {
-        scene.nodes().get(id).is_some_and(|n| {
-            MOVES.contains(&&*n.kind) || PLACES.contains(&&*n.kind) && !scene.driven(n.all()).is_empty()
-        })
-    };
-    if !chain.iter().any(timed) {
+    if !chain.iter().any(|id| is_timed(scene, id)) {
         return None;
     }
     let (mut now, mut rest) = (Matrix::NONE, Matrix::NONE);

@@ -19,8 +19,8 @@ use std::sync::Arc;
 use crate::constraints::{There, ruled, split};
 use crate::curves::{Spring, Swing};
 use crate::matrix::{
-    Matrix, STILL, Turn, after, apart, flipped, lengths, plus, quaternion, rotation_in, sized, times, turned, volume,
-    way,
+    Matrix, STILL, Turn, V3, after, apart, flipped, lengths, plus, quaternion, rotation_in, sized, times, turned,
+    volume, way,
 };
 use crate::motion::{carried_off, curve_in};
 use crate::{Constraint, CurvePath, Map, Name, Node, Object, Rotation, Scene, Time, Transform, Value};
@@ -298,8 +298,13 @@ impl<'a> Places<'a> {
 
     /// From the space of an object's shape to the world, in meters.
     pub fn world(&mut self, id: &str) -> Option<Matrix> {
+        Some(self.world_and_origin(id)?.0)
+    }
+
+    /// The same, and where its origin stands.
+    pub fn world_and_origin(&mut self, id: &str) -> Option<(Matrix, V3)> {
         let frame = self.stand(id)?.frame;
-        Some(frame.of(&self.object(id)?.transform().from_shape()))
+        Some((frame.of(&self.object(id)?.transform().from_shape()), frame.at))
     }
 
     /// What stands before an object's own place: its parent, and what was kept when it got it.
@@ -321,10 +326,7 @@ impl<'a> Places<'a> {
         let (id, object) = self.scene.objects().full(id)?;
         let now = self.moment.time.frame;
         // what others go by needs more, and is worked out when they are
-        let alone = ["parent", "parent_later", "constraints"]
-            .iter()
-            .all(|k| object.all().get(k).is_none());
-        if alone {
+        if !object.goes_by_others() {
             // most of a scene: quicker without writing it down
             let held = kept(object);
             let frame = held.of(&self.object_at(now, id).transform().frame());
