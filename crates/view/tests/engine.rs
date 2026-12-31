@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
-use orrastra_render::{Form, Kind, Limits, Quality, Tracer, View};
+use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
 use orrastra_scene::{Object, Wire};
 use orrastra_view::Parts;
 
@@ -67,12 +67,12 @@ fn the_picture_engine_shows_the_same() {
                 ..Camera::FIRST
             };
             let (at, axes) = (camera.eye(), camera.axes());
-            let view = View {
-                at,
-                axes,
-                half: if flat { camera.half() } else { camera.spread },
-                flat: flat.then(|| camera.before()),
-            };
+            let mut view = View::plain(at, axes, camera.spread);
+            let before = if flat { camera.before() } else { 0.0 };
+            if flat {
+                let half = camera.half();
+                view.kind = Projection::Flat { half, before };
+            }
             let one = Quality {
                 samples: 1,
                 bounces: 1,
@@ -91,7 +91,7 @@ fn the_picture_engine_shows_the_same() {
                 let place = |k: usize| from[k] + way[k] * far - at[k];
                 let depth = -(0..3).map(|k| place(k) * axes[2][k]).sum::<f64>();
                 // from where its rays start
-                Some((parts.places[&part.object], depth + view.flat.unwrap_or(0.0)))
+                Some((parts.places[&part.object], depth + before))
             };
             let (mut all, mut met, mut same) = (0, 0, 0);
             for (i, given) in given.iter().enumerate() {
@@ -156,12 +156,7 @@ fn the_picture_engine_takes_a_million_copies() {
     let tracer = engine.get_or_insert_with(ready);
     // straight down on a corner of it
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let view = View {
-        at: [-990.0, 990.0, 20.0],
-        axes,
-        half: 1.0,
-        flat: None,
-    };
+    let view = View::plain([-990.0, 990.0, 20.0], axes, 1.0);
     let one = Quality {
         samples: 1,
         ..Default::default()

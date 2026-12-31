@@ -9,18 +9,18 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_color::Colors;
-use orrastra_field::V3;
 use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns, Work};
 
+use crate::camera::View;
 use crate::pace::Pace;
 use crate::paths::{
-    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, SubjectOnCard, Told, USED, ViewOnCard,
+    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, SubjectOnCard, Told, USED,
 };
 use crate::placed::{SubjectThere, sent};
 use crate::plain::Wires;
 use crate::programs::{First, Rest};
 use crate::screen::ToScreen;
-use crate::subject::{Subject, View};
+use crate::subject::Subject;
 
 /// Where the groups of each step lie in [`Counts`], for the card to read.
 const GROUPS: u64 = std::mem::offset_of!(Counts, groups) as u64;
@@ -416,18 +416,18 @@ impl Tracer {
         let (there, pixels, pool) = (there.expect("just made"), pixels.expect("just made"), &self.pool);
         self.samples_all = pixels.many() * u64::from(quality.samples);
         let saved = saved.filter(|s| s.size == size);
-        let view = on_card(view, middle);
+        let told = view.on_card(middle, size);
         let engine = Engine {
             subject: SubjectOnCard {
                 shapes: ShapesOnCard {
-                    eye: view.at,
+                    eye: told.at,
                     wire_wide: wires.wide,
                     wire_grows: wires.grows,
                     ..there.told.shapes
                 },
                 ..there.told
             },
-            view,
+            view: told,
             pixels: Pixels {
                 size,
                 sums: std::array::from_fn(|i| pixels.sums[i].as_ref().map_or(0, Buffer::address)),
@@ -840,18 +840,4 @@ fn took(work: &Work, name: &str) -> Option<f32> {
     let mut all = work.times().iter().filter(|t| t.0 == name).map(|t| t.1).peekable();
     all.peek()?;
     Some(all.sum())
-}
-
-fn on_card(view: &View, middle: [f64; 3]) -> ViewOnCard {
-    let [right, up, back] = view.axes.map(|a| a.map(|x| x as f32));
-    ViewOnCard {
-        at: std::array::from_fn::<f32, 3, _>(|k| (view.at[k] - middle[k]) as f32) as V3,
-        half: view.half as f32,
-        right,
-        kind: view.flat.is_some().into(), // EYE or FLAT in shaders/camera.slang
-        up,
-        before: view.flat.unwrap_or(0.0) as f32,
-        back,
-        spare: 0,
-    }
 }

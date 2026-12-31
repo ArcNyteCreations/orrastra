@@ -641,6 +641,7 @@ impl Engine {
                 names,
                 within,
                 step,
+                shot,
             } => {
                 let upstream = within.as_deref().map(|within| Upstream {
                     plan: Plan::new(self.codes(), within.clone()).into(),
@@ -649,6 +650,7 @@ impl Engine {
                     within,
                     node: &spec.node,
                     kind,
+                    shot,
                 });
                 let call = Call {
                     bench,
@@ -659,7 +661,7 @@ impl Engine {
                     id: id.as_ref(),
                     frame: *frame,
                     files,
-                    camera: camera.as_ref(),
+                    camera: camera.as_deref(),
                     names: names.as_deref(),
                     upstream,
                     step: step.as_ref(),

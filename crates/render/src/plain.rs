@@ -10,9 +10,10 @@ use orrastra_field::{Tree, V3, dot, long, scale, sub};
 
 use orrastra_gpu::{Buffer, Card, TriangleTree, Triangles, Turns};
 
+use crate::camera::{Projection, View};
 use crate::paths::PlainOnCard;
 use crate::placed::{sent, sent_all};
-use crate::subject::{Form, Kind, View};
+use crate::subject::{Form, Kind};
 
 /// So many triangles, and so many trees of them, are built in one work. A tree of more takes a work of its own, which can't be cut up.
 const TRIANGLES: u32 = 1 << 19;
@@ -302,23 +303,26 @@ impl Wires {
 
     /// A line is two pixels wide, and a little more in a large picture.
     pub fn of(view: &View, size: [u32; 2]) -> Wires {
-        let high = size[1] as f32;
-        let half = (high / 1400.0).max(1.0) * 2.0 * view.half as f32 / high;
-        match view.flat {
-            Some(_) => Wires { wide: half, grows: 0.0 },
-            None => Wires { wide: 0.0, grows: half },
-        }
+        Wires::wide_as(view, size, view.pixel_wide(size))
     }
 
     /// As thick as the boxes of a subject have room for, so that they needn't be made anew whenever a hand zooms: with perspective for
     /// every view up to a very wide one, without for one that shows four times as much.
     pub fn roomy(view: &View, size: [u32; 2]) -> Wires {
-        let half = if view.flat.is_some() {
-            4.0 * view.half
-        } else {
-            view.half.max(1.5)
+        let pixel = view.pixel_wide(size);
+        let roomy = match view.kind {
+            Projection::Flat { .. } => 4.0 * pixel,
+            _ => pixel.max(3.0 / f64::from(size[1])),
         };
-        Wires::of(&View { half, ..*view }, size)
+        Wires::wide_as(view, size, roomy)
+    }
+
+    fn wide_as(view: &View, size: [u32; 2], pixel: f64) -> Wires {
+        let half = ((f64::from(size[1]) / 1400.0).max(1.0) * pixel) as f32;
+        match view.kind {
+            Projection::Flat { .. } => Wires { wide: half, grows: 0.0 },
+            _ => Wires { wide: 0.0, grows: half },
+        }
     }
 
     pub fn holds(&self, other: &Wires) -> bool {

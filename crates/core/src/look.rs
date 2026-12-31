@@ -242,6 +242,8 @@ pub struct Through {
     pub before: Camera,
     /// Moving the view moves the object.
     pub moves: bool,
+    /// It is the camera in use: where the shot cuts to another, so does the view.
+    pub cuts: bool,
 }
 
 /// What a view does that needs the scene or the mouse.

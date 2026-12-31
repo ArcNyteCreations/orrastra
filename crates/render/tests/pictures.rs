@@ -10,8 +10,8 @@ use orrastra_field::{Join, Outline, Place, Solid};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{
-    Form, Given, Heard, Kind, Limits, Look, Material, Order, Principled, Quality, Renderer, Saved, Shown, Subject, Sun,
-    Thing, ToScreen, Tracer, View,
+    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Order, Principled, Projection, Quality, Renderer, Saved,
+    Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -316,6 +316,138 @@ fn every_ray_ends_and_meets_what_is_there() {
                 wrong.len(),
                 &wrong[..wrong.len().min(5)]
             );
+        }
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// Through every kind of camera each pixel shows what is there, and as much light arrives as the lens lets through.
+#[test]
+fn every_kind_of_camera_shows_what_is_there() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let size = [64, 48];
+    let (subject, eye) = trials::yard().unwrap();
+    let nothing = Subject {
+        sky: [1.0; 3],
+        ..Default::default()
+    };
+    let mut tracer = stage.tracer(SMALL);
+    let of = |kind| View { kind, ..eye };
+    let bend = Bend {
+        round: [0.15, -0.03, 0.01],
+        decentre: [0.01, -0.02],
+        uneven: [0.05, -0.03],
+    };
+    let numbers = [0.0, 1.1, 0.0, -0.05, 0.0];
+    let pi = std::f64::consts::PI;
+    for view in [
+        View {
+            shift: [0.2, -0.1],
+            pixel: 1.5,
+            falloff: 1.0,
+            bend,
+            ..eye
+        },
+        View {
+            clip: [6.0, 9.0],
+            ..eye
+        },
+        of(Projection::Flat { half: 4.0, before: 3.0 }),
+        of(Projection::Globe {
+            up: [-pi / 2.0, pi / 2.0],
+            round: [-pi, pi],
+        }),
+        of(Projection::CubeFace),
+        of(Projection::MirrorBall),
+        of(Projection::Fisheye { sees: 3.0 }),
+        of(Projection::FisheyeLens { sees: 3.4, long: 0.6 }),
+        of(Projection::FisheyeMeasured { sees: 2.0, numbers }),
+        of(Projection::Cylinder {
+            round: [-pi, pi],
+            heights: [-1.0, 0.5],
+        }),
+    ] {
+        tracer.begin(&subject, false, &view, size, quality(1), None).unwrap();
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        let shows = given.iter().filter(|g| g.thing != u32::MAX).count();
+        assert!(shows > 200, "{view:?} shows only {shows}");
+        let wrong = Exact::of(&subject).wrong(&view, size, &given);
+        assert!(
+            wrong.is_empty(),
+            "{view:?}: {} pixels are wrong: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(5)]
+        );
+        tracer.begin(&nothing, false, &view, size, quality(1), None).unwrap();
+        for (i, got) in light(&mut tracer).into_iter().enumerate() {
+            let pixel = [i as u32 % size[0], i as u32 / size[0]];
+            let wants = view.ray(size, exact::first_place(pixel)).map_or(0.0, |r| r.share);
+            assert!(
+                (f64::from(got[0]) - wants).abs() < 1e-3,
+                "{view:?} {pixel:?}: {got:?}, not {wants}"
+            );
+        }
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// What the camera shows begins at its clip start. Where that lies inside of a solid, the solid is seen from inside, where it ends, and so
+/// is what is nearer than that. It never becomes a cut face, and never a hole.
+#[test]
+fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let size = [64, 48];
+    let (yard, eye) = trials::yard().unwrap();
+    // a block of 1 m, whose middle is 5 m away
+    let one = Subject {
+        forms: vec![Arc::new(
+            Form::recipe(&recipe(&[(block([500.0; 3]), Join::Add)]), 12)
+                .unwrap()
+                .unwrap(),
+        )],
+        things: vec![Thing {
+            form: 0,
+            place: upright([0.0; 3], 0.001),
+            material: 0,
+            id: 7,
+        }],
+        ..yard.clone()
+    };
+    let straight = look([5.0, 0.0, 0.0], [0.0; 3], 0.05);
+    for own_walk in [false, true] {
+        let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
+        let mut given = |subject: &Subject, view: &View| {
+            tracer.begin(subject, false, view, size, quality(1), None).unwrap();
+            finish(&mut tracer);
+            assert_eq!(tracer.done().bad, 0);
+            tracer.given().unwrap()
+        };
+        for (start, thing, depth) in [(4.0, 7, 4.5), (5.0, 7, 5.5), (5.4, 7, 5.5), (6.0, u32::MAX, 0.0)] {
+            let clip = [start, 100.0];
+            let all = given(&one, &View { clip, ..straight });
+            let off = all.iter().find(|g| g.thing != thing || (g.depth - depth).abs() > 2e-3);
+            assert!(
+                off.is_none(),
+                "from {start} m on, own walk {own_walk}: {:?}",
+                off.map(|g| (g.thing, g.depth))
+            );
+        }
+        // a flat view and one through a lens, among many blocks with holes
+        for step in 0..8 {
+            let clip = [6.0 + 0.7 * f64::from(step), 1000.0];
+            let kind = Projection::Flat { half: 4.0, before: 3.0 };
+            for view in [View { clip, ..eye }, View { clip, kind, ..eye }] {
+                let wrong = Exact::of(&yard).wrong(&view, size, &given(&yard, &view));
+                assert!(
+                    wrong.is_empty(),
+                    "{view:?}, own walk {own_walk}: {} pixels are wrong: {:?}",
+                    wrong.len(),
+                    &wrong[..wrong.len().min(5)]
+                );
+            }
         }
     }
     assert_eq!(stage.card.mistakes(), 0);
@@ -1104,7 +1236,8 @@ fn a_thick_cloud_of_dots_keeps_its_outline() {
             material: 0,
             id: 7,
         }];
-        let view = look([4.0, 0.0, 0.0], [0.0; 3], 0.2);
+        let half = 0.2;
+        let view = look([4.0, 0.0, 0.0], [0.0; 3], half);
         let mut tracer = stage.began(SMALL, &(subject.clone(), view), size, 1);
         finish(&mut tracer);
         let given = tracer.given().unwrap();
@@ -1115,7 +1248,7 @@ fn a_thick_cloud_of_dots_keeps_its_outline() {
                 at[0] *= flat;
                 let at = std::array::from_fn(|k| at[k] - view.at[k]);
                 let on = |k: usize| orrastra_field::dot(at, view.axes[k]);
-                let pixel = f64::from(size[1]) / 2.0 / view.half / -on(2);
+                let pixel = f64::from(size[1]) / 2.0 / half / -on(2);
                 [
                     f64::from(size[0]) / 2.0 + on(0) * pixel,
                     f64::from(size[1]) / 2.0 - on(1) * pixel,

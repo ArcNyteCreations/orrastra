@@ -96,25 +96,3 @@ pub struct Subject {
     /// Light that comes from everywhere alike.
     pub sky: V3,
 }
-
-/// Where a picture is taken from.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct View {
-    pub at: [f64; 3],
-    /// To the right, up and back, each of length 1.
-    pub axes: [[f64; 3]; 3],
-    /// Half the picture's height, at distance 1 or, when flat, everywhere.
-    pub half: f64,
-    /// Without perspective. Its rays start so far before `at`.
-    pub flat: Option<f64>,
-}
-
-impl View {
-    /// The eye is no farther from [`View::middle`].
-    pub(crate) const OFF_MIDDLE: f32 = 56.0;
-
-    /// The point the card counts from. It is near the eye, where its numbers have to be finest, and stays the same for small moves.
-    pub(crate) fn middle(&self) -> [f64; 3] {
-        self.at.map(|x| (x / 64.0).round() * 64.0)
-    }
-}
