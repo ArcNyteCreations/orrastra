@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_geometry::copies::{Copy, DEEPEST, LOST, Turn, for_normals, turned, volume};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Geometry};
-use orrastra_store::{Block, Bytes, Store};
+use orrastra_store::{Block, Bytes, Lost, Store};
 
 use crate::moved::{self, Base};
 use crate::record;
@@ -133,13 +133,27 @@ impl Maker {
         if let Some(known) = self.has(geometry) {
             return Ok(known);
         }
-        if let Some(faces) = moved::faces(geometry)
-            && let Some(base) = self.base(bench, &faces)?
-            && let Some(moved) = base.moved(bench, geometry)?
-        {
-            return Ok(Arc::new(moved));
+        if let Some(faces) = moved::faces(geometry) {
+            let moved = self.base(bench, &faces).and_then(|base| match base {
+                Some(base) => base.moved(bench, geometry),
+                None => Ok(None),
+            });
+            match moved {
+                Ok(Some(moved)) => return Ok(Arc::new(moved)),
+                Ok(None) => {}
+                // nobody makes the old one again, so it can't stand in the way of the new one
+                Err(e) if e.chain().any(|e| e.is::<Lost>()) => self.forget(&faces),
+                Err(e) => return Err(e),
+            }
         }
         self.make(bench, geometry)
+    }
+
+    /// Nothing is made from what is known of these faces any more.
+    fn forget(&self, faces: &[u8; 32]) {
+        let mut bases = self.bases.lock().unwrap_or_else(PoisonError::into_inner);
+        bases.retain(|(of, _)| of != faces);
+        self.made.lock().unwrap_or_else(PoisonError::into_inner).remove(faces);
     }
 
     fn base(&self, bench: &Bench, faces: &[u8; 32]) -> Result<Option<Arc<Base>>> {

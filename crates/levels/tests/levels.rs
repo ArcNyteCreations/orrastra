@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Each patch looks like what it stands for, as near as it says, and nothing is lost on the way.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -12,19 +13,28 @@ use orrastra_store::{Budget, Store};
 
 /// Does something in a job, with so much memory for all blocks.
 fn work<T: Send + 'static>(memory: u64, what: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> (T, Store) {
+    work_in(memory, |bench, _| what(bench))
+}
+
+/// The same, with the folder of the store.
+fn work_in<T: Send + 'static>(
+    memory: u64,
+    what: impl FnOnce(&Bench, &Path) -> Result<T> + Send + 'static,
+) -> (T, Store) {
     static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("orrastra-levels-{}-{number}", std::process::id()));
     let budget = Budget::new(memory);
-    let store = Store::new(folder, false, &budget, 1 << 40, |_| None);
+    let store = Store::new(folder.clone(), false, &budget, 1 << 40, |_| None);
     let jobs = Jobs::new(4, &budget);
     let (send, made) = std::sync::mpsc::channel();
     let of = store.clone();
     let work = move |job: &Arc<Job>| {
-        what(&Bench {
+        let bench = Bench {
             job: job.clone(),
             store: of,
-        })
+        };
+        what(&bench, &folder)
     };
     jobs.start("", "Test", Urgency::View, work, move |made| send.send(made).unwrap());
     (made.recv().unwrap().unwrap(), store)
@@ -367,6 +377,53 @@ fn a_moved_crowd_of_pieces_is_where_it_went() {
             assert!((49.9..70.0).contains(&at[2]), "patch {i}: {at:?}");
         }
     }
+}
+
+/// Nobody makes an earlier frame again, so when the disk lost it, those after it are made without it.
+#[test]
+fn a_lost_frame_does_not_hold_up_the_next() {
+    fn damage(folder: &Path) -> std::io::Result<u64> {
+        let mut many = 0;
+        for one in std::fs::read_dir(folder)? {
+            let (path, about) = (one.as_ref().unwrap().path(), one?.metadata()?);
+            if about.is_dir() {
+                many += damage(&path)?;
+            } else {
+                std::fs::write(&path, vec![7; about.len() as usize])?;
+                many += about.len();
+            }
+        }
+        Ok(many)
+    }
+    let (many, _store) = work_in(300 << 10, |bench, folder| {
+        let frame = |i: usize| {
+            const UP: [Land; 4] = [
+                |[x, y]| [x, y, height(x, y)],
+                |[x, y]| [x, y, 1.0 + height(x, y)],
+                |[x, y]| [x, y, 2.0 + height(x, y)],
+                |[x, y]| [x, y, 3.0 + height(x, y)],
+            ];
+            Arc::new(land(bench, 130, UP[i]))
+        };
+        let (maker, was) = (Maker::new(), frame(0));
+        let _first = maker.make(bench, &was)?;
+        assert!(maker.soon(bench, &frame(1))?.moved);
+        // these push the first one out of memory
+        let _others = [hills(bench, 200), hills(bench, 210)];
+        let many = damage(folder)?;
+        for i in [2, 3] {
+            // it shares its faces with the lost one. What is found lost of its own is made again, as the nodes do
+            let next = (0..20).find_map(|_| maker.soon(bench, &frame(i)).ok());
+            let next = next.expect("the lost frame is still asked for");
+            near(
+                &next,
+                130,
+                [|x, y| 2.0 + height(x, y), |x, y| 3.0 + height(x, y)][i - 2],
+            );
+        }
+        Ok(many)
+    });
+    assert!(many > 300 << 10, "only {many} bytes were on the disk");
 }
 
 /// Two points in one place are one in a patch. Once they went apart, a patch that was only moved would hold them together.
