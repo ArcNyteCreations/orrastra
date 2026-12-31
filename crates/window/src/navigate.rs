@@ -885,7 +885,10 @@ impl Inside {
             let (way, held) = (grip.way, grip.held);
             let holds = ui.held(grip.button);
             if !holds && !grip.began && grip.button == Button::Left {
-                self.list_under(ui, view, parts);
+                match self.rule_of_click(ui) {
+                    Some((rule, how)) => self.ask_rule(ui, view, rule, how, parts),
+                    None => self.list_under(ui, view, parts),
+                }
             }
             if !holds
                 && !grip.began
@@ -921,6 +924,10 @@ impl Inside {
         if wheel != [0.0; 2]
             && let Some(mouse) = ui.mouse()
         {
+            if self.has_brush() {
+                self.size_brush(ui, wheel[1]);
+                return true;
+            }
             if ui.input.time - self.hand.step.1 > 0.5 {
                 ui.drag += 1;
                 self.hand.step.0 = (1 << 62) + ui.drag;

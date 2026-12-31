@@ -114,6 +114,7 @@ impl Eye {
 }
 
 /// A part of the view: what is in a box, or in a line drawn by hand. Places are as in [`Eye::ray`].
+#[derive(Clone)]
 pub struct Region {
     low: [f64; 2],
     high: [f64; 2],
@@ -121,6 +122,7 @@ pub struct Region {
     squares: Option<Squares>,
 }
 
+#[derive(Clone)]
 struct Squares {
     size: f64,
     wide: usize,
@@ -134,6 +136,49 @@ impl Region {
             low: [0, 1].map(|i| a[i].min(b[i])),
             high: [0, 1].map(|i| a[i].max(b[i])),
             squares: None,
+        }
+    }
+
+    /// What a round brush goes over on its way.
+    pub fn brushed(line: &[[f64; 2]], reach: f64) -> Region {
+        const MOST: f64 = 1024.0;
+        let end = |i: usize, f: fn(f64, f64) -> f64, from: f64| line.iter().map(|p| p[i]).fold(from, f);
+        let low = [0, 1].map(|i| end(i, f64::min, f64::MAX) - reach);
+        let high = [0, 1].map(|i| end(i, f64::max, f64::MIN) + reach);
+        let size = ((high[0] - low[0]).max(high[1] - low[1]) / MOST).max(1e-4);
+        let [w, h] = [0, 1].map(|i| ((high[i] - low[i]) / size).ceil().max(0.0) as usize);
+        let mut on = vec![false; w * h];
+        let ways = line.iter().zip(line.iter().skip(1).chain(line.last()));
+        for (a, b) in ways {
+            let place = |i: usize, x: f64| ((x - low[i]) / size).max(0.0) as usize;
+            let ends =
+                |i: usize| place(i, a[i].min(b[i]) - reach)..=place(i, a[i].max(b[i]) + reach).min([w, h][i] - 1);
+            let way = [b[0] - a[0], b[1] - a[1]];
+            let long = (way[0] * way[0] + way[1] * way[1]).max(1e-300);
+            for y in ends(1) {
+                for x in ends(0) {
+                    let p = [
+                        low[0] + (x as f64 + 0.5) * size - a[0],
+                        low[1] + (y as f64 + 0.5) * size - a[1],
+                    ];
+                    let far = ((p[0] * way[0] + p[1] * way[1]) / long).clamp(0.0, 1.0);
+                    on[y * w + x] |= (p[0] - far * way[0]).hypot(p[1] - far * way[1]) <= reach;
+                }
+            }
+        }
+        let wide = w + 1;
+        let mut sums = vec![0u32; wide * (h + 1)];
+        for y in 0..h {
+            let mut row = 0;
+            for x in 0..w {
+                row += u32::from(on[y * w + x]);
+                sums[(y + 1) * wide + x + 1] = sums[y * wide + x + 1] + row;
+            }
+        }
+        Region {
+            low,
+            high,
+            squares: Some(Squares { size, wide, sums }),
         }
     }
 
@@ -202,7 +247,17 @@ impl Region {
         }
     }
 
-    fn has(&self, p: [f64; 2]) -> bool {
+    /// The lower left and the upper right corner of what holds it.
+    pub fn ends(&self) -> [[f64; 2]; 2] {
+        [self.low, self.high]
+    }
+
+    /// Whether some of a rectangle may be in it.
+    pub fn touches(&self, [low, high]: [[f64; 2]; 2]) -> bool {
+        self.covers(low, high) != Some(false)
+    }
+
+    pub fn has(&self, p: [f64; 2]) -> bool {
         self.covers(p, p) == Some(true)
     }
 

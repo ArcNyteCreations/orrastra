@@ -115,6 +115,10 @@ wrong way costs a reader more than no name at all.
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
+| net, `field::Net` | All points, edges and faces of a shape, each with its neighbors | A network of computers |
+| sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
+| rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
+| among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | route | One way from a finished shape down to a solid in it | The way to a file |
 | eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |

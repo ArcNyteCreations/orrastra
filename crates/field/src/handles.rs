@@ -179,6 +179,30 @@ fn meet([(a, x), (b, y), (c, z)]: [(P3, f64); 3]) -> Option<P3> {
     Some(scale(to, 1.0 / all))
 }
 
+/// One for each thread, see [`Twin::sight`].
+pub struct Sight<'a> {
+    twin: &'a Twin,
+    real: Probe<'a>,
+    sharp: Probe<'a>,
+}
+
+impl Sight<'_> {
+    /// Whether nothing of the shape hides a place on its sharp self.
+    pub fn sees(&mut self, eye: &Eye, p: P3) -> bool {
+        self.twin.seen(&mut self.real, &mut self.sharp, eye, p)
+    }
+
+    /// The face that is seen at a pixel, and where.
+    pub fn face(&mut self, eye: &Eye, at: P2) -> Option<(Face, P3)> {
+        let [from, way] = eye.ray(at);
+        let p = add(
+            from,
+            scale(way, walk(&mut self.real, eye, from, way, 0.05, f64::INFINITY)?),
+        );
+        Some((self.real.face(p)?, p))
+    }
+}
+
 impl Twin {
     pub fn new(shape: &Arc<Shape>) -> Twin {
         let sharp = sharp(shape);
@@ -361,10 +385,29 @@ impl Twin {
         }
     }
 
+    /// Says of many places whether they are seen.
+    pub fn sight(&self) -> Sight<'_> {
+        let sharp = self.sharp.as_ref().unwrap_or(&self.real);
+        Sight {
+            twin: self,
+            real: self.real.probe(),
+            sharp: sharp.probe(),
+        }
+    }
+
     /// Whether nothing hides a place of the sharp shape. What only fills an inside edge doesn't count.
     fn seen(&self, real: &mut Probe, sharp: &mut Probe, eye: &Eye, p: P3) -> bool {
         let [from, way] = eye.ray(eye.sees(p));
         let (px, far) = (eye.pixel(p), dot(sub(p, from), way));
+        // most hidden places are so soon found to be: a few places before them are in the material
+        let most = self.real.long().min(if eye.flat { f64::INFINITY } else { far });
+        let steps = std::iter::successors(Some(4.0 * px), |d| Some(2.0 * d)).take_while(|d| *d < most);
+        for d in steps {
+            let q = add(from, scale(way, far - d));
+            if sharp.value(q) < -0.1 * px && real.value(q) < -0.1 * px {
+                return false;
+            }
+        }
         // beside a round edge more is seen than past the sharp one
         let Some(hit) = walk(real, eye, from, way, 0.001, far - 3.0 * px) else {
             return true;

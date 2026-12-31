@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Picking many points, edges and faces by a rule. What each rule does is in [`crate::picks`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use orrastra_field::Shape;
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Anchor, Data, Want, places};
-use orrastra_scene::{Kind, Map, Name, Range, Scene, Setting, Time, Value};
+use orrastra_scene::{Kind, Name, Range, Scene, Setting, Time, Value};
 
-use super::{Args, Command, Run, Unseen, find_object, maybe, number, one_of, plain, switch, text};
+use super::{Args, Command, Run, Unseen, Where, find_object, maybe, number, one_of, plain, switch, text};
+use crate::desk::ByRule;
 use crate::picks::{self, Among, Body, Item, Known, Made, Rule};
 use crate::python::{Host, data::worked_out};
-use crate::{Ask, Desk, State};
+use crate::{Ask, Desk, Edit, PickParts, State};
 
 const SOME: fn(&State) -> Option<&'static str> = |s| {
     s.parts
@@ -23,7 +24,16 @@ const SOME: fn(&State) -> Option<&'static str> = |s| {
 const ON: fn(&State) -> Option<&'static str> = |s| s.picked.is_empty().then_some("Pick an object first");
 
 pub(super) fn list() -> Vec<Command> {
+    let keys = |id: &str| -> &'static [&'static str] {
+        match id {
+            "parts_grow" => &["Ctrl+Num +", "Ctrl+="],
+            "parts_shrink" => &["Ctrl+Num -", "Ctrl+-"],
+            _ => &[],
+        }
+    };
     let rule = |id, name, line, words, help, inputs: Vec<Setting>, refuses, run: Rule| Command {
+        keys: keys(id),
+        at: Where::View,
         words,
         inputs,
         refuses,
@@ -95,7 +105,7 @@ pub(super) fn list() -> Vec<Command> {
         let help = "New: only these. More: these too. Less: without these";
         one_of("how", "How", help, &["new", "more", "less"])
     };
-    vec![
+    let mut all = vec![
         rule(
             "parts_all",
             "All Parts",
@@ -345,7 +355,108 @@ pub(super) fn list() -> Vec<Command> {
             ON,
             picks::random,
         ),
-    ]
+    ];
+    all.extend([
+        rule(
+            HIDE_OTHERS,
+            "Hide Other Parts",
+            5,
+            "isolate only invisible",
+            "Take all points, edges and faces out of the way that are not picked, and not on what is",
+            vec![],
+            SOME,
+            picks::others,
+        ),
+        Command {
+            words: "invisible isolate only out of the way",
+            inputs: vec![maybe(text(
+                "parts",
+                "Parts",
+                "Which, as app.get_parts() gives them; what is picked when left out",
+            ))],
+            refuses: |s| SOME(s),
+            long: true,
+            unseen: Unseen::Changed,
+            ..plain(
+                "hide_parts",
+                "Hide Parts",
+                ("Select Parts", 5),
+                "Take the picked points, edges and faces out of the way: they no longer light up and nothing picks them",
+                Run::Change(hide),
+            )
+        },
+        Command {
+            words: "reveal unhide visible",
+            refuses: |s| {
+                let none = s.scene.top(HIDDEN).and_then(Value::list).is_none_or(<[_]>::is_empty);
+                none.then_some("No points, edges or faces are hidden")
+            },
+            long: true,
+            unseen: Unseen::Changed,
+            ..plain(
+                "show_parts",
+                "Show Hidden Parts",
+                ("Select Parts", 5),
+                "Bring back all points, edges and faces that were hidden, and pick them",
+                Run::Change(show),
+            )
+        },
+    ]);
+    all
+}
+
+/// Its rule finds what is hidden, not what is picked.
+pub(crate) const HIDE_OTHERS: &str = "hide_other_parts";
+
+/// Where a scene keeps which parts are hidden.
+const HIDDEN: &str = "hidden_parts";
+
+/// The points, edges and faces that were taken out of the way.
+pub fn hidden_parts(scene: &Scene) -> Vec<Anchor> {
+    let all = scene.top(HIDDEN).and_then(Value::list).unwrap_or_default();
+    all.iter().filter_map(|part| Anchor::read(part).ok()).collect()
+}
+
+fn hide(edit: &mut Edit, args: &Args) -> Result<()> {
+    let mut all = hidden_parts(&edit.state.scene);
+    let new: Vec<Anchor> = match args.0.get("parts").and_then(Value::list) {
+        Some(given) => given.iter().map(Anchor::read).collect::<Result<_>>()?,
+        None => edit.state.parts.to_vec(),
+    };
+    let many = new.len();
+    let gone: HashSet<_> = new.iter().map(|p| p.name()).collect();
+    let stay = edit.state.parts.iter().filter(|p| !gone.contains(&p.name()));
+    let stay: Arc<[Anchor]> = stay.cloned().collect();
+    all.extend(new);
+    edit.bytes += 300 * all.len();
+    let list = Value::List(all.iter().map(Anchor::write).collect());
+    edit.scene().set_top(HIDDEN, list);
+    edit.state.parts = stay;
+    edit.say(match many {
+        1 => "One part is hidden. Show Hidden Parts brings it back".into(),
+        _ => format!("{many} parts are hidden. Show Hidden Parts brings them back"),
+    });
+    Ok(())
+}
+
+fn show(edit: &mut Edit, _: &Args) -> Result<()> {
+    let all = hidden_parts(&edit.state.scene);
+    edit.scene().set_top(HIDDEN, Value::List([].into()));
+    let there = |p: &Anchor| {
+        p.object
+            .as_ref()
+            .is_some_and(|o| edit.state.scene.objects().get(o).is_some())
+    };
+    let all: Vec<Anchor> = all.into_iter().filter(there).collect();
+    let mut on = edit.state.picked.to_vec();
+    for object in all.iter().filter_map(|p| p.object.as_ref()) {
+        if !on.contains(object) {
+            on.push(object.clone());
+        }
+    }
+    edit.pick(on);
+    edit.state.parts = all.into();
+    Ok(())
 }
 
 /// A shape to pick on, before its parts are known.
@@ -404,6 +515,7 @@ fn bare(
 fn work_out(
     all: Vec<Bare>,
     parts: &[Anchor],
+    hidden: &[Anchor],
     rule: Rule,
     args: &Args,
     mut known: impl FnMut(&Arc<Shape>) -> Result<Arc<Known>>,
@@ -421,23 +533,18 @@ fn work_out(
     if let Some(partly) = bodies.iter().find(|b| b.known.net.partly) {
         bail!("{} has too many solids to go through all its parts", partly.label);
     }
-    let among = Among::new(bodies, parts);
+    let among = Among::new(bodies, parts, hidden);
     let Made { parts, note } = rule(&among, args)?;
     let how = Some(args.text("how")).filter(|how| !how.is_empty()).unwrap_or("new");
     let parts: Vec<Item> = super::select::picked(&among.picked, &parts, how, |i| i);
-    Ok((parts.into_iter().map(|i| among.anchor(i)).collect(), note))
+    let shown = parts.into_iter().filter(|i| among.shows(i));
+    Ok((shown.map(|i| among.anchor(i)).collect(), note))
 }
 
-/// What picks it: a command of its own, which knows the rule, so that its settings can be changed afterwards.
-fn picks_it(command: &Command, args: &Args, began: &[Anchor], (parts, note): (Vec<Anchor>, Option<String>)) -> Args {
-    let list = |all: &[Anchor]| Value::List(all.iter().map(Anchor::write).collect());
-    let mut rule = Map::default();
-    rule.set("id", command.id.into());
-    rule.set("inputs", Value::Map(args.0.clone()));
-    rule.set("began", list(began));
-    rule.set("note", note.map_or(Value::Null, |n| n.as_str().into()));
-    let given = [("parts", list(&parts)), ("rule", Value::Map(rule))];
-    given.into_iter().map(|(name, value)| (name.into(), value)).collect()
+/// Parts as an input of a command.
+fn these(parts: &[Anchor]) -> Args {
+    let list = Value::List(parts.iter().map(Anchor::write).collect());
+    [("parts".into(), list)].into_iter().collect()
 }
 
 /// Has a rule worked out beside the window. `began`: what was picked when the rule was first asked.
@@ -464,30 +571,53 @@ pub(crate) fn start(
         };
         Ok(data.first().cloned())
     })?;
-    let to = desk.clone();
+    let hidden = hidden_parts(&state.scene);
+    let (to, tell) = (desk.clone(), desk.clone());
     let nets = desk.nets().clone();
     desk.jobs().start(
         "pick by a rule",
         command.name,
         Urgency::Hand,
         move |job| {
-            let made = work_out(all, &began, rule, &args, |shape| nets.of(shape, job))?;
-            Ok(picks_it(command, &args, &began, made))
+            let (parts, note) = work_out(all, &began, &hidden, rule, &args, |shape| nets.of(shape, job))?;
+            if command.id == HIDE_OTHERS {
+                to.ask(Ask {
+                    id: "hide_parts".into(),
+                    args: these(&parts),
+                    drag: None,
+                });
+                return Ok(());
+            }
+            let rule = ByRule {
+                command,
+                args,
+                began,
+                note,
+            };
+            to.pick(PickParts {
+                parts: parts.into(),
+                how: "new",
+                stay: true, // a rule goes over several objects
+                rule: Some(rule),
+            });
+            Ok(())
         },
-        move |made: Result<Args>| match made {
-            Ok(args) => to.ask(Ask {
-                id: "select_parts".into(),
-                args: args,
-                drag: None,
-            }),
-            Err(why) => to.tell(&format!("{why:#}"), true),
+        move |done| match done {
+            Ok(()) => {}
+            Err(why) => tell.tell(&format!("{why:#}"), true),
         },
     );
     Ok(())
 }
 
 /// The same for a script, which waits for it.
-pub(crate) fn now(desk: &Desk, state: &State, command: &'static Command, args: &Args, host: &Host) -> Result<Args> {
+pub(crate) fn now(
+    desk: &Desk,
+    state: &State,
+    command: &'static Command,
+    args: &Args,
+    host: &Host,
+) -> Result<(Args, Option<String>)> {
     let Run::Picks(rule) = command.run else {
         bail!("{} picks nothing by a rule", command.name)
     };
@@ -504,25 +634,12 @@ pub(crate) fn now(desk: &Desk, state: &State, command: &'static Command, args: &
         worked_out(desk, &state.scene, time, want, label, host).map(Some)
     })?;
     let nets = desk.nets();
-    let made = work_out(all, &state.parts, rule, args, |shape| {
+    let (parts, note) = work_out(all, &state.parts, &hidden_parts(&state.scene), rule, args, |shape| {
         nets.now(shape, || host.stopped())
     })?;
-    Ok(picks_it(command, args, &state.parts, made))
-}
-
-/// The rule in what [`picks_it`] made.
-pub(crate) fn rule_of(args: &Args) -> Option<(&'static Command, Args, Arc<[Anchor]>)> {
-    let rule = args.0.get("rule")?.map()?;
-    let command = super::command(rule.text("id")?)?;
-    let began = rule.get("began")?.list()?.iter().map(|p| Anchor::read(p).ok());
-    Some((
-        command,
-        Args(rule.get("inputs")?.map()?.clone()),
-        began.collect::<Option<_>>()?,
-    ))
-}
-
-/// What a rule wants to be said.
-pub(super) fn note_of(args: &Args) -> Option<String> {
-    Some(args.0.get("rule")?.map()?.text("note")?.to_string())
+    let mut args = these(&parts);
+    if command.id != HIDE_OTHERS {
+        args.0.set("stay", true.into()); // a rule goes over several objects
+    }
+    Ok((args, note))
 }

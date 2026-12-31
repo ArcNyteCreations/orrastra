@@ -3,13 +3,14 @@
 
 use std::collections::HashSet;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Object, Scene, Setting, Value};
 
 use super::objects::tidy;
-use super::{Args, Command, PICKED, Run, Unseen, Where, find_object, maybe, objects, one_of, plain, text};
+use super::{Args, Command, PICKED, Run, Unseen, Where, find_object, maybe, objects, one_of, plain, switch, text};
 use crate::{Edit, State};
 
 pub(super) fn list() -> Vec<Command> {
@@ -116,11 +117,11 @@ pub(super) fn list() -> Vec<Command> {
                     )
                 },
                 how(),
-                maybe(text(
-                    "rule",
-                    "Rule",
-                    "Which rule found them, so that its settings can be changed",
-                )),
+                switch(
+                    "stay",
+                    "Objects Stay",
+                    "The objects that are picked stay picked, also those without a part",
+                ),
             ],
             unseen: Unseen::Changed,
             ..plain(
@@ -273,14 +274,16 @@ pub(super) fn list() -> Vec<Command> {
                 "save_selection",
                 "Save Selection...",
                 ("Select", 4),
-                "Keep what is picked under a name, with the scene",
+                "Keep what is picked under a name, with the scene: objects, and the points, edges and faces on them",
                 change(|e, a| {
                     let name = tidy(a.text("name")).ok_or_else(|| anyhow!("A saved selection needs a name"))?;
                     let ids = a.objects(&e.state)?;
+                    let on = |p: &&Anchor| p.object.as_ref().is_some_and(|o| ids.contains(o));
+                    let parts = e.state.parts.iter().filter(on).cloned().collect();
                     let mut all = saved(&e.state.scene);
                     match all.iter_mut().find(|s| *s.0 == *name) {
-                        Some(known) => known.1 = ids,
-                        None => all.push((name.as_str().into(), ids)),
+                        Some(known) => (known.1, known.2) = (ids, parts),
+                        None => all.push((name.as_str().into(), ids, parts)),
                     }
                     save(e, all);
                     Ok(())
@@ -594,8 +597,9 @@ fn linked(edit: &mut Edit, args: &Args) -> Result<()> {
 /// Where a scene keeps its saved selections: a list of names, each with ids, which stay the same whatever is renamed.
 const TOP: &str = "selections";
 
-/// The saved selections of a scene, with those of their objects that are gone.
-pub fn saved(scene: &Scene) -> Vec<(Name, Vec<Name>)> {
+/// The saved selections of a scene, with those of their objects that are gone: the name, the objects, and the points, edges and
+/// faces on them.
+pub fn saved(scene: &Scene) -> Vec<Saved> {
     let one = |v: &Value| {
         let Value::Map(all) = v else { return None };
         let ids = all.get("objects")?.list()?.iter();
@@ -603,20 +607,24 @@ pub fn saved(scene: &Scene) -> Vec<(Name, Vec<Name>)> {
             Value::Text(id) => Some(id.clone()),
             _ => None,
         };
-        Some((all.text("name")?.clone(), ids.filter_map(id).collect()))
+        let parts = all.get("parts").and_then(Value::list).unwrap_or_default();
+        let parts = parts.iter().filter_map(|p| Anchor::read(p).ok()).collect();
+        Some((all.text("name")?.clone(), ids.filter_map(id).collect(), parts))
     };
     let all = scene.top(TOP).and_then(Value::list).unwrap_or_default();
     all.iter().filter_map(one).collect()
 }
 
-fn save(edit: &mut Edit, all: Vec<(Name, Vec<Name>)>) {
-    let one = |(name, ids): (Name, Vec<Name>)| {
+fn save(edit: &mut Edit, all: Vec<Saved>) {
+    let one = |(name, ids, parts): Saved| {
         let ids = Value::List(ids.into_iter().map(Value::Text).collect());
-        Value::Map(
-            [("name".into(), Value::Text(name)), ("objects".into(), ids)]
-                .into_iter()
-                .collect(),
-        )
+        let parts = Value::List(parts.iter().map(Anchor::write).collect());
+        let parts = parts
+            .list()
+            .is_some_and(|p| !p.is_empty())
+            .then_some(("parts".into(), parts));
+        let all = [("name".into(), Value::Text(name)), ("objects".into(), ids)];
+        Value::Map(all.into_iter().chain(parts).collect())
     };
     let all = Value::List(all.into_iter().map(one).collect());
     if edit.state.scene.top(TOP) != Some(&all) {
@@ -625,9 +633,9 @@ fn save(edit: &mut Edit, all: Vec<(Name, Vec<Name>)>) {
     }
 }
 
-type Saved = Vec<(Name, Vec<Name>)>;
+pub type Saved = (Name, Vec<Name>, Vec<Anchor>);
 
-fn find(scene: &Scene, name: &str) -> Result<(Saved, usize)> {
+fn find(scene: &Scene, name: &str) -> Result<(Vec<Saved>, usize)> {
     let all = saved(scene);
     let i = all.iter().position(|s| *s.0 == *name.trim());
     let i = i.ok_or_else(|| {
@@ -639,7 +647,7 @@ fn find(scene: &Scene, name: &str) -> Result<(Saved, usize)> {
 
 fn recall(edit: &mut Edit, args: &Args) -> Result<()> {
     let (mut all, i) = find(&edit.state.scene, args.text("name"))?;
-    let (name, mut ids) = all.swap_remove(i);
+    let (name, mut ids, mut parts) = all.swap_remove(i);
     let scene = &edit.state.scene;
     let was = ids.len();
     ids.retain(|id| scene.objects().get(id).is_some());
@@ -648,10 +656,22 @@ fn recall(edit: &mut Edit, args: &Args) -> Result<()> {
     let hides = |id: &&Name| scene.objects().get(id).is_some_and(|o| !scene.shows(o, "view"));
     let hidden = ids.iter().filter(hides).count();
     let many = ids.len();
-    pick(edit, ids, args.text("how"));
+    parts.retain(|p| p.object.as_ref().is_some_and(|o| ids.contains(o)));
+    let how = args.text("how");
+    let about_parts = !parts.is_empty();
+    let parts = picked(&edit.state.parts, &parts, how, Anchor::name);
+    // with parts it is about them: their objects stay
+    let how = if how == "less" && about_parts { "more" } else { how };
+    pick(edit, ids, how);
+    edit.state.parts = parts.into();
+    edit.leave_parts();
     let more = [(hidden, "hidden"), (gone, "gone")].into_iter().filter(|m| m.0 > 0);
     let more: String = more.map(|(n, what)| format!(", {n} {what}")).collect();
-    edit.say(format!("{name}: {many} objects{more}"));
+    let parts = match edit.state.parts.len() {
+        0 => String::new(),
+        parts => format!(", {parts} points, edges and faces on them"),
+    };
+    edit.say(format!("{name}: {many} objects{more}{parts}"));
     Ok(())
 }
 
@@ -763,7 +783,12 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
     let first: Vec<bool> = parts.iter().map(|p| seen.insert((p.name(), place(p)))).collect();
     let mut first = first.into_iter();
     parts.retain(|_| first.next() == Some(true)); // each once
-    let how = args.text("how");
+    pick_these(edit, &parts.into(), args.text("how"), args.is("stay"), None);
+    Ok(())
+}
+
+/// Picks these parts, each there once. `stay`: the objects that are picked stay so. `note`: more to say about it.
+pub(crate) fn pick_these(edit: &mut Edit, parts: &Arc<[Anchor]>, how: &str, stay: bool, note: Option<&str>) {
     let before = edit.state.parts.clone();
     // as with objects: one that is picked becomes the active one, and the active one is taken out
     let how = match (how, &parts[..]) {
@@ -771,26 +796,22 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
         ("click", _) => "more",
         _ => how,
     };
-    let ruled = args.0.get("rule").is_some_and(|r| *r != Value::Null);
-    let all = picked(&before, &parts, how, Anchor::name);
+    edit.state.parts = match how {
+        "new" => parts.clone(),
+        _ => picked(&before, parts, how, Anchor::name).into(),
+    };
     if !["less", "both"].contains(&how) {
         let mut seen = HashSet::new();
         let on: Vec<Name> = parts.iter().filter_map(|p| p.object.clone()).collect();
         // an object comes where its last part is, so the last part is on the active object
         let mut on: Vec<Name> = on.into_iter().rev().filter(|o| seen.insert(o.clone())).collect();
         on.reverse();
-        // a rule goes over several objects, and all of them stay picked
-        let how = if how == "new" && !on.is_empty() && !ruled {
-            "new"
-        } else {
-            "more"
-        };
+        let how = if how == "new" && !stay { "new" } else { "more" };
         let objects = picked(&edit.state.picked, &on, how, |n| n);
         if !on.is_empty() {
             edit.pick(objects);
         }
     }
-    edit.state.parts = all.into();
     edit.leave_parts();
     let said = match &edit.state.parts[..] {
         [] => "No points, edges or faces are picked".into(),
@@ -811,11 +832,10 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
             format!("{} {what} are picked", many.len())
         }
     };
-    edit.say(match super::parts::note_of(args) {
+    edit.say(match note {
         Some(note) => format!("{said}. {note}"),
         None => said,
     });
-    Ok(())
 }
 
 /// Shift and a click, as in Blender: what is not picked is added, what is picked becomes the active one, and the active one is

@@ -17,7 +17,7 @@ use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
-use crate::commands::{Args, Command, Run, command, own_commands, pick_by, rule_of, switched, unknown};
+use crate::commands::{Args, Command, Run, command, own_commands, pick_by, pick_these, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
@@ -198,6 +198,34 @@ impl State {
     }
 }
 
+/// Parts that were found beside the window, to be picked. The command `select_parts` does the same with what a script wrote.
+pub struct PickParts {
+    /// Each once.
+    pub parts: Arc<[Anchor]>,
+    pub how: &'static str,
+    /// The objects that are picked stay so.
+    pub stay: bool,
+    /// What found them.
+    pub(crate) rule: Option<ByRule>,
+}
+
+impl PickParts {
+    pub fn new(parts: Arc<[Anchor]>, how: &'static str, stay: bool) -> PickParts {
+        let rule = None;
+        PickParts { parts, how, stay, rule }
+    }
+}
+
+/// A rule that picked parts, so that its settings can be changed afterwards.
+pub(crate) struct ByRule {
+    pub command: &'static Command,
+    pub args: Args,
+    /// What was picked when it was first asked.
+    pub began: Arc<[Anchor]>,
+    /// What it wants to be said.
+    pub note: Option<String>,
+}
+
 /// A command on its way.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -232,6 +260,7 @@ pub struct Dragged {
 
 pub(crate) enum Message {
     Ask(Ask),
+    Pick(PickParts),
     /// Takes back this drag, if it is the last step.
     TakeBack(u64),
     /// Takes back these scripts of an AI, if they are the last steps. The answer: what the steps were called.
@@ -846,6 +875,11 @@ impl Desk {
         let old = dragged.replace(Arc::new(new));
         drop(dragged);
         self.used(old);
+    }
+
+    /// Picks points, edges and faces, however many.
+    pub fn pick(&self, what: PickParts) {
+        self.tell_scene(Message::Pick(what));
     }
 
     /// The last drag, also after its end.
@@ -1701,7 +1735,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let (mut origin, mut happened) = (None, None);
         let asked = matches!(
             message,
-            Message::Ask(_) | Message::TakeBack(_) | Message::TakeBackCalls(..)
+            Message::Ask(_) | Message::Pick(_) | Message::TakeBack(_) | Message::TakeBackCalls(..)
         );
         let (id, did) = match message {
             Message::Tell(why) => ("".into(), Err(anyhow!(why))),
@@ -1718,6 +1752,10 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let did = catch_unwind(AssertUnwindSafe(|| now.ask(desk, &ask)));
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
                 (ask.id, did)
+            }
+            Message::Pick(what) => {
+                now.pick(desk, what);
+                ("select_parts".into(), Ok(()))
             }
             Message::TakeBack(drag) => {
                 now.take_back(desk, drag);
@@ -2014,22 +2052,31 @@ impl Now {
             said.tell(desk);
         }
         let name = named(command, &args, &self.state);
-        let rule = rule_of(&args).filter(|_| command.id == "select_parts");
         let did = Last::new(command, args, &self.state, &edit);
         self.take(desk, edit, name, Who::Person, Some(did));
-        if let Some((command, args, began)) = rule.filter(|r| !r.0.inputs.is_empty()) {
+        Ok(())
+    }
+
+    fn pick(&mut self, desk: &Desk, what: PickParts) {
+        let mut edit = Edit::new(State::clone(&self.state));
+        let note = what.rule.as_ref().and_then(|r| r.note.as_deref());
+        pick_these(&mut edit, &what.parts, what.how, what.stay, note);
+        if let Some(said) = &edit.said {
+            said.tell(desk);
+        }
+        self.take(desk, edit, "Pick".into(), Who::Person, None);
+        if let Some(rule) = what.rule.filter(|r| !r.command.inputs.is_empty()) {
             let state = Arc::make_mut(&mut self.state);
             // no step to undo, but its settings can be changed as long as nothing else is picked or done
             state.last = Some(Arc::new(Last {
-                command,
-                args,
+                command: rule.command,
+                args: rule.args,
                 picked: state.picked.clone(),
                 collections: state.collections.clone(),
                 made: vec![],
-                began: Some(began),
+                began: Some(rule.began),
             }));
         }
-        Ok(())
     }
 
     /// Makes this the newest state, and a step to undo when the scene changed.

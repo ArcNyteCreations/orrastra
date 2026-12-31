@@ -13,6 +13,7 @@ mod form;
 mod grab;
 mod layout;
 mod list;
+mod many;
 mod memory;
 mod messages;
 mod navigate;

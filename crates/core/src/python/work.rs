@@ -14,7 +14,7 @@ use super::log::LineKind;
 use super::{CONSOLE, sum};
 use crate::addons::function;
 use crate::ai::Watch;
-use crate::commands::{Args, Command, Run, pick_now, unknown};
+use crate::commands::{Args, Command, HIDE_OTHERS, Run, pick_now, unknown};
 use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
 use crate::{Desk, Edit, State, Who, command};
 
@@ -211,8 +211,15 @@ impl Work {
             Run::Change(_) => self.change(command, args),
             Run::Picks(_) => {
                 let args = command.inputs(&self.edit.state, args)?.at(self.edit.frame);
-                let made = pick_now(&self.desk, &self.edit.state, command, &args, turn.host())?;
-                self.change(crate::command("select_parts").expect("it is one of ours"), &made)
+                let (made, note) = pick_now(&self.desk, &self.edit.state, command, &args, turn.host())?;
+                let id = if command.id == HIDE_OTHERS {
+                    "hide_parts"
+                } else {
+                    "select_parts"
+                };
+                let said = self.change(crate::command(id).expect("it is one of ours"), &made)?;
+                note.iter().for_each(|note| self.print(note, LineKind::Note));
+                Ok(said)
             }
             Run::Addon(addon) => {
                 let args = command.inputs(&self.edit.state, args)?;

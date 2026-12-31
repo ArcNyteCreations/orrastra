@@ -615,7 +615,7 @@ impl Finder<'_> {
         let n = shows.len();
         // the ways that show, each from where it begins to where it ends
         let mut starts: Vec<(usize, Option<Reached>)> = vec![];
-        let mut runs: Vec<(usize, Option<Reached>, Vec<P3>, Option<Reached>)> = vec![];
+        let mut runs: Vec<(Option<Reached>, Vec<P3>, Option<Reached>)> = vec![];
         let begins = |i: usize| -> Option<usize> {
             // the piece before, where there is one
             match i {
@@ -691,10 +691,10 @@ impl Finder<'_> {
             };
             line.dedup_by(|a, b| long(sub(*a, *b)) <= self.fine);
             if line.len() > 1 {
-                runs.push((first, start, line, end));
+                runs.push((start, line, end));
             }
         }
-        for (_, start, line, end) in runs {
+        for (start, line, end) in runs {
             let middle = middle_of(&line, |a, b| halfway(self, a, b));
             let Some(p) = middle else { continue };
             let near = self.near(p, 2.0 * self.fine);

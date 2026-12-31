@@ -140,7 +140,7 @@ fn among(shape: &Arc<Shape>) -> Among {
         },
         sorts: HashMap::new(),
     };
-    Among::new(vec![body], &[])
+    Among::new(vec![body], &[], &[])
 }
 
 /// Picks these, then does a rule. Sorted.

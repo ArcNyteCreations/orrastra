@@ -698,7 +698,8 @@ fn look_through(seed: u64) {
         let half = Some(-1.0);
         truth.push(Truth { solids, half });
     }
-    let (mut forth, mut back): (fn(P3) -> P3, fn(P3) -> P3) = (|p| p, |p| p);
+    type Way = fn(P3) -> P3;
+    let (mut forth, mut back): (Way, Way) = (|p| p, |p| p);
     if kind == 3 {
         let bend = Deform::Bend {
             axis: 0,
@@ -791,4 +792,34 @@ fn a_net_has_all_points_and_edges_of_a_part() {
             s.spawn(move || (first..first + 16).skip(lane).step_by(4).for_each(look_through));
         }
     });
+}
+
+/// What a box takes that doesn't see through: a place counts as hidden when a ray to it goes through material, step by step.
+#[test]
+fn what_is_hidden_is_not_seen() {
+    let eye = from_above();
+    let mut told = [0, 0];
+    for seed in 1..9 {
+        let (all, solids) = part(seed, 18, 0.0, -0.18);
+        let truth = Truth { solids, half: None };
+        let net = net(&all);
+        let twin = Twin::new(&all);
+        let mut sight = twin.sight();
+        let points = net.points.iter().map(|p| p.is.at);
+        for p in points.chain(net.edges.iter().map(|e| e.is.at)) {
+            let to = sub(p, eye.from);
+            let (far, px) = (dot(to, to).sqrt(), eye.pixel(p));
+            // from three pixels before the place on
+            let depth = (0..3000).map(|i| truth.value(add(eye.from, scale(to, 1.0 - (3.0 + f64::from(i)) * px / far))));
+            let deepest = depth.fold(f64::MAX, f64::min) / px;
+            let sees = sight.sees(&eye, p);
+            // a ray that only touches something may go either way
+            assert!(
+                if sees { deepest > -0.5 } else { deepest < 0.5 },
+                "part {seed}: {p:?}, sees: {sees}, {deepest} pixels deep"
+            );
+            told[usize::from(sees)] += 1;
+        }
+    }
+    assert!(told[0] > 300 && told[1] > 300, "{told:?}");
 }

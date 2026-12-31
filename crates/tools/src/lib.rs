@@ -5,6 +5,7 @@
 
 mod drag;
 mod held;
+mod pick;
 mod ring;
 mod strip;
 
@@ -14,6 +15,7 @@ use orrastra_core::{Command, command};
 
 pub use drag::{Drag, End, Guide, Hold, Input, Lock, Told};
 pub use held::{Held, Let};
+pub use pick::PART_KEYS;
 pub use ring::Ring;
 pub use strip::{Control, Of, Strip, Turned};
 

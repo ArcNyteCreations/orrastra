@@ -4,6 +4,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Result, anyhow, bail, ensure};
@@ -109,6 +110,16 @@ pub type Rule = fn(&Among, &Args) -> Result<Made>;
 pub struct Among {
     pub bodies: Vec<Body>,
     pub picked: Vec<Item>,
+    /// No rule goes to these.
+    hidden: HashSet<Item>,
+    /// The parts by their names, each as a number: a name can stand for more than one.
+    named: HashMap<(usize, u64), Vec<Item>>,
+}
+
+fn number_of(handle: &Handle) -> u64 {
+    let mut sum = DefaultHasher::new();
+    handle.hash(&mut sum);
+    sum.finish()
 }
 
 fn dot(a: V3, b: V3) -> f64 {
@@ -139,11 +150,31 @@ fn solid(of: &orrastra_field::Face) -> (&str, u32, &[(Arc<str>, orrastra_field::
 }
 
 impl Among {
-    /// Finds what is picked among the parts of these bodies. What is no longer there is left out.
-    pub fn new(bodies: Vec<Body>, parts: &[Anchor]) -> Among {
-        let mut all = Among { bodies, picked: vec![] };
+    /// Finds what is picked, and what is hidden, among the parts of these bodies. What is no longer there is left out.
+    pub fn new(bodies: Vec<Body>, parts: &[Anchor], hidden: &[Anchor]) -> Among {
+        let mut all = Among {
+            bodies,
+            picked: vec![],
+            hidden: HashSet::new(),
+            named: HashMap::new(),
+        };
+        if !parts.is_empty() || !hidden.is_empty() {
+            all.named = all.names();
+        }
+        all.hidden = hidden.iter().filter_map(|part| all.find(part)).collect();
         all.picked = parts.iter().filter_map(|part| all.find(part)).collect();
         all
+    }
+
+    fn names(&self) -> HashMap<(usize, u64), Vec<Item>> {
+        let mut named: HashMap<(usize, u64), Vec<Item>> = HashMap::new();
+        for kind in [HandleKind::Point, HandleKind::Edge, HandleKind::Face] {
+            for item in self.all(kind) {
+                let name = (item.body, number_of(&self.is(item).handle));
+                named.entry(name).or_default().push(item);
+            }
+        }
+        named
     }
 
     /// The part an anchor names. Of several with one name the nearest.
@@ -152,10 +183,14 @@ impl Among {
             .bodies
             .iter()
             .position(|b| Some(&b.object) == part.object.as_ref())?;
-        let kind = part.handle.kind;
-        let same = self
-            .all(kind)
-            .filter(|i| i.body == body && self.is(*i).handle == part.handle);
+        let made;
+        let named = if self.named.is_empty() {
+            made = self.names();
+            &made
+        } else {
+            &self.named
+        };
+        let same = named.get(&(body, number_of(&part.handle)))?.iter().copied();
         let far = |i: &Item| self.off(*i, part.at);
         same.min_by(|a, b| far(a).total_cmp(&far(b)))
     }
@@ -198,16 +233,21 @@ impl Among {
         }
     }
 
+    pub fn shows(&self, item: &Item) -> bool {
+        !self.hidden.contains(item)
+    }
+
     fn net(&self, item: Item) -> &Net {
         &self.bodies[item.body].known.net
     }
 
-    /// All points, edges or faces.
+    /// All points, edges or faces that are not hidden.
     pub fn all(&self, kind: HandleKind) -> impl Iterator<Item = Item> + '_ {
         self.bodies.iter().enumerate().flat_map(move |(body, b)| {
             let net = &b.known.net;
             let many = [net.points.len(), net.edges.len(), net.faces.len()][kind as usize];
-            (0..many as u32).map(move |i| Item { body, kind, i })
+            let all = (0..many as u32).map(move |i| Item { body, kind, i });
+            all.filter(|i| self.shows(i))
         })
     }
 
@@ -412,6 +452,31 @@ pub fn invert(a: &Among, args: &Args) -> Result<Made> {
     let picked: HashSet<Item> = a.picked.iter().copied().collect();
     Ok(a.all(a.kind(args))
         .filter(|i| !picked.contains(i))
+        .collect::<Vec<_>>()
+        .into())
+}
+
+/// All that is neither picked nor on something that is.
+pub fn others(a: &Among, _: &Args) -> Result<Made> {
+    let mut stay: HashSet<Item> = a.picked.iter().copied().collect();
+    for item in &a.picked {
+        let edges = a.edges(*item).into_iter().filter(|_| item.kind == HandleKind::Face);
+        stay.extend(edges.map(|i| Item {
+            kind: HandleKind::Edge,
+            i,
+            ..*item
+        }));
+        stay.extend(a.points(*item).into_iter().map(|i| Item {
+            kind: HandleKind::Point,
+            i,
+            ..*item
+        }));
+    }
+    let all = [HandleKind::Point, HandleKind::Edge, HandleKind::Face];
+    Ok(all
+        .into_iter()
+        .flat_map(|kind| a.all(kind))
+        .filter(|i| !stay.contains(i))
         .collect::<Vec<_>>()
         .into())
 }

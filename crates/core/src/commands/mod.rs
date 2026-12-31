@@ -34,9 +34,11 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
-pub(crate) use parts::{now as pick_now, rule_of, start as pick_by};
+pub use parts::hidden_parts;
+pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by};
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
+pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
 pub use steps::{Adding, adding};
 

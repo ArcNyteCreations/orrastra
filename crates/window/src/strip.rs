@@ -176,7 +176,13 @@ impl Inside {
             return None;
         }
         // with a point, an edge or a face in hand: the step that made it
-        let part = self.now.parts.last().filter(|_| self.look.tool == Some(SHAPE));
+        // but first the rule that picked it
+        let ruled = self.now.last.as_ref().is_some_and(|l| l.began.is_some());
+        let part = self
+            .now
+            .parts
+            .last()
+            .filter(|_| self.look.tool == Some(SHAPE) && !ruled);
         if let Some(anchor) = part {
             let by: Name = (&*anchor.handle.of[anchor.on].by).into();
             return Strip::of_step(&self.now, &by);
