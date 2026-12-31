@@ -25,6 +25,7 @@ scenes, made by a script.
 | `answers/pictures/NAME.png` | The final render of a scene at frame 0: 320 x 180, 256 samples a pixel, seed 0, not denoised |
 | `answers/pictures.jsonl` | Which node was shown, for a scene saved with none shown |
 | `files` | A picture, a sound, a lamp and three texts for the nodes that read files, made by `cases.py` |
+| `speed.py` | Times the old app's Point Code over 10 million points; `crates/nodes/tests/speed.rs` does the same with ours |
 | `export.py` | Wrote all of `answers`; run by the old app's own Python. The node types were done in four parts to save memory, then put together in order |
 
 ## Reading a result

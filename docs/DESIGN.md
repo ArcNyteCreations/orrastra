@@ -109,8 +109,6 @@ can show one node, each with its own place and origin.
 - One description a type: name, group, inputs, outputs, and settings with unit, limits, usual range, step, choices, help and default. The
   settings panel, search, Python, AI and checks read it. The 524 old types come from the table exported in stage 0; a type
   that Rust can work out adds a function. One it can't yet is shown with all its settings and marked "not here yet".
-- Expressions and formulas in old scenes are written in Python's grammar with Python's number rules. They get a small evaluator in Rust that gives the
-  same numbers. Opening a scene never needs Python.
 
 ## Results
 
@@ -135,6 +133,18 @@ can show one node, each with its own place and origin.
 - **A node that fails** says why, on its card, in the sidebar and in the view's corner; what comes after it says which node it waits for. A mistake in our code fails the node, not the app. A type that is not here yet lets the first shape that comes in through unchanged where that is
   possible, and the view marks it.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
+
+## Values and expressions
+
+- **Formulas are built, not run.** A node of a value gives a longer formula, and only a node that writes a column or asks for one number runs it. The evaluator does each step once, works out what is the same
+  everywhere beforehand, and gives 512 rows at a time to simple loops (`geometry/evaluator.rs`). Steps are plain sums, comparisons and choices, textures and other sums on a whole row (`RowMath`), and *looks*.
+- **A look** (`Formula::look`) needs the whole geometry it is worked out on: what is nearest, a sum over all points, a way along edges. It gets that geometry (`Here`) and gives columns, and several outputs of one node share one look.
+- **One reader for all that is typed** (`nodes/language`), with Python's grammar and number rules, for that is what old scenes hold: whole numbers stay whole, `7 // 2` is 3, round goes to the even one. An expression
+  in a setting is a sum with one number as its answer (`Expression`: 64 bits, as Python has); Point Code and the Expression node become formulas (`PointCode`: 32 bits, on all rows). It only does sums: nothing in it can read
+  a file, start a program or go on for ever. An expression has 2,000 letters at most, code 20,000, and a test throws made-up texts at both that must each end within 10 ms, with an answer or a reason.
+- **An `if` in Point Code** works out both sides and picks by row, so the same formula fits every point.
+- **Noise and the other textures give the old app's numbers**, which are Blender's. Sines and roots come from `libm`, the same on every system.
+- **Pictures, sounds and light profiles are read when a node is worked out,** and the sum of the file is in the key. Of a sound only the part around the asked second is read. A picture keeps as few bytes a dot as its file had.
 
 ## Points, curves and copies
 

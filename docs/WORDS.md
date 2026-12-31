@@ -48,6 +48,9 @@ wrong way costs a reader more than no name at all.
 | pack | A file of blocks, one after the other | |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
+| expression, `nodes::Expression` | A sum typed into a setting, that gives its number at any moment | A formula, which has a number for every row |
+| Point Code, `PointCode` | Lines a person types that change attributes; becomes formulas | |
+| look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
@@ -83,6 +86,7 @@ wrong way costs a reader more than no name at all.
 | `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
 | `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
+| `geometry::Picture`, `Dots` | A picture that a formula reads, and its dots as few bytes as the file had |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
 | `nodes::NodeCode`, `Call` | How a type of node is worked out; all that its function gets |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
