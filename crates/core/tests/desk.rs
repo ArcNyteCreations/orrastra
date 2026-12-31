@@ -1384,6 +1384,47 @@ fn the_last_thing_can_be_adjusted_and_repeated() {
     desk.close();
 }
 
+/// A turn goes about the middle of what was picked. Done again it goes about the middle of what is picked now, and one about the 3D
+/// cursor goes about that again.
+#[test]
+fn a_turn_done_again_goes_about_what_is_picked_now() {
+    let desk = Desk::open(|| {});
+    for (name, x) in [("Cube", 1.5), ("Cube.001", 0.0), ("Cube.002", 4.0)] {
+        desk.run("add_cube", []);
+        until(&desk, |s| s.scene.called(name).next().is_some());
+        desk.run("move", [("by", [x, 0.0, 0.0].into())]);
+    }
+    let pick = |all: &[&str]| {
+        let all = all.iter().map(|n| Value::from(*n)).collect();
+        desk.run("select", [("objects", Value::List(all))]);
+    };
+    let turn = |about: [f64; 3]| {
+        let by = [0.0, 0.0, 90.0].into();
+        desk.run("rotate", [("by", by), ("about", about.into())]);
+    };
+    let turned = |name: &str, times: usize| {
+        let there = until(&desk, |_| {
+            desk.history().done.iter().filter(|s| s.0.starts_with("Rotate")).count() == times
+        });
+        center(&there, name).map(|x| (x * 1e6).round() / 1e6)
+    };
+    pick(&["Cube"]);
+    let z = center(&until(&desk, |s| s.picked.len() == 1), "Cube")[2];
+    turn([1.5, 0.0, z]);
+    pick(&["Cube.001"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.001", 2), [0.0, 0.0, z]);
+    pick(&["Cube.001", "Cube.002"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.002", 3), [2.0, 2.0, z], "about the middle of the two");
+    pick(&["Cube"]);
+    turn([0.0, 0.0, 0.0]);
+    assert_eq!(turned("Cube", 4), [0.0, 1.5, z]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube", 5), [-1.5, 0.0, z], "a point of its own stays");
+    desk.close();
+}
+
 /// Each time a step further back, and forward again. What is gone is said.
 #[test]
 fn what_steps_used_is_picked_again() {

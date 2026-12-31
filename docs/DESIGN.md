@@ -72,7 +72,7 @@ those the window has read, are sent to a worker to be dropped.
   frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
   Undo ends where a scene was opened. It keeps 1,000 steps, or as many as fit in 1 GB (a quarter of the memory for results where that is less), and says when it forgets.
 - A drag is one step: its commands carry the same gesture number, and each replaces the last. What changes nothing is no step and keeps redo, and so does a drag that was given up.
-- A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. *Repeat Step*, or the arrow beside a step in the list, does an older one again. *What the Last Step Used* picks what was picked when a step was done. It knows whether a person or a script made it.
+- A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. *Repeat Step*, or the arrow beside a step in the list, does an older one again, about the middle of what is picked now. *What the Last Step Used* picks what was picked when a step was done. It knows whether a person or a script made it.
 - Settings that hold big text in old files (strokes, parts) stay as shared text; nothing copies them. On disk they lie in packs, see below.
 
 ## Scene files

@@ -479,7 +479,17 @@ impl Inside {
             self.picking.by_ctrl = ui.input.ctrl && self.look.outline.is_none();
         }
         let Some(start) = self.picking.start else {
-            return self.hover(ui, view, touch, parts);
+            let lit = self.picking.hover.clone();
+            self.hover(ui, view, touch, parts);
+            // the bar and the marks of this picture were made before it was known
+            let same = match (&self.picking.hover, &lit) {
+                (Some(now), Some(lit)) => now.same(lit),
+                (now, lit) => now.is_none() && lit.is_none(),
+            };
+            if !same {
+                ui.again(0.0);
+            }
+            return;
         };
         self.picking.hover = None;
         let line = &mut self.picking.line;

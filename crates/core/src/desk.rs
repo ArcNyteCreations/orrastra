@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::{Anchor, Engine};
-use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, Value, one_file};
+use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
@@ -2333,10 +2333,46 @@ impl Now {
             args.0
                 .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }
-        let args = last
-            .command
-            .inputs(&self.state, &last.command.ready(&args.at(desk.frame())))?;
+        let mut args = args.at(desk.frame());
+        if let Some(about) = self.same_middle(&last, &args)? {
+            args.0.set("about", about.into());
+        }
+        let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
         self.run(desk, last.command, args)
+    }
+
+    /// The point to turn or size about when `last` is done again with these inputs. It was the middle of what was picked then, or the
+    /// place of the active object: now it is that of what is picked now. None for a point of its own, such as the 3D cursor.
+    fn same_middle(&self, last: &Arc<Last>, args: &Args) -> Result<Option<V3>> {
+        let Some(about) = last.args.0.get("about").and_then(Value::numbers::<3>) else {
+            return Ok(None);
+        };
+        // an undone step has the scene after it, where that point is the same
+        let steps = self.undo.iter().chain(&self.redo);
+        let is_it = |s: &&Step| s.did.as_ref().is_some_and(|did| Arc::ptr_eq(did, last));
+        let Some(step) = steps.rev().find(is_it) else {
+            return Ok(None);
+        };
+        let points = |state: &State, args: &Args, picked: &Arc<[Name]>| -> Result<Vec<V3>> {
+            let mut edit = Edit::new(state.clone());
+            edit.frame = args.frame();
+            edit.state.picked = picked.clone();
+            let mut places = edit.places();
+            let objects = args.objects(&edit.state)?;
+            Ok(objects.iter().filter_map(|o| Some(places.frame(o)?.at)).collect())
+        };
+        let then = points(&step.before, &last.args, &last.picked)?;
+        let now = points(&self.state, args, &self.state.picked)?;
+        let middle = |all: &[V3]| -> Option<V3> {
+            let sum = |i: usize| all.iter().map(|p| p[i]).sum::<f64>();
+            (!all.is_empty()).then(|| std::array::from_fn(|i| sum(i) / all.len() as f64))
+        };
+        let is_about = |p: Option<V3>| p.is_some_and(|p| (0..3).all(|i| (p[i] - about[i]).abs() < 1e-6));
+        Ok(match () {
+            () if is_about(middle(&then)) => middle(&now),
+            () if is_about(then.last().copied()) => now.last().copied(), // the active one was picked last
+            () => None,
+        })
     }
 
     fn take_back(&mut self, desk: &Desk, drag: u64) {
