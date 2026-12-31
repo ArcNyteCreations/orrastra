@@ -390,6 +390,66 @@ fn every_kind_of_camera_shows_what_is_there() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// What the camera shows begins at its clip start. Where that lies inside of a solid, the solid is seen from inside, where it ends, and so
+/// is what is nearer than that. It never becomes a cut face, and never a hole.
+#[test]
+fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let size = [64, 48];
+    let (yard, eye) = trials::yard().unwrap();
+    // a block of 1 m, whose middle is 5 m away
+    let one = Subject {
+        forms: vec![Arc::new(
+            Form::recipe(&recipe(&[(block([500.0; 3]), Join::Add)]), 12)
+                .unwrap()
+                .unwrap(),
+        )],
+        things: vec![Thing {
+            form: 0,
+            place: upright([0.0; 3], 0.001),
+            material: 0,
+            id: 7,
+        }],
+        ..yard.clone()
+    };
+    let straight = look([5.0, 0.0, 0.0], [0.0; 3], 0.05);
+    for own_walk in [false, true] {
+        let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
+        let mut given = |subject: &Subject, view: &View| {
+            tracer.begin(subject, false, view, size, quality(1), None).unwrap();
+            finish(&mut tracer);
+            assert_eq!(tracer.done().bad, 0);
+            tracer.given().unwrap()
+        };
+        for (start, thing, depth) in [(4.0, 7, 4.5), (5.0, 7, 5.5), (5.4, 7, 5.5), (6.0, u32::MAX, 0.0)] {
+            let clip = [start, 100.0];
+            let all = given(&one, &View { clip, ..straight });
+            let off = all.iter().find(|g| g.thing != thing || (g.depth - depth).abs() > 2e-3);
+            assert!(
+                off.is_none(),
+                "from {start} m on, own walk {own_walk}: {:?}",
+                off.map(|g| (g.thing, g.depth))
+            );
+        }
+        // a flat view and one through a lens, among many blocks with holes
+        for step in 0..8 {
+            let clip = [6.0 + 0.7 * f64::from(step), 1000.0];
+            let kind = Projection::Flat { half: 4.0, before: 3.0 };
+            for view in [View { clip, ..eye }, View { clip, kind, ..eye }] {
+                let wrong = Exact::of(&yard).wrong(&view, size, &given(&yard, &view));
+                assert!(
+                    wrong.is_empty(),
+                    "{view:?}, own walk {own_walk}: {} pixels are wrong: {:?}",
+                    wrong.len(),
+                    &wrong[..wrong.len().min(5)]
+                );
+            }
+        }
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// A picture that went on from its sums on another card is the one that was never stopped.
 #[test]
 fn a_picture_goes_on_on_another_card() {
