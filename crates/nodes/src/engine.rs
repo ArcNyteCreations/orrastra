@@ -300,6 +300,16 @@ impl Engine {
         }
     }
 
+    /// Stands for all that a node's result comes from. The same key: the same result. Nothing is worked out for it.
+    pub fn key(&self, scene: &Scene, time: Time, node: &Name) -> Key {
+        let within = Within {
+            scene: scene.clone(),
+            time,
+            given: Arc::default(),
+        };
+        Plan::new(&self.0.codes, within).spec(node).key
+    }
+
     /// Another number means that [`Engine::results`] has something new for somebody. Takes no time.
     pub fn number(&self) -> u64 {
         self.0.number.load(Ordering::Acquire)

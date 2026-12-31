@@ -33,23 +33,11 @@ pub(super) fn list() -> Vec<Command> {
                         "open",
                         "New scene",
                         Urgency::Hand,
-                        {
-                            let desk = d.clone();
-                            move |_| {
-                                Ok(desk
-                                    .home()
-                                    .map_or_else(|| (Put::new(Scene::new()), None), |h| h.first()))
-                            }
+                        move |_| {
+                            desk.put_first(over);
+                            Ok(())
                         },
-                        move |first| match first {
-                            Ok((put, said)) => {
-                                desk.put(put, over);
-                                if let Some(said) = said {
-                                    desk.tell(&said, true);
-                                }
-                            }
-                            Err(e) => desk.tell(&format!("{e:#}"), true),
-                        },
+                        |_| {},
                     );
                     Ok(())
                 }),
@@ -65,7 +53,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 0),
                 "Open a scene file, or one with everything in it",
                 outside(|d, s, a| {
-                    d.open_file(path(a)?, false, s.version);
+                    d.open_file(path(a)?, false, s.version, || {});
                     Ok(())
                 }),
             )
@@ -109,7 +97,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 1),
                 "Open the file of this scene again, as it was saved last",
                 outside(|d, s, _| {
-                    d.open_file(s.file.clone().context("It has no file")?, false, s.version);
+                    d.open_file(s.file.clone().context("It has no file")?, false, s.version, || {});
                     Ok(())
                 }),
             )
@@ -133,7 +121,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("Files", 0),
                 "Open a kept file as a scene without a name, so that saving it changes none of the others",
                 outside(|d, s, a| {
-                    d.open_file(path(a)?, true, s.version);
+                    d.open_file(path(a)?, true, s.version, || {});
                     Ok(())
                 }),
             )
@@ -437,7 +425,8 @@ pub(super) fn list() -> Vec<Command> {
                 "Keep nodes when what is unused is removed",
                 change(|e, a| {
                     for id in a.nodes(&e.state)? {
-                        let node = e.node(&id)?.kept(a.is("keep"));
+                        let mut node = e.node(&id)?;
+                        node.keep("keep", a.is("keep").then_some(true.into()));
                         e.put_node(&id, node);
                     }
                     Ok(())

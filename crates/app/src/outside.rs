@@ -76,12 +76,23 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         File::Save => ("Save As", &["orrastra"]),
         File::Copy => ("Save Copy", &["orrastra"]),
         File::Pack => ("Pack into One File", &["orrastra"]),
+        File::OpenScript => ("Open Script", &["py"]),
+        File::SaveScript => ("Save Script As", &["py"]),
+        File::SaveOutput => ("Save Output", &["txt"]),
+        File::Addon => ("Install Add-on", &["zip"]),
         File::Import => ("Import Preferences", &["json"]),
         File::Export => ("Export Preferences", &["json"]),
     };
     let mut dialog = rfd::FileDialog::new().set_parent(window).set_title(title);
     if !kinds.is_empty() {
-        dialog = dialog.add_filter(if kinds == ["json"] { "Preferences" } else { "Scene" }, kinds);
+        let what = match kinds[0] {
+            "json" => "Preferences",
+            "py" => "Script",
+            "txt" => "Text",
+            "zip" => "Add-on",
+            _ => "Scene",
+        };
+        dialog = dialog.add_filter(what, kinds);
     }
     if file != File::Folder {
         dialog = dialog.add_filter("All files", &["*"]);
@@ -95,12 +106,16 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
     std::thread::spawn(move || {
         let save = |name: String| dialog.clone().set_file_name(format!("{name}.orrastra")).save_file();
         let path = match file {
-            File::Open | File::Import | File::Bring | File::Older | File::Other => dialog.pick_file(),
+            File::Open | File::Import | File::Bring | File::Older | File::Other | File::OpenScript | File::Addon => {
+                dialog.pick_file()
+            }
             File::Folder => dialog.pick_folder(),
             File::Save => save(name),
             File::Copy => save(format!("{name} copy")),
             File::Pack => save(format!("{name} packed")),
             File::Export => dialog.set_file_name("orrastra-preferences.json").save_file(),
+            File::SaveScript => dialog.set_file_name(format!("{name}.py")).save_file(),
+            File::SaveOutput => dialog.set_file_name(format!("{name}.txt")).save_file(),
         };
         let _ = to.send_event(What::Chosen(file, path));
     });

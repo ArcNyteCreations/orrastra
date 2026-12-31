@@ -17,6 +17,7 @@ pub enum Editor {
     Settings,
     Nodes,
     Python,
+    Addons,
 }
 
 /// The colors of the window.
@@ -141,6 +142,10 @@ pub struct Look {
     /// Set to play the speed trial; the window does it and clears it.
     pub trial: bool,
     pub quit: bool,
+    /// Tooltips say what scripts call each thing.
+    pub script_names: bool,
+    /// Set to run what is selected in the editor; the window does it and clears it.
+    pub run_selection: bool,
     /// The frame that is shown. It can lie between two. None until a scene is there to say where it starts.
     pub time: Option<f64>,
     pub plays: bool,
@@ -466,6 +471,8 @@ impl Default for Look {
             trial: false,
             meter: false,
             quit: false,
+            script_names: false,
+            run_selection: false,
             time: None,
             plays: false,
             go: None,

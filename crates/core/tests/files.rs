@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Copied, Desk, Folders, State};
+use orrastra_core::{Copied, Desk, Folders, Start, State};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Name, Scene, Value};
 
@@ -191,7 +191,7 @@ fn saving_opening_and_going_back() {
         person: file("home"),
         local: file("here"),
     };
-    let desk = Desk::open_in(Some(folders), || ());
+    let desk = Desk::open_in(Some(folders.clone()), Start::default(), || ());
     let is_at = |name: &str| {
         until(&desk, |s| {
             (s.file.as_ref() == Some(&file(name)) && !s.changed()).then_some(())
@@ -284,6 +284,9 @@ fn saving_opening_and_going_back() {
         (labels(&now).len(), now.name().as_str(), now.changed()),
         (2, "untitled", false)
     );
+    let begins = Desk::open_in(Some(folders.clone()), Start::default(), || ());
+    begins.begin(None);
+    until(&begins, |s| (s.scene.objects().len() == 2).then_some(()));
     std::fs::write(file("home/startup.orrastra"), "broken").unwrap();
     desk.run("new_scene", []);
     until(&desk, |s| s.scene.objects().is_empty().then_some(()));

@@ -5,7 +5,7 @@ mod stage;
 
 use std::path::PathBuf;
 
-use orrastra_core::{Desk, Folders};
+use orrastra_core::{Desk, Folders, Start};
 use orrastra_scene::{How, Scene, Value};
 use orrastra_window::File;
 
@@ -38,7 +38,7 @@ fn at_home(folder: &Folder) -> Stage {
         person: folder.file("person"),
         local: folder.file("local"),
     };
-    Stage::of(Desk::open_in(Some(folders), || {}))
+    Stage::of(Desk::open_in(Some(folders), Start::default(), || {}))
 }
 
 /// Saves a picture to look at when somebody wants to.

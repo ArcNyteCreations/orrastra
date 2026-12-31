@@ -218,6 +218,7 @@ impl Inside {
                     let menus: Vec<&str> = commands().iter().filter_map(|c| c.menu.map(|m| m.0)).collect();
                     let mut all: Vec<_> = commands()
                         .iter()
+                        .copied()
                         .filter(|c| c.menu.is_some())
                         .filter(|c| by_key.is_none_or(|k| chosen.keys(c).iter().any(|own| **own == *k)))
                         .filter(|c| fits(c.name, &format!("{} {}", place_of(c).unwrap_or_default(), c.words)))

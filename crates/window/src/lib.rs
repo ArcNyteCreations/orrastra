@@ -2,6 +2,7 @@
 //! The inside of the window: takes what the person does, gives what to draw. It opens no window itself, so a test uses it
 //! just as the program does.
 
+mod addons;
 mod bars;
 mod dragging;
 mod files;
@@ -107,6 +108,10 @@ pub enum File {
     Folder,
     /// Any file, in place of a missing one.
     Other,
+    OpenScript,
+    SaveScript,
+    SaveOutput,
+    Addon,
     /// Preferences from a file, and into one.
     Import,
     Export,
@@ -186,7 +191,6 @@ struct Inside {
     /// The last number among the settings.
     number_area: Rect,
     report: Option<String>,
-    printed: u64,
     form: Option<Form>,
     file: Option<File>,
     files: Files,
@@ -225,7 +229,9 @@ struct Inside {
     /// The list of undo steps is on screen.
     listing: bool,
     memory: Memory,
-    script: String,
+    scripting: script::Scripting,
+    /// The add-on that is shown.
+    addon: Option<Name>,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     closed: bool,
@@ -437,7 +443,6 @@ impl Window {
                 drawn: vec![],
                 number_area: Rect::default(),
                 report: None,
-                printed: 0,
                 form: None,
                 file: None,
                 files: Files::default(),
@@ -466,7 +471,8 @@ impl Window {
                 next: None,
                 listing: false,
                 memory: Memory::default(),
-                script: script::FIRST.into(),
+                scripting: Default::default(),
+                addon: None,
                 leaving: None,
                 closed: false,
                 speeds: Speeds::default(),
@@ -645,6 +651,10 @@ impl Window {
             }
             (File::Other, Some(path)) => inside.relinked(path),
             (File::Import | File::Export, Some(path)) => inside.preferences_file(file, path),
+            (File::OpenScript, Some(path)) => inside.with_file("open_script", path),
+            (File::SaveScript, Some(path)) => inside.with_file("save_script_as", path),
+            (File::SaveOutput, Some(path)) => inside.with_file("save_output", path),
+            (File::Addon, Some(path)) => inside.with_file("install_addon", path),
             (_, None) => {}
         }
     }
@@ -757,6 +767,17 @@ impl Inside {
             self.desk.used(std::mem::replace(&mut self.now, now));
             self.look_after_pins();
         }
+        // what a script asked of the window
+        for (command, args) in self.desk.for_window() {
+            match command.run {
+                Run::Window(_) if command.id == "run_trial" => self.go(ui, command.id),
+                Run::Window(run) => run(&mut self.look, &args),
+                _ => {}
+            }
+        }
+        if std::mem::take(&mut self.look.run_selection) {
+            self.run_page(true);
+        }
         let reading = self.desk.reading();
         if !Arc::ptr_eq(&reading, &self.reading) {
             self.desk.used(std::mem::replace(&mut self.reading, reading));
@@ -836,6 +857,9 @@ impl Inside {
             rest.top(3.0);
             self.file_bars(ui, &mut rest);
             rest.cut_bottom(3.0);
+            if !self.on_page() {
+                self.trust_bar(ui, &mut rest);
+            }
             if !self.on_page() && !low {
                 self.time_bar(ui, rest.cut_bottom(40.0));
                 rest.cut_bottom(3.0);
@@ -947,7 +971,7 @@ impl Inside {
         match (command.id, command.run) {
             (id, _) if self.files_do(ui, id) => {}
             ("paste", _) => self.pastes = true,
-            ("run_script", _) => self.desk.run("run_script", [("code", self.script.as_str().into())]),
+            (id, _) if self.go_script(id) => ui.again(0.0),
             (_, Run::Window(run)) if command.inputs.is_empty() => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
                 run(&mut self.look, &args);
@@ -1052,7 +1076,7 @@ impl Inside {
             let jobs = self.desk.jobs().now();
             let job = jobs.iter().rfind(|j| !j.must && j.since() > Duration::from_millis(300));
             match job {
-                _ if self.desk.python().running() => self.go(ui, "stop_script"),
+                _ if self.desk.python().running().is_some() => self.go(ui, "stop_script"),
                 Some(job) => job.stop(),
                 None => {}
             }
@@ -1151,7 +1175,7 @@ impl Inside {
     /// What a menu shows, in its parts.
     fn menu_of(&self, menu: &str) -> Vec<Vec<&'static Command>> {
         let mut parts: std::collections::BTreeMap<u8, Vec<_>> = Default::default();
-        for command in commands() {
+        for &command in commands() {
             if let Some((_, part)) = command.menu.filter(|m| m.0 == menu) {
                 parts.entry(part).or_default().push(command);
             }

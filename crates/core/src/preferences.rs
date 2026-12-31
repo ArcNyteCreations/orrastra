@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, write_whole};
 
-use crate::commands::{Command, Where, command, commands};
+use crate::commands::{Command, Where, command, commands, own_commands};
 use crate::memory::usual_memory;
 use crate::{Colors, Folders};
 
@@ -336,16 +336,16 @@ pub struct Preferences {
     keys: Arc<Keys>,
 }
 
-/// What each command answers to, for those where that is not what comes with Orrastra.
+/// What each command answers to, for those where that is not what comes with Orrastra, and for those of add-ons.
 #[derive(Default)]
 struct Keys {
     own: HashMap<&'static str, Vec<Name>>,
 }
 
-/// What comes with Orrastra.
+/// What comes with Orrastra. The keys of add-ons are in [`Keys`].
 static USUAL: LazyLock<HashMap<&'static str, Vec<Name>>> = LazyLock::new(|| {
     let keys = |c: &Command| c.keys.iter().map(|k| Name::from(*k)).collect();
-    commands().iter().map(|c| (c.id, keys(c))).collect()
+    own_commands().iter().map(|c| (c.id, keys(c))).collect()
 });
 
 impl Preferences {
@@ -479,13 +479,13 @@ impl Preferences {
     fn owners(&self, key: &str, but: &Command) -> impl Iterator<Item = &'static Command> {
         let there = |c: &&Command| c.id != but.id && meet(c.at, but.at);
         let has = |c: &&Command| self.keys(c).iter().any(|k| **k == *key);
-        commands().iter().filter(move |c| there(c) && has(c))
+        commands().iter().copied().filter(move |c| there(c) && has(c))
     }
 
     /// What a person can call the commands with this key.
     pub fn with_key<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'static Command> + 'a {
         let has = move |c: &&Command| self.keys(c).iter().any(|k| **k == *key);
-        commands().iter().filter(has)
+        commands().iter().copied().filter(has)
     }
 
     pub fn is_changed(&self, id: &str) -> bool {
@@ -529,9 +529,8 @@ impl Keys {
     /// The person's keys come before those that come with Orrastra, so a new version never takes one over.
     fn of(own: Option<&Map>, wrong: &mut Vec<String>) -> Keys {
         let mut keys = Keys::default();
-        let Some(own) = own else { return keys };
         let mut taken: HashMap<Name, Vec<&'static Command>> = HashMap::new();
-        for (id, value) in own.iter() {
+        for (id, value) in own.into_iter().flat_map(Map::iter) {
             let Some(command) = command(id) else { continue }; // of a newer Orrastra, or an add-on
             let texts = value
                 .list()
@@ -577,7 +576,7 @@ impl Keys {
                     .get(key)
                     .is_some_and(|all| all.iter().any(|c| meet(c.at, command.at)))
             };
-            if command.keys.iter().any(|k| lost(k)) {
+            if command.keys.iter().any(|k| lost(k)) || !USUAL.contains_key(command.id) {
                 let left = command.keys.iter().map(|k| if lost(k) { "" } else { k });
                 keys.own.insert(command.id, left.map(Name::from).collect());
             }

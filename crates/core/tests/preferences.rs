@@ -5,7 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Desk, Folders, Kept, PreferenceChange, Preferences, command, commands, import, preferences};
+use orrastra_core::{
+    Desk, Folders, Kept, PreferenceChange, Preferences, Start, command, commands, import, preferences,
+};
 use orrastra_scene::Value;
 
 struct Home(PathBuf);
@@ -31,7 +33,7 @@ impl Home {
             person: self.0.join("person"),
             local: self.0.join("local"),
         };
-        Desk::open_in(Some(folders), || {})
+        Desk::open_in(Some(folders), Start::default(), || {})
     }
 }
 
