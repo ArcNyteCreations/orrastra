@@ -434,6 +434,7 @@ fn free_of(edit: &mut Edit, id: &Name, every: bool, less: &dyn Fn(&mut Object)) 
             all.push(object);
         }
         let mut bare = edit.bare_object(id)?;
+        let typed = bare.clone();
         let rotation = ["rotation", "rotation_quaternion", "rotation_axis_angle"];
         edit.keys_of(id, &mut bare, &label, |action| {
             for setting in ["location", "scale"].iter().chain(&rotation) {
@@ -447,9 +448,9 @@ fn free_of(edit: &mut Edit, id: &Name, every: bool, less: &dyn Fn(&mut Object)) 
                     };
                     let first = value(&all[0]);
                     let still = all.iter().all(|o| value(o) == first);
-                    if still && (rotation.contains(setting) && first == part_of(&path, usual).unwrap_or(Value::Null)) {
+                    if still && rotation.contains(setting) && first == value(&typed) {
                         action.set_channel(&path, None);
-                        continue; // another way of writing the rotation, or none
+                        continue; // it shows what is typed: another way of writing the rotation, or none
                     }
                     let frames = if still { &frames[..1] } else { &frames[..] };
                     let keys = frames.iter().zip(&all);

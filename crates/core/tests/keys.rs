@@ -458,3 +458,20 @@ fn many_change_at_once_with_keys_or_without() {
     let no = tried(&mut edit, 5.0, "set_key", key).unwrap_err();
     assert!(no.contains("locked"), "{no}");
 }
+
+/// What stands still and is not what was typed under the keys has to be kept too.
+#[test]
+fn baking_keeps_a_turn_that_stands_still() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, 0.0, "add_cube", args([]));
+    go(&mut edit, 0.0, "insert_key", args([]));
+    let turn = args([
+        ("object", "Cube".into()),
+        ("param", "rotation".into()),
+        ("value", [0.0, 0.0, 60.0].into()),
+    ]);
+    go(&mut edit, 0.0, "set_object_param", turn);
+    let before = corner(&edit, "Cube");
+    go(&mut edit, 0.0, "bake_motion", args([]));
+    same(&before, &corner(&edit, "Cube"), "baked");
+}
