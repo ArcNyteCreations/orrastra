@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
-use orrastra_field::{Tree, V3};
+use orrastra_field::{Tree, V3, dot, long, scale, sub};
 
 use orrastra_gpu::{Buffer, Card, TriangleTree, Triangles, Turns};
 
@@ -50,9 +50,13 @@ impl Point {
 #[repr(C)]
 pub(crate) struct Inside {
     low: V3,
-    past: u32,
+    /// Times 4 the box it is in, and the side along which the two in it lie apart.
+    outer: u32,
     high: V3,
     items: u32,
+    /// The line or dot that may stand for all in it, and how far from it no part of any other is.
+    one: u32,
+    apart: f32,
 }
 
 /// The points of a form that is not marched, and what is between them.
@@ -82,7 +86,7 @@ impl Form {
     /// Triangles, lines or dots between points, with a tree of the box around each. `kind` is the one of [`Kind`] it is to be. `None`
     /// when there is nothing of it.
     pub fn plain(kind: fn(Plain) -> Kind, points: &[Point], corners: &[u32], tree: &Tree) -> Result<Option<Form>> {
-        let (items, boxes) = (tree.items(), tree.steps());
+        let (items, boxes) = (tree.items(), tree.steps().collect::<Vec<_>>());
         let Some(all) = boxes.first() else {
             ensure!(corners.is_empty(), "the tree is of something else");
             return Ok(None);
@@ -97,18 +101,67 @@ impl Form {
         }
         // a flat one still has an inside for a ray to come into
         let more = long * 1e-4 + 1e-3;
-        let inside = |b: &orrastra_field::TreeStep| Inside {
-            low: b.low,
-            past: b.past,
-            high: b.high,
-            items: if b.many == 0 { 0 } else { b.first << 3 | b.many },
-        };
+        let mut inside: Vec<_> = boxes
+            .iter()
+            .map(|b| Inside {
+                low: b.low,
+                outer: 0,
+                high: b.high,
+                items: b.first << 3 | b.many,
+                one: b.first,
+                apart: f32::MAX,
+            })
+            .collect();
+        for (i, b) in boxes.iter().enumerate().filter(|(_, b)| b.many == 0) {
+            let two = [i + 1, b.first as usize];
+            let middle = |i: usize, k: usize| boxes[i].low[k] + boxes[i].high[k];
+            // the next one is the lower one along the side they were parted by
+            let apart = |k: &usize| middle(two[1], *k) - middle(two[0], *k);
+            let side = (0..3)
+                .max_by(|a, b| apart(a).total_cmp(&apart(b)))
+                .expect("three sides");
+            inside[i].outer |= side as u32;
+            two.iter().for_each(|two| inside[*two].outer |= (i as u32) << 2);
+        }
         let each = corners.len() / items.len();
         let sorted = items.iter().flat_map(|i| &corners[*i as usize * each..][..each]);
+        let sorted: Vec<u32> = sorted.copied().collect();
+        if (1..3).contains(&each) {
+            let place = |i: u32| {
+                let all = &sorted[i as usize * each..][..each];
+                [points[all[0] as usize].at, points[all[each - 1] as usize].at]
+            };
+            // no part of a line is farther from another one than its ends are
+            let far = |from: u32, to: u32| {
+                place(from)
+                    .map(|p| off_line(p, place(to)))
+                    .into_iter()
+                    .fold(0.0, f32::max)
+            };
+            for (i, b) in boxes.iter().enumerate().rev() {
+                // what stands for each part of it, and how far that is from the part
+                let parts: Vec<(u32, f32)> = match b.many {
+                    0 => [i + 1, b.first as usize]
+                        .map(|k| (inside[k].one, inside[k].apart))
+                        .into(),
+                    many => (b.first..b.first + many).map(|k| (k, 0.0)).collect(),
+                };
+                // nor is anything in the box farther than its corners are
+                let corner = |i: u32| std::array::from_fn(|k| if i >> k & 1 == 0 { b.low[k] } else { b.high[k] });
+                let apart = |one: u32| {
+                    let to_parts = parts.iter().map(|(k, more)| far(*k, one) + more).fold(0.0, f32::max);
+                    let to_corners = (0..8).map(|i| off_line(corner(i), place(one))).fold(0.0, f32::max);
+                    to_parts.min(to_corners)
+                };
+                let all = parts.iter().map(|(one, _)| (*one, apart(*one)));
+                let best = all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("no box is empty");
+                (inside[i].one, inside[i].apart) = best;
+            }
+        }
         let kind = kind(Plain {
             points: points.into(),
-            corners: sorted.copied().collect(),
-            boxes: boxes.iter().map(inside).collect(),
+            corners: sorted.into(),
+            boxes: inside.into(),
         });
         let right = match kind {
             Kind::Triangles(_) => 3,
@@ -126,6 +179,13 @@ impl Form {
             high: all.high.map(|x| x + more),
         }))
     }
+}
+
+/// How far a place is from the line between two others.
+fn off_line(p: V3, [a, b]: [V3; 2]) -> f32 {
+    let (along, to) = (sub(b, a), sub(p, a));
+    let share = (dot(along, to) / dot(along, along).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    long(sub(to, scale(along, share)))
 }
 
 /// What the card has of all plain forms of a subject.

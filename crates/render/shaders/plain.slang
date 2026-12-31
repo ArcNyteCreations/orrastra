@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Forms that are not marched: triangles, lines and dots, as they come (src/plain.rs is the other half). The card's ray hardware finds
-// triangles by itself; everything else here goes through boxes of the form's own, which are in the order of a walk, like those of the
-// subject (see Node). So a walk through a form can stop anywhere too, and all it keeps is the number of a box.
+// triangles by itself; everything else here goes through boxes of the form's own, which are in an order of their own, each before what is
+// in it. A walk goes through the nearer one of two first, and finds its way by the number of the box it is at: so it can stop anywhere too.
 //
 // Lines and dots are round, and as thick as so many pixels wherever they are: their radius grows with how far a place is from the
 // picture's eye. It has nothing to do with the ray, so whatever ray comes, it meets the same form.
@@ -14,7 +14,10 @@ import shapes;
 import subject;
 
 struct Point { float3 at; uint up; };               // up: see `pack_way16`; NO_UP: its triangles look flat
-struct Inside { float3 low; uint past; float3 high; uint items; };   // items: which is the first, and in the low 3 bits how many
+// `one`: the line or dot that may stand for all in it, and no part of any other is farther than `apart` from that.
+// `outer`: the box it is in, and in the low 2 bits the side along which the two in it lie apart. `items`: which is the first, and in the low 3
+// bits how many. None: there are two boxes in it, the next one, which is the lower one along that side, and the one that `items` names.
+struct Inside { float3 low; uint outer; float3 high; uint items; uint one; float apart; };
 struct Plain { Point* points; uint* corners; Inside* boxes; uint boxes_many; uint spare; };
 static const uint NO_UP = 0x80008000;
 
@@ -111,12 +114,14 @@ bool meet_wire(Shapes* s, Wire w, float3 from, float3 way, out float far, out fl
     float long_ = dot(along, along), slant = dot(along, way), across = long_ - slant * slant;
     // all of it going along the ray: only the end it meets first counts
     float share = slant > 0.0 ? -1.0 : 2.0;
+    float3 near = w.a;           // the place of the line that the ray comes nearest to
     if (across > 1.0e-6 * long_)
     {
         float t = (slant * dot(along, to) - long_ * dot(way, to)) / across;
         share = (dot(along, to) + slant * t) / long_;
         float3 off = to + way * t - along * share;
-        float r = thick(s, w.times, length(w.a + along * saturate(share) - s.eye)), left = r * r - dot(off, off);
+        near = w.a + along * saturate(share);
+        float r = thick(s, w.times, length(near - s.eye)), left = r * r - dot(off, off);
         if (!(left > 0.0)) return false;
         float in_ = sqrt(left * long_ / across);
         share -= in_ * slant / long_;
@@ -124,14 +129,18 @@ bool meet_wire(Shapes* s, Wire w, float3 from, float3 way, out float far, out fl
         middle = w.a + along * share;
         if (share >= 0.0 && share <= 1.0) return far >= 0.0;
     }
-    // the ball at its end
-    middle = share < 0.0 ? w.a : w.b;
-    float t = dot(middle - from, way);
-    float3 off = from + way * t - middle;
-    float r = thick(s, w.times, length(middle - s.eye)), left = r * r - dot(off, off);
-    if (!(left > 0.0)) return false;
-    far = first + t - sqrt(left);
-    return far >= 0.0;
+    // the ball at its end. A line that goes along the ray is thicker farther back, and shows beside that ball
+    for (uint i = 0; i < 2; i++)
+    {
+        middle = i == 1 ? near : share < 0.0 ? w.a : w.b;
+        float t = dot(middle - from, way);
+        float3 off = from + way * t - middle;
+        float r = thick(s, w.times, length(middle - s.eye)), left = r * r - dot(off, off);
+        if (!(left > 0.0)) continue;
+        far = first + t - sqrt(left);
+        return far >= 0.0;
+    }
+    return false;
 }
 
 float3 wider_by(Thing t, float r) { return r * float3(length(t.back[0]), length(t.back[1]), length(t.back[2])); }
@@ -140,6 +149,28 @@ float3 wider_by(Thing t, float r) { return r * float3(length(t.back[0]), length(
 public bool ends_at(Subject* subject, Asked a, Met met)
 {
     return a.any && met.thing != NONE && is_solid(subject.materials, material_of(&subject.shapes, met));
+}
+
+// The first box to look into of the two in one, and the other.
+uint2 two_in(Inside* box, uint at, float3 way)
+{
+    uint2 two = uint2(at + 1, box.items >> 3);
+    return way[box.outer & 3] < 0.0 ? two.yx : two;
+}
+
+// Where a walk goes on that is done with a box and all in it. For the same way it is always the same one. The search ends, because a box
+// comes after the one it is in.
+uint after(Plain* m, uint at, float3 way)
+{
+    while (at > 0)
+    {
+        looks++;
+        uint outer = m.boxes[at].outer >> 2;
+        uint2 two = two_in(m.boxes + outer, outer, way);
+        if (at == two.x) return two.y;
+        at = outer;
+    }
+    return m.boxes_many;
 }
 
 // Goes through a form from its box `at` on, past `most` boxes at the most, and puts what is nearer into `met`. True once it is done.
@@ -170,9 +201,16 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
             wider = wider_by(t, thick(s, times, length(max(abs(box.low - eye), abs(box.high - eye))) / t.least));
         float3 one = (box.low - wider - e.from) * over, two = (box.high + wider - e.from) * over, n = min(one, two), x = max(one, two);
         float enter = max(max(n.x, max(n.y, n.z)), 0.0), leave = min(min(x.x, min(x.y, x.z)), last);
-        if (enter > leave + 1.0e-6 * (abs(leave) + e.enter)) { at = box.past; continue; }
+        if (enter > leave + 1.0e-6 * (abs(leave) + e.enter)) { at = after(m, at, e.way); continue; }
         uint many = box.items & 7, first = box.items >> 3;
-        if (many == 0) { at++; continue; }
+        if (round_)
+        {
+            // From far away a great many can be so close that a ray goes through hundreds at once. Where all of a box lie nearer to one of them
+            // than that is thick, it stands for all. This too has nothing to do with the ray.
+            float r = thick(s, times, length(0.5 * (box.low + box.high) - eye) / t.least);
+            if (box.apart <= r * t.least) { many = 1; first = box.one; }
+        }
+        if (many == 0) { at = two_in(box, at, e.way).x; continue; }
         looks += many;
         for (uint k = 0; k < many; k++)
         {
@@ -188,7 +226,7 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
             if (ends || is_nearer(far, thing, met)) met = now;
             if (ends) return true;
         }
-        at = box.past;
+        at = after(m, at, e.way);
     }
     return at >= m.boxes_many;
 }

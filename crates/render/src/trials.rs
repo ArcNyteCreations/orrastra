@@ -210,50 +210,83 @@ pub fn low_sun() -> Result<(Subject, View)> {
     Ok((subject(&[floor, plate], things, sun)?, view))
 }
 
-/// What has no recipe: balls of triangles, round and flat, stretched and mirrored, a coil of lines and a cloud of dots, among recipes.
-/// `around` is how many triangles a ball has from one side to the other, and `many` how many lines and dots there are in each.
-pub fn mixed(around: u32, many: u32) -> Result<(Subject, View)> {
-    let floor = recipe(&[(block([500.0, 500.0, 5.0]), Join::Add)]);
-    let brick = recipe(&[(block([300.0, 200.0, 300.0]), Join::Add)]);
-    let coil = |i: u32| {
+/// A line wound up in so many pieces, each a sixteenth of a turn long. With many, hundreds lie in the thickness of one.
+pub fn coil(many: u32) -> Result<Form> {
+    let at = |i: u32| {
         let turn = i as f32 * 0.4;
         let up = 500.0 * i as f32 / many as f32 - 250.0;
         [250.0 * turn.cos(), 250.0 * turn.sin(), up]
     };
-    let line: Vec<_> = (0..many).map(|i| (coil(i), None)).collect();
+    let line: Vec<_> = (0..many).map(|i| (at(i), None)).collect();
     let ends: Vec<_> = (0..many - 1).map(|i| [i, i + 1]).collect();
-    let cloud: Vec<_> = (0..many)
-        .map(|i| {
-            (
-                std::array::from_fn(|k| 500.0 * some(3 * i + k as u32) as f32 - 250.0),
-                None,
-            )
-        })
-        .collect();
-    let dots: Vec<_> = (0..many).map(|i| [i]).collect();
+    plain(Kind::Lines, &line, &ends)
+}
+
+/// Fur on a ball: so many strands of 50 short pieces.
+pub fn strands(many: u32) -> Result<Form> {
+    let (mut points, mut ends) = (vec![], vec![]);
+    for i in 0..many {
+        let up = 2.0 * some(3 * i) as f32 - 1.0;
+        let (turn, wide) = (some(3 * i + 1) as f32 * std::f32::consts::TAU, (1.0 - up * up).sqrt());
+        let way = [wide * turn.cos(), wide * turn.sin(), up];
+        for k in 0..=50 {
+            let (far, bend) = (200.0 + 2.0 * k as f32, 0.02 * (k * k) as f32);
+            let mut at = way.map(|x| x * far);
+            at[0] += 6.0 * (0.3 * k as f32 + turn).sin();
+            at[2] -= bend;
+            if k > 0 {
+                ends.push([points.len() as u32 - 1, points.len() as u32]);
+            }
+            points.push((at, None));
+        }
+    }
+    plain(Kind::Lines, &points, &ends)
+}
+
+/// So many dots in a block.
+pub fn cloud(many: u32) -> Result<Form> {
+    let at = |i| std::array::from_fn(|k| 500.0 * some(3 * i + k as u32) as f32 - 250.0);
+    let points: Vec<_> = (0..many).map(|i| (at(i), None)).collect();
+    plain(Kind::Dots, &points, &(0..many).map(|i| [i]).collect::<Vec<_>>())
+}
+
+/// These forms in turn, thirty in all, on a floor: turned, stretched and mirrored a little more each time.
+pub fn rows(forms: Vec<Form>) -> Result<(Subject, View)> {
+    let floor = recipe(&[(block([500.0, 500.0, 5.0]), Join::Add)]);
     let mut things = vec![(0, upright([0.0, 0.0, -0.1], 0.02))];
     for i in 0..30 {
         let at = [f64::from(i % 6) * 1.4 - 3.5, f64::from(i / 6) * 1.5 - 3.0, 0.3];
         let mut place = upright(at, 0.001);
-        // turned, stretched and mirrored a little more each time
         let (sin, cos) = (f64::from(i) * 0.7).sin_cos();
         let size = 0.001 * (1.0 + 0.02 * f64::from(i)) * if i % 4 == 3 { -1.0 } else { 1.0 };
         (place[0][0], place[0][1]) = (cos * size, -sin * 0.001);
         (place[1][0], place[1][1]) = (sin * size, cos * 0.001);
-        things.push((1 + i % 5, place));
+        things.push((0, place));
     }
     let view = look([5.0, -7.5, 3.0], [0.0, 0.0, 0.2], 0.4);
-    let mut subject = subject(&[floor, brick], things, NOON)?;
-    for form in [
-        ball(300.0, around, true)?,
-        ball(300.0, around, false)?,
-        plain(Kind::Lines, &line, &ends)?,
-        plain(Kind::Dots, &cloud, &dots)?,
-    ] {
+    let mut subject = subject(&[floor], things, NOON)?;
+    let many = forms.len() as u32;
+    for form in forms {
         subject.forms.push(Arc::new(form));
         subject.materials.push(Material { color: [0.7, 0.4, 0.3] });
     }
+    for (i, thing) in subject.things[1..].iter_mut().enumerate() {
+        thing.form = 1 + i as u32 % many;
+        thing.material = thing.form;
+    }
     Ok((subject, view))
+}
+
+/// Triangles, lines and dots beside recipes.
+pub fn mixed() -> Result<(Subject, View)> {
+    let brick = recipe(&[(block([300.0, 200.0, 300.0]), Join::Add)]);
+    rows(vec![
+        Form::recipe(&brick, 4)?.context("nothing of it")?,
+        ball(300.0, 9, true)?,
+        ball(300.0, 9, false)?,
+        coil(150)?,
+        cloud(150)?,
+    ])
 }
 
 /// Comes from chance, and is always the same: from 0 to 1.
