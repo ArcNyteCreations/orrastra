@@ -57,9 +57,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Wire an output into an input",
                 change(|e, a| {
                     let [from, out, to, into] = ["source", "output", "target", "input"].map(|n| a.text(n));
-                    e.connect(from, out, to, into)?;
-                    order(e, &Wire::new(from, out, to, into), a);
-                    Ok(())
+                    connect(e, &Wire::new(from, out, to, into), a)
                 }),
             )
         },
@@ -474,6 +472,25 @@ fn each_wire(edit: &mut Edit, args: &Args, change: impl Fn(&mut Vec<Wire>, usize
 }
 
 /// Puts a wire at the place that is asked for, among those into the same input.
+/// At the place it says, counted from 1. One behind the last is as if it said none.
+fn connect(edit: &mut Edit, wire: &Wire, args: &Args) -> Result<()> {
+    let there = edit
+        .state
+        .scene
+        .wires_in(&wire.to)
+        .filter(|w| w.into == wire.into)
+        .count();
+    let place = args.0.get("place").and_then(Value::number);
+    let place = place
+        .map(|place| place.max(1.0) as usize - 1)
+        .filter(|place| *place < there);
+    edit.connect_at(&wire.from, &wire.out, &wire.to, &wire.into, place)?;
+    if place.is_some() {
+        order(edit, wire, args);
+    }
+    Ok(())
+}
+
 fn order(edit: &mut Edit, wire: &Wire, args: &Args) {
     let Some(place) = args.0.get("place").and_then(Value::number) else {
         return;
@@ -502,8 +519,7 @@ fn move_wires(edit: &mut Edit, args: &Args) -> Result<()> {
     for wire in &old {
         let (from, out) = (or("source", &wire.from), or("output", &wire.out));
         let (to, into) = (or("target", &wire.to), or("input", &wire.into));
-        edit.connect(&from, &out, &to, &into)?;
-        order(edit, &Wire::new(&from, &out, &to, &into), args);
+        connect(edit, &Wire::new(&from, &out, &to, &into), args)?;
     }
     Ok(())
 }

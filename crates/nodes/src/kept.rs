@@ -87,10 +87,10 @@ impl Engine {
                 if !store.keeps() {
                     break; // the drive is almost full, and all of this can be worked out again
                 }
-                if let Some(record) = write(&data) {
-                    // What is lost here is found out when somebody needs it. A full disk stops it until the next time.
-                    store.keep(key.bytes(), &record, blocks(&data))?;
-                }
+                let mut record = vec![];
+                write(&mut record, &data);
+                // What is lost here is found out when somebody needs it. A full disk stops it until the next time.
+                store.keep(key.bytes(), &record, blocks(&data))?;
                 if let Some(made) = engine.state().made.get_mut(&key) {
                     made.kept = true;
                 }
@@ -130,7 +130,7 @@ impl State {
             let before = spec.inputs.iter().filter_map(|(_, from, _)| costs.get(&from.key));
             let cost = made.took.as_secs_f64() + before.fold(0.0, |a, b| f64::max(a, *b));
             let reads = blocks(data).map(|b| b.len() as f64).sum::<f64>() / READS;
-            let worth = !made.kept && !spec.quick() && cost > WORTH.max(reads);
+            let worth = !made.kept && !spec.quick() && can_be_kept(data) && cost > WORTH.max(reads);
             if worth {
                 all.push((spec.key, data.clone()));
             }
@@ -154,33 +154,68 @@ fn in_order(specs: &[Arc<Spec>], mut each: impl FnMut(&Spec)) {
     }
 }
 
-/// The geometries of a result, also those a zone hands on.
-pub(crate) fn geometries(data: &[Data]) -> impl Iterator<Item = &Arc<Geometry>> {
-    data.iter().flat_map(|d| match d {
-        Data::Geometry(geometry) | Data::Zone(Zone::Repeat(_, geometry)) => std::slice::from_ref(geometry),
-        Data::Zone(Zone::Each(pieces)) => pieces,
-        _ => &[],
-    })
+/// The geometries of a result, also those in a bundle or that a zone hands on.
+pub(crate) fn geometries(data: &[Data]) -> Vec<&Arc<Geometry>> {
+    let mut all = vec![];
+    for one in data {
+        match one {
+            Data::Geometry(geometry) | Data::Objects(geometry) | Data::Zone(Zone::Repeat(_, geometry)) => {
+                all.push(geometry);
+            }
+            Data::Zone(Zone::Each(pieces)) => all.extend(pieces.iter()),
+            Data::Bundle(bundle) => {
+                all.extend(bundle.iter().flat_map(|(_, one)| geometries(std::slice::from_ref(one))));
+            }
+            _ => {}
+        }
+    }
+    all
 }
 
 /// All blocks of a result. Some may be there more than once.
 pub(crate) fn blocks(data: &[Data]) -> impl Iterator<Item = &Block> {
-    geometries(data).flat_map(|g| g.blocks())
+    geometries(data).into_iter().flat_map(|g| g.blocks())
 }
 
-/// None for what is made again quicker than it is read: formulas, shapes, and what a zone hands on.
-fn write(data: &[Data]) -> Option<Vec<u8>> {
-    let mut to = vec![];
+/// What is made again quicker than it is read is not: formulas, shapes, and what a zone hands on.
+fn can_be_kept(data: &[Data]) -> bool {
+    data.iter().all(|one| match one {
+        Data::Nothing | Data::Geometry(_) | Data::Objects(_) | Data::Facts(_) => true,
+        Data::Bundle(all) => all.iter().all(|(_, one)| can_be_kept(std::slice::from_ref(one))),
+        Data::Value(_) | Data::Field(_) | Data::Matrix(_) | Data::Text(_) | Data::Lost(_) | Data::Zone(_) => false,
+    })
+}
+
+const NOTHING: u8 = 0;
+const GEOMETRY: u8 = 1;
+const OBJECTS: u8 = 2;
+const BUNDLE: u8 = 3;
+const FACTS: u8 = 5; // 4 were facts without attributes
+
+/// Only what can be kept.
+fn write(to: &mut Vec<u8>, data: &[Data]) {
     for one in data {
         match one {
-            Data::Nothing => to.push(0),
             Data::Geometry(geometry) => {
-                to.push(1);
-                geometry.write(&mut to);
+                to.push(GEOMETRY);
+                geometry.write(to);
+            }
+            Data::Objects(objects) => {
+                to.push(OBJECTS);
+                objects.write(to);
+            }
+            Data::Bundle(all) => {
+                to.push(BUNDLE);
+                to.extend_from_slice(&(all.len() as u64).to_le_bytes());
+                for (name, one) in &**all {
+                    to.extend_from_slice(&(name.len() as u64).to_le_bytes());
+                    to.extend_from_slice(name.as_bytes());
+                    write(to, std::slice::from_ref(one));
+                }
             }
             Data::Facts(facts) => {
-                to.push(3); // 2 were facts without attributes
-                for x in [facts.points, facts.corners, facts.faces, facts.bytes] {
+                to.push(FACTS);
+                for x in [facts.points, facts.copies, facts.corners, facts.faces, facts.bytes] {
                     to.extend_from_slice(&x.to_le_bytes());
                 }
                 to.push(u8::from(facts.bounds.is_some()));
@@ -195,6 +230,7 @@ fn write(data: &[Data]) -> Option<Vec<u8>> {
                     for x in [
                         place.expect("one of them") as u64,
                         one.kind.number(),
+                        u64::from(one.group),
                         one.name.len() as u64,
                     ] {
                         to.extend_from_slice(&x.to_le_bytes());
@@ -203,10 +239,9 @@ fn write(data: &[Data]) -> Option<Vec<u8>> {
                     to.extend_from_slice(&one.sum.0);
                 }
             }
-            Data::Value(_) | Data::Field(_) | Data::Zone(_) => return None,
+            _ => to.push(NOTHING),
         }
     }
-    Some(to)
 }
 
 /// A result that was kept, if all of it is still there.
@@ -214,22 +249,40 @@ pub(crate) fn read(store: &Store, key: &Key) -> Result<Arc<[Data]>> {
     let read = || {
         let record = store.record(key.bytes())?;
         let (mut from, mut all) = (&record[..], vec![]);
-        while let Some(kind) = from.split_off_first() {
-            all.push(match kind {
-                0 => Data::Nothing,
-                1 => Geometry::read(&mut from, store)?.into(),
-                3 => Data::Facts(read_facts(&mut from)?.into()),
-                _ => return None,
-            });
+        while !from.is_empty() {
+            all.push(read_one(&mut from, store)?);
         }
         Some(all.into())
     };
     read().context("it is not kept any more")
 }
 
+fn read_one(from: &mut &[u8], store: &Store) -> Option<Data> {
+    Some(match *from.split_off_first()? {
+        NOTHING => Data::Nothing,
+        GEOMETRY => Geometry::read(from, store)?.into(),
+        OBJECTS => Data::Objects(Geometry::read(from, store)?.into()),
+        BUNDLE => {
+            let mut all = vec![];
+            for _ in 0..number(from)? {
+                let long = usize::try_from(number(from)?).ok()?;
+                let name = std::str::from_utf8(from.split_off(..long)?).ok()?.into();
+                all.push((name, read_one(from, store)?));
+            }
+            Data::Bundle(all.into())
+        }
+        FACTS => Data::Facts(read_facts(from)?.into()),
+        _ => return None,
+    })
+}
+
+fn number(from: &mut &[u8]) -> Option<u64> {
+    Some(u64::from_le_bytes(from.split_off(..8)?.try_into().ok()?))
+}
+
 fn read_facts(from: &mut &[u8]) -> Option<Facts> {
-    let number = |from: &mut &[u8]| Some(u64::from_le_bytes(from.split_off(..8)?.try_into().ok()?));
-    let [points, corners, faces, bytes] = [number(from)?, number(from)?, number(from)?, number(from)?];
+    let points = number(from)?;
+    let [copies, corners, faces, bytes] = [number(from)?, number(from)?, number(from)?, number(from)?];
     let has_bounds = *from.split_off_first()? == 1;
     let mut bounds = [[0.0; 3]; 2];
     for x in bounds.as_flattened_mut() {
@@ -239,16 +292,19 @@ fn read_facts(from: &mut &[u8]) -> Option<Facts> {
     for _ in 0..number(from)? {
         let domain = *Domain::ALL.get(number(from)? as usize)?;
         let kind = ColumnKind::from_number(number(from)?)?;
+        let group = number(from)? == 1;
         let long = usize::try_from(number(from)?).ok()?;
         attributes.push(Attribute {
             domain,
             kind,
+            group,
             name: std::str::from_utf8(from.split_off(..long)?).ok()?.into(),
             sum: Sum(from.split_off(..32)?.try_into().ok()?),
         });
     }
     Some(Facts {
         points,
+        copies,
         corners,
         faces,
         bounds: has_bounds.then_some(bounds),

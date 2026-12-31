@@ -8,9 +8,13 @@ use anyhow::{Result, anyhow};
 use orrastra_geometry::{Bench, Domain, Geometry};
 use orrastra_scene::{Name, NodeKind};
 
+use crate::engine::Broke;
 use crate::key::KeyMaker;
 use crate::plan::{Plan, Spec, Within};
-use crate::{Data, Engine, Key};
+use crate::{Data, Engine, Key, Wrong};
+
+/// What was worked out, or what could not be, and why.
+type Made = HashMap<Key, Result<Arc<[Data]>, (Name, Wrong)>>;
 
 /// What comes out of a node, given from outside instead of worked out: the turn of a loop, one piece, the frame before.
 #[derive(Clone)]
@@ -26,13 +30,7 @@ impl Given {
     /// however it was made, so of two runs with the same one is worked out.
     pub fn geometry(geometry: &Arc<Geometry>, outputs: usize) -> Given {
         let mut key = KeyMaker::new("geometry");
-        for domain in Domain::ALL {
-            let rows = geometry.rows(domain);
-            key.number(rows.many()).number(rows.attributes.len() as u64);
-            for (name, column) in &rows.attributes {
-                key.text(name).text(&format!("{:?}", column.kind));
-            }
-        }
+        form(&mut key, geometry);
         for block in geometry.blocks() {
             key.bytes(&block.sum().0);
         }
@@ -40,6 +38,23 @@ impl Given {
         data[0] = Data::Geometry(geometry.clone());
         Given { key: key.done(), data }
     }
+}
+
+/// How a geometry and the things its points stand for are put together. What is in them, their blocks tell.
+fn form(key: &mut KeyMaker, geometry: &Geometry) {
+    for domain in Domain::ALL {
+        let rows = geometry.rows(domain);
+        key.number(rows.many()).number(rows.attributes.len() as u64);
+        for (name, column) in &rows.attributes {
+            key.text(name).text(&format!("{:?}", column.kind));
+        }
+        key.number(rows.groups.len() as u64);
+        for (name, _) in &rows.groups {
+            key.text(name);
+        }
+    }
+    key.number(geometry.things.len() as u64);
+    geometry.things.iter().for_each(|thing| form(key, thing));
 }
 
 /// The graph before a node, which that node has worked out as often as it wants. All of it happens in the node's own job, so
@@ -95,13 +110,13 @@ impl Upstream<'_> {
             plan.give(all);
             plan.spec(self.node)
         };
-        let mut made: HashMap<Key, Arc<[Data]>> = HashMap::new();
+        let mut made = HashMap::new();
         let here = spec.inputs.iter().filter(|(to, ..)| *to == input);
         here.map(|(_, from, out)| self.data(from, *out, &mut made)).collect()
     }
 
     /// Works out one result and all it needs, unless they are there.
-    fn data(&self, spec: &Arc<Spec>, out: usize, made: &mut HashMap<Key, Arc<[Data]>>) -> Result<Data> {
+    fn data(&self, spec: &Arc<Spec>, out: usize, made: &mut Made) -> Result<Data> {
         let mut path = vec![spec.clone()];
         while let Some(here) = path.last().cloned() {
             self.bench.job.check()?;
@@ -110,7 +125,7 @@ impl Upstream<'_> {
                 continue;
             }
             if let Some(known) = self.engine.known(&here.key) {
-                made.insert(here.key, known);
+                made.insert(here.key, Ok(known));
                 continue;
             }
             let needs = here.inputs.iter().filter(|_| here.waits());
@@ -124,15 +139,36 @@ impl Upstream<'_> {
                 continue;
             }
             let inputs: Vec<Arc<[Data]>> = match here.waits() {
-                true => here.inputs.iter().map(|(_, s, _)| made[&s.key].clone()).collect(),
+                true => {
+                    let one = |(into, from, out): &(usize, Arc<Spec>, usize)| match &made[&from.key] {
+                        Ok(data) => Ok(data.clone()),
+                        Err(_) if here.keeps_places(*into) => Ok(from.lost(*out)),
+                        Err(why) => Err(why.clone()),
+                    };
+                    match here.inputs.iter().map(one).collect() {
+                        Ok(all) => all,
+                        Err(why) => {
+                            made.insert(here.key, Err(why));
+                            continue;
+                        }
+                    }
+                }
                 false => vec![],
             };
             let began = Instant::now();
-            let did = self.engine.work_out(&here, &inputs, self.bench);
-            let did = did.map_err(|why| anyhow!(why).context(here.node.to_string()))?;
-            self.engine.keep(here.key, &did, began.elapsed());
-            made.insert(here.key, did);
+            match self.engine.work_out(&here, &inputs, self.bench) {
+                Ok(did) => {
+                    self.engine.keep(here.key, &did, began.elapsed());
+                    made.insert(here.key, Ok(did));
+                }
+                Err(Broke::Here(why)) => drop(made.insert(here.key, Err((here.title.clone(), why)))),
+                // to be tried again, all of it
+                Err(why) => return Err(anyhow!(why).context(here.title.to_string())),
+            }
         }
-        Ok(made[&spec.key].get(out).cloned().unwrap_or(Data::Nothing))
+        match &made[&spec.key] {
+            Ok(data) => Ok(data.get(out).cloned().unwrap_or(Data::Nothing)),
+            Err((title, why)) => Err(anyhow!(Broke::Here(why.clone())).context(title.to_string())),
+        }
     }
 }

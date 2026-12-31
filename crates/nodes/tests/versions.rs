@@ -87,7 +87,9 @@ fn answers(works: &Works, of: &str) -> String {
         let line = works::geometry(&results, "geometry");
         let outcome = &results.all[&want("it")];
         writeln!(text, "{:?}", outcome.wrong).unwrap();
-        for data in outcome.data.iter().flat_map(|all| all.iter()) {
+        // one that failed still has what the type before it made
+        let made = outcome.data.iter().filter(|_| outcome.wrong.is_none());
+        for data in made.flat_map(|all| all.iter()) {
             match data {
                 Data::Geometry(geometry) => writeln!(text, "{:?}", Sum::of(&bytes(geometry))),
                 Data::Field(shape) => writeln!(text, "{shape:?}"),

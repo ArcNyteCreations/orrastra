@@ -50,7 +50,7 @@ pub fn small(data: &Data, [wide, tall]: [usize; 2], stop: &dyn Fn() -> Result<()
         if geometry.corners.many() > MOST {
             return Ok(None);
         }
-        if geometry.faces.many() == 0 {
+        if geometry.faces.many() == 0 && !geometry.may_have_copies() {
             let place = geometry.points.get("P").expect("points have a place");
             let blocks = place.blocks().len().max(1);
             let mut dots: Vec<[f32; 3]> = vec![];
@@ -92,7 +92,8 @@ pub fn small(data: &Data, [wide, tall]: [usize; 2], stop: &dyn Fn() -> Result<()
     let hit = |x: f64, y: f64| {
         let (a, b) = ((x - wide as f64 / 2.0) * size, (tall as f64 / 2.0 - y) * size);
         let from = std::array::from_fn(|i| middle[i] + right[i] * a + up[i] * b + back[i] * far);
-        parts.hit(from, way).map(|(far, _)| far)
+        // half a pixel beside it a line still counts
+        parts.hit(from, way, [size / 2.0, 0.0]).map(|(far, _)| far)
     };
     for y in 0..tall {
         stop()?;

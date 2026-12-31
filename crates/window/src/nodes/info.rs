@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use orrastra_core::{CardKind, Job, NodeCard};
-use orrastra_geometry::{Domain, Evaluator, Formula, Geometry, Numbers, ValueKind};
+use orrastra_geometry::{Domain, First, Formula, Geometry, ValueKind};
 use orrastra_nodes::{Data, Facts, Outcome, Results, Want, Wrong};
 use orrastra_scene::{Name, Scene, Units, V3};
 use orrastra_ui::{Quad, Sheet, rect};
@@ -250,7 +250,7 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
                 let was = had.and_then(|h| {
                     h.attributes
                         .iter()
-                        .find(|a| a.name == one.name && a.domain == one.domain)
+                        .find(|a| (&a.name, a.domain, a.group) == (&one.name, one.domain, one.group))
                 });
                 let sign = match (had, was) {
                     (None, _) => "",
@@ -269,7 +269,8 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
                     "~" => ", changed",
                     _ => "",
                 };
-                all.push(format!("{}: on {of}{how}", one.name));
+                let what = if one.group { "a group of" } else { "on" };
+                all.push(format!("{}: {what} {of}{how}", one.name));
                 if !sign.is_empty() && !(sign == "~" && *one.name == *"P" && facts.points == 0) {
                     news.push(format!("{sign}{}", one.name));
                 }
@@ -279,7 +280,7 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
                 !facts
                     .attributes
                     .iter()
-                    .any(|b| a.name == b.name && a.domain == b.domain)
+                    .any(|b| (&a.name, a.domain, a.group) == (&b.name, b.domain, b.group))
             });
             news.extend(gone.map(|a| format!("-{}", a.name)));
             let mut second: Vec<String> = size.into_iter().collect();
@@ -317,10 +318,32 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
                 ..Info::default()
             }
         }
-        Data::Geometry(_) | Data::Zone(_) | Data::Nothing => Info {
-            outputs: vec![String::new()],
-            ..Info::default()
-        },
+        Data::Matrix(_) => brief("A place, a rotation and a scale".into()),
+        Data::Text(text) => {
+            let first = text.lines().next().unwrap_or_default();
+            let mut info = brief(format!("\"{first}\""));
+            info.all = text.to_string();
+            info
+        }
+        Data::Bundle(all) => {
+            let names: Vec<&str> = all.iter().map(|(name, _)| &**name).collect();
+            match names.is_empty() {
+                true => brief("Nothing in it".into()),
+                false => brief(names.join(", ")),
+            }
+        }
+        Data::Lost(what) => brief(format!("{what} is missing")),
+        Data::Geometry(_) | Data::Objects(_) | Data::Zone(_) | Data::Nothing => brief(String::new()),
+    }
+}
+
+/// What needs no more than one line.
+fn brief(text: String) -> Info {
+    Info {
+        lines: if text.is_empty() { vec![] } else { vec![text.clone()] },
+        all: text.clone(),
+        outputs: vec![text],
+        ..Info::default()
     }
 }
 
@@ -328,7 +351,6 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
 fn value(formula: &Formula, rows: Option<&Geometry>) -> (String, String) {
     const SOME: usize = 4096;
     let size = formula.size();
-    let evaluator = Evaluator::new(std::slice::from_ref(formula));
     let one = |x: f32| match formula.kind() {
         ValueKind::Yes => if x != 0.0 { "yes" } else { "no" }.to_owned(),
         _ => {
@@ -342,41 +364,28 @@ fn value(formula: &Formula, rows: Option<&Geometry>) -> (String, String) {
         }
     };
     let several = |all: &[f32]| all.iter().map(|x| one(*x)).collect::<Vec<_>>().join(", ");
-    if evaluator.reads.is_empty() {
-        let made = evaluator.run(0, 1, &[]);
-        let text = several(&made[0][..size]);
-        return (text.clone(), format!("{text}\nThe same everywhere"));
-    }
-    let mut held: Vec<Option<(Vec<f32>, usize)>> = vec![None; evaluator.reads.len()];
-    let mut many = SOME;
-    if let Some(geometry) = rows {
-        many = many.min(geometry.rows(Domain::Point).many() as usize);
-        for (name, held) in evaluator.reads.iter().zip(&mut held) {
-            let column = geometry.rows(Domain::Point).get(name);
-            *held = column.and_then(|c| {
-                Some((
-                    c.reals(0, |all| all.iter().take(many * c.size()).copied().collect())
-                        .ok()?,
-                    c.size(),
-                ))
-            });
+    let (made, reads) = match formula.first(rows, SOME) {
+        Ok(First::Same(made)) => {
+            let text = several(&made);
+            return (text.clone(), format!("{text}\nThe same everywhere"));
         }
-    }
-    let inputs: Vec<Option<Numbers>> = held
-        .iter()
-        .map(|h| h.as_ref().map(|(numbers, size)| Numbers { numbers, size: *size }))
-        .collect();
-    let reads = evaluator.reads.iter().map(|r| &**r).collect::<Vec<_>>().join(", ");
-    let made = evaluator.run(0, many, &inputs);
+        Ok(First::Each(made, reads)) => (made, reads),
+        Err(_) => (None, vec![]), // it was thrown away to make room, and comes back
+    };
+    let from = match reads[..] {
+        [] => String::new(),
+        _ => format!(", made from {}", reads.join(", ")),
+    };
+    let Some(made) = made else {
+        return ("varies".into(), format!("Another value for each point{from}"));
+    };
+    let many = made.len() / size.max(1);
     let ends = |pick: fn(f32, f32) -> f32, from: f32| -> Vec<f32> {
-        let end = |k: usize| made[0].iter().skip(k).step_by(size).copied().fold(from, pick);
+        let end = |k: usize| made.iter().skip(k).step_by(size).copied().fold(from, pick);
         (0..size).map(end).collect()
     };
     if many == 0 {
-        return (
-            "no points".into(),
-            format!("Another value for each point, made from {reads}"),
-        );
+        return ("no points".into(), format!("Another value for each point{from}"));
     }
     let (low, high) = (ends(f32::min, f32::INFINITY), ends(f32::max, f32::NEG_INFINITY));
     let text = if size == 1 {
@@ -385,7 +394,7 @@ fn value(formula: &Formula, rows: Option<&Geometry>) -> (String, String) {
         format!("({}) to ({})", several(&low), several(&high))
     };
     let long = format!(
-        "{text}\nAnother value for each point, made from {reads}\nThis is what the first {} have",
+        "{text}\nAnother value for each point{from}\nThis is what the first {} have",
         grouped(many as u64)
     );
     (text, long)

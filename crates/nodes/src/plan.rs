@@ -22,6 +22,8 @@ pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
 pub(crate) struct Spec {
     /// The node, or one of those that share the result.
     pub node: Name,
+    /// What a person knows it by.
+    pub title: Name,
     pub key: Key,
     pub how: How,
     /// The input it goes to, what comes in there, and by which of its outputs.
@@ -80,6 +82,19 @@ impl Spec {
         !matches!(self.how, How::Code { within: Some(_), .. })
     }
 
+    /// Whether it goes on without what can't be made and comes into this input, and tells what is missing there.
+    pub fn keeps_places(&self, into: usize) -> bool {
+        match &self.how {
+            How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
+            _ => false,
+        }
+    }
+
+    /// What stands for one of its outputs, and those before it, when it can't be made.
+    pub fn lost(&self, out: usize) -> Arc<[Data]> {
+        vec![Data::Lost((&*self.title).into()); out + 1].into()
+    }
+
     pub fn quick(&self) -> bool {
         match &self.how {
             How::Code { code, muted: false, .. } => matches!(code.sort, Sort::Quick | Sort::Held(_)),
@@ -96,6 +111,7 @@ impl Spec {
         };
         Arc::new(Spec {
             node: self.node.clone(),
+            title: self.title.clone(),
             key: self.key.beside("facts"),
             how: How::Facts,
             inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
@@ -239,7 +255,8 @@ impl Plan {
             let Some((here, at, before, _)) = path.pop() else { break };
             on_path.remove(&key(&here, at));
             let spec = if circle.contains(&key(&here, at)) {
-                cannot(&here, Wrong::Failed(CIRCLE.into()))
+                let title = self.within.scene().title(&here).as_str().into();
+                cannot(&here, title, Wrong::Failed(CIRCLE.into()))
             } else {
                 self.make(&here, at, before)
             };
@@ -321,7 +338,7 @@ impl Plan {
             let out = match out {
                 Some(None) => continue,
                 Some(Some(out)) => out,
-                None if scene.nodes().get(&wire.from).is_none() => continue,
+                None if scene.nodes().get(&wire.from).is_none() && !to.inputs[into].keeps_places() => continue,
                 None => 0,
             };
             if to.inputs[into].many || all.iter().all(|(i, ..)| *i != into) {
@@ -348,10 +365,12 @@ impl Plan {
     }
 
     fn make(&mut self, name: &Name, at: Option<f64>, before: Before) -> Spec {
+        let title = Name::from(self.within.scene().title(name).as_str());
         let now = self.time_at(at);
         if let Some(given) = self.within.given.get(name) {
             return Spec {
                 node: name.clone(),
+                title,
                 key: given.key,
                 how: How::There(given.data.clone()),
                 inputs: vec![],
@@ -359,10 +378,12 @@ impl Plan {
         }
         let scene = self.within.scene();
         let Some(node) = scene.nodes().get(name) else {
-            return cannot(name, Wrong::Failed("It is not in the scene".into()));
+            // only its wires are left
+            let title = scene.wires_out(name).find_map(|w| w.lost()).unwrap_or(name).clone();
+            return cannot(name, title, Wrong::Failed("It is not in the scene".into()));
         };
         let Some(kind) = scene.kind(node) else {
-            return cannot(name, Wrong::NotYet(node.kind.clone()));
+            return cannot(name, title, Wrong::NotYet(node.kind.clone()));
         };
         let muted = node.muted();
         if scene.asset(node).is_some() && !muted {
@@ -372,7 +393,7 @@ impl Plan {
                 let from = before.all.iter().find(|(i, ..)| *i == output);
                 let Some((_, from, out)) = from else {
                     let why = self.within.opened.shut(name).unwrap_or("Something in it is missing");
-                    return cannot(name, Wrong::Failed(why.into()));
+                    return cannot(name, title, Wrong::Failed(why.into()));
                 };
                 let from = self.known(from, before.at).expect("worked out before").clone();
                 key.key(&from.key).number(*out as u64);
@@ -380,6 +401,7 @@ impl Plan {
             }
             return Spec {
                 node: name.clone(),
+                title,
                 key: key.done(),
                 how: How::Through,
                 inputs,
@@ -389,7 +411,7 @@ impl Plan {
             Some(code) => *code,
             None if muted => &SKIPPED,
             None if skips(kind) => &SKIPPED,
-            None => return cannot(name, Wrong::NotYet(kind.name.clone())),
+            None => return cannot(name, title, Wrong::NotYet(kind.name.clone())),
         };
         let mut reads = vec![];
         let settings = kind
@@ -398,7 +420,15 @@ impl Plan {
             .map(|s| setting_at(scene, node, s, now, &mut reads));
         let settings: Vec<Value> = settings.collect();
         let changes = moves(scene, node);
-        let time = (!muted && code.reads.contains(&Reads::Time)).then_some(now);
+        let timed = code.reads.iter().any(|reads| match reads {
+            Reads::Time => true,
+            Reads::File(_) => false,
+            Reads::TimeUnless0(id) => {
+                let i = kind.settings.iter().position(|s| *s.id == **id);
+                settings[i.expect("a setting of this type")].number() != Some(0.0)
+            }
+        });
+        let time = (!muted && timed).then_some(now);
         let mut files = vec![];
         let mut by_wire = false;
         for read in code.reads.iter().filter(|_| !muted) {
@@ -481,6 +511,7 @@ impl Plan {
         }
         Spec {
             node: name.clone(),
+            title,
             key: key.done(),
             how,
             inputs,
@@ -497,14 +528,16 @@ struct Before {
 
 const CIRCLE: &str = "Its wires go in a circle";
 
-fn cannot(node: &Name, why: Wrong) -> Spec {
+fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
     let mut key = KeyMaker::new("cannot");
     match &why {
         Wrong::Failed(text) => key.number(0).text(text),
         Wrong::NotYet(name) | Wrong::Waits(name) => key.number(1).text(name),
     };
+    key.text(&title);
     Spec {
         node: node.clone(),
+        title,
         key: key.done(),
         how: How::Cannot(why),
         inputs: vec![],

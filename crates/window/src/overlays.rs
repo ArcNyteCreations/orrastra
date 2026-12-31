@@ -68,7 +68,17 @@ impl Inside {
     }
 
     /// What Blender writes in the corner of a view, `top` points down.
-    pub(crate) fn words(&mut self, ui: &mut Ui, i: usize, area: Rect, top: f32, camera: &Camera, grid: f64) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn words(
+        &mut self,
+        ui: &mut Ui,
+        i: usize,
+        area: Rect,
+        top: f32,
+        camera: &Camera,
+        grid: f64,
+        less: [usize; 2],
+    ) {
         let look = &self.look.views[i];
         let side = camera.is_from().unwrap_or(if camera.flat { "" } else { "User" });
         let kind = if camera.flat { "Orthographic" } else { "Perspective" };
@@ -97,9 +107,12 @@ impl Inside {
         }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
         let [old, none] = self.told.get().objects;
+        let [partly, unread] = less;
         let failed = [
             (old > 0).then(|| format!("{old} shown as before: a node failed")),
             (none > 0).then(|| format!("{none} not shown: a node failed or is not here yet")),
+            (unread > 0).then(|| format!("{unread} not shown: what a node made can't be drawn")),
+            (partly > 0).then(|| format!("{partly} shown in part: too much for the view, or not here yet")),
         ];
         let failed = failed.into_iter().flatten().map(|line| (line, t::WARNING));
         for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {
@@ -146,7 +159,7 @@ impl Inside {
         }
     }
 
-    /// What has no shape: the empties, the origins of what is picked, names and the 3D cursor.
+    /// What has no shape: the empties, the names of what is lost, the origins of what is picked, names and the 3D cursor.
     pub(crate) fn marks(&self, ui: &mut Ui, i: usize, area: Rect, top: f32, camera: &Camera, parts: &Parts) {
         let (look, shows) = (&self.look.views[i], self.shows(i));
         let line = |ui: &mut Ui, ends: [V3; 2], wide: f32, color: Color| {
@@ -201,6 +214,15 @@ impl Inside {
                 }
                 if let Some([x, y]) = on_screen(camera, area, at).filter(|p| free(*p)) {
                     ui.fill(rect(x - 2.5, y - 2.5, 5.0, 5.0), t::TEXT_SOFT, 2.5);
+                }
+            }
+        }
+        for part in parts.all.iter().filter(|p| look.shows.shapes && shows(&p.object)) {
+            for (name, at) in &part.shape.lost {
+                if let Some([x, y]) = on_screen(camera, area, part.place.point(*at)).filter(|p| free(*p)) {
+                    let text = format!("{name} is lost");
+                    ui.write(x + 9.0, y - 7.0, &text, Face::Plain, t::SMALL, t::APP.thin(0.8));
+                    ui.write(x + 8.0, y - 8.0, &text, Face::Plain, t::SMALL, t::WARNING);
                 }
             }
         }

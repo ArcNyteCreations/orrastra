@@ -43,7 +43,8 @@ fn scene(chance: &mut Chance) -> Edit {
         };
         for into in inputs.iter().filter(|_| i > 0) {
             let muted = chance.below(6) == 0;
-            let from = chance.below(i);
+            // now and then one that is gone
+            let from = if chance.below(12) == 0 { 99 } else { chance.below(i) };
             links.push(format!(
                 r#"{{"from": "n{from}", "out": "field", "to": "n{i}", "in": "{into}", "muted": {muted}}}"#
             ));

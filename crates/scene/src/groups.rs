@@ -101,8 +101,9 @@ impl Scene {
     }
 
     fn titled(&self, node: &crate::Node) -> String {
-        let label = node.all().text("label").filter(|l| !l.is_empty());
-        let name = || self.kind(node).map_or(&node.kind, |k| &k.name);
-        label.unwrap_or_else(name).to_string()
+        if let Some(label) = node.all().text("label").filter(|l| !l.is_empty()) {
+            return label.to_string();
+        }
+        self.kind(node).map_or(&node.kind, |k| &k.name).to_string()
     }
 }

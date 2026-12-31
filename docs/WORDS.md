@@ -82,6 +82,11 @@ wrong way costs a reader more than no name at all.
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| copy, `geometry::copies::Copy` | A point that stands for a thing, turned and sized. The old app and Blender say instance; its nodes keep that word on screen | A duplicate of an object |
+| thing, `Geometry::things` | What copies are copies of | An object of the scene |
+| real | Of copies: as points and faces of their own (Blender's Realize) | |
+| lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
+| crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
@@ -164,7 +169,7 @@ wrong way costs a reader more than no name at all.
 | `window::Nodes`, `Hit`, `Grab`, `Carry`, `Pull` | The node editor as it stands; what is under the mouse, and what it holds: cards, or the end of a wire |
 | `window::Canvases` | What all node editors share, and the scene with its node on show |
 | `window::Infos`, `Pictures`, `Drawn` | What the cards tell about results; their small pictures; the canvas as it looks from far away |
-| `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
+| `window::Finder` | The list that opens over the canvas: nodes to add, types to change into, nodes to find |
 | `window::Cards` | The graphics cards of this PC and the one that draws, for the page and for reports |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

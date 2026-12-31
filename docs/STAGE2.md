@@ -55,13 +55,12 @@ A new tool that needs something of this kind changes this list first.
 
 How they are now is in DESIGN.md. Still to come, by the piece that needs it first:
 
-- Kinds: copies (a thing and a column of places), lists, text, named groups of points or faces, columns of text (8, 10).
+- Kinds: lists (8).
 - What a type can read besides the frame: a file by its content (6), the camera, its own name.
-- Simulations on `Sort::Upstream` (20). What a node asks for at another frame has to be in its key.
 - The number of the run inside a zone, for expressions (8): it has to go into the key like `Given`.
-- A change to one copy, kept by its id (10). Ids of scattered rows come from the seed and the number (10).
+- Simulations on `Sort::Upstream` (20). What a node asks for at another frame has to be in its key.
+- A tool to change one copy by hand, kept by its id: stage 4, with the brushes. The ids it hangs on are there.
 - Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
-- Geometry in the 3D view (10): until then a node that makes points or faces shows its counts and nothing in the view.
 
 ### Memory and disk
 
@@ -155,7 +154,7 @@ shows with one made-up example each that its data can hold it.
 | 08 Light, camera, rendering | R-054 to 6 | 9 |
 | 09 Animation | none | 9 |
 | 10 Cloth, hair, simulation | none | 20, with 11 for places on a surface |
-| 11 World and breaking | W-051 to 10; W-058, W-136 to 2; W-127, W-128, W-141 to 5; W-074 to 6; W-137 to 1, as O-120; W-129 to W-133, W-140 to 21 | 10, 11, 20, 21 |
+| 11 World and breaking | W-058, W-136 to 2; W-127, W-128, W-141 to 5; W-074 to 6; W-137 to 1, as O-120; W-129 to W-133, W-140 to 21 | 11, 20, 21 |
 | 12 Scripts, AI, sound | all to 13 | 9, 13 |
 | Lines added at the end of 01 to 10 | S-146, S-151 to 7; F-161, O-124 to 16; S-144, V-198, V-201 to 14; S-141, S-142, S-147, S-149, S-150, V-185 to 15; V-179, V-180 to 18; V-184 to 17; V-186 to V-192 to 12 | O-125, F-159, F-163: 6; A-149: 9; A-156: 11; T-159, T-164, T-173: 11, 20 |
 
@@ -176,7 +175,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 7 | Never lose work | `core/journal.rs`, `core/desk.rs`, start of the window | 1, 2 |
 | 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
 | 9 | Keys, time, constraints: done, see DESIGN.md | | |
-| 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
+| 10 | Points, curves, copies: done, see DESIGN.md | | |
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor: done, see DESIGN.md | | |
 | 13 | Scripts and AI (scripts and add-ons: done) | `core/python`, new `mcp` | 1, 2 |
@@ -234,11 +233,6 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 
 *Passes if* all answers are the same (rule above); a million made-up texts, up to the longest and deepest allowed, each end within 10 ms with an answer or a reason; a formula over 10 million points beats the old app on the same PC.
 
-### 10. Points, curves, copies
-
-*A person can* build and scatter with these 45 nodes and see points, curves, meshes and a million copies in the view.
-
-*Passes if* all answers are the same, scatters point by point; row by row nodes do 200 million points in a budget of 512 MB; every one beats the old app's time.
 
 ### 11. Shapes
 
@@ -295,6 +289,8 @@ Levels, loading by camera, budget of the card, linked scenes, and a generated to
 
 *Passes if* with 512 MB of memory and 256 MB on the card, a town of 4 GB opens to a first picture in under 2 s, moves without a gap over 0.1 s, takes an edit, also of a single copy, and saves it, and never passes the budget plus 300 MB; the picture at rest is the same as without a budget. On the owner's PC, with leave, the same with a
 town twice its real memory: 60 pictures a second at 4K while flying.
+
+Copies in the view are outside the budget until then: measured in the cloud, 16.8 million took 2.9 GB in all and 64 million 7.1 GB while they were made ready, so the view draws at most 4 million of one geometry (then 1.1, 1.8 and 3.1 GB for 4, 16.8 and 64 million) (`MOST` in `view/crowd.rs`). `Viewer::keep` also asks the card for three times what is new. Both go into the budgets here.
 
 ## What could prove this wrong
 

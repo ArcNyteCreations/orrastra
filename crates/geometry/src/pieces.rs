@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 
-use crate::column::{BLOCK, Column, ColumnKind, Cuts, Element};
+use crate::column::{BLOCK, Column, ColumnKind, Cuts, Element, packed};
 use crate::{Bench, Domain, Faces, Geometry, Ids, Rows};
 
 impl Geometry {
@@ -63,6 +63,10 @@ impl Geometry {
             }
             ColumnKind::Whole => column.all::<i64>()?,
             ColumnKind::Yes => column.all::<u8>()?.into_iter().map(i64::from).collect(),
+            ColumnKind::Text => {
+                let all = column.all_texts()?;
+                ranks(all.len(), |a, b| all[a].cmp(&all[b]))
+            }
         }))
     }
 
@@ -107,6 +111,7 @@ impl Geometry {
             corners: HeldRows::of(&self.corners)?,
             faces: HeldRows::of(&self.faces)?,
             whole: self.whole.clone(),
+            things: self.things.clone(),
             closed: self.build.closed.all()?,
             starts,
             point,
@@ -157,6 +162,7 @@ struct Held {
     corners: HeldRows,
     faces: HeldRows,
     whole: Rows,
+    things: Arc<[Arc<Geometry>]>,
     point: Vec<i64>,
     closed: Vec<u8>,
     starts: Vec<u64>,
@@ -164,6 +170,7 @@ struct Held {
 
 struct HeldRows {
     attributes: Vec<(Arc<str>, HeldColumn)>,
+    groups: Vec<(Arc<str>, Vec<u8>)>,
     ids: Option<Vec<i64>>,
 }
 
@@ -171,6 +178,7 @@ enum HeldColumn {
     Real(Vec<f32>, usize),
     Whole(Vec<i64>),
     Yes(Vec<u8>),
+    Text(Vec<Arc<str>>),
 }
 
 impl HeldRows {
@@ -180,11 +188,14 @@ impl HeldRows {
                 ColumnKind::Real(size) => HeldColumn::Real(column.all()?, size),
                 ColumnKind::Whole => HeldColumn::Whole(column.all()?),
                 ColumnKind::Yes => HeldColumn::Yes(column.all()?),
+                ColumnKind::Text => HeldColumn::Text(column.all_texts()?),
             })
         };
         let attributes = rows.attributes.iter().map(|(name, c)| Ok((name.clone(), held(c)?)));
+        let groups = rows.groups.iter().map(|(name, c)| Ok((name.clone(), c.all()?)));
         Ok(HeldRows {
             attributes: attributes.collect::<Result<_>>()?,
+            groups: groups.collect::<Result<_>>()?,
             ids: match &rows.ids {
                 Ids::Places => None,
                 Ids::Kept(ids) => Some(ids.all()?),
@@ -199,8 +210,17 @@ impl HeldRows {
                 HeldColumn::Real(all, size) => taken(bench, all, *size, from),
                 HeldColumn::Whole(all) => taken(bench, all, 1, from),
                 HeldColumn::Yes(all) => taken(bench, all, 1, from),
+                HeldColumn::Text(all) => {
+                    let rows: Vec<Arc<str>> = from.iter().map(|r| all[*r as usize].clone()).collect();
+                    let blocks = rows.chunks(BLOCK as usize).map(|rows| bench.store.put(&packed(rows)?));
+                    let blocks = blocks.collect::<Result<_>>();
+                    blocks.map(|blocks| Column::from_blocks(ColumnKind::Text, blocks))
+                }
             };
             rows.attributes.push((name.clone(), column?));
+        }
+        for (name, all) in &self.groups {
+            rows.groups.push((name.clone(), taken(bench, all, 1, from)?));
         }
         rows.ids = Ids::Kept(match &self.ids {
             Some(ids) => taken(bench, ids, 1, from)?,
@@ -229,6 +249,7 @@ impl Held {
             corners: self.corners.take(bench, &corners)?,
             faces: self.faces.take(bench, faces)?,
             whole: self.whole.clone(),
+            things: self.things.clone(),
             build: Faces {
                 point: put(bench, &point, 1)?,
                 start: put(bench, &start, 1)?,

@@ -588,24 +588,28 @@ impl Engine {
 
 /// What there is to tell about a geometry. Anything else is small enough to be told itself.
 fn facts(data: &Data, bench: &Bench) -> anyhow::Result<Data> {
-    let Data::Geometry(geometry) = data else {
+    let (Data::Geometry(geometry) | Data::Objects(geometry)) = data else {
         return Ok(data.clone());
     };
     let many = |domain| geometry.rows(domain).many();
     let mut attributes = vec![];
     for domain in Domain::ALL {
-        for (name, column) in &geometry.rows(domain).attributes {
+        let rows = geometry.rows(domain);
+        let named = rows.attributes.iter().map(|one| (one, false));
+        for ((name, column), group) in named.chain(rows.groups.iter().map(|one| (one, true))) {
             let sums: Vec<u8> = column.blocks().iter().flat_map(|b| b.sum().0).collect();
             attributes.push(Attribute {
                 name: name.clone(),
                 domain,
                 kind: column.kind,
+                group,
                 sum: Sum::of(&sums),
             });
         }
     }
     Ok(Data::Facts(Arc::new(Facts {
         points: many(Domain::Point),
+        copies: geometry.copied(bench)?.many(),
         corners: many(Domain::Corner),
         faces: many(Domain::Face),
         bounds: geometry.bounds(bench)?,
@@ -902,10 +906,15 @@ impl State {
         let Some(Task { spec, .. }) = task else {
             return Ok(vec![]);
         };
-        let made = spec.inputs.iter().map(|(_, from, _)| match self.made.get(&from.key) {
-            Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
-            _ => Err(Broke::Before),
-        });
+        let made = spec
+            .inputs
+            .iter()
+            .map(|(into, from, out)| match self.made.get(&from.key) {
+                Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
+                // not when it is to be tried again
+                Some(_) if spec.keeps_places(*into) && !self.outside.contains(&from.key) => Ok(from.lost(*out)),
+                _ => Err(Broke::Before),
+            });
         made.collect()
     }
 

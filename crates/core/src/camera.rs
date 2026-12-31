@@ -112,6 +112,16 @@ impl Camera {
         }
     }
 
+    /// How wide this part of half the picture's height is along a [`Camera::ray`]: where it starts, and so much more for each
+    /// meter.
+    pub fn wide(&self, part: f64) -> [f64; 2] {
+        if self.flat {
+            [part * self.half(), 0.0]
+        } else {
+            [0.0, part * self.spread]
+        }
+    }
+
     /// Looks from this side, in degrees, without perspective.
     pub fn from(&mut self, turn: f64, tilt: f64) {
         (self.turn, self.tilt, self.roll) = (turn.to_radians(), tilt.to_radians(), 0.0);

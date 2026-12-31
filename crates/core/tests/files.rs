@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Copied, Desk, Folders, Start, State};
+use orrastra_core::{Copied, Desk, Folders, NodeCard, Start, State};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Name, Scene, Value};
 
@@ -376,4 +376,23 @@ fn a_collection_of_another_scene_comes_in_with_all_that_is_in_it() {
     let table = now.scene.called("Table.001").next().unwrap();
     assert!(now.scene.objects().get(table).unwrap().collections().eq([&**old]));
     assert_eq!(now.scene.called("Leg").count(), 1, "what goes along with the table");
+}
+
+/// Copies of something that was deleted keep their places. Where another node has the name it went by, they must not become that.
+#[test]
+fn what_was_lost_is_not_found_again_in_another_scene() {
+    let from = r#"{"graph": {
+        "nodes": {"dots": {"type": "scatter"}, "copies": {"type": "instance_on_points"}},
+        "links": [{"from": "dots", "out": "geometry", "to": "copies", "in": "points"},
+                  {"from": "ball", "out": "geometry", "to": "copies", "in": "things", "lost": "Ball"}],
+        "objects": {"wood": {"label": "Wood", "node": "copies"}}}}"#;
+    let folder = tempfile::tempdir().unwrap();
+    let copied = copy(&open(folder.path(), "from.orrastra", from), "wood");
+    let now = paste(&open(folder.path(), "to.orrastra", TO), &copied.piece);
+    let lost: Vec<_> = now.scene.wires().filter(|w| w.lost().is_some()).collect();
+    assert_eq!(lost.len(), 1, "it still says what was lost");
+    let copies = NodeCard::of_node(&now.scene, &lost[0].to, now.scene.nodes().get(&lost[0].to).unwrap());
+    let told: Vec<_> = copies.inputs.iter().filter_map(|plug| plug.lost.as_deref()).collect();
+    assert_eq!(told, ["Ball"], "and the card shows where");
+    assert!(now.scene.nodes().get("ball").is_some() && now.scene.nodes().get(&lost[0].from).is_none());
 }

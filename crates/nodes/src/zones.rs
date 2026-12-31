@@ -27,7 +27,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         reads: &[],
         sort: Sort::Whole(|call| match call.word("over") {
             "copy" | "object" => Ok(0),
-            _ => Ok(call.geometries("geometry").next().map_or(0, Geometry::pieces_need)),
+            _ => Ok(call.geometries("geometry").next().map_or(0, |g| g.pieces_need())),
         }),
         work: |call| {
             let pieces = pieces(call)?;
@@ -58,7 +58,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         sort: Sort::Quick,
         work: |call| {
             let geometry = call.geometries("geometry").next().cloned();
-            let geometry = Arc::new(geometry.unwrap_or_else(Geometry::empty));
+            let geometry = geometry.unwrap_or_else(|| Geometry::empty().into());
             let zone = Data::Zone(Zone::Repeat(call.number("iterations") as usize, geometry.clone()));
             Ok(vec![Data::Geometry(geometry), Data::Nothing, zone])
         },
@@ -115,7 +115,7 @@ fn few_enough(many: usize) -> Result<()> {
 fn pieces(call: &Call) -> Result<Vec<Arc<Geometry>>> {
     let geometry = match call.geometries("geometry").next() {
         Some(geometry) => geometry.clone(),
-        None => Geometry::empty(),
+        None => Geometry::empty().into(),
     };
     let bench: &Bench = call.bench;
     let over = call.word("over");
@@ -125,7 +125,7 @@ fn pieces(call: &Call) -> Result<Vec<Arc<Geometry>>> {
         "copy" => {
             let many = call.number("copies") as usize;
             few_enough(many)?;
-            return Ok(vec![geometry.into(); many]);
+            return Ok(vec![geometry; many]);
         }
         "object" => return Ok(vec![]), // nothing that is wired in holds objects yet
         "point" => (Domain::Point, every(Domain::Point)),

@@ -99,6 +99,8 @@ pub struct Plug {
     pub socket: Name,
     /// For an input that takes many wires, which of them ends here; one past the last is free.
     pub place: Option<u32>,
+    /// What the node was called that was wired in here and is gone.
+    pub lost: Option<Name>,
     /// How far down the card its middle is. An input that a setting stands for has no line of its own: it is on that one's.
     pub down: f32,
 }
@@ -243,6 +245,7 @@ impl NodeCard {
             node: id.clone(),
             socket: s.id.clone(),
             place,
+            lost: None,
             down: 0.0,
         };
         let hides = is("hides");
@@ -252,10 +255,15 @@ impl NodeCard {
             if hides && many == 0 {
                 continue;
             }
-            match input.many {
-                true => inputs.extend((0..=many).map(|i| plug(input, Some(i)))),
-                false => inputs.push(plug(input, None)),
-            }
+            let all = scene.wires_in(id).filter(|w| w.into == input.id);
+            let gone = |w: &Arc<Wire>| scene.nodes().get(&w.from).is_none();
+            let lost = all.map(|w| w.lost().filter(|_| gone(w)).cloned()).chain([None]);
+            // one that takes many has a free place after the last
+            let places = if input.many { many as usize + 1 } else { 1 };
+            inputs.extend(lost.take(places).enumerate().map(|(i, lost)| Plug {
+                lost,
+                ..plug(input, input.many.then_some(i as u32))
+            }));
         }
         for output in kind.iter().flat_map(|k| &k.outputs) {
             if !hides || scene.wires_out(id).any(|w| w.out == output.id) {
@@ -700,6 +708,7 @@ impl Plugs {
             node: node.clone(),
             socket: socket.clone(),
             place: None,
+            lost: None,
             down: 0.0,
         });
         let place = all.len() as u32 - 1;

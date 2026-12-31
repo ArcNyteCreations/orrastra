@@ -268,10 +268,20 @@ impl Inside {
                     continue;
                 }
                 let line = rect(r.x + 12.0, y - LINE / 2.0, r.w / 2.0 - 16.0, LINE);
-                let many = plug.place.map(|p| format!("{} {}", plug.label, p + 1));
-                let label = many.as_deref().unwrap_or(&plug.label);
+                let mut label = plug.label.to_string();
+                if let Some(place) = plug.place {
+                    label += &format!(" {}", place + 1);
+                }
+                if let Some(name) = &plug.lost {
+                    label += &format!(": {name} is gone");
+                }
+                let label = &*label;
+                let (line, color) = match plug.lost {
+                    Some(_) => (rect(line.x, line.y, r.w - 24.0, LINE), t::WARNING),
+                    None => (line, t::TEXT_SOFT),
+                };
                 match (words, output) {
-                    (true, false) => drop(ui.label(line, label, Face::Plain, t::SMALL, dim(t::TEXT_SOFT))),
+                    (true, false) => drop(ui.label(line, label, Face::Plain, t::SMALL, dim(color))),
                     (true, true) => {
                         let w = ui.width(label, Face::Plain, t::SMALL).min(line.w);
                         let at = rect(r.right() - 12.0 - w, line.y, w, LINE);

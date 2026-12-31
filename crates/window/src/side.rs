@@ -8,7 +8,7 @@ use orrastra_core::{Addon, Args, Ask, Command, PanelRow, STEPS, custom_values, s
 use orrastra_nodes::{Facts, Time, places};
 use orrastra_scene::{
     Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, constraint_of,
-    lengths, object_settings, unit_settings,
+    is_id, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -145,7 +145,15 @@ pub(crate) fn made_of(facts: &Facts) -> String {
         1 => format!("1 {one}"),
         _ => format!("{} {more}", grouped(x)),
     };
-    let mut text = many(facts.points, "point", "points");
+    let mut text = match (facts.points - facts.copies, facts.copies) {
+        (0, copies @ 1..) => many(copies, "copy", "copies"),
+        (points, 0) => many(points, "point", "points"),
+        (points, copies) => format!(
+            "{}, {}",
+            many(copies, "copy", "copies"),
+            many(points, "point", "points")
+        ),
+    };
     if facts.faces > 0 {
         text += &format!(", {}", many(facts.faces, "face", "faces"));
     }
@@ -1712,11 +1720,6 @@ pub(crate) fn promoted(scene: &Scene, group: &Map) -> Vec<(Name, Setting)> {
         Some((node, setting))
     };
     shown_settings(group).into_iter().filter_map(one).collect()
-}
-
-/// Whether it was drawn by chance, and so says nothing to a person.
-pub fn is_id(name: &str) -> bool {
-    name.starts_with('~')
 }
 
 /// What a person calls one number of several.

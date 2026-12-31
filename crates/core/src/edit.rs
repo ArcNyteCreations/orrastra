@@ -290,6 +290,12 @@ impl Edit {
 
     /// Wires two nodes. An input that takes one wire loses its old one.
     pub fn connect(&mut self, from: &str, out: &str, to: &str, into: &str) -> Result<()> {
+        self.connect_at(from, out, to, into, None)
+    }
+
+    /// The same for an input that takes many. When a wire there has lost its node, the new one goes in its place; with `place`
+    /// only when it is that one.
+    pub fn connect_at(&mut self, from: &str, out: &str, to: &str, into: &str, place: Option<usize>) -> Result<()> {
         let scene = &self.state.scene;
         let carries = self.carries(from, out)?;
         let end = scene
@@ -314,7 +320,10 @@ impl Edit {
         if !end.many {
             self.scene().unplug(to, into);
         }
-        self.scene().add_wire(Wire::new(from, out, to, into));
+        let wire = Wire::new(from, out, to, into);
+        if !(end.keeps_places() && self.scene().replace_lost(wire.clone(), place)) {
+            self.scene().add_wire(wire);
+        }
         Ok(())
     }
 
