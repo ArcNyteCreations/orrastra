@@ -13,8 +13,8 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Order, Principled, Projection, Quality, Renderer, Saved,
-    Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
+    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Order, Part, Principled, Projection, Quality, Renderer,
+    Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -486,6 +486,46 @@ fn every_kind_of_camera_shows_what_is_there() {
             );
         }
     }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// A part of a picture, and what lies around it, is made of the same paths as in the whole one.
+#[test]
+fn a_part_is_the_same_as_in_the_whole_picture() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let (subject, eye) = trials::yard();
+    let made = |size, part| {
+        let mut tracer = stage.tracer(SMALL);
+        let view = View { part, ..eye };
+        tracer.begin(&subject, false, &view, size, quality(4), None).unwrap();
+        (light(&mut tracer), tracer.given().unwrap())
+    };
+    let whole = [64, 48];
+    let (all, given) = made(whole, None);
+    let begin = [20, 11];
+    let (part, part_given) = made([24, 16], Some(Part { whole, begin }));
+    let (around, around_given) = made([74, 56], Some(Part { whole, begin: [-5, -4] }));
+    let mut lit = 0;
+    for y in 0..48usize {
+        for x in 0..64usize {
+            let i = y * 64 + x;
+            let wide = (y + 4) * 74 + x + 5;
+            assert!(
+                around[wide] == all[i] && around_given[wide] == given[i],
+                "{x} {y} with more around"
+            );
+            if (20..44).contains(&x) && (11..27).contains(&y) {
+                let small = (y - 11) * 24 + x - 20;
+                assert!(
+                    part[small] == all[i] && part_given[small] == given[i],
+                    "{x} {y} of the part"
+                );
+                lit += usize::from(all[i] != [0.0; 3]);
+            }
+        }
+    }
+    assert!(lit > 200, "{lit}");
     assert_eq!(stage.card.mistakes(), 0);
 }
 

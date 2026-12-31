@@ -5,7 +5,8 @@ mod stage;
 
 use std::time::{Duration, Instant};
 
-use orrastra_scene::Value;
+use orrastra_core::Ask;
+use orrastra_scene::{How, Scene, Value, Wire};
 use orrastra_window::Picture;
 use stage::{Camera, Stage};
 
@@ -122,4 +123,64 @@ fn a_dragged_number_is_seen_sooner_and_as_it_will_be() {
     let parts = s.step(vec![]).shown().unwrap().parts.clone();
     assert!(parts.ahead.is_none() && parts.is_settled() && parts.all.len() == 2);
     assert_eq!(radius(&s), is);
+}
+
+/// A shape that the card can't draw as it is showed nothing new for as long as the hand went on: each mesh came for a shape that
+/// was old by then, and was thrown away.
+#[test]
+fn a_shape_drawn_as_a_mesh_follows_a_hand_that_does_not_rest() {
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"box": {"type": "field_box"}, "leans": {"type": "field_stretch", "params": {"shear": [0.1, 0, 0]}}},
+        "objects": {"leaner": {"node": "leans"}}}}"#;
+    let mut scene = Scene::read(text).unwrap();
+    scene.add_wire(Wire::new("box", "field", "leans", "field"));
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("leans.orrastra");
+    orrastra_scene::save(&scene, &path, How::default()).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&path).unwrap();
+    s.until(|n| n.scene.objects().len() == 1);
+    let top = |picture: &Picture| {
+        let part = &picture.shown().unwrap().parts.all[0];
+        part.shape
+            .bodies
+            .iter()
+            .map(|b| b.bounds[1][2])
+            .fold(f64::MIN, f64::max)
+    };
+    let first = top(&s.step(vec![]));
+    s.go([5.0, 5.0]);
+    s.press();
+    // by command: how high the top is with it
+    let mut asked = vec![(s.window.desk().asked(), first)];
+    let (began, mut seen) = (Instant::now(), vec![first]);
+    while seen.len() < 6 {
+        assert!(began.elapsed().as_secs() < 60, "it stands still after {seen:?}");
+        let up = asked.len() as f64 * 0.01;
+        let args = [
+            ("node".into(), "box".into()),
+            ("param".into(), "center".into()),
+            ("value".into(), [0.0, 0.0, up].into()),
+            ("how".into(), "set".into()),
+        ];
+        s.window.desk().ask(Ask {
+            id: "set_node_param".into(),
+            args: args.into_iter().collect(),
+            drag: Some(7),
+        });
+        asked.push((s.window.desk().asked(), first + up));
+        let is = top(&s.step(vec![]));
+        let has = s.window.answers().has;
+        let least = asked.iter().rev().find(|a| a.0 <= has).expect("the first is in it").1;
+        assert!(is > least - 0.005, "the clock says {least} is seen, but it is {is}");
+        if is > seen[seen.len() - 1] + 0.005 {
+            seen.push(is);
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    s.release();
+    s.until(|_| true);
+    let last = s.step(vec![]);
+    assert!((top(&last) - asked[asked.len() - 1].1).abs() < 0.005);
+    assert_eq!(s.window.answers().has, asked[asked.len() - 1].0);
 }

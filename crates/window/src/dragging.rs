@@ -15,7 +15,6 @@ use crate::Inside;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
-use crate::strip::line_beside;
 use crate::view::pointer;
 
 const LETTERS: [&str; 3] = ["X", "Y", "Z"];
@@ -621,7 +620,7 @@ impl Inside {
             };
             for ends in lines {
                 if let Some([a, b]) = line_on_screen(camera, area, ends) {
-                    line_beside(ui, self.strips.area, a, b, 1.5, color.thin(0.8));
+                    ui.line(a, b, 1.5, color.thin(0.8));
                 }
             }
         }

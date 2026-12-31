@@ -27,8 +27,8 @@ pub(crate) struct Sooner {
     way: Option<Way>,
     /// The newest command of the drag, and when it came.
     moved: Option<(u64, Instant)>,
-    /// For versions of what the view shows, how many commands are in them.
-    done: VecDeque<(u64, u64)>,
+    /// For versions of what the view shows and of their scenes, how many commands are in them.
+    done: VecDeque<([u64; 2], u64)>,
     /// How many commands are in the shapes of the last picture.
     drawn: u64,
     /// There was a 3D view in it.
@@ -50,7 +50,7 @@ enum Ready {
     NotYet,
     /// This drag goes the long way.
     Never,
-    Yes(Held),
+    Yes(Box<Held>),
 }
 
 struct Held {
@@ -79,8 +79,8 @@ impl Sooner {
         desk.used(self.way.take().map(|way| way.ready));
     }
 
-    /// The view is asked for this version, which has so many commands in it.
-    pub fn is_done(&mut self, version: u64, done: u64) {
+    /// The view is asked for this version, of this one of the scene, which has so many commands in it.
+    pub fn is_done(&mut self, version: [u64; 2], done: u64) {
         match self.done.back_mut() {
             Some(last) if last.0 == version => last.1 = last.1.max(done),
             _ => self.done.push_back((version, done)),
@@ -92,10 +92,11 @@ impl Sooner {
 
     /// These are drawn.
     pub fn drawn(&mut self, parts: &Parts) {
-        let of = |version| self.done.iter().rev().find(|d| d.0 == version);
-        let settled = parts.is_settled().then(|| of(parts.of.0)).flatten();
+        // while a hand goes on, what is seen is a little behind the scene all the time, and never all of it is there
+        let is_in = |[shown, scene]: [u64; 2]| scene <= parts.has || parts.is_settled() && shown == parts.of.0;
+        let has = self.done.iter().rev().find(|d| is_in(d.0)).map(|d| d.1);
         self.seen = true;
-        self.drawn = self.drawn.max(parts.ahead.or(settled.map(|d| d.1)).unwrap_or(0));
+        self.drawn = self.drawn.max(has.max(parts.ahead).unwrap_or(0));
     }
 
     /// What the last picture has to do with a drag. `dragged` is the newest command of one.
@@ -235,7 +236,7 @@ impl Held {
         };
         // a card that is moved in the node editor changes no shape
         match held.change(dragged) {
-            Some(change) if held.is_new || !change.is_empty() => Ready::Yes(held),
+            Some(change) if held.is_new || !change.is_empty() => Ready::Yes(Box::new(held)),
             _ => Ready::Never,
         }
     }

@@ -11,7 +11,6 @@ use orrastra_view::{Projection, View, through};
 
 use crate::Inside;
 use crate::navigate::place_object;
-use crate::strip::{fill_beside, line_beside};
 
 /// What a camera that sees more than a straight lens can show is drawn with, half its picture's height at distance 1.
 const WIDEST: f64 = 2.0;
@@ -114,6 +113,28 @@ impl Inside {
         rect(x as f32, y as f32, w as f32, h as f32)
     }
 
+    /// Renders make only what is in this box from now on, or all of the picture when it lies outside.
+    pub(crate) fn render_region(&mut self, area: Rect, of: Rect) {
+        let Some((seen, aspect)) = self.seen_through(self.look.at) else {
+            return;
+        };
+        let frame = self.framed(area, aspect, seen.shift);
+        let share = |at: f32, from: f32, long: f32| f64::from(((at - from) / long).clamp(0.0, 1.0));
+        let [x0, x1] = [of.x, of.right()].map(|x| share(x, frame.x, frame.w));
+        let [y0, y1] = [of.y, of.bottom()].map(|y| share(y, frame.y, frame.h));
+        if x0 == x1 || y0 == y1 {
+            return self.desk.run("clear_render_region", []);
+        }
+        let to = [
+            ("region", true.into()),
+            ("region_x0", x0.into()),
+            ("region_y0", y0.into()),
+            ("region_x1", x1.into()),
+            ("region_y1", y1.into()),
+        ];
+        self.desk.run("set_render_settings", to);
+    }
+
     /// The frame of the camera's picture, what is outside it darker, and the lines to compose by.
     pub(crate) fn camera_frame(&self, ui: &mut Ui, view: usize, area: Rect) {
         let Some((seen, aspect)) = self.seen_through(view) else {
@@ -128,7 +149,6 @@ impl Inside {
             frame,
             |_| {},
         );
-        let strip = self.strips.area.filter(|_| view == self.look.at);
         let around = |ui: &mut Ui, r: Rect, dark: f64| {
             if dark <= 0.0 {
                 return;
@@ -138,16 +158,11 @@ impl Inside {
                 r.y.clamp(area.y, area.bottom()),
                 r.bottom().clamp(area.y, area.bottom()),
             );
-            fill_beside(ui, strip, rect(area.x, area.y, area.w, top - area.y), color);
-            fill_beside(ui, strip, rect(area.x, bottom, area.w, area.bottom() - bottom), color);
-            fill_beside(
-                ui,
-                strip,
-                rect(area.x, top, (r.x - area.x).max(0.0), bottom - top),
-                color,
-            );
+            ui.fill(rect(area.x, area.y, area.w, top - area.y), color, 0.0);
+            ui.fill(rect(area.x, bottom, area.w, area.bottom() - bottom), color, 0.0);
+            ui.fill(rect(area.x, top, (r.x - area.x).max(0.0), bottom - top), color, 0.0);
             let right = r.right().min(area.right());
-            fill_beside(ui, strip, rect(right, top, area.right() - right, bottom - top), color);
+            ui.fill(rect(right, top, area.right() - right, bottom - top), color, 0.0);
         };
         around(ui, frame, viewing.number("surround"));
         let at = |x: f64, y: f64| [frame.x + frame.w * x as f32, frame.y + frame.h * y as f32];
@@ -163,18 +178,23 @@ impl Inside {
                 ([right, bottom], [r.x, bottom]),
                 ([r.x, bottom], [r.x, r.y]),
             ] {
-                line_beside(ui, strip, a, b, 1.0, color);
+                ui.line(a, b, 1.0, color);
             }
         };
         let lines = t::TEXT.thin(viewing.number("guide_strength") as f32);
         for [a, b, c, d] in viewing.guides(aspect) {
-            line_beside(ui, strip, at(a, b), at(c, d), 1.0, lines);
+            ui.line(at(a, b), at(c, d), 1.0, lines);
         }
         for one in viewing.safe() {
             edge(ui, part(one), lines);
         }
         if let Some(crop) = viewing.crop(aspect) {
             edge(ui, part(crop), t::AMBER);
+        }
+        let render = |id| self.now.scene.render_setting(id);
+        if *render("region") == true.into() {
+            let ends = ["region_x0", "region_y0", "region_x1", "region_y1"];
+            edge(ui, part(ends.map(|id| render(id).number().unwrap_or(0.0))), t::WARNING);
         }
         if viewing.is("border") {
             edge(ui, frame, t::TEXT.thin(0.8));

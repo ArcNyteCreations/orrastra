@@ -20,6 +20,7 @@ use crate::{Desk, lock};
 use file::{Run, Writer};
 use load::Gauges;
 pub use load::Load;
+pub(crate) use load::clock;
 
 const EVERY: Duration = Duration::from_secs(1);
 /// While nothing happens, only so often is something written.

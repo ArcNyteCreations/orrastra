@@ -125,6 +125,8 @@ shared!(ViewOnCard {
     grows: f32,
     bends: u32,
     number: [f32; 8],
+    whole: [u32; 2],
+    begin: [i32; 2],
 });
 
 shared!(Pixels {

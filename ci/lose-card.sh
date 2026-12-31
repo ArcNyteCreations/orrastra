@@ -36,6 +36,13 @@ cube() {
     od -An -v -tu1 -w4 -j $from -N 200 "$work/seen" | awk '$1 < 120 { dark = 1 } END { exit dark || NR != 50 }'
 }
 
+# Waits for it. A busy machine shows the cube seconds after it is in the scene, and in the title. A picture from before that is no measure.
+comes() {
+    for _ in $(seq 60); do if cube; then return; fi; sleep 0.25; done
+    echo "the cube never came"
+    exit 1
+}
+
 # Waits until it looks like that.
 same() {
     for _ in $(seq 240); do
@@ -52,9 +59,7 @@ shot=$work/scenes/shot.orrastra
 cp "$(dirname "$0")/../crates/scene/src/empty.orrastra" "$shot"
 cp "$shot" "$work/before"
 start "$work/now 2" "$shot"
-# A busy machine shows the cube seconds after it is in the scene, and in the title. A picture from before that is no measure.
-for _ in $(seq 60); do if cube; then break; fi; sleep 0.25; done
-cube || { echo "the cube never came"; exit 1; }
+comes
 before=
 until [ "$(seen)" = "$before" ]; do before=$(seen); sleep 2; done
 [ ! -s "$work/said" ] || { cat "$work/said"; exit 1; }
@@ -75,7 +80,9 @@ cat "$work/said"
 [ "$(cat "$work/said")" = "$(printf 'the graphics card is lost on purpose\n%.0s' 1 2)" ] # and nothing from the checker
 
 export ORRASTRA_HOME=$work/second # the first one was killed, so its work would be offered now
-start "5 3 3" "$shot"
+start "$work/again 3 3" "$shot"
+comes # a card that is lost before leaves nothing to keep
+touch "$work/again"
 for _ in $(seq 100); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if wait $app; then echo "it closed as if nothing was wrong"; exit 1; fi
 cat "$work/said"

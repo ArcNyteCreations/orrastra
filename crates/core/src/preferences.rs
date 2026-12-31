@@ -562,6 +562,28 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         },
         Preference {
             part: "System",
+            words: "crash resume disk drive write wear ssd final",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 1.0,
+                    max: 60.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 0,
+                    whole: true,
+                }),
+                default: Value::Int(5),
+                unit: "min".into(),
+                ..switch(
+                    "render_saves",
+                    "Save Renders Every",
+                    "How far a picture is gets written down so often, to go on from after a crash. Large pictures less often, to spare the drive",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "System",
             words: "speed slow record processor cpu gpu usage load file private",
             setting: switch(
                 "performance_log",

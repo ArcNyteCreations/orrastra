@@ -162,7 +162,7 @@ impl Inside {
             && self.dropper.is_none()
             && !self.is_picking()
             && self.look.outline.is_none()
-            && !self.hand.zooms;
+            && self.hand.boxes.is_none();
         if !free {
             self.cutter = Cutter::default();
             return false;
