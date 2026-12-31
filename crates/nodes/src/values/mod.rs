@@ -49,6 +49,8 @@ pub(crate) const CODES: &[&[NodeCode]] = &[
     volumes::CODES,
 ];
 
+pub(crate) use texts::typed;
+
 type Work = fn(&Call) -> Result<Vec<Data>>;
 
 /// A type that makes formulas from its settings and wires.

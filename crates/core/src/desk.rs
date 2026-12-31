@@ -23,6 +23,7 @@ use crate::journal::{Done, Journal, Moment, Origin, Session};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
+use crate::simulations::Simulations;
 use crate::{
     Addons, Conflict, Edit, Folders, Home, Job, Jobs, PerformanceLog, Python, Scripts, Urgency, home, lock, python,
 };
@@ -463,6 +464,7 @@ pub(crate) struct Shared {
     wake: Arc<dyn Fn() + Send + Sync>,
     journal: Option<Journal>,
     pub conflict: Mutex<Option<Conflict>>,
+    pub simulations: Simulations,
 }
 
 impl Desk {
@@ -502,6 +504,7 @@ impl Desk {
         let rights = folders.as_ref().map(|f| f.local.join("scripts.json"));
         let rights = Rights::open(rights, start.offline, failed.clone());
         let addons = folders.as_ref().map(|f| f.local.join("addons"));
+        let (simulations, begin) = Simulations::new();
         let desk = Desk {
             to,
             shared: Arc::new(Shared {
@@ -540,6 +543,7 @@ impl Desk {
                 wake,
                 journal,
                 conflict: Mutex::default(),
+                simulations,
             }),
         };
         let mine = desk.clone();
@@ -548,6 +552,7 @@ impl Desk {
             .name("scene".into())
             .spawn(move || run(&mine, &from))
             .expect("a thread can start");
+        begin(desk.clone());
         wrong.iter().for_each(|w| desk.tell(w, true));
         for server in desk.preferences().text("servers").split(',').map(str::trim) {
             orrastra_scene::outside::trust(&format!("//{server}/"));
@@ -907,6 +912,7 @@ impl Desk {
         self.shared.over.store(true, Ordering::Release);
         self.ai().end();
         self.python().host().end();
+        self.shared.simulations.end();
         self.jobs().end();
         let kept = self.journal().is_none_or(|j| j.end(done));
         self.addons().end();
@@ -1095,6 +1101,7 @@ impl Desk {
             let to = to();
             let own = (how != Save::Copy).then_some(opened);
             let wrote = all.write(&scene, &to, from.as_deref(), own, going.1, how == Save::Over)?;
+            all.hand_frames(opened, &to);
             Ok((to, wrote))
         };
         let name = state.name();
@@ -1296,7 +1303,11 @@ impl Desk {
     ) -> Result<(u64, Wrote)> {
         let turn = self.begin_save();
         let _one = lock(&WRITES);
-        Ok((turn.1, self.write(scene, to, from, opened, turn.1, false)?))
+        let wrote = self.write(scene, to, from, opened, turn.1, false)?;
+        if let Some(opened) = opened {
+            self.hand_frames(opened, to);
+        }
+        Ok((turn.1, wrote))
     }
 
     /// Has the window do something of its own for a script, with its next picture.
@@ -1716,6 +1727,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             now.tell_history(desk);
             let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
             desk.used(old);
+            desk.shared.simulations.look();
             desk.wake();
         }
         if let Some(journal) = desk.journal()
@@ -1763,6 +1775,13 @@ impl Now {
                 "repeat_last" => return self.repeat(desk),
                 "restore_undone" => self.restore_undone(desk)?,
                 "hold" => self.hold(desk, args.text("mark")),
+                "delete_simulated_frames" => {
+                    let steps = self.undo.iter().chain(&self.redo);
+                    let steps = steps.chain(self.spare.iter().flat_map(|spare| &spare.steps));
+                    let marks = self.marks.iter().map(|(_, state)| state);
+                    let all = steps.map(|step| &step.before).chain(marks);
+                    desk.shared.simulations.delete(all.cloned().collect());
+                }
                 "fetch" => self.fetch(desk, args.text("mark"))?,
                 _ => run(desk, &self.state, &args)?,
             }

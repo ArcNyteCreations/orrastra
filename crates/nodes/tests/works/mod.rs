@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use anyhow::Result;
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_nodes::{Data, Engine, NodeCode, Results, Time, Want};
-use orrastra_scene::{Map, Node, Scene, Value, Wire};
-use orrastra_store::{Budget, Store};
+use orrastra_nodes::{Data, Engine, NodeCode, Results, Time, Want, simulate};
+use orrastra_scene::{Map, Name, Node, Scene, Value, Wire};
+use orrastra_store::{Budget, Shelf, Store};
 
 pub struct Works {
     pub jobs: Jobs,
@@ -33,6 +34,9 @@ impl Works {
         let budget = Budget::new(hold);
         let store = Store::new(folder.into(), stays, &budget, 1 << 40, |_| None);
         let jobs = Jobs::new(threads, &budget);
+        let shelf = Shelf::new(&folder.join("runs"));
+        shelf.look().unwrap();
+        store.use_shelf(Some(shelf));
         Works {
             engine: Engine::new(&jobs, &store, more, || {}),
             jobs,
@@ -75,6 +79,17 @@ impl Works {
             assert!(began.elapsed() < Duration::from_secs(60), "it never ends");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Has the frames of a simulation made here, as the process beside the window does it. Gives those that were not there.
+    pub fn simulate(&self, scene: &Scene, end: &str, until: i64) -> Result<Vec<i64>> {
+        let (scene, end, fps) = (scene.clone(), Name::from(end), scene.fps());
+        let mut all = vec![];
+        let made = simulate(&self.engine, &self.bench(), &scene, fps, &end, until, |_, frame| {
+            all.push(frame);
+            Ok(())
+        });
+        made.map(|()| all)
     }
 
     pub fn bench(&self) -> Bench {

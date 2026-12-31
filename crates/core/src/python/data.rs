@@ -30,8 +30,19 @@ const DOMAINS: [(&str, Domain); 4] = [
     ("object", Domain::Whole),
 ];
 
-/// The answer to `get_data`: what the memory is called, and how to read it.
+/// The answer to `get_data`: what the memory is called, and how to read it. What turns out to be damaged on the disk is made again
+/// first.
 pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value> {
+    let mut tries = 0;
+    loop {
+        match read_data(desk, scene, args, host) {
+            Err(e) if tries < 3 && desk.engine().mend(&e) => tries += 1,
+            did => return did,
+        }
+    }
+}
+
+fn read_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value> {
     let shape = shape(desk, scene, args, host)?;
     let (domain, name) = (args.text("domain"), args.text("attribute"));
     let all = columns(&shape, domain);
@@ -165,7 +176,7 @@ pub(crate) fn measure(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> R
         let object = object.ok_or_else(|| anyhow!("There is no object {id}"))?;
         let own = match object.node() {
             None => None,
-            Some(node) => match still(scene, node, time).bounds(node) {
+            Some(node) => match still(scene, node, time).bounds_here(node) {
                 Some((low, high)) => Some([low, high]),
                 None => match worked_out(
                     desk,
@@ -225,8 +236,10 @@ pub(crate) fn measure(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> R
     ))
 }
 
-/// The scene with the steps of a shape as they are at this moment.
+/// The scene with the steps of a shape as they are at this moment, and its assets opened up.
 fn still(scene: &Scene, node: &Name, time: Time) -> Scene {
+    let opened = scene.with_assets_opened();
+    let scene = opened.as_ref().unwrap_or(scene);
     let mut still = scene.clone();
     for id in scene.steps(node, 1000) {
         let step = scene.nodes().get(&id).filter(|n| !scene.driven(n.all()).is_empty());
@@ -261,6 +274,11 @@ fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, name: &Name, h
                     Some(Wrong::Failed(why)) => format!("{name} could not be worked out: {why}"),
                     Some(Wrong::NotYet(kind)) => format!("{name} needs {kind}, which Orrastra can't work out yet"),
                     Some(Wrong::Waits(node)) => format!("{name} could not be worked out, because of {node}"),
+                    Some(why @ Wrong::NotMade(_)) => {
+                        format!(
+                            "{name}: {why}. app.simulate() has it made, and app.simulated_frames(wait=True) waits for it"
+                        )
+                    }
                     None => format!("{name} has nothing to read"),
                 });
             };
