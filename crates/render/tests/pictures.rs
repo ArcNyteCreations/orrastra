@@ -672,46 +672,53 @@ fn a_thick_cloud_of_dots_keeps_its_outline() {
     let stage = stage(&mut turn);
     let (many, size) = (10_000, [96, 64]);
     let (mut subject, _) = trials::rows(vec![trials::cloud(many).unwrap()]).unwrap();
-    // one, as it is, and no floor
-    subject.things = vec![Thing {
-        form: 1,
-        place: upright([0.0; 3], 0.001),
-        material: 0,
-        id: 7,
-    }];
-    let view = look([4.0, 0.0, 0.0], [0.0; 3], 0.2);
-    let mut tracer = stage.began(SMALL, &(subject, view), size, 1);
-    finish(&mut tracer);
-    let given = tracer.given().unwrap();
-    // where each lies on the picture, in pixels; it is 1.5 thick each way
-    let dots: Vec<[f64; 2]> = (0..many)
-        .map(|i| {
-            let at: [f64; 3] = std::array::from_fn(|k| 0.5 * trials::some(3 * i + k as u32) - 0.25 - view.at[k]);
-            let on = |k: usize| orrastra_field::dot(at, view.axes[k]);
-            let pixel = f64::from(size[1]) / 2.0 / view.half / -on(2);
-            [
-                f64::from(size[0]) / 2.0 + on(0) * pixel,
-                f64::from(size[1]) / 2.0 - on(1) * pixel,
-            ]
-        })
-        .collect();
-    let (mut ours, mut all) = (0, 0);
-    for (i, given) in given.iter().enumerate() {
-        let [x, y] = [i as u32 % size[0], i as u32 / size[0]].map(|x| f64::from(x) + 0.5);
-        let off = dots.iter().map(|d| (d[0] - x).hypot(d[1] - y)).fold(f64::MAX, f64::min);
-        ours += u32::from(given.thing == 7);
-        all += u32::from(off < 1.5);
-        // a ray goes through any place of its pixel
+    // as it is, and flat along the way it is looked at
+    for flat in [1.0, 0.025] {
+        let mut place = upright([0.0; 3], 0.001);
+        place[0][0] *= flat;
+        // one, and no floor
+        subject.things = vec![Thing {
+            form: 1,
+            place,
+            material: 0,
+            id: 7,
+        }];
+        let view = look([4.0, 0.0, 0.0], [0.0; 3], 0.2);
+        let mut tracer = stage.began(SMALL, &(subject.clone(), view), size, 1);
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        // where each lies on the picture, in pixels; it is 1.5 thick each way
+        let dots: Vec<[f64; 2]> = (0..many)
+            .map(|i| {
+                let mut at: [f64; 3] = std::array::from_fn(|k| 0.5 * trials::some(3 * i + k as u32) - 0.25);
+                at[0] *= flat;
+                let at = std::array::from_fn(|k| at[k] - view.at[k]);
+                let on = |k: usize| orrastra_field::dot(at, view.axes[k]);
+                let pixel = f64::from(size[1]) / 2.0 / view.half / -on(2);
+                [
+                    f64::from(size[0]) / 2.0 + on(0) * pixel,
+                    f64::from(size[1]) / 2.0 - on(1) * pixel,
+                ]
+            })
+            .collect();
+        let (mut ours, mut all) = (0, 0);
+        for (i, given) in given.iter().enumerate() {
+            let [x, y] = [i as u32 % size[0], i as u32 / size[0]].map(|x| f64::from(x) + 0.5);
+            let off = dots.iter().map(|d| (d[0] - x).hypot(d[1] - y)).fold(f64::MAX, f64::min);
+            ours += u32::from(given.thing == 7);
+            all += u32::from(off < 1.5);
+            // a ray goes through any place of its pixel
+            assert!(
+                given.thing != 7 || off < 1.5 + 0.8,
+                "a dot at {x}, {y}, {off} pixels from the next"
+            );
+        }
+        println!("{ours} pixels of {all}");
         assert!(
-            given.thing != 7 || off < 1.5 + 0.8,
-            "a dot at {x}, {y}, {off} pixels from the next"
+            all > 100 && f64::from(ours) > 0.9 * f64::from(all),
+            "{ours} pixels of {all}, {flat} as deep"
         );
     }
-    println!("{ours} pixels of {all}");
-    assert!(
-        all > 100 && f64::from(ours) > 0.9 * f64::from(all),
-        "{ours} pixels of {all}"
-    );
     assert_eq!(stage.card.mistakes(), 0);
 }
 

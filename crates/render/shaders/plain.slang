@@ -209,9 +209,11 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
         if (round_)
         {
             // From far away a great many can be so close that a ray goes through hundreds at once. Where all of a box lie nearer to one of them
-            // than that is thick, it stands for all. This too has nothing to do with the ray.
-            float r = thick(s, times, length(0.5 * (box.low + box.high) - eye) / t.least);
-            if (box.apart <= r * t.least) { many = 1; first = box.one; }
+            // than that is thick, it stands for all. This too has nothing to do with the ray. As thick as it is where the box is nearest to the
+            // eye, in the world: in a thing that is stretched, no other way to count is close.
+            float3 middle = by(o, 0.5 * (box.low + box.high) - eye), half_ = 0.5 * (box.high - box.low);
+            float3 reach = { dot(abs(o.rows[0]), half_), dot(abs(o.rows[1]), half_), dot(abs(o.rows[2]), half_) };
+            if (box.apart <= t.least * thick(s, times, length(max(abs(middle) - reach, 0.0)))) { many = 1; first = box.one; }
         }
         if (many == 0) { at = two_in(box, at, e.way).x; continue; }
         looks += many;
