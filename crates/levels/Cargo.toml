@@ -1,0 +1,21 @@
+[package]
+name = "orrastra-levels"
+description = "Geometry in levels of detail: a tree over space whose every branch has a coarser stand-in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3 = "1"
+bytemuck.workspace = true
+meshopt = "0.7"
+orrastra-geometry = { path = "../geometry" }
+orrastra-store = { path = "../store" }
+
+[dev-dependencies]
+orrastra-jobs = { path = "../jobs" }
+
+[lints]
+workspace = true

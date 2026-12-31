@@ -95,7 +95,7 @@ pub fn motion<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Matrix {
 }
 
 /// The frames around this one at which [`motion`] gives the same: before it begins, and after it is over. A frame less on
-/// either side, for those who ask how fast it goes.
+/// either side, for those who ask how fast it goes. For objects, [`Scene::movers`](crate::Scene::movers) says which move at all.
 pub fn still_frames<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Frames {
     let number = |id: &str| setting(id).number().unwrap_or_default();
     let start = number("start_frame");

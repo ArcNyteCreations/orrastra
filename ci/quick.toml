@@ -1,0 +1,29 @@
+# The Windows program of a pull request: the big crates are built without making them fast, which takes most of the time.
+# Everything else is as in the program people get, which main builds. A crate that is not here is built in full.
+
+[profile.release.package.orrastra]
+opt-level = 0
+
+[profile.release.package.orrastra-core]
+opt-level = 0
+
+[profile.release.package.orrastra-jobs]
+opt-level = 0
+
+[profile.release.package.orrastra-mcp]
+opt-level = 0
+
+[profile.release.package.orrastra-nodes]
+opt-level = 0
+
+[profile.release.package.orrastra-scene]
+opt-level = 0
+
+[profile.release.package.orrastra-store]
+opt-level = 0
+
+[profile.release.package.orrastra-ui]
+opt-level = 0
+
+[profile.release.package.orrastra-window]
+opt-level = 0

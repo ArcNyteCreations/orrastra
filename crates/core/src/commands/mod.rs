@@ -24,6 +24,7 @@ mod scripts;
 mod select;
 mod settings;
 pub(crate) mod simulations;
+mod steps;
 mod tools;
 mod view;
 
@@ -34,6 +35,7 @@ pub(crate) use hiding::switched;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub use select::{count_pattern, saved};
+pub use steps::{Adding, adding};
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, PoisonError, RwLock};
@@ -596,6 +598,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         collections::list(),
         hiding::list(),
         nodes::list(),
+        steps::list(),
         frames::list(),
         groups::list(),
         custom::list(),

@@ -141,7 +141,10 @@ pub(super) fn list() -> Vec<Command> {
                 text("help", "Help", "One line on what it does"),
                 new(),
             ],
-            refuses: NODES_PICKED,
+            refuses: |s| match s.nodes.iter().any(|n| s.scene.group(n).is_some()) {
+                true => None,
+                false => Some("Pick a group in the node editor. Ctrl+G puts the picked nodes into one"),
+            },
             long: true,
             ..plain(
                 "create_asset",
@@ -178,7 +181,11 @@ pub(super) fn list() -> Vec<Command> {
                         name,
                         help: a.text("help"),
                     };
-                    close(e, &group, asset, &node, true)
+                    close(e, &group, asset, &node, true)?;
+                    e.say_done(format!(
+                        "{name} is a type of node of this scene now. The Add menus have it"
+                    ));
+                    Ok(())
                 }),
             )
         },
@@ -217,15 +224,28 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "for each loop repeat iterate begin end",
+            words: "for each loop repeat iterate begin end simulation simulate physics",
             inputs: vec![
                 one_of(
                     "kind",
                     "Kind",
-                    "Each: once for each piece. Repeat: many times",
-                    &["each", "repeat"],
+                    "Each: once for each piece. Repeat: many times. Simulation: from frame to frame",
+                    &["each", "repeat", "simulation"],
                 ),
-                maybe(text("at", "Place", "")),
+                maybe(text(
+                    "object",
+                    "Object",
+                    "An object that shows it: the zone goes between the object and its shape",
+                )),
+                maybe(text("source", "From", "A node to wire it to")),
+                maybe(text("output", "Output", "The output there")),
+                maybe(text("target", "To", "A node that gets what comes out of it")),
+                maybe(text("input", "Input", "The input there")),
+                maybe(text(
+                    "at",
+                    "Place",
+                    "Where its first card goes; beside what is picked when left out",
+                )),
                 super::frames::shown(),
                 new(),
             ],
@@ -233,7 +253,8 @@ pub(super) fn list() -> Vec<Command> {
                 "create_zone",
                 "Zone...",
                 ("Add", 9),
-                "Add a zone: what is between its two nodes is worked out for each piece, or many times",
+                "Add two nodes. What is between them is worked out once for each piece, many times over, or from frame to frame \
+                 as a simulation",
                 change(zone),
             )
         },
@@ -487,26 +508,70 @@ fn promote(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 fn zone(edit: &mut Edit, args: &Args) -> Result<()> {
-    let near = edit
-        .state
-        .nodes
-        .last()
-        .map(|n| edit.place(n))
-        .map(|[x, y]| [x + STEP, y]);
-    let [x, y] = args.0.get("at").and_then(Value::numbers).or(near).unwrap_or_default();
-    let kind = if args.text("kind") == "repeat" {
-        "repeat"
-    } else {
-        "foreach"
+    let kind = match args.text("kind") {
+        "repeat" => "repeat",
+        "simulation" => "sim",
+        _ => "foreach",
     };
-    let out = if kind == "repeat" { "geometry" } else { "piece" };
+    let ends = ["source", "output", "target", "input"].map(|n| args.text(n));
+    let [source, output, target, input] = ends;
+    let object = match args.given("object")? {
+        Some(_) => Some(super::steps::shape_of(edit, args)?),
+        None => None,
+    };
+    let near = match (&object, source, target) {
+        (Some((_, shape)), ..) => Some((shape.clone(), STEP)),
+        (_, "", "") => edit.state.nodes.last().map(|n| (n.clone(), STEP)),
+        (_, "", target) => Some((target.into(), -3.0 * STEP)),
+        (_, source, _) => Some((source.into(), STEP)),
+    };
+    let near = near.map(|(n, by)| {
+        let [x, y] = edit.place(&n);
+        [x + by, y]
+    });
+    let [x, y] = args.0.get("at").and_then(Value::numbers).or(near).unwrap_or_default();
     let first = edit.add_node(&format!("{kind}_begin"), [x, y])?;
     let last = edit.add_node(&format!("{kind}_end"), [x + 2.0 * STEP, y])?;
     edit.connect(&first, "zone", &last, "zone")?;
-    edit.connect(&first, out, &last, out)?;
+    // the first that can go through, or what the wire brings
+    let through = match (source, target) {
+        ("", "") => "geometry".into(),
+        ("", target) => {
+            let node = edit.node(target)?;
+            let into = edit
+                .state
+                .scene
+                .kind(&node)
+                .and_then(|k| k.inputs.iter().find(|i| *i.id == *input));
+            into.ok_or_else(|| anyhow!("There is no input {input}"))?
+                .carries
+                .clone()
+        }
+        (source, _) => edit.carries(source, output)?,
+    };
+    let through = match &*through {
+        "geometry" => "geometry",
+        "objects" => "objects",
+        other => bail!("A zone takes geometry or objects, and this wire carries {other}"),
+    };
+    let inner = match (kind, through) {
+        ("foreach", "geometry") => "piece",
+        ("foreach", _) => "object",
+        _ => through,
+    };
+    edit.connect(&first, inner, &last, inner)?;
     let group = open_group(edit, args);
     for id in [&first, &last] {
         edit.put_into(id, group.as_ref())?;
+    }
+    if !source.is_empty() {
+        edit.connect(source, output, &first, through)?;
+    }
+    if !target.is_empty() {
+        edit.connect(&last, through, target, input)?;
+    }
+    if let Some((object, _)) = object {
+        super::steps::put_on(edit, &object, &first, &last)?;
     }
     edit.state.nodes = [last, first].into();
     Ok(())
@@ -546,7 +611,7 @@ struct Output {
 }
 
 /// What an object shows of a node: its first output.
-fn first_output(scene: &Scene, id: &str) -> Option<Name> {
+pub(super) fn first_output(scene: &Scene, id: &str) -> Option<Name> {
     let kind = scene.nodes().get(id).and_then(|n| scene.kind(n))?;
     Some(kind.outputs.first()?.id.clone())
 }

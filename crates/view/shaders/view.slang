@@ -8,7 +8,7 @@ struct Thing
 {
     Field field;                // or, for a cone or a torus, only its one step: see Round; for triangles, see MeshPoint
     float3 at; uint color;
-    float3 low; uint flags;
+    float3 low; uint flags;     // for triangles: where their points stand before a copy of them is placed
     float3 high; float unit;    // the recipe's own, in millimeters
     float4 turn[3], back[3];    // from the shape's space to the world and back, by rows; turn[0].w: the least that is left of
                                 // a length on the way back
@@ -253,7 +253,7 @@ MeshPoint* mesh_point(uint n, uint corner)
 float3 mesh_place(uint n, MeshPoint* point)
 {
     Thing* t = told.things + thing_of(n);
-    float3 p = point.at * t.unit;
+    float3 p = point.at * t.unit + t.low;
     if (crowded())
     {
         Spot* s = (Spot*)told.field.steps + n;

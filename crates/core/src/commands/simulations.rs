@@ -118,7 +118,7 @@ pub(super) fn list() -> Vec<Command> {
                         node.keep(BAKED, Some(bake.clone()));
                         e.put_node(end, node);
                     }
-                    e.say("Baked. It stays as it is until you free the bake".to_owned());
+                    e.say_done("Baked. It stays as it is until you free the bake".to_owned());
                     Ok(())
                 }),
             )

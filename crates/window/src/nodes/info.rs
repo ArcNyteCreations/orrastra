@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use anyhow::Result;
 use orrastra_core::{CardKind, Job, NodeCard};
-use orrastra_geometry::{Domain, First, Formula, Geometry, ValueKind};
+use orrastra_geometry::{Bench, Domain, First, Formula, Geometry, ValueKind};
 use orrastra_nodes::{Data, Facts, Outcome, Results, Want, Wrong};
 use orrastra_scene::{Name, Scene, Units, V3};
 use orrastra_ui::{Quad, Sheet, rect};
-use orrastra_view::{Small, reach, small};
+use orrastra_view::{Small, Surfaces, reach, small};
 
 use crate::side::{grouped, lengths_of, made_of, shown_unit};
 
@@ -418,7 +418,14 @@ impl Pictures {
         self.0.get(node).map(|t| t.sheet.as_ref())
     }
 
-    pub fn of(results: &Results, cards: &[Arc<NodeCard>], old: &Pictures, job: &Arc<Job>) -> Result<Pictures> {
+    /// What the view has got ready is in `beside`.
+    pub fn of(
+        results: &Results,
+        cards: &[Arc<NodeCard>],
+        beside: &Surfaces,
+        old: &Pictures,
+        bench: &Bench,
+    ) -> Result<Pictures> {
         let mut new = Pictures::default();
         let shown = cards
             .iter()
@@ -448,7 +455,7 @@ impl Pictures {
                 None => Taken {
                     of: data.clone(),
                     wide,
-                    sheet: small(data, [wide, tall], job)?.map(|s| Arc::new(sheet(&s))),
+                    sheet: small(data, [wide, tall], beside, bench)?.map(|s| Arc::new(sheet(&s))),
                 },
             };
             new.0.insert(card.id.clone(), taken);

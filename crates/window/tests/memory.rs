@@ -40,7 +40,11 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     s.until(|n| n.scene.objects().len() == 2);
 
     s.click_on("Memory and Disk");
-    for (field, gb) in [("Memory Limit", "0.75"), ("Disk Limit", "10 GB*2")] {
+    for (field, gb) in [
+        ("Memory Limit", "0.75"),
+        ("Disk Limit", "10 GB*2"),
+        ("Graphics Card Limit", "0.5"),
+    ] {
         s.click_on(field);
         s.key("Ctrl+A");
         s.write(gb);
@@ -50,7 +54,9 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     let desk = s.window.desk().clone();
     s.until(|_| limits(&desk) == (3 << 28, 20 << 30)); // a moment later
     let mut camera = Camera::new(&s);
-    camera.save(&mut s, "memory");
+    camera.take(&mut s);
+    camera.save(&mut s, "memory"); // the box shows what the picture before took
+    assert_eq!(desk.card_memory().use_now().most, 1 << 29);
     // a million points of twelve bytes are 11 MB
     s.click_on("Big Field: Set Position, 11 MB");
     s.until(|n| n.picked.len() == 1);

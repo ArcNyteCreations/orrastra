@@ -23,6 +23,8 @@ pub enum FoundKind {
         kind: &'static NodeKind,
         ready: bool,
     },
+    /// A type of node the person made, by its id.
+    Asset(Name),
     /// A tool people know from elsewhere that is not here yet, and what to know about that.
     Later(&'static str),
     Preference(&'static Preference),
@@ -49,6 +51,29 @@ const LATER: [(&str, &str, &str); 8] = [
     ),
 ];
 const EDITING: &str = "It comes with editing points and faces";
+
+/// The kind of zone, as `create_zone` calls it, that a type of node is the start or the end of; true for the start.
+pub fn zone_of(kind: &str) -> Option<(&'static str, bool)> {
+    let (of, end) = kind.rsplit_once('_')?;
+    let zone = match of {
+        "foreach" => "each",
+        "repeat" => "repeat",
+        "sim" => "simulation",
+        _ => return None,
+    };
+    matches!(end, "begin" | "end").then_some((zone, end == "begin"))
+}
+
+/// What else people call some types of nodes.
+pub fn more_words(kind: &str) -> &'static str {
+    match kind {
+        "field_boolean" => "cut subtract difference union add join intersect carve hole",
+        "field_edge_bevel" => "round chamfer fillet",
+        "foreach_begin" | "repeat_begin" => "loop zone iterate",
+        "sim_begin" => "zone physics simulate loop",
+        _ => "",
+    }
+}
 
 /// How well something fits what was typed.
 pub struct Search {
@@ -130,13 +155,15 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
         Some((search.rate(name, words)? + 150, found))
     }));
     let ready: HashSet<&str> = codes().map(|c| c.of).collect();
-    all.extend(kinds().iter().filter_map(|k| {
+    // the end of a zone comes with its start
+    let all_kinds = kinds().iter().filter(|k| zone_of(&k.id).is_none_or(|(_, first)| first));
+    all.extend(all_kinds.filter_map(|k| {
         let ready = ready.contains(&*k.id);
         let found = Found {
             what: FoundKind::Node { kind: k, ready },
             name: format!("Add {}", k.name).into(),
         };
-        let more = format!("add node {} {}", k.group, k.id);
+        let more = format!("add node {} {} {}", k.group, k.id, more_words(&k.id));
         // what can't be used yet comes after all that can
         Some((search.rate(&k.name, &more)? + if ready { 50 } else { 10_000 }, found))
     }));
