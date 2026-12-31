@@ -72,31 +72,40 @@ jobs:
             target
           key: deps-windows-app-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
+      # The licences of everything inside take over a minute to gather, and change only with these files.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: licences
+        with:
+          path: licences
+          key: licences-0.9.3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'about.toml', 'ci/licences.hbs', 'rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.licences.outputs.cache-hit != 'true'
         with:
           path: ~/.cargo/bin/cargo-about.exe
           key: cargo-about-0.9.3
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
-      - name: Build, and gather the licences of everything inside beside it
+      - name: Build
         id: build
+        run: cargo build --release --locked
+      - name: Open the window and look at it
+        run: ci/see-window.ps1 target/release/orrastra.exe pictures
+      - name: Gather the licences of everything inside
+        if: steps.licences.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
-          mkdir -p dist cutting
-          licences() {
-            cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/$1/Cargo.toml ci/licences.hbs -o $2
-          }
-          licences app dist/THIRD_PARTY_LICENCES.txt & app=$!
-          licences mcp dist/THIRD_PARTY_LICENCES_AI.txt & mcp=$!
-          licences cutting cutting/THIRD_PARTY_LICENCES.txt & cutting=$!
-          cargo build --release --locked
-          wait $app; wait $mcp; wait $cutting  # each stops the build when it failed
-      - name: Open the window and look at it
-        run: ci/see-window.ps1 target/release/orrastra.exe pictures
+          mkdir -p licences
+          for part in app mcp cutting; do
+            cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/$part/Cargo.toml ci/licences.hbs -o licences/$part.txt
+          done
       - name: Pack
         shell: bash
         run: |
+          mkdir -p dist cutting
+          cp licences/app.txt dist/THIRD_PARTY_LICENCES.txt
+          cp licences/mcp.txt dist/THIRD_PARTY_LICENCES_AI.txt
+          cp licences/cutting.txt cutting/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
           cp target/release/orrastra.exe target/release/orrastra-run.exe LICENSE dist/
           # what stands between AI programs and the app: the link, and the walled-in Python for their scripts
