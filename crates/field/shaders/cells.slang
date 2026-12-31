@@ -259,7 +259,8 @@ public void refine(Waiting* waiting, uint job, uint cell)
     if (k.all_.low > 0.0 || k.all_.high < 0.0)
     {
         // the list holds only in a ball, and so does what it says of how far nothing is
-        *into = { 0, 0, min(abs(k.all_.mid.clear), b.around - length(middle - b.middle)) };
+        float clear = min(abs(k.all_.mid.clear), b.around - length(middle - b.middle));
+        *into = { 0, 0, k.all_.high < 0.0 ? min(-clear, -1.0e-3) : max(clear, 0.0) };
         return;
     }
     uint first = b.first, many = b.many;

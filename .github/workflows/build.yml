@@ -115,13 +115,14 @@ jobs:
           mkdir -p dist/FONT_AND_ICON_LICENCES
           cp assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
           cp assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
+          cp crates/color/LICENCES.md dist/COLOR_LICENCES.md
           # Python for scripts, a process beside the app; its own licence lies in its folder
           curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
           echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
           tar -xzf python.tar.gz -C dist
           # measures the picture engine on a real card, until a render has its own command (stage 3)
           mkdir -p picture
-          cp dist/THIRD_PARTY_LICENCES.txt dist/RUST_LIBRARY_LICENCES.html target/release/orrastra-picture.exe LICENSE picture/
+          cp dist/THIRD_PARTY_LICENCES.txt dist/RUST_LIBRARY_LICENCES.html dist/COLOR_LICENCES.md target/release/orrastra-picture.exe LICENSE picture/
           # the cutting test of stage 1, beside it until stage 4 builds the real tool
           cp dist/RUST_LIBRARY_LICENCES.html target/release/orrastra-cutting.exe LICENSE cutting/
           printf 'cd /d "%%~dp0"\r\nstart /wait "" orrastra-cutting.exe --measure report\r\nif exist report\\cutting-report.txt (start notepad report\\cutting-report.txt) else (echo The test could not start.\r\npause)\r\n' > cutting/measure.bat
@@ -196,8 +197,14 @@ jobs:
             crates: -p orrastra-window --test '[!w]*'
           - part: program  # started, used from outside, and killed
             crates: -p orrastra -p orrastra-mcp
+          - part: render
+            crates: -p orrastra-render
           - part: rest
-            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
+            crates: --workspace --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
+    env:
+      # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
+      # then the card counts as lost. They run slower, but the tests as a whole take half the time.
+      GALLIVM_PERF: ${{ matrix.part == 'render' && 'nopt' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
@@ -255,6 +262,7 @@ jobs:
             crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
+      GALLIVM_PERF: ${{ matrix.part == 'tests' && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code

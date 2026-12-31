@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_gpu::{Card, Code, Compute, Image, Work};
+use orrastra_gpu::{Card, Code, Compute};
+
+use crate::screen::SCREEN;
 
 use crate::recipes;
 
@@ -24,7 +26,8 @@ pub(crate) struct First {
     /// For the shapes, see [`crate::recipes::Recipes`].
     pub sorting: Arc<[Compute; 2]>,
     pub glance: Compute,
-    pub screen: Compute,
+    /// For [`crate::ToScreen`].
+    pub screen: Arc<Compute>,
 }
 
 pub(crate) struct Rest {
@@ -44,13 +47,13 @@ impl First {
                 (by(card, own), "glance"),
                 (recipes::CODE, "take_blocks"),
                 (recipes::CODE, "cut_up"),
-                (QUEUES, "screen"),
+                (SCREEN, "screen"),
             ],
         )?;
         Ok(First {
             sorting: Arc::new([take, cut]),
             glance,
-            screen,
+            screen: Arc::new(screen),
         })
     }
 }
@@ -88,22 +91,4 @@ pub(crate) fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str)
             .collect::<Result<_>>()
     })?;
     Ok(made.try_into().unwrap_or_else(|_| unreachable!("one for each")))
-}
-
-/// Puts a finished picture into an image of another size: for whoever shows it, on a thread of their own. Gray as long as there is none.
-pub struct Lay(Compute);
-
-impl Lay {
-    pub fn new(card: &Arc<Card>) -> Result<Lay> {
-        Ok(Lay(Compute::new(card, QUEUES, "lay")?))
-    }
-
-    pub fn lay(&self, work: &mut Work, from: Option<&Image>, into: &Image) {
-        let [w, h] = into.size();
-        work.compute(
-            &self.0,
-            &[from.map_or(u32::MAX, Image::number), into.number(), w, h],
-            [w.div_ceil(8), h.div_ceil(8), 1],
-        );
-    }
 }

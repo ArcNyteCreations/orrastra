@@ -147,5 +147,6 @@ fn alone(shape: Bodies) -> Arc<Part> {
         color: [1.0; 3],
         selectable: true,
         frames: Frames::ALL,
+        alone: None,
     })
 }

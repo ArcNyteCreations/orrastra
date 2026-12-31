@@ -56,7 +56,8 @@ public struct Hardware : IWalk
                     met = nothing(a.far);
                     return false;
                 }
-                Marched m = meet_thing(s, thing, a, looks_to(a, met), -1.0, MARCH_LOOKS, MARCH_SOLIDS);
+                float reached = 0.0;
+                Marched m = meet_thing(s, thing, a, looks_to(a, met), reached, MARCH_LOOKS, MARCH_SOLIDS);
                 if (m.how == PASSED) continue;
                 Met now = { m.far, page, thing, 0, m.step };
                 if (a.any)

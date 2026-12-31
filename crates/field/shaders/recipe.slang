@@ -16,7 +16,8 @@ public struct Step
 };
 
 // Which steps matter in one small cube of space: `many` numbers from `first` on in the recipe's lists. Or it is cut into 4 x 4 x 4
-// smaller ones, which are block `first`. Without any there is no surface in it, and none nearer to its middle than `clear`.
+// smaller ones, which are block `first`. Without any there is no surface in it, and none nearer to its middle than `clear`, which is below 0
+// where all of it is inside.
 public struct Cell { public uint first, many; public float clear; };
 public static const uint CUT_UP = 0xffffffff;
 // Of a list, beside how many: it is solids alone, each joined to what is in hand. Nearly all are, and most of a ray's time goes there.
@@ -991,6 +992,17 @@ public Place place_at(Recipe* r, float3 p)
 }
 
 static const float LEAP = 0.05;
+// Less than this is as exact as the numbers are.
+public static const float OUTSIDE = 1.0e-4;
+
+// How deep a place lies inside: not more than 0 outside, and endlessly deep where no surface is near.
+public float depth_at(Recipe* r, float3 p)
+{
+    Place c = place_at(r, p);
+    if (c.many == 0) return c.clear < 0.0 ? FAR : 0.0;
+    uint its;
+    return -value(r, c.first, c.many, p, its).v;
+}
 
 public static const uint PASSED = 0, MET = 1, PAUSED = 2;
 
@@ -1001,7 +1013,9 @@ public struct Marched { public uint how; public float far; public uint step; };
 // Follows a ray from outside to the surface, no farther than `most`: `looks_most` looks at most, and no new one once it worked out so many
 // solids. The ray is `wide` wide where it starts, and gets `cone` wider with each unit; a hit is exact to a small part of that. Each look
 // brings it on by a least length, so a march that goes on often enough always ends. `way` has length 1.
-public Marched march(Recipe* r, float3 from, float3 way, float begin, float most, float wide, float cone, uint looks_most, uint solids_most)
+// `inside`: for a ray that starts inside, to where it comes out. Between two solids that touch, the value says that a surface is there, but
+// there is no way out, so this only ends where it is outside. That may be a little behind `most`, the end of what holds it all.
+public Marched march(Recipe* r, float3 from, float3 way, float begin, float most, float wide, float cone, bool inside, uint looks_most, uint solids_most)
 {
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     uint before = solids;
@@ -1009,6 +1023,11 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
     float3 a = (r.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
     float far = max(begin, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
     far += 1.0e-3;
+    if (inside)
+    {
+        far = begin;
+        leave = most + 0.01 + 0.1 * (wide + cone * most);
+    }
     // What is worked out is always the value at one place, for one of three reasons, so all of it stands here once: LOOKS for the surface;
     // NEARS it, where it is next to one; and CHECKS it. Whatever is begun is brought to its end.
     const uint LOOKS = 0, NEARS = 1, CHECKS = 2;
@@ -1025,6 +1044,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
         float3 p = doing == CHECKS ? at : from + way * far;
         if (enters)
         {
+            if (inside && any(p < r.low || p > high)) return { MET, far, 0 };
             Place c = place_at(r, p);
             enters = false;
             first = c.first;
@@ -1040,7 +1060,8 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
                 home_many = many;
                 if (many == 0)
                 {
-                    far = max(end, far + c.clear - length(p - c.corner - 0.5 * c.size));
+                    if (inside && c.clear >= 0.0) return { MET, far, 0 };
+                    far = inside ? end : max(end, far + c.clear - length(p - c.corner - 0.5 * c.size));
                     i++;
                     looks++;
                     enters = true;
@@ -1058,6 +1079,13 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
             v = now.v;
             free = now.clear;
             close = max(5.0e-4, 0.1 * (wide + cone * far));
+            if (inside)
+            {
+                if (v > OUTSIDE) return { MET, far, its };
+                far += max(min(-free, end - far), 0.5 * close);
+                enters = far >= end;
+                continue;
+            }
             if (leapt ? v < close : step > last && last + max(free, 0.0) < step)
             {
                 careful = far;

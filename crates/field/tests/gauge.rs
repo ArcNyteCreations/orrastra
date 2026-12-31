@@ -3,9 +3,11 @@
 
 mod dice;
 
+use std::sync::Arc;
+
 use orrastra_field::{
-    Change, Contour, Gauge, Operation, Profile, Pulled, Seam, SeamKind, ShapeKind, Spot, Stop, Sweep, add, scale, sub,
-    unit,
+    Change, Contour, Deform, Gauge, Operation, Profile, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep,
+    add, scale, sub, unit,
 };
 
 use dice::{Dice, block, shape};
@@ -233,7 +235,7 @@ fn least_outside(shape: &Arc<Shape>) -> f64 {
     let values = (0..6 * 400usize).map(|i| {
         let (side, u, v) = (i / 400, i % 20, i / 20 % 20);
         let part = |k: usize| if k == (side / 2 + 1) % 3 { u } else { v };
-        let mut p: P3 = std::array::from_fn(|k| low[k] + part(k) as f64 / 19.0 * (high[k] - low[k]));
+        let mut p: [f64; 3] = std::array::from_fn(|k| low[k] + part(k) as f64 / 19.0 * (high[k] - low[k]));
         p[side / 2] = [low[side / 2] - 1e-6, high[side / 2] + 1e-6][side % 2];
         probe.value(p)
     });

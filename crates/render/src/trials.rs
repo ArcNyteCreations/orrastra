@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Made-up subjects, for tests and for measuring a card: an easy one, and those that are bad for rays.
 
+pub mod looks;
+
 use std::sync::Arc;
 
 use orrastra_field::{
     Bend, Contour, Ends, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, cross, dot, scale, sub, unit,
 };
 
-use crate::subject::{Form, Material, Rows, Subject, Sun, Thing, View};
+use crate::material::Material;
+use crate::subject::{Form, Rows, Subject, Sun, Thing, View};
 
 fn shape(kind: ShapeKind) -> Arc<Shape> {
     Shape::new(kind, &"trial".into())
@@ -15,33 +18,34 @@ fn shape(kind: ShapeKind) -> Arc<Shape> {
 
 /// A block around its middle, from half its sides.
 pub fn block(half: [f64; 3]) -> Arc<Shape> {
-    pulled(Contour::Box, half)
+    pulled(Contour::Box, half, Bend::default())
 }
 
 /// A cut that goes all the way through what is `half` high.
-fn hole(radius: f64, half: f64) -> Arc<Shape> {
-    pulled(Contour::Circle, [radius, radius, 2.0 * half])
+pub fn hole(radius: f64, half: f64) -> Arc<Shape> {
+    pulled(Contour::Circle, [radius, radius, 2.0 * half], Bend::default())
 }
 
-fn pulled(outline: Contour, [a, b, tall]: [f64; 3]) -> Arc<Shape> {
+fn pulled(outline: Contour, [a, b, tall]: [f64; 3], corner: Bend) -> Arc<Shape> {
     shape(ShapeKind::Pulled(Pulled {
         at: [0.0; 3],
         degrees: [0.0; 3],
         outline,
         half: [a, b],
         tall,
-        corner: Bend::default(),
+        corner,
         low: Bend::default(),
         high: Bend::default(),
         turn: 0.0,
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
+        points: vec![],
     }))
 }
 
 /// The same somewhere else, with its Z along `z` and its X as near to `x` as that allows.
-fn put(of: Arc<Shape>, at: [f64; 3], z: [f64; 3], x: [f64; 3]) -> Arc<Shape> {
+pub fn put(of: Arc<Shape>, at: [f64; 3], z: [f64; 3], x: [f64; 3]) -> Arc<Shape> {
     let x = unit(sub(x, scale(z, dot(x, z))));
     let axes = [x, cross(z, x), z];
     shape(ShapeKind::Placed(Spot { at, size: 1.0, axes }, of))
@@ -164,7 +168,7 @@ pub fn subject(shapes: &[Arc<Shape>], places: &[(u32, Rows)], sun: Sun) -> Subje
     Subject {
         forms: all,
         things,
-        materials: (0..shapes.len()).map(|i| Material { color: color(i) }).collect(),
+        materials: (0..shapes.len()).map(|i| Material::plain(color(i))).collect(),
         sun: Some(sun),
         sky: [0.4, 0.5, 0.7],
     }
@@ -250,4 +254,56 @@ pub fn leaves(many: u32) -> (Subject, View) {
     });
     let view = look([4.0, -4.0, 0.5], [0.0; 3], 0.35);
     (subject(&[leaf], &things.collect::<Vec<_>>(), NOON), view)
+}
+
+/// Upright plates of materials on a table, with the sun and the sky before them.
+pub fn plates(materials: Vec<Material>) -> (Subject, View) {
+    let many = materials.len();
+    let round = Bend {
+        size: 6.0,
+        ..Default::default()
+    };
+    let plate = pulled(Contour::Box, [240.0, 8.0, 240.0], round);
+    let mut things = vec![(0, upright([0.0, 0.0, -0.26], 0.001))];
+    for i in 0..many {
+        let x = (i as f64 - (many as f64 - 1.0) / 2.0) * 0.54;
+        things.push((1, upright([x, 0.0, 0.0], 0.001)));
+    }
+    let mut subject = subject(&[block([3000.0, 1000.0, 20.0]), plate], &things, NOON);
+    subject.materials = vec![Material::plain([0.35, 0.33, 0.3])];
+    subject.materials.extend(materials);
+    for thing in &mut subject.things {
+        thing.material = thing.id;
+    }
+    let half = 0.24 * many as f64 / 1.6;
+    (subject, look([0.25, -1.6, 0.35], [0.0, 0.0, -0.03], half))
+}
+
+/// A room with no way out, lit by its ceiling, and shelves of blocks in it.
+pub fn closed_room(materials: Vec<Material>, blocks: u32) -> (Subject, View) {
+    let shell = cut(block([2200.0, 2200.0, 1700.0]), vec![block([2000.0, 2000.0, 1500.0])]);
+    let (brick, lamp) = (block([90.0; 3]), block([900.0, 900.0, 10.0]));
+    let mut things = vec![(0, upright([0.0; 3], 0.001)), (2, upright([0.0, 0.0, 1.45], 0.001))];
+    for i in 0..blocks {
+        let (x, y, z) = (i % 14, i / 14 % 6, i / 84);
+        let at = [
+            f64::from(x) * 0.27 - 1.75,
+            f64::from(y) * 0.45 - 0.6,
+            f64::from(z) * 0.3 - 1.3,
+        ];
+        things.push((1, upright(at, 0.001)));
+    }
+    let mut subject = subject(&[shell, brick, lamp], &things, NOON);
+    subject.sun = None;
+    let mut glows = Material::plain([0.0; 3]);
+    if let crate::Look::Principled(p) = &mut glows.look {
+        p.emission_strength = 4.0;
+    }
+    let many = materials.len() as u32;
+    subject.materials = materials;
+    subject.materials.push(glows);
+    for thing in &mut subject.things {
+        thing.material = if thing.id == 1 { many } else { thing.id % many };
+    }
+    (subject, look([1.7, -1.85, 0.6], [-0.4, 1.0, -1.0], 0.6))
 }

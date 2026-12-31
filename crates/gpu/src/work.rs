@@ -408,17 +408,18 @@ impl Work<'_> {
         self.settle();
     }
 
-    /// Copies the upper left part of an image into a buffer, row by row.
+    /// Copies part of an image into a buffer, row by row.
     ///
     /// # Panics
     /// When they don't fit.
-    pub fn take(&mut self, image: &Image, size: [u32; 2], to: &Buffer) {
+    pub fn take(&mut self, image: &Image, at: [u32; 2], size: [u32; 2], to: &Buffer) {
         let bytes = u64::from(size[0]) * u64::from(size[1]) * image.format.bytes();
-        assert!(bytes <= to.bytes() && (0..2).all(|i| size[i] <= image.size()[i]));
+        assert!(bytes <= to.bytes());
+        assert!((0..2).all(|i| fits(at[i].into(), size[i].into(), image.size()[i].into())));
         // SAFETY: `commands` is being recorded; both live until this turn is done.
         unsafe {
             let (d, c) = (&self.turn.card.device, self.turn.commands);
-            let what = [part(image, [0, 0], size)];
+            let what = [part(image, at, size)];
             d.cmd_copy_image_to_buffer(c, image.image, vk::ImageLayout::GENERAL, to.buffer, &what);
         }
         self.settle();
@@ -448,7 +449,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    pub(crate) fn card(&self) -> &Arc<Card> {
+    pub fn card(&self) -> &Arc<Card> {
         &self.turn.card
     }
 
@@ -618,7 +619,7 @@ impl Image {
             bail!("the graphics card did not finish");
         };
         let to = Buffer::new(work.card(), bytes, Memory::Read)?;
-        work.take(self, self.size(), &to);
+        work.take(self, [0, 0], self.size(), &to);
         work.send()?;
         turns.finish()?;
         Ok(to.read())

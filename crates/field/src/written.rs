@@ -612,7 +612,7 @@ impl Writer<'_> {
                 };
                 self.push(step(kind as u32, f, &[depth, size * f.by], 0.0, deep), 1)
             }
-            Node::Mirror(a, axis, _) => {
+            Node::Mirror(a, axis, ..) => {
                 self.fold(&step(Kind::Mirror as u32 | (*axis as u32) << 16, f, &[], 0.0, 0.0), 1)?;
                 self.node(*a, &Frame::even([0.0; 3], f.by), deep)?;
                 self.back(f, deep)

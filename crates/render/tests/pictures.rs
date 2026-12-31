@@ -7,11 +7,13 @@ mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Gauge, Shape};
-use orrastra_gpu::{Card, Turns};
-use orrastra_render::trials::{self, block, look, upright, within};
+use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
+use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Form, Heard, Limits, Material, Order, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, Tracer, View,
+    Form, Heard, Limits, Look, Material, Order, Principled, Quality, Renderer, Saved, Shown, Subject, Sun, Thing,
+    ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -104,19 +106,20 @@ fn sums(tracer: &mut Tracer) -> Saved {
     }
 }
 
+fn from_half(h: u16) -> f32 {
+    let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 1023) / 1024.0);
+    let x = match e {
+        0 => m * 2f32.powi(-14),
+        _ => (1.0 + m) * 2f32.powi(e - 15),
+    };
+    if h >> 15 == 0 { x } else { -x }
+}
+
 fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
     finish(tracer);
     tracer.show().unwrap();
     let bytes = tracer.picture().unwrap().read(&mut Turns::new(tracer.card()).unwrap());
-    let half = |b: &[u8]| {
-        let h = u16::from_le_bytes([b[0], b[1]]);
-        let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 1023) / 1024.0);
-        if e == 0 {
-            m * 2f32.powi(-14)
-        } else {
-            (1.0 + m) * 2f32.powi(e - 15)
-        }
-    };
+    let half = |b: &[u8]| from_half(u16::from_le_bytes([b[0], b[1]]));
     let pixel = |p: &[u8]| [half(&p[0..]), half(&p[2..]), half(&p[4..])];
     bytes.unwrap().chunks(8).map(pixel).collect()
 }
@@ -133,6 +136,94 @@ fn small_and_far() -> (Subject, View) {
     (subject, view)
 }
 
+/// Panes, glass, chalk and half open things, all with holes and standing in each other. Every second one is upright, so many of them share a
+/// plane. Shadows go through several, and some rays are too much for one go in one walk and not in the other.
+fn heap() -> (Subject, View) {
+    let mut seed = 4_u32;
+    let mut dice = |many: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) % many
+    };
+    let form = |half: [f64; 3]| {
+        let holes = (0..9_u8).map(|k| {
+            let middle = [k % 3, k / 3].map(|c| f64::from(c) - 1.0);
+            let at = [middle[0] * half[0] * 0.65, middle[1] * half[1] * 0.65, 0.0];
+            put(
+                hole(0.25 * half[0].min(half[1]), 450.0),
+                at,
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+            )
+        });
+        let mut forms = Form::all_of(&cut(block(half), holes.collect()));
+        assert_eq!(forms.len(), 1);
+        forms.remove(0).0
+    };
+    let material = |change: &dyn Fn(&mut Principled)| {
+        let mut p = Principled::default();
+        change(&mut p);
+        Material::new(Look::Principled(p))
+    };
+    let things = (0..40).map(|id| {
+        // every second one stands askew
+        let mut part = || {
+            if id % 2 == 0 {
+                0.0
+            } else {
+                f64::from(dice(1000)) / 500.0 - 1.0
+            }
+        };
+        let (a, b, c) = (part(), part(), part());
+        let long = 1.0 + a * a + b * b + c * c;
+        let turned = [
+            [1.0 + a * a - b * b - c * c, 2.0 * (a * b - c), 2.0 * (a * c + b)],
+            [2.0 * (a * b + c), 1.0 - a * a + b * b - c * c, 2.0 * (b * c - a)],
+            [2.0 * (a * c - b), 2.0 * (b * c + a), 1.0 - a * a - b * b + c * c],
+        ];
+        Thing {
+            form: dice(3),
+            place: std::array::from_fn(|r| {
+                let at = (f64::from(dice(9)) - 4.0) * 0.25;
+                std::array::from_fn(|c| match c {
+                    3 if r == 2 && id % 2 == 0 => 0.0,
+                    3 => at,
+                    _ => 0.002 * turned[r][c] / long,
+                })
+            }),
+            material: dice(4),
+            id,
+        }
+    });
+    let subject = Subject {
+        things: things.collect(),
+        forms: vec![
+            form([125.0, 125.0, 250.0]),
+            form([250.0, 125.0, 60.0]),
+            form([375.0, 250.0, 3.0]),
+        ],
+        materials: vec![
+            material(&|p| p.alpha = 0.6),
+            material(&|p| {
+                p.transmission_weight = 1.0;
+                p.roughness = 0.2;
+            }),
+            material(&|p| {
+                p.transmission_weight = 1.0;
+                p.thin_wall = true;
+                p.roughness = 0.0;
+            }),
+            Material::plain([0.8; 3]),
+        ],
+        sun: Some(Sun {
+            to: [0.3, 0.5, 0.8],
+            light: [2.0; 3],
+            wide: 5.0,
+        }),
+        sky: [0.3; 3],
+    };
+    (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
+}
+
 /// However the work is cut up and whichever way rays are asked, not a bit of the picture changes.
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
@@ -142,6 +233,8 @@ fn the_same_picture_whatever_the_works_are_like() {
         (trials::yard(), [97, 61]),
         (trials::leaves(300), [64, 48]),
         (small_and_far(), [64, 48]),
+        (trials::plates(trials::looks::clear_and_shiny()), [96, 24]),
+        (heap(), [48, 32]),
     ] {
         let first = sums(&mut stage.began(SMALL, &scene, size, 5));
         for (name, limits) in [
@@ -380,7 +473,10 @@ fn light_is_neither_lost_nor_made() {
     let (mut subject, view) = trials::yard();
     subject.sun = None;
     subject.sky = [1.0; 3];
-    subject.materials.iter_mut().for_each(|m| m.color = [1.0; 3]);
+    subject
+        .materials
+        .iter_mut()
+        .for_each(|m| *m = Material::plain([1.0; 3]));
     let mut tracer = stage.tracer(SMALL);
     let many = Quality {
         bounces: 60,
@@ -400,9 +496,7 @@ fn light_is_neither_lost_nor_made() {
             material: 0,
             id: 7,
         }],
-        materials: vec![Material {
-            color: [0.5, 0.25, 0.0],
-        }],
+        materials: vec![Material::plain([0.5, 0.25, 0.0])],
         sun: Some(Sun {
             to: [0.6, 0.0, 0.8],
             light: [2.0; 3],
@@ -446,6 +540,127 @@ fn light_is_neither_lost_nor_made() {
     let mean = mean_of(&mut tracer, &look([0.0, 0.0, 5.0], to, 0.2));
     let wants = 2.0 / (std::f32::consts::PI * 0.25) + 0.3;
     assert!((mean - wants).abs() < 0.003, "{mean}, not {wants}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// The same for what light goes through and what it comes off: solid glass, clear and frosted, a sheet with holes, thin panes, metal, and
+/// all of it one behind the other. And the sun is as bright in a mirror as in the sky.
+#[test]
+fn glass_and_mirrors_neither_lose_nor_make_light() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let look_of = |change: &dyn Fn(&mut Principled)| {
+        let mut p = Principled {
+            base_color: [1.0; 3],
+            ..Default::default()
+        };
+        change(&mut p);
+        Material::new(Look::Principled(p))
+    };
+    let glass = |roughness: f32, thin_wall: bool| {
+        look_of(&|p| {
+            p.transmission_weight = 1.0;
+            p.roughness = roughness;
+            p.thin_wall = thin_wall;
+        })
+    };
+    let metal = |roughness: f32| {
+        look_of(&|p| {
+            p.metallic = 1.0;
+            p.roughness = roughness;
+        })
+    };
+    let holes = look_of(&|p| p.alpha = 0.5);
+    let all = vec![
+        glass(0.0, false),
+        glass(0.4, false),
+        glass(0.0, true),
+        glass(0.4, true),
+        holes,
+        metal(0.4),
+    ];
+    let (mut subject, _) = trials::plates(all);
+    subject.materials[0] = Material::plain([1.0; 3]);
+    subject.sun = None;
+    subject.sky = [1.0; 3];
+    let mut tracer = stage.tracer(SMALL);
+    let many = Quality {
+        bounces: 63,
+        ..quality(32)
+    };
+    let view = look([3.2, -1.2, 0.3], [0.0, 0.0, 0.0], 0.12);
+    tracer.begin(&subject, false, &view, [48, 24], many, None).unwrap();
+    let all = light(&mut tracer);
+    let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+    assert!((mean - 1.0).abs() < 0.005, "{mean}");
+
+    // light goes through both faces of a plate and loses a tenth at each, however large it is
+    let mut plate = subject.clone();
+    plate.things.truncate(2);
+    plate.materials[1] = look_of(&|p| {
+        p.base_color = [0.0; 3];
+        p.specular_ior_level = 0.0;
+        p.alpha = 0.1;
+    });
+    for size in [0.4e-3, 1.0e-3, 5.0e-3] {
+        plate.things[1].place = upright([0.0, 0.0, 10.0], size);
+        let view = look([0.1, -3.0, 10.2], [0.0, 0.0, 10.0], 0.02);
+        tracer.begin(&plate, false, &view, [16, 16], quality(64), None).unwrap();
+        let all = light(&mut tracer);
+        let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+        assert!((mean - 0.81).abs() < 0.015, "{mean} through {size}");
+    }
+
+    subject.materials.iter_mut().for_each(|m| *m = metal(0.0));
+    subject.sky = [0.0; 3];
+    subject.sun = Some(Sun {
+        to: [0.0, 0.6, 0.8],
+        light: [2.0; 3],
+        wide: 20.0,
+    });
+    let view = look([0.0, -0.7 - 0.6, -0.24 + 0.8], [0.0, -0.7, -0.24], 0.1);
+    tracer
+        .begin(&subject, false, &view, [16, 16], quality(16), None)
+        .unwrap();
+    let wants = 2.0 / (std::f32::consts::PI * 10f32.to_radians().sin().powi(2));
+    for p in light(&mut tracer) {
+        assert!((p[1] / wants - 1.0).abs() < 0.002, "{}, not {wants}", p[1]);
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// However heavy or wrong a material is, there is a picture, made of numbers, and the works stay cut up.
+#[test]
+fn no_material_stops_the_engine() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let wrong = |x: f32| {
+        Material::new(Look::Principled(Principled {
+            base_color: [x; 3],
+            roughness: x,
+            ior: x,
+            metallic: 0.5,
+            emission_strength: x,
+            thin_film_thickness: x,
+            ..Default::default()
+        }))
+    };
+    let mut too_big = Material::plain([0.5; 3]);
+    for i in 0..1000 {
+        let one = too_big.instructions.number(i as f32);
+        too_big.instructions.plus(one, one);
+    }
+    assert!(too_big.wrong().is_some());
+    let all = vec![
+        trials::looks::heaviest(),
+        wrong(f32::NAN),
+        wrong(f32::INFINITY),
+        wrong(-1.0e30),
+        too_big,
+    ];
+    let mut tracer = stage.began(Limits { fixed: None, ..SMALL }, &trials::plates(all), [96, 24], 4);
+    finish(&mut tracer);
+    assert_eq!(tracer.done().bad, 0);
     assert_eq!(stage.card.mistakes(), 0);
 }
 
@@ -496,7 +711,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     material: 0,
                     id: 0,
                 }],
-                materials: vec![Material { color: [0.8; 3] }],
+                materials: vec![Material::plain([0.8; 3])],
                 sun: Some(Sun {
                     to: [0.3, -sin + 0.2 * cos, cos + 0.2 * sin],
                     light: [1.0; 3],
@@ -539,7 +754,6 @@ fn the_thread_goes_on_when_the_card_is_lost() {
         view: scene.1,
         size,
         quality: quality(samples),
-        bright: 1.0,
     };
     let wait = |number: u64| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(180);
@@ -594,6 +808,166 @@ fn the_thread_goes_on_when_the_card_is_lost() {
     assert_eq!((second.mistakes(), Arc::strong_count(&second)), (0, 1));
 }
 
+/// What the card shows is what `Colors` says of the same light, in every view and for every kind of screen: so a number that is read off, a
+/// saved picture and the screen agree.
+#[test]
+fn the_card_shows_the_colors_that_are_read_off() {
+    let mut turn = turn();
+    let card = &stage(&mut turn).card;
+    let mut turns = Turns::new(card).unwrap();
+    // from too dark to see to blinding, one in 20 of a color no screen has, as numbers of 16 bits
+    let size = [96, 64];
+    let mut bits: Vec<[u16; 4]> = (0..size[0] * size[1])
+        .map(|i| {
+            let chance = |k: u32| (i * 4 + k).wrapping_mul(2_654_435_761) >> 8;
+            let one = |k| {
+                let sign = if chance(k) % 20 == 0 { 0x8000 } else { 0 };
+                (chance(k) % 0x6000 + 0x0400) as u16 | sign
+            };
+            [one(0), one(1), one(2), 0x3c00]
+        })
+        .collect();
+    bits[0] = [0x7c00; 4]; // without end
+    let from = Image::new(card, size, Format::Light).unwrap();
+    let bytes = Buffer::of(card, &bits).unwrap();
+    let mut work = turns.begin(std::time::Duration::MAX).unwrap().unwrap();
+    work.fill(&from, [0, 0], size, &bytes, 0);
+    work.send().unwrap();
+    let mut screen = ToScreen::new(card).unwrap();
+    let mut asked = vec![];
+    for (i, view) in views().iter().enumerate() {
+        let plain = Grade {
+            view,
+            ..Default::default()
+        };
+        let graded = Grade {
+            look: &looks()[i + 1],
+            exposure: -1.5,
+            gamma: 1.2,
+            white: Some([4000.0, 20.0]),
+            ..plain.clone()
+        };
+        asked.push((plain.clone(), Output::Srgb, Check::None));
+        asked.push((graded, Output::DisplayP3, Check::None));
+        asked.push((plain, Output::Bright(3.0), Check::None));
+    }
+    asked.push((Grade::default(), Output::Srgb, Check::FalseColor));
+    asked.push((Grade::default(), Output::Srgb, Check::Clipping));
+    for (grade, output, check) in asked {
+        let colors = Colors::new(&grade, output, check, None);
+        let into = Image::new(card, size, ToScreen::format(&colors)).unwrap();
+        let mut work = turns.begin(std::time::Duration::MAX).unwrap().unwrap();
+        screen.draw(&mut work, &colors, &from, &into).unwrap();
+        work.send().unwrap();
+        let shown = into.read(&mut turns).unwrap();
+        let name = format!("{}, {output:?}, {check:?}", grade.view.name);
+        let mut off = 0;
+        for (i, light) in bits.iter().enumerate() {
+            let light = [0, 1, 2].map(|k| from_half(light[k]));
+            let at = [i as u32 % size[0], i as u32 / size[0]];
+            let wants = colors.of(light, at);
+            if into.format() == Format::Light {
+                for k in 0..3 {
+                    let got = from_half(u16::from_le_bytes([shown[i * 8 + k * 2], shown[i * 8 + k * 2 + 1]]));
+                    assert!(
+                        (got - wants[k]).abs() < 0.003,
+                        "{name}: {light:?} is {got}, not {wants:?}"
+                    );
+                }
+                continue;
+            }
+            let bytes = colors.bytes(light, at);
+            for k in 0..3 {
+                let got = shown[i * 4 + k].abs_diff(bytes[k]);
+                assert!(got <= 1, "{name}: {light:?} is {}, not {bytes:?}", shown[i * 4 + k]);
+                off += usize::from(got);
+            }
+        }
+        // a number that lies on the edge between two steps can fall either way
+        assert!(off < bits.len() * 3 / 200, "{name}: {off}");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Another exposure or view shows at once, also on a picture that is finished, and not one path begins anew for it. What is read off a
+/// pixel is its light, whichever way it is shown.
+#[test]
+fn exposure_and_view_never_restart_a_picture() {
+    let _turn = turn();
+    let (tell, heard) = std::sync::mpsc::channel();
+    let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
+    let made = std::cell::Cell::new(0);
+    let next = || {
+        let heard = heard.recv_timeout(std::time::Duration::from_secs(60));
+        match heard.expect("it does not come") {
+            Heard::Failed(why) => panic!("{why:#}"),
+            Heard::Did(done, load, seconds) => {
+                made.set(made.get() + done.samples);
+                Heard::Did(done, load, seconds)
+            }
+            heard => heard,
+        }
+    };
+    let card = card();
+    let lent = renderer.use_card(&card);
+    let nothing = Subject {
+        sky: [0.25, 0.5, 0.125],
+        ..Default::default()
+    };
+    let number = renderer.render(Order {
+        subject: Arc::new(nothing),
+        view: look([0.0; 3], [1.0, 0.0, 0.0], 0.5),
+        size: [40, 24],
+        quality: quality(4),
+    });
+    let finished = |shown: &Shown| shown.order == number && shown.finished;
+    while !renderer.newest().is_some_and(|s| finished(&s)) {
+        next();
+    }
+    for (exposure, output) in [(1.0, Output::Srgb), (2.0, Output::Bright(4.0)), (-1.0, Output::Srgb)] {
+        let grade = Grade {
+            exposure,
+            dither: 0.0,
+            ..Default::default()
+        };
+        let colors = Arc::new(Colors::new(&grade, output, Check::None, None));
+        renderer.colors(colors.clone());
+        let shown = loop {
+            next();
+            if let Some(shown) = renderer.newest().filter(|s| Arc::ptr_eq(&s.colors, &colors)) {
+                break shown;
+            }
+        };
+        assert!(finished(&shown) && shown.samples == 4.0);
+        assert_eq!(shown.image.format(), ToScreen::format(&colors));
+        if output == Output::Srgb {
+            let pixels = shown.image.read(&mut Turns::new(&card).unwrap()).unwrap();
+            let wants = colors.bytes([0.25, 0.5, 0.125], [0, 0]);
+            assert!(
+                pixels.chunks(4).all(|p| p[..3] == wants),
+                "{:?}, not {wants:?}",
+                &pixels[..4]
+            );
+        }
+        renderer.read([3, 5], [4, 2]);
+        let read = loop {
+            if let Heard::Read([3, 5], [4, 2], order, pixels) = next() {
+                assert_eq!(order, number);
+                break pixels;
+            }
+        };
+        assert_eq!(read.len(), 8);
+        assert!(
+            read.iter()
+                .all(|p| p.light == [0.25, 0.5, 0.125] && p.given.thing == u32::MAX)
+        );
+    }
+    assert_eq!(made.get(), 40 * 24 * 4, "it began anew");
+    drop(renderer);
+    drop(lent);
+    assert_eq!((card.mistakes(), Arc::strong_count(&card)), (0, 1));
+}
+
 /// After a rest the subject is still on the card: only the eye has moved, and the first picture comes at once.
 #[test]
 fn a_rest_does_not_build_everything_anew() {
@@ -611,7 +985,6 @@ fn a_rest_does_not_build_everything_anew() {
             view,
             size: [32, 24],
             quality: quality(1),
-            bright: 1.0,
         });
         let mut first = None;
         loop {

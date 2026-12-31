@@ -37,6 +37,8 @@ struct Hit {
     goes: u32,
     value: f32,
     clear: f32,
+    /// Where it comes out again. Below 0: it only grazed the shape (-1), there is no way out (-2), or it never came to an end (-3).
+    out: f32,
 }
 
 struct Bench {
@@ -201,6 +203,28 @@ fn wrong(
     None
 }
 
+/// What is wrong with where a ray comes out that went in: it is still inside there, or was outside before.
+fn wrong_way_out(gauge: &Gauge, (from, way): (P3, P3), hit: f64, out: f64, close: f64) -> Option<String> {
+    let mut probe = gauge.probe();
+    let mut value = |far: f64| probe.distance(add(from, scale(way, far)));
+    let (mut far, v) = (hit + 5.0 * close, value(out));
+    if v.abs() > 4.0 * close {
+        return Some(format!(
+            "went in at {hit} and is {v} off the surface at {out}, where it comes out"
+        ));
+    }
+    while far < out {
+        let v = value(far);
+        if v > 4.0 * close {
+            return Some(format!(
+                "went in at {hit}, was {v} outside at {far} and comes out only at {out}"
+            ));
+        }
+        far += (0.5 * v.abs()).max(close);
+    }
+    None
+}
+
 fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Dice) -> (usize, Vec<String>) {
     let gauges: Vec<_> = recipes.iter().map(Gauge::new).collect();
     let parts = bench.parts(&gauges);
@@ -231,6 +255,24 @@ fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Di
                 ));
             }
             let far = (all[first + k].1 + f64::from(hit.far)) * part.unit();
+            // what has no end is cut off by its box, and there is no way out of that
+            let ends = part.written.high[0] - part.written.low[0] < 1e3;
+            if hit.out == -3.0 || hit.out == -2.0 && ends {
+                bad.push(format!(
+                    "{i} no way out: {hit:?} from {from:?} to {way:?} in {:?}",
+                    recipes[*i]
+                ));
+            }
+            // Where two parts lie in each other, the way out of one is not the way out of the shape. And what has no end ends with its box.
+            if hit.out > 0.0 && hit.out < all[first + k].0.most - 0.01 && parts.len() == 1 {
+                let out = (all[first + k].1 + f64::from(hit.out)) * part.unit();
+                if let Some(what) = wrong_way_out(&gauges[*i], (*from, *way), far, out, close) {
+                    bad.push(format!(
+                        "{i} {what} ({hit:?}) from {from:?} to {way:?} in {:?}",
+                        recipes[*i]
+                    ));
+                }
+            }
             if hit.far >= 0.0 && near.is_none_or(|n| far < n.0) {
                 near = Some((far, hit));
             }

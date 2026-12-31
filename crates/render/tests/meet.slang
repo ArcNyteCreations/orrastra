@@ -3,9 +3,10 @@
 import recipe;
 
 struct Ray { Recipe* recipe; float3 from; float most; float3 way; float wide; };
-struct Hit { float far; float3 up; uint step, looks, solids, goes; float value, clear; };
+struct Hit { float far; float3 up; uint step, looks, solids, goes; float value, clear, out_; };
 struct Told { Ray* rays; Hit* hits; uint many; uint spare; };
 [[vk::push_constant]] Told told;
+static const float DEEPER = 0.02;
 
 [shader("compute")] [numthreads(64, 1, 1)]
 void meet(uint i : SV_DispatchThreadID)
@@ -15,10 +16,23 @@ void meet(uint i : SV_DispatchThreadID)
     Hit h = {};
     Marched m = { PAUSED, 0.0, 0 };
     for (; h.goes < 4000 && m.how == PAUSED; h.goes++)
-        m = march(r.recipe, r.from, r.way, m.far, r.most, r.wide, 0.0, 96, 512);
+        m = march(r.recipe, r.from, r.way, m.far, r.most, r.wide, 0.0, false, 96, 512);
     h.far = m.how == MET ? m.far : m.how == PASSED ? -1.0 : -2.0;
     h.step = m.step;
-    if (m.how == MET) h.up = facing(r.recipe, r.from + r.way * m.far, r.way);
+    h.out_ = -1.0;
+    if (m.how == MET)
+    {
+        h.up = facing(r.recipe, r.from + r.way * m.far, r.way);
+        // and from a little deeper on out again
+        float3 deeper = r.from + r.way * (m.far + DEEPER);
+        if (depth_at(r.recipe, deeper) > 0.5 * DEEPER)
+        {
+            m = { PAUSED, 0.0, 0 };
+            for (uint i = 0; i < 4000 && m.how == PAUSED; i++)
+                m = march(r.recipe, deeper, r.way, m.far, r.most, r.wide, 0.0, true, 96, 512);
+            h.out_ = m.how == MET ? h.far + DEEPER + m.far : m.how == PASSED ? -2.0 : -3.0;
+        }
+    }
     h.looks = looks;
     h.solids = solids;
     uint owner;

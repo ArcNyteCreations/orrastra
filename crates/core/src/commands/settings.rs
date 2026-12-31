@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, constraint_of, neat, object_setting,
-    object_settings, unit_settings,
+    DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, color_settings, constraint_of, neat,
+    object_setting, object_settings, unit_settings,
 };
 
 use super::expressions::is_said;
@@ -131,20 +131,34 @@ pub(super) fn list() -> Vec<Command> {
                 "Units...",
                 ("Edit", 8),
                 "What lengths and angles are shown and typed in. Nothing changes its size",
-                change(|e, a| {
-                    for s in unit_settings() {
-                        if let Some(value) = a.0.get(&s.id).filter(|v| **v != Value::Null) {
-                            let value = checked(s, value.clone())?;
-                            if *e.state.scene.unit_setting(s) != value {
-                                e.scene().set_unit(&s.id, value);
-                            }
-                        }
-                    }
-                    Ok(())
-                }),
+                change(|e, a| set_own(e, a, unit_settings())),
+            )
+        },
+        Command {
+            words: "view transform agx aces standard exposure white balance temperature look contrast gamma dither tone",
+            inputs: color_settings().iter().map(|s| maybe(s.clone())).collect(),
+            ..plain(
+                "set_colors",
+                "Color Management...",
+                ("Edit", 8),
+                "How light becomes the colors of a screen, in pictures the picture engine makes",
+                change(|e, a| set_own(e, a, color_settings())),
             )
         },
     ]
+}
+
+/// Changes those of the scene's own settings that were given.
+fn set_own(e: &mut Edit, a: &Args, all: &[Setting]) -> Result<()> {
+    for s in all {
+        if let Some(value) = a.0.get(&s.id).filter(|v| **v != Value::Null) {
+            let value = checked(s, value.clone())?;
+            if e.state.scene.own_setting(s) != value {
+                e.scene().set_own_setting(&s.id, value);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn known<'a>(setting: Option<&'a Setting>, param: &str) -> Result<&'a Setting> {
