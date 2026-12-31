@@ -561,6 +561,19 @@ fn a_name_holds_while_the_shape_is_worked_on() {
     assert!(matches!(stands(&twice, &corner), Standing::Several(all) if all.len() == 2));
 }
 
+/// The pointer right on a corner finds its edges there too, and what is picked so is still there when it is asked by its name.
+#[test]
+fn an_edge_picked_at_its_very_end_is_found_again() {
+    let cube = block("cube", [0.0; 3], [0.5; 3]);
+    let twin = Twin::new(&cube);
+    let eye = eye([3.0, -4.0, 2.5], [0.0; 3]);
+    let found = twin.under(&eye, eye.sees([0.5, -0.5, 0.5]), 8.0, Kinds::ALL);
+    let edges = found.iter().filter(|r| r.handle.kind == HandleKind::Edge);
+    let all: Vec<_> = edges.map(|r| stands(&cube, r)).collect();
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|s| matches!(s, Standing::Here(_))), "{all:?}");
+}
+
 #[test]
 fn an_edge_of_a_drawn_outline_is_its_point() {
     let drawn = |points: &[(&str, [f64; 2])]| {

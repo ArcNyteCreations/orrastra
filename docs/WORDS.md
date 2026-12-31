@@ -52,13 +52,15 @@ wrong way costs a reader more than no name at all.
 | person, local | The person's own folder, which they would take to another PC, and what belongs to this PC: `core::Folders` | |
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
-| tool, `core::Tool`, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag`. The ones in `core` go over to `tools` | A command, which people also find among the tools |
+| tool, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag` | A command, which people also find among the tools |
 | follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
 | strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
 | ring, `tools::Ring` | Eight commands round the pointer, and the last ones used | A row of copies all the way round |
-| guide, `tools::Guide` | A line or a number that a tool shows over the view | |
+| guide, `tools::Guide` | A line that a tool shows over the view | |
+| grip, `Grip` in `window/grab.rs` | A point, an edge or a face under the pointer, as a click picks it | `navigate`'s `Grip`, the hand on a view |
+| mark, `Mark` in `window/grab.rs` | How a lit or picked part is drawn | A held name of the scene, `History::marks` |
 | ahead, `nodes::Ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
-| hold, `core::Hold`, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |
 | region, `view::Region` | A part of the view: what is in a box or a lasso | |

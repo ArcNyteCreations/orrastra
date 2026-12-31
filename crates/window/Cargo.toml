@@ -9,10 +9,12 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 orrastra-core = { path = "../core" }
+orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-gpu = { path = "../gpu" }
 orrastra-nodes = { path = "../nodes" }
 orrastra-scene = { path = "../scene" }
+orrastra-tools = { path = "../tools" }
 orrastra-ui = { path = "../ui" }
 orrastra-view = { path = "../view" }
 png = "0.18"

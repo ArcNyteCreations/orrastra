@@ -11,6 +11,7 @@ use orrastra_view::{Projection, View, through};
 
 use crate::Inside;
 use crate::navigate::place_object;
+use crate::strip::{fill_beside, line_beside};
 
 /// What a camera that sees more than a straight lens can show is drawn with, half its picture's height at distance 1.
 const WIDEST: f64 = 2.0;
@@ -127,6 +128,7 @@ impl Inside {
             frame,
             |_| {},
         );
+        let strip = self.strips.area.filter(|_| view == self.look.at);
         let around = |ui: &mut Ui, r: Rect, dark: f64| {
             if dark <= 0.0 {
                 return;
@@ -136,11 +138,16 @@ impl Inside {
                 r.y.clamp(area.y, area.bottom()),
                 r.bottom().clamp(area.y, area.bottom()),
             );
-            ui.fill(rect(area.x, area.y, area.w, top - area.y), color, 0.0);
-            ui.fill(rect(area.x, bottom, area.w, area.bottom() - bottom), color, 0.0);
-            ui.fill(rect(area.x, top, (r.x - area.x).max(0.0), bottom - top), color, 0.0);
+            fill_beside(ui, strip, rect(area.x, area.y, area.w, top - area.y), color);
+            fill_beside(ui, strip, rect(area.x, bottom, area.w, area.bottom() - bottom), color);
+            fill_beside(
+                ui,
+                strip,
+                rect(area.x, top, (r.x - area.x).max(0.0), bottom - top),
+                color,
+            );
             let right = r.right().min(area.right());
-            ui.fill(rect(right, top, area.right() - right, bottom - top), color, 0.0);
+            fill_beside(ui, strip, rect(right, top, area.right() - right, bottom - top), color);
         };
         around(ui, frame, viewing.number("surround"));
         let at = |x: f64, y: f64| [frame.x + frame.w * x as f32, frame.y + frame.h * y as f32];
@@ -156,12 +163,12 @@ impl Inside {
                 ([right, bottom], [r.x, bottom]),
                 ([r.x, bottom], [r.x, r.y]),
             ] {
-                ui.line(a, b, 1.0, color);
+                line_beside(ui, strip, a, b, 1.0, color);
             }
         };
         let lines = t::TEXT.thin(viewing.number("guide_strength") as f32);
         for [a, b, c, d] in viewing.guides(aspect) {
-            ui.line(at(a, b), at(c, d), 1.0, lines);
+            line_beside(ui, strip, at(a, b), at(c, d), 1.0, lines);
         }
         for one in viewing.safe() {
             edge(ui, part(one), lines);

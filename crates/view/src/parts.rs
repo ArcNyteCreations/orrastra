@@ -697,6 +697,14 @@ pub(crate) fn source_of(data: &Data) -> Option<Source> {
 }
 
 impl Bodies {
+    /// The solids and cuts it is made of, in meters. None of a mesh, points or curves.
+    pub fn shape(&self) -> Option<&Arc<Shape>> {
+        match &self.from {
+            Source::Shape(shape) => Some(shape),
+            Source::Geometry(_) => None,
+        }
+    }
+
     /// What [`Surfaces`] has to get ready for it.
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
         let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
