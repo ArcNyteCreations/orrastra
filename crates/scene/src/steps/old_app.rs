@@ -95,7 +95,32 @@ impl<'a> Old<'a> {
             display: graph.text("display").cloned(),
         };
         old.adopt();
+        old.adopt_cameras();
         old
+    }
+
+    /// A camera was only its nodes. Here an object shows where it is, so that it can be picked, moved and hung on things.
+    fn adopt_cameras(&mut self) {
+        let mut ends: Vec<&Name> = self.nodes.keys().filter(|n| self.kind(n) == "camera_output").collect();
+        ends.retain(|end| self.first(end).is_some());
+        ends.sort();
+        for end in ends.into_iter().cloned().collect::<Vec<_>>() {
+            if self.objects.iter().any(|(_, o)| o.text("node") == Some(&end)) {
+                continue;
+            }
+            // what it hung on was written down by the name of its node
+            let mut name = end.to_string();
+            while self.objects.iter().any(|(n, _)| **n == *name) {
+                name.push('_');
+            }
+            if let Some(props) = self.props.remove(&end) {
+                self.props.insert(name.as_str().into(), props);
+            }
+            let called = Some(self.word(&end, "name")).filter(|called| !called.is_empty());
+            let label = called.map_or(end.clone(), Name::from);
+            let record = [("node".into(), Value::Text(end)), ("label".into(), Value::Text(label))];
+            self.objects.push((name.into(), record.into_iter().collect()));
+        }
     }
 
     /// The one node that a scene without a list of objects shows is an object too.
@@ -160,11 +185,12 @@ impl<'a> Old<'a> {
     fn own(&self, node: &Name) -> Matrix {
         let chain = self.chain(node);
         let base = &chain[chain.len() - 1];
-        let mut middle = if self.setting(base, "center").is_some() {
-            self.three(base, "center")
-        } else {
-            [0.0; 3]
+        let is = |s: &&str| match *s {
+            "position" => self.kind(base) == "camera_body",
+            _ => self.setting(base, s).is_some(),
         };
+        let middle = ["center", "position"].into_iter().find(is);
+        let mut middle = middle.map_or([0.0; 3], |s| self.three(base, s));
         let whole = self.moved_by(&chain);
         if let Some(i) = chain
             .iter()

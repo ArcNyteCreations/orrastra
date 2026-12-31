@@ -3,8 +3,9 @@
 
 mod works;
 
+use orrastra_geometry::vector::{dot, long};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::camera::{Around, READY_SHOTS, Shot};
+use orrastra_nodes::camera::{Around, READY_SHOTS, Shot, cameras, carried, cuts, in_use};
 use orrastra_nodes::{Data, Time};
 use orrastra_scene::{Action, Map, Node, Object, Scene, Value};
 use works::{Works, want, wire};
@@ -97,9 +98,13 @@ fn scene_of(case: &Map) -> Scene {
 }
 
 fn shot(works: &Works, scene: &Scene, frame: f64) -> Result<Shot, String> {
+    shot_of(works, scene, "camera", frame)
+}
+
+fn shot_of(works: &Works, scene: &Scene, camera: &str, frame: f64) -> Result<Shot, String> {
     let time = Time { frame, fps: 24.0 };
-    let results = works.ask_at(scene, time, vec![want("camera")], Urgency::View);
-    match results.all[&want("camera")].data.as_deref() {
+    let results = works.ask_at(scene, time, vec![want(camera)], Urgency::View);
+    match results.all[&want(camera)].data.as_deref() {
         Some([Data::CameraPath(path)]) if path.notes.is_empty() => Ok(path.at(frame)),
         Some([Data::CameraPath(path)]) => Err(path.notes.join(", ")),
         _ => Err(format!("{:?}", results.wrong)),
@@ -248,8 +253,64 @@ fn a_camera_goes_with_the_scene() {
     object.set("location", [0.0, 0.0, 5.0].into());
     scene.set_object("holds", object);
     let time = Time { frame: 30.0, fps: 24.0 };
-    let by = orrastra_nodes::camera::carried(&scene, "second", time);
+    let by = carried(&scene, "second", time);
     assert_eq!(shot(&works, &scene, 30.0).unwrap().carried(&by).eye, [3.0, -6.0, 6.6]);
+
+    // and it still sees what it follows where that is
+    let line = lines()
+        .into_iter()
+        .find(|line| line.text("case").is_some_and(|name| &**name == "focus on the mover"));
+    let mut scene = scene_of(&line.unwrap());
+    let mut object = Object::new("Camera", Some("camera"));
+    object.set("location", [1.0, -2.0, 3.0].into());
+    object.set("rotation", [0.0, 0.0, 20.0].into());
+    scene.set_object("holds", object);
+    let shot = shot(&works, &scene, 130.0).unwrap().carried(&carried(
+        &scene,
+        "camera",
+        Time {
+            frame: 130.0,
+            fps: 24.0,
+        },
+    ));
+    let to = |at: [f64; 3]| [0, 1, 2].map(|k| at[k] - shot.eye[k]);
+    let (ahead, mover) = (to(shot.target), to([0.0, 4.0, 1.0]));
+    let deep = dot(ahead, mover) / long(ahead);
+    assert!((shot.lens.number("focus") - deep).abs() < 1e-6, "{shot:?}, not {deep}");
+}
+
+/// Also one that hangs on something.
+#[test]
+fn the_cameras_of_an_old_scene_open_with_their_numbers() {
+    let works = Works::new(2, 1 << 30, &[]);
+    let line = lines().into_iter().find(|line| line.get("scene").is_some()).unwrap();
+    let text = std::fs::read_to_string("../../tests/old-app/scenes/cameras.orrun").unwrap();
+    let scene = Scene::read(&text).unwrap();
+    let known = cameras(&scene);
+    for (frame, theirs) in line.map("cameras").unwrap().iter() {
+        let (time, theirs) = (
+            Time {
+                frame: frame.parse().unwrap(),
+                fps: 24.0,
+            },
+            theirs.map().unwrap(),
+        );
+        let used = in_use(&scene, time.frame).unwrap();
+        let used = known.iter().find(|camera| *camera.id == used).unwrap();
+        assert_eq!(used.name, theirs.text("in_use").unwrap());
+        assert_eq!(cuts(&scene), [30.0]);
+        let theirs = theirs.map("cameras").unwrap();
+        assert_eq!(known.len(), theirs.len());
+        for camera in &known {
+            let ours = shot_of(&works, &scene, camera.id, time.frame).unwrap();
+            let ours = ours.carried(&carried(&scene, camera.id, time));
+            let theirs = theirs.map(camera.name).unwrap().map("at").unwrap();
+            as_theirs(&ours, theirs, 1e-8).unwrap_or_else(|why| panic!("{} at {frame}: {why}", camera.name));
+        }
+        // picked and turned about where it stands
+        let object = scene.objects().get(known[0].object.unwrap()).unwrap();
+        assert_eq!(object.transform().origin, [1.0, -4.0, 2.0]);
+    }
 }
 
 #[test]

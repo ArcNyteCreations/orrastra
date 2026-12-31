@@ -616,15 +616,18 @@ impl Plan {
         })
     }
 
-    /// What comes into the end of a camera's nodes at each of so many frames, once when nothing in it moves, and where the objects are
-    /// that it goes by.
-    fn shot(&mut self, name: &Name, many: usize) -> (Vec<(Arc<Spec>, usize)>, Vec<Arc<[[f64; 3]]>>) {
-        let Some((first, out)) = self.first_wire(name).and_then(|(n, out)| self.through_cameras(&n, out)) else {
+    /// What comes into the end of a camera's nodes at each of so many frames, once when nothing in it moves, and where it sees the
+    /// objects that it goes by.
+    fn shot(&mut self, camera: &Name, many: usize) -> (Vec<(Arc<Spec>, usize)>, Vec<Arc<[[f64; 3]]>>) {
+        let Some((first, out)) = self
+            .first_wire(camera)
+            .and_then(|(n, out)| self.through_cameras(&n, out))
+        else {
             return (vec![], vec![]);
         };
         let fps = self.within.time.fps;
         let frames = camera::frames(fps, many);
-        let known = self.shots.remove(name).filter(|t| t.waits.time().fps == fps);
+        let known = self.shots.remove(camera).filter(|t| t.waits.time().fps == fps);
         let mut taken = known.unwrap_or_else(|| Taken {
             waits: Plan::new(
                 &self.codes,
@@ -650,7 +653,7 @@ impl Plan {
         }
         let mut from = taken.from.clone();
         from.truncate(many);
-        self.shots.insert(name.clone(), taken);
+        self.shots.insert(camera.clone(), taken);
         let mut names: Vec<&str> = vec![];
         let (mut left, mut seen) = (vec![&from[0].0], HashSet::new());
         while let Some(spec) = left.pop() {
@@ -662,7 +665,9 @@ impl Plan {
         names.sort_unstable();
         names.dedup();
         let scene = self.within.scene();
-        let follows = names.iter().filter_map(|name| camera::places_of(scene, name, &frames));
+        let follows = names
+            .iter()
+            .filter_map(|name| camera::places_of(scene, camera, name, &frames));
         let follows = follows.collect();
         (from, follows)
     }

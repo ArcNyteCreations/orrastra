@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Writes down where the old app's cameras are and what they see: `answers/cameras.jsonl`, and `scenes/cameras.zip`, a scene
-saved with cameras in it.
+"""Writes down where the old app's cameras are and what they see: `answers/cameras.jsonl`.
 
     python cameras.py OUT
 
@@ -14,16 +13,22 @@ Run it like export.py. Each line of the answers is one camera:
 - `points` and `pixels`: places in the world and where its renderer puts them at the last frame, from the left and from the bottom; null where
   the camera can't see them.
 
-A line with `shot` holds the nodes of a ready shot round a box."""
+A line with `shot` holds the nodes of a ready shot round a box.
+
+A line with `scene` tells of `scenes/cameras.orrun`, which `python cameras.py OUT scene` makes and which is never made again: `cameras`, by frame,
+what `list_cameras` says there.
+
+A line with `steps` is a few commands one after the other, `[command, inputs]`, in a scene with a box "crate" from [1, 2, 0] to [2, 2.5, 1.5]. After each of
+them `then` has what `list_cameras` says at frame 0 and at frame 48, but for the ids of nodes."""
 
 import json
 import sys
-import zipfile
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from orrunfx.camera import motion, shots, solve
+from orrunfx.core import scene_objects as SO
 from orrunfx.core.commands import Engine
 from orrunfx.core.render_camera import camera_at
 from orrunfx.render.orrun import ShotCamera, render_camera
@@ -169,8 +174,64 @@ def answer(name, nodes, more):
     return rounded(line)
 
 
+def told(e, frame):
+    """What list_cameras says, by names."""
+    got = e.list_cameras(frame)
+    names = {c["camera"]: c["name"] for c in got["cameras"]}
+    return {"in_use": names.get(got["in_use"], ""), "cuts": got["cuts"],
+            "cameras": {c["name"]: {"size": c["size"], "at": c.get("at"), **({"error": c["error"]} if "error" in c else {})} for c in got["cameras"]}}  # fmt: skip
+
+
+def crate(e):
+    e.create_node("field_box", "crate", {"center": [1.5, 2.25, 0.75], "size": [1.0, 0.5, 1.5]})
+    e.set_node_flag("crate", "display")
+
+
+STEPS = [
+    [["create_camera", {}]],
+    [["create_camera", {"name": "Close", "eye": [1.0, -4.0, 2.0], "target": [1.5, 2.0, 1.0], "fov": 30.0}], ["create_camera", {"name": "Close", "use": False}], ["use_camera", {"camera": "Close 2"}], ["use_camera", {}]],
+    [["create_camera", {"name": "A", "eye": [0.0, -5.0, 1.0], "target": [0.0, 0.0, 1.0]}], ["aim_camera", {"camera": "A", "eye": [1.0, -5.0, 2.0]}], ["aim_camera", {"camera": "A", "target": [0.0, 2.0, 0.5], "roll": 10.0}], ["aim_camera", {"camera": "A", "fov": 50.0}]],
+    [["create_camera", {"name": "B", "eye": [0.0, -5.0, 1.0], "target": [0.0, 0.0, 1.0]}], ["focus_camera", {"camera": "B", "on": 3.5, "fstop": 2.0}], ["focus_camera", {"camera": "B", "on": [0.0, 1.0, 1.0]}], ["focus_camera", {"camera": "B", "on": 2.0, "pull_from": 10.0, "pull_over": 24.0}],
+     ["focus_camera", {"camera": "B", "on": [0.0, 4.0, 1.0], "pull_from": 40.0}]],
+    [["create_camera", {"name": "C", "eye": [0.0, -5.0, 1.0], "target": [0.0, 0.0, 1.0]}],
+     ["direct_camera", {"camera": "C", "shot": [{"do": "move", "move": "push in", "amount": 2.0, "start": 0.0, "length": 40.0}, {"do": "lens", "focal": 85.0}, {"do": "shake", "shake": "walking"}]}],
+     ["direct_camera", {"camera": "C", "shot": [{"do": "move", "move": "pan", "amount": 20.0, "start": 10.0, "length": 20.0}, {"do": "body", "sensor": "super_35"}, {"do": "operator", "point": [1.0, 0.0, 1.0]}, {"do": "operator", "amount": 0.5}]}]],
+    [["create_camera", {"name": "One", "eye": [0.0, -5.0, 1.0], "target": [0.0, 0.0, 1.0]}], ["create_camera", {"name": "Two", "eye": [3.0, -5.0, 1.0], "target": [0.0, 0.0, 1.0], "use": False}], ["cut_to_camera", {"camera": "Two", "frame": 20}], ["cut_to_camera", {"camera": "One", "frame": 40}],
+     ["cut_to_camera", {"camera": "Two", "frame": 40}]],
+]  # fmt: skip
+
+
+def scene():
+    """Made-up: a crate that moves, a camera that hangs on it, one that slides by, and a cut from one to the other."""
+    e = fresh((2048, 858, 1.0))
+    e.scene.animated_boxes.clear()
+    e.create_node("field_box", "crate", {"center": [0.0, 0.0, 0.5], "size": [1.0, 0.6, 1.0]})
+    e.create_node("field_transform", "crate_moves", {"rotate": [0.0, 0.0, 30.0], "translate": [0.5, 0.0, 0.0]})
+    e.connect("crate", "field", "crate_moves", "field")
+    e.set_node_flag("crate_moves", "display")
+    e.set_keyframe("crate_moves", "translate.x", 0, 0.5, "linear"), e.set_keyframe("crate_moves", "translate.x", 48, 2.5, "linear")
+    one = camera(e, [("camera_body", {"position": [1.0, -4.0, 2.0], "sensor": "super_35"}, slides("roll", (0, 0.0), (48, 10.0))), ("camera_lens", {"focal": 32.0, "squeeze": 1.5})], {}, "On the crate")
+    e.set_object_props(one, {"parent": SO.of_node(e.scene.graph, "crate_moves") or "crate_moves"})
+    camera(e, [("camera_body", {"sensor_fit": "vertical"}), ("camera_move", {"move": "truck", "amount": 1.5, "length": 60.0}), ("camera_output", {"width": 1080, "height": 1350})], {}, "Slides")
+    e.use_camera(one)
+    e.cut_to_camera("Slides", 30)
+    return e
+
+
 def main(out: Path):
     lines = [answer(*case) for case in cases()]
+    e = Engine()
+    e.load_scene(str(out / "scenes" / "cameras.orrun"))
+    lines.append(rounded({"scene": "cameras.orrun", "cameras": {str(f): told(e, f) for f in FRAMES if f >= 0}}))
+    for steps in STEPS:
+        e = fresh()
+        e.scene.animated_boxes.clear()  # with one there, create_camera breaks
+        crate(e)
+        then = []
+        for command, inputs in steps:
+            getattr(e, command)(**inputs)
+            then.append({str(f): told(e, float(f)) for f in (0, 48)})
+        lines.append(rounded({"steps": steps, "then": then}))
     for name in shots.SHOTS:
         for subject, center, size, aspect in (("mover", [1.0, 2.0, 0.9], [0.6, 0.4, 1.8], 16 / 9), ("", [0.0, 0.0, 3.0], [9.0, 4.0, 2.0], 0.8)):
             nodes, picture = shots.build(name, subject, center, size, aspect)
@@ -181,4 +242,7 @@ def main(out: Path):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    if sys.argv[2:] == ["scene"]:
+        scene().save_scene(str(Path(sys.argv[1]) / "scenes" / "cameras.orrun"))
+    else:
+        main(Path(sys.argv[1]))

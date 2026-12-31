@@ -182,7 +182,7 @@ fn camera(call: &Call) -> Result<Vec<Data>> {
         many,
         aspect: aspect(scene, call.setting("width"), call.setting("height")),
         fps: last.fps,
-        places: &|name| places_of(scene, name, &frames),
+        places: &|name| places_of(scene, upstream.node, name, &frames),
     };
     let mut path = path::path(&chains, &set)?;
     path.size = own_size(call.setting("width"), call.setting("height"));
@@ -221,13 +221,16 @@ pub fn followed<'a>(scene: &'a Scene, name: &str) -> Option<&'a Name> {
     find(name).or_else(|| find(name.split_once('/')?.0))
 }
 
-/// Where the origin of an object is at each of these moments.
-pub(crate) fn places_of(scene: &Scene, name: &str, frames: &[Time]) -> Option<Arc<[Vector]>> {
+/// Where the origin of an object is at each of these moments, as this camera's nodes see it: they don't know what takes the camera along.
+pub(crate) fn places_of(scene: &Scene, camera: &str, name: &str, frames: &[Time]) -> Option<Arc<[Vector]>> {
     let id = followed(scene, name)?;
+    let own = scene.objects_of(camera).next();
     let mut places = places(scene, *frames.first()?);
     let at = |time: &Time| {
         places.go_to(time.frame);
-        Some(places.frame(id)?.at)
+        let at = places.frame(id)?.at;
+        let back = own.and_then(|own| places.world(own)?.back());
+        Some(back.map_or(at, |back| back.point(at)))
     };
     frames.iter().map(at).collect()
 }
