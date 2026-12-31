@@ -22,6 +22,7 @@ mod memory;
 mod near;
 mod outliner;
 mod paper;
+mod performance;
 mod practice;
 mod preferences;
 mod pulse;
@@ -39,7 +40,7 @@ pub use canvas::{
     CARD_WIDTH, CARD_WIDTHS, Canvas, CanvasNote, CardKind, CardRow, CardWire, LINE, NodeCard, NodeFrame, Plug, ROW,
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
-pub use clocks::{Clocks, Speeds};
+pub use clocks::{Clocks, Speeds, WindowMeter};
 pub use commands::{
     Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help,
     saved, unused,
@@ -59,6 +60,7 @@ pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::size;
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
+pub use performance::{Average, Load, PerformanceLog};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;

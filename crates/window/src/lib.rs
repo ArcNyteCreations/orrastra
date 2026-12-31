@@ -354,7 +354,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
     fn keep_up(
         &mut self,
         desk: &Desk,
-        name: &str,
+        name: &'static str,
         version: (u64, u64, u64),
         work: impl FnOnce(&T, &Arc<Job>) -> Result<T> + Send + 'static,
     ) {
@@ -365,7 +365,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         &mut self,
         urgency: Urgency,
         desk: &Desk,
-        name: &str,
+        name: &'static str,
         version: (u64, u64, u64),
         work: impl FnOnce(&T, &Arc<Job>) -> Result<T> + Send + 'static,
     ) {
@@ -714,6 +714,17 @@ impl Window {
         let all = &self.inside;
         let shown = all.panels_of(Editor::Nodes).first().and_then(|id| all.kept.get(id));
         shown.map(|kept| kept.nodes.canvas.get()).unwrap_or_default()
+    }
+
+    /// What moves now, for the performance log.
+    pub fn doing(&self) -> Option<&'static str> {
+        let all = &self.inside;
+        match &all.drag {
+            _ if all.look.plays => Some("playing"),
+            Some(_) => Some("a tool is dragged"),
+            None if all.holds_view() => Some("a view is moved"),
+            None => None,
+        }
     }
 
     /// The view, the node editor and a number among the settings, for the hand of the speed trial. Empty when not shown.

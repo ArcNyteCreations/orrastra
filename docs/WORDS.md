@@ -90,6 +90,8 @@ wrong way costs a reader more than no name at all.
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
 | crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
+| performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
+| kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
 | editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons | The panel itself |
@@ -140,6 +142,7 @@ wrong way costs a reader more than no name at all.
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
+| `core::WindowMeter` | Where the performance log hears what the window did |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
 | `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
 | `store::Use` | How much memory and disk is used now, and how much may be |
