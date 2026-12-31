@@ -36,6 +36,14 @@ public struct Recipe
     public uint blocks_left, lists_left;    // while its cells are made: so much room it has left for them, in blocks and in numbers
 };
 
+// Whether any shape has steps that read many pieces, one after the other. Even where no ray meets one, that code keeps numbers of every ray
+// waiting (on an RTX 4080 a hall without any was drawn 22 % slower), so programs come with and without it.
+#ifdef PIECES
+public static const bool THERE_ARE_PIECES = true;
+#else
+public static const bool THERE_ARE_PIECES = false;
+#endif
+
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
     SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15;
@@ -443,7 +451,7 @@ float sheets(Recipe* r, Step* s, float3 l)
 // look for the nearest place on them.
 public bool is_past(Step* s, uint how, float3 p, float d, float far)
 {
-    return kind_of(s) == SHEETS && (how == UNION || how == NEAREST) && seam_of(s) == SHARP && length(own(s, p)) - s.f - d > far;
+    return THERE_ARE_PIECES && kind_of(s) == SHEETS && (how == UNION || how == NEAREST) && seam_of(s) == SHARP && length(own(s, p)) - s.f - d > far;
 }
 
 // How far a place is from a solid, below 0 inside.
@@ -467,7 +475,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case REVOLVED: return line;
         case TUBE: return tube(s, l);
         case SWEEP: if (ALL) return sweep(r, s, l); else return FAR;
-        case SHEETS: if (ALL) return sheets(r, s, l); else return FAR;
+        case SHEETS: if (ALL && THERE_ARE_PIECES) return sheets(r, s, l); else return FAR;
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
         default: return lattice(s, kind, l);
@@ -558,7 +566,7 @@ public Value joined(Step* s, uint how, Value a, Value b, out bool takes)
         float v = (1.0 - s.a) * a.v + s.a * b.v - s.b;
         return sure(v, 0.0, max((1.0 - s.a) * a.grows + s.a * b.grows, 1.0), jump, (1.0 - s.a) * low_a + s.a * low_b - s.b);
     }
-    if (how == NEAREST)
+    if (THERE_ARE_PIECES && how == NEAREST)
     {
         takes = abs(b.v) < abs(a.v);
         if (takes) a = b;
@@ -1072,7 +1080,7 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
                 continue;
             }
             if (how == BETWEEN) { now = (1.0 - s.a) * a + s.a * b - s.b; continue; }
-            if (how == NEAREST)
+            if (THERE_ARE_PIECES && how == NEAREST)
             {
                 if (asks) second = abs(b) < abs(a);
                 now = second ? b : a;

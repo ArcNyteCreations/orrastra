@@ -13,7 +13,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Memory, Turns};
 
 use crate::placed::put;
 
-const CODE: orrastra_gpu::Code = orrastra_gpu::code!("sort");
+const CODE: orrastra_gpu::Code = orrastra_gpu::code!("sort_pieces");
 
 /// The programs that make shapes ready, in the order they run.
 pub(crate) const PROGRAMS: [(orrastra_gpu::Code, &str); 4] = [

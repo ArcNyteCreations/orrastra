@@ -53,7 +53,7 @@ struct Bench {
 impl Bench {
     fn new() -> Bench {
         let card = Arc::new(Card::open(None).unwrap());
-        let code = orrastra_gpu::code!("meet");
+        let code = orrastra_gpu::code!("meet_pieces");
         let [meet] = side_by_side(&card, [(code, "meet")]).unwrap();
         Bench {
             turns: Turns::new(&card).unwrap(),

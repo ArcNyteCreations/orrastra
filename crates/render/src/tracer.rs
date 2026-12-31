@@ -536,8 +536,8 @@ impl Tracer {
     /// In strips, as nobody knows yet how long this takes.
     fn glance(&mut self) -> Result<()> {
         let [width, high] = self.pixels.as_ref().context("no picture was begun")?.size;
-        let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
-        let glance = self.first.glance(&self.card, self.limits.own_walk, formulas)?;
+        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        let glance = self.first.glance(&self.card, self.limits.own_walk, has)?;
         let (mut rows, mut from) = (32, 0);
         while from < high {
             let mut work = begun_beside(&mut self.turns, &mut self.load)?;
@@ -560,8 +560,8 @@ impl Tracer {
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
-        let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
-        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, formulas)?;
+        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has)?;
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long

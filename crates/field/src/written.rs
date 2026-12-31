@@ -424,6 +424,13 @@ impl Written {
         })
     }
 
+    /// Whether it has steps that read many pieces: only programs with `PIECES` in recipe.slang know them.
+    pub fn has_pieces(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step[0][3].to_bits() & 0xff == Kind::Sheets as u32)
+    }
+
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
     pub fn place(&self, spot: &Spot) -> [[f64; 4]; 3] {
         let at = spot.outside(self.middle);
