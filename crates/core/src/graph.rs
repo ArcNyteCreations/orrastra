@@ -2,9 +2,10 @@
 //! What the commands of the node editor share: the things on its canvas by id, wires taken out and put back, names that follow.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use orrastra_scene::{GROUP, Map, Name, Scene, Value, Wire};
+use orrastra_scene::{GROUP, Kind, Map, Name, Node, Scene, Value, Wire};
 
 use crate::Edit;
 use crate::canvas::names;
@@ -211,15 +212,38 @@ impl Edit {
             .nodes()
             .iter()
             .filter(|(id, n)| !gone.contains_key(*id) && n.with_ids(&gone) != ***n);
-        let miss: Vec<String> = miss.map(|(id, _)| scene.title(id)).collect();
-        if let Some(first) = miss.first() {
-            self.say(match miss.len() {
-                1 => format!("{first} has an expression that reads from what was deleted"),
-                n => format!(
-                    "{first} and {} more have expressions that read from what was deleted",
-                    n - 1
-                ),
-            });
+        // a cut only lies on a face of it: it stays where it is
+        let lies = |n: &Node| {
+            let faces = scene.kind(n).into_iter().flat_map(|k| &k.settings);
+            let mut faces = faces.filter(|s| matches!(s.kind, Kind::Parts));
+            faces.any(|s| {
+                let on = n.setting(&s.id).map(Value::write_short).unwrap_or_default();
+                gone.keys().any(|id| on.contains(&**id))
+            })
+        };
+        let (lie, read): (Vec<_>, Vec<_>) = miss.partition(|(_, n)| lies(n));
+        let names = |all: &[(&Name, &Arc<Node>)], one: &str, more: &str| {
+            let first = scene.title(all.first()?.0);
+            Some(match all.len() {
+                1 => format!("{first} {one}"),
+                n => format!("{first} and {} more {more}", n - 1),
+            })
+        };
+        let said = [
+            names(
+                &read,
+                "has an expression that reads from what was deleted",
+                "have expressions that read from what was deleted",
+            ),
+            names(
+                &lie,
+                "lay on a face of what was deleted, and stays where it is now",
+                "lay on faces of what was deleted, and stay where they are now",
+            ),
+        ];
+        let said: Vec<String> = said.into_iter().flatten().collect();
+        if !said.is_empty() {
+            self.say(said.join(". "));
         }
     }
 

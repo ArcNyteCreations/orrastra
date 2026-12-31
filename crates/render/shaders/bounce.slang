@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A path from one surface to the next: find what it meets, then see what that does with light. Between the two there is nothing but the
-// columns of the hit, so they can be two programs with a queue between them whenever that is quicker.
+// columns of the hit. The ray to the lamp that a surface asks is not followed here: `shadow.slang` does that right after, for the same
+// paths. In one program with the rest a real card followed a quarter fewer paths.
 module bounce;
 import table;
 import recipe;
@@ -44,8 +45,6 @@ public bool find<W : IWalk>(Engine* e, inout Path p)
     return done;
 }
 
-public static const uint GOES_ON = 0, ENDS = 1, STOPS = 2;   // STOPS: it is in the queue for slow rays
-
 Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, float pick)
 {
     Touched t = touched(s, a, met);
@@ -84,12 +83,13 @@ public bool goes_through(Subject* s, inout Asked a, Met met, uint bounce, uint h
     return any(light > 0.0);
 }
 
-static const uint PANES = 4;         // that a shadow ray goes through at once. For more it gets in line with the slow ones
 static const uint PASSES_MOST = 1000; // surfaces that a path goes straight through
 
-// What a path does with what it met. When it goes on, it is the path to the next surface.
-public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
+// What a path does with what it met. After it `p` is the path to the next surface, unless it `ends`. True: `shadow` has to be followed.
+bool shade(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
 {
+    shadow = {};
+    ends = true;
     Shapes* s = &e.subject.shapes;
     Lights* lights = e.subject.lights;
     uint sample = sample_of(p.sample_state), bounce = bounce_of(p.sample_state);
@@ -108,7 +108,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
         float3 lamps = from_lamps(lights, a.way) * weigh(p.chance, lamp_chance(lights, p.from, unpack_way16(p.left), a.way));
         give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
-        return ENDS;
+        return false;
     }
     InterlockedAdd(e.counts.bounces, 1);
     float2 which = chance.two(turn, WHICH_LAMP);
@@ -129,57 +129,34 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     }
     uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
 
-    ShadowRay shadow = {};
-    Met in_way = nothing(ENDLESS);
-    bool stops = false;
     Asks lamp = ask_lamp(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP));
     Light given_on = gives(surface, spot, lamp.to);
     float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
-    // The next way is chosen before the lamp is asked: nothing of the surface, which is a lot, has to be kept while that ray is followed. It
-    // would take so much of a card's registers that all rays get slower.
-    float2 layer = chance.two(turn, WHICH_LAYER);
-    Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
-    if (any(light > 0.0))
+    bool asks_lamp = any(light > 0.0);
+    if (asks_lamp)
     {
         InterlockedAdd(e.counts.shadows, 1);
-        Stand stand;
-        // rounded as the ray is when it is kept, so it is the same one whether it is done at once or later
-        float2 kept = unpack_wide(wide);
-        Asked b = { start_of(spot, lamp.to), unpack_way(pack_way(lamp.to)), 0.0, lamp.far, kept.x, kept.y, a.time, true, asks || dot(spot.up, lamp.to) < 0.0 };
-        bool known = false;
-        for (uint i = 0; i < PANES; i++)
-        {
-            known = W.meet(&e.subject, b, in_way, stand);
-            if (!known || in_way.thing == NONE) break;
-            if (!goes_through(&e.subject, b, in_way, bounce, p.history, light)) { light = 0.0; break; }
-            known = false;
-            in_way = nothing(b.far);
-            stand = START;
-        }
-        if (!known && any(light > 0.0))
-        {
-            stops = true;
-            shadow.pixel = p.pixel;
-            shadow.sample_sum = sample | (bounce << 18) | (sum << 24) | (b.asks ? ASKS : 0);
-            shadow.from = b.from;
-            shadow.way = pack_way(lamp.to);
-            shadow.far = b.far;
-            shadow.light = light;
-            shadow.lamp = lamp.lamp;
-            shadow.wide = pack_wide(float2(b.wide, b.grows));
-            shadow.time_wave = p.time_wave;
-            shadow.history = p.history;
-            shadow.at = stand.at;
-            shadow.reached = stand.reached;
-        }
-        else give(e, p.pixel, sample, bounce, sum, light);
+        shadow.pixel = p.pixel;
+        shadow.sample_sum = sample | (bounce << 18) | (sum << 24) | (asks || dot(spot.up, lamp.to) < 0.0 ? ASKS : 0);
+        shadow.from = start_of(spot, lamp.to);
+        shadow.way = pack_way(lamp.to);
+        shadow.far = lamp.far;
+        shadow.light = light;
+        shadow.lamp = lamp.lamp;
+        shadow.wide = wide;
+        shadow.time_wave = p.time_wave;
+        shadow.history = p.history;
+        shadow.at = START.at;
+        shadow.reached = START.reached;
     }
 
+    float2 layer = chance.two(turn, WHICH_LAYER);
+    Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
     p.through *= way.share;
     float most = max(p.through.x, max(p.through.y, p.through.z));
-    bool ends = (way.straight ? passed + 1 >= PASSES_MOST : bounce + 1 >= e.bounces_most) || !(most > 0.0);
+    ends = (way.straight ? passed + 1 >= PASSES_MOST : bounce + 1 >= e.bounces_most) || !(most > 0.0);
     if (!ends && bounce >= 2)
     {
         // a path that carries little ends early, and those that go on make up for it
@@ -206,12 +183,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
         p.history = after(p.history, way.was);
     }
     found(p, nothing(ENDLESS));
-    if (!stops) return ends ? ENDS : GOES_ON;
-    // the hit's columns are free until the path itself is asked again: they keep what the shadow ray found so far
-    found(p, in_way);
-    e.shadows[path] = shadow;
-    p.sample_state |= SHADOW | (ends ? LAST : 0);
-    return STOPS;
+    return asks_lamp;
 }
 
 // Brings one path to its next surface.
@@ -222,20 +194,28 @@ public void one_bounce<W : IWalk>(Told told, uint i)
     seen_by = &e.view;
     if (i >= e.counts.bounce_many) return;
     uint path = e.ready[in_ring(e, e.counts.bounce_from + i)];
-    if (e.counts.spent > told.spent_most) { put_ready(e, path); return; }
     Path p = e.paths[path];
-    uint next = STOPS;
-    if ((p.sample_state & FOUND) != 0 || find<W>(e, p))
+    if ((p.sample_state & SHADOW) != 0) return;      // its shadow ray had to wait, and is followed first
+    if (e.counts.spent > told.spent_most) { put_ready(e, path); return; }
+    if ((p.sample_state & FOUND) == 0 && !find<W>(e, p))
     {
-        next = shade<W>(e, path, p);
-        if (next == STOPS) InterlockedAdd(e.counts.slowed_shadows, 1);
+        InterlockedAdd(e.counts.slowed, 1);
+        InterlockedAdd(e.counts.spent, spent());
+        e.paths[path] = p;
+        put_slow(e, path);
+        return;
     }
-    else InterlockedAdd(e.counts.slowed, 1);
+    ShadowRay shadow;
+    bool ends, asks_lamp = shade(e, p, shadow, ends);
     InterlockedAdd(e.counts.spent, spent());
-    if (next == ENDS) { end(e, path, p.pixel); return; }
+    if (ends && !asks_lamp) { end(e, path, p.pixel); return; }
+    if (asks_lamp)
+    {
+        e.shadows[path] = shadow;
+        p.sample_state |= SHADOW | (ends ? LAST : 0);
+    }
     e.paths[path] = p;
-    if (next == STOPS) put_slow(e, path);
-    else put_ready(e, path);
+    if (!asks_lamp) put_ready(e, path);
 }
 
 // A first picture at once: what each pixel sees, by the light of the sky and the sun without shadows.

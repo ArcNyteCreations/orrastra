@@ -35,7 +35,7 @@ void plan()
     c.slow_from = c.slow.from;
     c.slow.from += c.slow_many;
     c.goes += c.slow_many;
-    c.spent = c.slow_spent = 0;
+    c.spent = c.slow_spent = c.shadow_spent = 0;
     c.make_groups = groups(c.make_many);
     c.bounce_groups = groups(c.bounce_many);
     c.slow_groups = groups(c.slow_many);

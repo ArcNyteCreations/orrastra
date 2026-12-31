@@ -201,7 +201,7 @@ shared!(Counts {
     capped: u32,
     spent: u32,
     slow_spent: u32,
-    spare: u32,
+    shadow_spent: u32,
 });
 
 shared!(Told {

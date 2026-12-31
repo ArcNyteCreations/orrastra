@@ -292,13 +292,24 @@ impl Work<'_> {
     /// # Panics
     /// When they are not in the buffer.
     pub fn compute_by(&mut self, program: &Compute, told: &impl Pod, groups: &Buffer, at: u64) {
-        assert!(at.is_multiple_of(4) && fits(at, 12, groups.bytes()));
+        self.compute_beside(&[(program, at)], told, groups);
+    }
+
+    /// The same for several programs that the card may run side by side, each with where its own three numbers are. None may count on what
+    /// another one of them writes.
+    ///
+    /// # Panics
+    /// When the numbers are not in the buffer.
+    pub fn compute_beside(&mut self, programs: &[(&Compute, u64)], told: &impl Pod, groups: &Buffer) {
         self.tell(told);
         let (d, c) = (&self.turn.card.device, self.turn.commands);
-        // SAFETY: as in `compute`; the buffer lives until this turn is done.
-        unsafe {
-            d.cmd_bind_pipeline(c, vk::PipelineBindPoint::COMPUTE, program.pipeline);
-            d.cmd_dispatch_indirect(c, groups.buffer, at);
+        for (program, at) in programs {
+            assert!(at.is_multiple_of(4) && fits(*at, 12, groups.bytes()));
+            // SAFETY: as in `compute`; the buffer lives until this turn is done.
+            unsafe {
+                d.cmd_bind_pipeline(c, vk::PipelineBindPoint::COMPUTE, program.pipeline);
+                d.cmd_dispatch_indirect(c, groups.buffer, *at);
+            }
         }
         self.settle();
     }
