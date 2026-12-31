@@ -220,26 +220,38 @@ fn a_key_of_two_places_is_taken_from_both() {
 fn preferences_go_to_another_pc_as_one_file() {
     let (home, other) = (Home::new("from"), Home::new("to"));
     let desk = home.start();
-    desk.prefer([Preferences::set("undo_steps", 33.into())]);
+    desk.prefer([
+        Preferences::set("undo_steps", 33.into()),
+        Preferences::set("servers", "theirs".into()),
+    ]);
     bind(&desk, "add_cube", "Ctrl+Shift+K");
     let file = home.0.join("mine.json");
     fs::create_dir_all(&home.0).unwrap();
     fs::write(&file, desk.preferences().write()).unwrap();
     let there = other.start();
-    there.prefer([Preferences::set("undo_steps", 44.into())]);
+    there.prefer([
+        Preferences::set("undo_steps", 44.into()),
+        Preferences::set("servers", "mine".into()),
+    ]);
     there.close();
     let there = other.start();
-    let (all, wrong) = import(&file).unwrap();
+    let (all, wrong) = import(&file, &there.preferences()).unwrap();
     assert!(wrong.is_empty());
     there.prefer([all]);
     there.close();
     let there = other.start();
     assert_eq!(there.preferences().number("undo_steps"), 33.0);
+    assert_eq!(
+        &*there.preferences().text("servers"),
+        "mine",
+        "nobody else says which to trust"
+    );
     assert_eq!(key(&there.preferences(), "add_cube"), "Ctrl+Shift+K");
     let before = fs::read_to_string(other.file().with_file_name("preferences-before.json")).unwrap();
     assert!(before.contains("44"), "what it replaced is kept: {before}");
     fs::write(&file, "{\"nodes\": []}").unwrap();
-    assert!(import(&file).is_err() && import(Path::new("/nowhere.json")).is_err());
+    let own = there.preferences();
+    assert!(import(&file, &own).is_err() && import(Path::new("/nowhere.json"), &own).is_err());
     // for this once without them, and nothing is written over
     there.use_factory();
     there.prefer([Preferences::set("undo_steps", 11.into())]);

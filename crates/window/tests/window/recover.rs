@@ -146,7 +146,7 @@ fn a_file_changed_by_someone_else_is_asked_about() {
         fs::read_to_string(home.path().join("shot (theirs).orrastra")).unwrap(),
         "{}"
     );
-    assert_eq!(orrastra_scene::open(&path).unwrap().objects().len(), 2);
+    assert_eq!(orrastra_scene::open(&path, |_| Ok(())).unwrap().objects().len(), 2);
 }
 
 #[test]

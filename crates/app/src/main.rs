@@ -33,7 +33,6 @@ use winit::window::WindowId;
 
 use devices::Puck;
 use open::{Open, Shared};
-use outside::Clipboard;
 use play::Player;
 
 fn main() {
@@ -144,6 +143,8 @@ pub enum What {
     Beat,
     Access(accesskit_winit::Event),
     Pasted(String),
+    /// A piece of a scene from the clipboard, or whatever is there.
+    PastedObjects(String),
     /// From a 3D mouse.
     #[cfg_attr(not(windows), allow(dead_code))]
     Puck(Puck),
@@ -188,7 +189,7 @@ impl App {
             to: self.to.clone(),
             inside,
             checker: Checker::default(),
-            clipboard: Clipboard::open(self.to.clone()),
+            clipboard: None,
             pastes: 0,
             clocks: Clocks::start(move || {
                 let _ = to.send_event(What::Beat);
@@ -368,6 +369,10 @@ impl ApplicationHandler<What> for App {
                     open.add(Event::Paste(text));
                     all.clocks.happened(true);
                 }
+            }
+            What::PastedObjects(piece) => {
+                all.inside.paste(&piece);
+                self.changed(false);
             }
             What::Puck(said) => {
                 // the view it moves may be in another window than the keyboard

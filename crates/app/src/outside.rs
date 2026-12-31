@@ -4,6 +4,7 @@
 
 use std::sync::mpsc::{Sender, channel};
 
+use orrastra_core::{Copied, State};
 use orrastra_ui::Theme;
 use orrastra_window::{File, System};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
@@ -12,20 +13,31 @@ use winit::window::Window;
 use crate::{What, clipboard};
 
 /// A thread that has the clipboard. On Linux what was copied lives only as long as it does.
-pub struct Clipboard(Sender<Option<String>>);
+pub struct Clipboard(Sender<Does>);
+
+enum Does {
+    Copy(String),
+    CopyObjects(Copied),
+    Paste,
+    PasteObjects,
+}
 
 impl Clipboard {
-    pub fn open(to: EventLoopProxy<What>) -> Clipboard {
-        let (ask, asked) = channel::<Option<String>>();
+    pub fn open(window: &Window, to: EventLoopProxy<What>) -> Clipboard {
+        let (ask, asked) = channel();
+        let mut held = clipboard::Held::new(window);
         std::thread::spawn(move || {
-            let mut held = clipboard::Held::new();
             for ask in asked {
                 match ask {
-                    Some(text) => held.write(&text),
-                    None => {
+                    Does::Copy(text) => held.write(&text),
+                    Does::CopyObjects(copied) => held.write_objects(&copied.piece, &copied.names),
+                    Does::Paste => {
                         if let Some(text) = held.read() {
                             let _ = to.send_event(What::Pasted(text));
                         }
+                    }
+                    Does::PasteObjects => {
+                        let _ = to.send_event(What::PastedObjects(held.read_objects().unwrap_or_default()));
                     }
                 }
             }
@@ -33,35 +45,77 @@ impl Clipboard {
         Clipboard(ask)
     }
 
+    // The thread lives as long as we do, so nothing below can fail.
+
     pub fn copy(&self, text: String) {
-        let _ = self.0.send(Some(text)); // the thread lives as long as we do
+        let _ = self.0.send(Does::Copy(text));
+    }
+
+    pub fn copy_objects(&self, copied: Copied) {
+        let _ = self.0.send(Does::CopyObjects(copied));
     }
 
     pub fn paste(&self) {
-        let _ = self.0.send(None);
+        let _ = self.0.send(Does::Paste);
+    }
+
+    pub fn paste_objects(&self) {
+        let _ = self.0.send(Does::PasteObjects);
     }
 }
 
 /// Lets the person choose a file, with the system's own dialog. The answer comes as [`What::Chosen`].
-pub fn ask_file(file: File, name: &str, window: &Window, to: EventLoopProxy<What>) {
+pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<What>) {
     // scenes of the old app are opened too, and saved as ours beside themselves
-    let (what, kinds): (&str, &[&str]) = match file {
-        File::Open => ("Scene", &["orrastra", "orrun"]),
-        File::Save => ("Scene", &["orrastra"]),
-        File::OpenScript | File::SaveScript => ("Script", &["py"]),
-        File::SaveOutput => ("Text", &["txt"]),
-        File::Addon => ("Add-on", &["zip"]),
-        File::Import | File::Export => ("Preferences", &["json"]),
+    let (title, kinds): (&str, &[&str]) = match file {
+        File::Open => ("Open", &["orrastra", "orrun"]),
+        File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
+        File::Older => ("Open Older Version", &[]),
+        File::Folder => ("Look for Missing Files in", &[]),
+        File::Other => ("Use This File Instead", &[]),
+        File::Save => ("Save As", &["orrastra"]),
+        File::Copy => ("Save Copy", &["orrastra"]),
+        File::Pack => ("Pack into One File", &["orrastra"]),
+        File::OpenScript => ("Open Script", &["py"]),
+        File::SaveScript => ("Save Script As", &["py"]),
+        File::SaveOutput => ("Save Output", &["txt"]),
+        File::Addon => ("Install Add-on", &["zip"]),
+        File::Import => ("Import Preferences", &["json"]),
+        File::Export => ("Export Preferences", &["json"]),
     };
-    let dialog = rfd::FileDialog::new().set_parent(window).add_filter(what, kinds);
-    let name = match file {
-        File::Export => "orrastra-preferences.json".to_owned(),
-        _ => format!("{name}.{}", kinds[0]),
-    };
+    let mut dialog = rfd::FileDialog::new().set_parent(window).set_title(title);
+    if !kinds.is_empty() {
+        let what = match kinds[0] {
+            "json" => "Preferences",
+            "py" => "Script",
+            "txt" => "Text",
+            "zip" => "Add-on",
+            _ => "Scene",
+        };
+        dialog = dialog.add_filter(what, kinds);
+    }
+    if file != File::Folder {
+        dialog = dialog.add_filter("All files", &["*"]);
+    }
+    // beside the scene that is open; without one the system goes where it was last
+    let beside = now.place().and_then(|f| f.parent());
+    if let Some(folder) = beside {
+        dialog = dialog.set_directory(folder);
+    }
+    let name = now.name();
     std::thread::spawn(move || {
+        let save = |name: String| dialog.clone().set_file_name(format!("{name}.orrastra")).save_file();
         let path = match file {
-            File::Open | File::OpenScript | File::Addon | File::Import => dialog.pick_file(),
-            File::Save | File::SaveScript | File::SaveOutput | File::Export => dialog.set_file_name(name).save_file(),
+            File::Open | File::Import | File::Bring | File::Older | File::Other | File::OpenScript | File::Addon => {
+                dialog.pick_file()
+            }
+            File::Folder => dialog.pick_folder(),
+            File::Save => save(name),
+            File::Copy => save(format!("{name} copy")),
+            File::Pack => save(format!("{name} packed")),
+            File::Export => dialog.set_file_name("orrastra-preferences.json").save_file(),
+            File::SaveScript => dialog.set_file_name(format!("{name}.py")).save_file(),
+            File::SaveOutput => dialog.set_file_name(format!("{name}.txt")).save_file(),
         };
         let _ = to.send_event(What::Chosen(file, path));
     });

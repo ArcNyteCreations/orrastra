@@ -127,6 +127,8 @@ pub struct Look {
     /// Set when a view is to do this; the window does it and clears it.
     pub task: Option<Task>,
     pub search: bool,
+    /// Set when a box about files is to open: "recent", "older", "files", "unused". The window does it and clears it.
+    pub boxed: Option<&'static str>,
     /// The list of steps to undo is open.
     pub history: bool,
     /// The list of work that can be recovered is open.
@@ -529,6 +531,7 @@ impl Default for Look {
             search: false,
             history: false,
             recover: false,
+            boxed: None,
             memory: false,
             frame: None,
             nodes_seen: None,
@@ -666,12 +669,13 @@ impl Look {
             ("pivot", pivot.into()),
             ("wholly", self.wholly.into()),
         ];
-        Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect())
+        let frame = self.time.map(|t| ("frame", t.into()));
+        Value::Map(all.into_iter().chain(frame).map(|(n, v)| (n.into(), v)).collect())
     }
 
-    /// Shows what a file says, as far as it makes sense.
-    pub fn read(&mut self, all: &Value) {
-        let Value::Map(all) = all else { return };
+    /// Shows what a file says, as far as it makes sense. Whether it said where the views look.
+    pub fn read(&mut self, all: &Value) -> bool {
+        let Value::Map(all) = all else { return false };
         let views = all.get("views").and_then(Value::list).unwrap_or_default();
         let view = |v: &Value| match v {
             Value::Map(v) => View::read(v),
@@ -679,7 +683,8 @@ impl Look {
         };
         let views: Vec<View> = views.iter().filter_map(view).collect();
         let many = |panel| views.iter().filter(|v| v.panel == panel).count();
-        if !views.is_empty() && views.iter().all(|v| [1, 2, 4].contains(&many(v.panel))) {
+        let says = !views.is_empty() && views.iter().all(|v| [1, 2, 4].contains(&many(v.panel)));
+        if says {
             let at = all.get("at").and_then(Value::number).unwrap_or(0.0) as usize;
             (self.at, self.views) = (at.min(views.len() - 1), views);
         }
@@ -694,6 +699,7 @@ impl Look {
                 *on = *is;
             }
         }
+        says
     }
 
     /// Views as in a new window, for another scene: what was shown of the last one means nothing there.

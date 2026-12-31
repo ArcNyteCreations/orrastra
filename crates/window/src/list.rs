@@ -779,7 +779,17 @@ impl Inside {
         } else {
             Face::Plain
         };
-        ui.label(inner, &label, face, t::BODY, color);
+        let w = ui.label(inner, &label, face, t::BODY, color);
+        let note = match (object, collection) {
+            (Some(o), _) => o.all().get("note"),
+            (_, Some(c)) => c.all().get("note"),
+            _ => now.scene.top("note").filter(|_| row.kind == RowKind::Scene),
+        };
+        if let Some(note) = note.and_then(Value::text).filter(|n| !n.is_empty()) {
+            let mark = rect(inner.x + w + 4.0, inner.y, 18.0, inner.h);
+            ui.icon(mark, "info", 14.0, t::TEXT_FAINT);
+            ui.tip(id.and("note"), mark, ui.over(mark), note);
+        }
         ui.say(id, Role::TreeItem, &label, r, |n| {
             n.set_selected(on);
             n.set_level(row.depth as usize + 1);

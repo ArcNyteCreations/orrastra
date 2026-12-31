@@ -392,7 +392,8 @@ impl Writer {
                     wait_for(due);
                 }
             }
-            let bare = |o: &Open| o.changed && o.session.copies.is_empty();
+            // also with nothing changed yet: what is changed while it is saved needs that copy too
+            let bare = |o: &Open| o.session.copies.is_empty();
             if self.again.is_some() || !self.open.as_ref().is_some_and(bare) {
                 line.whole.clear(); // who waits hears that
             }
@@ -563,7 +564,12 @@ impl Writer {
             session,
         };
         open.session.last = number;
-        if open.session.copies.is_empty() && !open.is_from_file() {
+        // someone may have written to the file since it was read
+        let still = || {
+            let file = open.state.file.as_ref().zip(open.stamp.as_ref());
+            file.is_some_and(|(file, stamp)| stamp.still(file).unwrap_or(false))
+        };
+        if open.session.copies.is_empty() && !(open.is_from_file() && still()) {
             // So that there is something to start from at once, without waiting for the disk itself. The first whole copy follows
             // now, and takes its name and place.
             let text = copy_text(
@@ -679,10 +685,13 @@ impl Open {
     }
 
     fn on_disk(&self) -> Vec<(&'static str, Value)> {
-        let file = self.state.file.as_ref().map(|f| f.to_string_lossy());
+        let path = |p: &Option<PathBuf>| p.as_ref().map_or(Value::Null, |p| (&*p.to_string_lossy()).into());
         vec![
             ("saved", Value::Int(self.own(self.state.saved) as i64)),
-            ("file", file.map_or(Value::Null, |f| (&*f).into())),
+            ("file", path(&self.state.file)),
+            ("beside", path(&self.state.beside)),
+            ("older", self.state.older.into()),
+            ("files", self.state.scene.top("files").cloned().unwrap_or(Value::Null)),
             ("stamp", self.stamp.as_ref().map_or(Value::Null, Stamp::write)),
         ]
     }

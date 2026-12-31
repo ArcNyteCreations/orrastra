@@ -13,7 +13,7 @@ use super::log::LineKind;
 use super::{CONSOLE, sum};
 use crate::addons::function;
 use crate::commands::{Args, Command, Run, unknown};
-use crate::desk::{Asked, OnDisk, answer, number};
+use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
 use crate::{Desk, Edit, State, Who, command};
 
 /// Tools and questions one script may use. All of them are kept until it ends, in case they have to be done again on a
@@ -220,8 +220,8 @@ impl Work {
             }
             "load_scene" => {
                 let path = self.path(args.text("path"))?;
-                let stamp = Stamp::of(&path).ok();
-                let scene = orrastra_scene::open(&path)?;
+                self.desk.after_saves(|| Ok(()))?;
+                let (scene, path, stamp) = open_any(&path, |_| Ok(()))?;
                 self.go_to(scene, Some((path, stamp)))?;
             }
             "new_scene" => self.go_to(Scene::new(), None)?,
@@ -263,12 +263,12 @@ impl Work {
             );
         }
         let opened = (!self.opened).then_some(state.opened);
-        let (turn, stamp) = self.desk.write_file(&scene, &path, state.file.as_deref(), opened)?;
+        let (turn, wrote) = self.desk.write_file(&scene, &path, state.source(), opened)?;
         state.file = Some(path.clone());
         self.edit.saved = Some(OnDisk {
             path: Some(path.clone()),
             turn,
-            stamp,
+            stamp: wrote.stamp,
             newest: true,
         });
         self.wrote.push(path);
@@ -292,7 +292,7 @@ impl Work {
             stamp: stamp.flatten(),
             newest: true,
         });
-        edit.state.file = file;
+        (edit.state.file, edit.state.beside, edit.state.older) = (file, None, false);
         self.edit = edit;
         self.opened = true;
         self.asked.commands.clear();
@@ -306,8 +306,13 @@ impl Work {
         if self.opened {
             let state = self.edit.state;
             let (stamp, saved) = self.edit.saved.map_or((None, false), |s| (s.stamp, s.newest));
-            let file = state.file.map(|f| (f, stamp));
-            self.desk.put(state.scene, file, self.from.version, saved);
+            let put = Put {
+                file: state.file,
+                stamp,
+                saved,
+                ..Put::new(state.scene)
+            };
+            self.desk.put(put, self.from.version);
         } else if !self.asked.commands.is_empty() || self.edit.saved.is_some() {
             self.desk.put_script(self.from, self.edit, self.asked, name, who)?;
         }

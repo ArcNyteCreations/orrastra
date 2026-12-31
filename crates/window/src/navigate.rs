@@ -211,12 +211,12 @@ impl Inside {
                 self.look.first();
             }
             (self.hand.pivot, self.hand.wheel, self.hand.walk, self.hand.grip) = (None, None, None, None);
-            if self.chosen.is("scene_views")
-                && let Some(look) = self.desk.kept(&self.now, "look")
-            {
-                self.look.read(&look);
+            let look = self.desk.kept(&self.now, "look");
+            let says = look.is_some_and(|look| self.chosen.is("scene_views") && self.look.read(&look));
+            if says {
                 self.views_find_panels();
             }
+            self.frame_opened(!says && self.now.source().is_some());
         }
         // while the hand moves an object through its view, the object is a moment behind
         let rests = self.hand.grip.is_none() && !self.desk.behind();
@@ -268,6 +268,9 @@ impl Inside {
         let at = self.look.at;
         if let Some(task) = self.look.task.take() {
             self.do_task(ui, task, at, area, parts);
+        }
+        if self.frames_opened() {
+            self.look.frame = Some(Seen::All);
         }
         if self.look.frame.is_some() && !self.frames_nodes(ui) {
             let which = self.look.frame.take();

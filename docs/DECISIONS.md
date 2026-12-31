@@ -51,6 +51,12 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
+- **A scene is readable text, and only big data goes elsewhere** (stage 2). A small change to a scene with 1 GB of data then writes a small file, and older versions cost little.
+- **Data is never deleted by itself** (stage 2). *Clean Up* shows what nothing uses and asks. Blender drops unused things at a save, which has cost people work.
+- **A scene sent as one file is unpacked when it is opened** (stage 2), into a folder beside it, and one goes on there. Saving inside a zip would write all of it each time, and two copies of one picture would go their own ways.
+- **An older version opens without a name** (stage 2), so saving it can't take the newest one's place.
+- **Only the clipboard of Windows has our own format** (stage 2), with names as text beside it for other programs. Elsewhere the text is the piece itself, because our crate for it knows only text.
+- **What is pasted stands where it stood** (stage 2), as in Blender, and goes into the active collection.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
 - **What a crash could cost is kept beside the person's file, never in it** (stage 2): in the local app folder of their PC, which no cloud folder copies. Closed sessions stay seven days, so *Don't Save* by mistake can be taken back.
 - **A journal of changes in our file's own form** (stage 2), one line of text for each step, and not a database: it can be read by eye, a cut line costs only itself, and it is written by adding to the end.

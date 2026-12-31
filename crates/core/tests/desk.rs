@@ -195,6 +195,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_parent_jump", objects("Cube")),
         ("parent_to_empty", args([])),
         ("add_empty", args([])),
+        ("paste", args([("piece", PIECE.into())])),
         ("select", objects("Pipe,Cube")),
         ("cut", args([])),
         ("clear_location", args([])),
@@ -305,9 +306,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("disconnect", args([("target", NODE.into()), ("input", "a".into())])),
         ("delete_nodes", args([("nodes", NODE.into())])),
+        (
+            "add_node",
+            args([("type", "field_boolean".into()), ("new", NODE.into())]),
+        ),
+        ("keep_nodes", args([("nodes", NODE.into()), ("keep", true.into())])),
+        ("add_node", args([("type", "field_boolean".into())])),
+        ("remove_unused", args([])),
+        ("set_note", args([("note", "For the film".into())])),
+        ("change_paths", args([("paths", r#"{"/a/x.png": "/b/x.png"}"#.into())])),
     ]
 }
 
+const PIECE: &str =
+    r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
 const NODE: &str = "~00000000000000000000000abc";
 
 /// What scripts and recorded sessions rest on: a command is data, and gives the same again.
@@ -341,7 +353,6 @@ fn commands_can_be_written_down_and_done_again() {
     }
 }
 
-/// The corners of a cube in the world, whatever steps its shape has.
 /// What the journal rests on: whatever a command does is noted, and can be done and taken back from what was noted.
 #[test]
 fn every_change_can_be_written_down_and_taken_back() {
@@ -361,7 +372,17 @@ fn every_change_can_be_written_down_and_taken_back() {
         ("select", args([("objects", "First".into())])),
         ("parent_to_empty", args([])),
     ];
-    for (id, args) in some_of_each().into_iter().chain(again) {
+    let paths = Value::Map([("C:/old/a.png".into(), "C:/new/a.png".into())].into_iter().collect());
+    // a change of every place that names a file
+    let files = [
+        (
+            "set_custom",
+            args([("name", "Picture".into()), ("value", "C:/old/a.png".into())]),
+        ),
+        ("change_paths", args([("paths", paths)])),
+        ("set_note", args([("note", "For the hall".into())])),
+    ];
+    for (id, args) in some_of_each().into_iter().chain(again).chain(files) {
         let mut edit = Edit::new(now.clone());
         go(&mut edit, id, args);
         let (old, touched) = (now.scene, edit.state.scene.take_touched());
@@ -376,8 +397,10 @@ fn every_change_can_be_written_down_and_taken_back() {
         assert_eq!(again.write(), old.write(), "{id} taken back");
         now = edit.state;
     }
+    assert!(now.scene.outside().contains_key("C:/new/a.png"));
 }
 
+/// The corners of a cube in the world, whatever steps its shape has.
 fn corners(state: &State, object: &str) -> Vec<V3> {
     let scene = &state.scene;
     let id = id(state, object);
@@ -839,7 +862,7 @@ fn no_command_takes_long_in_a_huge_scene() {
     let slow = if cfg!(debug_assertions) { 10 } else { 1 };
     let limit = Duration::from_millis(slow);
     // These two change every object there is: about 100 ms on a cloud machine, more on a busy one.
-    let every = |id| matches!(id, "hide_others" | "show_all");
+    let every = |id| matches!(id, "hide_others" | "show_all" | "remove_unused");
     // Many picked at once: that grows with how many, and no faster.
     let many: Vec<Value> = (0..5_000).map(|i| format!("part{i}").as_str().into()).collect();
     let mut picked = Edit::new(edit.state.clone());

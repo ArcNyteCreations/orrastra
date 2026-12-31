@@ -5,6 +5,7 @@
 mod addons;
 mod bars;
 mod dragging;
+mod files;
 mod form;
 mod layout;
 mod list;
@@ -45,6 +46,7 @@ use orrastra_view::{HOLD, Parts, Shown};
 
 use crate::side::{is_id, title};
 
+use files::Files;
 use form::Form;
 pub use layout::Spot;
 use layout::{Layout, Placed};
@@ -99,6 +101,18 @@ impl Picture {
 pub enum File {
     Open,
     Save,
+    /// Where a copy goes.
+    Copy,
+    /// Where the scene goes with all it uses.
+    Pack,
+    /// A scene to take something from.
+    Bring,
+    /// A version from before.
+    Older,
+    /// The folder to look for missing files in.
+    Folder,
+    /// Any file, in place of a missing one.
+    Other,
     OpenScript,
     SaveScript,
     SaveOutput,
@@ -184,6 +198,8 @@ struct Inside {
     report: Option<String>,
     form: Option<Form>,
     file: Option<File>,
+    files: Files,
+    pastes: bool,
     /// The search is on screen, not only asked for.
     searching: bool,
     search: String,
@@ -240,6 +256,7 @@ enum Then {
     Open(std::path::PathBuf),
     /// A session, by its folder.
     Recover(std::path::PathBuf),
+    Older(std::path::PathBuf),
 }
 
 enum At {
@@ -437,6 +454,8 @@ impl Window {
                 report: None,
                 form: None,
                 file: None,
+                files: Files::default(),
+                pastes: false,
                 searching: false,
                 search: String::new(),
                 found: 0,
@@ -620,30 +639,45 @@ impl Window {
         self.inside.file.take()
     }
 
+    /// Objects are to be pasted. Answer with [`Window::paste`].
+    pub fn wants_objects(&mut self) -> bool {
+        std::mem::take(&mut self.inside.pastes)
+    }
+
+    /// What is on the clipboard: a piece of a scene, or anything else.
+    pub fn paste(&mut self, piece: &str) {
+        self.inside.desk.run("paste", [("piece", piece.into())]);
+    }
+
     /// The person chose a file, or none.
     pub fn chosen(&mut self, file: File, path: Option<&std::path::Path>) {
+        let (ui, inside) = self.parts(self.inside.front);
         match (file, path) {
-            (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
-            (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
-            (File::Save, None) => self.inside.leaving = None,
-            (File::OpenScript, Some(path)) => self.inside.with_file("open_script", path),
-            (File::SaveScript, Some(path)) => self.inside.with_file("save_script_as", path),
-            (File::SaveOutput, Some(path)) => self.inside.with_file("save_output", path),
-            (File::Addon, Some(path)) => self.inside.with_file("install_addon", path),
-            (File::Import | File::Export, Some(path)) => self.inside.preferences_file(file, path),
+            (File::Open, Some(path)) => inside.leave_for(ui, Then::Open(path.into())),
+            (File::Older, Some(path)) => inside.leave_for(ui, Then::Older(path.into())),
+            (File::Save, Some(path)) => inside.with_file("save_scene", path),
+            (File::Save, None) => inside.leaving = None,
+            (File::Copy, Some(path)) => inside.with_file("save_copy", path),
+            (File::Pack, Some(path)) => inside.pack_into(path),
+            (File::Bring, Some(path)) => inside.bring_from(ui, path),
+            (File::Folder, Some(path)) => {
+                let folder = path.to_string_lossy();
+                inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
+            }
+            (File::Other, Some(path)) => inside.relinked(path),
+            (File::Import | File::Export, Some(path)) => inside.preferences_file(file, path),
+            (File::OpenScript, Some(path)) => inside.with_file("open_script", path),
+            (File::SaveScript, Some(path)) => inside.with_file("save_script_as", path),
+            (File::SaveOutput, Some(path)) => inside.with_file("save_output", path),
+            (File::Addon, Some(path)) => inside.with_file("install_addon", path),
             (_, None) => {}
         }
     }
 
     /// Something was dropped on the window.
     pub fn dropped(&mut self, path: &std::path::Path) {
-        let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        if ["orrastra", "orrun"].contains(&&*ending) {
-            return self.chosen(File::Open, Some(path));
-        }
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let text = format!("{name} is no scene, and only scenes can be dropped here yet");
-        self.inside.desk.tell(&text, true);
+        self.inside.front = 0; // one beside it can be too small for the question
+        self.inside.dropped(&mut self.ui, path);
     }
 
     /// Which cards there are, and which one draws.
@@ -849,6 +883,7 @@ impl Inside {
             self.top_bar(ui, rest.top(44.0), low);
             self.bottom_bar(ui, rest.cut_bottom(42.0));
             rest.top(3.0);
+            self.file_bars(ui, &mut rest);
             rest.cut_bottom(3.0);
             if !self.on_page() {
                 self.trust_bar(ui, &mut rest);
@@ -964,18 +999,8 @@ impl Inside {
     /// The same when nothing can be lost any more.
     fn go_now(&mut self, ui: &mut Ui, command: &'static Command) {
         match (command.id, command.run) {
-            ("load_scene", _) => self.file = Some(File::Open),
-            ("save_scene", _) => self.file = Some(File::Save),
-            // a file of the old app is never written over
-            ("save", _)
-                if self
-                    .now
-                    .file
-                    .as_ref()
-                    .is_none_or(|f| f.extension() == Some("orrun".as_ref())) =>
-            {
-                self.file = Some(File::Save)
-            }
+            (id, _) if self.files_do(ui, id) => {}
+            ("paste", _) => self.pastes = true,
             (id, _) if self.go_script(id) => ui.again(0.0),
             (_, Run::Window(run)) if command.inputs.is_empty() => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
@@ -1025,6 +1050,13 @@ impl Inside {
         let walks = self.hand.walk.is_some();
         if walks || self.form.is_some() || self.look.search || ui.something_open() {
             return;
+        }
+        if self.desk.jobs().oldest(1).len() == 1 && ui.keys.iter().any(|k| k.name() == "Escape") {
+            // the scene that is there stays
+            if self.desk.jobs().stop("open") {
+                ui.key("Escape");
+                self.desk.tell("Not opened. This is the scene from before", false);
+            }
         }
         // a key that is held down does again only what is done step by step
         const AGAIN: [&str; 4] = ["Left", "Right", "Up", "Down"];
@@ -1174,6 +1206,7 @@ impl Inside {
             Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
             Some(Then::Open(path)) => self.with_file("load_scene", &path),
             Some(Then::Recover(folder)) => self.desk.recover(&folder, self.desk.now().version),
+            Some(Then::Older(path)) => self.with_file("open_older", &path),
             None => {}
         }
     }

@@ -74,9 +74,11 @@ impl Inside {
                 opened: self.now.opened,
                 ..Clock::default()
             };
-            let kept = self.desk.kept(&self.now, "frame");
-            self.look.time = kept.and_then(|f| f.number()).filter(|f| f.is_finite());
-            self.look.plays = false;
+            let look = self.desk.kept(&self.now, "look");
+            let frame = look
+                .and_then(|l| l.map()?.get("frame")?.number())
+                .filter(|f| f.abs() < 1e6);
+            (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("scene_views")), false);
         }
         let scene = &self.now.scene;
         let ([first, last], fps) = (scene.frames(), scene.fps().max(1e-3));

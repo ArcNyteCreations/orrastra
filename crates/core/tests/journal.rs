@@ -11,7 +11,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orrastra_core::{Ask, Desk, Folders, Session, Start, State};
-use orrastra_scene::Value;
+use orrastra_scene::{Scene, Value};
 
 const LONG: Duration = Duration::from_secs(30);
 
@@ -69,10 +69,21 @@ fn hash(text: &str) -> String {
     blake3::hash(text.as_bytes()).to_hex()[..16].to_owned()
 }
 
+/// What the person made, without how it is looked at and when it was saved: only the file has those.
+fn text(mut scene: Scene) -> String {
+    scene.set_top("window", Value::Null);
+    scene.set_top("info", Value::Null);
+    scene.write()
+}
+
+fn in_file(path: &Path) -> String {
+    text(orrastra_scene::open(path, |_| Ok(())).unwrap())
+}
+
 /// The scene; and with it what is picked and all there is to undo and redo.
 fn sums(desk: &Desk) -> [String; 2] {
     let (state, history) = (desk.now(), desk.history());
-    let scene = hash(&state.scene.write());
+    let scene = hash(&text(state.scene.clone()));
     let steps = [&history.done, &history.undone];
     let picked = (&state.picked, &state.active, &state.collections);
     let all = format!("{scene}{picked:?}{steps:?}");
@@ -207,9 +218,7 @@ fn kill_once(seed: u64) {
         // it had just begun, or saved, or opened what it saved
         let all = fs::read_dir(home.path()).unwrap().flatten().map(|f| f.path());
         let saved = all.filter(|p| p.extension().is_some_and(|e| e == "orrastra"));
-        let mut known: HashSet<String> = saved
-            .map(|p| hash(&orrastra_scene::open(&p).unwrap().write()))
-            .collect();
+        let mut known: HashSet<String> = saved.map(|p| hash(&in_file(&p))).collect();
         known.insert(log[0][1].into());
         let there = log.iter().rposition(|l| known.contains(l[1]));
         let ended = there.and_then(|i| log.get(i + 1)).map_or(killed, |l| time(l));
@@ -384,7 +393,7 @@ fn a_file_that_someone_else_changed_is_not_saved_over() {
         fs::read(home.path().join("shot (theirs).orrastra")).unwrap(),
         their_file
     );
-    assert_eq!(orrastra_scene::open(&path).unwrap().write(), mine.now().scene.write());
+    assert_eq!(in_file(&path), text(mine.now().scene.clone()));
 
     // another date alone is no change
     let file = fs::File::options().append(true).open(&path).unwrap();
@@ -408,7 +417,7 @@ fn a_file_that_someone_else_changed_is_not_saved_over() {
     until(&mine, |s| !s.changed());
     script("app.add_cube()\napp.save()");
     until(&mine, |s| !s.changed());
-    assert_eq!(orrastra_scene::open(&path).unwrap().write(), mine.now().scene.write());
+    assert_eq!(in_file(&path), text(mine.now().scene.clone()));
     go(&mine, "add_cube", []);
     mine.run("save", []);
     until(&mine, |s| !s.changed());
@@ -551,7 +560,8 @@ fn scenes_that_follow_each_other_quickly_all_reach_the_disk() {
     let home = tempfile::tempdir().unwrap();
     let desk = open(home.path());
     for i in 0..400 {
-        go(&desk, "new_scene", []);
+        let old = go(&desk, "new_scene", []).version;
+        until(&desk, |s| i == 0 || s.version > old || s.scene.objects().is_empty());
         go(&desk, "add_cube", []);
         // half of them while the one before is still at it
         assert!(i % 2 == 0 || desk.flush(LONG), "scene {i} never got there");

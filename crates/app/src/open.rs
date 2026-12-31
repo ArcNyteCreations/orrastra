@@ -28,7 +28,8 @@ pub struct Shared {
     pub to: EventLoopProxy<What>,
     pub inside: orrastra_window::Window,
     pub checker: Checker,
-    pub clipboard: Clipboard,
+    /// It belongs to the main window, and is there with it.
+    pub clipboard: Option<Clipboard>,
     /// The window that asked for what was copied.
     pub pastes: u32,
     /// How fast the main window is.
@@ -124,6 +125,9 @@ impl Open {
             crate::shutdown::watch(&window, all.inside.desk());
         }
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, all.to.clone());
+        if number == 0 {
+            all.clipboard = Some(Clipboard::open(&window, all.to.clone()));
+        }
         let place = Place::new(window.clone(), false)?;
         let (to, checker) = (all.to.clone(), all.checker.clone());
         let letters = all.inside.ui_of(number).text.letters();
@@ -274,7 +278,7 @@ impl Open {
         if let Some(file) = all.inside.wants_file()
             && !std::mem::replace(&mut all.asks_file, true)
         {
-            outside::ask_file(file, &all.inside.desk().now().name(), &self.window, all.to.clone());
+            outside::ask_file(file, &all.inside.desk().now(), &self.window, all.to.clone());
         }
         if let Some(on) = all.inside.wants_opening() {
             let desk = all.inside.desk().clone();
@@ -299,12 +303,18 @@ impl Open {
             let input = self.hands.input([size.width, size.height], scale, time);
             let (picture, tree) = all.inside.picture_in(self.number, input);
             let asks = &mut all.inside.ui_of(self.number).asks;
-            if let Some(text) = asks.copy.take() {
-                all.clipboard.copy(text);
-            }
-            if std::mem::take(&mut asks.paste) {
-                all.pastes = self.number;
-                all.clipboard.paste();
+            let (copies, pastes) = (asks.copy.take(), std::mem::take(&mut asks.paste));
+            let (copied, wants) = (all.inside.desk().take_copied(), all.inside.wants_objects());
+            if let Some(clipboard) = &all.clipboard {
+                copies.into_iter().for_each(|text| clipboard.copy(text));
+                copied.into_iter().for_each(|piece| clipboard.copy_objects(piece));
+                if pastes {
+                    all.pastes = self.number;
+                    clipboard.paste();
+                }
+                if wants {
+                    clipboard.paste_objects();
+                }
             }
             if !self.hands.more() {
                 return (picture, tree);

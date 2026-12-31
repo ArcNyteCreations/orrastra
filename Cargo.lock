@@ -2029,6 +2029,9 @@ dependencies = [
  "anyhow",
  "blake3",
  "immutable-chunkmap",
+ "orrastra-store",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

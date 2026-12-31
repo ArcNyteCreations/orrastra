@@ -22,8 +22,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{FORMAT, Map, Name, Scene, Stamp, Value};
 
-use crate::Who;
 use crate::desk::WholePick;
+use crate::{State, Who};
 
 /// How long a closed session stays.
 const STAYS: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -83,7 +83,13 @@ fn look(folder: &Path) -> Option<Session> {
         found.saved == found.at && stamp.still(file).unwrap_or(false)
     };
     Some(Session {
-        name: name_of(file.as_deref()),
+        name: State {
+            file: file.clone(),
+            beside: found.beside,
+            older: found.older,
+            ..State::default()
+        }
+        .name(),
         when: UNIX_EPOCH + Duration::from_millis(found.when),
         objects: found.objects,
         steps: found.undo,
@@ -93,11 +99,6 @@ fn look(folder: &Path) -> Option<Session> {
         folder: folder.into(),
         file,
     })
-}
-
-pub(crate) fn name_of(file: Option<&Path>) -> String {
-    let name = file.and_then(|f| f.file_stem());
-    name.map_or("untitled".into(), |n| n.to_string_lossy().into_owned())
 }
 
 /// Deletes what nobody will ask for any more: sessions without a change, and those closed long ago.
@@ -299,6 +300,10 @@ pub(crate) struct Found {
     pub tip: u64,
     pub file: Option<PathBuf>,
     pub stamp: Option<Stamp>,
+    pub beside: Option<PathBuf>,
+    pub older: bool,
+    /// What the last save knew of the scene's outside files.
+    files: Option<Value>,
     pub saved: u64,
     pub view: Option<Value>,
     pub marks: Vec<(Name, u64)>,
@@ -388,6 +393,9 @@ impl Found {
         if let Some(saved) = number(&entry, "saved") {
             self.saved = saved;
             self.file = entry.text("file").map(|f| PathBuf::from(&**f));
+            self.beside = entry.text("beside").map(|f| PathBuf::from(&**f));
+            self.older = entry.get("older") == Some(&Value::Bool(true));
+            self.files = entry.get("files").filter(|f| **f != Value::Null).cloned();
             self.stamp = entry.map("stamp").and_then(Stamp::read);
         }
         if let Some(marks) = entry.map("marks") {
@@ -583,7 +591,11 @@ pub(crate) fn bring_back(folder: &Path, [steps, most]: [usize; 2]) -> Result<Bac
     {
         // It ended before its first copy was whole; the file it was opened from is the same thing. One saved since would not do:
         // read again, it has other numbers for its order than those the changes name.
-        start = Some((orrastra_scene::open(file)?, found.saved, WholePick::default()));
+        start = Some((
+            orrastra_scene::open(file, |_| Ok(()))?,
+            found.saved,
+            WholePick::default(),
+        ));
     }
     let start = match (start, newest) {
         (Some(start), _) => start,
@@ -598,7 +610,10 @@ pub(crate) fn bring_back(folder: &Path, [steps, most]: [usize; 2]) -> Result<Bac
     let (scene, version, picked) = start;
     found.picks.entry(version).or_insert(picked);
     let at = found.at;
-    let now = found.go(folder, &scene, version, at).expect("the way was just seen");
+    let mut now = found.go(folder, &scene, version, at).expect("the way was just seen");
+    if let Some(files) = found.files.take() {
+        now.set_top("files", files);
+    }
 
     let mut undo = vec![];
     let mut bytes = 0;

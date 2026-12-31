@@ -48,6 +48,14 @@ impl Touched {
             wires: gone.chain(other).map(|(k, _)| k.clone()).collect(),
         }
     }
+
+    fn add(&mut self, other: &Touched) {
+        self.nodes.extend_from_slice(&other.nodes);
+        self.objects.extend_from_slice(&other.objects);
+        self.actions.extend_from_slice(&other.actions);
+        self.collections.extend_from_slice(&other.collections);
+        self.wires.extend_from_slice(&other.wires);
+    }
 }
 
 /// What stands in a table of a scene.
@@ -105,7 +113,11 @@ impl Scene {
     /// Another scene in place of this one, as a change of it.
     pub fn replaced_by(&self, other: &Scene) -> Scene {
         let mut new = other.clone();
-        new.touched = Some(Box::new(Touched::between(self, other)));
+        let mut touched = Touched::between(self, other);
+        if let Some(before) = &self.touched {
+            touched.add(before);
+        }
+        new.touched = Some(Box::new(touched));
         new
     }
 

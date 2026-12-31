@@ -262,7 +262,11 @@ fn a_session_can_be_read_from_its_first_moment() {
                 assert!(began.elapsed() < LONGEST);
             }
         };
+        let old = desk.now().version;
         go(&desk, "new_scene", []);
+        while desk.behind() || desk.now().version == old {
+            std::thread::sleep(Duration::from_micros(100));
+        }
         go(&desk, "add_cube", []);
         assert_eq!(now("new", 1).0, desk.now().scene.write());
 
@@ -274,6 +278,11 @@ fn a_session_can_be_read_from_its_first_moment() {
         desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
         while desk.behind() || desk.now().version == old {
             std::thread::sleep(Duration::from_micros(100));
+        }
+        if round > 1 {
+            // a save waits although nothing is changed yet: it can be meanwhile
+            desk.journal().unwrap().whole();
+            assert!(!numbered(&desk.session().unwrap(), "copy-").is_empty());
         }
         go(&desk, "add_cube", []);
         match round % 2 {

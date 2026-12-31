@@ -135,7 +135,9 @@ impl Player {
 
     fn release(&mut self, hands: &mut Hands) {
         self.let_go(hands);
-        key(hands, "Escape"); // whatever is being typed
+        if self.part == Some(Part::Type) {
+            key(hands, "Escape"); // only then: it would also stop a scene that is being opened
+        }
     }
 }
 
