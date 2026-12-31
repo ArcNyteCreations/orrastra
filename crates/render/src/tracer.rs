@@ -262,8 +262,8 @@ pub struct Tracer {
     /// For the works that follow paths.
     line: Turns,
     slots: VecDeque<Slot>,
-    first: First,
-    rest: Option<Rest>,
+    first: Arc<First>,
+    rest: Option<Arc<Rest>>,
     pool: Pool,
     subject: Option<SubjectThere>,
     pixels: Option<PixelsThere>,
@@ -289,6 +289,17 @@ pub struct Tracer {
 impl Tracer {
     /// Makes only the programs for [`Tracer::glance`]. The rest comes with [`Tracer::ready`].
     pub fn new(card: &Arc<Card>, limits: Limits) -> Result<Tracer> {
+        Tracer::with(card, limits, Arc::new(First::new(card, limits.own_walk)?), None)
+    }
+
+    /// Another one with the same programs, for a picture beside this one's. Which walk it takes comes with the programs.
+    pub fn beside(&self, limits: Limits) -> Result<Tracer> {
+        let own_walk = self.limits.own_walk;
+        let limits = Limits { own_walk, ..limits };
+        Tracer::with(&self.card, limits, self.first.clone(), self.rest.clone())
+    }
+
+    fn with(card: &Arc<Card>, limits: Limits, first: Arc<First>, rest: Option<Arc<Rest>>) -> Result<Tracer> {
         let mut turns = Turns::new(card)?;
         let slot = |_| -> Result<Slot> {
             Ok(Slot {
@@ -300,8 +311,8 @@ impl Tracer {
         Ok(Tracer {
             line: Turns::of(card, in_line)?,
             slots: (0..in_line).map(slot).collect::<Result<_>>()?,
-            first: First::new(card, limits.own_walk)?,
-            rest: None,
+            first,
+            rest,
             pool: Pool::new(card, &mut turns, limits.paths)?,
             subject: None,
             pixels: None,
@@ -330,7 +341,7 @@ impl Tracer {
     /// Makes the programs that follow paths, if they are not there yet.
     pub fn ready(&mut self) -> Result<()> {
         if self.rest.is_none() {
-            self.rest = Some(Rest::new(&self.card, self.limits.own_walk)?);
+            self.rest = Some(Arc::new(Rest::new(&self.card, self.limits.own_walk)?));
         }
         Ok(())
     }
@@ -467,7 +478,8 @@ impl Tracer {
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
-        if self.load.works > 0 && self.line.free(true, Duration::ZERO)? {
+        let mine = |s: &Sent| s.picture == self.picture;
+        if self.slots.iter().any(|s| s.sent.as_ref().is_some_and(mine)) && self.line.free(true, Duration::ZERO)? {
             self.pace.iter_mut().for_each(Pace::rested);
             self.speed = self.speed.map(|s| s / 16.0);
         }
@@ -483,17 +495,18 @@ impl Tracer {
             self.load.works += 1;
             self.load.busy += all;
             self.load.longest = self.load.longest.max(all);
-            self.pace[0].took(sent.most[0], counts.many[1], bounces);
-            self.pace[1].took(sent.most[1], counts.many[2], slow);
-            if let Some(time) = bounces.filter(|t| *t > 0.05) {
-                self.speed = Some(counts.spent as f32 / time);
-            }
+            // what an older picture's work took says nothing about this one
             if sent.picture == self.picture {
+                self.pace[0].took(sent.most[0], counts.many[1], bounces);
+                self.pace[1].took(sent.most[1], counts.many[2], slow);
+                if let Some(time) = bounces.filter(|t| *t > 0.05) {
+                    self.speed = Some(counts.spent as f32 / time);
+                }
                 self.done.add(&self.counted, &counts);
                 let c = &counts;
-                // only after a work that began none: one that is still in line may begin some
-                self.still =
-                    sent.ends && c.ready[0] == c.ready[1] && c.slow[0] == c.slow[1] && self.done.samples == c.begun;
+                // only when neither this work nor one that is still in line may have begun some
+                let ends = sent.ends && self.slots.iter().flat_map(|s| &s.sent).all(|s| s.ends);
+                self.still = ends && c.ready[0] == c.ready[1] && c.slow[0] == c.slow[1] && self.done.samples == c.begun;
                 self.load.ready = c.ready[1].wrapping_sub(c.ready[0]);
                 self.load.slow = c.slow[1].wrapping_sub(c.slow[0]);
                 self.counted = counts;
@@ -538,10 +551,12 @@ impl Tracer {
             }
         }
         work.send()?;
+        let ends = told.until == 0;
+        self.still &= ends;
         slot.sent = Some(Sent {
             picture: self.picture,
             most,
-            ends: told.until == 0,
+            ends,
             rows,
         });
         self.slots.push_back(slot);
@@ -553,7 +568,7 @@ impl Tracer {
     }
 
     pub(crate) fn take(&mut self, rest: Rest) {
-        self.rest = Some(rest);
+        self.rest = Some(Arc::new(rest));
     }
 
     /// What [`Tracer::show`] took on the card lately, in milliseconds.

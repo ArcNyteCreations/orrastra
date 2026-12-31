@@ -10,9 +10,6 @@ use bytemuck::{Pod, Zeroable};
 use crate::card::Gone;
 use crate::{Buffer, Card, Memory, Work};
 
-/// Vulkan never asks for more.
-const EVEN: u64 = 256;
-
 struct Tree {
     card: Arc<Card>,
     tree: vk::AccelerationStructureKHR,
@@ -50,7 +47,7 @@ impl Tree {
                 tree,
                 address: rays.get_acceleration_structure_device_address(&info),
                 room,
-                aside: sizes.build_scratch_size + EVEN,
+                aside: sizes.build_scratch_size + card.rays_even,
             })
         }
     }
@@ -64,12 +61,13 @@ impl Tree {
         let Some((first, ..)) = all.first() else { return Ok(()) };
         let card = &first.card;
         let rays = card.rays.as_ref().expect("there is a tree");
-        let bytes = all.iter().map(|(tree, ..)| tree.aside.next_multiple_of(EVEN)).sum();
+        let even = card.rays_even;
+        let bytes = all.iter().map(|(tree, ..)| tree.aside.next_multiple_of(even)).sum();
         let aside = Buffer::new(card, bytes, Memory::Card)?; // goes once the work is done
-        let mut at = aside.address().next_multiple_of(EVEN);
+        let mut at = aside.address().next_multiple_of(even);
         let infos = all.iter().map(|(tree, info, _)| {
             let scratch = vk::DeviceOrHostAddressKHR { device_address: at };
-            at += (tree.aside - EVEN).next_multiple_of(EVEN);
+            at += (tree.aside - even).next_multiple_of(even);
             info.dst_acceleration_structure(tree.tree).scratch_data(scratch)
         });
         let infos: Vec<_> = infos.collect();
