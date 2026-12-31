@@ -3,6 +3,7 @@
 //! here and nowhere else.
 
 mod bring;
+mod cameras;
 mod collections;
 mod constraints;
 mod custom;
@@ -584,6 +585,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         bring::list(),
+        cameras::list(),
         history::list(),
         select::list(),
         tools::list(),

@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Result, ensure};
+use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Data, Want, bounds};
 use orrastra_scene::{Name, Object, Scene, Setting, V3, Value};
 
@@ -114,7 +115,9 @@ fn those(state: &State, args: &Args) -> Result<Vec<Name>> {
 fn unload(desk: &Desk, state: &State, all: Vec<Name>, load: Vec<Name>) -> Result<()> {
     let results = desk.engine().results("view");
     let objects = state.scene.objects();
-    let goes = |id: &Name| objects.get(id).filter(|o| o.node().is_some() && o.unloaded().is_none());
+    let is_camera = |node: &Name| state.scene.nodes().get(node).is_some_and(|n| *n.kind == *CAMERA);
+    let has_shape = |o: &Object| o.node().is_some_and(|node| !is_camera(node));
+    let goes = |id: &Name| objects.get(id).filter(|o| has_shape(o) && o.unloaded().is_none());
     let one = |id: Name| {
         let node = goes(&id)?.node()?.clone();
         let known = results.all.get(&Want { node, facts: false });

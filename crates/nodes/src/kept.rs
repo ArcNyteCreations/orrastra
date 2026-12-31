@@ -195,7 +195,14 @@ pub(crate) fn can_be_kept(data: &[Data]) -> bool {
     data.iter().all(|one| match one {
         Data::Nothing | Data::Geometry(_) | Data::Objects(_) | Data::Facts(_) => true,
         Data::Bundle(all) => all.iter().all(|(_, one)| can_be_kept(std::slice::from_ref(one))),
-        Data::Value(_) | Data::Field(_) | Data::Matrix(_) | Data::Text(_) | Data::Lost(_) | Data::Zone(_) => false,
+        Data::Value(_)
+        | Data::Field(_)
+        | Data::Matrix(_)
+        | Data::Text(_)
+        | Data::Lost(_)
+        | Data::Zone(_)
+        | Data::Camera(_)
+        | Data::CameraPath(_) => false,
     })
 }
 

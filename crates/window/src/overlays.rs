@@ -164,7 +164,8 @@ impl Inside {
             }
         };
         let empties = parts.empties.iter().filter(|e| shows_empty(look.shows, e));
-        for empty in empties.filter(|e| shows(&e.object)) {
+        let through = look.through.as_ref().map(|t| &t.object); // that one is where the eye is
+        for empty in empties.filter(|e| shows(&e.object) && through != Some(&e.object)) {
             let color = match () {
                 () if self.now.active.as_ref() == Some(&empty.object) && self.is_picked.contains(&empty.object) => {
                     t::VALUE
@@ -339,6 +340,21 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
         }
         "SPHERE" => ring(0, 1).chain(ring(1, 2)).chain(ring(0, 2)).collect(),
         "CIRCLE" => ring(0, 2).collect(),
+        "CAMERA" => {
+            // from the eye to a picture before it, and a mark at its upper side
+            let corner = |i: usize| {
+                [
+                    [-0.6, -0.4, -1.0],
+                    [0.6, -0.4, -1.0],
+                    [0.6, 0.4, -1.0],
+                    [-0.6, 0.4, -1.0],
+                ][i % 4]
+            };
+            let picture = (0..4).flat_map(|i| [[[0.0; 3], corner(i)], [corner(i), corner(i + 1)]]);
+            let top = [0.0, 0.8, -1.0];
+            let mark = [[-0.3, 0.45, -1.0], [0.3, 0.45, -1.0]];
+            picture.chain([mark, [mark[0], top], [mark[1], top]]).collect()
+        }
         _ => (0..3).map(|i| axis(i, -1.0)).collect(),
     };
     let (frame, size) = (empty.frame, empty.size);

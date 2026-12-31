@@ -204,6 +204,7 @@ fn nodes_answer_as_the_old_app() {
     ];
     seen.extend(others.map(String::from));
     here.iter()
+        .filter(|of| !of.starts_with("camera_")) // cameras.rs beside this looks at them
         .for_each(|of| assert!(seen.contains(*of), "no case for {of}"));
 }
 

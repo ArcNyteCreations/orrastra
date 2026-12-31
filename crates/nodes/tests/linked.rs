@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_geometry::Domain;
 use orrastra_nodes::{Results, Time, Wrong};
-use orrastra_scene::{How, Object, Scene, Value, save};
+use orrastra_scene::{Frames, How, Node, Object, Scene, Value, Wire, save};
 
 use works::{Works, geometry, node, want};
 
@@ -171,4 +171,39 @@ fn what_moves_in_a_linked_scene_moves_here_and_the_rest_is_worked_out_once() {
     ));
     assert!((wide(&works, &first, "moving") - 10.5).abs() < 0.01);
     assert!((wide(&works, &later, "moving") - 41.5).abs() < 0.01);
+}
+
+/// What looks through a camera there sees through its own. The scene around it neither cuts to it nor moves with it.
+#[test]
+fn a_camera_in_a_linked_scene_stays_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("shots.orrastra");
+    let mut scene = house(2.0);
+    let shake = [("amount".into(), 1.0.into())];
+    scene.set_node(
+        "shake",
+        Node::new("camera_shake", shake.into_iter().collect(), [0.0; 2]),
+    );
+    for id in ["wide", "close"] {
+        scene.set_node(id, Node::new("camera_output", Default::default(), [0.0; 2]));
+        scene.add_wire(Wire::new("shake", "camera", id, "camera"));
+        stands(&mut scene, id, id, [0.0; 3]);
+    }
+    let cut = |frame: i64, to: &str| {
+        let marker = [("frame".into(), frame.into()), ("camera".into(), to.into())];
+        Value::Map(marker.into_iter().collect())
+    };
+    scene.set_top("markers", Value::List(vec![cut(1, "wide"), cut(20, "close")].into()));
+    let render = [("active_camera".into(), "wide".into())];
+    scene.set_top("render", Value::Map(render.into_iter().collect()));
+    write(&scene, &file);
+    assert_eq!(orrastra_nodes::camera::cuts(&scene), [20.0]);
+
+    let mut town = Scene::new();
+    links(&mut town, "shots", &file);
+    let works = Works::new(4, 1 << 30, &[]);
+    let results = works.work(&town, ["shots"]);
+    assert_eq!(geometry(&results, "shots").points.many(), 2, "the walls and the floor");
+    assert_eq!(results.all[&want("shots")].frames, Frames::ALL, "it stands still");
+    assert!(orrastra_nodes::camera::cuts(&town).is_empty());
 }

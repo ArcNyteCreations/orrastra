@@ -11,6 +11,7 @@ use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::Job;
 use orrastra_levels::Levels;
+use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
@@ -143,6 +144,9 @@ impl Placed {
 /// The display of an object whose shape is not loaded: the box around that.
 pub const UNLOADED: &str = "UNLOADED";
 
+/// How far the lines of a camera go, in meters.
+const CAMERA_SIZE: f64 = 0.4;
+
 /// An object without a shape, or with one that is not loaded. A few lines stand for it.
 #[derive(Clone)]
 pub struct Empty {
@@ -192,8 +196,10 @@ pub const HOLD: Duration = Duration::from_millis(100);
 impl Parts {
     /// What has to be worked out to draw a scene.
     pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
-        let seen = seen(scene, time).filter(|(_, object)| object.unloaded().is_none());
-        let nodes: Vec<&Name> = seen.filter_map(|(_, object)| object.node()).collect();
+        let nodes: Vec<&Name> = seen(scene, time)
+            .filter(|(_, object)| object.unloaded().is_none())
+            .filter_map(|(_, object)| shape_node(scene, object))
+            .collect();
         let mut known = HashSet::new();
         // always in the same order, so it is quick to see that the same is wanted
         nodes.into_iter().filter(|node| known.insert(*node)).map(want).collect()
@@ -665,7 +671,7 @@ impl Stand {
         let one = |id: &Name| {
             let (place, origin) = stand.world_and_origin(id).unwrap_or((Matrix::NONE, [0.0; 3]));
             let object = stand.object(id).unwrap_or_default();
-            if let Some(around) = object.unloaded().filter(|_| object.node().is_some()) {
+            if let Some(around) = object.unloaded().filter(|_| shape_node(scene, &object).is_some()) {
                 let [low, high] = around.unwrap_or([[-0.5; 3], [0.5; 3]]);
                 let half = |k: usize| (high[k] - low[k]) / 2.0;
                 let inner = Matrix {
@@ -680,7 +686,8 @@ impl Stand {
                     selectable: selectable(&object),
                 });
             }
-            if object.node().is_some() {
+            let camera = object.node().is_some();
+            if shape_node(scene, &object).is_some() {
                 return Stand::Shape(place, origin);
             }
             let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
@@ -688,13 +695,23 @@ impl Stand {
             Stand::Empty(Empty {
                 object: id.clone(),
                 frame: stand.frame(id).unwrap_or(Matrix::NONE),
-                display: display.unwrap_or_default().into(),
-                size: number(object.setting("display_size")),
+                display: if camera { "CAMERA" } else { display.unwrap_or_default() }.into(),
+                size: if camera {
+                    CAMERA_SIZE
+                } else {
+                    number(object.setting("display_size"))
+                },
                 selectable: selectable(&object),
             })
         };
         ids.iter().map(one).collect()
     }
+}
+
+/// The node that makes an object's shape. A camera has none: lines stand for it, as for an empty.
+fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
+    let is_camera = |node: &&Name| scene.nodes().get(node).is_some_and(|node| *node.kind == *CAMERA);
+    object.node().filter(|node| !is_camera(node))
 }
 
 /// The objects that are not hidden then. By id, which is always the same order.

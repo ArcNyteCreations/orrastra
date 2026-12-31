@@ -4,6 +4,7 @@
 //! is drawn as triangles, lines and dots, as fine as its pixels can show and as the card has room for.
 
 mod body;
+mod camera;
 mod choose;
 mod engine;
 mod making;
@@ -16,6 +17,8 @@ mod small;
 mod surfaces;
 mod viewer;
 
+pub use camera::through;
+pub use orrastra_render::{Projection, View};
 pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed, UNLOADED};
 pub use pick::Region;
 pub use small::{Small, reach, small};

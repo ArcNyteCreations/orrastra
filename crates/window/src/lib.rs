@@ -6,6 +6,7 @@ mod addons;
 mod ai;
 mod ai_eyes;
 mod bars;
+mod cameras;
 mod dragging;
 mod files;
 mod form;
@@ -179,6 +180,8 @@ struct Inside {
     kept: HashMap<u64, Kept>,
     /// What was asked for last.
     wanted: Wanted,
+    /// The cameras that views look through, as they were asked for: the version of the scene, when, and which.
+    cameras_wanted: Option<(u64, Time, Vec<Name>)>,
     clock: time::Clock,
     told: Worked<Told>,
     /// How many objects the pattern that is being typed finds.
@@ -498,6 +501,7 @@ impl Window {
                 objects_for: (0, (0, String::new())),
                 parts: Worked::default(),
                 wanted: Wanted::default(),
+                cameras_wanted: None,
                 surfaces: Worked::default(),
                 clock: time::Clock::default(),
                 told: Worked::default(),

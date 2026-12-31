@@ -39,6 +39,7 @@ mod simulations;
 mod tools;
 mod town;
 mod trial;
+mod view_settings;
 mod worker;
 
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
@@ -80,6 +81,7 @@ pub use simulations::{Going, Simulating};
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool, round_to};
 pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};
+pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.
