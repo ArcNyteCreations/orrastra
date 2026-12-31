@@ -1101,9 +1101,9 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
                     step = last;
                     continue;
                 }
-                // along a seam, or where the value jumps, next to nothing is surely free, maybe all the way: see below
+                // Where the value jumps next to nothing is surely free, maybe all the way: see below. Not near a way out, or a thin gap is missed
                 last = max(min(-free, end - far), 0.5 * close);
-                leapt = last < LEAP && far >= careful && far + LEAP < end;
+                leapt = last < LEAP && free > 0.9 * v / now.grows && far >= careful && far + LEAP < end;
                 step = leapt ? LEAP : last;
                 far += step;
                 enters = far >= end;
