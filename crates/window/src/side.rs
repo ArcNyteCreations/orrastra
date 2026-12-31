@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{Ask, STEPS};
-use orrastra_nodes::Facts;
+use orrastra_nodes::{Facts, Time, places};
 use orrastra_scene::{
-    DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, kind, lengths,
-    object_settings, unit_settings,
+    Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, constraint_of,
+    kind, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -20,14 +20,20 @@ use crate::Inside;
 use crate::form::numeric;
 use crate::names;
 use crate::nodes::shade;
+use crate::rules::rule_id;
 use crate::same::{Named, Same};
+
+/// At the end of a row, for the mark that says whether it has keys.
+const MARK: f32 = 16.0;
 
 /// Whose setting it is.
 #[derive(Clone, Copy)]
-enum Of<'a> {
+pub(crate) enum Of<'a> {
     /// A step, and the object whose shape it is shown for.
     Node(&'a Name, &'a Arc<Node>, Option<&'a Name>),
     Object(&'a Name, &'a Arc<Object>),
+    /// A constraint of this object.
+    Rule(&'a Name, &'a Arc<Object>, &'a Constraint),
     Scene(&'a Scene),
 }
 
@@ -35,8 +41,16 @@ impl<'a> Of<'a> {
     fn id(self) -> &'a Name {
         static NONE: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| "".into());
         match self {
-            Of::Node(id, ..) | Of::Object(id, _) => id,
+            Of::Node(id, ..) | Of::Object(id, _) | Of::Rule(id, ..) => id,
             Of::Scene(_) => &NONE,
+        }
+    }
+
+    /// What scripts call a setting of it, or a number of one.
+    pub fn path(self, setting: &str) -> Name {
+        match self {
+            Of::Rule(.., c) => format!("constraints.{}.{setting}", c.id()).into(),
+            _ => setting.into(),
         }
     }
 
@@ -45,14 +59,15 @@ impl<'a> Of<'a> {
         match self {
             Of::Node(_, node, _) => node.locked(setting),
             Of::Object(_, o) => o.locked(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
-            Of::Scene(_) => false,
+            Of::Rule(..) | Of::Scene(_) => false,
         }
     }
 
-    fn driven(self, setting: &str) -> bool {
+    fn has_expression(self, setting: &str) -> bool {
         match self {
-            Of::Node(_, node, _) => node.is_driven(setting),
-            Of::Object(_, o) => o.is_driven(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
+            Of::Node(_, node, _) => node.has_expression(setting),
+            Of::Object(_, o) => o.has_expression(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
+            Of::Rule(_, o, _) => o.has_expression(&self.path(setting)),
             Of::Scene(_) => false,
         }
     }
@@ -70,6 +85,10 @@ enum Line<'a> {
     },
     /// A setting, or one number of one that has more than three.
     Set(Of<'a>, &'a Setting, Option<usize>),
+    /// The head of a constraint, and whether it is open.
+    Rule(&'a Name, &'a Constraint, bool),
+    /// Buttons under a Child Of, or the one for another constraint.
+    More(&'a Name, Option<&'a Constraint>),
     Note(String),
     /// One line of why a node has no result.
     Wrong(String, Color),
@@ -79,8 +98,8 @@ enum Line<'a> {
 impl Line<'_> {
     fn height(&self) -> f32 {
         match self {
-            Line::Head { .. } => 34.0,
-            Line::Set(..) => 28.0,
+            Line::Head { .. } | Line::Rule(..) => 34.0,
+            Line::Set(..) | Line::More(..) => 28.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
             Line::Gap => 8.0,
@@ -148,6 +167,8 @@ pub struct SettingsSheet {
     fields_of: Name,
     /// Whose setting is being typed: its id and its name.
     typed_for: Option<(Name, Name)>,
+    /// A constraint is on its way to this object, which had so many: the settings go to it once it is there.
+    pub adding: Option<(Name, usize)>,
 }
 
 impl SettingsSheet {
@@ -165,6 +186,7 @@ impl Default for SettingsSheet {
             fields: HashMap::new(),
             fields_of: "".into(),
             typed_for: None,
+            adding: None,
         }
     }
 }
@@ -275,6 +297,10 @@ impl Inside {
         side.cut_bottom(4.0);
 
         let told = self.told.get();
+        // all of it as it is at this frame
+        let whole = object.map(|(id, o)| (id, self.object_now(id, o)));
+        let object = whole.as_ref().map(|(id, o)| (*id, o));
+        let rules: Vec<Constraint> = object.map_or(vec![], |(_, o)| o.constraints().collect());
         let mut lines = Lines {
             wanted: half_width(&self.sheet.filter).to_lowercase(),
             changed: self.sheet.changed_only,
@@ -302,10 +328,11 @@ impl Inside {
             }
         }
         let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
-        for (i, step) in steps.iter().enumerate() {
-            let Some((id, node)) = scene.nodes().name(step).zip(scene.nodes().get(step)) else {
-                continue;
-            };
+        let whole = steps
+            .iter()
+            .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
+        let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
+        for (i, (id, node)) in steps.iter().enumerate() {
             let known = kind(&node.kind);
             let all = known.iter().flat_map(|k| &k.settings).collect();
             let before = lines.all.len();
@@ -313,10 +340,10 @@ impl Inside {
             let open = self.part(&mut lines, of, title(node), all, i < 2);
             if lines.all.len() > before {
                 let mut about = vec![];
-                if let Some((wrong, why)) = told.wrong.get(id) {
+                if let Some((wrong, why)) = told.wrong.get(*id) {
                     let why = fitted(ui, why, side.w - 36.0);
                     about.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
-                } else if let Some(facts) = told.facts.get(id) {
+                } else if let Some(facts) = told.facts.get(*id) {
                     about.push(Line::Note(size(facts, &self.unit("m"))));
                 }
                 lines.all.splice(before + 1..before + 1, about); // under its head
@@ -331,7 +358,7 @@ impl Inside {
                 }
             }
             if i == 0 && lines.all() {
-                let shapes = object.map(|(object, _)| shared(&scene, object, id, &self.unit("m")));
+                let shapes = object.map(|(object, _)| shared(&scene, self.time(), object, id, &self.unit("m")));
                 lines.all.extend(shapes.into_iter().flatten().map(Line::Note));
             }
             if lines.all.len() > before {
@@ -344,6 +371,7 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
+            self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
             }
@@ -365,9 +393,24 @@ impl Inside {
         }
         let lines = lines.all;
         let height = lines.iter().map(Line::height).sum();
+        let me = Id::of(("settings", &*whose));
+        if self.sheet.adding.as_ref().is_some_and(|(_, had)| rules.len() > *had) {
+            self.sheet.adding = None;
+            let last = lines.iter().rposition(|l| matches!(l, Line::Rule(..))).unwrap_or(0);
+            let from = lines[..last].iter().map(Line::height).sum::<f32>();
+            ui.scroll_to(me, side, from, from + side.h);
+            ui.again(0.0);
+        } else if self
+            .sheet
+            .adding
+            .as_ref()
+            .is_some_and(|(id, _)| object.is_none_or(|o| o.0 != id))
+        {
+            self.sheet.adding = None;
+        }
         // Tab has to reach what is out of sight
         let tabs = ui.keys.iter().any(|k| k.key == "Tab");
-        ui.scroll(Id::of(("settings", &*whose)), side, height, |ui, mut y| {
+        ui.scroll(me, side, height, |ui, mut y| {
             let seen = ui.clipped();
             for line in &lines {
                 let r = rect(side.x + 8.0, y, side.w - 20.0, line.height());
@@ -398,6 +441,13 @@ impl Inside {
                             ui.again(0.0);
                         }
                     }
+                    Line::Rule(object, c, open) => {
+                        if self.rule_head(ui, r, object, c, *open) {
+                            self.folded.insert(rule_id(object, c), !open);
+                            ui.again(0.0);
+                        }
+                    }
+                    Line::More(object, c) => self.rule_add(ui, r, *c, object),
                     Line::Set(of, s, n) => self.setting(ui, r, Id::of("settings"), *of, s, *n),
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
@@ -418,8 +468,14 @@ impl Inside {
         if !self.many() {
             return;
         }
+        // what differs has time to wait until it stands still
+        let time = match (&self.same_for.1, self.look.plays) {
+            (Some(last), true) => last.1,
+            _ => self.time(),
+        };
         let key = (
             self.now.version,
+            time,
             self.now.active.clone(),
             Arc::as_ptr(&self.now.picked).cast::<()>() as usize,
         );
@@ -428,8 +484,8 @@ impl Inside {
         }
         let state = self.now.clone();
         self.same
-            .keep_up(&self.desk, "Settings", (self.same_for.0, 0), move |_, job| {
-                Same::of(&state, job)
+            .keep_up(&self.desk, "Settings", (self.same_for.0, 0, 0), move |_, job| {
+                Same::of(&state, time, job)
             });
     }
 
@@ -592,6 +648,41 @@ impl Inside {
         !lines.all() || *self.folded.get(&head).unwrap_or(&usual)
     }
 
+    /// The lines of an object's constraints.
+    fn rules<'a>(&self, lines: &mut Lines<'a>, id: &'a Name, object: &'a Arc<Object>, all: &'a [Constraint]) {
+        for c in all {
+            let of = Of::Rule(id, object, c);
+            let title = c.kind().map_or("", |k| k.name);
+            let settings = c
+                .kind()
+                .into_iter()
+                .flat_map(|k| k.settings.iter().filter(|s| k.reads(&s.id, c)));
+            let settings: Vec<&Setting> = settings.collect();
+            let shown: Vec<&Setting> = settings
+                .iter()
+                .copied()
+                .filter(|s| self.fits(lines, of, title, s))
+                .collect();
+            lines.hidden += settings.len() - shown.len();
+            if !lines.all() && shown.is_empty() {
+                continue;
+            }
+            let open = self.is_open(rule_id(id, c), true, lines);
+            lines.all.push(Line::Rule(id, c, open));
+            if open {
+                shown.into_iter().for_each(|s| lines.set(of, s));
+                if c.kind().is_some_and(|k| k.id == "child_of") && lines.all() {
+                    lines.all.push(Line::More(id, Some(c)));
+                }
+            }
+            lines.all.push(Line::Gap);
+        }
+        if lines.all() || !lines.changed && "add constraint".contains(&lines.wanted) {
+            lines.all.push(Line::More(id, None));
+            lines.all.push(Line::Gap);
+        }
+    }
+
     /// The lines of one part. Whether it is open.
     fn part<'a>(&self, lines: &mut Lines<'a>, of: Of<'a>, title: &'a str, all: Vec<&'a Setting>, open: bool) -> bool {
         // folded by type, so that every Box is as the last one was left
@@ -614,15 +705,7 @@ impl Inside {
             open,
         });
         if open {
-            for s in shown {
-                match s.kind {
-                    // three stand beside each other
-                    Kind::Numbers(_) if s.wide() != 3 => {
-                        lines.all.extend((0..s.wide()).map(|n| Line::Set(of, s, Some(n))));
-                    }
-                    _ => lines.all.push(Line::Set(of, s, None)),
-                }
-            }
+            shown.into_iter().for_each(|s| lines.set(of, s));
         }
         open
     }
@@ -671,6 +754,7 @@ impl Inside {
                 return self.now.scene.dimensions(object).map(Value::from);
             }
             Of::Object(_, object) => object.setting(&s.id),
+            Of::Rule(.., c) => c.setting(&s.id),
             Of::Scene(scene) => return Some(scene.unit_setting(s).clone()),
         };
         Some(now.unwrap_or(&s.default).clone())
@@ -713,7 +797,7 @@ impl Inside {
                 return;
             }
             Of::Object(..) if many => ("set_object_param", vec![("object", names(&self.now.picked))]),
-            Of::Object(id, _) => ("set_object_param", vec![("object", one(id))]),
+            Of::Object(id, _) | Of::Rule(id, ..) => ("set_object_param", vec![("object", one(id))]),
             Of::Node(id, _, Some(_)) if many => (
                 "set_node_param",
                 vec![("node", one(id)), ("objects", names(&self.now.picked))],
@@ -732,12 +816,12 @@ impl Inside {
 
     /// Does what the person did to one number of a setting.
     fn change(&mut self, ui: &mut Ui, id: Id, of: Of, s: &Setting, i: usize, change: Change) {
-        let mut params = vec![s.channel(i)];
+        let mut params = vec![of.path(&s.channel(i))];
         for id in &change.also {
             params.extend(self.sheet.fields.get(id).filter(|p| !params.contains(p)).cloned());
         }
         let all = !ui.input.alt;
-        let several = params.len() > 1 || all && self.many() && !matches!(of, Of::Scene(_));
+        let several = params.len() > 1 || all && self.many() && !matches!(of, Of::Scene(_) | Of::Rule(..));
         let drag = change.drag;
         let set = |params: &[Name], value: Value, how: &str| self.set(of, params, value, how, drag, all);
         match change.what {
@@ -766,7 +850,7 @@ impl Inside {
                     );
                     return;
                 }
-                let params: Vec<Name> = (from..from + all.len()).map(|i| s.channel(i)).collect();
+                let params: Vec<Name> = (from..from + all.len()).map(|i| of.path(&s.channel(i))).collect();
                 set(&params, Value::List(all.into_iter().map(Value::from).collect()), "set");
             }
             What::Back => drag.into_iter().for_each(|d| self.desk.take_back(d)),
@@ -778,8 +862,10 @@ impl Inside {
     fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
         let known = self.value(of, s);
         let now = known.clone().unwrap_or(s.default.clone());
-        let id = at.and(("set", matches!(of, Of::Node(..)), of.id(), &*s.id, n));
+        let id = at.and(("set", matches!(of, Of::Node(..)), of.id(), &*of.path(&s.id), n));
         let mut row = r.shrink(6.0, 1.0);
+        let mark = row.cut_right(MARK).center(14.0, 14.0);
+        self.key_mark(ui, r, mark, of, s, n);
         let three = s.wide() == 3 && matches!(s.kind, Kind::Numbers(_));
         let title = row.left(if three { row.w * 0.3 } else { row.w * 0.42 });
         row.left(6.0);
@@ -799,7 +885,7 @@ impl Inside {
         let locked = of.locked(&s.id);
         let off = match () {
             () if locked => Some("It is locked. Right-click it to unlock it"),
-            () if of.driven(&s.id) => Some("It has keys or an expression, which would change it back"),
+            () if of.has_expression(&s.id) => Some("It has an expression, which would change it back"),
             () if known.is_none() => Some("How big this is isn't known yet"),
             () => None,
         };
@@ -815,7 +901,7 @@ impl Inside {
         let unit = shown_unit(&units, &s.unit);
         if ui.over(r) && !ui.is_typing() {
             let part = n.unwrap_or(((ui.mouse().map_or(0.0, |m| m[0] - row.x) / row.w * 3.0).max(0.0) as usize).min(2));
-            ui.tip(id.and("tip"), r, true, &tip(s, part, &now, unit, any, off));
+            ui.tip(id.and("tip"), r, true, &tip(of, s, part, &now, unit, any, off));
         }
         let on_title = ui.over(title);
         self.setting_menu(ui, r, id, of, s, n, &now, off, unit);
@@ -838,7 +924,7 @@ impl Inside {
                     name: Some(title),
                     ..numeric(range, i)
                 };
-                self.sheet.fields.insert(id, s.channel(i));
+                self.sheet.fields.insert(id, of.path(&s.channel(i)));
                 if let Some(change) = ui.number(id, row, &label, x.unwrap_or_default(), &how) {
                     self.change(ui, id, of, s, i, change);
                 }
@@ -851,14 +937,7 @@ impl Inside {
                         ui.asks.copy = Some(exact(&now, unit));
                     }
                     if on_title && ui.key("Backspace") && off.is_none() {
-                        self.set(
-                            of,
-                            std::slice::from_ref(&s.id),
-                            Value::Null,
-                            "default",
-                            None,
-                            !ui.input.alt,
-                        );
+                        self.set(of, &[of.path(&s.id)], Value::Null, "default", None, !ui.input.alt);
                     }
                     if on_title && ui.key("Ctrl+V") && off.is_none() {
                         ui.paste_into(id.and(0));
@@ -874,7 +953,7 @@ impl Inside {
                         along: if i == 0 { &along } else { &[] },
                         ..numeric(range, i)
                     };
-                    self.sheet.fields.insert(me, s.channel(i));
+                    self.sheet.fields.insert(me, of.path(&s.channel(i)));
                     if let Some(change) = ui.number(me, field, &format!("{label} {}", axis(s, i)), x, &how) {
                         self.change(ui, me, of, s, i, change);
                     }
@@ -888,11 +967,11 @@ impl Inside {
                         // one color for all of them, not one number for each
                         What::Row(all) => {
                             let value = Value::List([Value::List(all.into_iter().map(Value::from).collect())].into());
-                            let ids = std::slice::from_ref(&s.id);
+                            let ids = &[of.path(&s.id)];
                             self.set(of, ids, value, "set", change.drag, !ui.input.alt);
                         }
                         What::Default => {
-                            let ids = std::slice::from_ref(&s.id);
+                            let ids = &[of.path(&s.id)];
                             self.set(of, ids, Value::Null, "default", None, !ui.input.alt);
                         }
                         What::Back => change.drag.into_iter().for_each(|d| self.desk.take_back(d)),
@@ -931,7 +1010,7 @@ impl Inside {
         differs: &dyn Fn(usize) -> bool,
     ) {
         let all = !ui.input.alt;
-        let mine = std::slice::from_ref(&s.id);
+        let mine = &[of.path(&s.id)];
         if ui.over(row) && !ui.is_typing() && !ui.something_open() {
             if ui.key("Backspace") {
                 self.set(of, mine, Value::Null, "default", None, all);
@@ -950,7 +1029,7 @@ impl Inside {
             Kind::Switch => {
                 let on = *now == Value::Bool(true);
                 if ui.check(id, row, label, on) {
-                    self.switch(ui, of, s.id.clone(), !on);
+                    self.switch(ui, of, of.path(&s.id), !on);
                 }
                 if differs(0) {
                     row.left(26.0);
@@ -973,7 +1052,7 @@ impl Inside {
                         short.to_owned()
                     };
                     if ui.toggle(id.and(i), row.left(w), &shown, &format!("{label} {short}"), on) {
-                        self.switch(ui, of, s.channel(i), !on);
+                        self.switch(ui, of, of.path(&s.channel(i)), !on);
                     }
                     row.left(4.0);
                 }
@@ -1009,7 +1088,7 @@ impl Inside {
                     lines: false,
                     framed: true,
                 };
-                self.sheet.fields.insert(id, s.id.clone());
+                self.sheet.fields.insert(id, of.path(&s.id));
                 if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.text_field(id, row, &written, how)
                     && text != written
                 {
@@ -1056,7 +1135,7 @@ impl Inside {
         // the name of an object is looked up where the scene is changed
         match s.refuses(&value) {
             Some(why) => ui.remark(id, &format!("{why}. What was copied is: {text}")),
-            None => self.set(of, std::slice::from_ref(&s.id), value, "set", None, !ui.input.alt),
+            None => self.set(of, &[of.path(&s.id)], value, "set", None, !ui.input.alt),
         }
     }
 
@@ -1074,7 +1153,7 @@ impl Inside {
         differs: bool,
     ) {
         let all = !ui.input.alt;
-        let mine = std::slice::from_ref(&s.id);
+        let mine = &[of.path(&s.id)];
         let object = now.text().filter(|t| !t.is_empty());
         let dropper = row.cut_right(26.0);
         let takes = self.dropper.as_ref().is_some_and(|d| d.field == id);
@@ -1083,7 +1162,7 @@ impl Inside {
             self.dropper = (!takes).then(|| Dropper {
                 field: id,
                 object: of.id().clone(),
-                setting: s.id.clone(),
+                setting: of.path(&s.id),
                 name: s.name.clone(),
             });
         }
@@ -1122,7 +1201,7 @@ impl Inside {
         }
         let (scene, wanted) = (self.now.scene.clone(), query.clone());
         self.named
-            .keep_up(&self.desk, "Names", (self.named_for.0, 0), move |_, job| {
+            .keep_up(&self.desk, "Names", (self.named_for.0, 0, 0), move |_, job| {
                 Named::find(&scene, wanted, job)
             });
         let named = self.named.get();
@@ -1169,7 +1248,7 @@ impl Inside {
                 Value::Text(object.clone()),
                 "set",
                 None,
-                true,
+                constraint_of(&dropper.setting).is_none(), // that is this object's alone
             );
         }
         true
@@ -1192,7 +1271,8 @@ impl Inside {
         let menu = id.and("menu");
         if ui.asks_menu(menu, r) {
             // over one of three numbers, it is about that one
-            let fields = r.shrink(6.0, 1.0);
+            let mut fields = r.shrink(6.0, 1.0);
+            fields.cut_right(MARK);
             let x = (ui.start[0] - fields.x) / fields.w;
             let on_one = matches!(s.kind, Kind::Numbers(_)) && s.wide() == 3 && x > 0.3;
             self.menu_part = n.or(on_one.then_some((((x - 0.3) / 0.7 * 3.0) as usize).min(2)));
@@ -1208,7 +1288,7 @@ impl Inside {
         let several = s.wide() > 1 && !matches!(s.kind, Kind::Color(_));
         let single = (!self.many()).then_some("Only one object is picked");
         let same = (*now == s.default && s.id != DIMENSIONS.id).then_some("It is as usual");
-        let can_lock = !matches!(of, Of::Scene(_)) && s.id != DIMENSIONS.id;
+        let can_lock = !matches!(of, Of::Scene(_) | Of::Rule(..)) && s.id != DIMENSIONS.id;
         let target = now.text().filter(|t| self.now.scene.objects().get(t).is_some());
         let mut items = vec![];
         let mut add = |what: Do, text, help, keys, off, line| {
@@ -1256,7 +1336,7 @@ impl Inside {
             );
         }
         add(Do::Paste, "Paste", "One value, or all of them", "Ctrl+V", off, false);
-        if !matches!(of, Of::Scene(_)) {
+        if !matches!(of, Of::Scene(_) | Of::Rule(..)) {
             let help = "Gives every picked object this value";
             add(Do::Share, "Copy to Selected", help, "", single, false);
         }
@@ -1273,10 +1353,10 @@ impl Inside {
         let shown: Vec<Item> = items.iter().map(|(_, i)| i.clone()).collect();
         let Some(chosen) = ui.menu(menu, &shown) else { return };
         let all = !ui.input.alt;
-        let mine = std::slice::from_ref(&s.id);
+        let mine = &[of.path(&s.id)];
         match items[chosen].0 {
             Do::Reset(part) => {
-                let param = part.map_or(s.id.clone(), |i| s.channel(i));
+                let param = of.path(&part.map_or(s.id.clone(), |i| s.channel(i)));
                 self.set(of, &[param], Value::Null, "default", None, all);
             }
             Do::Copy(part) => {
@@ -1303,7 +1383,7 @@ impl Inside {
                     self.select(&[target.into()], "new");
                 }
             }
-            Do::Script => ui.asks.copy = Some(part.map_or(s.id.clone(), |i| s.channel(i)).to_string()),
+            Do::Script => ui.asks.copy = Some(of.path(&part.map_or(s.id.clone(), |i| s.channel(i))).to_string()),
         }
     }
 
@@ -1312,7 +1392,7 @@ impl Inside {
         let what = [("param", one(setting)), ("on", on.into())];
         let many = all && self.many();
         let (id, whose) = match of {
-            Of::Scene(_) => return,
+            Of::Scene(_) | Of::Rule(..) => return,
             Of::Object(..) if many => ("lock_object_param", vec![("object", names(&self.now.picked))]),
             Of::Object(id, _) => ("lock_object_param", vec![("object", one(id))]),
             Of::Node(id, _, Some(_)) if many => (
@@ -1359,7 +1439,17 @@ struct Lines<'a> {
     all: Vec<Line<'a>>,
 }
 
-impl Lines<'_> {
+impl<'a> Lines<'a> {
+    fn set(&mut self, of: Of<'a>, s: &'a Setting) {
+        match s.kind {
+            // three stand beside each other
+            Kind::Numbers(_) if s.wide() != 3 => {
+                self.all.extend((0..s.wide()).map(|n| Line::Set(of, s, Some(n))));
+            }
+            _ => self.all.push(Line::Set(of, s, None)),
+        }
+    }
+
     /// Nothing is filtered.
     fn all(&self) -> bool {
         self.wanted.is_empty() && !self.changed
@@ -1384,7 +1474,7 @@ pub fn title(node: &Node) -> &str {
 }
 
 /// What a person calls one number of several.
-fn axis(s: &Setting, i: usize) -> String {
+pub fn axis(s: &Setting, i: usize) -> String {
     let channel = s.channel(i);
     channel.rsplit('.').next().unwrap_or_default().to_uppercase()
 }
@@ -1431,7 +1521,7 @@ fn exact(value: &Value, unit: Unit) -> String {
 }
 
 /// All there is to say about a setting.
-fn tip(s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool, off: Option<&str>) -> String {
+fn tip(of: Of, s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool, off: Option<&str>) -> String {
     let mut lines = vec![s.name.to_string()];
     lines.extend(s.help.lines().map(str::to_owned));
     if differs {
@@ -1458,7 +1548,7 @@ fn tip(s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool, off: Op
     } else {
         s.id.clone()
     };
-    lines.push(format!("In scripts: {part}"));
+    lines.push(format!("In scripts: {}", of.path(&part)));
     lines.extend(off.map(str::to_owned));
     lines.join("\n")
 }
@@ -1504,6 +1594,9 @@ fn about(scene: &Scene, object: &Object, part: &str) -> Vec<String> {
         if let Some(parent) = object.parent().filter(|p| scene.objects().get(p).is_some()) {
             all.push(format!("As seen from its parent, {}", scene.label(parent)));
         }
+        if object.constraints().any(|c| !c.muted()) {
+            all.push("Its constraints move it on from here".into());
+        }
         if object.transform().slant != STILL {
             all.push("Slanted too, by a parent it had. Clear Scale takes that away".into());
         }
@@ -1512,13 +1605,13 @@ fn about(scene: &Scene, object: &Object, part: &str) -> Vec<String> {
 }
 
 /// What someone who changes the shape of an object has to know.
-fn shared(scene: &Scene, id: &Name, node: &Name, unit: &Unit) -> Vec<String> {
+fn shared(scene: &Scene, time: Time, id: &Name, node: &Name, unit: &Unit) -> Vec<String> {
     let mut all = vec![];
     let many = scene.objects_of(node).count();
     if many > 1 {
         all.push(format!("{many} objects share this shape and change together"));
     }
-    if let Some(place) = scene.world(id) {
+    if let Some(place) = places(scene, time).world(id) {
         let size = lengths(&place.turn).map(|x| (x * 1e4).round() / 1e4);
         if size != [1.0; 3] {
             let [x, y, z] = size;

@@ -14,10 +14,12 @@ mod overlays;
 mod panels;
 mod pen;
 mod preferences;
+mod rules;
 mod same;
 mod script;
 mod search;
 mod side;
+mod time;
 mod view;
 mod view_pen;
 
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Editor, Job, Look, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Where,
+    Args, Command, Desk, Drag, Editor, Job, Look, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where,
     command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
@@ -134,8 +136,9 @@ struct Inside {
     placed: HashMap<u32, Placed>,
     /// What each panel remembers. The fields after it are that of the panel being drawn.
     kept: HashMap<u64, Kept>,
-    /// The version that was asked for last, and the nodes.
-    wanted: (u64, Vec<Name>),
+    /// The version that was asked for last, its moment, and the nodes.
+    wanted: (u64, Time, Vec<Name>),
+    clock: time::Clock,
     told: Worked<Told>,
     nodes: Nodes,
     sheet: SettingsSheet,
@@ -179,7 +182,7 @@ struct Inside {
     units: orrastra_scene::Units,
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
-    same_for: (u64, Option<(u64, Option<orrastra_scene::Name>, usize)>),
+    same_for: (u64, Option<same::Asked>),
     /// The objects a field that takes one offers, for a version and a query.
     named: Worked<Named>,
     named_for: (u64, (u64, String)),
@@ -232,8 +235,8 @@ enum At {
 
 /// Something a job works out from the scene, a moment behind it.
 struct Worked<T> {
-    /// Of the scene, and what else it is made from.
-    version: (u64, u64),
+    /// Of the scene, what else it is made from, and the frame.
+    version: (u64, u64, u64),
     done: Arc<Mutex<Arc<T>>>,
     /// A job holds this too until it is over.
     works: Arc<()>,
@@ -293,7 +296,7 @@ impl Told {
 impl<T: Default + Send + Sync + 'static> Default for Worked<T> {
     fn default() -> Self {
         Worked {
-            version: (0, 0),
+            version: (0, 0, 0),
             done: Arc::default(),
             works: Arc::default(),
         }
@@ -306,7 +309,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
     }
 
     /// Whether what is there is of this version.
-    fn is_done(&self, version: (u64, u64)) -> bool {
+    fn is_done(&self, version: (u64, u64, u64)) -> bool {
         self.version == version && Arc::strong_count(&self.works) == 1
     }
 
@@ -316,7 +319,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         &mut self,
         desk: &Desk,
         name: &str,
-        version: (u64, u64),
+        version: (u64, u64, u64),
         work: impl FnOnce(&T, &Job) -> Result<T> + Send + 'static,
     ) {
         if self.version == version || Arc::strong_count(&self.works) > 1 {
@@ -400,7 +403,8 @@ impl Window {
                 objects_for: (0, (0, String::new())),
                 reading: desk.reading(),
                 parts: Worked::default(),
-                wanted: (0, vec![]),
+                wanted: (0, Time::default(), vec![]),
+                clock: time::Clock::default(),
                 told: Worked::default(),
                 nodes: Nodes::default(),
                 hand: navigate::Hand::default(),
@@ -719,22 +723,26 @@ impl Inside {
         if !Arc::ptr_eq(&reading, &self.reading) {
             self.desk.used(std::mem::replace(&mut self.reading, reading));
         }
+        self.keep_time(ui);
         let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
-        let (number, time) = (self.now.version, Time::first(&scene));
-        if self.wanted.0 != number {
+        let (number, time) = (self.now.version, self.time());
+        let new = (self.wanted.0, self.wanted.1) != (number, time);
+        if new {
             let held = ui.held(Button::Left);
             let urgency = if held { Urgency::Hand } else { Urgency::View };
-            engine.want("view", number, &scene, time, urgency, Parts::wants);
+            engine.want("view", number, &scene, time, urgency, move |scene| {
+                Parts::wants(scene, time)
+            });
         }
         let shown = self.nodes_shown();
-        if self.wanted.0 != number || self.wanted.1 != shown {
+        if new || self.wanted.2 != shown {
             let nodes = shown.clone();
             engine.want("picked", number, &scene, time, Urgency::Panel, |_| {
                 nodes.into_iter().map(|node| Want { node, facts: true }).collect()
             });
         }
-        self.wanted = (number, shown);
-        let version = (number, engine.number());
+        self.wanted = (number, time, shown);
+        let version = (number, engine.number(), time.frame.to_bits());
         let of = (scene.clone(), engine.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
         if let Some(left) = held.filter(|left| !left.is_zero()) {
@@ -742,9 +750,13 @@ impl Inside {
         }
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
-        let version = (number, version.1 * 2 + u64::from(held == Some(Duration::ZERO)));
+        let version = (
+            number,
+            version.1 * 2 + u64::from(held == Some(Duration::ZERO)),
+            version.2,
+        );
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            Parts::of(&scene, &engine.results("view"), old, || job.check())
+            Parts::of(&scene, time, &engine.results("view"), old, || job.check())
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
@@ -772,11 +784,22 @@ impl Inside {
         let whole = rect(0.0, 0.0, w, h);
         ui.fill(whole, t::APP, 0.0);
         let mut rest = whole.inside(5.0);
+        if !self.look.preferences {
+            self.page_in = None;
+        } else if self.window == self.front && self.page_in.is_none_or(|w| w != 0 && self.layout.room(w).is_none()) {
+            let fits = w >= 640.0; // like the least the main window can be
+            self.page_in = Some(if fits { self.window } else { 0 });
+        }
+        let low = h < 320.0; // the panels need the room more than the time does
         if self.window == 0 {
-            self.top_bar(ui, rest.top(44.0));
+            self.top_bar(ui, rest.top(44.0), low);
             self.bottom_bar(ui, rest.cut_bottom(42.0));
             rest.top(3.0);
             rest.cut_bottom(3.0);
+            if !self.on_page() && !low {
+                self.time_bar(ui, rest.cut_bottom(40.0));
+                rest.cut_bottom(3.0);
+            }
             if self.look.tools {
                 self.tool_column(ui, rest.left(44.0));
                 rest.left(3.0);
@@ -785,12 +808,6 @@ impl Inside {
         }
         if self.window == self.front {
             self.message_clicked(ui);
-        }
-        if !self.look.preferences {
-            self.page_in = None;
-        } else if self.window == self.front && self.page_in.is_none_or(|w| w != 0 && self.layout.room(w).is_none()) {
-            let fits = w >= 640.0; // like the least the main window can be
-            self.page_in = Some(if fits { self.window } else { 0 });
         }
         if self.on_page() {
             self.placed.remove(&self.window);
@@ -947,8 +964,14 @@ impl Inside {
             if numbers && digits {
                 continue; // they turn the view
             }
-            let mut pressed =
-                |k: &str| !k.is_empty() && ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
+            // in the Houdini way Space and a button turn the view
+            let turns = at == Where::View && self.look.navigation.ways == Ways::Houdini;
+            let mut pressed = |k: &str| {
+                if turns && k == "Space" {
+                    return false;
+                }
+                !k.is_empty() && ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""))
+            };
             let Some(key) = chosen.keys(command).iter().position(|k| here && pressed(k)) else {
                 continue;
             };

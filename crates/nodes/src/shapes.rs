@@ -7,7 +7,7 @@ use anyhow::{Result, bail, ensure};
 use orrastra_field::{Bend, Contour, Join, Pulled, Shape, ShapeKind};
 use orrastra_scene::Value;
 
-use crate::{Call, Data, NodeCode, Reads, Sort};
+use crate::{Call, Data, NodeCode, Sort};
 
 const fn quick(of: &'static str, work: fn(&Call) -> Result<Vec<Data>>) -> NodeCode {
     NodeCode {
@@ -47,10 +47,6 @@ pub(crate) const CODES: &[NodeCode] = &[
         let flat = call.word("edge_style") == "flat";
         pulled(call, Contour::Circle, [r, r], tall, Bend { size, flat })
     }),
-    NodeCode {
-        reads: &[Reads::Time],
-        ..quick("field_move", animated)
-    },
     quick("field_outline", outline),
     quick("field_sphere", |call| {
         let r = call.number("radius");
@@ -102,25 +98,6 @@ fn about(pivot: [f64; 3], degrees: [f64; 3], size: f64, by: [f64; 3]) -> [f64; 3
         let p: f64 = (0..3).map(|k| turned[k][i] * pivot[k]).sum();
         by[i] + pivot[i] - (0.0 + p * size)
     })
-}
-
-/// On its way it is shown as if it went straight and steadily.
-fn animated(call: &Call) -> Result<Vec<Data>> {
-    let of = call.shape("field")?;
-    let time = call.time();
-    let long = (time.fps * call.number("seconds")).max(1e-6);
-    let on = ((time.frame - call.number("start_frame")) / long).clamp(0.0, 1.0);
-    let still = on == 0.0 || on == 1.0 && call.word("repeat") == "once";
-    let partly = !still || call.word("face") != "no" || call.number("bob") != 0.0;
-    let [start, end, pivot, turn] = ["start", "end", "pivot", "turn"].map(|id| call.numbers::<3>(id));
-    let degrees = turn.map(|d| d * on);
-    let turned = orrastra_field::turned(degrees);
-    let at = std::array::from_fn(|i| {
-        let p: f64 = (0..3).map(|k| turned[k][i] * pivot[k]).sum();
-        start[i] + (end[i] - start[i]) * on - (0.0 + p * 1.0)
-    });
-    let size = 1.0;
-    made(ShapeKind::Placed { at, degrees, size, of }, partly)
 }
 
 /// What a text setting holds that is a list written out.

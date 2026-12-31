@@ -33,6 +33,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
     Some(match id {
         "toggle_tools" => look.tools,
         "toggle_meter" => look.meter,
+        "play" => look.plays,
         _ => return is_on_in_view(look, id),
     })
 }
@@ -373,8 +374,10 @@ impl Inside {
         }
     }
 
-    pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect) {
-        const MENUS: [&str; 5] = ["File", "Edit", "Script", "Window", "Help"];
+    /// With the menu of the bar for time, where that has no room.
+    pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect, time: bool) {
+        const MENUS: [&str; 6] = ["Animation", "File", "Edit", "Script", "Window", "Help"];
+        let all = if time { &MENUS[..] } else { &MENUS[1..] };
         ui.fill(bar, t::HEADER, t::PANEL_RADIUS);
         let bar = bar.shrink(6.0, 0.0);
         let mut right = bar;
@@ -389,14 +392,14 @@ impl Inside {
             .map(|n| (ui.width(n, Face::Plain, t::BODY) + 28.0).clamp(92.0, 220.0) + 4.0)
             .collect();
         const MORE: f32 = 34.0; // the button after them
-        let (tabs, menus) = (wide.iter().sum::<f32>() + MORE, self.wide(ui, &MENUS));
+        let (tabs, menus) = (wide.iter().sum::<f32>() + MORE, self.wide(ui, all));
         // where there is no room for the tabs they are one list, and after that the menus are one too
         const LIST: f32 = 150.0;
         let folded = menus + tabs + 10.0 > right.w;
         let tabs = if folded { LIST + MORE } else { tabs };
         let mut left = right;
         left.w = (right.w - tabs - 10.0).max(36.0);
-        self.menus(ui, &mut left, &MENUS);
+        self.menus(ui, &mut left, all);
         left.left(10.0);
         // they are in the middle, and stay there however long the name is
         let mut middle = bar.center(tabs, bar.h);

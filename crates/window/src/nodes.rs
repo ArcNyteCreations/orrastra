@@ -296,7 +296,7 @@ impl Inside {
         let reading = self.reading.clone();
         let drawn = reading.clone();
         self.node_sheet
-            .keep_up(&self.desk, "Nodes", (reading.version, 0), move |_, job| {
+            .keep_up(&self.desk, "Nodes", (reading.version, 0, 0), move |_, job| {
                 draw(&drawn, job)
             });
         let fresh = self.nodes.zoom == 0.0;

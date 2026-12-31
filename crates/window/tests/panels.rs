@@ -129,6 +129,12 @@ fn a_panel_has_a_window_of_its_own_and_comes_back() {
     let alone = place(&s, "Settings");
     assert!(alone.w > there.size[0] - 12.0 && alone.h > there.size[1] - 12.0);
     Camera::new(&s).save(&mut s, "beside");
+    // a frame that is gone to in one window is told to the others
+    let arranged = s.window.arranged();
+    s.key("Right");
+    s.step(vec![]);
+    assert_eq!(s.window.look().time, Some(1.0));
+    assert!(s.window.arranged() != arranged);
 
     // the next sitting has it again
     s.window.keep();
@@ -181,7 +187,11 @@ fn everything_is_reached_in_a_small_window() {
         assert!(whole.both(&r).w >= r.w && whole.both(&r).h >= r.h, "{panel}: {r:?}");
     }
     let all = s.tree.iter().flat_map(|t| &t.nodes).filter_map(|n| n.1.label());
-    let menus: Vec<String> = all.filter(|l| l.ends_with(", Help")).map(String::from).collect();
+    // the bar for time has no room, but its menu is among them
+    let menus: Vec<String> = all
+        .filter(|l| l.starts_with("Animation, File"))
+        .map(String::from)
+        .collect();
     s.click_on(&menus[0]);
     s.step(vec![]);
     camera.save(&mut s, "small-menu");

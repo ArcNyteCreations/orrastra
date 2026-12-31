@@ -36,7 +36,10 @@ fn rest(s: &mut Stage) {
 fn at(s: &Stage, object: usize) -> [f64; 3] {
     let now = s.now();
     let (id, _) = now.scene.objects().iter().nth(object).unwrap();
-    now.scene.frame(id).unwrap().at
+    orrastra_nodes::places(&now.scene, orrastra_nodes::Time::default())
+        .frame(id)
+        .unwrap()
+        .at
 }
 
 #[test]

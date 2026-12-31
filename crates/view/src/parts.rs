@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From shapes to what is drawn.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,8 +11,8 @@ use orrastra_field::{
     Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, turned,
 };
 use orrastra_geometry::Geometry;
-use orrastra_nodes::{Data, Outcome, Results, Want};
-use orrastra_scene::{Matrix, Name, Object, Places, Scene, V3, Value};
+use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
+use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::{Body, Round, RoundKind};
 use crate::mesh::Mesh;
@@ -97,35 +98,42 @@ pub const HOLD: Duration = Duration::from_millis(100);
 
 impl Parts {
     /// What has to be worked out to draw a scene.
-    pub fn wants(scene: &Scene) -> Vec<Want> {
-        let nodes: HashSet<&Name> = seen(scene).filter_map(|(_, object)| object.node()).collect();
+    pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
+        let nodes: HashSet<&Name> = seen(scene, time).filter_map(|(_, object)| object.node()).collect();
         nodes.into_iter().map(want).collect()
     }
 
-    /// What a scene looks like, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
+    /// What a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
     /// for up to [`HOLD`] all of it, see [`Parts::waits`]. `stop` is asked now and then.
-    pub fn of(scene: &Scene, results: &Results, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
+    pub fn of(
+        scene: &Scene,
+        time: Time,
+        results: &Results,
+        old: &Parts,
+        stop: impl Fn() -> Result<()>,
+    ) -> Result<Parts> {
         let known = old.shapes.values().flat_map(|s| &s.bodies);
         let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
         let mut all = Vec::with_capacity(old.all.len());
         let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
-        let mut stand = Places::new(scene);
-        let of_now = scene.differs(&results.scene).is_empty();
+        let mut stand = places(scene, time);
+        let of_now = results.time == time && scene.differs(&results.scene).is_empty();
         let mut waits = false;
         let selectable = scene.all_shown("selectable");
-        for (i, (id, object)) in seen(scene).enumerate() {
+        for (i, (id, object)) in seen(scene, time).enumerate() {
             if i % 256 == 0 {
                 stop()?;
             }
             let Some(node) = object.node() else {
+                let object = stand.object(id).unwrap_or(Cow::Borrowed(object));
                 let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
                 let display = object.setting("display_type").and_then(Value::text);
                 empties.push(Empty {
                     object: id.clone(),
-                    frame: stand.frame(id, object),
+                    frame: stand.frame(id).unwrap_or(Matrix::NONE),
                     display: display.unwrap_or_default().into(),
                     size: number(object.setting("display_size")),
-                    selectable: selectable(object),
+                    selectable: selectable(&object),
                 });
                 continue;
             };
@@ -135,7 +143,7 @@ impl Parts {
                 Some(outcome) => outcome.wrong.is_none() && (!of_now || outcome.old || outcome.data.is_none()),
                 None => true,
             };
-            let place = stand.world(id, object);
+            let place = stand.world(id).unwrap_or(Matrix::NONE);
             waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
                 Some(shape) => shape.clone(),
@@ -263,10 +271,11 @@ impl Parts {
     }
 }
 
-/// The objects that are not hidden. By id, which is always the same order.
-fn seen(scene: &Scene) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+/// The objects that are not hidden then. By id, which is always the same order.
+fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
     let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
-    all.filter(move |(_, object)| shown(object))
+    let now = at(time).object;
+    all.filter(move |(id, object)| shown(&now(scene, id, object, time)))
 }
 
 fn want(node: &Name) -> Want {
