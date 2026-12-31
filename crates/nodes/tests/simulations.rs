@@ -140,6 +140,29 @@ fn two_that_touch_share_one_world() {
     assert_eq!(film(&works, &scene, "a end", 1..=12), before);
 }
 
+/// Playing goes no further than the frames that are there, so for no moment may it look as if there were no simulation.
+#[test]
+fn which_simulations_there_are_is_known_at_any_moment() {
+    let works = Works::new(2, 1 << 28, &[]);
+    let scene = two(true);
+    let _ = frame(&works, &scene, "a end", 9.0);
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|all| {
+        let asks = all.spawn(|| {
+            for i in 0..300 {
+                let _ = frame(&works, &scene, "a end", f64::from(i % 20));
+            }
+            over.store(true, Ordering::Relaxed);
+        });
+        let (mut asked, mut none) = (0, 0);
+        while !over.load(Ordering::Relaxed) && !asks.is_finished() {
+            asked += 1;
+            none += usize::from(works.engine.runs_of("test").is_empty());
+        }
+        assert_eq!(none, 0, "of {asked}");
+    });
+}
+
 #[test]
 fn a_changed_setting_never_shows_an_old_frame() {
     let works = Works::new(4, 1 << 30, &[]);

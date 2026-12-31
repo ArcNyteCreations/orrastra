@@ -227,7 +227,10 @@ struct Task {
 /// Someone who wants something.
 #[derive(Default)]
 struct Who {
+    /// None before the first, and while the next version is planned.
     plan: Option<Plan>,
+    /// The simulations in it, for while it is not here.
+    runs: Vec<Run>,
     /// The newest version, and before it an older one that is almost done.
     rounds: VecDeque<Round>,
     /// The last good result, and the round it is from.
@@ -365,7 +368,11 @@ impl Engine {
     fn plan_next(&self, name: &Name) {
         let next = lock(&self.0.asked).get_mut(name).and_then(|a| a.next.take());
         let Some(next) = next else { return };
-        let plan = self.state().whos.get_mut(name).and_then(|w| w.plan.take());
+        let plan = self.state().whos.get_mut(name).and_then(|who| {
+            let plan = who.plan.take()?;
+            who.runs = plan.runs();
+            Some(plan)
+        });
         let mut plan = match plan {
             Some(mut plan) => {
                 plan.go_to(next.scene.clone(), next.time);
@@ -545,11 +552,13 @@ impl Engine {
         }
     }
 
-    /// The simulations before what `who` wants, as they are in the newest version.
+    /// The simulations before what `who` wants, as they are in the newest version that is planned.
     pub fn runs_of(&self, who: &str) -> Vec<Run> {
         let state = self.state();
-        let plan = state.whos.get(who).and_then(|who| who.plan.as_ref());
-        plan.map(Plan::runs).unwrap_or_default()
+        let who = state.whos.get(who);
+        who.map_or(vec![], |who| {
+            who.plan.as_ref().map_or_else(|| who.runs.clone(), Plan::runs)
+        })
     }
 
     /// Where the frames of simulations are looked up.
