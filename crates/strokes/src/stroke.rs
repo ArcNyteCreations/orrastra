@@ -2,7 +2,7 @@
 //! A stroke as it is kept: where the hand led the brush, and all that is needed to lay the same dabs again.
 
 use anyhow::{Context, Result, bail, ensure};
-use orrastra_scene::{Map, STILL, Turn, V3, Value, back, base64, from_base64, minus, plus, unit};
+use orrastra_scene::{Map, STILL, Turn, V3, Value, base64, from_base64, lengths, minus, plus, unit, volume};
 
 use crate::Brush;
 
@@ -13,6 +13,8 @@ const MADE: i64 = 1;
 /// One press of the brush until it is let go. All of it is in the shape's own space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stroke {
+    /// The version of the code that makes its dabs. It stays what it was.
+    pub made: i64,
     /// The brush as it was then, in full.
     pub brush: Brush,
     /// It takes away what the brush would add.
@@ -172,6 +174,7 @@ impl Stroke {
     /// One that nothing was drawn with yet, seen from above.
     pub fn new(brush: Brush) -> Stroke {
         Stroke {
+            made: MADE,
             brush,
             invert: false,
             seed: 0,
@@ -186,7 +189,7 @@ impl Stroke {
     /// A stroke is in the file as a map: `made`, the brush, how it was drawn, and its points as one text.
     pub fn write(&self) -> Map {
         let mut all = Map::default();
-        all.set("made", MADE.into());
+        all.set("made", self.made.into());
         all.set("brush", Value::Map(self.brush.write()));
         if self.invert {
             all.set("invert", true.into());
@@ -237,11 +240,11 @@ impl Stroke {
     pub fn read(all: &Map) -> Result<Stroke> {
         let mut more = all.clone();
         let mut take = |name: &str| more.take(name);
-        match take("made") {
-            Some(Value::Int(1..=MADE)) => {}
+        let made = match take("made") {
+            Some(Value::Int(made @ 1..=MADE)) => made,
             Some(Value::Int(newer)) if newer > MADE => bail!("This stroke was made by a newer Orrastra"),
             _ => bail!("The stroke doesn't say which version made it"),
-        }
+        };
         let brush = take("brush");
         let brush = brush.as_ref().and_then(Value::map).context("The stroke has no brush")?;
         let place = |value: Value| {
@@ -274,7 +277,7 @@ impl Stroke {
                 let rows = rows.list().unwrap_or_default().iter().map(Value::numbers);
                 let rows: Option<Vec<V3>> = rows.collect();
                 let world = rows.and_then(|r| Turn::try_from(r).ok());
-                let world = world.filter(|w| w.iter().flatten().all(|x| x.is_finite()) && back(w).is_some());
+                let world = world.filter(has_size);
                 world.context("The stroke lies on an object without a size")?
             }
         };
@@ -298,6 +301,7 @@ impl Stroke {
             _ => bail!("The points of the stroke are damaged"),
         };
         let mut stroke = Stroke {
+            made,
             brush: Brush::read(brush)?,
             invert: match take("invert") {
                 None => false,
@@ -328,6 +332,15 @@ impl Stroke {
     }
 }
 
+/// Whether there is a way back from it that all dabs can go, whichever way they are turned. A shape that is flatter than a
+/// billionth of its length has none.
+fn has_size(world: &Turn) -> bool {
+    let longest = lengths(world).into_iter().fold(0.0, f64::max);
+    world.iter().flatten().all(|x| x.is_finite())
+        && (1e-9..=1e9).contains(&longest)
+        && volume(world).abs() > 1e-9 * longest.powi(3)
+}
+
 /// More copies than this round an axis are a mistake.
 const MOST_AROUND: i64 = 1000;
 
@@ -335,7 +348,11 @@ impl Symmetry {
     /// Takes what it knows out of the map.
     fn take(all: &mut Map) -> Result<Symmetry> {
         let mirror = all.take("mirror");
-        let mirror = mirror.as_ref().and_then(Value::list).unwrap_or_default();
+        let mirror = match mirror.as_ref().map(Value::list) {
+            None => [false; 3],
+            Some(Some([Value::Bool(x), Value::Bool(y), Value::Bool(z)])) => [*x, *y, *z],
+            _ => bail!("The mirror of a stroke is on or off for X, Y and Z"),
+        };
         let mut whole = |name: &str| match all.take(name) {
             None => Ok(0),
             Some(Value::Int(i)) => Ok(i),
@@ -353,7 +370,7 @@ impl Symmetry {
         };
         let origin = origin.filter(|o: &V3| o.iter().all(|x| x.abs() <= FAR));
         Ok(Symmetry {
-            mirror: std::array::from_fn(|i| mirror.get(i) == Some(&Value::Bool(true))),
+            mirror,
             around: (axis as usize, count as u32),
             origin: origin.context("The middle of a symmetry is three numbers")?,
         })
