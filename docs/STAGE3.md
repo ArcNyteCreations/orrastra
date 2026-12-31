@@ -40,7 +40,7 @@ The old app's one big program used a fifth of the card (8 to 11 of 32 lanes busy
 - **Work of uneven length gets its own queue.** Our own test on the card: a lamp proof was 1.7 times quicker inside one program and 2.4 to 6.9 times with the unsure pixels in a run of their own. Long marches, walks and missing swatches are such work.
 - **A path is small:** columns, packed, 112 bytes as counted below and never over 200 (2 million paths are 224 MB). Piece 1 puts every column in by name, used or not, so that the pieces after it fill columns and never change the format. A piece that needs more says why in its pull request.
 - **Every loop has an end, and what it leaves always gets further.** A march, a walk under a surface and a stretch of smoke keep how far they got, and go on from there in the next work. The walk through the card's ray hardware can't be kept: its state ends with the program's run, and it hands us boxes in no order. So it has three rules:
-  1. *A march that runs out of steps inside a box leaves a hit for now at the place it reached.* That shortens the ray for the rest of the walk, so the walk still ends with the nearest thing known. If the hit for now is the nearest, the path goes to the queue for long work and marches on in that one box from that place. A march's step is never smaller than the ray's width there, so every work moves the place forward by a known least length.
+  1. *A march that runs out of steps inside a box leaves a hit for now at the place it reached.* That shortens the ray for the rest of the walk, so the walk still ends with the nearest thing known. If the hit for now is the nearest, the path goes to the queue for long work and marches on in that one box from that place. When that march finds its real hit, the ray is asked once more between the two places, because another box may hold something nearer there. A march's step is never smaller than the ray's width there, so every work moves the place forward by a known least length.
   2. *A ray that meets more boxes than its limit, with nothing to shorten it, is cut in half along its length,* and again, until the near part fits. The far part is asked after it, from where the near part ended.
   3. *Where even the shortest part still has too many boxes* (hundreds of parts through one point), the boxes are taken in the order of their ids over several works, and the path keeps the id it reached. When boxes are made, a place with that many is cut finer, so this is rare; it is there so that nothing can be endless.
 - **Short works, and the card never empty.** The size of a work comes from **the worst it can cost**: paths times the limits of its loops times the cost of one step on this card, which is measured once for a card and driver on a made-up worst case and kept with the stored programs. That, not the average of the scene before, keeps a work under 4 ms while a hand is in the window, as DESIGN.md already says for all work; the first work of a new scene is no exception. The render keeps the next works waiting on the card, so the card always has something and the painter still gets in between. How many paths wait in each queue stays on the card: whoever sends the next work never reads a count back first, sizes are capped there, and the log reads counts a few pictures late. Where the card offers a second queue the render may use it, but no driver promises that two queues run side by side, so everything must hold with one (test 5).
@@ -48,11 +48,11 @@ The old app's one big program used a fifth of the card (8 to 11 of 32 lanes busy
 - **Programs are fixed.** No scene makes a program: materials, formulas and recipes are data that fixed programs read. So a new scene or material never waits for a compile. Test 7 measures what that costs; if it is too much, busy materials get a made program in the background, and both must give the same numbers.
 - **A render done twice is the same picture, bit for bit, on the same card, driver and build.** Fitting lamps to a photo (stage 4) needs that. Between two makers' cards it is the same picture within grain, no more: they round differently, and one flipped choice gives a path another sample. Four rules keep the first half true, for finals and for the view at rest (the moving view is free):
   - random numbers come from the pixel, the sample and the seed (Owen-scrambled Sobol by hashing, blue noise across pixels for the first samples), never from a counter that depends on order;
-  - **sums are whole numbers with a fixed point,** added with the card's own atomic adds, so the order in which samples arrive changes nothing;
+  - **sums are whole numbers with a fixed point,** added with the card's own atomic adds, so the order in which samples arrive changes nothing. A sample's light is rounded to a whole number up or down by one of the path's own random numbers, so that rounding leans nowhere and still repeats. Piece 1 checks on the software driver that 64-bit atomic adds are there, and builds them from 32-bit ones with a carry where they are not;
   - what the engine learns as it goes (which lamps arrived, saved light, where a tile stands) is read only as it was at fixed sample counts: 16, 32, 64 and so on. At such a count the paths below it are finished before a path above it is made. That empties the queues a few times in a render, and the log names it;
   - nothing in a final depends on what happened to be loaded or stored: a path waits for its swatch and for missing detail (below), and which hits are checked comes from their key.
 - **The engine has a thread of its own** that feeds the card and owns the engine's things there, as the painter owns the window's. DESIGN.md says today that everything on the card belongs to the painter; piece 1 changes that line and writes down who may send when (one lock around a send, handed out by `gpu::Turns`, or the second queue), how a finished picture reaches the painter without anyone waiting (the engine draws into images of its own and the painter takes the newest that is done), and the order at a lost card (the engine stops sending and lets go, the painter brings the new card, the engine makes its things again from the scene and the disk).
-- **A final's sums come down from the card** at least every 10 seconds and are written beside the output, without stopping the tracing. In main memory they are folded into wider numbers and the card's start again from zero, so a small light is never lost beside a bright one. A lost card, a crash or a power cut then costs seconds, and *Resume* is the same thing.
+- **A final's sums come down from the card and are written beside the output,** without stopping the tracing. They are large (2 GB at 3840 x 2160, more with groups of lamps), so there is a rule for how often: the next write starts when 10 seconds have gone by since the last, or a twentieth of the time rendered so far, whichever is longer. Only tiles that changed are written, into one of two files in turn, so a crash in the middle of a write leaves the other whole and the disk never holds more than two. A write that is still going is never joined by a second. A still of an hour is so written about 80 times and a night's about 130, and a render never loses more than 10 seconds or a twentieth of its time. An animation's frames are short, so they lose seconds. In main memory they are folded into wider numbers and the card's start again from zero, so a small light is never lost beside a bright one. A lost card, a crash or a power cut then costs seconds, and *Resume* is the same thing.
 
 #### What a path, a shadow ray and a pixel hold
 
@@ -119,7 +119,7 @@ The owner, December 30, 2026: the old app in a render used "maybe 10% of the CPU
 - **The hit and its facing come from the same list of steps,** and at a crease from the step that owns the hit, never an average.
 - **A formula or noise inside a shape** is a short list of instructions with bounds over a box (the design of Fidget, which is free), read by the same fixed programs.
 - **What has no recipe** (scans, sculpting, results of simulations) is curved sheets that agree at the borders of their cells; where they miss the tolerance, that cell keeps distances. Meshes that are brought in stay triangles.
-- **One form of an object in one picture.** Camera, shadow and mirror rays meet the same form, or a ray starts on one and lands above or below itself on the other. So the level of detail of a part of the world is picked once for a picture, as the finest that any camera ray or sharp mirror asked for, and every ray meets that. The ray's width picks only what changes no shape: the size of a swatch, the level of a picture, and what is asked to be loaded. A wide bounce ray so meets a form finer than it needs, which costs time and never a wrong shadow.
+- **One form of an object in one picture.** Camera, shadow and mirror rays meet the same form, or a ray starts on one and lands above or below itself on the other. So the level of detail of a part of the world is picked once for a picture, as the finest that any camera ray, sharp mirror or shadow ray asked for (a shadow's edge on a near wall needs the far tree as fine as the edge is sharp), and every ray meets that. The ray's width picks only what changes no shape: the size of a swatch, the level of a picture, and what is asked to be loaded. A wide bounce ray so meets a form finer than it needs, which costs time and never a wrong shadow.
 
 #### Which shape is drawn how
 
@@ -131,8 +131,8 @@ Every kind of shape, change and seam the scene has today (`field/src/shape.rs`).
 | `Joined` that keeps what both have (Intersect) | not there | recipe | 3 |
 | `HalfSpace`, `Revolved`, `Sweep` with any outline, `Edge`, `Rim`, `Lattice`, `Between` | mesh | recipe: each has a formula for its distance | 3 |
 | The seams `Smooth`, `Columns`, `Stairs`, `Pipe`, `Engrave`, `Groove`, `Tongue` | mesh | recipe: each is a formula of the two distances | 3 |
-| The changes `Shell`, `Offset`, `Mirror`, `Array`, `Radial`, `Matrix` | mesh | recipe: a step that folds space or moves the distance | 3 |
-| `Copies` | mesh | each copy is a placed thing with its box; many of them are piece 10's tree | 3, 10 |
+| The changes `Array`, `Radial`, `Copies` | recipe, as repeated places of the shape | recipe; each copy is a placed thing with its box, and many of them are piece 10's tree | 3, 10 |
+| The changes `Shell`, `Offset`, `Mirror`, `Matrix` | mesh | recipe: a step that folds space or moves the distance | 3 |
 | `Deform` (bend, twist, taper) | mesh | recipe, with steps shortened by how much it stretches; past a named stretch, distances in cells | 3, 11 |
 | `Relief` | mesh | by noise or a formula: the short list of instructions; by a picture: displacement | 3, 11 |
 | `Tiles` (the filters, which keep distances) | mesh | distances in cells | 11 |
@@ -143,7 +143,7 @@ Every kind of shape, change and seam the scene has today (`field/src/shape.rs`).
 ### Huge scenes
 
 - **Copies stay a tree** (town, block, house, board), as the scene keeps them, each placed thing with its lasting id. Ids go beside, in our own tables, because the hardware's are 24 bits.
-- **A page is one top structure of the ray hardware,** for one area of the world at one level of detail. Vulkan promises two levels and 16.7 million placed things in one top structure, and the town alone has more. So there are many pages, and **our own tree of areas, walked in compute, leads a ray from page to page, the nearest first.** Inside a page the hardware has its two levels: placed things (a house), and under each its boxes or triangles (the boards, each box naming its shape and its place in our own table, so a third level of copies costs no third level of hardware). A page holds at most 1 million placed things, so making or refitting its top fits in one work (the leaf test: 11 ms for 5.8 million). A far area is one page of merged things or of averages. Because our walk is in order, a ray stops at the first page with a hit, and the page it reached is a column of the path. A small scene is one page and pays nothing; test 2 measures the same scene as one page and as 64.
+- **A page is one top structure of the ray hardware,** for one area of the world at one level of detail. Vulkan promises two levels and 16.7 million placed things in one top structure, and the town alone has more. So there are many pages, and **our own tree of areas, walked in compute, leads a ray from page to page, the nearest first.** Inside a page the hardware has its two levels: placed things (a house), and under each its boxes or triangles (the boards, each box naming its shape and its place in our own table, so a third level of copies costs no third level of hardware). A page holds at most 1 million placed things, so making or refitting its top fits in one work (the leaf test: 11 ms for 5.8 million). A far area is one page of merged things or of averages. Because our walk is in order, a ray can stop early: it still goes through every page that starts nearer than its hit, since pages may overlap, and through none that starts farther. The page it reached is a column of the path. A small scene is one page and pays nothing; test 2 measures the same scene as one page and as 64.
 - **The third way** is a page whose things are never stored, but worked out from their place when a ray comes by (it held on the 4090: 13 billion things, 26.5 ms a picture at 4K). It is taken for a kind of area if its stored pages at rest need more than the card's share for boxes, or if pages can't be made as fast as a flight turns them over (test 9). It fits behind the same walk, so it changes no other part.
 - **Loaded by what rays hit,** with the camera only as the first guess. A hit that was coarser than the ray asked for writes a request; requests are loaded coarse to fine; the coarsest level of everything is always there, so there is always something to draw. Random bounce rays write no requests that would keep the far world loaded.
 - **A final is not finished while it knows of a hit that was too coarse.** A sample that needed missing data is done again, never added. What doesn't fit at once is rendered in parts; if one thing alone can't fit, the render says so and stops.
@@ -154,7 +154,7 @@ Every kind of shape, change and seam the scene has today (`field/src/shape.rs`).
 
 ### Forests and valleys
 
-The owner, December 30, 2026: "There will be ALOT of deep forest and jungle scenes, as well as huge open valleys". A throwaway test on the 4090 held 60 pictures a second at 4K, just about, as a preview: a river with 3.4 billion leaves, a valley with 70 billion. What it showed is the start:
+Forests, jungles and open valleys are a main case (the owner, December 30, 2026).
 
 - **The limit was shadows and mirroring water, not the leaves in view.** So the engine's own shadow rays and the lamp choice are measured there first.
 - **Near leaves are the card's own triangles; tiny far ones are drawn by a compute program** (it was quicker below a few pixels). Pictures of twigs on flat sheets looked worst close up and are not used.
@@ -321,17 +321,17 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 21 | Clean picture | new `denoise` | 4, 23 |
 | 22 | Light to screen | `gpu/screen.rs`, new `color`; `window/panels/color.rs` | 1 |
 | 23 | A render from start to file | new `output`, `core/render.rs`, the render process; `window/panels/output.rs` | 1, 27 |
-| 24 | Render window, passes, compare | `window/render.rs`, `render/passes` | 23 |
+| 24 | Render window, passes, compare | `window/render.rs`, `render/passes` | 4, 23 |
 | 25 | Materials in and out of files | `material/files` | 6 |
 | 26 | Plain geometry | `render/plain` | 1 |
 | 27 | Cameras | cameras in `scene` and `core`; their node types; `window/panels/camera.rs` | 1 |
-| 28 | Against the old app, and the long runs | `tests/old-app/finals`; results in the shared files | 2, 23; its last run needs all |
+| 28 | Against the old app, and the long runs | `tests/old-app/finals`; results in the shared files | 2, 7, 8, 9, 23 for the first reading on the hall; 6 and 27 for the old finals; its last run needs all |
 
 Numbers are names, not the order; 26 to 28 came in review. **Who writes a panel:** the piece that brings the settings, in a file of its own under `window/panels`, named in its part above; the list that panels hang in has one entry a line.
 
 Lists that many pieces add to (the stages and their queues, what the engine gives out for each pixel, node types, DECISIONS, WORDS, `about.toml`, the names of tools) have one entry a line, sorted.
 
-**Order.** 0 first, and beside it the part of 2 that needs no engine (the measures and the blind pairs), so that tests 3 and 4 can already use them; the tests' answers are written in here. Then 1 alone: it is the shared interface (what a ray meets and how it goes from page to page, where the camera's first hit comes from, a stage and its queue, what a path, a shadow ray and a pixel hold, time in the ray, the quality block), and gets the core design review before anything is built on it. When 1 is in: the rest of 2, and 3, 5, 22, 26 and 27, side by side. Then, each as soon as what it needs is in: 4, 6, 7, 8, 11, 13, 15, 23; then 9, 10, 14, 16, 17, 18, 19, 21, 24, 25; then 12 and 20. Piece 28 takes its first reading as soon as 7, 8 and 23 are in, and its last at the end. Then the clean-up pass.
+**Order.** 0 first, and beside it the part of 2 that needs no engine (the measures and the blind pairs), so that tests 3 and 4 can already use them; the tests' answers are written in here. Then 1 alone: it is the shared interface (what a ray meets and how it goes from page to page, where the camera's first hit comes from, a stage and its queue, what a path, a shadow ray and a pixel hold, time in the ray, the quality block), and gets the core design review before anything is built on it. When 1 is in: the rest of 2, and 3, 5, 22, 26 and 27, side by side. Then, each as soon as what it needs is in: 4, 6, 7, 8, 11, 13, 15, 23; then 9, 10, 14, 16, 17, 18, 19, 21, 24, 25; then 12 and 20. Piece 28 takes its first reading as soon as 7, 8, 9 and 23 are in, and its last at the end. Then the clean-up pass.
 
 **Reviews.** Every piece: a fresh Opus session. Second review by Fable for all that touch the card, threads or saved files, which is every piece but 2, 9, 25, 27 and 28; of those five, the parts that change a scene's file.
 
@@ -527,7 +527,7 @@ The slot; Open Image Denoise 2.5 behind it (to check first: what its card parts 
 
 *A person can* see dark fog without steps, use an HDR screen, read a pixel's true value, and pick the step from light to screen.
 
-*Passes if* an old scene keeps its look after our own view is improved; a dark ramp shows no steps on an 8-bit screen; moving the window to another screen is right at once; a saved picture looks like the view.
+*Passes if* an old scene keeps its look after our own view is improved; a dark ramp shows no steps on an 8-bit screen; moving the window to another screen is right at once; the same light gives the same numbers on the screen and in a saved picture (the view against a final is piece 24's check).
 
 ### 23. A render from start to file
 
@@ -537,13 +537,13 @@ The render process, started as pull request 59 starts its workers, for stills to
 
 The old app's `render_final`, `render_takes` and render settings commands work.
 
-*Passes if* killing the render at 10 chance moments loses at most 10 seconds and the picture is the same as without; closing or killing the window leaves the render running, and the next start finds it; a scene edited during a render gives the picture of the scene as it was; a frame whose simulation is still coming is waited for and never rendered early; on the owner's PC, with leave, a still's first pixels come within 2 s on the hall; writing never stops tracing; a full disk loses nothing; an animation of 100 frames has 100 right files.
+*Passes if* killing the render at 10 chance moments loses at most 10 seconds or a twentieth of the time rendered, whichever is longer, and the picture is the same as without; a long still writes no more often than the rule says, and what it wrote is in the log; closing or killing the window leaves the render running, and the next start finds it; a scene edited during a render gives the picture of the scene as it was; a frame whose simulation is still coming is waited for and never rendered early; on the owner's PC, with leave, a still's first pixels come within 2 s on the hall; writing never stops tracing; a full disk loses nothing; an animation of 100 frames has 100 right files.
 
 ### 24. Render window, passes, compare
 
 *A person can* see a render come, keep earlier ones in slots, compare two, and get the passes a compositor needs.
 
-*Passes if* the passes add up to the picture; ids are exact at edges; a holdout and a shadow catcher match references; a slot says how it was made.
+*Passes if* the passes add up to the picture; a saved picture looks like the view, and looking through a camera shows what a final of it shows; ids are exact at edges; a holdout and a shadow catcher match references; a slot says how it was made.
 
 ### 25. Materials in and out of files
 
@@ -565,14 +565,14 @@ Triangles as they come, with one plain material each; dots and lines as thin rou
 
 The camera as a record of the scene (*What the scene must say from the start*); the old app's 10 `camera_*` node types and 14 camera commands, with answers from the old app as `tests/old-app` has them for others; the panel with each setting as a number. Focus and blur are drawn by piece 16; tools by hand around the camera are stage 4 (*Checklists*).
 
-*Passes if* each node type and command gives the old app's answer or is in the list of differences; an old scene's cameras open with their numbers; a change of the picture's size never crops what the fit says to keep; looking through a camera shows what a final of it shows.
+*Passes if* each node type and command gives the old app's answer or is in the list of differences; an old scene's cameras open with their numbers; a change of the picture's size never crops what the fit says to keep; a grid of points in space lands on the pixels the old app's camera puts it on. That looking through a camera shows what a final of it shows is checked by piece 24, when the view and the render are both there.
 
 ### 28. Against the old app, and the long runs
 
 *A person can* read, in one table, how long the old app and Orrastra take for the same picture at equal grain, and what the engine needs for a very large scene.
 
 This piece owns the checks that end the stage.
-- **Finals against the old app.** The scenes: the hall written by script as a scene of the old app, with materials and lamps both can draw, and those of the nine old finals whose nodes work out. Both apps render them on the owner's PC in the same hour, the old one by its own command line, with leave; equal grain means each against its own very long render, by piece 2's measures. The thread that builds this piece measures. A first reading is taken as soon as 7, 8 and 23 are in, so that a miss is known early.
+- **Finals against the old app.** The scenes: the hall written by script as a scene of the old app, with materials and lamps both can draw, and those of the nine old finals whose nodes work out. Both apps render them on the owner's PC in the same hour, the old one by its own command line, with leave; equal grain means each against its own very long render, by piece 2's measures. The thread that builds this piece measures. A first reading on the hall is taken as soon as 7, 8, 9 and 23 are in, so that a miss is known early; the old finals follow when 6 and 27 are in.
 - **The owner's whole large scene, with memory measured** (the plan's second step, before the town). On the owner's PC only, with leave. Nothing of it comes here: the report gives times, memory on both sides, and counts of what did not work out, never names or pictures.
 - **The long runs:** an hour of render beside the window, a night's animation of the town, each with the log's table.
 - **The owner's answers** that pieces sent samples for and did not wait on (far trees and grass, noise removal, flicker with hair and smoke), asked together.
