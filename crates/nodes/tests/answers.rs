@@ -12,8 +12,8 @@ use anyhow::Result;
 use orrastra_geometry::near::{Facing, Triangles};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::{Data, NodeCode, Sort, Time, codes};
-use orrastra_scene::{Map, Node, Scene, Value, kind};
+use orrastra_nodes::{Call, Data, NodeCode, Reads, Sort, Time, codes};
+use orrastra_scene::{Action, Map, Node, Scene, Value, kind};
 
 use works::{Works, muted, node, want, wire};
 
@@ -33,13 +33,29 @@ const BUILD: [&str; 3] = ["vertex_point", "prim_start", "prim_closed"];
 
 /// Stands in for whatever a geometry comes from: a type that is not here yet and has a text.
 const SOURCE_NODE: [&str; 2] = ["library_model", "item"];
+const MOVING: &str = "moving.geometry";
 const MORE: &[NodeCode] = &[NodeCode {
     of: SOURCE_NODE[0],
     version: 1,
-    reads: &[],
+    reads: &[Reads::Time],
     sort: Sort::Rows,
-    work: |call| Ok(vec![read(call.bench, call.word(SOURCE_NODE[1]))?.into()]),
+    work: |call| match call.word(SOURCE_NODE[1]) {
+        MOVING => moving(call),
+        name => Ok(vec![read(call.bench, name)?.into()]),
+    },
 }];
+
+/// The source that moves, which is wanted at frames the file does not have: what its line of code does to the sheet.
+fn moving(call: &Call) -> Result<Vec<Data>> {
+    let (place, time) = (Formula::place(), call.time());
+    let along = Formula::vector([0.1 * time.seconds(), 0.02 * time.frame, 0.0]);
+    let up = place.pick(0) * (0.3 * (3.0 * time.seconds()).sin());
+    let place = place + along + Formula::join([Formula::number(0.0), Formula::number(0.0), up]);
+    let sheet = read(call.bench, "sheet.geometry")?;
+    Ok(vec![
+        sheet.set(call.bench, Domain::Point, &[("P", place)], None)?.into(),
+    ])
+}
 
 /// The nodes that are wired in.
 static GRAPH: LazyLock<Map> = LazyLock::new(|| match Value::read(&read_file("sources.json")).unwrap() {
@@ -269,11 +285,16 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     }
     for (name, one) in case.map("nodes").unwrap().iter() {
         let Value::Map(one) = one else { panic!("no node") };
-        if one.map("keys").is_some() || one.get("keys").is_some() {
-            return Ok(Some("keys"));
-        }
         let settings = one.map("params").cloned().unwrap_or_default();
-        let made = Node::new(text(one, "type").unwrap(), settings, [0.0; 2]);
+        let mut made = Node::new(text(one, "type").unwrap(), settings, [0.0; 2]);
+        if let Some(keys) = one.map("keys") {
+            let mut action = Action::new("Keys");
+            for (channel, keys) in keys.iter() {
+                action.set_channel(channel, Some(keys.clone()));
+            }
+            scene.set_action("keys", Some(action));
+            made.set_all("action", "keys".into());
+        }
         let is_muted = one.get("muted") == Some(&Value::Bool(true));
         scene.set_node(name, if is_muted { muted(&made) } else { made });
     }

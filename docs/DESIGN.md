@@ -89,6 +89,20 @@ can show one node, each with its own place and origin.
 - **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
+## Keys, time and constraints
+
+- **Keys are kept in an action** (`scene::Action`), a record beside objects and nodes with an id of its own, never in the thing that moves. An action has channels, one for each setting or number of it, by a path that counts from the thing the action is used on: `location.x`, `constraints.c1.influence`. So one action can serve several, and its layers,
+  mutes and later its strips have a place. A key stands at any frame, also between two or before 0, and holds any kind of value. A path to something we don't know is kept.
+- **What a thing is at a frame** is worked out in one place, `scene::object_at` and `node_at`; the settings of nodes go through `nodes::setting_at`, where expressions are added. Curves give the old app's numbers (`tests/old-app/answers/tables/keys.jsonl`), with its 15 in-betweens and its modifiers.
+- **Tools see things as they are at the frame, and what they change becomes keys where there are keys** (`Edit::object`, `put_object`). So a tool needs to know nothing of time, and no typed or dragged number is lost at the next frame. Where there are no keys, nothing makes any. What must see the keys themselves uses `bare_object`.
+- **Tools that write a place another way** (Apply, Set Origin, deltas) take its keys along (`core/remake.rs`), and check every frame. Where one amount for all keys is not enough, *A Key on Each Frame* does it; without that, or with an expression, the tool refuses and says so.
+- **The frame belongs to the window**, not to the scene: `Look::time`, handed to the scene's thread with `Desk::go_to`, and to each command as the input `frame`, so a command that is written down does the same again.
+- **Playing keeps the clock.** When pictures take longer than a frame, frames are left out, and the bar says how many came. It plays the scene's own range over and over.
+- **Constraints** (`scene::Constraint`) come after the parent, from first to last, in `scene/places.rs`. Each has an id that keys go by, and a target by id. What they do to a place is worked out from places alone, so jumping to a frame gives the same as playing to it; *Lag* and *Spring* look back over the frames before.
+- **A circle is refused in words** by the tool that would close it: whether by parents, targets or a parent that comes later. A file that holds one still opens, and those in it don't follow each other.
+- **A parent can change over time**: a list on the object says from which frame which parent counts, each with its own `kept`, so nothing jumps.
+- **Nodes that move things** (`field_move`, `geometry_move`) move the shape. What goes along with the object goes along with that too, as in the old app. `hold_frames` wants what comes in at another frame (`Sort::Held`), which is then in the key.
+
 ## Collections and the scene list
 
 - **A collection is a record of its own** (`scene::Collection`): name, the collection it is in, switches, color. Objects say which collections they are in, and can be in several. What is in none is in the scene itself. Collections move nothing.
@@ -124,7 +138,7 @@ can show one node, each with its own place and origin.
 - **A result's key holds everything the result depends on**: the type, *the version of the code*, the settings at this frame, the keys of what is wired in and by which socket, whether it is muted, the frame if the type
   reads it, and what was given. The node's name is not in it, so two equal nodes share a result, and going back in undo finds the old one.
 - So a correction to a node makes its old results old. A test keeps the sum of each type's answers beside its version (`nodes/tests/versions.txt`) and fails when one changes without the other.
-- **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys and expressions go in there; it notes the other nodes an expression looks at, and a change to those asks again.
+- **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys go in there, and expressions will; it notes the other nodes an expression looks at, and a change to those asks again.
 - **Whoever wants something says what and how urgent** (`Engine::want`): under the hand, in view, for a panel, ahead. Only what is wanted is worked out. The next want replaces the last: versions are compared by pointer, on a worker, and only
   new keys are worked out, on all cores. What nobody wants any more is stopped, except in a drag, where it may finish within 0.3 s, so that a slow node shows something under way.
 - **One set of threads.** A big node hands out its blocks to the same workers and does pieces of itself, and of nothing else, while it waits, so nothing waits in a circle. One more thread takes only what is under the hand and one only the short jobs that keep the panels up, so neither waits for less urgent jobs to end. The result is the same bytes whatever the number of threads.
@@ -206,6 +220,26 @@ same group takes them along; press and hold opens the ladder of steps.
 words, the text stays to be mended, and while a sum is typed its result shows beside it. Files hold meters and degrees; `scene::Units` says what is shown.
 
 **Colors** (`ui/color.rs`) are kept linear and picked as they look on screen. One visit to the picker is one undo step.
+
+## Preferences and keys
+
+What belongs to the person and not to a scene (`core/preferences.rs`): how Orrastra behaves, their keys, their favorites, what search found last. Nothing in it changes what is in a scene.
+
+- **A new preference is one entry in `preferences()`**: a `scene::Setting`, its section and search words. The page, search, reset, export and the file need no more. Read it with `desk.preferences()`.
+- The file is `preferences.json` in the person's folder (`core::Folders`), and holds only what differs from what comes with Orrastra. What a newer version wrote stays. Changes count at once; a job writes only
+  them into the file as it is then, under a lock (`preferences.lock`, which stays), so two running copies keep each other's. A value that doesn't fit falls back alone; a file that can't be read is kept beside it. The person is told.
+- **Keys** are kept by the command's id, all keys of a changed command together. An empty one is a place that was taken away, so the third key stays the third. The person's keys win: a key that comes
+  with a newer version and is taken already is left out. Whatever shows a key asks `Preferences::key`, never `Command::keys`.
+- A chosen graphics card that is gone or can't draw never stops the start: the best one draws, and the person is told.
+- `ORRASTRA_HOME` puts all folders elsewhere. `--factory` starts without the person's preferences and writes none; the speed trial does that too.
+
+**The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
+Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
+
+**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
+
+**What a person is told** goes through `Desk::tell`. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
+mouse as a box, so whoever writes a good tooltip has written the help.
 
 ## Jobs
 

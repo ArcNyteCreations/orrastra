@@ -24,7 +24,16 @@ wrong way costs a reader more than no name at all.
 | origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
-| world, `Scene::world` | From the shape's own space to the scene | |
+| world, `Places::world` | From the shape's own space to the scene | |
+| key, `scene::Key` | The value a setting has at a frame, and how it goes on from there | `nodes::Key`, which stands for a result |
+| `scene::Channel` | The keys of one channel (see setting), with what changes the curve they make | A socket; a color of a picture |
+| action, `scene::Action` | The channels of what moves together, as a record of its own. Objects and nodes say which one they use | `accesskit::Action`, what a screen reader asks for |
+| in-between | How a curve goes from one key to the next: smooth, linear, constant and so on | |
+| constraint, `scene::Constraint` | A rule that moves an object from where its parent and its own numbers put it | |
+| target | What a constraint goes by | |
+| driven | Changes by itself over time: has keys or an expression | |
+| bare | Of an object or node: as the scene has it, without what its keys make of it at a frame | |
+| time, `scene::Time` | A frame, whole or not, and how many go by in a second | Time on the clock |
 | picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |
 | collection, `scene::Collection` | A group of objects and other collections. Moves nothing | A parent: what an object goes along with |
 | active collection | The one new objects go into. None is the scene itself | |
@@ -36,6 +45,8 @@ wrong way costs a reader more than no name at all.
 | ask, `core::Ask` | A command on its way to the scene's thread | A question to the person: that is a form |
 | setting, channel | One value of a node, an object or the scene, `scene::Setting`; one number or switch of it, as scripts call it: `location.x` | `param` is what commands call both |
 | unit | What a number is kept in, and what it is shown and typed in: `ui::Unit`. `scene::Units` is what one scene shows | |
+| preference | One thing the person chose for this PC, `core::Preference`. In code never "setting": that is of a scene | `scene::Setting` only describes its value |
+| person, local | The person's own folder, which they would take to another PC, and what belongs to this PC: `core::Folders` | |
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
@@ -72,7 +83,8 @@ wrong way costs a reader more than no name at all.
 
 | Name | Is |
 | --- | --- |
-| `scene::Places` | Where many objects stand, each parent worked out once |
+| `scene::Places` | Where many objects stand at a moment, each parent and target worked out once |
+| `scene::Moment` | A time, and how objects and nodes are worked out for it |
 | `scene::Recipes` | What the settings of a shape's nodes mean, whichever format they are in: its box, for origins |
 | `scene::Ids` | Hands out ids that follow from a first one |
 | `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
@@ -81,6 +93,10 @@ wrong way costs a reader more than no name at all.
 | `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
+| `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
+| `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
+| `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
+| `core::Opens` | What a command opens over the window |
 | `core::Look` | What belongs to the window and not to the scene: views, workspace, open panels. Not undone |
 | `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
@@ -109,6 +125,7 @@ wrong way costs a reader more than no name at all.
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
+| `window::Cards` | The graphics cards of this PC and the one that draws, for the page and for reports |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Result, bail, ensure};
+use orrastra_nodes::Time;
 use orrastra_scene::{Collection, Kind, Name, Object, Range, Setting, Value};
 
 use super::collections::{label_of, sub, tops};
@@ -197,7 +198,12 @@ pub(super) fn list() -> Vec<Command> {
                 "Why an object can't be seen in the view, in words. An empty list when nothing hides it",
                 Run::Answer(|s, a| {
                     let id = super::object(s, &a.text("object").into())?;
-                    let all = crate::hidden_by(&s.scene, &id).into_iter();
+                    let first = Time::first(&s.scene);
+                    let time = Time {
+                        frame: a.frame().unwrap_or(first.frame),
+                        ..first
+                    };
+                    let all = crate::hidden_by(&s.scene, time, &id).into_iter();
                     Ok(Value::List(all.map(|h| h.to_string().as_str().into()).collect()))
                 }),
             )
@@ -233,7 +239,7 @@ fn shown(state: &State, so: impl Fn(&Name, &Object) -> bool) -> Vec<Name> {
 fn hide(edit: &mut Edit, all: &[Name]) -> Result<()> {
     edit.switch_objects(all, "view", false);
     let state = &edit.state;
-    let stays = |id: &&Name| state.scene.objects().get(id).is_some_and(|o| o.is("view"));
+    let stays = |id: &&Name| state.scene.objects().get(id).is_some_and(|o| edit.is_on(id, o, "view"));
     if !state.picked.iter().chain(&state.active).all(|p| stays(&p)) {
         let left: Vec<Name> = state.picked.iter().filter(stays).cloned().collect();
         let active = state.active.clone().filter(|a| stays(&a));
@@ -247,7 +253,10 @@ fn hide(edit: &mut Edit, all: &[Name]) -> Result<()> {
 
 fn show_all(edit: &mut Edit, _: &Args) -> Result<()> {
     let all = edit.state.scene.objects().iter();
-    let hidden: Vec<Name> = all.filter(|(_, o)| !o.is("view")).map(|(id, _)| id.clone()).collect();
+    let hidden: Vec<Name> = all
+        .filter(|(id, o)| !edit.is_on(id, o, "view"))
+        .map(|(id, _)| id.clone())
+        .collect();
     edit.switch_objects(&hidden, "view", true);
     let scene = &edit.state.scene;
     let (shows, selectable) = (scene.all_shown("view"), scene.all_shown("selectable"));
@@ -278,7 +287,13 @@ fn show_all(edit: &mut Edit, _: &Args) -> Result<()> {
 
 /// Turns the eye of objects on or off, each the other way.
 fn turn(edit: &mut Edit, args: &Args, eye: &str) -> Result<()> {
-    let is_on = |id: &Name| edit.state.scene.objects().get(id).is_some_and(|o| o.is(eye));
+    let is_on = |id: &Name| {
+        edit.state
+            .scene
+            .objects()
+            .get(id)
+            .is_some_and(|o| edit.is_on(id, o, eye))
+    };
     let (on, off): (Vec<Name>, Vec<Name>) = args.objects(&edit.state)?.into_iter().partition(is_on);
     edit.switch_objects(&on, eye, false);
     edit.switch_objects(&off, eye, true);

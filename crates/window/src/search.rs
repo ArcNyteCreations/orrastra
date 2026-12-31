@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The box that finds everything by name: tools, node types, preferences, objects and the settings of what is picked.
+
+use orrastra_core::{Found, FoundKind, Kept, PreferenceChange, Search, plain_name, search};
+use orrastra_scene::{Value, kind, object_settings};
+use orrastra_ui::accesskit::Role;
+use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, half_width, rect, theme as t};
+
+use crate::Inside;
+use crate::bars::place_of;
+use crate::form::middle;
+use crate::same::Named;
+
+const ROWS: f32 = 14.0;
+const OBJECTS: usize = 20; // more of them help nobody
+
+impl Inside {
+    pub fn search_box(&mut self, ui: &mut Ui, whole: Rect) {
+        let (id, field) = (Id::of("search"), Id::of("search field"));
+        if !self.look.search {
+            self.searching = false;
+            if ui.is_open(id) {
+                ui.shut();
+            }
+            return;
+        }
+        if !ui.is_open(id) {
+            if std::mem::take(&mut self.searching) {
+                self.look.search = false; // a click beside it
+                return;
+            }
+            self.searching = true;
+            self.search.clear();
+            self.found = 0;
+            ui.open(id, whole);
+            ui.begin_typing(field, "", true);
+        }
+        let found = self.find();
+        let area = middle(whole, 640.0, 60.0 + ROWS * t::ROW);
+        let rows = found.len();
+        for (key, by) in [("Down", 1), ("Up", rows.saturating_sub(1))] {
+            if rows > 0 && ui.key(key) {
+                self.found = (self.found + by) % rows;
+                let at = self.found as f32 * t::ROW;
+                ui.scroll_to(id, rect(0.0, 0.0, 0.0, ROWS * t::ROW), at, at + t::ROW);
+            }
+        }
+        let mut chosen = None;
+        ui.above(area, |ui| {
+            ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
+            let mut inner = area.inside(8.0);
+            let how = TextField {
+                label: "Search tools, nodes, objects, settings",
+                face: Face::Plain,
+                lines: false,
+                framed: true,
+            };
+            let typed = ui.text_field(field, inner.top(34.0), &self.search, how);
+            inner.top(6.0);
+            match typed {
+                Some(Typed::Now(text)) => {
+                    self.search = text;
+                    self.found = 0;
+                    ui.scroll_to(id, inner, 0.0, 0.0);
+                    ui.again(0.0);
+                }
+                Some(Typed::Enter(_)) => {
+                    chosen = found.get(self.found).map(|_| self.found);
+                    self.look.search = false;
+                }
+                Some(Typed::Back(_)) => self.look.search = false,
+                // a click on a line, or beside it all
+                Some(Typed::Done(_)) | None => {}
+            }
+            if rows == 0 {
+                ui.centered(
+                    inner.top(60.0),
+                    "Nothing has this name",
+                    Face::Plain,
+                    t::BODY,
+                    t::TEXT_OFF,
+                );
+            }
+            ui.scroll(id, inner, rows as f32 * t::ROW, |ui, top| {
+                for (i, f) in found.iter().enumerate() {
+                    let r = rect(inner.x, top + i as f32 * t::ROW, inner.w - 8.0, t::ROW);
+                    if r.bottom() < inner.y || r.y > inner.bottom() {
+                        continue;
+                    }
+                    if self.found_line(ui, r, f, i == self.found) {
+                        chosen = Some(i);
+                    }
+                }
+            });
+        });
+        if let Some(i) = chosen {
+            self.look.search = false;
+            self.take_found(ui, &found[i]);
+        }
+        if !self.look.search && ui.is_open(id) {
+            ui.shut();
+        }
+    }
+
+    /// Everything that fits, the best first.
+    fn find(&mut self) -> Vec<Found> {
+        let query = half_width(&self.search);
+        let mut all = search(&query, &self.chosen);
+        let search = Search::new(&query);
+        if search.is_empty() {
+            return all.into_iter().map(|(_, f)| f).collect();
+        }
+        for s in self.picked_settings() {
+            if let Some(rate) = search.rate(&s.name, &s.help) {
+                let name = s.name.clone();
+                all.push((
+                    rate + 10,
+                    Found {
+                        what: FoundKind::Setting(name.clone()),
+                        name,
+                    },
+                ));
+            }
+        }
+        // a huge scene takes longer to go through than a picture may
+        let wanted = (self.now.version, query.trim().to_owned());
+        if self.objects_for.1 != wanted {
+            let (scene, query) = (self.now.scene.clone(), wanted.1.clone());
+            self.objects_for = (self.objects_for.0 + 1, wanted);
+            self.objects_found = Default::default();
+            self.objects_found
+                .keep_up(&self.desk, "Search", (self.objects_for.0, 0, 0), move |_, job| {
+                    Named::find(&scene, query, job)
+                });
+        }
+        let objects = self.objects_found.get();
+        for (object, label) in objects.all.iter().take(OBJECTS) {
+            let rate = search.rate(label, "").unwrap_or(500);
+            let what = FoundKind::Object(object.clone());
+            all.push((
+                rate + 30,
+                Found {
+                    what,
+                    name: label.clone(),
+                },
+            ));
+        }
+        all.sort_by_key(|(rate, _)| *rate);
+        all.into_iter().map(|(_, f)| f).collect()
+    }
+
+    /// The settings of the active object and of the node picked last.
+    fn picked_settings(&self) -> impl Iterator<Item = &'static orrastra_scene::Setting> {
+        let object = self.now.active.iter().flat_map(|_| object_settings());
+        let scene = &self.now.scene;
+        let node = self.now.nodes.last().and_then(|n| scene.nodes().get(n));
+        let node = node.and_then(|n| kind(&n.kind));
+        object
+            .flat_map(|(_, all)| all)
+            .chain(node.into_iter().flat_map(|k| &k.settings))
+    }
+
+    /// One line. True when it was clicked.
+    fn found_line(&self, ui: &mut Ui, r: Rect, f: &Found, lit: bool) -> bool {
+        let (me, key, place, help, off) = match &f.what {
+            FoundKind::Command(c) => (
+                Id::of(("found", c.id)),
+                self.chosen.key(c),
+                place_of(c).unwrap_or_default(),
+                c.help,
+                (c.refuses)(&self.now),
+            ),
+            FoundKind::Node(k) => (
+                Id::of(("found node", &*k.id)),
+                "",
+                format!("Node, {}", k.group),
+                "",
+                None,
+            ),
+            FoundKind::Preference(p) => (
+                Id::of(("found preference", &*p.setting.id)),
+                "",
+                format!("Preferences > {}", p.part),
+                &*p.setting.help,
+                None,
+            ),
+            FoundKind::Object(o) => (Id::of(("found object", &**o)), "", "Object".into(), "Picks it", None),
+            FoundKind::Setting(s) => (
+                Id::of(("found setting", &**s)),
+                "",
+                "Setting of what is picked".into(),
+                "",
+                None,
+            ),
+        };
+        let touch = ui.touch(me, r);
+        if lit || touch.hover {
+            ui.fill(r, t::ROW_PICKED, t::RADIUS);
+        }
+        let color = if off.is_some() { t::TEXT_OFF } else { t::TEXT };
+        let mut line = r.shrink(8.0, 0.0);
+        let w = ui.width(key, Face::Plain, t::SMALL);
+        ui.label(line.cut_right(w), key, Face::Plain, t::SMALL, t::TEXT_FAINT);
+        line.cut_right(12.0);
+        let w = ui.label(line, &f.name, Face::Plain, t::BODY, color);
+        line.left(w + 10.0);
+        let w = ui.label(line, &place, Face::Plain, t::SMALL, t::TEXT_FAINT);
+        line.left(w + 10.0);
+        ui.label(line, off.unwrap_or(help), Face::Plain, t::SMALL, t::TEXT_OFF);
+        ui.say(me, Role::MenuItem, &f.name, r, |n| n.set_value(place));
+        touch.clicked
+    }
+
+    fn take_found(&mut self, ui: &mut Ui, f: &Found) {
+        match &f.what {
+            FoundKind::Command(c) => {
+                let recent = PreferenceChange::Set(Kept::Recent, c.id.into(), Some(true.into()));
+                self.desk.prefer([recent]);
+                match (c.refuses)(&self.now) {
+                    Some(why) => self.desk.tell(&format!("{}: {why}", plain_name(c)), true),
+                    None => self.go(ui, c.id),
+                }
+            }
+            FoundKind::Node(k) => {
+                self.look.preferences = false;
+                self.desk.run("add_node", [("type", Value::Text(k.id.clone()))]);
+            }
+            FoundKind::Preference(p) => self.page_for(ui, &p.setting.name),
+            FoundKind::Object(object) => {
+                self.look.preferences = false;
+                self.select(std::slice::from_ref(object), "new");
+            }
+            FoundKind::Setting(name) => {
+                (self.look.preferences, self.look.sidebar) = (false, true);
+                (self.settings_filter, self.changed_only) = (name.to_string(), false);
+            }
+        }
+        ui.again(0.0);
+    }
+}

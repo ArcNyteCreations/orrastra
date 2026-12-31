@@ -53,6 +53,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Copies made real are a thousand million points at most** (stage 2). Past that the node says so and asks to keep them as copies, before the disk fills up.
 - **A whole number that goes through a formula has 32 bits as a number with a point** (stage 2), as in the old app: from 16.7 million on, neighbors come out the same. Row numbers of our own and ids have 64 bits.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
+- **A scene that says it ends at frame 0 has no range yet** (stage 2), as in the old app, and plays 0 to 240.
 - **The card itself decides whether a picture of the view is drawn whole** (stage 2), by its own clock, in the middle of the work. A guess
   from outside comes too late or is wrong; a card without a clock draws all of it.
 - **Turning is about what is under the mouse, and zooming goes to it** (stage 2), unlike Blender as it is first installed. Both can be switched.
@@ -63,6 +65,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Sums are rounded to 14 digits, angles to 12** (stage 2), where a tool writes a place or a size: that takes away the dust of adding (0.1 + 0.2) and keeps everything anyone can see, kilometers out too. Before, it was 12 for all.
 - **Values in a scene are always meters and degrees** (stage 2). The scene's units only say how they are shown and typed, so changing them moves nothing.
 - **Typing dimensions changes the scale** (stage 2), as in Blender, and never the sizes in a shape's own steps.
+- **A person's keys win over those of a new version** (stage 2). A key that a new tool brings and the person has given away is left out, and the tool has no key until they choose one.
+- **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
+- **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.
+- **Alt and a letter opens no menu** (stage 2): in Blender those are keys of tools (Alt+G, Alt+H). F10 opens the menus, and letters look for a line in the one that is open.
 
 ## Open
 

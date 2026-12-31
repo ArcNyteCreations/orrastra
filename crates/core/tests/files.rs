@@ -82,11 +82,20 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     assert_eq!(now.picked.iter().map(label).collect::<Vec<_>>(), ["Table.001", "Leg"]);
     let [table, leg] = [&now.picked[0], &now.picked[1]];
     assert_eq!(
-        scene.world(table).unwrap().at,
+        orrastra_nodes::places(scene, orrastra_scene::Time::first(scene))
+            .world(table)
+            .unwrap()
+            .at,
         [11.0, 0.0, 0.0],
         "the room stayed behind, and the table in its place"
     );
-    assert_eq!(scene.world(leg).unwrap().at, [11.0, 0.0, -1.0]);
+    assert_eq!(
+        orrastra_nodes::places(scene, orrastra_scene::Time::first(scene))
+            .world(leg)
+            .unwrap()
+            .at,
+        [11.0, 0.0, -1.0]
+    );
     let [table_is, leg_is] = [table, leg].map(|id| scene.objects().get(id).unwrap());
     assert_eq!((table_is.parent(), leg_is.parent()), (None, Some(table)));
     assert!(

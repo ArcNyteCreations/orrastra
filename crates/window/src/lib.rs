@@ -5,13 +5,18 @@
 mod bars;
 mod form;
 mod list;
+mod messages;
 mod navigate;
 mod nodes;
 mod overlays;
 mod pen;
+mod preferences;
+mod rules;
 mod same;
 mod script;
+mod search;
 mod side;
+mod time;
 mod view;
 mod view_pen;
 
@@ -21,7 +26,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Where, command, commands,
+    Args, Command, Desk, Drag, Job, Look, Panel, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where,
+    command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value, is_id};
@@ -33,8 +39,11 @@ use crate::side::title;
 
 use form::Form;
 use list::List;
+pub use messages::Cards;
+use messages::{Help, Said};
 use nodes::Nodes;
 pub use pen::Pen;
+use preferences::{Page, blender_key, stays};
 use same::{Named, Same};
 use side::Dropper;
 
@@ -63,16 +72,39 @@ impl Picture {
 pub enum File {
     Open,
     Save,
+    /// Preferences from a file, and into one.
+    Import,
+    Export,
 }
 
 struct Inside {
     desk: Desk,
+    /// What the person chose, as it was when this picture began.
+    chosen: Arc<Preferences>,
+    page: Page,
+    said: Said,
+    help: Option<Help>,
+    /// The command under the mouse.
+    over: Option<&'static Command>,
+    /// The one its own menu is open for.
+    menu_about: Option<&'static Command>,
+    cards: Cards,
+    /// How Orrastra broke last time, and whether that is still to be told.
+    broke: Option<String>,
+    broke_new: bool,
+    /// Whether Windows is to open scenes with this Orrastra. The window around it does that and clears it.
+    opens_files: Option<bool>,
+    /// The objects that search found, for a version and a query.
+    objects_found: Worked<Named>,
+    objects_for: (u64, (u64, String)),
+    side_area: Rect,
     look: Look,
     now: Arc<State>,
     reading: Arc<Reading>,
     parts: Worked<Parts>,
-    /// The version that was asked for last, and the node.
-    wanted: (u64, Option<Name>),
+    /// The version that was asked for last, its moment, and the node.
+    wanted: (u64, Time, Option<Name>),
+    clock: time::Clock,
     told: Worked<Told>,
     nodes: Nodes,
     hand: navigate::Hand,
@@ -103,7 +135,7 @@ struct Inside {
     units: orrastra_scene::Units,
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
-    same_for: (u64, Option<(u64, Option<orrastra_scene::Name>, usize)>),
+    same_for: (u64, Option<same::Asked>),
     /// The objects a field that takes one offers, for a version and a query.
     named: Worked<Named>,
     named_for: (u64, (u64, String)),
@@ -122,6 +154,8 @@ struct Inside {
     list: List,
     /// Parts of the settings that were folded or unfolded by hand.
     folded: std::collections::HashMap<Id, bool>,
+    /// A constraint is on its way to this object, which had so many: the settings go to it once it is there.
+    adding: Option<(Name, usize)>,
     picked: Arc<[orrastra_scene::Name]>,
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
@@ -162,8 +196,8 @@ enum At {
 
 /// Something a job works out from the scene, a moment behind it.
 struct Worked<T> {
-    /// Of the scene, and what else it is made from.
-    version: (u64, u64),
+    /// Of the scene, what else it is made from, and the frame.
+    version: (u64, u64, u64),
     done: Arc<Mutex<Arc<T>>>,
     /// A job holds this too until it is over.
     works: Arc<()>,
@@ -222,7 +256,7 @@ impl Told {
 impl<T: Default + Send + Sync + 'static> Default for Worked<T> {
     fn default() -> Self {
         Worked {
-            version: (0, 0),
+            version: (0, 0, 0),
             done: Arc::default(),
             works: Arc::default(),
         }
@@ -235,7 +269,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
     }
 
     /// Whether what is there is of this version.
-    fn is_done(&self, version: (u64, u64)) -> bool {
+    fn is_done(&self, version: (u64, u64, u64)) -> bool {
         self.version == version && Arc::strong_count(&self.works) == 1
     }
 
@@ -245,7 +279,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         &mut self,
         desk: &Desk,
         name: &str,
-        version: (u64, u64),
+        version: (u64, u64, u64),
         work: impl FnOnce(&T, &Job) -> Result<T> + Send + 'static,
     ) {
         if self.version == version || Arc::strong_count(&self.works) > 1 {
@@ -281,10 +315,24 @@ impl Window {
         Window {
             ui: Ui::default(),
             inside: Inside {
+                chosen: desk.preferences(),
+                page: Page::default(),
+                said: Said::default(),
+                help: None,
+                over: None,
+                menu_about: None,
+                cards: Cards::default(),
+                broke: None,
+                broke_new: false,
+                opens_files: None,
+                objects_found: Worked::default(),
+                objects_for: (0, (0, String::new())),
+                side_area: Rect::default(),
                 look: Look::default(),
                 reading: desk.reading(),
                 parts: Worked::default(),
-                wanted: (0, None),
+                wanted: (0, Time::default(), None),
+                clock: time::Clock::default(),
                 told: Worked::default(),
                 nodes: Nodes::default(),
                 hand: navigate::Hand::default(),
@@ -318,6 +366,7 @@ impl Window {
                 mirrors: false,
                 list: List::default(),
                 folded: Default::default(),
+                adding: None,
                 picked: now.picked.clone(),
                 is_picked: now.picked.iter().cloned().collect(),
                 nodes_picked: now.nodes.iter().cloned().collect(),
@@ -367,8 +416,35 @@ impl Window {
             (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
             (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
             (File::Save, None) => self.inside.leaving = None,
-            (File::Open, None) => {}
+            (File::Import | File::Export, Some(path)) => self.inside.preferences_file(file, path),
+            (File::Open | File::Import | File::Export, None) => {}
         }
+    }
+
+    /// Something was dropped on the window.
+    pub fn dropped(&mut self, path: &std::path::Path) {
+        let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        if ["orrastra", "orrun"].contains(&&*ending) {
+            return self.chosen(File::Open, Some(path));
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let text = format!("{name} is no scene, and only scenes can be dropped here yet");
+        self.inside.desk.tell(&text, true);
+    }
+
+    /// Which cards there are, and which one draws.
+    pub fn draws_on(&mut self, cards: Cards) {
+        self.inside.cards = cards;
+    }
+
+    /// How Orrastra broke when it ran last: it offers a report.
+    pub fn broke(&mut self, how: String) {
+        (self.inside.broke, self.inside.broke_new) = (Some(how), true);
+    }
+
+    /// Whether scenes are to be opened with this Orrastra from now on, when the person asked for one of both.
+    pub fn wants_opening(&mut self) -> Option<bool> {
+        self.inside.opens_files.take()
     }
 
     /// How fast the window was of late.
@@ -408,6 +484,9 @@ impl Window {
 
 impl Inside {
     fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
+        self.chosen = self.desk.preferences();
+        ui.tips = self.chosen.is("tooltips");
+        self.over = None;
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
@@ -420,22 +499,26 @@ impl Inside {
         if !Arc::ptr_eq(&reading, &self.reading) {
             self.desk.used(std::mem::replace(&mut self.reading, reading));
         }
+        self.keep_time(ui);
         let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
-        let (number, time) = (self.now.version, Time::first(&scene));
-        if self.wanted.0 != number {
+        let (number, time) = (self.now.version, self.time());
+        let new = (self.wanted.0, self.wanted.1) != (number, time);
+        if new {
             let held = ui.held(Button::Left);
             let urgency = if held { Urgency::Hand } else { Urgency::View };
-            engine.want("view", number, &scene, time, urgency, Parts::wants);
+            engine.want("view", number, &scene, time, urgency, move |scene| {
+                Parts::wants(scene, time)
+            });
         }
         let last = self.now.nodes.last();
-        if self.wanted.0 != number || self.wanted.1.as_ref() != last {
+        if new || self.wanted.2.as_ref() != last {
             let node = last.cloned();
             engine.want("picked", number, &scene, time, Urgency::Panel, |_| {
                 node.map(|node| Want { node, facts: true }).into_iter().collect()
             });
         }
-        self.wanted = (number, last.cloned());
-        let version = (number, engine.number());
+        self.wanted = (number, time, last.cloned());
+        let version = (number, engine.number(), time.frame.to_bits());
         let of = (scene.clone(), engine.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
         if let Some(left) = held.filter(|left| !left.is_zero()) {
@@ -443,9 +526,13 @@ impl Inside {
         }
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
-        let version = (number, version.1 * 2 + u64::from(held == Some(Duration::ZERO)));
+        let version = (
+            number,
+            version.1 * 2 + u64::from(held == Some(Duration::ZERO)),
+            version.2,
+        );
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            Parts::of(&scene, &engine.results("view"), old, || job.check())
+            Parts::of(&scene, time, &engine.results("view"), old, || job.check())
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
@@ -469,9 +556,23 @@ impl Inside {
         self.bottom_bar(ui, rest.cut_bottom(42.0));
         rest.top(3.0);
         rest.cut_bottom(3.0);
+        self.message_clicked(ui);
+        if self.look.preferences {
+            (self.view_area, self.side_area, self.nodes.area) = Default::default();
+            self.preferences_page(ui, rest);
+            self.messages(ui, rest);
+            self.over_everything(ui, whole);
+            self.shortcuts(ui, rest);
+            self.leave(ui, whole);
+            return vec![]; // no view
+        }
+        self.time_bar(ui, rest.cut_bottom(40.0));
+        rest.cut_bottom(3.0);
+        self.side_area = Rect::default();
         if self.look.sidebar {
             self.side = self.side.clamp(220.0, (w - 400.0).max(220.0));
             let side = rest.cut_right(self.side);
+            self.side_area = side;
             let gap = rest.cut_right(5.0);
             self.side -= ui.split(Id::of("side"), gap, true);
             self.sidebar(ui, side);
@@ -525,6 +626,16 @@ impl Inside {
 
     /// The same for these objects, or for all that is picked.
     fn go_for(&mut self, ui: &mut Ui, command: &'static Command, objects: Option<Value>) {
+        if !stays(command) {
+            self.look.preferences = false;
+        }
+        // Shift+D does what the person chose for it. In a script each name does one thing.
+        let command = match command.id {
+            "duplicate" if self.chosen.is("duplicate_shares") => {
+                orrastra_core::command("duplicate_linked").unwrap_or(command)
+            }
+            _ => command,
+        };
         self.on = objects;
         match (command.id, command.run) {
             ("move", _) => self.begin_drag(ui, Tool::Move),
@@ -597,9 +708,11 @@ impl Inside {
             () if ui.mouse().is_some_and(|m| view.has(m)) => Where::View,
             () => Where::Anywhere,
         };
+        let chosen = self.chosen.clone();
         for command in commands() {
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
+            let here = here && (!self.look.preferences || stays(command));
             // while a tool is dragged only the view goes on
             let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));
             if drags && !moves {
@@ -610,18 +723,33 @@ impl Inside {
             if numbers && digits {
                 continue; // they turn the view
             }
-            let mut pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
-            let Some(key) = command.keys.iter().position(|k| here && pressed(k)) else {
+            // in the Houdini way Space and a button turn the view
+            let turns = at == Where::View && self.look.navigation.ways == Ways::Houdini;
+            let mut pressed = |k: &str| {
+                if turns && k == "Space" {
+                    return false;
+                }
+                !k.is_empty() && ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""))
+            };
+            let Some(key) = chosen.keys(command).iter().position(|k| here && pressed(k)) else {
                 continue;
             };
             match (command.refuses)(&self.now) {
-                Some(why) => self.desk.tell(why, true),
+                Some(why) => self.desk.tell(&format!("{}: {why}", plain_name(command)), true),
                 None if numbers => {
                     self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }
                 None if self.look.sidebar && ui.over(self.list.area) => self.go_for(ui, command, None),
                 None => self.go(ui, command.id),
             }
+        }
+        let missed = ui
+            .keys
+            .iter()
+            .map(|k| k.name())
+            .find_map(|k| Some((blender_key(&k)?, k)));
+        if let Some((what, key)) = missed.filter(|_| at == Where::View) {
+            self.desk.tell(&format!("{key}: {what}"), false);
         }
     }
 
@@ -705,14 +833,15 @@ impl Inside {
         }
     }
 
-    /// What a menu shows.
-    fn menu_of(&self, menu: &str) -> Vec<&'static Command> {
-        let mut all: Vec<_> = commands()
-            .iter()
-            .filter(|c| c.menu.is_some_and(|m| m.0 == menu))
-            .collect();
-        all.sort_by_key(|c| c.menu.map(|m| m.1));
-        all
+    /// What a menu shows, in its parts.
+    fn menu_of(&self, menu: &str) -> Vec<Vec<&'static Command>> {
+        let mut parts: std::collections::BTreeMap<u8, Vec<_>> = Default::default();
+        for command in commands() {
+            if let Some((_, part)) = command.menu.filter(|m| m.0 == menu) {
+                parts.entry(part).or_default().push(command);
+            }
+        }
+        parts.into_values().collect()
     }
 }
 

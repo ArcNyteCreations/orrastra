@@ -2,7 +2,8 @@
 //! What lies over the picture of the 3D view: words, the origins, the empties and the 3D cursor.
 
 use orrastra_core::{Camera, Tool};
-use orrastra_scene::{Name, Places, V3};
+use orrastra_nodes::places;
+use orrastra_scene::{Name, V3};
 use orrastra_ui::{Color, Face, Quad, Rect, Ui, rect, theme as t};
 use orrastra_view::{Empty, Parts};
 
@@ -17,9 +18,9 @@ impl Inside {
     /// Where the origins of what is picked stand, and whether it is the active object's. No more than `most`.
     pub(crate) fn origins(&self, most: usize, which: impl Fn(&Name) -> bool) -> Vec<(V3, bool)> {
         let (scene, active) = (&self.now.scene, self.now.active.as_ref());
-        let mut places = Places::new(scene);
+        let mut places = places(scene, self.time());
         let picked = self.now.picked.iter().filter(|id| which(id)).take(most);
-        let one = |id: &Name| Some((places.frame(id, scene.objects().get(id)?).at, active == Some(id)));
+        let one = |id: &Name| Some((places.frame(id)?.at, active == Some(id)));
         picked.filter_map(one).collect()
     }
 
@@ -55,7 +56,9 @@ impl Inside {
             };
             let axis = drag.axis.map_or("", |a| [" along X", " along Y", " along Z"][a]);
             lines.push(format!("{:.3}  {:.3}  {:.3} {unit}{axis}", by[0], by[1], by[2]));
-            lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
+            if !self.chosen.is("mouse_hints") {
+                lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
+            }
         }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
         let [old, none] = self.told.get().objects;
@@ -151,12 +154,12 @@ impl Inside {
                 && (y > 340.0 || side > 170.0)
         };
         if look.origins {
-            let mut places = Places::new(scene);
+            let mut places = places(scene, self.time());
             for (id, object) in scene.objects().iter().filter(|(id, _)| shows(id)).take(MOST) {
-                let at = places.frame(id, object).at;
-                let parent = object
-                    .parent()
-                    .and_then(|p| Some(places.frame(p, scene.objects().get(p)?).at));
+                let Some(at) = places.frame(id).map(|f| f.at) else {
+                    continue;
+                };
+                let parent = places.parent(object).and_then(|p| Some(places.frame(&p)?.at));
                 if let Some(parent) = parent {
                     line(ui, [at, parent], 1.0, t::TEXT_FAINT.thin(0.6));
                 }
