@@ -15,6 +15,7 @@
 
 mod awake;
 mod card;
+mod first;
 mod kept;
 mod painter;
 mod program;
@@ -25,6 +26,7 @@ mod things;
 mod work;
 
 pub use card::{Card, Checker};
+pub use first::go_first;
 pub use painter::{News, Painter};
 pub use program::{Code, Compute, How, Paint};
 pub use rays::{BoxTree, Placed, PlacedTree};

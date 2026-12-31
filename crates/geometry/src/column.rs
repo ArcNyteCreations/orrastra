@@ -99,7 +99,8 @@ impl Cuts {
         from..self.0[block]
     }
 
-    pub(crate) fn block_of(&self, row: u64) -> usize {
+    /// In which block a row is.
+    pub fn block_of(&self, row: u64) -> usize {
         self.0.partition_point(|end| *end <= row)
     }
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::Gauge;
-use orrastra_jobs::Job;
+use orrastra_geometry::Bench;
 use orrastra_nodes::Data;
 use orrastra_scene::{Frames, Matrix, V3};
 
@@ -33,24 +33,25 @@ pub fn reach(data: &Data) -> Option<[V3; 2]> {
 }
 
 /// What is drawn of a result. Shapes that need a mesh get one that is fine enough for a card.
-fn part_of(from: &Source, job: &Arc<Job>) -> Result<Arc<Part>> {
-    let mut surfaces = Surfaces::default();
+fn part_of(from: &Source, beside: &Surfaces, bench: &Bench) -> Result<Arc<Part>> {
+    let mut surfaces = beside.anew();
     loop {
-        let bodies = Bodies::of(from, &mut HashSet::new(), &surfaces, &|| job.check())?;
+        let bodies = Bodies::of(from, &mut HashSet::new(), &surfaces, bench)?;
         let mut parts = Parts::default();
-        parts.surfaces = bodies.needs().cloned().collect();
+        parts.needs = bodies.needs().collect();
         if !surfaces.lack(&parts, false) {
             return Ok(alone(bodies));
         }
         while surfaces.lack(&parts, false) {
-            job.check()?;
-            surfaces = surfaces.more(&parts, job)?;
+            bench.job.check()?;
+            surfaces = surfaces.more(&parts, bench)?;
         }
     }
 }
 
-/// Seen from the front, a little from the right and above.
-pub fn small(data: &Data, [wide, tall]: [usize; 2], job: &Arc<Job>) -> Result<Option<Small>> {
+/// Seen from the front, a little from the right and above. What the view got ready for itself in `beside` isn't made twice.
+pub fn small(data: &Data, [wide, tall]: [usize; 2], beside: &Surfaces, bench: &Bench) -> Result<Option<Small>> {
+    let job = &bench.job;
     let mut pixels = vec![None; wide * tall];
     let (back, right, up) = ([0.48, -0.72, 0.5], [0.832, 0.555, 0.0], [-0.2775, 0.416, 0.866]);
     let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
@@ -97,7 +98,7 @@ pub fn small(data: &Data, [wide, tall]: [usize; 2], job: &Arc<Job>) -> Result<Op
             return Ok((!dots.is_empty()).then_some(Small { wide, pixels }));
         }
     }
-    let part = part_of(&from, job)?;
+    let part = part_of(&from, beside, bench)?;
     let Some((low, high)) = Parts::bounds(std::iter::once(&part)) else {
         return Ok(None);
     };

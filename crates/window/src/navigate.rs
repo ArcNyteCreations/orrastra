@@ -137,12 +137,13 @@ impl Inside {
 
     /// Whether the mouse has hold of a view, so nothing else takes it.
     pub(crate) fn holds_view(&self) -> bool {
-        self.hand.grip.as_ref().is_some_and(|g| g.began) || self.hand.walk.is_some()
+        self.hand.grip.is_some() || self.hand.walk.is_some()
     }
 
     /// The view the hand is busy in is not seen any more.
     pub(crate) fn let_go_of_view(&mut self) {
         (self.hand.grip, self.hand.walk, self.hand.zooms) = (None, None, false);
+        self.picking.start = None;
     }
 
     fn ask_reach(&self, view: usize, parts: &Parts, ray: [V3; 2]) -> Receiver<Reach> {
@@ -242,11 +243,12 @@ impl Inside {
                     }
                     None => {
                         (view.through, view.camera) = (None, through.before);
-                        self.desk.tell("The object this view looked through is gone", false);
+                        self.desk.note("The object this view looked through is gone");
                     }
                 }
             }
             if let Some((object, was)) = view.follows.clone() {
+                let was = was.filter(|_| view.through.is_none()); // it stands in the one it looks through
                 let at = scene
                     .objects()
                     .get(&object)
@@ -259,7 +261,7 @@ impl Inside {
                 }
                 view.follows = at.map(|at| (object, Some(at)));
                 if at.is_none() {
-                    self.desk.tell("The object this view went along with is gone", false);
+                    self.desk.note("The object this view went along with is gone");
                 }
             }
         }
@@ -343,7 +345,7 @@ impl Inside {
                     1 => format!("{name} is so far away that it is left out. Pick it and frame it to see it"),
                     n => format!("{name} and {} more are so far away that they are left out", n - 1),
                 };
-                self.desk.tell(&text, false);
+                self.desk.note(&text);
                 let mut near = parts.clone();
                 near.all = near
                     .all
@@ -387,6 +389,7 @@ impl Inside {
                 self.center(i, spot(ui, view, mouse), parts);
             }
             Task::ZoomBox => self.hand.zooms = true,
+            Task::Walk if self.look.views[i].locked => self.desk.tell("Turning is locked in this view", true),
             Task::Walk => {
                 let mut before = self.look.views[i].clone();
                 before.glide = None;
@@ -504,7 +507,7 @@ impl Inside {
         let mut to = look.camera;
         to.aim(to.place(point)[2]);
         to.target = point;
-        to.distance *= f64::from((area.h / view.h).max(area.w / view.w));
+        to.come(f64::from((area.h / view.h.max(1.0)).max(area.w / view.w.max(1.0))));
         look.jump(to);
         self.look.together();
     }

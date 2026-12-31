@@ -3,6 +3,8 @@
 
 mod stage;
 
+use std::time::{Duration, Instant};
+
 use orrastra_core::{Args, Desk, Preferences};
 use orrastra_scene::Value;
 use orrastra_ui::{Button, Event};
@@ -113,6 +115,24 @@ fn a_tool_goes_on_while_the_view_turns() {
     s.key("Escape");
     s.until(|_| true);
     assert_eq!(at(&s, 0), start);
+
+    // a key that puts the view elsewhere: the tool goes on from there
+    for key in ["Num 1", "Num +", "Home"] {
+        s.go(m);
+        s.key("G");
+        s.go([m[0] + 60.0, m[1]]);
+        s.until(|_| true);
+        let moved = at(&s, 0);
+        s.key(key);
+        rest(&mut s);
+        s.go([m[0] + 61.0, m[1]]);
+        s.until(|_| true);
+        let now = at(&s, 0);
+        let gap = (0..3).map(|i| (now[i] - moved[i]).powi(2)).sum::<f64>().sqrt();
+        assert!(gap < 0.1, "{key}: it jumped {gap} m");
+        s.key("Escape");
+        s.until(|_| true);
+    }
 }
 
 #[test]
@@ -351,6 +371,66 @@ fn a_view_that_moves_is_drawn_once() {
     }
 }
 
+/// While someone drags a number of a large shape, each new one was drawn roughly, then sharply, then the next roughly: it flickered.
+/// It stays rough until the hand rests.
+#[test]
+fn a_heavy_view_does_not_flicker_while_the_hand_goes_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("crowd.orrastra");
+    let text = r#"{"graph": {"nodes": {
+        "box": {"type": "box_mesh", "params": {"size": [0.5, 0.5, 0.5]}},
+        "places": {"type": "grid", "params": {"size": [200, 200, 0], "rows": 200, "columns": 200}},
+        "crowd": {"type": "instance_on_points"}},
+        "links": [{"from": "places", "out": "geometry", "to": "crowd", "in": "points"},
+            {"from": "box", "out": "geometry", "to": "crowd", "in": "things"}],
+        "objects": {"crowd": {"node": "crowd"}}}}"#;
+    std::fs::write(&file, text).unwrap();
+    let mut s = Stage::new();
+    s.window
+        .desk()
+        .run("load_scene", [("path", file.to_str().unwrap().into())]);
+    s.until(|n| n.scene.objects().len() == 1);
+    let mut camera = Camera::new(&s);
+    s.window.look().view_mut().camera.distance = 130.0;
+    let has_all = |s: &mut Stage| {
+        let picture = s.step(vec![]);
+        let shape = picture.shown().and_then(|v| Some(v.parts.all.first()?.shape.clone()));
+        shape.is_some_and(|shape| !shape.bodies.is_empty() && !shape.partly)
+    };
+    let began = Instant::now();
+    while !has_all(&mut s) {
+        assert!(began.elapsed() < Duration::from_secs(60), "the shape never came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (picture, size) = (s.step(vec![]), s.size);
+    camera.whole(&picture, size);
+    // how much the pixels in the middle differ from their neighbours: a rough picture is a blur
+    let detail = |picture: &[u8]| -> u64 {
+        let row = |y: usize| (500..900).map(move |x| (y * 1440 + x) * 4);
+        let differ = |at: usize| u64::from(picture[at].abs_diff(picture[at + 4]));
+        (300..600).flat_map(row).map(differ).sum()
+    };
+    let mut seen = vec![];
+    for value in 0..4 {
+        let args = [
+            ("node", "places".into()),
+            ("param", "columns".into()),
+            ("value", Value::from(190 + value)),
+        ];
+        s.window.desk().run("set_node_param", args);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(700) {
+            // the window has something new each time, as when the mouse moves
+            seen.push(detail(&camera.take(&mut s)));
+        }
+    }
+    let sharper = seen.windows(2).filter(|two| two[1] > two[0] * 3 / 2).count();
+    assert_eq!(sharper, 0, "{seen:?}");
+    let picture = s.step(vec![]);
+    let rests = detail(&camera.whole(&picture, size));
+    assert!(rests > *seen.iter().max().unwrap() / 2, "{rests}, {seen:?}");
+}
+
 /// Smooth edges take the card's time while nothing moves in the view, and letters came three times later when one typed then.
 #[test]
 fn smooth_edges_wait_for_a_hand_that_types() {
@@ -485,4 +565,111 @@ fn views_can_go_while_something_is_looked_for() {
     s.click_on("View");
     s.click_on("One View");
     assert_eq!(s.window.look().views.len(), 1);
+}
+
+/// The view goes along one picture later, when the hand has moved on.
+#[test]
+fn a_tool_goes_as_far_in_a_view_that_follows() {
+    let ends = [(false, 1), (true, 1), (true, 10)].map(|(follows, moves)| {
+        let mut s = Stage::new();
+        s.window.desk().run("add_cube", []);
+        s.until(|n| n.scene.objects().len() == 1);
+        let m = middle(&s);
+        s.go(m);
+        if follows {
+            s.key("Shift+Num .");
+        }
+        s.key("G");
+        for i in 1..=moves {
+            s.go([m[0] + 120.0 * i as f32 / moves as f32, m[1]]);
+            while s.window.desk().behind() {
+                std::thread::yield_now();
+            }
+        }
+        s.until(|_| true);
+        at(&s, 0)
+    });
+    let near = |end: &[f64; 3]| (0..3).all(|i| (end[i] - ends[0][i]).abs() < 1e-3);
+    assert!(ends[0][0] > 0.1 && ends.iter().all(near), "{ends:?}");
+}
+
+/// The mouse was in the view below before the drag had begun, and that one turned.
+#[test]
+fn a_flick_out_of_a_view_turns_that_view() {
+    for (alt, button) in [(true, Button::Left), (true, Button::Middle), (false, Button::Middle)] {
+        let mut s = Stage::new();
+        s.key("Ctrl+Alt+Q");
+        s.go([900.0, 300.0]);
+        let look = s.window.look();
+        let (at, was) = (look.at, look.views.clone());
+        s.held[2] = alt;
+        s.step(vec![Event::Press(button, 1)]);
+        s.go([900.0, 560.0]);
+        s.go([900.0, 600.0]);
+        s.step(vec![Event::Release(button)]);
+        let views = &s.window.look().views;
+        let moved: Vec<_> = (0..4).filter(|i| views[*i].camera != was[*i].camera).collect();
+        assert_eq!(moved, [at], "Alt {alt}, {button:?}");
+    }
+}
+
+#[test]
+fn a_view_that_looks_through_what_it_follows_stays_in_it() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_empty", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    s.key("Shift+Num .");
+    s.key("Num 0");
+    s.until(|_| true);
+    s.window.desk().run("move", [("by", [3.0, 0.0, 0.0].into())]);
+    while at(&s, 0)[0] != 3.0 || s.window.desk().behind() {
+        std::thread::yield_now();
+    }
+    s.step(vec![]);
+    let eye = s.window.look().view().camera.eye();
+    assert!((eye[0] - 3.0).abs() < 1e-6, "{eye:?}");
+}
+
+/// Views were kept that could not be read again: a box in a box in a box, and framing in a window with no room for a view.
+#[test]
+fn a_view_stays_one_that_can_be_kept() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let m = middle(&s);
+    s.go(m);
+    s.key("Num 1");
+    let reads = |s: &mut Stage, what: &str| {
+        s.until(|_| true);
+        let c = s.window.look().view().camera;
+        let kept = orrastra_core::Camera::read(&c.write()).is_some();
+        assert!(kept && c.eye().iter().all(|x| x.is_finite()), "{what}: {c:?}");
+    };
+    for _ in 0..12 {
+        s.key("Shift+B");
+        s.drag(m, [m[0] + 12.0, m[1] + 10.0]);
+        rest(&mut s);
+    }
+    reads(&mut s, "boxes");
+    s.size = [200.0, 100.0];
+    s.go([60.0, 60.0]);
+    s.key("Home");
+    rest(&mut s);
+    reads(&mut s, "no room");
+}
+
+#[test]
+fn a_locked_view_does_not_turn() {
+    let mut s = Stage::new();
+    s.key("Ctrl+Alt+Q");
+    s.go([500.0, 600.0]);
+    let was = s.window.look().view().clone();
+    assert!(was.locked);
+    for key in ["Num 4", "Num 8", "Shift+Num 4", "Shift+`"] {
+        s.key(key);
+        rest(&mut s);
+        let now = s.window.look().view();
+        assert_eq!((now.camera, now.locked), (was.camera, true), "{key}");
+    }
 }

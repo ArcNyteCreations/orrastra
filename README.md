@@ -8,7 +8,7 @@ start: so far you can add, move, cut and join simple shapes, wire nodes, write s
 
 ## Try the newest build
 
-Open the latest run of [build](https://github.com/ArcNyteCreations/orrastra/actions/workflows/build.yml), download
+Open the latest run of [build on main](https://github.com/ArcNyteCreations/orrastra/actions/workflows/build.yml?query=branch%3Amain), download
 `orrastra-windows` at the bottom of the page (you need to be signed in to GitHub), unpack it and start
 `orrastra.exe`. It needs Windows 10 or newer and a graphics card driver with Vulkan 1.3. The build is not signed
 yet, so Windows may ask whether to run it: More info, then Run anyway.
