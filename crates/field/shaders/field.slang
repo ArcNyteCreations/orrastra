@@ -319,7 +319,7 @@ public float clear_way(Field f, float3 from, float3 way, float wide)
 public bool march_on(Field f, float3 from, float3 way, float begin, float most, float cone, int tries, out Hit hit)
 {
     hit = {};
-    Marched m = march_some(f, from, way, begin, most, 0.0, cone, uint(tries), 0xffffffff);
+    Marched m = march_some<false>(f, from, way, begin, most, 0.0, cone, uint(tries), 0xffffffff);
     if (m.how != MET) return false;
     hit.far = m.far;
     hit.step = m.step;
@@ -360,8 +360,9 @@ public struct Marched { public uint how; public float far; public uint step; };
 
 // Follows a ray like march, for a while: `looks` looks at most, and no new one once it worked out so many `solids`. The ray is `wide`
 // wide where it starts, and gets `cone` wider with each millimeter. Each look brings it on by a least length, so a march that goes on
-// often enough always ends.
-public Marched march_some(Field f, float3 from, float3 way, float begin, float most, float wide, float cone, uint looks_most, uint solids_most)
+// often enough always ends. `SURE`: it looks twice whether the surface is there, and for thin walls. The 3D view goes without that until the picture engine draws
+// it: its program would be half as large again.
+public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, float begin, float most, float wide, float cone, uint looks_most, uint solids_most)
 {
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     uint before = solids;
@@ -409,13 +410,13 @@ public Marched march_some(Field f, float3 from, float3 way, float begin, float m
                     float next = value(f, cell, from + way * (far + on), other).x;
                     if (abs(next) >= abs(v)) break;
                     // free here and free there, but not all the way between: that may be a thin wall, seen from far away
-                    if (next > 0.0 && on > (max(v, 0.0) + next) / cell.grows) break;
+                    if (SURE && next > 0.0 && on > (max(v, 0.0) + next) / cell.grows) break;
                     far += on;
                     step += on;
                     owner = other;
                     v = next;
                 }
-                if (v <= close && is_there(f, cell, from + way * far, v, way)) return { far < leave ? MET : PASSED, far, owner };
+                if (!SURE || (v <= close && is_there(f, cell, from + way * far, v, way))) return { far < leave ? MET : PASSED, far, owner };
                 // on along it as before
                 free = max(v / cell.grows, 1.0e-3);
             }
