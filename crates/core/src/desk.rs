@@ -613,6 +613,11 @@ impl Desk {
                     }
                     keep_theirs(&to)?;
                 }
+                if to.exists()
+                    && let Some(journal) = all.journal()
+                {
+                    journal.whole(); // it may still start from the file that goes now
+                }
                 orrastra_scene::save(&scene, &to, from.as_deref())?;
                 let stamp = Stamp::of(&to).ok();
                 let mut saves = lock(&all.shared.saves);

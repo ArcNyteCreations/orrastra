@@ -278,7 +278,8 @@ once a second, by a thread of its own, because a busy disk can take seconds for 
 waits for the disk when it shuts down (`app/shutdown.rs`).
 
 **Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the
-disk. The last two copies stay, and every journal that undo, redo or a mark still reaches into. So a damaged copy costs nothing: the one before and the journals give the same. The person's own file is never
+disk. Until the first one is there, the journal starts from the person's file, and Save waits for the copy before it
+replaces that file; a scene without a file is written beside the first line at once. The last two copies stay, and every journal that undo, redo or a mark still reaches into. So a damaged copy costs nothing: the one before and the journals give the same. The person's own file is never
 touched by any of this.
 
 **Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is

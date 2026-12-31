@@ -141,6 +141,8 @@ struct Line {
     synced: Vec<(PathBuf, u64, io::Result<()>)>, // one from the scene before can come at the same time
     /// Everything has to be on the disk itself; whoever waits is told.
     flush: Vec<std::sync::mpsc::Sender<bool>>,
+    /// Who waits until there is a whole copy.
+    whole: Vec<std::sync::mpsc::Sender<()>>,
     /// Orrastra ends. Whether the person is done with the scene.
     over: Option<bool>,
 }
@@ -150,7 +152,7 @@ type Shared = Arc<(Mutex<Line>, Condvar)>;
 /// A whole copy: its number, its version and how many bytes it has.
 type Copied = io::Result<(u64, u64, u64)>;
 
-/// Hands to the thread that writes. Nothing here waits, but for [`Journal::flush`] and [`Journal::end`].
+/// Hands to the thread that writes. Nothing here waits, but for [`Journal::flush`], [`Journal::whole`] and [`Journal::end`].
 pub(crate) struct Journal {
     line: Shared,
     trouble: Arc<Mutex<Option<String>>>,
@@ -228,6 +230,15 @@ impl Journal {
         lock(&self.line.0).flush.push(done);
         self.line.1.notify_one();
         told.recv_timeout(longest).unwrap_or(false)
+    }
+
+    /// Waits until the file the scene was opened from can go: until there is a whole copy the journal starts from. No longer than
+    /// for the end.
+    pub fn whole(&self) {
+        let (done, told) = std::sync::mpsc::channel();
+        lock(&self.line.0).whole.push(done);
+        self.line.1.notify_one();
+        let _ = told.recv_timeout(ENDS);
     }
 
     /// Writes what is left and ends. `done` says that the person needs none of it any more; otherwise the next start offers it.
@@ -311,6 +322,7 @@ impl Writer {
             let now = Instant::now();
             let over = line.over.is_some();
             let hurry = over || !line.flush.is_empty();
+            let eager = hurry || !line.whole.is_empty();
             let mut next: Option<Instant> = None;
             let mut wait_for = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
 
@@ -328,14 +340,14 @@ impl Writer {
                 continue;
             }
             // while the disk refuses, everything stays in line, but for one try before the end
-            if let Some(again) = self.again.filter(|t| *t > now && !hurry) {
+            if let Some(again) = self.again.filter(|t| *t > now && !eager) {
                 line = wait(&shared, line, Some(again));
                 if line.over.is_none() && Instant::now() < again {
                     continue;
                 }
             }
             if let Some((news, since)) = line.news.front() {
-                let due = if hurry || line.news.len() > 1 || !news.goes_on() {
+                let due = if eager || line.news.len() > 1 || !news.goes_on() {
                     now
                 } else {
                     let much = self.open.as_ref().is_some_and(|o| o.much > MUCH) && news.moment().step.is_some();
@@ -379,6 +391,10 @@ impl Writer {
                 } else {
                     wait_for(due);
                 }
+            }
+            let bare = |o: &Open| o.changed && o.session.copies.is_empty();
+            if self.again.is_some() || !self.open.as_ref().is_some_and(bare) {
+                line.whole.clear(); // who waits hears that
             }
             if let Some(open) = self.open.as_mut().filter(|o| o.waits && !o.syncing) {
                 let due = open.synced.map_or(now, |t| t + SYNC);
@@ -547,6 +563,18 @@ impl Writer {
             session,
         };
         open.session.last = number;
+        if open.session.copies.is_empty() && !open.is_from_file() {
+            // So that there is something to start from at once, without waiting for the disk itself. The first whole copy follows
+            // now, and takes its name and place.
+            let text = copy_text(
+                &open.state.scene,
+                open.own(open.state.version),
+                &open.state.whole_pick(),
+            );
+            let path = folder.join(format!("copy-{}", number + 1));
+            fs::write(path.with_extension("part"), text)?;
+            fs::rename(path.with_extension("part"), path)?;
+        }
         let header = open.header(self.view.as_ref());
         open.put(header)?;
         if back {
@@ -575,6 +603,9 @@ impl Writer {
         let (number, state, line) = (open.session.last, open.state.clone(), self.line.clone());
         let (folder, version) = (open.session.folder.clone(), open.own(state.version));
         std::thread::spawn(move || {
+            if cfg!(test) {
+                std::thread::sleep(Duration::from_millis(50)); // as on a slow disk
+            }
             let write = || {
                 let text = copy_text(&state.scene, version, &state.whole_pick());
                 write_whole(&folder.join(format!("copy-{number}")), text.as_bytes())?;
@@ -629,8 +660,12 @@ impl Open {
 
     /// Whether nothing whole is on the disk yet that the journal could start from.
     fn is_bare(&self) -> bool {
-        let from_file = self.stamp.is_some() && self.own(self.state.saved) == self.session.first;
-        self.changed && self.session.copies.is_empty() && !from_file
+        self.changed && self.session.copies.is_empty() && !self.is_from_file()
+    }
+
+    /// Whether the file on disk is the scene as this session began with it.
+    fn is_from_file(&self) -> bool {
+        self.stamp.is_some() && self.own(self.state.saved) == self.session.first
     }
 
     fn status(&self) -> Vec<(&'static str, Value)> {

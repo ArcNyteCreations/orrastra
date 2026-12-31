@@ -7,14 +7,21 @@ use crate::{Desk, Folders};
 const LONGEST: Duration = Duration::from_secs(30);
 
 fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap().flatten() {
+    try_copy(from, to).unwrap();
+}
+
+/// Fails when a file goes meanwhile.
+fn try_copy(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
         let there = to.join(entry.file_name());
-        match entry.file_type().unwrap().is_dir() {
-            true => copy(&entry.path(), &there),
-            false => drop(fs::copy(entry.path(), there).unwrap()),
+        match entry.file_type()?.is_dir() {
+            true => try_copy(&entry.path(), &there)?,
+            false => drop(fs::copy(entry.path(), there)?),
         }
     }
+    Ok(())
 }
 
 fn go<const N: usize>(desk: &Desk, id: &str, args: [(&str, Value); N]) {
@@ -225,4 +232,50 @@ fn a_session_that_is_only_looked_at_is_offered() {
     });
     assert_eq!(list(root).len(), 1, "while the lock is on its way out");
     gone.join().unwrap();
+}
+
+/// Before the first whole copy is on the disk the journal starts from the scene as it began, or from the person's file. A new
+/// scene had neither, and saving took the file away.
+#[test]
+fn a_session_can_be_read_from_its_first_moment() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("shot.orrastra");
+    let desk = open(home.path());
+    for round in 0..5 {
+        let now = |what: &str, objects: usize| {
+            let began = Instant::now();
+            let there = home.path().join(format!("{what}-{round}"));
+            // the journal is a moment behind
+            loop {
+                let _ = fs::remove_dir_all(&there);
+                if desk.session().is_some_and(|folder| try_copy(&folder, &there).is_ok()) {
+                    let found = Found::read(&there, &numbered(&there, "journal-"));
+                    if found.objects == objects && found.changed {
+                        return said(&there).unwrap_or_else(|e| panic!("{what}, round {round}: {e:#}"));
+                    }
+                }
+                assert!(began.elapsed() < LONGEST);
+            }
+        };
+        go(&desk, "new_scene", []);
+        go(&desk, "add_cube", []);
+        assert_eq!(now("new", 1).0, desk.now().scene.write());
+
+        desk.run("save_scene", [("path", path.to_str().unwrap().into())]);
+        while desk.behind() || desk.now().changed() {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        let old = desk.now().version;
+        desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
+        while desk.behind() || desk.now().version == old {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        go(&desk, "add_cube", []);
+        desk.run("save", []);
+        while desk.behind() || desk.now().changed() {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        assert_eq!(now("saved", 2).0, desk.now().scene.write());
+    }
+    desk.close();
 }
