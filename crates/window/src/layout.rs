@@ -3,7 +3,7 @@
 //! draws it. It belongs to the person at this PC, not to the scene, and is kept in a file of theirs.
 
 use anyhow::{Context, Result, bail, ensure};
-use orrastra_core::{Colors, Editor};
+use orrastra_core::Editor;
 use orrastra_scene::{Map, Value};
 use orrastra_ui::{Rect, rect};
 
@@ -83,10 +83,6 @@ pub struct Layout {
     pub beside: Vec<Beside>,
     pub main: Spot,
     pub tools: bool,
-    /// How large everything is, on top of what the system has set for the screen.
-    pub size: f32,
-    pub colors: Colors,
-    pub still: bool,
     /// How scene lists begin: as the one that was changed last. Only [`crate::list`] reads it.
     pub list: Map,
     next: u64,
@@ -162,12 +158,6 @@ const NAMES: [(Editor, &str); 5] = [
     (Editor::Settings, "settings"),
     (Editor::Nodes, "nodes"),
     (Editor::Python, "python"),
-];
-const COLORS: [(Colors, &str); 4] = [
-    (Colors::Dark, "dark"),
-    (Colors::Light, "light"),
-    (Colors::Contrast, "contrast"),
-    (Colors::System, "system"),
 ];
 
 fn name_of<T: PartialEq>(all: &[(T, &'static str)], what: &T) -> &'static str {
@@ -482,9 +472,6 @@ impl Default for Layout {
                 ..Spot::default()
             },
             tools: true,
-            size: 1.0,
-            colors: Colors::Dark,
-            still: false,
             list: Map::default(),
             next: 1,
             windows: 0,
@@ -927,9 +914,6 @@ impl Layout {
         all.set("windows", Value::List(beside.collect()));
         all.set("toolbar", self.tools.into());
         all.set("scene_list", Value::Map(self.list.clone()));
-        all.set("interface_size", f64::from(self.size).into());
-        all.set("theme", name_of(&COLORS, &self.colors).into());
-        all.set("reduce_motion", self.still.into());
         Value::Map(all).write()
     }
 
@@ -954,9 +938,6 @@ impl Layout {
             main: Spot::read(all.map("window")),
             tools: all.get("toolbar") != Some(&Value::Bool(false)),
             list: all.map("scene_list").cloned().unwrap_or_default(),
-            size: size(all.get("interface_size").and_then(Value::number).unwrap_or(1.0) as f32),
-            colors: named(&COLORS, all.text("theme").map_or("dark", |t| t))?,
-            still: is(&all, "reduce_motion"),
             ..Layout::default()
         };
         for one in maps("workspaces") {
@@ -996,9 +977,4 @@ impl Layout {
         new.go(all.text("workspace").map_or("", |t| t));
         Ok(new)
     }
-}
-
-/// A size of the interface that can be used.
-pub fn size(x: f32) -> f32 {
-    if x.is_finite() { x.clamp(0.75, 2.0) } else { 1.0 }
 }

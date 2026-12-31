@@ -5,9 +5,9 @@ mod stage;
 
 use std::path::PathBuf;
 
-use orrastra_core::{Desk, Editor};
+use orrastra_core::{Desk, Editor, Kept};
 use orrastra_ui::accesskit::{Role, Toggled};
-use orrastra_ui::{Rect, rect};
+use orrastra_ui::{Rect, Theme, rect};
 use orrastra_window::{Inner, Spot, Window};
 use stage::{Camera, Stage};
 
@@ -181,17 +181,19 @@ fn everything_is_reached_in_a_small_window() {
         assert!(whole.both(&r).w >= r.w && whole.both(&r).h >= r.h, "{panel}: {r:?}");
     }
     let all = s.tree.iter().flat_map(|t| &t.nodes).filter_map(|n| n.1.label());
-    let menus: Vec<String> = all.filter(|l| l.ends_with(", Window")).map(String::from).collect();
+    let menus: Vec<String> = all.filter(|l| l.ends_with(", Help")).map(String::from).collect();
     s.click_on(&menus[0]);
     s.step(vec![]);
     camera.save(&mut s, "small-menu");
     s.key("Up"); // the last entry of the last menu, far below the window's edge
     s.step(vec![]);
-    let last = place(&s, "Reduce Motion").middle();
+    let last = place(&s, "About Orrastra").middle();
     assert!(whole.has(last), "{last:?}");
     s.click(last);
     s.step(vec![]);
-    assert!(s.window.look().still);
+    s.step(vec![]);
+    let version = s.tree.iter().flat_map(|t| &t.nodes).filter_map(|n| n.1.label());
+    assert!(version.into_iter().any(|l| l.starts_with("Version: ")));
 }
 
 /// The screen it was on is gone, or the window is larger than the one it is on now.
@@ -416,6 +418,62 @@ fn each_scene_list_has_its_own_search() {
     s.click_on("Filter");
     let (sort, _) = s.find("Sort by Hand").unwrap();
     assert_eq!(sort.toggled(), Some(Toggled::True));
+}
+
+/// Size, colors and motion are preferences, also when a command sets them. The page takes the place of the panels in the window
+/// it was asked for in, and the other windows go on.
+#[test]
+fn the_look_of_the_window_is_a_preference() {
+    let mut s = Stage::new();
+    for name in ["Larger", "High Contrast", "Reduce Motion"] {
+        search(&mut s, name);
+    }
+    s.step(vec![]);
+    assert_eq!((s.window.size(), s.window.theme()), (1.15, Theme::Contrast));
+    assert!(s.window.look().still);
+    let chosen = s.window.desk().preferences();
+    s.window.desk().prefer(chosen.reset(Kept::Settings, Some("Interface")));
+    s.step(vec![]);
+    assert_eq!((s.window.size(), s.window.theme()), (1.0, Theme::Dark));
+    assert!(!s.window.look().still);
+
+    let main = Inner {
+        area: rect(0.0, 0.0, 1440.0, 900.0),
+        scale: 1.0,
+    };
+    let spot = s.window.windows()[0].1;
+    s.window.placed(0, spot, Some(main));
+    s.step(vec![]);
+    let settings = place(&s, "Settings");
+    s.drag([settings.x + 15.0, settings.y + 18.0], [1700.0, 300.0]);
+    s.key("Ctrl+,");
+    s.step(vec![]);
+    assert!(s.find("Search preferences and keys").is_some() && s.find("3D View").is_none());
+    // the size waits until the hand lets go, or the number would run away from under it
+    s.go(place(&s, "Interface Size").middle());
+    s.press();
+    s.go([1200.0, 200.0]);
+    s.step(vec![]);
+    assert!(s.window.desk().preferences().number("interface_size") > 1.0 && s.window.size() == 1.0);
+    s.release();
+    s.step(vec![]);
+    assert!(s.window.size() > 1.0);
+    let size = std::mem::replace(&mut s.size, [300.0, 500.0]);
+    s.at = 1;
+    s.step(vec![]);
+    assert!(s.find("Settings").is_some() && s.find("Search preferences and keys").is_none());
+    (s.at, s.size) = (0, size);
+    s.key("Escape");
+    s.step(vec![]);
+    assert!(s.find("3D View").is_some());
+    // asked for in a window too small for it
+    (s.at, s.size) = (1, [300.0, 500.0]);
+    s.key("Ctrl+,");
+    s.step(vec![]);
+    assert!(s.find("Settings").is_some());
+    (s.at, s.size) = (0, size);
+    s.step(vec![]);
+    assert!(s.find("Search preferences and keys").is_some());
 }
 
 /// The same window in every theme, to look at. That text can be read in each is checked where the colors are.

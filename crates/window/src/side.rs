@@ -150,6 +150,13 @@ pub struct SettingsSheet {
     typed_for: Option<(Name, Name)>,
 }
 
+impl SettingsSheet {
+    /// Shows only the settings of this name.
+    pub fn find(&mut self, name: &str) {
+        (self.filter, self.changed_only) = (name.into(), false);
+    }
+}
+
 impl Default for SettingsSheet {
     fn default() -> SettingsSheet {
         SettingsSheet {

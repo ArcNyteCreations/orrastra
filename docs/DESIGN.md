@@ -184,6 +184,26 @@ words, the text stays to be mended, and while a sum is typed its result shows be
 
 **Colors** (`ui/color.rs`) are kept linear and picked as they look on screen. One visit to the picker is one undo step.
 
+## Preferences and keys
+
+What belongs to the person and not to a scene (`core/preferences.rs`): how Orrastra behaves, their keys, their favorites, what search found last. Nothing in it changes what is in a scene.
+
+- **A new preference is one entry in `preferences()`**: a `scene::Setting`, its section and search words. The page, search, reset, export and the file need no more. Read it with `desk.preferences()`.
+- The file is `preferences.json` in the person's folder (`core::Folders`), and holds only what differs from what comes with Orrastra. What a newer version wrote stays. Changes count at once; a job writes only
+  them into the file as it is then, under a lock (`preferences.lock`, which stays), so two running copies keep each other's. A value that doesn't fit falls back alone; a file that can't be read is kept beside it. The person is told.
+- **Keys** are kept by the command's id, all keys of a changed command together. An empty one is a place that was taken away, so the third key stays the third. The person's keys win: a key that comes
+  with a newer version and is taken already is left out. Whatever shows a key asks `Preferences::key`, never `Command::keys`.
+- A chosen graphics card that is gone or can't draw never stops the start: the best one draws, and the person is told.
+- `ORRASTRA_HOME` puts all folders elsewhere. `--factory` starts without the preferences and panels of the person and writes none; the speed trial does that too.
+
+**The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
+Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
+
+**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
+
+**What a person is told** goes through `Desk::tell`. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
+mouse as a box, so whoever writes a good tooltip has written the help.
+
 ## Jobs
 
 A name, a stop flag and a key. Progress comes with the first job that can tell how far it is. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
@@ -205,8 +225,9 @@ It goes over the whole scene, which keeps up with a drag at 50,000 nodes, and ke
   The 3D views are the exception: they are in `core::Look`, by the panel's id, as commands and the scene's file need them. The person is in one of them at a time,
   in whatever window, and that one has the hand. A scene from another PC, where the panels have other ids, gives its views to the panels that are there (`views_find_panels`).
 - **The layout belongs to the person at this PC,** not to the scene: `layout.json` in their local folder (`core::Folders`), written by a job a second after the last change and at the end. A file that can't be
-  read or is of a newer Orrastra gives the usual layout and a message, and is kept as `layout.old.json`. `--factory-startup` leaves the file alone. A saved place counts only as far as it is on a screen that is there.
+  read or is of a newer Orrastra gives the usual layout and a message, and is kept as `layout.old.json`. `--factory` leaves the file alone. A saved place counts only as far as it is on a screen that is there.
 - **Every window on the desktop has a painter and a card of its own,** opened on another thread; the main one too, so the window's thread waits for no driver. One that can't be drawn gives its panels back.
+- **How large everything is, the colors and reduced motion** are preferences, like all else a person chooses. The commands in the Window menu set the same ones.
 - **Colors go by the names of the dark theme** (`ui/theme.rs`) and are changed to those of the other themes when a frame goes to the card. What lies over the 3D view keeps the dark ones. A test holds text to 4.5 : 1 and marks to 3 : 1 in each.
 - Size is one number on top of the screen's own scale. It changes how many pixels a point has, so all of it follows: text, hands, node cards.
 - What takes more room than there is folds into one button (menus), one list (workspaces) or scrolls. Nothing is cut off without a way to it.

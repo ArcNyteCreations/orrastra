@@ -3,6 +3,7 @@
 //! (`orrastra_window` is its inside).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod broke;
 mod clipboard;
 mod devices;
 mod hands;
@@ -10,6 +11,7 @@ mod lost;
 mod open;
 mod outside;
 mod play;
+mod registry;
 mod trouble;
 
 use std::collections::BTreeMap;
@@ -21,7 +23,7 @@ use anyhow::{Result, anyhow};
 use orrastra_core::{Clocks, Desk, Folders};
 use orrastra_gpu::{Checker, News, Painter};
 use orrastra_ui::Event;
-use orrastra_window::{File, Picture};
+use orrastra_window::{Cards, File, Picture};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
@@ -34,6 +36,8 @@ use play::Player;
 
 fn main() {
     std::panic::set_hook(Box::new(|what| {
+        let trace = std::backtrace::Backtrace::force_capture();
+        broke::note(&format!("{what}\n\n{trace}"));
         trouble::tell(&format!("Something in Orrastra broke.\n\n{what}"))
     }));
     if let Err(e) = run() {
@@ -54,19 +58,23 @@ fn run() -> Result<()> {
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
         // Many wakes before the window comes round to them are one.
-        Desk::open(move || {
+        Desk::open_in(Folders::usual(), move || {
             if !awake.swap(true, Ordering::AcqRel) {
                 let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
             }
         })
     };
     // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
-    // `--factory-startup` opens the panels as they were at first, and leaves the saved ones as they are.
+    // `--factory` starts as if the person had no preferences and never moved a panel, and leaves theirs alone. So does the trial.
     let (options, files): (Vec<_>, Vec<_>) = std::env::args_os()
         .skip(1)
         .partition(|a| a.to_string_lossy().starts_with("--"));
     let has = |option| options.iter().any(|o| o == option);
-    let (trial, first) = (has("--trial"), has("--factory-startup"));
+    let trial = has("--trial");
+    let factory = trial || has("--factory");
+    if factory {
+        desk.use_factory();
+    }
     let file = files.first().map(|f| f.to_string_lossy().into_owned());
     if let Some(file) = file.as_deref().filter(|_| !trial) {
         desk.run("load_scene", [("path", file.into())]);
@@ -76,7 +84,7 @@ fn run() -> Result<()> {
         to,
         awake,
         desk: desk.clone(),
-        layout: layout.filter(|_| !trial && !first),
+        layout: layout.filter(|_| !factory),
         all: None,
         open: BTreeMap::new(),
         failed: None,
@@ -105,7 +113,7 @@ pub enum What {
     /// The scene, a job or a script has something new.
     Wake,
     /// The card of this window is open, or can't be.
-    Opened(u32, Result<Painter<Picture>>),
+    Opened(u32, Result<(Painter<Picture>, Cards)>),
     Painter(u32, News),
     Beat,
     Access(accesskit_winit::Event),
@@ -142,6 +150,9 @@ impl App {
     fn start(&mut self, events: &ActiveEventLoop) {
         let mut inside = orrastra_window::Window::open(self.desk.clone(), self.layout.take());
         inside.system(outside::system(events));
+        if let Some(how) = broke::last_time().filter(|_| self.trial.is_none()) {
+            inside.broke(how);
+        }
         let to = self.to.clone();
         let now = Instant::now();
         self.all = Some(Shared {
@@ -156,6 +167,7 @@ impl App {
             measured: now,
             began: now,
             asks_file: false,
+            cards: Cards::default(),
             player: self.trial.clone().map(Player::new),
         });
         self.windows(events);
@@ -269,7 +281,13 @@ impl ApplicationHandler<What> for App {
                 self.changed(false);
             }
             What::Opened(number, painter) => match (self.open.get_mut(&number), painter) {
-                (Some(open), Ok(painter)) => open.opened(painter),
+                (Some(open), Ok((painter, cards))) => {
+                    open.opened(painter);
+                    if number == 0 {
+                        all.cards = cards;
+                        all.inside.draws_on(all.cards.clone());
+                    }
+                }
                 (Some(_), Err(e)) => self.broke(events, number, e),
                 // the window was closed meanwhile
                 (None, painter) => drop(std::thread::spawn(move || drop(painter))),
@@ -300,6 +318,11 @@ impl ApplicationHandler<What> for App {
             What::Painter(number, News::Back(other)) => {
                 if let Some(open) = self.open.get_mut(&number) {
                     open.waits = false;
+                }
+                if let Some(name) = other.as_ref().filter(|_| number == 0) {
+                    // its driver is not known here
+                    (all.cards.name, all.cards.driver) = (name.to_string(), String::new());
+                    all.inside.draws_on(all.cards.clone());
                 }
                 let text = match other {
                     None => "The graphics card was restarted. Nothing is lost".into(),
@@ -402,7 +425,7 @@ impl ApplicationHandler<What> for App {
                 all.clocks.happened(false);
             }
             WindowEvent::DroppedFile(path) => {
-                all.inside.chosen(File::Open, Some(&path));
+                all.inside.dropped(&path);
                 self.changed(true);
             }
             event => {

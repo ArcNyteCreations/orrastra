@@ -12,25 +12,31 @@ mod folders;
 mod look;
 mod outliner;
 mod practice;
+mod preferences;
 mod pulse;
 mod python;
 mod reading;
+mod search;
 mod tools;
 mod trial;
 
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, Found, Run, STEPS, Where, WhichStep, command, commands, search};
+pub use commands::{Args, Command, Run, STEPS, Where, WhichStep, command, commands};
 pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use folders::Folders;
-pub use look::{Alone, Arrange, Colors, Editor, Kinds, Look, Navigation, Seen, Shading, Task, Through, View, Ways};
+pub use look::{
+    Alone, Arrange, Colors, Editor, Kinds, Look, Navigation, Opens, Seen, Shading, Task, Through, View, Ways,
+};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
+pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::Python;
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
+pub use search::{Found, FoundKind, Search, search};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

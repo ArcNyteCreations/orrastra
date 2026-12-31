@@ -123,14 +123,14 @@ impl Screen {
         self.place.clone()
     }
 
-    /// Opens a card of its own for this window, on any thread: it can take a while. `checker` goes on counting its mistakes.
-    /// Also for a window whose last card was lost.
-    pub fn open(place: Place, checker: Checker) -> Result<Screen> {
-        let card = Card::open_after(Some(place.display), checker)?;
+    /// Opens a card of its own for this window, on any thread: it can take a while. The one of this name if it is there, else the
+    /// best. `checker` goes on counting its mistakes. Also for a window whose last card was lost.
+    pub fn open(place: Place, checker: Checker, name: &str) -> Result<Screen> {
+        let card = Card::open_after(Some(place.display), checker, name)?;
         Screen::at(&Arc::new(card), place)
     }
 
-    pub(crate) fn card(&self) -> &Arc<Card> {
+    pub fn card(&self) -> &Arc<Card> {
         &self.card
     }
 

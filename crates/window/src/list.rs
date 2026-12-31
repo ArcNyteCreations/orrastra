@@ -1335,7 +1335,12 @@ impl Inside {
         self.filter_menu(ui);
         let id = Id::of("collection menu");
         if ui.is_open(id) {
-            let all = self.menu_of("Collection").into_iter().map(|c| (c.id, c.name)).collect();
+            let all = self
+                .menu_of("Collection")
+                .into_iter()
+                .flatten()
+                .map(|c| (c.id, c.name))
+                .collect();
             self.menu_from(ui, id, all, None);
         }
     }
@@ -1357,7 +1362,7 @@ impl Inside {
                 Item {
                     text: name,
                     help: c.help,
-                    keys: c.keys.first().copied().unwrap_or_default(),
+                    keys: self.chosen.key(c),
                     off: (c.refuses)(&self.now),
                     line: std::mem::take(&mut line) || new && part.is_some(),
                     ..Item::default()

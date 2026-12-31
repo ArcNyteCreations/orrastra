@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use orrastra_core::{Arrange, Colors, Editor, Urgency};
-use orrastra_scene::Name;
+use orrastra_core::{Arrange, Colors, Editor, Preferences, Urgency, command};
+use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::{Action, HasPopup, Role};
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Item, Quad, Rect, Theme, Ui, rect, theme as t};
 
 use crate::Inside;
-use crate::layout::{Border, FULL, GAP, Layout, ONLY, Panel, Side, Spot, size};
+use crate::layout::{Border, FULL, GAP, Layout, ONLY, Panel, Side, Spot};
 use crate::list::List;
 use crate::nodes::Nodes;
 use crate::side::SettingsSheet;
@@ -23,7 +23,7 @@ pub const LEAD: f32 = 40.0;
 const CORNER: f32 = 10.0;
 /// So long after the last change the layout is written down.
 const RESTS: Duration = Duration::from_secs(1);
-const SIZES: [f32; 8] = [0.75, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
+const SIZES: [f64; 8] = [0.75, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 
 /// What an editor remembers in one panel.
 #[derive(Default)]
@@ -309,9 +309,12 @@ impl Inside {
             }
             ui.ring(me, at);
             let help = if full {
-                "It fills the window. Ctrl+Space brings the others back"
+                match command("maximize_panel").map_or("", |c| self.chosen.key(c)) {
+                    "" => "It fills the window. Its menu brings the others back".to_owned(),
+                    key => format!("It fills the window. {key} brings the others back"),
+                }
             } else {
-                "What this panel shows, and where it is\nDrag it to another panel, or out of the window"
+                "What this panel shows, and where it is\nDrag it to another panel, or out of the window".to_owned()
             };
             ui.tip(me, at, touch.hover, &format!("{name}\n{help}"));
             ui.say(me, Role::Button, &format!("Panel: {name}"), at, |n| {
@@ -795,19 +798,38 @@ impl Inside {
             Arrange::Rename(name) => all.rename(&name)?,
             Arrange::Shift(right) => all.shift(right),
             Arrange::Delete => all.delete()?,
-            Arrange::Size(0) => all.size = 1.0,
+            Arrange::Size(0) => self.choose("interface_size", 1.0),
             Arrange::Size(by) => {
+                let now = self.desk.preferences().number("interface_size");
                 let next = if by > 0 {
-                    SIZES.iter().find(|s| **s > all.size + 0.01)
+                    SIZES.iter().find(|s| **s > now + 0.01)
                 } else {
-                    SIZES.iter().rfind(|s| **s < all.size - 0.01)
+                    SIZES.iter().rfind(|s| **s < now - 0.01)
                 };
-                all.size = size(*next.unwrap_or(&all.size));
+                if let Some(next) = next {
+                    self.choose("interface_size", *next);
+                }
             }
-            Arrange::Colors(colors) => all.colors = colors,
-            Arrange::Still => all.still = !all.still,
+            Arrange::Colors(colors) => self.choose("colors", colors.name()),
+            Arrange::Still => self.choose("reduce_motion", !self.desk.preferences().is("reduce_motion")),
         }
         Ok(())
+    }
+
+    fn choose(&self, id: &str, value: impl Into<Value>) {
+        self.desk.prefer([Preferences::set(id, value.into())]);
+    }
+
+    /// Shows only this setting, in settings that go along with what is picked.
+    pub fn find_setting(&mut self, name: &str) {
+        self.layout.show(&[Editor::Settings], true);
+        let mine = self.layout.panels(self.window);
+        let others = self.layout.windows().flat_map(|w| self.layout.panels(w));
+        let mut all = mine.into_iter().chain(others).filter(|p| p.editor == Editor::Settings);
+        let pinned = |id| self.kept.get(&id).is_some_and(|k| k.pin.is_some());
+        if let Some(id) = all.find(|p| !pinned(p.id)).map(|p| p.id) {
+            self.kept.entry(id).or_default().sheet.find(name);
+        }
     }
 
     /// The settings of this panel stay with what they show now, and its nodes stay where they are.
@@ -868,6 +890,7 @@ impl Inside {
         let shown = window.map(|w| self.layout.panels(w)).unwrap_or_default();
         let last = shown.iter().find(|p| p.id == self.last).map(|p| p.editor);
         let here = |editor| Some(last == Some(editor));
+        let colors = |colors: Colors| Some(*self.chosen.text("colors") == *colors.name());
         match id {
             "toggle_sidebar" => Some(self.layout.shows(Editor::Objects) || self.layout.shows(Editor::Settings)),
             "toggle_nodes" => of(Editor::Nodes),
@@ -887,10 +910,10 @@ impl Inside {
                     .and_then(|w| self.layout.room(w))
                     .is_some_and(|r| r.full.is_some()),
             ),
-            "theme_dark" => Some(self.layout.colors == Colors::Dark),
-            "theme_light" => Some(self.layout.colors == Colors::Light),
-            "theme_contrast" => Some(self.layout.colors == Colors::Contrast),
-            "theme_system" => Some(self.layout.colors == Colors::System),
+            "theme_dark" => colors(Colors::Dark),
+            "theme_light" => colors(Colors::Light),
+            "theme_contrast" => colors(Colors::Contrast),
+            "theme_system" => colors(Colors::System),
             "toggle_still" => Some(self.look.still),
             "go_layout" | "go_modeling" | "go_shading" => {
                 let name = orrastra_core::command(id).map_or("", |c| c.name);
@@ -901,7 +924,9 @@ impl Inside {
     }
 
     pub fn theme(&self) -> Theme {
-        match self.layout.colors {
+        let chosen = self.desk.preferences().text("colors");
+        let colors = Colors::ALL.iter().find(|c| *c.1 == *chosen);
+        match colors.map_or(Colors::default(), |c| c.0) {
             Colors::Dark => Theme::Dark,
             Colors::Light => Theme::Light,
             Colors::Contrast => Theme::Contrast,

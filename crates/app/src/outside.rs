@@ -45,16 +45,20 @@ impl Clipboard {
 /// Lets the person choose a file, with the system's own dialog. The answer comes as [`What::Chosen`].
 pub fn ask_file(file: File, name: &str, window: &Window, to: EventLoopProxy<What>) {
     // scenes of the old app are opened too, and saved as ours beside themselves
-    let kinds: &[&str] = match file {
-        File::Open => &["orrastra", "orrun"],
-        File::Save => &["orrastra"],
+    let (what, kinds): (&str, &[&str]) = match file {
+        File::Open => ("Scene", &["orrastra", "orrun"]),
+        File::Save => ("Scene", &["orrastra"]),
+        File::Import | File::Export => ("Preferences", &["json"]),
     };
-    let dialog = rfd::FileDialog::new().set_parent(window).add_filter("Scene", kinds);
-    let name = format!("{name}.orrastra");
+    let dialog = rfd::FileDialog::new().set_parent(window).add_filter(what, kinds);
+    let name = match file {
+        File::Export => "orrastra-preferences.json".to_owned(),
+        _ => format!("{name}.orrastra"),
+    };
     std::thread::spawn(move || {
         let path = match file {
-            File::Open => dialog.pick_file(),
-            File::Save => dialog.set_file_name(name).save_file(),
+            File::Open | File::Import => dialog.pick_file(),
+            File::Save | File::Export => dialog.set_file_name(name).save_file(),
         };
         let _ = to.send_event(What::Chosen(file, path));
     });

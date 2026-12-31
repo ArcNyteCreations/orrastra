@@ -30,6 +30,20 @@ pub enum Colors {
     System,
 }
 
+impl Colors {
+    /// With the names they have among the preferences.
+    pub const ALL: [(Colors, &str); 4] = [
+        (Colors::Dark, "Dark"),
+        (Colors::Light, "Light"),
+        (Colors::Contrast, "High Contrast"),
+        (Colors::System, "Same as Windows"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Colors::ALL.iter().find(|c| c.0 == self).map_or("", |c| c.1)
+    }
+}
+
 /// What is asked of the panels, the windows and the workspaces. "This" panel is the one the mouse was in last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arrange {
@@ -107,6 +121,27 @@ pub struct Look {
     /// Set to play the speed trial; the window does it and clears it.
     pub trial: bool,
     pub quit: bool,
+    /// The preferences are shown, in place of the scene.
+    pub preferences: bool,
+    /// Set to open one of these over the window; the window does it and clears it.
+    pub opens: Option<Opens>,
+}
+
+/// What a command opens over the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Messages,
+    Jobs,
+    Help,
+    About,
+    Favorites,
+    /// The Add menu, under the mouse.
+    Add,
+    ViewPie,
+    /// The first of the menus at the top, to go on with the arrow keys.
+    Menus,
+    /// Puts what a report of a mistake needs on the clipboard.
+    Report,
 }
 
 /// One 3D view: where it looks from and what it shows.
@@ -389,6 +424,8 @@ impl Default for Look {
             trial: false,
             meter: false,
             quit: false,
+            preferences: false,
+            opens: None,
         }
     }
 }

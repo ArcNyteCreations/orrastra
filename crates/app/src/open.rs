@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_core::Clocks;
+use orrastra_core::{Clocks, Desk};
 use orrastra_gpu::{Card, Checker, Image, Painter, Place, Screen, Work};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Cursor, Event, Rect, Theme, rect};
-use orrastra_window::{Inner, Pen, Picture, Spot};
+use orrastra_window::{Cards, Inner, Pen, Picture, Spot};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
@@ -18,7 +18,7 @@ use winit::window::{CursorIcon, Window, WindowAttributes};
 use crate::hands::Hands;
 use crate::outside::Clipboard;
 use crate::play::Player;
-use crate::{What, lost, outside};
+use crate::{What, lost, outside, registry};
 
 /// A 4K screen.
 const TARGET: PhysicalSize<u32> = PhysicalSize::new(3840, 2160);
@@ -36,6 +36,8 @@ pub struct Shared {
     pub measured: Instant,
     pub began: Instant,
     pub asks_file: bool,
+    /// The card of the main window, and which others there are.
+    pub cards: Cards,
     pub player: Option<Player>,
 }
 
@@ -90,6 +92,27 @@ fn attributes(events: &ActiveEventLoop, number: u32, spot: Spot, trial: bool) ->
     }
 }
 
+/// Opens the card the person chose. One that can't draw must not keep them from the page where it is chosen.
+fn on_the_chosen(place: Place, checker: Checker, desk: &Desk, tells: bool) -> Result<Screen> {
+    let wanted = desk.preferences().text("graphics_card");
+    let (screen, why) = match Screen::open(place.clone(), checker.clone(), &wanted) {
+        Err(why) if !wanted.is_empty() => (Screen::open(place, checker, "")?, Some(why)),
+        did => (did?, None),
+    };
+    let card = screen.card();
+    let what = match why {
+        Some(why) => format!("{wanted} can't draw, so Orrastra draws on {}: {why}", card.name()),
+        None if !wanted.is_empty() && !card.all().iter().any(|c| **c == *wanted) => {
+            format!("{wanted} is not here, so Orrastra draws on {}", card.name())
+        }
+        None => return Ok(screen),
+    };
+    if tells {
+        desk.tell(&what, true);
+    }
+    Ok(screen)
+}
+
 impl Open {
     pub fn new(events: &ActiveEventLoop, all: &mut Shared, number: u32, spot: Spot, trial: bool) -> Result<Open> {
         let window = Arc::new(events.create_window(attributes(events, number, spot, trial))?);
@@ -107,12 +130,20 @@ impl Open {
             let mut pen = Pen::new(card, letters.clone())?;
             Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
         };
+        let desk = all.inside.desk().clone();
         std::thread::Builder::new().name("opens a card".into()).spawn(move || {
             let news = to.clone();
-            let painter = Screen::open(place, checker).and_then(|screen| {
-                Painter::start(screen, prepare, move |n| {
+            let painter = on_the_chosen(place, checker, &desk, number == 0).and_then(|screen| {
+                let card = screen.card();
+                let cards = Cards {
+                    name: card.name().into(),
+                    driver: card.driver().into(),
+                    all: card.all().to_vec(),
+                };
+                let painter = Painter::start(screen, prepare, move |n| {
                     let _ = news.send_event(What::Painter(number, n)); // fails only when all windows are gone
-                })
+                })?;
+                Ok((painter, cards))
             });
             let _ = to.send_event(What::Opened(number, painter));
         })?;
@@ -235,6 +266,13 @@ impl Open {
             && !std::mem::replace(&mut all.asks_file, true)
         {
             outside::ask_file(file, &all.inside.desk().now().name(), &self.window, all.to.clone());
+        }
+        if let Some(on) = all.inside.wants_opening() {
+            let desk = all.inside.desk().clone();
+            std::thread::spawn(move || match registry::open_scenes_here(on) {
+                Ok(text) => desk.tell(&text, false),
+                Err(e) => desk.tell(&format!("Windows could not be told: {e:#}"), true),
+            });
         }
     }
 

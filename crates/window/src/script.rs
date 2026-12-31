@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The place to write Python, with what it prints beside it.
 
+use orrastra_core::command;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, theme as t};
 
@@ -24,8 +25,12 @@ impl Inside {
             self.go(ui, "stop_script");
         }
         bar.left(12.0);
-        let help = "Ctrl+Enter runs it. Every tool is app.its_name(); its settings are named as in the scene file";
-        ui.label(bar, help, Face::Plain, t::SMALL, t::TEXT_FAINT);
+        let runs = match command("run_script").map_or("", |c| self.chosen.key(c)) {
+            "" => String::new(),
+            key => format!("{} runs it. ", key.replace("Return", "Enter")),
+        };
+        let help = format!("{runs}Every tool is app.its_name(); its settings are named as in the scene file");
+        ui.label(bar, &help, Face::Plain, t::SMALL, t::TEXT_FAINT);
         let mut area = area.shrink(8.0, 0.0);
         area.cut_bottom(8.0);
         let code = area.left(area.w * 0.58);
