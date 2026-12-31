@@ -419,7 +419,7 @@ disk. Until the first one is there, the journal starts from the person's file, a
 touched by any of this.
 
 **Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is
-left out, and the person is told. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
+left out, and the person is told. The same goes for the end of a journal that a power cut kept from the disk while the next one is there. When no journal can be read, the newest copy alone is offered. Old journals go only when what the disk is known to have does without them. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
 back without its undo history.
 
 **On screen** (`window/recover.rs`). Start offers every crashed session. *File > Recover* also has those of the last seven days that were closed, saved or not, up to 20 GB. One that ended Orrastra while it was opened says

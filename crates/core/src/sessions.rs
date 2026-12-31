@@ -69,7 +69,8 @@ fn folders(root: &Path) -> Vec<PathBuf> {
 fn look(folder: &Path) -> Option<Session> {
     let _held = hold(folder)?;
     let last = numbered(folder, "journal-").into_iter().rev();
-    let found = last.map(|n| Found::read(folder, &[n])).find(|f| f.at > 0)?;
+    let found = last.map(|n| Found::read(folder, &[n])).find(|f| f.at > 0);
+    let found = found.or_else(|| Found::from_copy(folder))?;
     if !found.changed {
         return None;
     }
@@ -103,17 +104,21 @@ fn look(folder: &Path) -> Option<Session> {
 
 /// Deletes what nobody will ask for any more: sessions without a change, and those closed long ago.
 pub(crate) fn clean(root: &Path) {
+    clean_older(root, YOUNG);
+}
+
+fn clean_older(root: &Path, young: Duration) {
     let mut closed = vec![];
     for folder in folders(root) {
         let Some(held) = hold(&folder) else { continue };
         let age = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok()?.elapsed().ok();
         let since = age(&folder.join("closed"));
-        let empty = !folder.join("closed").exists()
-            && age(&folder).is_some_and(|a| a > YOUNG)
-            && numbered(&folder, "journal-").iter().all(|n| {
-                let found = Found::read(&folder, &[*n]);
-                !found.changed && found.lost == 0
-            });
+        let empty = !folder.join("closed").exists() && age(&folder).is_some_and(|a| a > young) && {
+            let journals = numbered(&folder, "journal-").into_iter();
+            let all: Vec<_> = journals.map(|n| Found::read(&folder, &[n])).collect();
+            all.iter().all(|f| !f.changed && f.lost == 0)
+                && (all.iter().any(|f| f.at > 0) || Found::from_copy(&folder).is_none())
+        };
         drop(held); // Windows deletes no open file
         if empty || since.is_some_and(|s| s > STAYS) {
             let _ = fs::remove_dir_all(&folder);
@@ -313,8 +318,18 @@ pub(crate) struct Found {
     undo: usize,
     /// Something was done in this session.
     changed: bool,
-    /// Lines that could not be read, but for one at the very end: the last one is cut off when the power goes.
+    /// Lines that could not be read, but for one at the end of a journal: the last one is cut off when the power goes.
     lost: usize,
+    /// Versions a journal goes on from while no step says how they came to be: the end of the journal before it is not on the disk.
+    gaps: Vec<Gap>,
+}
+
+struct Gap {
+    version: u64,
+    /// The last version before it that is known.
+    after: u64,
+    journal: u64,
+    steps: usize,
 }
 
 pub(crate) fn number(all: &Map, name: &str) -> Option<u64> {
@@ -327,19 +342,18 @@ pub(crate) fn number(all: &Map, name: &str) -> Option<u64> {
 impl Found {
     fn read(folder: &Path, journals: &[u64]) -> Found {
         let mut found = Found::default();
-        for (i, journal) in journals.iter().enumerate() {
+        for journal in journals {
             let mut text = vec![];
             let file = File::open(folder.join(format!("journal-{journal}")));
             if file.and_then(|mut f| f.read_to_end(&mut text)).is_err() {
                 found.lost += 1;
                 continue;
             }
-            let mut lines = text.split_inclusive(|b| *b == b'\n').peekable();
-            while let Some(line) = lines.next() {
+            for line in text.split_inclusive(|b| *b == b'\n') {
                 let whole = line.strip_suffix(b"\n");
                 match whole.and_then(read_line) {
                     Some(entry) => found.take(*journal, entry),
-                    None if lines.peek().is_none() && i + 1 == journals.len() => {}
+                    None if whole.is_none() => {} // only the last one can be without its end
                     None => found.lost += 1,
                 }
             }
@@ -347,7 +361,35 @@ impl Found {
         found
     }
 
+    /// What is known when no journal can be read any more: the newest whole copy.
+    fn from_copy(folder: &Path) -> Option<Found> {
+        numbered(folder, "copy-").into_iter().rev().find_map(|n| {
+            let path = folder.join(format!("copy-{n}"));
+            let (scene, at, _) = read_copy(&path).ok()?;
+            let when = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+            Some(Found {
+                at,
+                objects: scene.objects().len(),
+                when: when.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64,
+                changed: true,
+                ..Found::default()
+            })
+        })
+    }
+
     fn take(&mut self, journal: u64, mut entry: Map) {
+        if let Some(version) = number(&entry, "at").filter(|v| self.at > 0 && *v != self.at)
+            && version != self.first
+            && !self.steps.contains_key(&version)
+        {
+            let undo = number(&entry, "undo").map_or(0, |n| n as usize);
+            self.gaps.push(Gap {
+                version,
+                after: self.at,
+                journal,
+                steps: undo.saturating_sub(self.undo).max(1),
+            });
+        }
         self.when = number(&entry, "when").unwrap_or(self.when);
         self.objects = number(&entry, "objects").map_or(self.objects, |n| n as usize);
         self.undo = number(&entry, "undo").map_or(self.undo, |n| n as usize);
@@ -403,6 +445,24 @@ impl Found {
     /// The versions from one to another: down to where their branches meet, then up. None when the journals don't say.
     fn way(&self, from: u64, to: u64) -> Option<(Vec<u64>, Vec<u64>)> {
         way(from, to, |v| self.steps.get(&v).map(|s| s.after))
+    }
+
+    /// Goes on over the gaps, so that a lost end costs only that end, and less when one of the `copies` was made within it.
+    fn bridge(&mut self, copies: &[u64]) {
+        for gap in std::mem::take(&mut self.gaps) {
+            if copies.contains(&gap.version) {
+                continue; // that needs nothing before it
+            }
+            // later versions have higher numbers
+            let within = |v: &&u64| (gap.after + 1..gap.version).contains(v) && !self.steps.contains_key(v);
+            let mut after = gap.after;
+            if let Some(copy) = copies.iter().filter(within).max() {
+                self.steps.insert(*copy, Written::unread(after, gap.journal));
+                after = *copy;
+            }
+            self.steps.insert(gap.version, Written::unread(after, gap.journal));
+            self.lost += gap.steps;
+        }
     }
 
     /// Follows the way from one scene to another version. What doesn't fit is left out, and counted.
@@ -495,7 +555,10 @@ pub(crate) fn copy_text(scene: &Scene, version: u64, picked: &WholePick) -> Stri
     format!("{} {text}", blake3::hash(text.as_bytes()).to_hex())
 }
 
-fn read_copy(path: &Path) -> Result<(Scene, u64, WholePick)> {
+/// A whole copy: the scene, its version and what was picked.
+type Whole = (Scene, u64, WholePick);
+
+fn read_copy(path: &Path) -> Result<Whole> {
     let text = String::from_utf8(fs::read(path)?)?;
     let (sum, text) = text.split_once(' ').ok_or_else(|| anyhow!("it is cut off"))?;
     ensure!(*blake3::hash(text.as_bytes()).to_hex() == *sum, "it is damaged");
@@ -556,6 +619,35 @@ pub(crate) struct Back {
     pub short: Option<String>,
 }
 
+/// The newest scene from which the journals lead to where it ended. `copies` are those looked at, newest first.
+fn begin(folder: &Path, found: &Found, copies: &mut Vec<Whole>) -> Result<Option<Whole>> {
+    let leads = |from: u64| found.way(from, found.at).is_some();
+    if let Some(i) = copies.iter().position(|c| leads(c.1)) {
+        return Ok(Some(copies.swap_remove(i)));
+    }
+    if copies.is_empty() {
+        for copy in numbered(folder, "copy-").into_iter().rev() {
+            let Ok(copy) = read_copy(&folder.join(format!("copy-{copy}"))) else {
+                continue;
+            };
+            if leads(copy.1) {
+                return Ok(Some(copy));
+            }
+            copies.push(copy);
+        }
+    }
+    let (Some(file), Some(stamp)) = (&found.file, &found.stamp) else {
+        return Ok(None);
+    };
+    if !stamp.still(file).unwrap_or(false) || found.saved != found.first || !leads(found.first) {
+        return Ok(None);
+    }
+    // It ended before its first copy was whole; the file it was opened from is the same thing. One saved since would not do:
+    // read again, it has other numbers for its order than those the changes name.
+    let scene = orrastra_scene::open(file, |_| Ok(()))?;
+    Ok(Some((scene, found.saved, WholePick::default())))
+}
+
 /// Reads a session back: the newest whole copy that is sound, and from there along what the journals say. The last
 /// numbers are how many steps to undo are wanted at most, and how many bytes they may hold.
 pub(crate) fn bring_back(folder: &Path, [steps, most]: [usize; 2]) -> Result<Back> {
@@ -567,38 +659,19 @@ pub(crate) fn bring_back(folder: &Path, [steps, most]: [usize; 2]) -> Result<Bac
         found.format <= FORMAT,
         "It was made by a newer Orrastra. Open it with that one"
     );
-    let mut newest = None;
-    let mut start = None;
-    for copy in numbered(folder, "copy-").into_iter().rev() {
-        let Ok(copy) = read_copy(&folder.join(format!("copy-{copy}"))) else {
-            continue;
-        };
-        if found.way(copy.1, found.at).is_some() {
-            start = Some(copy);
-            break;
-        }
-        newest.get_or_insert(copy);
+    let mut copies = vec![];
+    let mut start = begin(folder, &found, &mut copies)?;
+    if start.is_none() {
+        found.bridge(&copies.iter().map(|c| c.1).collect::<Vec<_>>());
+        start = begin(folder, &found, &mut copies)?;
     }
-    if start.is_none()
-        && let (Some(file), Some(stamp)) = (&found.file, &found.stamp)
-        && stamp.still(file).unwrap_or(false)
-        && found.saved == found.first
-        && found.way(found.first, found.at).is_some()
-    {
-        // It ended before its first copy was whole; the file it was opened from is the same thing. One saved since would not do:
-        // read again, it has other numbers for its order than those the changes name.
-        start = Some((
-            orrastra_scene::open(file, |_| Ok(()))?,
-            found.saved,
-            WholePick::default(),
-        ));
-    }
-    let start = match (start, newest) {
+    let mut only_copy = None;
+    let start = match (start, copies.into_iter().next()) {
         (Some(start), _) => start,
         (None, Some(copy)) => {
             // the journals don't lead there: the copy is all there is
             (found.at, found.tip) = (copy.1, copy.1);
-            found.lost += 1;
+            only_copy = Some("Only a whole copy could be read. What was done after it was made is gone".to_owned());
             copy
         }
         _ => bail!("Nothing in it can be read any more"),
@@ -653,6 +726,7 @@ pub(crate) fn bring_back(folder: &Path, [steps, most]: [usize; 2]) -> Result<Bac
     }
     let mut now = found.then(at, now);
     let mut short = match found.lost {
+        _ if only_copy.is_some() => only_copy,
         0 => None,
         1 => Some("One step could not be read and was left out. The rest is there".to_owned()),
         many => Some(format!(
@@ -688,4 +762,4 @@ impl Found {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

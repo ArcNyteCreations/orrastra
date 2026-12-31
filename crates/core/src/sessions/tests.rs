@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What is left of a session when Orrastra ends in the middle of writing it, made by hand from the files of a whole one.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 use crate::{Desk, Folders, Start};
 
@@ -211,12 +213,153 @@ fn a_damaged_entry_is_left_out_with_a_word() {
     assert!(short.unwrap().starts_with("One step could not be read"));
     assert_eq!(undo.len(), end.1.len());
     assert_eq!(scene.matches("Sphere").count(), end.0.matches("Sphere").count());
+    let mut text = fs::read(folder.join(&last)).unwrap();
+    let near = text.len() - 5;
+    text[near] ^= 1;
+    fs::write(there.join(&last), text).unwrap();
+    assert!(
+        said(&there).unwrap().3.is_some(),
+        "the last line is damaged, not cut off"
+    );
     let gone = end.0.lines().zip(scene.lines()).filter(|(a, b)| a != b).count();
     assert!(
         gone > 0 && end.0.lines().count().abs_diff(scene.lines().count()) < 8,
         "only one move is missing"
     );
     desk.close();
+}
+
+/// While a journal is forced to the disk, a new one is begun. When the power goes then, the new one can be there and the end of the one
+/// before it not. That costs this end, not all since the last whole copy.
+#[test]
+fn the_end_of_a_journal_that_never_came_costs_only_itself() {
+    let home = tempfile::tempdir().unwrap();
+    let desk = open(home.path());
+    let mut scenes = vec![];
+    let mut add = || {
+        go(&desk, "add_cube", []);
+        scenes.push(desk.now().scene.clone());
+    };
+    (0..300).for_each(|_| add());
+    let folder = copied(&desk);
+    // the next whole copy comes when as much again was written
+    let mut copies = vec![];
+    while copies != numbered(&folder, "copy-") {
+        copies = numbered(&folder, "copy-");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let first = *numbered(&folder, "journal-").last().unwrap();
+    while *numbered(&folder, "journal-").last().unwrap() < first + 2 {
+        add();
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(desk.flush(LONGEST));
+    assert_eq!(copies, numbered(&folder, "copy-"));
+    let there = home.path().join("lost");
+    for journal in [first, first + 1] {
+        let text = fs::read_to_string(folder.join(format!("journal-{journal}"))).unwrap();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let step = |line: &&str| line.split_once("\"step\": ")?.1.split_once(',')?.0.parse::<u64>().ok();
+        let steps: Vec<u64> = lines.iter().filter_map(step).collect();
+        for left in [1, 2, lines.len() / 2, lines.len() - 2, lines.len() - 1, lines.len()] {
+            let gone = steps.len() - lines[..left].iter().filter_map(step).count();
+            let come_back = |torn: &str, copy_of: Option<usize>| {
+                let _ = fs::remove_dir_all(&there);
+                copy(&folder, &there);
+                fs::write(there.join(format!("journal-{journal}")), lines[..left].concat() + torn).unwrap();
+                if let Some(i) = copy_of {
+                    let text = copy_text(&scenes[steps[i] as usize - 2], steps[i], &WholePick::default());
+                    fs::write(there.join(format!("copy-{journal}")), text).unwrap();
+                }
+                let (scene, _, _, short) = said(&there).unwrap();
+                let cubes = scene.lines().filter(|l| l.contains("field_box")).count();
+                (scenes.len() - cubes, short)
+            };
+            for torn in ["", "half of a li"] {
+                let (missing, short) = come_back(torn, None);
+                assert_eq!(missing, gone, "journal {journal}, {left} lines left");
+                match gone {
+                    0 => assert_eq!(short, None),
+                    1 => assert!(short.unwrap().starts_with("One step ")),
+                    _ => assert!(short.unwrap().starts_with(&format!("{gone} steps "))),
+                }
+            }
+            if gone > 1 {
+                assert_eq!(
+                    come_back("", Some(steps.len() - 2)).0,
+                    1,
+                    "a whole copy was made within what is gone"
+                );
+            }
+        }
+    }
+    desk.close();
+}
+
+/// What comes after the journal that was forced to the disk last can be missing after a power cut. So whenever old journals were
+/// deleted, the rest must do without it.
+pub(crate) fn without_what_came_after(folder: &Path, forced: u64, version: u64) {
+    let mut journals = numbered(folder, "journal-");
+    journals.retain(|n| *n <= forced);
+    let found = Found::read(folder, &journals);
+    assert_eq!(journals.last(), Some(&forced), "it was deleted");
+    assert_eq!(found.at, version);
+    let start = begin(folder, &found, &mut vec![]).unwrap();
+    assert!(start.is_some(), "the way there was deleted");
+}
+
+#[test]
+fn what_the_disk_has_is_enough() {
+    let home = tempfile::tempdir().unwrap();
+    let (desk, _) = begun(home.path());
+    let over = AtomicBool::new(false);
+    std::thread::scope(|all| {
+        // has it forced to the disk all the time
+        all.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                desk.flush(Duration::from_secs(5));
+            }
+        });
+        for round in 0..150 {
+            (0..10 + round % 23).for_each(|_| go(&desk, "add_cube", []));
+            (0..round % 31).for_each(|_| go(&desk, "undo", []));
+        }
+        over.store(true, Ordering::Relaxed);
+    });
+    assert!(desk.flush(Duration::from_secs(5)), "the journal ended, see above");
+    desk.close();
+}
+
+/// With every journal gone or unreadable, the whole copy is still the scene of a few minutes ago.
+#[test]
+fn a_whole_copy_alone_is_offered_and_never_cleaned_away() {
+    let home = tempfile::tempdir().unwrap();
+    let (desk, folder) = begun(home.path());
+    let scene = desk.now().scene.write();
+    desk.break_off().unwrap();
+    let root = folder.parent().unwrap();
+    for gone in [false, true] {
+        for n in numbered(&folder, "journal-") {
+            let journal = folder.join(format!("journal-{n}"));
+            match gone {
+                true => fs::remove_file(journal).unwrap(),
+                false => fs::write(journal, "noth").unwrap(),
+            }
+        }
+        clean_older(root, Duration::ZERO);
+        let all = list(root);
+        assert_eq!((all.len(), all[0].crashed, all[0].objects), (1, true, 1));
+        let (back, _, _, short) = said(&folder).unwrap();
+        assert_eq!(back, scene);
+        assert!(short.unwrap().starts_with("Only a whole copy"));
+    }
+    // and when that can't be read either, there is nothing to keep
+    for n in numbered(&folder, "copy-") {
+        fs::write(folder.join(format!("copy-{n}")), "noth").unwrap();
+    }
+    assert!(list(root).is_empty());
+    clean_older(root, Duration::ZERO);
+    assert!(!folder.exists());
 }
 
 /// Every look at the sessions happens while others look, or while a program that was just started still has a copy of the lock.

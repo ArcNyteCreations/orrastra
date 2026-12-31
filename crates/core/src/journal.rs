@@ -280,6 +280,8 @@ struct Open {
     synced: Option<Instant>,
     /// Up to which journal that is being done.
     syncing: Option<u64>,
+    /// The version the disk has when that is done.
+    forced: u64,
     /// What nobody needs any more can go once this journal is on the disk.
     drops: Option<u64>,
     /// What the journal says now.
@@ -596,6 +598,7 @@ impl Writer {
             waits: false,
             synced: None,
             syncing: None,
+            forced: 0,
             drops: None,
             state,
             tip: moment.tip,
@@ -885,6 +888,7 @@ impl Open {
     fn sync(&mut self, shared: &Shared) {
         self.synced = Some(Instant::now());
         (self.waits, self.syncing) = (false, Some(self.number));
+        self.forced = self.own(self.state.version);
         let mut files = std::mem::take(&mut self.before);
         files.push(self.file.clone());
         let (folder, number, shared) = (self.session.folder.clone(), self.number, shared.clone());
@@ -904,14 +908,17 @@ impl Open {
         if did.is_err() {
             self.fresh = true; // nobody knows what the disk has now, so it gets all of it again
         } else if self.drops.take_if(|d| *d <= number).is_some() {
-            self.drop_old();
+            self.drop_old(number);
+            #[cfg(test)]
+            sessions::tests::without_what_came_after(&self.session.folder, number, self.forced);
         }
         did
     }
 
     /// Deletes journals and copies that no version anyone can still ask for hangs on. The last two copies stay: when one is
-    /// damaged, the other and the journals between them give the same.
-    fn drop_old(&mut self) {
+    /// damaged, the other and the journals between them give the same. What comes after the journal `forced` may not be on the disk yet,
+    /// so what the disk has must be enough without it.
+    fn drop_old(&mut self, forced: u64) {
         let keep = self
             .session
             .copies
@@ -925,8 +932,10 @@ impl Open {
         let at = self.own(self.state.version);
         let marks = self.marks.iter().map(|(_, v)| *v).chain(self.spare);
         let ends = marks.chain([self.tip, self.oldest]).map(|v| self.own(v));
-        let ends = ends.chain(self.session.copies.iter().map(|(_, v)| *v));
-        let mut needed = HashSet::from([self.number]);
+        let ends = ends
+            .chain(self.session.copies.iter().map(|(_, v)| *v))
+            .chain([self.forced]);
+        let mut needed = HashSet::new();
         for end in ends {
             let Some((down, up)) = way(at, end, |v| steps.get(&v).map(|s| s.0)) else {
                 continue;
@@ -934,11 +943,13 @@ impl Open {
             needed.extend(down.iter().chain(&up).filter_map(|v| Some(steps.get(v)?.1)));
         }
         for n in sessions::numbered(folder, "journal-") {
-            if n < self.number && !needed.contains(&n) {
+            if n < forced && !needed.contains(&n) {
                 let _ = fs::remove_file(folder.join(format!("journal-{n}")));
             }
         }
-        self.session.steps.retain(|_, (_, journal)| needed.contains(journal));
+        self.session
+            .steps
+            .retain(|_, (_, journal)| *journal >= forced || needed.contains(journal));
     }
 }
 

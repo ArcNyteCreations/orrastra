@@ -116,7 +116,7 @@ fn held_up(home: &Path, from: u64, to: u64) -> (u64, Vec<String>) {
         .collect();
     let within = all.iter().map(|p| p.0).filter(|when| (from..to).contains(when));
     let times: Vec<u64> = [from].into_iter().chain(within).chain([to]).collect();
-    let gaps = times.windows(2).map(|t| t[1] - t[0]);
+    let gaps = times.windows(2).map(|t| t[1].saturating_sub(t[0]));
     let late = gaps.filter(|gap| *gap > 100).map(|gap| gap - PULSE.as_millis() as u64);
     let troubles = all.iter().filter(|p| p.0 >= from && !p.1.is_empty());
     (
