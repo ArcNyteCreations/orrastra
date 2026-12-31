@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::materials::free_label;
 use crate::{Action, Collection, Map, Material, Name, Node, Object, Scene, Value};
 
 /// Lists of the graph with what lies on the canvas beside the nodes: frames and notes.
@@ -303,12 +304,24 @@ impl Scene {
                 .collect()
         };
         let mut named = unnamed(&piece);
-        if ours == theirs {
+        // the same words can lie on layers that are not the same
+        let mut below: Vec<Name> = theirs.iter().flat_map(|(_, m)| m.layers()).cloned().collect();
+        let mut seen = HashSet::new();
+        let mut alike = ours == theirs;
+        while let Some(id) = below.pop().filter(|_| alike) {
+            let layer = piece.materials().get(&id);
+            alike = layer == self.materials().get(&id);
+            if seen.insert(id) {
+                below.extend(layer.into_iter().flat_map(|m| m.layers()).cloned());
+            }
+        }
+        if alike {
             named.clear();
         }
         if named.is_empty() {
             if let Some((id, _)) = theirs
                 && piece.objects_made_of(&id).next().is_none()
+                && !piece.materials().iter().any(|(_, m)| m.layers().any(|l| *l == id))
             {
                 piece.set_material(&id, None);
             }
@@ -353,11 +366,13 @@ impl Scene {
                 break;
             }
         }
+        let mut labels = self.material_labels();
         for (id, material) in piece.materials().in_order() {
             let id = other.get(id).unwrap_or(id);
             if self.materials().get(id).is_none() {
                 let mut material = material.with_ids(&other);
-                let label = self.free_material_label(material.label().map_or("Material", |l| l));
+                let label = free_label(material.label().map_or("Material", |l| l), &labels);
+                labels.insert(label.as_str().into());
                 material.set("label", label.as_str().into());
                 self.set_material(id, Some(material));
             }

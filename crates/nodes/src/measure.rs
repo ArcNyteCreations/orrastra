@@ -13,9 +13,9 @@ use crate::Data;
 type P3 = [f64; 3];
 
 /// Lines along each side at first, and at most.
-const LINES: [usize; 2] = [48, 192];
+const LINES: [usize; 2] = [48, 96];
 /// So far may two tries differ, as a part of the whole.
-const RIGHT: f64 = 0.003;
+const RIGHT: f64 = 0.006;
 
 /// A stretch of a shape that is of one thing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -134,6 +134,10 @@ impl Measure {
                 ensure!(!gauge.is_endless(), "it goes on without an end");
                 let [low, high] = gauge.tight();
                 ensure!((0..3).all(|k| low[k] <= high[k]), "there is nothing in it");
+                ensure!(
+                    (0..3).all(|k| high[k] - low[k] < 1e8),
+                    "how large it is can't be told well enough"
+                );
                 let mut lines = LINES[0];
                 let mut all = by_lines(&gauge, lines, turn, bench)?;
                 while !all.right && lines < LINES[1] {

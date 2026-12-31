@@ -250,3 +250,23 @@ fn the_usual_material_replaces_no_other() {
     let stuff = |id: &str| into.material_of(came.objects().get(id).unwrap()).1.stuff().unwrap().id;
     assert_eq!([stuff("a"), stuff("b")], ["steel", "plastic"]);
 }
+
+/// A scene's default can also lie on another material, and one with the same words can have another below it.
+#[test]
+fn a_default_brings_its_layers() {
+    let scene = |default: &str, paint: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {"n": {"type": "field_box"}, "p": {"type": "field_box"}}, "links": [],
+            "objects": {"named": {"node": "n", "material": "m"}, "plain": {"node": "p"}},
+            "materials": {"m": {"layers": [{"material": "paint"}]}, "paint": {"made_of": {"stuff": "PAINT"}}},
+            "default_material": "DEFAULT"}}"#;
+        Scene::read(&text.replace("PAINT", paint).replace("DEFAULT", default)).unwrap()
+    };
+    for (default, object, node) in [("paint", "named", "n"), ("m", "plain", "p")] {
+        let mut into = scene("m", "oak");
+        let came = into.take_in(&scene(default, "steel").piece(&[object.into()], &[node.into()], &[]));
+        let (_, m) = into.material_of(came.objects().get(object).unwrap());
+        let paint = into.materials().get(m.layers().next().unwrap()).unwrap();
+        assert_eq!(paint.stuff().unwrap().id, "steel", "{object}");
+    }
+}

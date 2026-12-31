@@ -57,6 +57,32 @@ fn shapes_balance_where_they_should() {
     }
 }
 
+/// Beside a corner in a swept bar the value is as good as 0 over a long stretch, and each step of a line there seemed to go through a
+/// surface: such a bar took minutes, on all cores, as soon as it was picked.
+#[test]
+fn a_bar_around_a_corner_is_measured_quickly() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    let bar = [
+        ("points", "[[0,0,0],[1,0,0],[1,1,0]]".into()),
+        ("type", "poly".into()),
+        ("profile", "rect".into()),
+        ("width", 0.2.into()),
+        ("height", 0.3.into()),
+        ("round", 0.0.into()),
+        ("caps", "flat".into()),
+    ];
+    node(&mut scene, "bar", "field_spline", bar);
+    let results = works.work(&scene, ["bar"]);
+    let data = results.all[&want("bar")].data.clone().unwrap();
+    let began = std::time::Instant::now();
+    let still = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let volume = Measure::of(&data[0], &still, &works.bench()).unwrap().volume();
+    assert!(volume > 0.05 && volume < 0.15, "{volume}");
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+    println!("{volume} in {:?}", began.elapsed());
+}
+
 /// Weights against what is known: a ball, a plate, a hollow box, one that is squeezed, one of two things, and what has no inside.
 #[test]
 fn things_weigh_what_they_should() {

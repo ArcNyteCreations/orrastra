@@ -364,6 +364,7 @@ impl Gauge {
                 false => vec![],
             },
             looked: 0,
+            asked: 0,
             deep: 0,
             lost: false,
         }
@@ -889,6 +890,8 @@ pub struct Probe<'a> {
     /// The last answer of each node, for those with more than one user. Empty when there are none.
     memo: Vec<Option<(P3, f64, Seen)>>,
     looked: u32,
+    /// Questions since a line began.
+    asked: usize,
     deep: u32,
     lost: bool,
 }
@@ -896,6 +899,7 @@ pub struct Probe<'a> {
 impl<'a> Probe<'a> {
     fn ask(&mut self, p: P3, d: f64) -> Seen {
         self.looked = 0;
+        self.asked += 1;
         self.node(self.of.root, p, d)
     }
 
@@ -989,17 +993,23 @@ impl<'a> Probe<'a> {
     }
 
     /// Every place where a line goes through the surface, from outside to inside and back, as far as `most`. It starts outside.
-    /// Each is right to within `near`, and what is thinner than that along the line can be missed. A line that runs beside a surface for
-    /// long would take a step for each bit of the gap; it goes on in larger ones until it meets something.
+    /// Each is right to within `near`, and what is thinner than that along the line can be missed. Beside a surface, or where the
+    /// value is as good as 0 all along, a line would take a step for each bit of the gap. So after many questions it goes on in even
+    /// steps, and what is thinner than one of those can be missed.
     pub fn crossings(&mut self, from: P3, way: P3, most: f64, near: f64) -> Vec<f64> {
+        const QUESTIONS: usize = 1000;
+        const STEPS: f64 = 500.0;
         let mut all = vec![];
-        let (mut far, mut before, mut steps) = (0.0, 0.0, 0);
+        let (mut far, mut before) = (0.0, 0.0);
+        self.asked = 0;
         while far <= most {
             let at = add(from, scale(way, far));
             let v = self.value(at);
+            let even = self.asked > QUESTIONS;
+            let least = if even { near.max(most / STEPS) } else { near };
             if (v < 0.0) != (all.len() % 2 == 1) {
                 let (mut a, mut b) = (before, far);
-                while b - a > near * 0.1 {
+                while b - a > least * 0.1 {
                     let middle = 0.5 * (a + b);
                     if (self.value(add(from, scale(way, middle))) < 0.0) == (v < 0.0) {
                         b = middle;
@@ -1008,12 +1018,9 @@ impl<'a> Probe<'a> {
                     }
                 }
                 all.push(0.5 * (a + b));
-                steps = 0;
             }
             before = far;
-            steps += 1;
-            let least = if steps < 200 { near } else { near.max(most / 500.0) };
-            far += self.far(at, v).abs().max(least);
+            far += if even { least } else { self.far(at, v).abs().max(near) };
             if self.lost {
                 break;
             }

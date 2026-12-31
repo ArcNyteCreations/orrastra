@@ -230,17 +230,12 @@ impl Scene {
 
     /// A name that no material has yet: `Steel`, then `Steel.001`.
     pub fn free_material_label(&self, like: &str) -> String {
-        let all: HashSet<&str> = self
-            .materials()
-            .iter()
-            .filter_map(|(_, m)| m.label().map(|l| &**l))
-            .collect();
-        if !all.contains(like) {
-            return like.to_owned();
-        }
-        let stem = crate::stem(like);
-        let mut names = (1u64..).map(|i| format!("{stem}.{i:03}"));
-        names.find(|n| !all.contains(&**n)).expect("numbers don't end")
+        free_label(like, &self.material_labels())
+    }
+
+    pub(crate) fn material_labels(&self) -> HashSet<Name> {
+        let all = self.materials().iter();
+        all.filter_map(|(_, m)| m.label().cloned()).collect()
     }
 
     /// What nothing uses: materials that no object names, nor the scene, nor a layer of one that is used. What is marked with
@@ -261,6 +256,16 @@ impl Scene {
         let all = self.materials().in_order().into_iter();
         all.map(|(id, _)| id).filter(|id| !used.contains(id)).cloned().collect()
     }
+}
+
+/// A name like this one that is not among these.
+pub(crate) fn free_label(like: &str, all: &HashSet<Name>) -> String {
+    if !all.contains(like) {
+        return like.to_owned();
+    }
+    let stem = crate::stem(like);
+    let mut names = (1u64..).map(|i| format!("{stem}.{i:03}"));
+    names.find(|n| !all.contains(&**n)).expect("numbers don't end")
 }
 
 /// The setting of a material with this path.
