@@ -51,6 +51,15 @@ struct Last {
     soft: Option<(u32, u32)>,
 }
 
+impl Last {
+    /// How long until it gets its finer shapes, in a window that has asked for nothing new since then.
+    fn finer_in(&self, quiet: Instant) -> Duration {
+        let hand = RESTS.saturating_sub(quiet.elapsed());
+        let still = self.since.elapsed();
+        RESTS.saturating_sub(still).max(hand.min(FINER.saturating_sub(still)))
+    }
+}
+
 /// By view and `fewer`, what the card's times are kept under. The first is for the rough picture that comes before.
 const VIEWS: [[&str; 4]; 16] = views!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16);
 
@@ -68,6 +77,8 @@ const MOVING: f32 = 12.0;
 const NEVER: f32 = 2.0 * MOVING;
 /// A view that rests this long is drawn whole.
 const RESTS: Duration = Duration::from_millis(150);
+/// While a hand goes on it gets its finer shapes only after so long: a value that is dragged soon shows the next shape.
+const FINER: Duration = Duration::from_secs(3);
 
 /// So many pictures make one with smooth edges. Not fewer on a slow card: a view at rest looks the same each time.
 const SMOOTH: u32 = 16;
@@ -177,7 +188,7 @@ impl ViewPen {
                     last.fewer = 3;
                 }
             }
-            if last.plain && last.fewer == 1 && last.since.elapsed() >= RESTS {
+            if last.plain && last.fewer == 1 && last.finer_in(self.quiet).is_zero() {
                 (last.plain, kept.wrong) = (false, 1.0);
                 self.viewer.forget(i); // it gets its finer shapes
             }
@@ -199,9 +210,8 @@ impl ViewPen {
             if (moves || last.plain) && last.fewer < 3 {
                 let names = [names[0], names[last.fewer as usize]];
                 self.viewer.draw_quickly(work, i, shown, size, names, never)?;
-                if moves {
-                    (kept.unsure, last.plain) = (2, true);
-                }
+                kept.unsure = if moves { 2 } else { kept.unsure };
+                last.plain = self.viewer.is_plain(i) || !self.viewer.is_whole(i);
             } else {
                 // what is drawn finer than while it moves says nothing of that
                 work.part(if moves { names[last.fewer as usize] } else { "window" });
@@ -252,7 +262,12 @@ impl ViewPen {
         // Not sooner, also when it is only unsure: each would take the turn of the next picture of a view that moves.
         let rough = self.views.iter().filter_map(|k| {
             let last = k.last.as_ref()?;
-            (last.fewer > 1 || last.plain || k.unsure > 0).then(|| RESTS.saturating_sub(last.since.elapsed()))
+            let rests = RESTS.saturating_sub(last.since.elapsed());
+            if last.fewer > 1 || k.unsure > 0 {
+                Some(rests)
+            } else {
+                last.plain.then(|| last.finer_in(self.quiet))
+            }
         });
         rough.min()
     }

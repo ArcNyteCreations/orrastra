@@ -217,3 +217,36 @@ fn a_drag_shows_what_is_ready_so_far() {
         }
     }
 }
+
+/// Each value of a number that is dragged gives a new shape. The ones before give their room on the card back.
+#[test]
+fn a_drag_takes_no_more_of_the_card() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let room = CardMemory::new(1 << 30);
+    let mut viewer = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
+    let mut taken = vec![];
+    for size in 1..=5 {
+        let nodes = [
+            ("box", "box_mesh", r#"{"size": [0.5, 0.5, 0.5]}"#),
+            (
+                "places",
+                "grid",
+                r#"{"size": [600, 600, 0], "rows": 600, "columns": 600}"#,
+            ),
+            (
+                "crowd",
+                "instance_on_points",
+                &format!(r#"{{"random_size": 0.{size}}}"#),
+            ),
+        ];
+        let wires = ["places.geometry crowd.points", "box.geometry crowd.things"];
+        let parts = made(&desk, &wired(&nodes, &wires), &Parts::default()).0;
+        let mut camera = Camera::FIRST;
+        (camera.distance, camera.tilt) = (400.0, 0.8);
+        pixels(1, &mut turns, &mut viewer, &seen(&parts, &camera), [1600, 900]);
+        taken.push(room.use_now().taken);
+    }
+    assert!(taken[4] <= taken[1], "{taken:?}");
+}

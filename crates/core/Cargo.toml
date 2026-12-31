@@ -12,6 +12,7 @@ blake3 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 getrandom = "0.4"
 icu_normalizer = "2.1"
+mimalloc = "3.7.3"
 orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
 orrastra-nodes = { path = "../nodes" }

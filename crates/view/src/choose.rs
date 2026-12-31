@@ -152,6 +152,8 @@ pub(crate) struct Chosen {
     pub places: Vec<Turn>,
     /// Places of copies that are drawn differently than others beside them.
     pub spots: Vec<Spot>,
+    /// Some shapes are plainer than one can see.
+    pub plain: bool,
 }
 
 /// Where the space of a thing is: from there to the world, and how much longer a length can get on the way.
@@ -226,6 +228,7 @@ impl<'a> Chooser<'a> {
                 draws: vec![],
                 places: vec![],
                 spots: vec![],
+                plain: false,
             },
             wanted: HashMap::default(),
             recipes: HashMap::new(),
@@ -331,8 +334,11 @@ impl<'a> Chooser<'a> {
     }
 
     /// Whether nobody sees that the mesh of a patch is not the real surface, where a meter is so many pixels.
-    fn is_fine(&self, patch: &Patch, pixels: f64) -> bool {
-        patch.is_all() || f64::from(patch.error) * pixels <= self.off
+    fn is_fine(&mut self, patch: &Patch, pixels: f64) -> bool {
+        let off = f64::from(patch.error) * pixels;
+        let is_fine = patch.is_all() || off <= self.off;
+        self.chosen.plain |= is_fine && !patch.is_all() && off > FINE;
+        is_fine
     }
 
     /// Where a patch lies on the card. When it isn't there it will be. `first` says how much that matters.
@@ -500,7 +506,7 @@ impl<'a> Chooser<'a> {
     }
 
     /// Whether a thing can be drawn as finely as needed without looking at the copies in it.
-    fn is_plain(&self, thing: &Levels, i: usize, pixels: f64) -> bool {
+    fn is_plain(&mut self, thing: &Levels, i: usize, pixels: f64) -> bool {
         let patch = &thing.patches[i];
         self.is_fine(patch, pixels)
             || patch.copies == 0 && patch.finer().all(|finer| self.is_plain(thing, finer, pixels))

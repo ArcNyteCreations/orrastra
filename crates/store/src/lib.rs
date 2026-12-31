@@ -341,7 +341,20 @@ impl Inner {
     }
 }
 
+/// Tells whether a block is still held by anyone, without holding it.
+pub struct Watch(Weak<Inner>);
+
+impl Watch {
+    pub fn is_gone(&self) -> bool {
+        self.0.strong_count() == 0
+    }
+}
+
 impl Block {
+    pub fn watch(&self) -> Watch {
+        Watch(Arc::downgrade(&self.0))
+    }
+
     pub fn sum(&self) -> Sum {
         self.0.sum
     }

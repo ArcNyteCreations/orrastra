@@ -188,6 +188,8 @@ struct Settles {
     coarse: u32,
     /// Anything finer doesn't fit.
     least: u32,
+    /// Its shapes changed, and are not all there yet.
+    new: bool,
     /// Something is missing in the last picture, or it could be finer.
     waits: bool,
     /// So many recipes and patches find no room at all.
@@ -283,6 +285,8 @@ struct Held {
     partly: Option<(Shown, u64)>,
     /// See [`Chooser::new`].
     coarse: u32,
+    /// See [`Chosen::plain`].
+    plain: bool,
 }
 
 /// How far beside the first one a picture is taken, in pixels: spread evenly over a pixel, however many there are.
@@ -513,6 +517,12 @@ impl Viewer {
         last.is_some_and(|h| h.shows.is_some())
     }
 
+    /// Whether the last picture of a view has plainer shapes than one can see, as [`Viewer::draw_quickly`] gives.
+    pub fn is_plain(&self, view: usize) -> bool {
+        let last = self.images.get(view).and_then(|i| i.last());
+        last.is_some_and(|h| h.plain)
+    }
+
     /// Whether the last picture of a view still has steps along its edges, which [`Viewer::soften_part`] takes away: it is the
     /// mean of fewer than so many.
     pub fn has_steps(&self, view: usize, many: u32) -> bool {
@@ -596,6 +606,7 @@ impl Viewer {
                 shows: None,
                 partly: None,
                 coarse: 0,
+                plain: false,
             }
         };
         images.drain(..images.len().saturating_sub(1));
@@ -654,8 +665,6 @@ impl Viewer {
     /// What to draw for a camera, after the card got of it what was at hand. So many steps `plainer` than it could be.
     fn choose(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2], plainer: u32) -> Result<Chosen> {
         const ROUNDS: usize = 3;
-        // at rest nobody sees that a picture takes a little longer
-        let most = if plainer > 0 { AT_ONCE } else { 4 * AT_ONCE };
         let sight = Sight::new(&shown.eye, size);
         let room = self.pool.room() / self.images.len().max(1) as u64;
         if self.settles.len() <= view {
@@ -665,6 +674,7 @@ impl Viewer {
                 parts: Parts::default(),
                 coarse: 0,
                 least: 0,
+                new: false,
                 waits: false,
                 left_out: 0,
             };
@@ -674,9 +684,16 @@ impl Viewer {
         let rests =
             (settles.eye, settles.size) == (shown.eye, size) && Arc::ptr_eq(&settles.parts.all, &shown.parts.all);
         if !rests {
+            settles.new |= !Arc::ptr_eq(&settles.parts.all, &shown.parts.all);
             (settles.eye, settles.size, settles.parts) = (shown.eye, size, shown.parts.clone());
             settles.least = 0;
         }
+        // a new shape is worth a picture that takes a little longer, and at rest nobody sees one: it comes in at once, not by patches
+        let most = if plainer > 0 && !settles.new {
+            AT_ONCE
+        } else {
+            4 * AT_ONCE
+        };
         let (mut round, mut filled) = (0, false);
         self.pool.brought = 0;
         loop {
@@ -708,6 +725,7 @@ impl Viewer {
             }
             settles.waits = settles.coarse > settles.least || filled && !wanted.is_empty();
             settles.left_out = 0;
+            settles.new &= !wanted.is_empty();
             if wanted.is_empty() || round == ROUNDS {
                 return Ok(chosen);
             }
@@ -740,7 +758,7 @@ impl Viewer {
         rows_now: Range<u32>,
     ) -> Result<Listed> {
         let chosen = self.choose(work, view, shown, size, plainer)?;
-        held.coarse = self.settles[view].coarse + plainer;
+        (held.coarse, held.plain) = (self.settles[view].coarse + plainer, chosen.plain);
         Self::listed(work, shown, size, false, rows_now, chosen)
     }
 
@@ -763,7 +781,9 @@ impl Viewer {
         size: [u32; 2],
         marks: bool,
         rows_now: Range<u32>,
-        Chosen { draws, places, spots }: Chosen,
+        Chosen {
+            draws, places, spots, ..
+        }: Chosen,
     ) -> Result<Listed> {
         let eye = &shown.eye;
         let new = if spots.is_empty() { 0 } else { work.put(&spots)? };

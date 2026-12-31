@@ -13,7 +13,7 @@ use orrastra_field::Cells;
 use orrastra_gpu::{Buffer, Card, Memory, Work};
 use orrastra_jobs::{Jobs, Urgency};
 use orrastra_levels::{Group, Held, Levels, Patch, Spot};
-use orrastra_store::{Block, Bytes, CardShare, CardUse, Sum};
+use orrastra_store::{Block, Bytes, CardShare, CardUse, Sum, Watch};
 
 use crate::body::Body;
 use crate::viewer::Field;
@@ -65,6 +65,7 @@ struct There {
 
 struct PatchThere {
     there: There,
+    block: Watch,
     groups: Box<[Group]>,
     /// Its places, for the processor, while some of its copies are looked at one by one, and the last choice that did.
     spots: Option<(Arc<[Spot]>, u64)>,
@@ -322,7 +323,15 @@ impl Pool {
                         copies.push((Copied::Patch(held.bytes.clone(), long as usize), there.slab, there.at));
                         let groups = held.groups().into();
                         let spots = None;
-                        self.patches.insert(sum, PatchThere { there, groups, spots });
+                        self.patches.insert(
+                            sum,
+                            PatchThere {
+                                there,
+                                block: block.watch(),
+                                groups,
+                                spots,
+                            },
+                        );
                     }
                     if spots && let Some(known) = self.patches.get_mut(&sum) {
                         known.spots = Some((held.spots().into(), self.choice));
@@ -390,10 +399,28 @@ impl Pool {
         Ok((came, fits))
     }
 
+    /// Takes out the patches whose blocks nobody has any more. Gives whether there were any.
+    fn let_go(&mut self) -> bool {
+        let gone: Vec<_> = self.patches.extract_if(|_, p| p.block.is_gone()).collect();
+        gone.iter().for_each(|(_, patch)| self.give(&patch.there));
+        !gone.is_empty()
+    }
+
+    /// Makes the room of something free that was taken out.
+    fn give(&mut self, there: &There) {
+        let slab = self.slabs[there.slab].as_mut().expect("it holds something");
+        slab.give(there.at, there.long);
+        // a slab of another size, for one big thing
+        if slab.is_empty() && slab.buffer.bytes() != SLAB {
+            self.slabs[there.slab] = None;
+        }
+    }
+
     /// Room for something, if need be of what no choice from `now` on needs. None when there is none.
     fn take(&mut self, bytes: u64, now: u64) -> Result<Option<There>> {
         let long = taken(bytes);
         let mut old: Option<Vec<(u64, Old)>> = None;
+        let mut looked = false;
         loop {
             let found = self.slabs.iter_mut().enumerate();
             let found = found.filter_map(|(i, slab)| Some((i, slab.as_mut()?)));
@@ -408,6 +435,10 @@ impl Pool {
                         counted: 0,
                     }));
                 }
+            }
+            // what belongs to a shape that is gone makes room first: a value that is dragged leaves many behind
+            if !std::mem::replace(&mut looked, true) && self.let_go() {
+                continue;
             }
             let size = long.max(SLAB.min(self.limit));
             if self.taken() + size <= self.limit
@@ -442,13 +473,7 @@ impl Pool {
                     Old::Patch(sum) => self.patches.remove(&sum).map(|p| p.there),
                     Old::Recipe(body) => self.recipes.remove(&body).map(|r| r.0),
                 };
-                let there = there.expect("nobody else takes any out");
-                let slab = self.slabs[there.slab].as_mut().expect("it holds something");
-                slab.give(there.at, there.long);
-                // a slab of another size, for one big thing
-                if slab.is_empty() && slab.buffer.bytes() != SLAB {
-                    self.slabs[there.slab] = None;
-                }
+                self.give(&there.expect("nobody else takes any out"));
             }
         }
     }
