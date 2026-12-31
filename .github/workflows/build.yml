@@ -19,9 +19,10 @@ env:
   CARGO_INCREMENTAL: 0  # its files only help a second build in the same place
 
 # All of it together takes 10 minutes at most. When a job nears that, split it into two side by side.
-# What outside code builds to is kept for later runs, saved by main only and without our own crates, which every run builds
-# anew. Saving everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing
-# when Cargo.lock changes, and a pull request takes the nearest there is.
+# What outside code builds to is saved once for each set of it, without our own crates, which every run builds anew. Saving
+# everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing when the outside
+# code changes. A pull request takes the nearest there is, and saves only when it brings outside code of its own: GitHub keeps
+# 10 GB in all and then throws out what was used longest ago.
 jobs:
   # The program people download, built, looked at and tried out.
   windows:
@@ -29,13 +30,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Sum up the outside code
+        id: outside
+        shell: bash
+        run: echo "sum=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | tr -d '\r' | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: deps-windows-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: deps-windows-app-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -101,7 +106,7 @@ jobs:
           if-no-files-found: ignore
       - name: Leave only the outside code to save
         id: tidy
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: cargo clean --workspace --release
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -112,8 +117,8 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the two crates
-  # that ask most of it go on their own; a new crate lands in the rest by itself.
+  # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the crates that
+  # ask most of it are apart from the others; a new crate lands in the rest by itself.
   windows-tests:
     name: windows-tests (${{ matrix.part }})
     runs-on: windows-latest
@@ -124,17 +129,23 @@ jobs:
         include:
           - part: shapes
             crates: -p orrastra-field -p orrastra-cutting
+          - part: window
+            crates: -p orrastra-window -p orrastra-view
           - part: rest
-            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting
+            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Sum up the outside code
+        id: outside
+        shell: bash
+        run: echo "sum=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | tr -d '\r' | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: deps-windows-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: deps-windows-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-windows-{0}-', matrix.part) || '' }}
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
@@ -144,7 +155,7 @@ jobs:
           cargo test --locked --no-fail-fast ${{ matrix.crates }}
       - name: Leave only the outside code to save
         id: tidy
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -157,39 +168,55 @@ jobs:
 
   # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
   linux:
+    name: linux (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, window]
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Sum up the outside code
+        id: outside
+        shell: bash
+        run: echo "sum=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | tr -d '\r' | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: deps-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-linux-' || '' }}
+          key: deps-linux-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-linux-{0}-', matrix.part) || '' }}
       - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libfontconfig-dev
       - run: cargo fmt --check
+        if: matrix.part == 'window'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: matrix.part == 'window'
       - run: cargo test --workspace --locked
+        if: matrix.part == 'tests'
       - run: cargo build --locked
+        if: matrix.part == 'window'
       - name: Resize, hide and close the window under Vulkan's checker
+        if: matrix.part == 'window'
         run: |
           xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
           ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
       - name: Lose the graphics card, twice and then three times
+        if: matrix.part == 'window'
         run: |
           xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra & first=$!
           ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra
           wait $first
       - name: Resize, hide and close the window of the cutting test
+        if: matrix.part == 'window'
         run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
       - name: Leave only the outside code to save
         id: tidy
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
