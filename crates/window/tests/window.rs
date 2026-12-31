@@ -14,7 +14,7 @@ use orrastra_scene::{How, Kind, Name, Scene, Value, Wire, kind};
 use orrastra_ui::accesskit::{Action, ActionData, ActionRequest, Role, TreeId};
 use orrastra_ui::{Button, Event};
 use orrastra_view::Parts;
-use stage::{Camera, Stage};
+use stage::{Camera, PATIENCE, Stage};
 
 /// The one node that is picked, and a setting of it.
 fn setting(s: &Stage, name: &str) -> Value {
@@ -990,7 +990,7 @@ fn pictures_after(s: &mut Stage, shape: &str, tool: &str, twice: &str) -> Vec<(u
         let is_done = s.window.desk().jobs().now().is_empty() && s.now().version != before;
         quiet = if is_done { quiet + 1 } else { 0 };
         let notice = s.window.desk().notice();
-        assert!(began.elapsed() < Duration::from_secs(30), "{tool}: {notice:?}");
+        assert!(began.elapsed() < PATIENCE, "{tool}: {notice:?}");
         std::thread::sleep(Duration::from_millis(1));
     }
     seen
@@ -1151,7 +1151,7 @@ fn an_origin_goes_to_the_center_of_mass() {
     let cone = s.now().picked[0].clone();
     let began = Instant::now();
     while s.step(vec![]).shown().is_none_or(|shown| shown.parts.all.is_empty()) {
-        assert!(began.elapsed() < Duration::from_secs(30), "it doesn't show");
+        assert!(began.elapsed() < PATIENCE, "it doesn't show");
     }
     let place = |s: &Stage| {
         let scene = &s.now().scene;

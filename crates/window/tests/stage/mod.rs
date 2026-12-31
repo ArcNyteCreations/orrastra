@@ -13,6 +13,10 @@ use orrastra_ui::accesskit::{Node, TreeUpdate};
 use orrastra_ui::{Button, Event, Input, Letters, Rect, Stroke, rect};
 use orrastra_window::{Pen, Picture, Window};
 
+/// How long to wait for something that has to come. Only a test that hangs gets there: GitHub's slow machines, with other
+/// tests beside this one, took over 30 seconds for what takes one.
+pub const PATIENCE: Duration = Duration::from_secs(120);
+
 pub struct Stage {
     pub window: Window,
     /// The window the hands are in; 0 is the main one.
@@ -111,10 +115,7 @@ impl Stage {
             quiet = if is_quiet { quiet + 1 } else { 0 };
             self.step(vec![]);
             let notice = self.window.desk().notice();
-            assert!(
-                began.elapsed() < Duration::from_secs(30),
-                "it never came; notice: {notice:?}"
-            );
+            assert!(began.elapsed() < PATIENCE, "it never came; notice: {notice:?}");
             if quiet == 0 {
                 std::thread::sleep(Duration::from_millis(2));
             }
