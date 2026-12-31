@@ -162,7 +162,18 @@ impl Search<'_> {
                         found.known.push(land(Target::Middle, middle, out, way));
                     }
                     if let Some(center) = course.center.filter(|_| self.to.has(Target::Center)) {
-                        found.known.push(land(Target::Center, center, out, way));
+                        // its plane, whichever of the faces beside it the pointer is on
+                        let axis = course
+                            .arms()
+                            .and_then(|[a, b]| unit(across(place.way(a), place.way(b))));
+                        let up = |axis: V3| {
+                            if out.is_some_and(|o| dot(o, axis) < 0.0) {
+                                axis.map(|x| -x)
+                            } else {
+                                axis
+                            }
+                        };
+                        found.known.push(land(Target::Center, center, axis.map(up), way));
                     }
                     for plane in self.planes.iter().filter(|_| self.to.has(Target::Crossing)) {
                         // the plane as the shape sees it, square to it also when it is sized unevenly
@@ -201,6 +212,11 @@ impl Search<'_> {
                         && let Some(middle) = twin.middle(one)
                     {
                         found.known.push(land(Target::FaceMiddle, middle, out, way));
+                    }
+                    if self.to.has(Target::Center)
+                        && let Some([center, axis]) = twin.axis(one)
+                    {
+                        found.known.push(land(Target::Center, center, world(axis), None));
                     }
                 }
             }

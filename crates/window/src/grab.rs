@@ -112,6 +112,8 @@ pub(crate) struct Grab {
     pub twins: Arc<Twins>,
     /// Its key is down, where on the keyboard that is, and the tool from before.
     key: Option<(Held, String, Option<&'static str>)>,
+    /// The same for the key of Only Origins.
+    origins: Option<(Held, String)>,
     /// What lit up when the button went down.
     pub under_hand: Option<Found>,
     /// What the person has put out of the way, at which version of the scene.
@@ -412,9 +414,10 @@ impl Inside {
                 self.look.tool = None;
             } else {
                 self.go(ui, command.id);
-                // the newest that is down, whatever letter it types
-                let key = ui.input.down.last().cloned().unwrap_or_default();
-                self.grab.key = Some((Held::down(ui.input.time), key, before));
+                // The newest that is down, whatever letter it types. None is when it was let go of before this picture: a tap, however
+                // long the next picture takes.
+                let key = ui.input.down.last().cloned();
+                self.grab.key = key.map(|key| (Held::down(ui.input.time), key, before));
             }
             ui.again(0.0);
         }
@@ -435,6 +438,37 @@ impl Inside {
             self.part_keys(ui);
         }
         self.brush_keys(ui);
+    }
+
+    /// The key of Only Origins: a tap switches it, held down it lends it. Escape leaves it.
+    pub(crate) fn origins_key(&mut self, ui: &mut Ui, view: bool) {
+        if let Some((mut held, key)) = self.grab.origins.take() {
+            if self.drag.is_some() {
+                held.used();
+            }
+            if ui.input.down.contains(&key) && !ui.away {
+                self.grab.origins = Some((held, key));
+            } else if held.let_go(ui.input.time) == Let::Lent {
+                self.look.only_origins = false;
+                ui.again(0.0);
+            }
+        }
+        let Some(command) = command("toggle_only_origins").filter(|_| view && ui.focus.is_none()) else {
+            return;
+        };
+        let chosen = self.chosen.clone();
+        if chosen.keys(command).iter().any(|k| !k.is_empty() && ui.key(k)) {
+            self.go(ui, command.id);
+            if self.look.only_origins {
+                // none is when it was let go of before this picture: a tap, however long the next one takes
+                let key = ui.input.down.last().cloned();
+                self.grab.origins = key.map(|key| (Held::down(ui.input.time), key));
+            }
+        }
+        if self.look.only_origins && self.look.aim.is_none() && !self.is_placing() && ui.key("Escape") {
+            self.look.only_origins = false;
+            ui.again(0.0);
+        }
     }
 
     /// The key that is held down for the handles did something, so letting it go ends them.
@@ -541,7 +575,7 @@ impl Inside {
         let part = part_of(parts, &mark.of.found.object)?;
         let [out, along] = mark.ways?;
         let square = flipped(&part.back.turn);
-        orrastra_tools::plane::axes(way(&square, out), Some(part.place.way(along)))
+        orrastra_scene::standing(way(&square, out), Some(part.place.way(along)))
     }
 
     /// Draws what is lit, and the points, edges and faces that are picked.
