@@ -302,7 +302,7 @@ Everything shown is of scenes made for testing. A picture of a private scene is 
 | Scratches and thin cuts after noise removal | 21 | the plain average wins at rest |
 | New materials behave like Principled or like OpenPBR | 5 | Principled; old scenes keep theirs either way |
 | Clamping of sparkles in finals | 19 | off, one switch |
-| Our own step from light to screen, against AgX, Standard and the others | 22 | Standard |
+| Our own step from light to screen, against AgX, Standard and the others | 22 | Answered: new scenes begin with our own (DECISIONS.md) |
 | Mixing lamps after the render against a new render | 18 | mixing warns past 2 stops |
 | Flicker in a moving final with hair and smoke | 28 | more samples, no cleaning of that part |
 | Wood; then skin, when the owner is ready | 17 | wood as the plan's test; skin parked |

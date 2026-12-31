@@ -824,8 +824,8 @@ fn an_old_scene_keeps_its_view() {
     }
     scene.set_own_setting("view_transform", "Orrastra".into());
     assert_eq!(Scene::read(&scene.write()).unwrap().grade().view.name, "Orrastra");
-    // a new one says nothing, whatever of the old app's it still has
-    assert_eq!(Scene::new().grade(), Default::default());
+    // a new one begins with our own view and says so; one of ours that says nothing is Standard, whatever of the old app's it still has
+    assert_eq!(Scene::new().grade().view.name, "Orrastra");
     let ours = r#"{"format": {"name": "orrastra-scene", "version": 2}, "render": {"view": "AgX"}}"#;
     assert_eq!(Scene::read(ours).unwrap().grade(), Default::default());
     // the old app's own scenes name a view we lack: said as well

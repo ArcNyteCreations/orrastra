@@ -17,6 +17,7 @@
     "rigid_substeps": 0,
     "rigid_iterations": 0,
     "length_unit": "m",
+    "view_transform": "Orrastra",
     "frame_start": 0,
     "frame_end": 0
   },
