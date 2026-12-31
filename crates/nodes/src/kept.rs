@@ -103,9 +103,22 @@ impl Engine {
     }
 }
 
-/// Has results written whenever something changed and it is quiet again. It is told whether to write at once.
+/// How often the files of linked scenes are looked at.
+const LOOKS: Duration = Duration::from_secs(2);
+
+/// Has results written whenever something changed and it is quiet again. It is told whether to write at once. In between it sees
+/// to it that linked scenes are looked at.
 pub(crate) fn keeper(engine: &Weak<Shared>, changed: &Receiver<bool>) {
-    while let Ok(mut now) = changed.recv() {
+    loop {
+        let mut now = match changed.recv_timeout(LOOKS) {
+            Ok(now) => now,
+            Err(RecvTimeoutError::Timeout) => {
+                let Some(engine) = engine.upgrade() else { return };
+                Engine(engine).look_again();
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         while !now {
             match changed.recv_timeout(REST) {
                 Ok(next) => now = next,

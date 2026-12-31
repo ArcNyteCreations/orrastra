@@ -2,7 +2,7 @@
 //! A scene with everything it uses in one file, to send or to put away. It is a zip file with a folder in it: the scene, its big
 //! data and a copy of every outside file. Opening it unpacks that folder beside it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::files::{bricks, folder_of, in_words, may_write, refuses, room, shown, swap_in, write_whole};
 use crate::outside::{self, Looker, Print, file_name, has_frames};
-use crate::{Map, Name, Scene, Value, data};
+use crate::{Map, Name, Scene, User, Value, data};
 
 /// These are small already. Pressing them again takes long and wins nothing.
 const PRESSED: [&str; 18] = [
@@ -30,13 +30,14 @@ pub fn is_packed(path: &Path) -> bool {
 
 /// The settings that name a picture, a shape, a font or a sound to read. Not those for texts and tables: anything private can be
 /// one.
-const READS: [(&str, &str); 22] = [
+const READS: [(&str, &str); 23] = [
     ("camera_lens", "distortion_map"),
     ("feather_trace", "image"),
     ("field_import", "path"),
     ("field_texture_displace", "image"),
     ("file_geometry", "path"),
     ("file_shape", "file"),
+    ("linked_scene", "path"),
     ("photo_match", "picture"),
     ("scan_skin_import", "path"),
     ("terrain_image", "path"),
@@ -81,32 +82,71 @@ impl Along {
 }
 
 /// Whether what lies at this path is really in this folder, and is what its name says: a link can lead anywhere.
-fn leads(path: &Path, home: Option<&Path>) -> (bool, bool) {
+fn leads(path: &Path, home: Option<&Path>, scene: bool) -> (bool, bool) {
     let Ok(there) = path.canonicalize() else {
         return (false, false);
     };
     let beside = home.is_some_and(|h| there.starts_with(h));
-    (beside, can_be_read(&there.to_string_lossy()))
+    (beside, can_be_read(&there.to_string_lossy(), scene))
 }
 
-fn can_be_read(path: &str) -> bool {
+fn can_be_read(path: &str, scene: bool) -> bool {
     let ending = file_name(path).rsplit('.').next().unwrap_or_default().to_lowercase();
-    READ.contains(&&*ending)
+    if scene {
+        is_scene(path)
+    } else {
+        READ.contains(&&*ending)
+    }
 }
 
-/// The outside files that are there now. `from` is the scene's own file.
+fn is_scene(path: &str) -> bool {
+    let path = path.to_lowercase();
+    [".orrastra", ".orrun"].iter().any(|ending| path.ends_with(ending))
+}
+
+/// Hears of a scene, then of every other scene that is linked in it, or in one of those, with its path. Only one of them is in
+/// memory at a time. Goes only into those that `may`, and leaves out what can't be opened.
+fn each_scene(
+    scene: &Scene,
+    may: impl Fn(&str) -> bool,
+    mut hears: impl FnMut(&Scene, Option<&Name>, BTreeMap<Name, Vec<User>>) -> Result<()>,
+) -> Result<()> {
+    let (mut known, mut next, mut looker) = (HashSet::new(), vec![], Looker::default());
+    let mut one = |scene: &Scene, path: Option<&Name>, next: &mut Vec<Name>| {
+        let named = scene.outside();
+        let more = named.keys().filter(|path| is_scene(path) && may(path));
+        next.extend(more.filter(|path| known.insert(Name::clone(path))).cloned());
+        hears(scene, path, named)
+    };
+    one(scene, None, &mut next)?;
+    while let Some(path) = next.pop() {
+        let linked = looker.find(&path).and_then(|file| crate::open(&file, |_| Ok(())).ok());
+        if let Some(linked) = linked {
+            one(&linked, Some(&path), &mut next)?;
+        }
+    }
+    Ok(())
+}
+
+/// The outside files that are there now, also those of the scenes linked in it. `from` is the scene's own file.
 pub fn along(scene: &Scene, from: Option<&Path>) -> Vec<Along> {
     let home = from.map(folder_of);
-    let read: HashSet<&str> = scene
-        .nodes()
-        .iter()
-        .flat_map(|(_, node)| {
-            let kind = &node.kind;
-            let its = READS.iter().filter(move |(k, _)| **kind == **k);
-            its.filter_map(|(_, setting)| node.all().map("params")?.text(setting).map(|t| &**t))
-        })
-        .filter(|path| can_be_read(path))
-        .collect();
+    let (mut read, mut all) = (HashSet::new(), BTreeSet::new());
+    let gathered = each_scene(
+        scene,
+        |_| true,
+        |scene, _, named| {
+            for (_, node) in scene.nodes().iter() {
+                let its = READS.iter().filter(|(k, _)| *node.kind == **k);
+                let its = its.filter_map(|(k, setting)| Some((k, node.all().map("params")?.text(setting)?)));
+                let its = its.filter(|(k, path)| can_be_read(path, *k == &"linked_scene"));
+                read.extend(its.map(|(_, path)| path.clone()));
+            }
+            all.extend(named.into_keys());
+            Ok(())
+        },
+    );
+    gathered.expect("nothing here fails");
     let beside = |path: &str| {
         let steps_out = path.split(['/', '\\']).any(|part| part == "..");
         !steps_out && home.as_ref().is_some_and(|h| Path::new(path).starts_with(h))
@@ -115,16 +155,33 @@ pub fn along(scene: &Scene, from: Option<&Path>) -> Vec<Along> {
     let mut looker = Looker::default();
     let one = |path: Name| {
         let found = files_of(&mut looker, &path);
-        let leads: Vec<_> = found.iter().map(|p| leads(p, real.as_deref())).collect();
-        let size = found.iter().map(|p| long(p)).sum();
+        let leads: Vec<_> = found
+            .iter()
+            .map(|p| leads(p, real.as_deref(), is_scene(&path)))
+            .collect();
+        let size = found.iter().map(|p| long(p) + beside_it(p)).sum();
         (!found.is_empty()).then(|| Along {
             size,
             beside: beside(&path) && leads.iter().all(|l| l.0),
-            read: read.contains(&*path) && leads.iter().all(|l| l.1),
+            read: read.contains(&path) && leads.iter().all(|l| l.1),
             path,
         })
     };
-    scene.outside().into_keys().filter_map(one).collect()
+    all.into_iter().filter_map(one).collect()
+}
+
+/// How large the data beside a file is, when it is a scene.
+fn beside_it(path: &Path) -> u64 {
+    if !is_scene(&path.to_string_lossy()) {
+        return 0;
+    }
+    let mut parts = vec![];
+    for folder in [data::folder(path), bricks(path)] {
+        if folder.is_dir() {
+            let _ = below(&folder, "", &mut parts); // only a number for the person
+        }
+    }
+    parts.iter().map(|(_, p)| long(p)).sum()
 }
 
 /// The file, or all of a row of numbered ones.
@@ -142,7 +199,7 @@ fn long(path: &Path) -> u64 {
 /// What is not in the packed file.
 #[derive(Debug, Default, PartialEq)]
 pub struct Without {
-    /// Those that are not there.
+    /// Those that are not there, and linked scenes that can't be opened.
     pub missing: Vec<Name>,
     /// Those that nobody said may come along.
     pub left: Vec<Name>,
@@ -197,8 +254,6 @@ fn write(
     // the folder and the scene in it are called like the scene, and nothing says where they were
     let own = from.map_or("scene.orrastra".into(), data::own_name);
     let stem = own.trim_end_matches(".orrun").trim_end_matches(".orrastra").to_owned();
-    let name = format!("{stem}.orrastra");
-    let mut parts = Parts::new();
     let not = along(scene, from)
         .into_iter()
         .filter(|a| !may.map_or(a.is_sure(), |m| m.contains(&a.path)));
@@ -206,111 +261,194 @@ fn write(
         missing: vec![],
         left: not.map(|a| a.path).collect(),
     };
-    let scene = with_all(scene, &stem, &mut parts, &mut without);
-    let (scene, blocks) = scene.apart();
-    if !blocks.is_empty() {
-        PackFile::write(big, blocks.iter().map(|(sum, text)| Ok((*sum, text.as_bytes()))))?;
-        parts.push((format!("{name}.data/1.pack"), big.to_owned()));
-    }
-    if let Some(bricks) = from.map(bricks).filter(|b| b.is_dir()) {
-        below(&bricks, &format!("{name}.bricks"), &mut parts)?;
-    }
+    let laid = Laid::of(scene, &stem, &mut without)?;
 
-    let mut file = ZipWriter::new(BufWriter::new(File::create(fresh)?));
-    let how = SimpleFileOptions::default().compression_level(Some(1));
-    file.start_file(format!("{stem}/{name}"), how.large_file(true))?;
-    file.write_all(scene.write().as_bytes())?;
-    let all: u64 = parts.iter().map(|(_, p)| long(p)).sum();
+    let mut file = Packing {
+        file: ZipWriter::new(BufWriter::new(File::create(fresh)?)),
+        stem: stem.clone(),
+        big,
+    };
+    let sizes = laid.parts.iter().map(|(_, p)| long(p));
+    let all: u64 = sizes.chain(laid.scenes.iter().map(|(_, p)| beside_it(p))).sum();
     room(fresh, all / 2)?;
     let mut done = 0;
-    let mut piece = vec![0; 1 << 20];
-    for (place, path) in &parts {
-        let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        let pressed = PRESSED.contains(&&*ending);
-        let how = how.large_file(long(path) >> 31 > 0);
-        let how = if pressed {
-            how.compression_method(CompressionMethod::Stored)
-                .compression_level(None)
-        } else {
-            how
-        };
-        file.start_file(format!("{stem}/{place}"), how)?;
-        let mut what = File::open(path).with_context(|| format!("{} can't be read", shown(path)))?;
-        loop {
-            let some = what.read(&mut piece)?;
-            if some == 0 {
-                break;
-            }
-            file.write_all(&piece[..some])?;
-            done += some as u64;
-            goes_on(done as f32 / all.max(1) as f32)?;
-        }
+    let mut goes_on = |more: u64| {
+        done += more;
+        goes_on((done as f32 / all.max(1) as f32).min(1.0))
+    };
+    file.scene(&laid, scene, &format!("{stem}.orrastra"), from, &mut goes_on)?;
+    for (place, path) in &laid.parts {
+        file.copy(place, path, &mut goes_on)?;
     }
-    let file = file.finish()?.into_inner().map_err(|e| e.into_error())?;
+    for (place, path) in &laid.scenes {
+        let linked = crate::open(path, |_| Ok(()))?;
+        file.scene(&laid, &linked, place, Some(path), &mut goes_on)?;
+    }
+    let file = file.file.finish()?.into_inner().map_err(|e| e.into_error())?;
     file.sync_all()?;
     Ok(without)
 }
 
-/// The scene with its outside files beside it, as they will lie.
-fn with_all(scene: &Scene, stem: &str, parts: &mut Parts, without: &mut Without) -> Scene {
-    let scene = scene.with_table();
-    let mut looker = Looker::default();
-    // files that were side by side stay so
-    let (mut folders, mut many): (BTreeMap<String, usize>, usize) = (BTreeMap::new(), 0);
-    // on Windows `Oak.png` and `oak.png` are one place
-    let mut taken: HashMap<String, PathBuf> = HashMap::new();
-    let (mut new, mut ways) = (HashMap::new(), HashMap::new());
-    for path in scene.outside().into_keys() {
-        let mut number = *folders.entry(outside::folder_of(&path).to_owned()).or_insert_with(|| {
-            many += 1;
-            many
-        });
-        let leave = without.left.contains(&path);
-        let found = if leave { vec![] } else { files_of(&mut looker, &path) };
-        if found.is_empty() && !leave {
-            without.missing.push(path.clone());
+/// A packed file while it is written.
+struct Packing<'a> {
+    file: ZipWriter<BufWriter<File>>,
+    stem: String,
+    /// Where big data is gathered before it goes in.
+    big: &'a Path,
+}
+
+impl Packing<'_> {
+    /// A scene with its paths as they will lie, its big data and its sculpted shapes. `place` is where it goes, `from` where it is.
+    fn scene(
+        &mut self,
+        laid: &Laid,
+        scene: &Scene,
+        place: &str,
+        from: Option<&Path>,
+        goes_on: &mut impl FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        let (scene, blocks) = laid.scene(scene, place).apart();
+        let how = SimpleFileOptions::default().compression_level(Some(1));
+        self.file
+            .start_file(format!("{}/{place}", self.stem), how.large_file(true))?;
+        self.file.write_all(scene.write().as_bytes())?;
+        if !blocks.is_empty() {
+            let _ = fs::remove_file(self.big); // that of the scene before
+            PackFile::write(self.big, blocks.iter().map(|(sum, text)| Ok((*sum, text.as_bytes()))))?;
+            self.copy(&format!("{place}.data/1.pack"), self.big, goes_on)?;
         }
-        let place = |number: usize, p: &Path| format!("files/{number}/{}", shown(p)).to_lowercase();
-        if found
-            .iter()
-            .any(|p| taken.get(&place(number, p)).is_some_and(|t| t != p))
-        {
-            many += 1;
-            number = many;
-        }
-        taken.extend(found.iter().map(|p| (place(number, p), p.clone())));
-        let folder = format!("files/{number}");
-        parts.extend(found.into_iter().map(|p| (format!("{folder}/{}", shown(&p)), p)));
-        let way = format!("{folder}/{}", file_name(&path));
-        let there = Name::from(format!("/{stem}/{way}"));
-        ways.insert(there.clone(), (way, leave));
-        new.insert(path, there);
-    }
-    parts.sort();
-    parts.dedup();
-    let mut scene = scene.with_paths(&new);
-    if let Some(Value::Map(table)) = scene.top("files").cloned() {
-        let beside = |(path, about): (&Name, &Value)| {
-            let mut about = about.map().cloned().unwrap_or_default();
-            let (way, leave) = ways.get(path).map_or(("", false), |(way, leave)| (way, *leave));
-            if leave {
-                about = Map::default(); // nor what is known of it
+        if let Some(bricks) = from.map(bricks).filter(|b| b.is_dir()) {
+            let mut parts = Parts::new();
+            below(&bricks, &format!("{place}.bricks"), &mut parts)?;
+            for (place, path) in &parts {
+                self.copy(place, path, goes_on)?;
             }
-            about.set("beside", way.into());
-            (path.clone(), Value::Map(about))
+        }
+        Ok(())
+    }
+
+    fn copy(&mut self, place: &str, path: &Path, goes_on: &mut impl FnMut(u64) -> Result<()>) -> Result<()> {
+        let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        let how = SimpleFileOptions::default().large_file(long(path) >> 31 > 0);
+        let how = match PRESSED.contains(&&*ending) {
+            true => how
+                .compression_method(CompressionMethod::Stored)
+                .compression_level(None),
+            false => how.compression_level(Some(1)),
         };
-        scene.set_top("files", Value::Map(table.iter().map(beside).collect()));
+        self.file.start_file(format!("{}/{place}", self.stem), how)?;
+        let mut what = File::open(path).with_context(|| format!("{} can't be read", shown(path)))?;
+        let mut piece = vec![0; 1 << 20];
+        loop {
+            let some = what.read(&mut piece)?;
+            if some == 0 {
+                return Ok(());
+            }
+            self.file.write_all(&piece[..some])?;
+            goes_on(some as u64)?;
+        }
     }
-    // where renders went is a place on this computer, and none of the other person's
-    if let Some(Value::Map(render)) = scene.top("render").cloned()
-        && let Some(output) = render.text("output").filter(|o| outside::is_full(o))
-    {
-        let output = format!("renders/{}", file_name(output));
-        let mut render: Map = render.clone();
-        render.set("output", output.as_str().into());
-        scene.set_top("render", Value::Map(render));
+}
+
+/// Where the outside files of a scene, and of those linked in it, will lie beside it.
+struct Laid {
+    parts: Parts,
+    /// The linked scenes among them. They have paths of their own to change.
+    scenes: Parts,
+    /// The new path of each, and the way there from the scene. A file that stays out has that too, and nothing is said of it.
+    new: HashMap<Name, Name>,
+    ways: HashMap<Name, (String, bool)>,
+}
+
+impl Laid {
+    fn of(scene: &Scene, stem: &str, without: &mut Without) -> Result<Laid> {
+        let (mut all, mut opens) = (BTreeSet::new(), HashSet::new());
+        let may = |path: &str| !without.left.iter().any(|left| **left == *path);
+        each_scene(scene, may, |_, path, named| {
+            all.extend(named.into_keys());
+            opens.extend(path.cloned());
+            Ok(())
+        })?;
+        let mut looker = Looker::default();
+        // files that were side by side stay so
+        let (mut folders, mut many): (BTreeMap<String, usize>, usize) = (BTreeMap::new(), 0);
+        // on Windows `Oak.png` and `oak.png` are one place
+        let mut taken: HashMap<String, PathBuf> = HashMap::new();
+        let mut laid = Laid {
+            parts: vec![],
+            scenes: vec![],
+            new: HashMap::new(),
+            ways: HashMap::new(),
+        };
+        for path in all {
+            let mut number = *folders.entry(outside::folder_of(&path).to_owned()).or_insert_with(|| {
+                many += 1;
+                many
+            });
+            let leave = without.left.contains(&path);
+            let linked = opens.contains(&path);
+            // one that can't be opened would take the paths of this computer along
+            let stays = leave || is_scene(&path) && !linked;
+            let found = if stays { vec![] } else { files_of(&mut looker, &path) };
+            if found.is_empty() && !leave {
+                without.missing.push(path.clone());
+            }
+            // a scene of the old app is one of ours from then on
+            let named = |name: &str| match name.strip_suffix(".orrun") {
+                Some(stem) if linked => format!("{stem}.orrastra"),
+                _ => name.to_owned(),
+            };
+            let place = |number: usize, p: &Path| format!("files/{number}/{}", named(&shown(p)));
+            let low = |number, p: &Path| place(number, p).to_lowercase();
+            if found.iter().any(|p| taken.get(&low(number, p)).is_some_and(|t| t != p)) {
+                many += 1;
+                number = many;
+            }
+            taken.extend(found.iter().map(|p| (low(number, p), p.clone())));
+            let list = if linked { &mut laid.scenes } else { &mut laid.parts };
+            list.extend(found.into_iter().map(|p| (place(number, &p), p)));
+            let way = format!("files/{number}/{}", named(file_name(&path)));
+            let there = Name::from(format!("/{stem}/{way}"));
+            laid.ways.insert(there.clone(), (way, leave));
+            laid.new.insert(path, there);
+        }
+        for list in [&mut laid.parts, &mut laid.scenes] {
+            list.sort();
+            list.dedup();
+        }
+        Ok(laid)
     }
-    scene
+
+    /// The scene with its outside files as they will lie, when it lies at this place itself.
+    fn scene(&self, scene: &Scene, place: &str) -> Scene {
+        let up = "../".repeat(place.matches('/').count());
+        let mut scene = scene.with_table().with_paths(&self.new);
+        if let Some(Value::Map(table)) = scene.top("files").cloned() {
+            let beside = |(path, about): (&Name, &Value)| {
+                let mut about = about.map().cloned().unwrap_or_default();
+                let (way, leave) = self
+                    .ways
+                    .get(path)
+                    .map_or((String::new(), false), |(way, leave)| (format!("{up}{way}"), *leave));
+                if leave {
+                    about = Map::default(); // nor what is known of it
+                }
+                about.set("beside", (*way).into());
+                (path.clone(), Value::Map(about))
+            };
+            scene.set_top("files", Value::Map(table.iter().map(beside).collect()));
+        }
+        // where renders went is a place on this computer, and none of the other person's
+        if let Some(Value::Map(render)) = scene.top("render").cloned()
+            && let Some(output) = render.text("output").filter(|o| outside::is_full(o))
+        {
+            let output = format!("renders/{}", file_name(output));
+            let mut render: Map = render.clone();
+            render.set("output", output.as_str().into());
+            scene.set_top("render", Value::Map(render));
+        }
+        scene
+    }
 }
 
 fn below(folder: &Path, place: &str, parts: &mut Parts) -> Result<()> {
@@ -400,8 +538,9 @@ fn take_out(path: &Path, to: &Path, goes_on: &mut impl FnMut(f32) -> Result<()>)
     name.context("there is no scene in it")
 }
 
-/// Copies those outside files that the person `may` and that are not in the scene's folder into `files` there. Gives their new
-/// places, and the files that nobody said may come.
+/// Copies those outside files that the person `may` and that are not in the scene's folder into `files` there. A linked scene
+/// that is copied names the copies too; one that is in the folder already is left as it is. Gives their new places, and the files
+/// that nobody said may come.
 pub fn collect(
     scene: &Scene,
     path: &Path,
@@ -409,23 +548,47 @@ pub fn collect(
     mut goes_on: impl FnMut(f32) -> Result<()>,
 ) -> Result<(HashMap<Name, Name>, Vec<Name>)> {
     let home = folder_of(path);
-    let away = along(scene, Some(path))
+    let away: HashSet<Name> = along(scene, Some(path))
         .into_iter()
         .filter(|a| !a.beside)
-        .map(|a| a.path);
-    let (all, left): (Vec<Name>, Vec<Name>) = away.partition(|p| may.contains(p));
-    let (mut new, mut looker) = (HashMap::new(), Looker::default());
+        .map(|a| a.path)
+        .collect();
+    let is_copied = |path: &str| away.contains(path) && may.iter().any(|m| **m == *path);
+    let (mut all, mut left, mut scenes) = (BTreeSet::new(), BTreeSet::new(), HashSet::new());
+    each_scene(
+        scene,
+        |_| true,
+        |_, own, named| {
+            let changes = own.is_none_or(|own| is_copied(own));
+            for path in named.into_keys().filter(|path| away.contains(path)) {
+                match changes && is_copied(&path) {
+                    true => all.insert(path),
+                    false => left.insert(path),
+                };
+            }
+            scenes.extend(own.filter(|own| is_copied(own)).cloned());
+            Ok(())
+        },
+    )?;
+    left.retain(|path| !all.contains(path));
+    let (mut new, mut looker, mut linked) = (HashMap::new(), Looker::default(), vec![]);
     for (i, path) in all.iter().enumerate() {
         goes_on(i as f32 / all.len() as f32)?;
         let found = files_of(&mut looker, path);
         if found.is_empty() {
             continue;
         }
+        let is_linked = scenes.contains(path);
+        let named = |file: &str| match file.strip_suffix(".orrun") {
+            Some(stem) if is_linked => format!("{stem}.orrastra"),
+            _ => file.to_owned(),
+        };
         // another one of the same name may be there
         let same = |to: &Path| -> Result<bool> {
             for one in &found {
-                let there = to.join(shown(one));
-                if there.exists() && Print::of(&there)?.sum != Print::of(one)?.sum {
+                let there = to.join(named(&shown(one)));
+                let is_taken = linked.iter().any(|(_, taken)| *taken == there);
+                if is_taken || there.exists() && (is_linked || Print::of(&there)?.sum != Print::of(one)?.sum) {
                     return Ok(false);
                 }
             }
@@ -439,17 +602,28 @@ pub fn collect(
             }
             fs::create_dir_all(&to)?;
             for one in &found {
-                let there = to.join(shown(one));
-                if !there.exists() {
+                let there = to.join(named(&shown(one)));
+                if is_linked {
+                    linked.push((one.clone(), there));
+                } else if !there.exists() {
                     let mut what = File::open(one).with_context(|| format!("{} can't be read", shown(one)))?;
                     let did = write_whole(&there, &mut what);
                     did.with_context(|| format!("{} was not copied", shown(one)))?;
                 }
             }
-            let place = outside::along(&to.to_string_lossy(), file_name(path));
+            let place = outside::along(&to.to_string_lossy(), &named(file_name(path)));
             new.insert(path.clone(), place.into());
             break;
         }
     }
-    Ok((new, left))
+    // now that all have their places
+    for (from, to) in linked {
+        let one = crate::open(&from, |_| Ok(()))?.with_paths(&new);
+        let how = crate::How {
+            from: Some(&from),
+            older: 0,
+        };
+        crate::save(&one, &to, how)?;
+    }
+    Ok((new, left.into_iter().collect()))
 }

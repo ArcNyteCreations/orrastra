@@ -19,6 +19,7 @@ camera_output 1 9d4cdb7b9f093ba9
 camera_rig 1 ea4a8c127c1fbaad
 camera_shake 1 b78124bf08ad1727
 camera_stereo 1 b78124bf08ad1727
+change_copy 1 3f62a72c054f9e7a
 copies_array 1 a5fdb40bc076e41f
 copies_on_parts 1 98e05d0ec3d433fb
 copies_vary 1 0128d8c35d43f033
@@ -96,6 +97,7 @@ instance_split 1 07f9453df46a3e30
 instance_to_points 1 aeb5ea41bee8ac4c
 instance_transform 1 3887b72ccc0f0441
 line 1 6c29e0e2c08f96cc
+linked_scene 1 e9ddda72fefec0f6
 list_count 1 556c442baf246205
 list_filter 1 22e2dfae5d32b9e4
 list_make 1 13c1486ace78039b

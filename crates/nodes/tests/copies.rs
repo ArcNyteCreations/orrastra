@@ -125,3 +125,89 @@ fn copies_stay_copies_when_they_move() {
     assert_eq!(one.len(), other.len());
     assert!(one.iter().zip(&other).all(|(a, b)| (a - b).abs() < 1e-5));
 }
+
+/// Rows of rocks in a town of such rows: one rock is moved, one is gone, one is of glass, and nothing else becomes another.
+#[test]
+fn one_copy_of_a_copy_can_be_another() {
+    let works = Works::new(2, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    node(&mut scene, "rock", "box_mesh", [("size", [0.1, 0.2, 0.3].into())]);
+    for name in ["row", "town"] {
+        let place = format!("{name} places");
+        let size = if name == "row" { 9.0 } else { 90.0 };
+        node(
+            &mut scene,
+            &place,
+            "grid",
+            [
+                ("rows", 3.into()),
+                ("columns", 4.into()),
+                ("size", [size, size, 0.0].into()),
+            ],
+        );
+        node(&mut scene, name, "instance_on_points", []);
+        wire(&mut scene, &format!("{place}.geometry"), &format!("{name}.points"));
+    }
+    wire(&mut scene, "rock.geometry", "row.things");
+    wire(&mut scene, "row.geometry", "town.things");
+    type Change = (&'static str, &'static str, Vec<(&'static str, Value)>);
+    let changes: [Change; 4] = [
+        (
+            "moved",
+            "5/7",
+            vec![
+                ("move", [0.0, 0.0, 2.0].into()),
+                ("rotate", [0.0, 0.0, 90.0].into()),
+                ("scale", [1.0, 3.0, 1.0].into()),
+            ],
+        ),
+        ("gone", "5/8", vec![("hide", true.into())]),
+        ("glass", "6", vec![("material", "glass".into())]),
+        ("nobody", "5/99", vec![("hide", true.into())]),
+    ];
+    let mut last = "town";
+    for (name, copy, settings) in &changes {
+        node(&mut scene, name, "change_copy", [("copy", (*copy).into())]);
+        let mut all = (**scene.nodes().get(name).unwrap()).clone();
+        settings.iter().for_each(|(id, value)| all.set(id, value.clone()));
+        scene.set_node(name, all);
+        wire(&mut scene, &format!("{last}.geometry"), &format!("{name}.geometry"));
+        last = name;
+    }
+    let results = works.work(&scene, ["town", "nobody"]);
+    let bench = works.bench();
+    let real = |name| geometry(&results, name).real(&bench).unwrap();
+    let (old, new) = (real("town"), real("nobody"));
+    assert_eq!(old.points.many(), 12 * 12 * 8);
+    assert_eq!(new.points.many(), (12 * 12 - 1) * 8, "one rock is gone");
+    let glass = new.faces.get("material").unwrap().all_texts().unwrap();
+    assert_eq!(glass.iter().filter(|name| &***name == "glass").count(), 12 * 6);
+    let places = |of: &orrastra_geometry::Geometry| -> Vec<[f32; 3]> {
+        let all = of.points.get("P").unwrap().all::<f32>().unwrap();
+        all.as_chunks::<3>().0.to_vec()
+    };
+    let (old, new) = (places(&old), places(&new));
+    let high: Vec<_> = new.iter().filter(|p| p[2] > 1.0).collect();
+    assert_eq!(high.len(), 8);
+    // three times as long, and that way lies along x now
+    let wide = |k: usize| {
+        let all = high.iter().map(|p| p[k]);
+        all.clone().fold(f32::MIN, f32::max) - all.fold(f32::MAX, f32::min)
+    };
+    assert!((wide(0) - 0.6).abs() < 1e-4 && (wide(1) - 0.1).abs() < 1e-4);
+    let others = |all: &[[f32; 3]]| {
+        let mut all: Vec<[i32; 3]> = all
+            .iter()
+            .filter(|p| p[2] < 1.0)
+            .map(|p| p.map(|x| (x * 1e3).round() as i32))
+            .collect();
+        all.sort_unstable();
+        all
+    };
+    let (old, new) = (others(&old), others(&new));
+    assert_eq!(new.len(), old.len() - 16);
+    assert!(
+        new.iter().all(|p| old.binary_search(p).is_ok()),
+        "another copy moved too"
+    );
+}
