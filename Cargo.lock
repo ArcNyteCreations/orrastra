@@ -2758,6 +2758,7 @@ dependencies = [
  "gpu-allocator",
  "orrastra-slang",
  "raw-window-handle",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2765,9 +2766,7 @@ name = "orrastra-jobs"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "libc",
  "orrastra-store",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

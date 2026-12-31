@@ -10,11 +10,5 @@ publish.workspace = true
 anyhow.workspace = true
 orrastra-store = { path = "../store" }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
-
 [lints]
 workspace = true
