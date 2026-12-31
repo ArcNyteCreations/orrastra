@@ -117,7 +117,7 @@ fn things_weigh_what_they_should() {
             12.5,
         ),
         ("both", [1.0; 3], vec![], 7850.0 + 750.0), // each part as the shape says
-        ("both", [1.0; 3], vec![steel()], 15700.0), // the object's own material counts for all of it
+        ("both", [1.0; 3], vec![steel()], 7850.0 + 750.0), // also in an object with a material
     ] {
         let kg = weigh(shape, size, &settings).unwrap();
         assert!(

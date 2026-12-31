@@ -118,6 +118,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Points, edges and faces are handles on a solid that stays a field** (stage 4). The owner agreed to six choices about pulling them (December 31, 2026, from pictures and words; to be felt again in the first build): a face that is no longer flat
   folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
   until one is added; pulled through itself is allowed and marked red.
+- **What a shape says of its parts wins for the weight, and an object's material for the look** (stage 3, piece 5). In the old app a look was only how a thing looks, and *Physical Material* said what its parts are made of, so old scenes keep both. Somebody who gives a thing gold sees gold; a rubber grip in it still weighs as rubber, and the panel says so.
 
 ## Open
 

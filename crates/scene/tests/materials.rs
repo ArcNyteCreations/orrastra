@@ -231,3 +231,22 @@ fn an_older_journal_opens() {
     let older = Value::List(all[..5].to_vec().into());
     assert_eq!(scene.clone().with_numbers(&older).unwrap().numbers(), scene.numbers());
 }
+
+/// The plain look that is given to what had none takes no id from a material that is there.
+#[test]
+fn the_usual_material_replaces_no_other() {
+    let from = Scene::read(
+        r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+        "nodes": {"n1": {"type": "field_box"}, "n2": {"type": "field_box"}}, "links": [],
+        "objects": {"a": {"node": "n1", "material": "material_default"}, "b": {"node": "n2"}},
+        "materials": {"material_default": {"label": "Red", "made_of": {"stuff": "steel"}}}}}"#,
+    )
+    .unwrap();
+    let mut into = Scene::read(
+        r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {"materials": {"d": {"made_of": {"stuff": "oak"}}}, "default_material": "d"}}"#,
+    )
+    .unwrap();
+    let came = into.take_in(&from.piece(&["a".into(), "b".into()], &["n1".into(), "n2".into()], &[]));
+    let stuff = |id: &str| into.material_of(came.objects().get(id).unwrap()).1.stuff().unwrap().id;
+    assert_eq!([stuff("a"), stuff("b")], ["steel", "plastic"]);
+}

@@ -42,7 +42,7 @@ pub struct Weighed {
     said: String,
     /// The object can't be weighed, and `said` says why.
     wrong: bool,
-    /// What the shape says it is made of, where the object's own material counts instead.
+    /// What the shape says it is made of, where the object has a material too.
     parts: String,
     /// Not all of the picked have the same material.
     differs: bool,
@@ -124,7 +124,7 @@ impl Weighed {
                 };
                 if !tagged.is_empty() && scene.has_material(&now) {
                     new.parts = format!(
-                        "The shape says that parts of it are of {}. This material counts for all of it",
+                        "Its shape says that parts of it are of {}. They weigh as that, and look like this material",
                         tagged.join(", ")
                     );
                 }

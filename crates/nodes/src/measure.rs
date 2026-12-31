@@ -39,10 +39,9 @@ impl Portion {
     }
 }
 
-/// How dense a part of an object is: as its material says, or as the shape says when the object names none.
+/// How dense a part of an object is: as its shape says of that part, and otherwise as the object's material says.
 fn density(scene: &Scene, object: &Object, portion: &Portion) -> f64 {
-    let own = portion.material.as_deref().filter(|_| !scene.has_material(object));
-    let own = own.and_then(matter).map(|m| m.density);
+    let own = portion.material.as_deref().and_then(matter).map(|m| m.density);
     own.unwrap_or_else(|| scene.material_of(object).1.density())
 }
 
@@ -50,7 +49,7 @@ fn density(scene: &Scene, object: &Object, portion: &Portion) -> f64 {
 /// of it is of one thing: then its weight doesn't matter.
 pub fn balance(scene: &Scene, object: &Object, data: &Data, bench: &Bench) -> Result<Option<P3>> {
     let mixed = matches!(data, Data::Field(shape) if !Gauge::new(shape).materials().is_empty());
-    if !mixed || scene.has_material(object) {
+    if !mixed {
         return Ok(None);
     }
     let measure = Measure::of(data, &STILL, bench)?;

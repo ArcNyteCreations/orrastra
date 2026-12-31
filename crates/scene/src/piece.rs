@@ -313,7 +313,14 @@ impl Scene {
                 piece.set_material(&id, None);
             }
         } else {
-            let (id, material) = theirs.unwrap_or_else(|| ("material_default".into(), Material::usual().clone()));
+            let (id, material) = theirs.unwrap_or_else(|| {
+                let usual = Material::usual();
+                let names = (2..).map(|n| Name::from(format!("material_default_{n}")));
+                let mut free = std::iter::once("material_default".into())
+                    .chain(names)
+                    .filter(|id| piece.materials().get(id).is_none_or(|m| **m == *usual));
+                (free.next().expect("numbers don't end"), usual.clone())
+            });
             piece.set_material(&id, Some(material));
             for one in named {
                 let mut object = piece.objects().get(&one).expect("it is there").as_ref().clone();

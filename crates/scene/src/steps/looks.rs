@@ -93,11 +93,15 @@ impl Made {
             return id.clone();
         }
         // the same in every opening, for a scene that is linked is turned again each time, and others can name what is in it
-        let id: Name = match Value::Map(Material::new(base.name, base).all().clone()).write_short() == says {
-            true => format!("material_{}", base.id),
-            false => format!("material_{}_{}", base.id, &blake3::hash(says.as_bytes()).to_hex()[..8]),
-        }
-        .into();
+        let plain = Value::Map(Material::new(base.name, base).all().clone()).write_short() == says;
+        let sum = blake3::hash(says.as_bytes()).to_hex();
+        let more = (8..=sum.len()).map(|n| Name::from(format!("material_{}_{}", base.id, &sum[..n])));
+        let first = plain.then(|| Name::from(format!("material_{}", base.id)));
+        let mut free = first
+            .into_iter()
+            .chain(more)
+            .filter(|id| self.all.iter().all(|(other, _)| other != id));
+        let id = free.next().expect("no two sums are the same");
         let many = self.names.entry(base.id).or_default();
         if *many > 0 {
             material.set("label", format!("{}.{many:03}", base.name).as_str().into());
@@ -109,7 +113,8 @@ impl Made {
     }
 }
 
-/// None when it says something that the old app did not know either.
+/// None when it says something that the old app did not know either. Numbers come over as they are, also those out of range: for
+/// these the usual one is drawn.
 fn read(look: &Map, own: &'static Matter) -> Option<(Material, &'static Matter)> {
     let known = ["material", "colour", "roughness", "metallic"];
     if look.iter().any(|(name, _)| !known.contains(&&**name)) {
