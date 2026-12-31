@@ -146,7 +146,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   looks for shadows. Measured on an RTX 4090 (December 30, 2026, one part, one ray a pixel, off screen): all 114 cases keep up with the hand, at 2560 x 1440 and at
   3840 x 2160. The hardest, turning the view close up on 50 crowded cuts at 3840 x 2160, trails 21 to 23 ms behind the hand, where 25 is the limit, so there is
   little to spare. Not settled: slower cards; one picture is one piece of work for the card and doesn't always fit 4 ms slices (up to 10 ms); many such parts in one
-  picture; more than 128 steps; cuts into shapes that are not recipes.
+  picture; cuts into shapes that are not recipes. The picture engine takes any number of steps (stage 3, piece 3).
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. At most 16 MB go to the card for one picture.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
