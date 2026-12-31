@@ -70,6 +70,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Shift+D leaves nothing behind when it is given up** (stage 2): Escape takes the copies back. Blender leaves them on top of the old ones, where nobody sees them.
 - **Cards hold all settings, and the sidebar the same once more** (stage 2, the owner's wish): the old app had them only beside the canvas.
 - **The small picture is off until it is switched on for a node** (stage 2). It needs the whole result, where the counts need only its facts.
+- **Node cards keep their body and colored head at every zoom.** Words turn into lines when they are too small to read (owner, 2026-12-30, from pictures).
 
 ## Open
 
@@ -93,5 +94,4 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **How "the same" is judged for pictures against the old app's** (stage 3).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.
-- **How cards look from far away** (stage 2). They keep their body and colored head at every zoom, and words turn into lines when they are too small to read. The owner wanted one look at every zoom in the old app. For the owner to say.
 - **Assets in files of their own** (stage 4): today a scene holds the assets it uses, and copying a node takes its asset along.
