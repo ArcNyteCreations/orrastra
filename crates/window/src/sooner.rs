@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::{Answers, Desk, Dragged, State, Urgency};
 use orrastra_geometry::Bench;
 use orrastra_nodes::{Ahead, Engine, Results, Time};
-use orrastra_scene::{Map, Name, Node};
+use orrastra_scene::{Map, Name, Node, Scene};
 use orrastra_ui::{Button, Ui};
 use orrastra_view::{Parts, Surfaces};
 
@@ -54,6 +54,10 @@ enum Ready {
 }
 
 struct Held {
+    /// The scene the drag changes: as it was, or with the first of what the drag makes.
+    base: Scene,
+    /// The drag makes the node.
+    is_new: bool,
     node: Name,
     /// What the view shows of it, by node.
     shown: Vec<(Name, Ahead)>,
@@ -165,7 +169,7 @@ impl Inside {
             return None;
         }
         let rested = moved.elapsed();
-        let holds = ui.held(Button::Left);
+        let holds = ui.held(Button::Left) || self.drag.is_some();
         if holds && rested < REST {
             ui.again((REST - rested).as_secs_f64());
         }
@@ -184,12 +188,27 @@ impl Held {
         };
         let from = &from.scene;
         let changed = new.differs(from);
-        if new.differs_beside(from).iter().any(|c| !c.is_empty()) || changed.len() > 1 {
-            return Ready::Never;
-        }
-        let Some(node) = changed.into_iter().next() else {
-            return Ready::NotYet;
+        let makes: Vec<_> = changed
+            .iter()
+            .filter(|n| from.nodes().get(n).is_none())
+            .cloned()
+            .collect();
+        let (node, base) = if let [node] = &makes[..] {
+            // a new step: from now on only its settings change. Until the view has it, it comes the long way
+            if !parts.all.iter().any(|p| p.node == *node) {
+                return Ready::NotYet;
+            }
+            (node.clone(), new)
+        } else {
+            if new.differs_beside(from).iter().any(|c| !c.is_empty()) || changed.len() > 1 {
+                return Ready::Never;
+            }
+            let Some(node) = changed.into_iter().next() else {
+                return Ready::NotYet;
+            };
+            (node, from.clone())
         };
+        let from = &base;
         let (mut next, mut seen, mut shown) = (vec![node.clone()], HashSet::new(), vec![]);
         while let Some(at) = next.pop() {
             next.extend(from.wires_out(&at).map(|w| w.to.clone()));
@@ -208,13 +227,15 @@ impl Held {
             return Ready::Never;
         };
         let held = Held {
+            is_new: !makes.is_empty(),
+            base,
             node,
             shown,
             ended: AtomicBool::new(false),
         };
         // a card that is moved in the node editor changes no shape
         match held.change(dragged) {
-            Some(change) if !change.is_empty() => Ready::Yes(held),
+            Some(change) if held.is_new || !change.is_empty() => Ready::Yes(held),
             _ => Ready::Never,
         }
     }
@@ -223,8 +244,19 @@ impl Held {
     fn change(&self, dragged: &Dragged) -> Option<Map> {
         let from = dragged.from.as_ref()?;
         let new = dragged.ask.on(from).ok()?;
-        let (old, new) = (from.scene.nodes().get(&self.node)?, new.nodes().get(&self.node)?);
-        let settings = &from.scene.kind(old)?.settings;
+        // what makes a node may do more than that, and then it is not only settings that change
+        let same = |new: &Scene| {
+            let [objects, rest @ ..] = new.differs_beside(&self.base);
+            let same = |id: &Name| new.objects().get(id) == self.base.objects().get(id);
+            objects.iter().all(same)
+                && rest.iter().all(|c| c.is_empty())
+                && new.differs(&self.base).iter().all(|n| *n == self.node)
+        };
+        if self.is_new && !same(&new) {
+            return None;
+        }
+        let (old, new) = (self.base.nodes().get(&self.node)?, new.nodes().get(&self.node)?);
+        let settings = &self.base.kind(old)?.settings;
         let mut change = Map::default();
         for s in settings.iter() {
             let of = |node: &Node| node.setting(&s.id).unwrap_or(&s.default).clone();

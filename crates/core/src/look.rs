@@ -119,6 +119,8 @@ pub struct Look {
     pub navigation: Navigation,
     /// The tool the hand holds, by its command or [`crate::SHAPE`]: what a drag in a view does. None picks.
     pub tool: Option<&'static str>,
+    /// Which of the cutter's tools comes when it is asked for.
+    pub cuts: &'static str,
     /// With Shape only these light up. None: points, edges and faces.
     pub only: Option<HandleKind>,
     pub handling: Handling,
@@ -186,6 +188,8 @@ pub enum Pie {
     Snap,
     Axes,
     Pivot,
+    /// The outlines of the cutter.
+    Cut,
 }
 
 /// What the next click in the view gives a place to.
@@ -556,6 +560,7 @@ impl Default for Look {
             at: 0,
             navigation: Navigation::of(&Preferences::default()),
             tool: None,
+            cuts: "cut_box",
             only: None,
             handling: Handling::default(),
             aim: None,

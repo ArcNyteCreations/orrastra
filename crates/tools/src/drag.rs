@@ -496,7 +496,11 @@ impl Drag {
                     // a click is not that exact
                     Some(Follows::Drawn { free: false }) if !self.drawing.click(4.0 * pixel) => return self.told(),
                     Some(Follows::Drawn { free: true }) if !self.drawing.close_free(1.5 * pixel) => {
-                        return refused("Draw all the way round what is to be cut, with the button held down");
+                        // it is drawn in one go, or not at all
+                        return Told {
+                            refused: Some("Draw all the way round what is to be cut, with the button held down".into()),
+                            ..self.take(Input::GiveUp, camera)
+                        };
                     }
                     _ => {}
                 }
@@ -778,6 +782,12 @@ impl Drag {
         self.seen.half_at(self.hold.middle) / 500.0
     }
 
+    /// The keys it has of its own.
+    pub fn keys(&self) -> Vec<&'static str> {
+        let numbers = self.tool.numbers.iter().filter_map(|n| n.key);
+        numbers.chain(self.tool.keys.iter().map(|k| k.0)).collect()
+    }
+
     /// What this key turns on now: the setting's next choice, or on and off. Or the number it gives to the hand.
     pub fn key(&self, key: &str) -> Option<Input> {
         if let Some(i) = self.tool.numbers.iter().position(|n| n.key == Some(key)) {
@@ -797,7 +807,7 @@ impl Drag {
         Some(Input::Set(setting.id.clone(), next))
     }
 
-    fn follows(&self) -> Option<Follows> {
+    pub fn follows(&self) -> Option<Follows> {
         self.follows_of(self.at)
     }
 
@@ -1420,8 +1430,17 @@ impl Drag {
         Strip {
             of: Of::Drag,
             title: command.name.into(),
-            controls: shown.filter(|s| !orrastra_core::names_things(s)).map(control).collect(),
+            controls: shown
+                .filter(|s| !orrastra_core::names_things(s))
+                .filter(|s| crate::strip::counts(command.id, s, |id| self.setting_now(id)))
+                .map(control)
+                .collect(),
         }
+    }
+
+    fn setting_now(&self, id: &str) -> Option<Value> {
+        let setting = self.tool.command.inputs.iter().find(|s| *s.id == *id)?;
+        Some(self.value(setting))
     }
 
     fn number_of(&self, setting: &Setting) -> Option<usize> {
@@ -1431,14 +1450,7 @@ impl Drag {
     /// The outline that is drawn, on its plane.
     fn outline(&self) -> Vec<Guide> {
         const ROUND: u32 = 64;
-        let named = |name: &str| {
-            self.tool
-                .command
-                .inputs
-                .iter()
-                .find(|s| *s.id == *name)
-                .map(|s| self.value(s))
-        };
+        let named = |name: &str| self.setting_now(name);
         let number = |name: &str| named(name).and_then(|v| v.number()).unwrap_or_default();
         let shape = named("shape");
         let shape = shape.as_ref().and_then(Value::text).unwrap_or_default();

@@ -72,7 +72,7 @@ struct Asked {
     answer: Option<Receiver<Vec<Found>>>,
 }
 
-enum What {
+pub(crate) enum What {
     Click,
     /// All that is there, to choose from.
     List,
@@ -103,7 +103,7 @@ impl Spot {
         (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
     }
 
-    fn same(&self, o: &Spot) -> bool {
+    pub fn same(&self, o: &Spot) -> bool {
         self.same_place(o)
             && Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
@@ -306,7 +306,7 @@ impl Inside {
         self.picking.copy = Some((object, answer));
     }
 
-    fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
+    pub(crate) fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
         self.picking.asked.push_back(Asked {
             what,
             window: self.window,

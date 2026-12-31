@@ -128,6 +128,9 @@ impl Inside {
                 if asks && menu && !dragged && self.dropper.is_none() {
                     self.menu_under(ui, *area, parts);
                 }
+                if !dragged && self.cuts(ui, *area, &touch, parts) {
+                    return;
+                }
                 if !dragged {
                     self.pick(ui, *area, &touch, parts);
                 }
@@ -148,6 +151,7 @@ impl Inside {
             let eye = eye_of(c);
             ui.within(*area, |ui| {
                 self.camera_frame(ui, i, *area);
+                self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 if i != self.look.at {

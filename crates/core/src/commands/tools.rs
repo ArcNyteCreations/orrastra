@@ -20,7 +20,7 @@ type Held = (
 );
 
 pub(super) fn list() -> Vec<Command> {
-    let tools: [Held; 7] = [
+    let tools: [Held; 8] = [
         (
             "tool_select",
             "Select Tool",
@@ -76,6 +76,14 @@ pub(super) fn list() -> Vec<Command> {
             &["Tab"],
             "Points, edges and faces of a shape light up, and a click picks them. Hold the key to have it for a moment",
             |l, _| l.tool = Some(SHAPE),
+        ),
+        (
+            "tool_cut",
+            "Cut Tool",
+            "cutter",
+            &[],
+            "Draw on a face to cut into it, or to put something on. With the outline that was used last",
+            |l, _| l.tool = Some(l.cuts),
         ),
     ];
     let kinds = vec![
@@ -151,11 +159,82 @@ pub(super) fn list() -> Vec<Command> {
     });
     tools
         .chain(rows("Tools", kinds))
+        .chain(cuts())
         .chain(axes_and_pivots())
         .chain(snapping())
         .chain(rows("Select", outlines))
         .chain(rows("Overlays", keys))
         .collect()
+}
+
+/// The outlines the cutter draws. Their ids are those of the tools, after `tool_`.
+fn cuts() -> impl Iterator<Item = Command> {
+    fn hold(look: &mut Look, tool: &'static str) {
+        (look.tool, look.cuts) = (Some(tool), tool);
+    }
+    let all: Vec<(Said, Does)> = vec![
+        (
+            (
+                "cut_pie",
+                "Cut...",
+                &["K"],
+                "knife boolean hard surface boxcutter pie",
+                "Which outline the cutter draws. Hold the key, flick the mouse and let go; then draw on a face",
+            ),
+            |l, _| l.opens = Some(Opens::Pie(Pie::Cut)),
+        ),
+        (
+            (
+                "tool_cut_box",
+                "Cut a Box",
+                &[],
+                "rectangle square boxcutter pocket slot",
+                "Drag a box on a face, then move to set how deep it goes. Out of the face it puts something on",
+            ),
+            |l, _| hold(l, "cut_box"),
+        ),
+        (
+            (
+                "tool_cut_circle",
+                "Cut a Circle",
+                &[],
+                "round hole drill boxcutter",
+                "Drag a circle on a face from its middle, then move to set how deep it goes",
+            ),
+            |l, _| hold(l, "cut_circle"),
+        ),
+        (
+            (
+                "tool_cut_sides",
+                "Cut Equal Sides",
+                &[],
+                "ngon hexagon triangle polygon boxcutter",
+                "Drag an outline with equal sides from its middle. The wheel changes how many it has",
+            ),
+            |l, _| hold(l, "cut_sides"),
+        ),
+        (
+            (
+                "tool_cut_line",
+                "Cut Point by Point",
+                &[],
+                "ngon polygon draw line knife boxcutter custom",
+                "Click the corners of an outline on a face, the first one again to close it. Ctrl+Z takes the last one back",
+            ),
+            |l, _| hold(l, "cut_line"),
+        ),
+        (
+            (
+                "tool_cut_lasso",
+                "Cut Freehand",
+                &[],
+                "draw free line lasso boxcutter",
+                "Draw an outline on a face with the button held down",
+            ),
+            |l, _| hold(l, "cut_lasso"),
+        ),
+    ];
+    said("Tools", 3, all)
 }
 
 fn only(look: &mut Look, kind: HandleKind) {

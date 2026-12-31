@@ -49,6 +49,7 @@ icons![
     "mesh_cylinder",
     "mesh_torus",
     "mesh_uvsphere",
+    "mod_boolean",
     "next_keyframe",
     "nodetree",
     "outliner",
