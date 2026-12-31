@@ -762,7 +762,7 @@ fn links_of_the_old_app_are_linked_scenes() {
     assert_eq!((place.location, place.scale), ([1.0, 2.0, 3.0], [2.0; 3]));
     assert_eq!(house.unloaded(), Some(None));
     let node = scene.nodes().get(house.node().unwrap()).unwrap();
-    let there = folder.path().join("parts/house.orrun");
+    let there = folder.path().join("parts").join("house.orrun");
     assert_eq!(node.setting("path"), Some(&there.to_str().unwrap().into()));
     let left = scene.top("compose").unwrap().write_short();
     assert!(left.contains("below.orrun") && left.contains("train") && !left.contains("house"));
