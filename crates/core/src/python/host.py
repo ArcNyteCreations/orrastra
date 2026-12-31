@@ -330,7 +330,6 @@ def _failed(e, name):
 
 
 def _main():
-    sys.stdout, sys.stderr = _Print("print"), _Print("bad")
     builtins.input = _no_input
     for thread in (_listen, _print_others, _print_soon):
         threading.Thread(target=thread, daemon=True).start()
@@ -340,6 +339,7 @@ def _main():
     while True:
         said, failed, app = _runs.get(), None, App()
         name = said.get("name", "")
+        sys.stdout, sys.stderr = _Print("print"), _Print("bad")  # the script before may have set its own
         _send(begin=time.strftime("%Y-%m-%d %H:%M:%S"))
         try:
             if "do" in said:

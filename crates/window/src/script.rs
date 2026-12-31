@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{
-    Allow, CONSOLE, EXAMPLES, FoundKind, LineKind, Offered, Page, commands, complete, help, lines, scene_scripts,
-    search,
+    Allow, CONSOLE, EXAMPLES, Editor, FoundKind, LineKind, Offered, Page, commands, complete, help, lines,
+    scene_scripts, search,
 };
 use orrastra_scene::Name;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Code, CodeLook, Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
+use crate::panels::LEAD;
 use crate::{File, Inside};
 
 const FIRST: &str = "# Runs beside the window. All it does is one step to undo.\nfor i in range(5):\n    app.add_cube()\n    app.move(by=[i * 1.5, 0, 0])\nprint(len(app.list_nodes()), \"nodes\")\n";
@@ -79,19 +80,27 @@ impl Inside {
             ui.again(2.0);
         }
         let mut bar = area.top(38.0).shrink(8.0, 5.0);
+        bar.left(LEAD - 8.0);
         let mut area = area.shrink(8.0, 0.0);
         area.cut_bottom(8.0);
-        let left = area.left(area.w * 0.58);
-        area.left(8.0);
-        let mut right = bar.cut_right(area.w);
-        bar.cut_right(8.0);
+        let (code, mut right);
+        if area.w < 600.0 {
+            // too narrow for two beside each other
+            code = area.top(area.h * 0.55);
+            right = area.top(38.0).shrink(0.0, 5.0);
+        } else {
+            code = area.left(area.w * 0.58);
+            area.left(8.0);
+            right = bar.cut_right(area.w);
+            bar.cut_right(8.0);
+        }
         self.pages(ui, bar);
-        self.editor(ui, left);
+        self.editor(ui, code);
 
         for (beside, name) in [
             (Beside::Output, "Output"),
             (Beside::Done, "Commands"),
-            (Beside::Help, "Tools"),
+            (Beside::Help, "Tool Help"),
         ] {
             let wide = ui.width(name, Face::Plain, t::BODY) + 24.0;
             if ui.button(
@@ -103,6 +112,11 @@ impl Inside {
                 self.scripting.beside = beside;
             }
             right.left(4.0);
+        }
+        if right.w < 190.0 {
+            // what goes with each of them gets a line of its own
+            right = area.top(28.0);
+            area.top(5.0);
         }
         match self.scripting.beside {
             Beside::Output => self.output(ui, right, area),
@@ -679,7 +693,7 @@ impl Inside {
             for script in waiting.iter() {
                 self.desk.scripts().add(&script.name, &script.code);
             }
-            self.look.panel = Some(orrastra_core::Panel::Python);
+            self.layout.show(&[Editor::Python], true);
         }
         bar.cut_right(8.0);
         ui.icon(bar.left(24.0), "error", 16.0, t::WARNING);
@@ -742,7 +756,7 @@ impl Inside {
             "save_output" => self.file = Some(File::SaveOutput),
             "install_addon" => self.file = Some(File::Addon),
             "new_script" | "open_closed_script" => {
-                self.look.panel = Some(orrastra_core::Panel::Python);
+                self.layout.show(&[Editor::Python], true);
                 return false;
             }
             _ => return false,

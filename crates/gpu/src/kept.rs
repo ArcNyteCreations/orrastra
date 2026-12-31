@@ -4,7 +4,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use ash::prelude::VkResult;
 use ash::vk;
@@ -91,6 +91,9 @@ impl Card {
         if data.len() <= inner.saved {
             return;
         }
+        // each window has a card of its own, and they start side by side
+        static WRITES: Mutex<()> = Mutex::new(());
+        let _writes = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
         // another Orrastra may read the file right now, or write its own
         let new = inner.file.with_extension(format!("{}.new", std::process::id()));
         let written = inner.file.parent().map_or(Ok(()), std::fs::create_dir_all);

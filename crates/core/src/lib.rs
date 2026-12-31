@@ -34,14 +34,19 @@ mod trial;
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, custom_values, help};
+pub use commands::{
+    Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help, saved,
+};
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Desk, History, Last, Notice, Start, State, Who, change};
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts};
 pub use folders::Folders;
 pub use lines::{line, lines, python as python_value};
-pub use look::{Alone, Go, Kinds, Look, Navigation, Opens, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
+pub use look::{
+    Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Seen, Shading, Task, Through, View,
+    Ways,
+};
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::size;
@@ -53,7 +58,7 @@ pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, search};
-pub use tools::{Drag, Pointer, Tool};
+pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.

@@ -197,7 +197,7 @@ fn a_key_of_two_places_is_taken_from_both() {
     let desk = Desk::open(|| {});
     // the node editor's Delete is one the person changed, and still has X
     let nodes = command("delete_nodes").unwrap();
-    desk.prefer([desk.preferences().bind(nodes, 2, "F6").unwrap().ok().unwrap()]);
+    desk.prefer([desk.preferences().bind(nodes, 2, "F7").unwrap().ok().unwrap()]);
     let anywhere = command("preferences").unwrap();
     let now = desk.preferences();
     let had = now.key(anywhere).to_owned();

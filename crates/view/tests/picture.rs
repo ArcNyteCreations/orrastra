@@ -10,7 +10,7 @@ use orrastra_core::{Camera, Desk, Urgency, hall as practice};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Time, Wrong};
 use orrastra_scene::{Action, Map, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, Parts, Shown, Viewer};
+use orrastra_view::{Eye, Parts, Region, Shown, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -42,6 +42,7 @@ fn seen(parts: &Parts, camera: &Camera) -> Shown {
         parts: parts.clone(),
         picked: [].into(),
         active: None,
+        hover: None,
         eye: Eye {
             at: camera.eye(),
             axes: camera.axes(),
@@ -320,6 +321,67 @@ fn a_click_picks_what_is_seen() {
         }
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// What is in a box goes by the shapes: the same as a ray through every spot of it finds.
+#[test]
+fn a_box_takes_what_rays_find_in_it() {
+    let desk = Desk::open(|| {});
+    let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
+    cut.set_node("box", shape("field_box", "{}"));
+    cut.set_node("hole", shape("field_cylinder", r#"{"radius": 0.3, "height": 2}"#));
+    cut.add_wire(Wire::new("box", "field", "shape", "a"));
+    cut.add_wire(Wire::new("hole", "field", "shape", "b"));
+    let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
+    let faces = scene(shape("box_mesh", "{}"), &PLACES);
+    let leaves = [
+        r#"{"rotation": [209, 197, 13], "scale": [2.57, 6.46, 0.18]}"#,
+        r#"{"rotation": [21, 138, 58], "scale": [0.45, 1.11, 2.42]}"#,
+    ];
+    let leaves = scene(shape("field_sphere", "{}"), &leaves);
+    const SPOTS: usize = 24;
+    let spots = |low: [f64; 2], high: [f64; 2]| {
+        let on = move |i: usize, k: usize| low[i] + (high[i] - low[i]) * k as f64 / SPOTS as f64;
+        (0..=SPOTS).flat_map(move |x| (0..=SPOTS).map(move |y| [on(0, x), on(1, y)]))
+    };
+    let (mut taken, mut left) = (0, 0);
+    for scene in [cut, cones, faces, leaves] {
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        for (distance, flat) in [(8.0, false), (3.0, false), (8.0, true)] {
+            let camera = Camera {
+                target: [0.0, 0.0, 0.3],
+                distance,
+                flat,
+                ..Camera::FIRST
+            };
+            let eye = seen(&parts, &camera).eye;
+            for i in 0..60 {
+                let [x, y, w, h] = [0.618, 0.755, 0.57, 0.819].map(|by| (f64::from(i + 1) * by).fract());
+                let low = [x * 3.0 - 1.5, y * 2.0 - 1.0];
+                let long = if i % 3 == 0 { 1.0 } else { 0.3 };
+                let high = [low[0] + w * long + 0.01, low[1] + h * 0.3 + 0.01];
+                let region = Region::square(low, high);
+                for part in parts.all.iter() {
+                    let mut alone = parts.clone();
+                    alone.all = vec![part.clone()].into();
+                    let meets = |[x, y]: [f64; 2]| {
+                        let [from, way] = camera.ray([x, y]);
+                        alone.hit(from, way).is_some()
+                    };
+                    let takes = region.takes(&eye, part, false, 0.002);
+                    let some = spots(low, high).any(meets);
+                    assert!(takes || !some, "a box leaves out what is in it");
+                    // rays may miss what is thinner than the steps between them
+                    let fine = |i: usize| (high[i] - low[i]) / 6.0 + 0.01;
+                    let near = || spots([0, 1].map(|i| low[i] - fine(i)), [0, 1].map(|i| high[i] + fine(i))).any(meets);
+                    let thin = *part.object == *"thing4";
+                    assert!(!takes || some || thin || near(), "a box takes what is not in it");
+                    (taken, left) = (taken + usize::from(takes), left + usize::from(!takes));
+                }
+            }
+        }
+    }
+    assert!(taken > 200 && left > 200, "{taken} taken, {left} left");
 }
 
 /// A flat mesh lies exactly in the sides of its box, where a ray comes in.

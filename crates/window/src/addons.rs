@@ -6,6 +6,7 @@ use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Color, Face, Id, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
+use crate::panels::LEAD;
 use crate::side::{Of, fitted};
 
 impl Inside {
@@ -14,6 +15,7 @@ impl Inside {
         let addons = self.desk.addons().clone();
         let all = addons.all();
         let mut bar = area.top(38.0).shrink(8.0, 5.0);
+        bar.left(LEAD - 8.0);
         ui.label(bar.left(80.0), "Add-ons", Face::Strong, t::BODY, t::TEXT);
         for (id, name, w) in [
             ("install_addon", "Install...", 80.0),

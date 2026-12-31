@@ -126,6 +126,13 @@ fn other_programs_and_odd_values_do_no_harm() {
         );
     }
     assert_eq!(desk.now().scene.nodes().len(), 1);
+    // One that prints elsewhere is not in the way of the next.
+    assert_eq!(
+        run(&desk, "import sys\nsys.stdout = sys.stderr = None\napp.add_cube()"),
+        ""
+    );
+    assert_eq!(run(&desk, "print('heard')"), "heard");
+    assert_eq!(desk.now().scene.nodes().len(), 2);
     // One that won't be told, with a program of its own that would outlive it.
     let code = "import subprocess, sys\n\
                 p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\nprint(p.pid)\n\

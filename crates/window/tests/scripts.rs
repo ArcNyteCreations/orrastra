@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Desk, Folders, Panel, Start};
+use orrastra_core::{Arrange, Desk, Editor, Folders, Start};
 use orrastra_scene::Value;
 use orrastra_ui::{Event, Stroke};
 use stage::{Camera, Stage};
@@ -132,7 +132,7 @@ fn a_script_is_written_run_and_put_right() {
     let kept = s.window.desk().scripts().active().unwrap();
     assert_eq!(kept.text.len(), 2100);
 
-    s.click_on("Tools");
+    s.click_on("Tool Help");
     s.step(vec![]);
     s.click_on("Search the tools");
     s.write("add_c");
@@ -168,7 +168,7 @@ fn an_addon_is_installed_set_up_and_used() {
     let mut s = home.stage();
     s.size = [1920.0, 1080.0];
     let mut camera = Camera::new(&s);
-    s.window.look().panel = Some(Panel::Addons);
+    s.window.look().arrange.push(Arrange::Toggle(Editor::Addons));
     let path = from.to_string_lossy().into_owned();
     s.window.desk().run("install_addon", [("path", (&*path).into())]);
     until(&mut s, "the offer", |s| s.find("Install").is_some());

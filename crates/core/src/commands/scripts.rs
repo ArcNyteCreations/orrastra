@@ -11,7 +11,7 @@ use crate::events::{SceneScript, WHEN, scene_scripts};
 use crate::lines::python;
 use crate::near::meant;
 use crate::python::{get_data, list_data};
-use crate::{Edit, Script};
+use crate::{Arrange, Edit, Editor, Script};
 
 pub(super) fn list() -> Vec<Command> {
     let outside = Run::Outside;
@@ -357,7 +357,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Add-ons",
                 ("Script", 4),
                 "See what is installed, turn it on and off, and set it up",
-                Run::Window(|l, _| l.toggle(crate::Panel::Addons)),
+                Run::Window(|l, _| l.arrange.push(Arrange::Toggle(Editor::Addons))),
             )
         },
         Command {

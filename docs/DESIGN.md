@@ -96,7 +96,7 @@ can show one node, each with its own place and origin.
 - **What a thing is at a frame** is worked out in one place, `scene::object_at` and `node_at`; the settings of nodes go through `nodes::setting_at`, where expressions are added. Curves give the old app's numbers (`tests/old-app/answers/tables/keys.jsonl`), with its 15 in-betweens and its modifiers.
 - **Tools see things as they are at the frame, and what they change becomes keys where there are keys** (`Edit::object`, `put_object`). So a tool needs to know nothing of time, and no typed or dragged number is lost at the next frame. Where there are no keys, nothing makes any. What must see the keys themselves uses `bare_object`.
 - **Tools that write a place another way** (Apply, Set Origin, deltas) take its keys along (`core/remake.rs`), and check every frame. Where one amount for all keys is not enough, *A Key on Each Frame* does it; without that, or with an expression, the tool refuses and says so.
-- **The frame belongs to the window**, not to the scene: `Look::time`, handed to the scene's thread with `Desk::go_to`, and to each command as the input `frame`, so a command that is written down does the same again.
+- **The frame belongs to Orrastra on this PC**, the same in all windows, and not to the scene: `Look::time`, handed to the scene's thread with `Desk::go_to`, and to each command as the input `frame`, so a command that is written down does the same again.
 - **Playing keeps the clock.** When pictures take longer than a frame, frames are left out, and the bar says how many came. It plays the scene's own range over and over.
 - **Constraints** (`scene::Constraint`) come after the parent, from first to last, in `scene/places.rs`. Each has an id that keys go by, and a target by id. What they do to a place is worked out from places alone, so jumping to a frame gives the same as playing to it; *Lag* and *Spring* look back over the frames before.
 - **A circle is refused in words** by the tool that would close it: whether by parents, targets or a parent that comes later. A file that holds one still opens, and those in it don't follow each other.
@@ -191,7 +191,7 @@ As the old app's, for data and nodes. For pictures it is still open.
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
 - **Tools that are dragged** (moving, turning, the cutter) are in `core` too. A tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
-- "Where am I" is one value, the workspace. It decides the tool column and the open panels.
+- What a command asks of the panels and windows, it puts in `Look::arrange`; the window does it with the panel that was last under the mouse.
 - Old command names stay where they fit, so old scripts mostly read the same.
 
 ## Settings and numbers
@@ -226,7 +226,7 @@ What belongs to the person and not to a scene (`core/preferences.rs`): how Orras
 - **Keys** are kept by the command's id, all keys of a changed command together. An empty one is a place that was taken away, so the third key stays the third. The person's keys win: a key that comes
   with a newer version and is taken already is left out. Whatever shows a key asks `Preferences::key`, never `Command::keys`.
 - A chosen graphics card that is gone or can't draw never stops the start: the best one draws, and the person is told.
-- `ORRASTRA_HOME` puts all folders elsewhere. `--factory` starts without the person's preferences and writes none; the speed trial does that too.
+- `ORRASTRA_HOME` puts all folders elsewhere. `--factory` starts without the preferences and panels of the person and writes none; the speed trial does that too.
 
 **The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
 Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
@@ -246,6 +246,23 @@ longer than a moment, with a stop button.
 
 Anything that grows with the scene (the object list, node positions and wires, search entries) is worked out by a job and published like the state.
 It goes over the whole scene, which keeps up with a drag at 50,000 nodes, and keeps the cards that did not change. The window touches only rows and cards it shows.
+
+## Panels and windows
+
+- **A window is a tree of areas** (`window/layout.rs`): one panel, or two areas with a border. The main window has a tree for each workspace. A window beside it has one of its own, stays when the
+  workspace changes, and has no bars. Closing it brings its panel back to where it came from; a hidden panel stands there meanwhile.
+- **A panel has an id that is never given twice.** What an editor remembers in one panel (place, search, pin) is kept under it (`Kept`) and put in place while that panel is drawn, so two node editors don't
+  know of each other. A new thing an editor remembers goes there. Ids of the toolkit are the panel's own too (`Ui::ids_of`): the same button in two panels is two buttons.
+  What lies over the whole window (search, forms, choosing a collection) is of no panel and is kept in `Inside` itself.
+  The 3D views are the exception: they are in `core::Look`, by the panel's id, as commands and the scene's file need them. The person is in one of them at a time,
+  in whatever window, and that one has the hand. A scene from another PC, where the panels have other ids, gives its views to the panels that are there (`views_find_panels`).
+- **The layout belongs to the person at this PC,** not to the scene: `layout.json` in their local folder (`core::Folders`), written by a job a second after the last change and at the end. A file that can't be
+  read or is of a newer Orrastra gives the usual layout and a message, and is kept as `layout.old.json`. `--factory` leaves the file alone. A saved place counts only as far as it is on a screen that is there.
+- **Every window on the desktop has a painter and a card of its own,** opened on another thread; the main one too, so the window's thread waits for no driver. One that can't be drawn gives its panels back.
+- **How large everything is, the colors and reduced motion** are preferences, like all else a person chooses. The commands in the Window menu set the same ones.
+- **Colors go by the names of the dark theme** (`ui/theme.rs`) and are changed to those of the other themes when a frame goes to the card. What lies over the 3D view keeps the dark ones. A test holds text to 4.5 : 1 and marks to 3 : 1 in each.
+- Size is one number on top of the screen's own scale. It changes how many pixels a point has, so all of it follows: text, hands, node cards.
+- What takes more room than there is folds into one button (menus), one list (workspaces) or scrolls. Nothing is cut off without a way to it.
 
 ## Python: processes of its own
 
@@ -306,6 +323,24 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - **A view is never slower than it may be.** All pixels of a view that moves are drawn when the card can do that in 12 ms, all moving views together, else one of 4 or of
   9; whole again, in strips, once it rests. What a picture costs can jump twentyfold from one to the next, and its time comes two pictures
   later. So the card draws each one roughly first, reads its own clock, and leaves out the rest when that would take more than 24 ms (`Viewer::draw_quickly`).
+
+## Picking and tools
+
+- **One rule for every tool that runs in the view** (`core::Drag`, `window/dragging.rs`). It begins with a hold on what is picked, and changes nothing until the hand moves or a number is typed. From then on
+  it gives its whole command anew each time, all under one gesture number. A click or Enter keeps it (letting go, when it began with a button held down). Escape, the right button or going to
+  another window takes that one step back, so scene, pick and undo are as they were. The click that ends a tool never picks. Only *Duplicate* leaves its copy, as in Blender, and says so.
+- **What a tool says about itself** is its command, its unit, its number at rest and how the hand moves it. Axis and plane locks, own axes, steps, fine moves, arrows,
+  typed numbers, the lines in the view and the words in the bar below come with the rule. *Handling* (own axes, pivot) counts for all tools and is kept with the look.
+- **The active tool** is one value, `Look::tool`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
+- **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
+  numbers then count there, the mouse only in the view (`Inside::view_is_here`). A menu or list that waits for a pick opens in the window it was asked for in.
+- **What is under the pointer is found in a job,** and so is what is in a box or a lasso (`window/picking.rs`). A click is remembered with the view as it was at that moment, and
+  picks when the answer is there, in the order of the clicks. What lights up, what a click takes, the next one behind and the list of *Alt+click* are all the same list.
+- **A box or a lasso goes by the shapes** (`view::Region`). A box around an object that lies wholly in it or beside it decides at once. For the others the part of the view they share is cut in
+  four again and again, and a ray as wide as each part asks how near the surface comes. 50,000 objects take about 25 ms on four cores.
+- **What is left alone:** objects that are hidden or can't be picked are not touched by tools in the view, though they may be picked in the list; the person is told how many. Scripts reach them by name.
+- **Lines around things** are put there after the picture is drawn: a thin one around what is picked, a white one twice as thick around the active object, a blue one around what a click would take, a faint one where
+  something picked is behind something else. A new hover draws only the lines anew, not the view.
 
 ## Measuring the window
 

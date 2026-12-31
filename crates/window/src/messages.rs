@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Command, Job, Notice, Run, Running, plain_name};
+use orrastra_core::{Command, Editor, Job, Notice, Run, Running, plain_name};
 use orrastra_scene::Name;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Color, Face, Id, Rect, Ui, rect, theme as t};
@@ -283,10 +283,16 @@ impl Inside {
         self.help = match (self.over, told) {
             (Some(command), _) => Some(Help::Command(command)),
             (None, Some(text)) => Some(Help::Text(text)),
-            (None, None) => self.node_help(ui).map(Help::Text),
+            (None, None) => {
+                let mut found = None;
+                self.in_each(ui, Editor::Nodes, |all, ui, _| {
+                    found = found.take().or_else(|| all.node_help(ui))
+                });
+                found.map(Help::Text)
+            }
         };
         if self.help.is_some() {
-            ui.open_at_mouse(Id::of("help"));
+            ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("help")));
         } else {
             let key = match self
                 .chosen

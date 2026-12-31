@@ -17,7 +17,7 @@ use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value};
 use crate::body::{Body, Round, RoundKind};
 use crate::mesh::Mesh;
 
-const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
+pub(crate) const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
 /// One object as it is drawn.
 #[derive(Clone)]
@@ -210,42 +210,20 @@ impl Parts {
 
     /// The same among all that `counts`.
     pub fn hit_of(&self, from: V3, way: V3, counts: impl Fn(&Part) -> bool) -> Option<(f64, &Arc<Part>)> {
-        // where the ray comes into the box of each body: how far that is, the ray from there, and how long one of its units is
-        type Near<'a> = (f64, &'a Arc<Part>, &'a Placed, [f32; 3], [f32; 3], f64);
-        let mut near: Vec<Near> = vec![];
-        for part in self.all.iter().filter(|p| counts(p)) {
-            // followed in the shape's own space, where an uneven scale changes nothing
-            let (from, way) = (part.back.point(from), part.back.way(way));
-            let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let way = way.map(|x| x / long);
-            for p in &part.shape.bodies {
-                let unit = f64::from(p.body.unit);
-                let from: V3 = std::array::from_fn(|i| (from[i] - p.at[i]) * MM / unit);
-                let (mut enter, mut leave) = (0f64, f64::MAX);
-                for i in 0..3 {
-                    let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
-                    let [a, b] = [p.body.low, p.body.high].map(|end| (f64::from(end[i]) - from[i]) / step);
-                    (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
-                }
-                if enter <= leave {
-                    let meters = unit / MM / long;
-                    // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
-                    let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
-                    let from = std::array::from_fn(|i| (from[i] + way[i] * enter) as f32);
-                    near.push((enter * meters, part, p, from, way.map(|x| x as f32), meters));
-                }
-            }
-        }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut near: Vec<_> = self
+            .all
+            .iter()
+            .filter(|p| counts(p))
+            .flat_map(|p| p.near(from, way))
+            .collect();
+        near.sort_by(|a, b| a.enter.total_cmp(&b.enter));
         let mut best: Option<(f64, &Arc<Part>)> = None;
-        for (enter, part, placed, from, way, meters) in near {
-            if best.is_some_and(|b| b.0 < enter) {
+        for one in near {
+            if best.is_some_and(|b| b.0 < one.enter) {
                 break;
             }
-            if let Some(far) = placed.body.hit(from, way).map(|f| enter + f64::from(f) * meters)
-                && best.is_none_or(|b| far < b.0)
-            {
-                best = Some((far, part));
+            if let Some(far) = one.hit().filter(|far| best.is_none_or(|b| *far < b.0)) {
+                best = Some((far, one.part));
             }
         }
         best
@@ -267,6 +245,58 @@ impl Parts {
                 std::array::from_fn(|i| low[i].min(c[i])),
                 std::array::from_fn(|i| high[i].max(c[i])),
             ))
+        })
+    }
+}
+
+/// Where a ray comes into the box of a body.
+pub(crate) struct Near<'a> {
+    /// How far that is, in meters.
+    enter: f64,
+    part: &'a Arc<Part>,
+    body: &'a Body,
+    /// The ray from there, in the body's units, and how many meters one of them is.
+    from: [f32; 3],
+    way: [f32; 3],
+    meters: f64,
+}
+
+impl Near<'_> {
+    /// Where the ray meets the body, in meters from where it starts.
+    pub fn hit(&self) -> Option<f64> {
+        let far = self.body.hit(self.from, self.way)?;
+        Some(self.enter + f64::from(far) * self.meters)
+    }
+}
+
+impl Part {
+    /// The bodies whose boxes a ray goes through, from a point in meters.
+    pub(crate) fn near(self: &Arc<Part>, from: V3, way: V3) -> impl Iterator<Item = Near<'_>> {
+        // followed in the shape's own space, where an uneven scale changes nothing
+        let (from, way) = (self.back.point(from), self.back.way(way));
+        let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let way = way.map(|x| x / long);
+        self.shape.bodies.iter().filter_map(move |p| {
+            let unit = f64::from(p.body.unit);
+            let from: V3 = std::array::from_fn(|i| (from[i] - p.at[i]) * MM / unit);
+            let (mut enter, mut leave) = (0f64, f64::MAX);
+            for i in 0..3 {
+                let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
+                let [a, b] = [p.body.low, p.body.high].map(|end| (f64::from(end[i]) - from[i]) / step);
+                (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+            }
+            let meters = unit / MM / long;
+            let met = enter <= leave;
+            // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
+            let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
+            met.then(|| Near {
+                enter: enter * meters,
+                part: self,
+                body: &p.body,
+                from: std::array::from_fn(|i| (from[i] + way[i] * enter) as f32),
+                way: way.map(|x| x as f32),
+                meters,
+            })
         })
     }
 }

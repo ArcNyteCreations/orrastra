@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The clipboard and the file dialog. Both can wait for another program, so neither is on the window's thread.
+//! The clipboard, the file dialog and how the system is set. The first two can wait for another program, so neither is on
+//! the window's thread.
 
 use std::sync::mpsc::{Sender, channel};
 
-use orrastra_window::File;
-use winit::event_loop::EventLoopProxy;
+use orrastra_ui::Theme;
+use orrastra_window::{File, System};
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::Window;
 
 use crate::{What, clipboard};
@@ -63,4 +65,50 @@ pub fn ask_file(file: File, name: &str, window: &Window, to: EventLoopProxy<What
         };
         let _ = to.send_event(What::Chosen(file, path));
     });
+}
+
+/// How the system is set to look.
+pub fn system(events: &ActiveEventLoop) -> System {
+    let theme = match events.system_theme() {
+        _ if contrast() => Theme::Contrast,
+        Some(winit::window::Theme::Light) => Theme::Light,
+        _ => Theme::Dark,
+    };
+    System { theme, still: still() }
+}
+
+#[cfg(windows)]
+fn contrast() -> bool {
+    use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
+
+    let size = size_of::<HIGHCONTRASTW>() as u32;
+    let mut set = HIGHCONTRASTW {
+        cbSize: size,
+        ..Default::default()
+    };
+    // SAFETY: this question is answered into such a struct, whose size it is told.
+    let known = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, (&raw mut set).cast(), 0) };
+    known != 0 && set.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+/// "Animation effects" are off.
+#[cfg(windows)]
+fn still() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+
+    let mut on = 1i32;
+    // SAFETY: this question is answered into a BOOL, which is an i32.
+    let known = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    known != 0 && on == 0
+}
+
+#[cfg(not(windows))]
+fn contrast() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn still() -> bool {
+    false
 }

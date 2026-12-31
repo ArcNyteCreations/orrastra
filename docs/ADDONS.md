@@ -1,6 +1,6 @@
 # Scripts and add-ons
 
-For people who write them. What each tool takes is in the app: *Tools* in the Python panel, or `print(app.help("move"))`.
+For people who write them. What each tool takes is in the app: *Tool Help* in the Python panel, or `print(app.help("move"))`.
 
 ## Scripts
 
