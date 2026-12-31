@@ -265,6 +265,28 @@ fn a_pulled_face_goes_alone_and_as_far_as_told() {
     }
 }
 
+/// The ends of a capsule are half balls: one goes out with the length, and the other stays. Its wall is its radius.
+#[test]
+fn a_capsule_goes_by_its_length_or_its_radius() {
+    let start = Bench::new("field_capsule", r#"{"radius": 0.2, "length": 0.6}"#, [2.0; 3]);
+    let all = handles(&start.shape(), 5);
+    for (side, want) in [("+z", [0.2, 0.625, 0.0125]), ("wall", [0.225, 0.6, 0.0])] {
+        let is = |r: &&Reached| r.handle.kind == HandleKind::Face && r.handle.of[0].side.as_str() == side;
+        let mut bench = Bench {
+            works: Works::new(2, 1 << 30, &[]),
+            edit: Edit::new(start.edit.state.clone()),
+            object: start.object.clone(),
+        };
+        bench
+            .pull(&[all.iter().find(is).unwrap()], ("distance", 0.05.into()))
+            .unwrap();
+        let off = bench.setting("off").numbers::<3>().unwrap_or_default()[2];
+        let is = ["radius", "length"].map(|n| bench.setting(n).number().unwrap());
+        let is = [is[0], is[1], off];
+        assert!((0..3).all(|i| (is[i] - want[i]).abs() < 1e-9), "{side}: {is:?}");
+    }
+}
+
 /// A corner lands where the hand is; the corner across it, and the solid's own axes, stay.
 #[test]
 fn a_corner_goes_with_the_hand_and_the_far_one_stays() {
