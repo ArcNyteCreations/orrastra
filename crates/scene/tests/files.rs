@@ -9,8 +9,8 @@ use std::process::Command;
 use anyhow::Result;
 use orrastra_scene::data::{self, Data, clean_up};
 use orrastra_scene::{
-    FORMAT, How, Map, Moment, Name, Node, OLD_APP, Object, Places, Scene, Time, Value, Wire, kind, new_id, node_at,
-    object_at, older, one_file, outside,
+    FORMAT, How, Map, Moment, Name, Node, OLD_APP, Object, Places, Scene, Time, Value, Wire, color_settings, kind,
+    new_id, node_at, object_at, older, one_file, outside,
 };
 
 fn open(path: &Path) -> Result<Scene> {
@@ -135,6 +135,12 @@ fn as_it_was(text: &str) -> Vec<Said> {
         let keys = [("channels".into(), keys), ("layers".into(), layers)];
         top.set("anim", Value::Map(keys.into_iter().collect()));
     }
+    // its colors are said twice now: where the old app had them, and as settings of the scene
+    let mut settings = take(&mut top, "settings");
+    for setting in color_settings() {
+        settings.take(&setting.id);
+    }
+    top.set("settings", Value::Map(settings));
     take(&mut graph, "sets");
     take(&mut graph, "collections");
     graph.take("display");
@@ -808,4 +814,35 @@ fn the_colors_of_old_groups_are_seen() {
         [color("Doors"), color("Walls"), color("Floor")],
         [Some("Blue".into()), None, None]
     );
+}
+
+/// Old scenes keep the view they were made with, also those that an earlier Orrastra already saved anew, and nothing said means Standard.
+#[test]
+fn an_old_scene_keeps_its_view() {
+    let old = r#"{"format": {"name": "orrun-scene", "version": 69}, "render": {"view": "ACES 2.0", "options": {"look": "medium high contrast", "gamma": 1.1,
+        "white_balance": true, "temperature": 4000.0}}, "graph": {"nodes": {}, "links": []}}"#;
+    let mut scene = Scene::read(old).unwrap();
+    for _ in 0..2 {
+        let grade = scene.grade();
+        assert_eq!((grade.view.name, grade.look.name), ("ACES 2.0", "Medium High Contrast"));
+        assert_eq!(
+            (grade.exposure, grade.gamma, grade.white),
+            (0.0, 1.1, Some([4000.0, 10.0]))
+        );
+        scene = Scene::read(&scene.write()).unwrap();
+    }
+    scene.set_own_setting("view_transform", "Orrastra".into());
+    assert_eq!(Scene::read(&scene.write()).unwrap().grade().view.name, "Orrastra");
+    // a new one begins with our own view and says so; one of ours that says nothing is Standard, whatever of the old app's it still has
+    assert_eq!(Scene::new().grade().view.name, "Orrastra");
+    let ours = r#"{"format": {"name": "orrastra-scene", "version": 2}, "render": {"view": "AgX"}}"#;
+    assert_eq!(Scene::read(ours).unwrap().grade(), Default::default());
+    // the old app's own scenes name a view we lack: said as well
+    let odd = r#"{"format": {"name": "orrun-scene", "version": 69}, "render": {"view": "Film"}}"#;
+    assert_eq!(Scene::read(odd).unwrap().unknown_view().as_deref(), Some("Film"));
+    // one that only a later Orrastra has: said, and not lost
+    scene.set_own_setting("view_transform", "Orrastra 7".into());
+    let again = Scene::read(&scene.write()).unwrap();
+    assert_eq!(again.unknown_view().as_deref(), Some("Orrastra 7"));
+    assert_eq!(again.grade().view.name, "Standard");
 }

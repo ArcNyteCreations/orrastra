@@ -17,7 +17,7 @@ use crate::awake::Awake;
 use crate::card::{Checker, STUCK, lock};
 use crate::screen::Place;
 use crate::things::Format;
-use crate::{Card, Image, Screen, Turns, Work};
+use crate::{Bright, Card, Image, Screen, Turns, Work};
 
 /// The longest a window that closes waits for its painter. One that hangs in a driver is left behind.
 const LAST: Duration = Duration::from_secs(2);
@@ -31,6 +31,8 @@ const FAST: f32 = 0.7;
 const SEEN: Duration = Duration::from_millis(100);
 /// While nothing is drawn, it looks this often whether the card is still there: a lost one can leave the window black.
 const LOOKS: Duration = Duration::from_secs(1);
+/// And this often whether the window came to another screen, where it may use an HDR one.
+const MOVES: Duration = Duration::from_millis(250);
 /// A card that is lost this often within [`WHILE`] is not tried again.
 const LOSSES: usize = 3;
 const WHILE: Duration = Duration::from_secs(60);
@@ -68,6 +70,9 @@ pub enum News {
     Shown(Instant),
     /// The card is lost. The window keeps its last picture until there is one again, a few minutes at most.
     Lost,
+    /// The window is on an HDR screen from now on, or on none any more: [`Screen::bright`]. Its pictures come out right either way, and
+    /// what makes them can now use the brightness.
+    Bright(Option<Bright>),
     /// It draws again, and nothing is missing. Names the card when it is another one than at first.
     Back(Option<String>),
     /// It has stopped and draws nothing any more.
@@ -76,7 +81,7 @@ pub enum News {
 
 impl<T: Send + 'static> Painter<T> {
     /// `prepare` runs on the new thread, so it may take its time to make programs. What it returns draws one `T` into an
-    /// image as big as the window. If it gives a time, it is asked to draw the same again when nothing newer came until then.
+    /// image as big as the window, of [`Format::Color`], or of [`Format::Light`] on an HDR screen ([`Screen::may_be_bright`]). If it gives a time, it is asked to draw the same again when nothing newer came until then.
     ///
     /// When the card is lost, what `prepare` returned is dropped, and it is asked again with a new card. So everything on the card
     /// belongs into what it returns, made only from what is not on the card, and nobody else keeps a hold of the card.
@@ -150,6 +155,8 @@ impl<T> Waiting<T> {
 
 /// What outlives a card.
 struct Kept<T> {
+    /// The HDR screen the window was told of.
+    bright: Option<Bright>,
     /// What the window shows, or would.
     now: Option<(T, [u32; 2])>,
     /// Pictures the window still has to hear of.
@@ -166,7 +173,11 @@ fn keep_painting<T: Send, D>(
 where
     D: FnMut(&mut Work, &Image, &T) -> Result<Option<Duration>>,
 {
-    let mut kept = Kept { now: None, owed: 0 };
+    let mut kept = Kept {
+        bright: None,
+        now: None,
+        owed: 0,
+    };
     let first = screen.card().name().to_owned();
     let mut losses: Vec<Instant> = vec![];
     let mut refused: Option<(Instant, String)> = None;
@@ -281,7 +292,7 @@ fn paint<T>(
     shared: &(Mutex<Waiting<T>>, Condvar),
     tell: &impl Fn(News),
     done: &Sender<Sent>,
-    Kept { now, owed }: &mut Kept<T>,
+    Kept { bright, now, owed }: &mut Kept<T>,
 ) -> Result<()> {
     let mut turns = Turns::new(card)?;
     let mut canvas: Option<Image> = None;
@@ -301,10 +312,21 @@ fn paint<T>(
             tell(News::Ready);
             told = true;
         }
+        let there = screen.bright();
+        if *bright != there {
+            *bright = there;
+            tell(News::Bright(there));
+            again = now.is_some();
+        }
+        let looks = if screen.may_be_bright().load(Ordering::Relaxed) {
+            MOVES
+        } else {
+            LOOKS
+        };
         let (next, refresh) = {
             let waiting = lock(&shared.0);
             let idle = |w: &mut Waiting<T>| free && w.next.is_none() && !w.over && !again;
-            let long = later.map_or(LOOKS, |l| l.saturating_duration_since(Instant::now()).min(LOOKS));
+            let long = later.map_or(looks, |l| l.saturating_duration_since(Instant::now()).min(looks));
             let woke = shared.1.wait_timeout_while(waiting, long, idle);
             let (mut waiting, woke) = woke.unwrap_or_else(PoisonError::into_inner);
             if waiting.over {
@@ -346,8 +368,9 @@ fn paint<T>(
         slow = took + here > refresh * if slow { FAST } else { SLOW };
         work.part("draw");
         let seen = size.map(|s| s.max(1));
-        if canvas.as_ref().is_none_or(|c| c.size() != seen) {
-            canvas = Some(Image::new(card, seen, Format::Color)?);
+        let format = if there.is_some() { Format::Light } else { Format::Color };
+        if canvas.as_ref().is_none_or(|c| (c.size(), c.format()) != (seen, format)) {
+            canvas = Some(Image::new(card, seen, format)?);
         }
         let canvas = canvas.as_ref().expect("just made");
         later = draw(&mut work, canvas, what)?.map(|long| Instant::now() + long);
@@ -495,7 +518,7 @@ mod losing {
             let [w, h] = canvas.size();
             let color = Buffer::of(&card, &picture.repeat((w * h) as usize))?;
             work.fill(canvas, [0, 0], [w, h], &color, 0);
-            work.take(canvas, [1, 1], &seen);
+            work.take(canvas, [0, 0], [1, 1], &seen);
             Ok(None)
         })
     }
@@ -636,6 +659,66 @@ mod losing {
             2,
         );
         assert!(matches!(all[..], [News::Lost, News::Back(None)]), "{all:?}");
+    }
+
+    /// A window that is carried to an HDR screen and back, while nothing moves in it: it hears of both, and each time its picture is drawn
+    /// anew into an image that fits, and comes out of the last step as bright as it should.
+    #[test]
+    fn a_window_goes_to_an_hdr_screen_and_back() {
+        let window = Arc::new(NoWindow);
+        let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
+        let screen = Screen::new(&card, window, false).unwrap();
+        let checker = card.checker();
+        drop(card);
+        let may = screen.may_be_bright();
+        may.store(true, Ordering::Relaxed);
+        let (tell, news) = channel();
+        let (drew, formats) = channel();
+        let draws = move |_: &Arc<Card>| {
+            let drew = drew.clone();
+            Ok(move |_: &mut Work, canvas: &Image, _: &()| {
+                let _ = drew.send(canvas.format());
+                Ok(None)
+            })
+        };
+        let painter = Painter::start(screen, draws, move |n| drop(tell.send(n))).unwrap();
+        painter.show((), [64, 48]);
+        let says = |bright: Option<Bright>| *lock(&crate::bright::system::SAYS) = bright;
+        let hears = |wants: Option<Bright>| {
+            loop {
+                match news.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    News::Bright(got) => break assert_eq!(got, wants),
+                    News::Broke(why) => panic!("{why:#}"),
+                    _ => {}
+                }
+            }
+        };
+        let last = |wants| while formats.recv_timeout(Duration::from_secs(20)).unwrap() != wants {};
+        let (dim, strong) = (
+            Bright {
+                white: 200.0,
+                peak: 4.0,
+            },
+            Bright {
+                white: 400.0,
+                peak: 2.0,
+            },
+        );
+        last(Format::Color);
+        for bright in [dim, strong] {
+            says(Some(bright));
+            hears(Some(bright));
+            last(Format::Light);
+        }
+        may.store(false, Ordering::Relaxed);
+        hears(None);
+        last(Format::Color);
+        may.store(true, Ordering::Relaxed);
+        hears(Some(strong));
+        says(None);
+        hears(None);
+        drop(painter);
+        assert_eq!(checker.mistakes(), 0);
     }
 
     /// A thread that is stuck in the driver can't be helped, but the window must hear of it, and close.

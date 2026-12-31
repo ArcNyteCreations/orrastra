@@ -181,8 +181,11 @@ fn read(value: &Value) -> Option<NodeKind> {
         };
         all.get(name)?.list()?.iter().map(read).collect()
     };
+    let id = all.text("type")?;
+    // the old app wrote the name of an object as any text
+    let names = |setting: &str| id.starts_with("camera_") && ["follow", "object", "to_object"].contains(&setting);
     Some(NodeKind {
-        id: all.text("type")?.clone(),
+        id: id.clone(),
         name: all.text("label")?.clone(),
         group: all.text("category")?.clone(),
         inputs: sockets("inputs")?,
@@ -191,7 +194,10 @@ fn read(value: &Value) -> Option<NodeKind> {
             .map("settings")?
             .iter()
             .map(|(id, v)| match v {
-                Value::Map(m) => read_setting(id, m),
+                Value::Map(m) => read_setting(id, m).map(|setting| Setting {
+                    kind: if names(id) { Kind::Object } else { setting.kind },
+                    ..setting
+                }),
                 _ => None,
             })
             .collect::<Option<_>>()?,

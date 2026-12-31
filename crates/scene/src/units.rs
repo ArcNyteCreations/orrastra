@@ -78,24 +78,25 @@ impl Scene {
         }
     }
 
-    /// The value of one of [`unit_settings`]: the default where the file says nothing we know.
-    pub fn unit_setting<'a>(&'a self, setting: &'a Setting) -> &'a Value {
-        let said = self.settings().and_then(|s| s.get(&setting.id));
+    /// The value of one of the scene's own settings, [`unit_settings`] or [`crate::color_settings`]: the default where the file says
+    /// nothing we know.
+    pub fn own_setting(&self, setting: &Setting) -> Value {
+        let said = self.settings().and_then(|s| s.get(&setting.id)).cloned();
         said.filter(|v| setting.refuses(v).is_none())
-            .unwrap_or(&setting.default)
+            .unwrap_or_else(|| setting.default.clone())
     }
 
     pub fn units(&self) -> Units {
-        let [length, scale, separate, angle] = [0, 1, 2, 3].map(|i| self.unit_setting(&unit_settings()[i]));
+        let [length, scale, separate, angle] = [0, 1, 2, 3].map(|i| self.own_setting(&unit_settings()[i]));
         Units {
             length: length.text().unwrap_or("m").into(),
             scale: scale.number().unwrap_or(1.0),
-            separate: *separate == Value::Bool(true),
+            separate: separate == Value::Bool(true),
             angle: angle.text().unwrap_or("°").into(),
         }
     }
 
-    pub fn set_unit(&mut self, id: &str, value: Value) {
+    pub fn set_own_setting(&mut self, id: &str, value: Value) {
         let mut all = self.settings().cloned().unwrap_or_default();
         all.set(id, value);
         self.set_top("settings", Value::Map(all));

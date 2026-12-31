@@ -5,6 +5,7 @@ mod actions;
 mod assets;
 mod changes;
 mod collections;
+mod colors;
 mod constraints;
 mod curve_path;
 mod curves;
@@ -36,6 +37,7 @@ pub use actions::{Action, PARTS, Says, channel_at, constraint_of, node_at, objec
 pub use assets::{ASSET, Asset, InnerInput, Opened};
 pub use changes::Touched;
 pub use collections::{COLORS, Collection};
+pub use colors::color_settings;
 pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_kind, constraint_kinds};
 pub use curve_path::CurvePath;
 pub use curves::{Channel, EXTRAPOLATIONS, IN_BETWEENS, Key, SAME_FRAME, each_key, tidy, with_key, without_key};

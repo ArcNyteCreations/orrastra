@@ -307,7 +307,7 @@ Everything shown is of scenes made for testing. A picture of a private scene is 
 | Scratches and thin cuts after noise removal | 21 | the plain average wins at rest |
 | New materials behave like Principled or like OpenPBR | 5 | Principled; old scenes keep theirs either way |
 | Clamping of sparkles in finals | 19 | off, one switch |
-| Our own step from light to screen, against AgX, Standard and the others | 22 | Standard |
+| Our own step from light to screen, against AgX, Standard and the others | 22 | Answered: new scenes begin with our own (DECISIONS.md) |
 | Mixing lamps after the render against a new render | 18 | mixing warns past 2 stops |
 | Flicker in a moving final with hair and smoke | 28 | more samples, no cleaning of that part |
 | Wood; then skin, when the owner is ready | 17 | wood as the plan's test; skin parked |
@@ -403,7 +403,7 @@ What [DESIGN.md](DESIGN.md) says of stage 2 today, and the piece that changes it
 | **A click asks the shape itself, never a stand-in** (`view/meet.rs`) | **Stays.** Clicks, the box pick and what is hidden keep asking the scene. The ids the engine gives out are for outlines and for what lies under the mouse in the picture; a test holds the two to each other | 4 |
 | Big geometry is drawn from trees of patches with hems, chosen by the camera (pull request 56) | *What stage 2's levels keep*, above | 26, then 10 |
 | A picture for an AI program opens a card of its own (`window/ai_eyes.rs`) | It asks the running engine for one picture through another camera: same scene on the card, no second copy. With no window, the render process makes it | 4 |
-| The view's picture has 8 bits | More, and the screen's form is chosen | 22 |
+| The view's picture has 8 bits | More, and the screen's form is chosen. Piece 22 built both; the main window takes them up when its 3D view is the engine | 22, 4 |
 
 ### 0. Tests on the 4090
 

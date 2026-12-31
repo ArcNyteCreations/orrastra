@@ -123,7 +123,7 @@ impl Taker {
         frame.draws.push(Draw::Quads(0..TIMES as u32));
         brush.draw(work, image, &frame, &[view])?;
         let buffer = Buffer::new(&self.card, u64::from(SIZE[0]) * u64::from(SIZE[1]) * 4, Memory::Read)?;
-        work.take(image, SIZE, &buffer);
+        work.take(image, [0, 0], SIZE, &buffer);
         self.comes = Some((buffer, work.number(), wanted.clone()));
         Ok(SOON)
     }

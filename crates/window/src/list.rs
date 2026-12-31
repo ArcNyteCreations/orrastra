@@ -10,6 +10,7 @@ use orrastra_scene::{COLORS, Map, Name, Value};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
+use crate::cameras::camera_of;
 use crate::{Inside, Worked, names};
 
 const LIST: &str = "scene list";
@@ -755,6 +756,7 @@ impl Inside {
             RowKind::Collection => "outliner_collection",
             RowKind::Light => "outliner_ob_light",
             RowKind::Empty => "outliner_ob_empty",
+            RowKind::Object if camera_of(&now.scene, &row.id).is_some() => "view_camera",
             RowKind::Object => "outliner_ob_mesh",
         };
         let color = match () {

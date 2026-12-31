@@ -73,6 +73,26 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     };
     vec![
         ("add_cube", args([])),
+        ("create_camera", args([("name", "Eye".into())])),
+        ("aim_camera", args([("eye", [0.0, -9.0, 2.0].into())])),
+        ("focus_camera", args([("on", "Cube".into())])),
+        (
+            "direct_camera",
+            args([("shot", Value::read(r#"[{"do": "shake"}]"#).unwrap())]),
+        ),
+        ("create_camera", args([("name", "Other".into()), ("use", false.into())])),
+        (
+            "cut_to_camera",
+            args([("camera", "Other".into()), ("frame", 9.0.into())]),
+        ),
+        ("remove_cut", args([("frame", 20.0.into())])),
+        ("use_camera", args([])),
+        (
+            "set_view_settings",
+            args([("settings", Value::read(r#"{"thirds": true}"#).unwrap())]),
+        ),
+        ("delete", args([("objects", "Eye, Other".into())])),
+        ("select", args([("objects", "Cube".into())])),
         (
             "set_custom",
             args([
@@ -314,6 +334,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         (
             "set_units",
             args([("length_unit", "cm".into()), ("separate_units", true.into())]),
+        ),
+        (
+            "set_colors",
+            args([("view_transform", "AgX".into()), ("exposure", 1.5.into())]),
         ),
         ("move_nodes", args([("by", [10.0, 0.0, 0.0].into())])),
         (

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_geometry::{Column, ColumnKind, Domain, Geometry, Ids};
-use orrastra_nodes::{Data, Measure, Time, Want, Wrong, at, places, weight};
+use orrastra_nodes::{Data, Measure, Time, Want, Wrong, at, camera, places, weight};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Block;
 
@@ -297,7 +297,7 @@ fn measured(args: &Args) -> Result<Vec<Name>> {
 }
 
 /// What a node gives at this moment.
-fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, name: &Name, host: &Host) -> Result<Data> {
+pub(crate) fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, name: &Name, host: &Host) -> Result<Data> {
     static ROUND: AtomicU64 = AtomicU64::new(1);
     let who = host.who();
     let (round, engine) = (ROUND.fetch_add(1, Ordering::Relaxed), desk.engine());
@@ -351,7 +351,7 @@ fn shown(scene: &Scene, args: &Args) -> Result<(Name, Name)> {
     Ok((node, label))
 }
 
-/// Stands for all that the numbers of a shape come from. The same sum: the same numbers.
+/// Stands for all that the numbers of a shape, or the places of all cameras, come from. The same sum: the same numbers.
 pub(crate) fn sum(desk: &Desk, scene: &Scene, args: &Args) -> Result<u64> {
     let mut hash = DefaultHasher::new();
     let time = time(scene, args);
@@ -363,6 +363,14 @@ pub(crate) fn sum(desk: &Desk, scene: &Scene, args: &Args) -> Result<u64> {
             let node = scene.objects().get(&id).and_then(|o| o.node().cloned());
             node.map(|node| desk.engine().key(scene, time, &node)).hash(&mut hash);
         }
+    } else if !["node", "object"].iter().any(|input| args.0.get(input).is_some()) {
+        for one in camera::cameras(scene) {
+            let along = camera::carried(scene, one.id, time).value().write_short();
+            (one.id, one.object, one.name, along).hash(&mut hash);
+            desk.engine().key(scene, time, one.id).hash(&mut hash);
+        }
+        camera::in_use(scene, time.frame).hash(&mut hash);
+        camera::cuts(scene).iter().for_each(|cut| cut.to_bits().hash(&mut hash));
     } else {
         let node = shown(scene, args)?.0;
         desk.engine().key(scene, time, &node).hash(&mut hash);

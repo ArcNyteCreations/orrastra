@@ -129,6 +129,12 @@ impl Object {
             .any(|k| self.all.get(k).is_some())
     }
 
+    /// Where it stands follows from its own settings alone, at every frame: it goes by no other object, and has no keys and no
+    /// expressions. What is new and moves an object belongs here too.
+    pub fn stands_alone(&self) -> bool {
+        !self.goes_by_others() && ["action", "expr"].iter().all(|k| self.all.get(k).is_none())
+    }
+
     /// The collections it is in, in the order it came into them.
     pub fn collections(&self) -> impl Iterator<Item = &str> {
         let all = self.all.get("collections").and_then(Value::list).unwrap_or_default();

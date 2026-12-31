@@ -7,6 +7,7 @@ scenes, made by a script.
 | File | What |
 | --- | --- |
 | `scenes/67.zip` | 20 scenes saved by the old app's format 67, copied unchanged. **Never made again**: every later build must open them |
+| `scenes/cameras.orrun` | Cameras in every way the old app has them, with cuts, made by `cameras.py`. Never made again either |
 | `scenes/69.zip` | 6 scenes made by `objects.py` and saved by format 69: `places` and `constraints` (an object for every way to place one), `bricks`, `references` (uses `prop` twice), `asset`. Never made again either |
 | `answers/objects/NAME.jsonl` | Where the old app has every object of a scene at frames 0, 1 and 24 |
 | `answers/scenes/NAME.scene.json` | What the old app holds after opening that scene (brought up to its format 69) |
@@ -20,6 +21,8 @@ scenes, made by a script.
 | `answers/nodes/sources-moving.jsonl` | The sources that change with time, at frames 1 and 24 |
 | `answers/nodes/no-difference.jsonl` | Settings that never changed an answer there, however they were tried: those cases don't prove that the setting works |
 | `answers/tables/*.jsonl` | Expressions, Point Code, key curves and random numbers, one case a line |
+| `answers/cameras.jsonl` | The ten `camera_*` node types with other settings and wires, the paths of shakes and rigs, which pixel a point lands on for each lens, and what the camera commands made, one case a line |
+| `cameras.py` | Wrote it, run by the old app's own Python |
 | `answers/commands.jsonl` | All 749 commands with their inputs |
 | `coming.tsv` | Every old node type and command: which stage of the plan brings it, or `dropped`, and its group. Change a line when the plan changes; a test fails when one is missing |
 | `answers/pictures/NAME.png` | The final render of a scene at frame 0: 320 x 180, 256 samples a pixel, seed 0, not denoised |
@@ -78,6 +81,23 @@ switched on, also in renders) and `outputs` (Effect Output nodes, always drawn).
 - In `places`, `c14` takes only the turn of a parent that is purely mirrored. Which axis the old app picks there hangs on rounding: don't compare it.
 - `record` false: the scene has no object record for it, but it is drawn. `props`: its settings as saved. In `places` the names of
   the objects say what each one is; the `stored_only` boxes have deltas, locks and rotation modes, which the old app kept but never used.
+
+## Cameras: where ours is another
+
+- **Names.** `target` of `aim_camera` is `aim`, `subject` of the others `object`: names of our commands have one meaning each. `list_cameras` says
+  what a changing command answered itself. An old scene's camera becomes an object, and its nodes keep their names and numbers.
+- **create_camera** measures shapes exactly, where the old app was up to 1% too large, so the camera stands that much nearer. Only plain shapes
+  count, evenly spread in scenes of over 5,000 objects. The old one stops at a shape that is animated.
+- **A camera on a parent** is carried like all else: aim, focus and what it follows are right in the world. The old app mixed the two spaces. The
+  parent's scale moves the camera and changes nothing about its lens. What is followed counts by its origin.
+- **Looking straight up or down** keeps the side the camera had, where the old one could turn over.
+- **Between two frames** a path goes evenly from one to the next. A setting that only one of two joined takes names is mixed with its usual value.
+- **A fisheye by numbers** is black beyond its widest angle, where the old formula folds back.
+- **View settings** are only those that draw something: no focus peaking, picture pair, picture behind, lamps, motion paths, size of the camera's lines, and no
+  offset of the frame.
+- **Not here yet:** a shake from crashes, footsteps and explosions, and following a joint (stage 5); an own projection as code, which draws as a
+  plain camera; a map of distortion. Kept with the scene and not drawn yet: focus, blades, tilt, colored edges, cat's eye, the picture in the
+  bokeh, shutter (piece 16), the pair of pictures for two eyes (piece 23).
 
 ## What the old app needs
 

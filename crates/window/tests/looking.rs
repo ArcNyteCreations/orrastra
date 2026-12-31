@@ -673,3 +673,118 @@ fn a_locked_view_does_not_turn() {
         assert_eq!((now.camera, now.locked), (was.camera, true), "{key}");
     }
 }
+
+/// Where a point of the world is in the picture of the camera that is looked through: 0 to 1, from the left and from the top.
+fn in_frame(s: &mut Stage, at: [f64; 3]) -> [f64; 2] {
+    let camera = s.window.look().view().camera;
+    let is_view = |l: &str| l.starts_with("3D view");
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let view = nodes.iter().find(|n| n.1.label().is_some_and(is_view)).unwrap();
+    let view = view.1.bounds().unwrap();
+    let (_, frame) = s.find("The camera's picture").expect("a frame around the picture");
+    let from: [f64; 3] = std::array::from_fn(|k| at[k] - camera.eye()[k]);
+    let [x, y, back] = camera.axes().map(|a| (0..3).map(|k| a[k] * from[k]).sum::<f64>());
+    let pixels = view.height() / 2.0 / camera.spread / -back;
+    let (x, y) = (
+        (view.x0 + view.x1) / 2.0 + x * pixels,
+        (view.y0 + view.y1) / 2.0 - y * pixels,
+    );
+    let [left, top, wide, high] = [frame.x, frame.y, frame.w, frame.h].map(f64::from);
+    [(x - left) / wide, (y - top) / high]
+}
+
+#[test]
+fn a_view_through_a_camera_shows_its_picture_and_cuts_with_it() {
+    let mut s = Stage::new();
+    let aim = |s: &Stage, name: &str, eye: [f64; 3], fov: f64| {
+        s.window.desk().run("create_camera", [("name", name.into())]);
+        let to: [(&str, Value); 4] = [
+            ("camera", name.into()),
+            ("eye", eye.into()),
+            ("aim", [0.0, 0.0, 1.0].into()),
+            ("fov", fov.into()),
+        ];
+        s.window.desk().run("aim_camera", to);
+    };
+    aim(&s, "Side", [10.0, 0.0, 1.0], 30.0);
+    aim(&s, "Front", [0.0, -10.0, 1.0], 40.0);
+    s.window
+        .desk()
+        .run("cut_to_camera", [("camera", "Side".into()), ("frame", 2.0.into())]);
+    s.until(|n| n.scene.objects().len() == 2);
+    s.go(middle(&s));
+    s.key("Num 0");
+    s.until(|_| true);
+    let near = |a: [f64; 2], b: [f64; 2]| (0..2).all(|k| (a[k] - b[k]).abs() < 2e-3);
+    let high = 10.0 * 20f64.to_radians().tan(); // from the middle to the top edge
+    for (at, is) in [
+        ([0.0, 0.0, 1.0], [0.5, 0.5]),
+        ([0.0, 0.0, 1.0 + high], [0.5, 0.0]),
+        ([high * 16.0 / 9.0, 0.0, 1.0 - high], [1.0, 1.0]),
+    ] {
+        let seen = in_frame(&mut s, at);
+        assert!(near(seen, is), "{at:?}: {seen:?}");
+    }
+
+    // the other one from the cut on
+    s.key("Right");
+    s.key("Right");
+    s.until(|_| true);
+    let eye = s.window.look().view().camera.eye();
+    assert!((eye[0] - 10.0).abs() < 1e-6, "{eye:?}");
+    let high = 10.0 * 15f64.to_radians().tan();
+    let top = in_frame(&mut s, [0.0, 0.0, 1.0 + high]);
+    assert!(near(top, [0.5, 0.0]), "{top:?}");
+
+    // a picture of another shape is all in the view
+    let now = s.now();
+    let mut all = now.scene.objects().iter();
+    let (_, side) = all.find(|(id, _)| &**now.scene.label(id) == "Side").unwrap();
+    let node = Value::from(&**side.node().unwrap());
+    for (param, to) in [("width", 1000), ("height", 2000)] {
+        let set = [
+            ("node", node.clone()),
+            ("param", param.into()),
+            ("value", Value::Int(to)),
+        ];
+        s.window.desk().run("set_node_param", set);
+    }
+    s.until(|_| true);
+    let (view, (_, frame)) = (middle(&s), s.find("The camera's picture").unwrap());
+    assert!((frame.h / frame.w - 2.0).abs() < 1e-2, "{frame:?}");
+    assert!((frame.middle()[1] - view[1]).abs() < 1.0 && frame.y > 0.0, "{frame:?}");
+    Camera::new(&s).save(&mut s, "camera");
+}
+
+#[test]
+fn a_camera_is_picked_by_its_lines_and_shows_its_numbers_and_guides() {
+    let mut s = Stage::new();
+    s.window.desk().run("create_camera", [("name", "Side".into())]);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    s.key("Num .");
+    rest(&mut s);
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.picked.is_empty());
+    let camera = s.window.look().view().camera;
+    let (m, eye) = (middle(&s), at(&s, 0));
+    let from: [f64; 3] = std::array::from_fn(|k| eye[k] - camera.eye()[k]);
+    let [x, y, back] = camera.axes().map(|a| (0..3).map(|k| a[k] * from[k]).sum::<f64>());
+    let bounds = s.find("3D view, 1 objects").or_else(|| s.find("3D view, 0 objects"));
+    let high = f64::from(bounds.expect("a view").1.h) / 2.0 / camera.spread / -back;
+    s.click([m[0] + (x * high) as f32, m[1] - (y * high) as f32]);
+    s.until(|n| n.picked.len() == 1);
+
+    s.key("Num 0");
+    s.until(|_| true);
+    for (search, label) in [("sensor width", "Sensor Width"), ("thirds", "Thirds")] {
+        s.click_on("Filter settings");
+        s.key("Ctrl+A");
+        s.write(search);
+        s.until(|_| true);
+        assert!(s.find(label).is_some(), "no {label}");
+    }
+    s.click_on("Thirds");
+    s.until(|n| orrastra_core::Viewing::of(&n.scene).is("thirds"));
+    Camera::new(&s).save(&mut s, "camera-guides");
+}

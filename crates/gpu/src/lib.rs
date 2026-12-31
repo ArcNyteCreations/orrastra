@@ -14,6 +14,7 @@
 //! Nothing here knows which window toolkit is in use.
 
 mod awake;
+mod bright;
 mod card;
 mod first;
 mod kept;
@@ -25,6 +26,7 @@ mod table;
 mod things;
 mod work;
 
+pub use bright::Bright;
 pub use card::{Card, Checker};
 pub use first::go_first;
 pub use painter::{News, Painter};

@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_gpu::{Card, Code, Compute, Image, Work};
+use orrastra_gpu::{Card, Code, Compute};
+
+use crate::screen::SCREEN;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
 const SLOW: Code = orrastra_gpu::code!("slow");
@@ -21,7 +23,8 @@ fn by(card: &Card, own: bool) -> Code {
 pub(crate) struct First {
     pub sort: Compute,
     pub glance: Compute,
-    pub screen: Compute,
+    /// For [`crate::ToScreen`].
+    pub screen: Arc<Compute>,
 }
 
 pub(crate) struct Rest {
@@ -36,7 +39,8 @@ impl First {
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
         let [glance, sort, screen] =
-            side_by_side(card, [(by(card, own), "glance"), (QUEUES, "sort"), (QUEUES, "screen")])?;
+            side_by_side(card, [(by(card, own), "glance"), (QUEUES, "sort"), (SCREEN, "screen")])?;
+        let screen = Arc::new(screen);
         Ok(First { sort, glance, screen })
     }
 }
@@ -74,22 +78,4 @@ fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str); N]) -> Re
             .collect::<Result<_>>()
     })?;
     Ok(made.try_into().unwrap_or_else(|_| unreachable!("one for each")))
-}
-
-/// Puts a finished picture into an image of another size: for whoever shows it, on a thread of their own. Gray as long as there is none.
-pub struct Lay(Compute);
-
-impl Lay {
-    pub fn new(card: &Arc<Card>) -> Result<Lay> {
-        Ok(Lay(Compute::new(card, QUEUES, "lay")?))
-    }
-
-    pub fn lay(&self, work: &mut Work, from: Option<&Image>, into: &Image) {
-        let [w, h] = into.size();
-        work.compute(
-            &self.0,
-            &[from.map_or(u32::MAX, Image::number), into.number(), w, h],
-            [w.div_ceil(8), h.div_ceil(8), 1],
-        );
-    }
 }

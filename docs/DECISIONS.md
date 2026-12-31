@@ -105,6 +105,11 @@ What is settled in the code and why, newest last, and what is still open. Change
   Not pixel for pixel, for the engine is another one. Each of the nine finals has its own limits, from its own grain (`tests/old-app/README.md`).
 - **FLIP is written here, in Rust** (stage 3), and a test holds it to the numbers of NVIDIA's own program. The bindings to that program need a C++
   compiler, and the flicker measure needs what lies inside.
+- **The name of a view never changes its meaning** (stage 3). A better one gets a new name ("Orrastra 2"), so an old scene keeps its look.
+- **New scenes begin with our own view, *Orrastra*** (stage 3), and name it in the file. In blind pairs (December 31, 2026) the owner took it over AgX twice and over ACES 2.0 once, and saw no difference from *Standard* at night. One look each, so this can still change: it is one line in `scene/src/empty.orrastra`.
+- **A scene that says nothing about its colors means *Standard*** (stage 3), for good.
+- **Views come as tables made here, without the OpenColorIO library** (stage 3). ACES 2.0 is a file made with it once. A studio's own config would need the library, and is not built.
+- **AgX and ACES 2.0 stay at ordinary white on an HDR screen** (stage 3). There are other forms of them for bright screens, but those look different, and a scene would change with the screen it is on.
 - **A person's keys win over those of a new version** (stage 2). A key that a new tool brings and the person has given away is left out, and the tool has no key until they choose one.
 - **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
 - **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.
@@ -119,6 +124,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Frames made by an older version of the code still play, and say so** (stage 2). They are made anew only when somebody asks, or when the simulation has to go on past them.
 - **A bake keeps its own frames, whatever changes** (stage 2), and *Free Bake* deletes nothing, so undo brings it back.
 - **A scene packed into one file goes without its simulated frames** (stage 2), baked ones too, and packing says so. They can be many times the size of the rest.
+- **A camera is an object that shows a camera node** (stage 3). The object says where it hangs, the nodes what it sees. The one marked *in use*, and the cuts
+  on the timeline, say which camera a frame is seen through (`nodes::camera::in_use`).
+- **The view draws every lens straight** (stage 3) and says so where the camera's lens bends. The picture engine draws them all. It ends when the view is the engine (piece 4).
 - **Points, edges and faces are handles on a solid that stays a field** (stage 4). The owner agreed to six choices about pulling them (December 31, 2026, from pictures and words; to be felt again in the first build): a face that is no longer flat
   folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
   until one is added; pulled through itself is allowed and marked red.

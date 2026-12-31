@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
 use orrastra_nodes::places;
-use orrastra_scene::{Name, V3, Value};
+use orrastra_scene::{Matrix, Name, V3, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts};
@@ -224,12 +224,27 @@ impl Inside {
         // while the hand moves an object through its view, the object is a moment behind
         let rests = self.hand.grip.is_none() && !self.desk.behind();
         let (scene, time) = (self.now.scene.clone(), self.time());
-        for view in &mut self.look.views {
+        let through: Vec<_> = self.look.views.iter().map(|view| view.through.clone()).collect();
+        for (i, through) in through.into_iter().enumerate() {
+            let used = through
+                .as_ref()
+                .filter(|t| t.cuts)
+                .and_then(|_| self.camera_in_use(time));
+            let cuts_to = through.as_ref().and_then(|t| used.filter(|used| *used != t.object));
+            if let Some((object, through)) = cuts_to.zip(self.look.views[i].through.as_mut()) {
+                through.object = object;
+            }
+        }
+        self.want_cameras();
+        let shots: Vec<Option<Matrix>> = (self.look.views.iter())
+            .map(|view| Some(self.shot_of(&view.through.as_ref()?.object, time)?.frame()))
+            .collect();
+        for (view, shot) in self.look.views.iter_mut().zip(shots) {
             if let Some(through) = view.through.clone()
                 && rests
             {
                 let shown = scene.objects().get(&through.object);
-                match shown.and_then(|_| places(&scene, time).frame(&through.object)) {
+                match shot.or_else(|| shown.and_then(|_| places(&scene, time).frame(&through.object))) {
                     Some(frame) => {
                         let side = |i: usize| -> V3 { std::array::from_fn(|r| frame.turn[r][i]) };
                         let long = |v: V3| v.map(|x| x / v.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12));
@@ -444,18 +459,20 @@ impl Inside {
                 });
             }
             Task::Through => {
+                let used = self.camera_in_use(self.time());
                 let look = &mut self.look.views[i];
                 if let Some(through) = look.through.take() {
                     look.go(through.before);
-                } else if let Some(object) = active {
+                } else if let Some(object) = active.or(used.clone()) {
                     look.through = Some(Through {
+                        cuts: used.as_ref() == Some(&object),
                         object,
                         before: look.camera,
                         moves: false,
                     });
                     look.glide = None;
                 } else {
-                    self.desk.tell("Pick an object to look through", true);
+                    self.desk.tell("Pick an object to look through, or add a camera", true);
                 }
             }
             Task::Follow => {
@@ -521,7 +538,7 @@ impl Inside {
     /// Puts the active object where this view looks from.
     pub(crate) fn align_to_view(&mut self) {
         if let Some(active) = self.now.active.clone() {
-            self.desk.ask(place_object(&active, &self.look.view().camera, None));
+            self.desk.ask(self.place_seen(&active, &self.look.view().camera, None));
         } else {
             self.desk.tell("Nothing is picked", true);
         }
@@ -745,9 +762,10 @@ impl Inside {
         let look = &mut self.look.views[view];
         look.glide = None;
         how(&mut look.camera);
-        match &look.through {
+        let camera = look.camera;
+        match look.through.clone() {
             Some(through) if through.moves => {
-                let ask = place_object(&through.object, &look.camera, Some(self.hand.step.0));
+                let ask = self.place_seen(&through.object, &camera, Some(self.hand.step.0));
                 self.desk.ask(ask);
             }
             Some(_) => look.through = None,
@@ -1089,6 +1107,7 @@ impl Inside {
                 ""
             };
             all.push(format!("Looking through {}{moves}", name(&through.object)));
+            all.extend(self.lens_left_out(i).map(str::to_owned));
         }
         if let Some((object, _)) = &look.follows {
             all.push(format!("Goes along with {}", name(object)));
@@ -1108,9 +1127,10 @@ impl Inside {
     }
 }
 
-/// The command that puts an object where a camera is.
-fn place_object(object: &Name, camera: &Camera, drag: Option<u64>) -> Ask {
-    let ([right, up, back], eye) = (camera.axes(), camera.eye());
+/// The command that puts an object there: X to its right, Y up, and it looks along -Z.
+pub(crate) fn place_object(object: &Name, to: &Matrix, drag: Option<u64>) -> Ask {
+    let side = |i: usize| -> V3 { std::array::from_fn(|r| to.turn[r][i]) };
+    let ([right, up, back], eye) = ([side(0), side(1), side(2)], to.at);
     let all = [right, up, back, eye]
         .into_iter()
         .flatten()

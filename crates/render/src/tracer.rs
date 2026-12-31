@@ -8,14 +8,16 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
-use orrastra_field::V3;
+use orrastra_color::Colors;
 use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns, Work};
 
+use crate::camera::View;
 use crate::pace::Pace;
-use crate::paths::{Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, Told, USED, ViewOnCard};
+use crate::paths::{Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, Told, USED};
 use crate::placed::{SubjectThere, sent};
 use crate::programs::{First, Rest};
-use crate::subject::{Subject, View};
+use crate::screen::ToScreen;
+use crate::subject::Subject;
 
 /// Where the groups of each step lie in [`Counts`], for the card to read.
 const GROUPS: u64 = std::mem::offset_of!(Counts, groups) as u64;
@@ -192,6 +194,25 @@ pub struct Given {
     pub material: u32,
 }
 
+/// One pixel, as [`Tracer::read`] gives it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pixel {
+    /// Before exposure and all that follows. `orrastra_color::Colors` says what it looks like.
+    pub light: [f32; 3],
+    pub given: Given,
+}
+
+/// A number of 16 bits with a point.
+fn from_half(bits: u16) -> f32 {
+    let (e, m) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023) / 1024.0);
+    let x = if e == 0 {
+        m * 2f32.powi(-14)
+    } else {
+        (1.0 + m) * 2f32.powi(e - 15)
+    };
+    if bits >> 15 == 0 { x } else { -x }
+}
+
 /// The sums of a picture in main memory, to go on from on another card.
 #[derive(Clone, PartialEq)]
 pub struct Saved {
@@ -259,6 +280,7 @@ pub struct Tracer {
     /// For the works that follow paths.
     line: Turns,
     slots: VecDeque<Slot>,
+    to_screen: ToScreen,
     first: Arc<First>,
     rest: Option<Arc<Rest>>,
     pool: Pool,
@@ -305,10 +327,12 @@ impl Tracer {
             })
         };
         let in_line = limits.in_line.max(2);
+        let to_screen = ToScreen::of(first.screen.clone());
         Ok(Tracer {
             line: Turns::of(card, in_line)?,
             slots: (0..in_line).map(slot).collect::<Result<_>>()?,
             first,
+            to_screen,
             rest,
             pool: Pool::new(card, &mut turns, limits.paths)?,
             subject: None,
@@ -389,7 +413,7 @@ impl Tracer {
         let saved = saved.filter(|s| s.size == size);
         let engine = Engine {
             subject: there.told,
-            view: on_card(view, middle),
+            view: view.on_card(middle, size),
             pixels: Pixels {
                 size,
                 sums: std::array::from_fn(|i| pixels.sums[i].as_ref().map_or(0, Buffer::address)),
@@ -634,16 +658,41 @@ impl Tracer {
         Some(&self.pixels.as_ref()?.picture)
     }
 
-    /// The same as it looks on a screen, into an image of [`Format::Color`] of the same size. `bright` is what light is multiplied by.
-    pub fn to_screen(&mut self, into: &Image, bright: f32) -> Result<()> {
-        let size = self.pixels.as_ref().context("no picture was begun")?.size;
-        ensure!(into.size() == size, "the image has another size than the picture");
-        let mut told = told(&self.engine)?;
-        (told.into, told.bright) = (into.number(), bright);
+    /// The same as it looks on a screen, into an image of the same size and of the format [`ToScreen::format`] says.
+    pub fn to_screen(&mut self, into: &Image, colors: &Colors) -> Result<()> {
+        let picture = &self.pixels.as_ref().context("no picture was begun")?.picture;
+        ensure!(
+            into.size() == picture.size(),
+            "the image has another size than the picture"
+        );
         let mut work = begun_beside(&mut self.turns, &mut self.load)?;
         work.part("screen");
-        work.compute(&self.first.screen, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
+        self.to_screen.draw(&mut work, colors, picture, into)?;
         work.send()
+    }
+
+    /// The pixels of the picture as it was last shown, from this one on, so many, row by row. Waits for the card.
+    pub fn read(&mut self, at: [u32; 2], size: [u32; 2]) -> Result<Vec<Pixel>> {
+        let pixels = self.pixels.as_ref().context("no picture was begun")?;
+        let whole = pixels.size;
+        let inside = (0..2).all(|k| size[k] > 0 && at[k] < whole[k] && size[k] <= whole[k] - at[k]);
+        ensure!(inside, "the picture has no pixels there");
+        let many = u64::from(size[0]) * u64::from(size[1]);
+        let light = Buffer::new(&self.card, many * 8, Memory::Read)?;
+        let given = Buffer::new(&self.card, many * GIVEN, Memory::Read)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+        work.take(&pixels.picture, at, size, &light);
+        for row in 0..size[1] {
+            let from = u64::from(at[1] + row) * u64::from(whole[0]) + u64::from(at[0]);
+            let bytes = u64::from(size[0]) * GIVEN;
+            work.copy(&pixels.given, from * GIVEN, &given, u64::from(row) * bytes, bytes);
+        }
+        work.send()?;
+        self.turns.finish()?;
+        let light = light.read::<[u16; 4]>();
+        let light = light.iter().map(|[r, g, b, _]| [*r, *g, *b].map(from_half));
+        let all = light.zip(given.read::<Given>());
+        Ok(all.map(|(light, given)| Pixel { light, given }).collect())
     }
 
     /// What the pixels give out beside their light, row by row. Waits for the card.
@@ -777,18 +826,4 @@ fn took(work: &Work, name: &str) -> Option<f32> {
     let mut all = work.times().iter().filter(|t| t.0 == name).map(|t| t.1).peekable();
     all.peek()?;
     Some(all.sum())
-}
-
-fn on_card(view: &View, middle: [f64; 3]) -> ViewOnCard {
-    let [right, up, back] = view.axes.map(|a| a.map(|x| x as f32));
-    ViewOnCard {
-        at: std::array::from_fn::<f32, 3, _>(|k| (view.at[k] - middle[k]) as f32) as V3,
-        half: view.half as f32,
-        right,
-        kind: view.flat.is_some().into(), // EYE or FLAT in shaders/camera.slang
-        up,
-        before: view.flat.unwrap_or(0.0) as f32,
-        back,
-        spare: 0,
-    }
 }
