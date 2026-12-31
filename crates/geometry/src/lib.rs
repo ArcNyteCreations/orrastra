@@ -34,8 +34,8 @@ use orrastra_store::Store;
 
 pub use bits::Bits;
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
-pub use evaluator::{Evaluator, Numbers};
-pub use formula::{Compare, Formula, Math, MathTwo, ValueKind, angles_of, from_angles, rows_of};
+pub use evaluator::{Evaluator, Line, Numbers, Source, What};
+pub use formula::{Compare, Formula, Math, MathTwo, Shared, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use held::{Edges, Held};
 pub use lines::{Between, Lines};

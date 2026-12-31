@@ -121,7 +121,12 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("set_default_material", args([("material", "Oak".into())])),
         ("give_material", args([])),
+        ("use_material_nodes", args([("material", "Oak".into())])),
         ("copy_material", args([])),
+        (
+            "feed_material",
+            args([("material", "Oak".into()), ("param", "surface".into())]),
+        ),
         ("give_material", args([("material", "Oak".into())])),
         ("remove_material", args([("material", "Oak".into())])),
         ("origin_to_geometry", args([])),

@@ -2,28 +2,59 @@
 // Follows the closures of Cycles (kernel/closure: bsdf_microfacet.h, bsdf_util.h, bsdf_sheen.h, bsdf_oren_nayar.h; svm: the Principled
 // node, noise.h). SPDX-FileCopyrightText: 2009-2010 Sony Pictures Imageworks Inc., et al.; 2011-2026 Blender Foundation. Licences of those
 // files: BSD-3-Clause (bsdf_microfacet.h, bsdf_util.h, noise.h), Apache-2.0.
-// The numbers of a material at a place: those somebody typed, and those its instructions work out. The other halves are src/material.rs and
-// `worked_out` in src/surface.rs. However wrong a material is, this ends: at most INSTRUCTIONS_MOST instructions of OCTAVES_MOST octaves.
+// The numbers of a material at a place: those somebody typed, and those its formulas work out. The other halves are src/material and
+// `worked_out` in src/surface.rs. However wrong a material is, this ends: its words are counted before they come here.
 module values;
 import cost;
+import shapes;
+import camera;
+import paths;
+import formulas;
+import textures;
 
 // What a material is on the card.
 public struct Material
 {
-    public float* values;
-    public uint2* instructions;
-    public uint2* open;          // only those that say how open it is
-    public uint values_many, instructions_many, open_many;
-    public uint flags;
+    public float* values;        // the look's numbers, then the constants and tables of its formulas
+    public uint* words;          // the formulas: see formulas.slang
+    public uint* open;           // only those that say how open it is
+    public Picture* pictures;
+    public uint words_many, open_many;
+    public uint flags;           // in the top half how many parts it has
+    public uint first;           // of its parts, which come after all the materials
+
+    public uint parts() { return flags >> 16; }
 };
 
-static const uint SLOTS = 256, INSTRUCTIONS_MOST = 256, OCTAVES_MOST = 8;
+// What the nodes of a material may ask of the object that a thing belongs to.
+public struct Object
+{
+    public float4 back[3];       // from the world, counted from the subject's middle, to the object's own space
+    public float4 rows[3];       // and from there to the world itself
+    public float3 low; public float index;       // the corner of its box, in its own space
+    public float3 size; public float random;
+    public float4 color;
+};
+
+// Whether materials here have formulas at all. Programs for pictures without any are made without what works them out, which is most of
+// their length: src/programs.rs.
+#ifdef FORMULAS
+public static const bool THERE_ARE_FORMULAS = true;
+#else
+public static const bool THERE_ARE_FORMULAS = false;
+#endif
+
+static const uint OCTAVES_MOST = 8;
 
 public static const uint OPEN_PBR = 1;
 public static const uint THIN = 2;
 public static const uint HIDDEN_BACK = 4;
 public static const uint OPEN_SHADOWS = 8;           // light may go straight through: a shadow ray that meets it has to ask
 public static const uint HIDDEN_BACK_SHADOWS = 16;
+public static const uint MIXED = 32;                 // not a look itself: its formulas say how much there is of each part
+public static const uint TOON = 64;                  // scattered light comes in steps, as in a drawing
+public static const uint TOON_SHINE = 128;           // the same around the way a mirror would send it
+public static const uint NO_REFLECTION = 256;        // clear, and all light goes through
 
 // Where the look's numbers are.
 public static const uint BASE_COLOR = 0;
@@ -59,42 +90,55 @@ public static const uint SLOPE = 43;
 public static const uint COAT_SLOPE = 46;
 public static const uint LOST = 49;
 public static const uint TANGENT = 52;
+public static const uint NORMAL = 55;
+public static const uint COAT_NORMAL = 58;
+static const uint LOOK_SLOTS = 61;
+// What the formulas of a mixed one give instead: three numbers for each part from 0 on, and these.
+public static const uint MIXED_GLOW = 54;
+public static const uint MIXED_OPEN = 57;
 
-// What an instruction does.
-static const uint COPY = 0;
-static const uint ADD = 1;
-static const uint MULTIPLY = 2;
-static const uint MIX = 3;
-static const uint SMOOTH = 4;
-static const uint LEAST = 5;
-static const uint GREATEST = 6;
-static const uint EXP = 7;
-static const uint POWER = 8;
-static const uint PLACE = 9;
-static const uint NOISE = 10;
-static const uint RELIEF = 11;
+// The place that is asked.
+public struct Here
+{
+    public float3 place, up, eye;        // along the form's own axes, in meters
+    public float wide;
+    public float3 at, faces, back;       // the same in the world: the place, off the surface, to the eye
+    public float far;                    // how long the ray was
+    public bool inside, shadow;
+    public uint bounce, history;         // of the path: see paths.slang
+    public Object* object;
+};
 
-// The place that is asked, along the form's own axes.
-public struct Here { public float3 place, up, eye; public float wide; };
-
-static float v[SLOTS + 2];               // an instruction with three answers may begin at the last
+// The camera of the picture in the making: set where a program begins.
+public static View* seen_by = nullptr;
+public static uint2 seen_size = 1;
 
 // Works out all of the material's numbers there, or only what says how open it is. Then `number` has them.
 public void work_out(Material* m, Here here, bool only_open)
 {
-    uint many = min(only_open ? m.open_many : m.instructions_many, INSTRUCTIONS_MOST);
-    if (many == 0) return;
-    for (uint k = 0; k < min(m.values_many, SLOTS); k++) v[k] = m.values[k];
-    uint2* list = only_open ? m.open : m.instructions;
-    worked += many;
-    for (uint k = 0; k < many; k++) step_of(list[k], here);
+    uint many = only_open ? m.open_many : m.words_many;
+    if (!THERE_ARE_FORMULAS || many == 0) return;
+    for (uint k = 0; k < LOOK_SLOTS; k++) v[k] = m.values[k];
+    uint* words = only_open ? m.open : m.words;
+    for (uint at = 0; at < many;)
+    {
+        Step s = step_of(words[at]);
+        worked++;
+        take(words + at, m.values, s);
+        if (s.does == SET) v[s.kind & (REGISTERS - 1)] = x[0];
+        else if (s.does == KNOWN) made.x = known(here, s.kind);
+        else if (s.does == RELIEF) relief(here);
+        else work(s, words + at + 1 + (s.gives + s.gets + 1) / 2, m.values, m.pictures);
+        put(words + at, s);
+        at += words_of(s);
+    }
 }
 
 // A number that somebody typed or a formula gave: what can't be meant becomes the nearest that can.
-public float number(Material* m, uint slot, float low, float high) { return sane(m.instructions_many == 0 ? m.values[slot] : v[slot], low, high); }
+public float number(Material* m, uint slot, float low, float high) { return sane(!THERE_ARE_FORMULAS || m.words_many == 0 ? m.values[slot] : v[slot], low, high); }
 
 // After only what says how open it is.
-public float alpha_of(Material* m) { return sane(m.open_many == 0 ? m.values[ALPHA] : v[ALPHA], 0.0, 1.0); }
+public float alpha_of(Material* m) { return sane(!THERE_ARE_FORMULAS || m.open_many == 0 ? m.values[ALPHA] : v[ALPHA], 0.0, 1.0); }
 
 public float share(Material* m, uint slot) { return number(m, slot, 0.0, 1.0); }
 
@@ -106,36 +150,54 @@ public float3 three(Material* m, uint slot, float low, float high)
 // By its bits, since a comparison with a number that is none may be left out by the driver.
 public float sane(float x, float low, float high) { return (asuint(x) & 0x7fffffff) > 0x7f800000 ? low : clamp(x, low, high); }
 
-float3 three_at(uint at) { return { v[at], v[at + 1], v[at + 2] }; }
-
-void step_of(uint2 told, Here here)
+// What a surface knows where a ray meets it: number `which & 3` of the one `which >> 2`, in the order of src/material/known.rs.
+float known(Here h, uint which)
 {
-    uint does = told.x & 255, into = (told.x >> 8) & 255;
-    uint f0 = (told.x >> 16) & 255, f1 = (told.x >> 24) & 255, f2 = told.y & 255;
-    float a = v[f0], b = v[f1], c = v[f2];
-    switch (does)
+    Object* o = h.object;
+    float3 a;
+    switch (which >> 2)
     {
-    case COPY: v[into] = a; break;
-    case ADD: v[into] = a + b; break;
-    case MULTIPLY: v[into] = a * b; break;
-    case MIX: v[into] = a + (b - a) * c; break;
-    case SMOOTH: { float s = sane((a - b) / (c - b), 0.0, 1.0); v[into] = s * s * (3.0 - 2.0 * s); break; }
-    case LEAST: v[into] = min(a, b); break;
-    case GREATEST: v[into] = max(a, b); break;
-    case EXP: v[into] = exp(min(a, 80.0)); break;
-    case POWER: { float x = max(a, 0.0); v[into] = x > 0.0 ? pow(x, b) : (b == 0.0 ? 1.0 : 0.0); break; }
-    case PLACE: v[into] = here.place.x; v[into + 1] = here.place.y; v[into + 2] = here.place.z; break;
-    case NOISE:
-    case RELIEF:
-        float3 scale = three_at(f1), at = three_at(f0) * scale + three_at(f2);
-        uint octaves = uint(sane(v[(told.y >> 8) & 255], 0.0, float(OCTAVES_MOST)));
-        float3 slope, lost;
-        float high = octaves_of(at, scale, octaves, v[(told.y >> 16) & 255], here, does == RELIEF, slope, lost);
-        if (does == NOISE) { v[into] = high; break; }
-        float much = v[(told.y >> 24) & 255];
-        for (uint k = 0; k < 3; k++) { v[into + k] += slope[k] * much; v[LOST + k] += lost[k] * much * much; }
-        break;
-    default: break;
+    case 0: a = float3(dot(o.rows[0], float4(own_of(h), 1.0)), dot(o.rows[1], float4(own_of(h), 1.0)), dot(o.rows[2], float4(own_of(h), 1.0))); break;
+    case 1: a = h.faces; break;
+    case 2: a = h.back; break;
+    case 3: a = h.place; break;
+    case 4: a = float3(h.far, h.wide, h.inside ? 1.0 : 0.0); break;
+    // camera, shadow, diffuse
+    case 5: a = select(bool3(!h.shadow && h.bounce == 0, h.shadow, !h.shadow && (h.history & WAS_DIFFUSE) != 0), 1.0, 0.0); break;
+    // glossy, sharp, transmission
+    case 6: a = h.shadow ? 0.0 : select((h.history & uint3(WAS_GLOSSY, WAS_SHARP, WAS_THROUGH)) != 0, 1.0, 0.0); break;
+    case 7: a = float3(h.bounce + (h.shadow ? 1 : 0), h.history & PASSES, (h.history / DIFFUSE_ONE) & 63); break;
+    case 8: a = float3((h.history / GLOSSY_ONE) & 63, (h.history / THROUGH_ONE) & 63, 0.0); break;
+    case 9: a = own_of(h); break;
+    case 10: a = float3(o.rows[0].w, o.rows[1].w, o.rows[2].w); break;
+    case 11: a = o.low; break;
+    case 12: a = o.size; break;
+    case 13: a = o.color.xyz; break;
+    case 14: a = float3(o.color.w, o.index, o.random); break;
+    case 15: case 16: case 17: a = o.back[(which >> 2) - 15].xyz; break;
+    case 18: case 19: case 20: a = o.rows[(which >> 2) - 18].xyz; break;
+    default: a = by_camera(h, (which >> 2) - 21); break;
+    }
+    return a[which & 3];
+}
+
+float3 own_of(Here h)
+{
+    float4 at = float4(h.at, 1.0);
+    return { dot(h.object.back[0], at), dot(h.object.back[1], at), dot(h.object.back[2], at) };
+}
+
+float3 by_camera(Here h, uint which)
+{
+    View* c = seen_by;
+    if (c == nullptr) return 0.0;
+    switch (which)
+    {
+    case 0: return c.right;
+    case 1: return c.up;
+    case 2: return -c.back;
+    case 3: { float3 to = h.at - c.at; return { dot(to, c.right), dot(to, c.up), -dot(to, c.back) }; }
+    default: { float2 p = on_picture(*c, seen_size, h.at).xy / float2(seen_size); return { p.x, 1.0 - p.y, 0.0 }; }
     }
 }
 
@@ -148,8 +210,11 @@ public float3 beside(float3 z)
 // How much the slope of the noise differs along one axis, squared, where a wave is 1 long.
 static const float NOISE_SLOPE = 0.48;
 
-float octaves_of(float3 at, float3 scale, uint many, float rough, Here here, bool fades, out float3 slope, out float3 lost)
+// Gives the surface a relief of noise. What of it is too fine to see is added to what is lost, which the look makes roughness of.
+void relief(Here here)
 {
+    float3 scale = { x[3], x[4], x[5] }, at = float3(x[0], x[1], x[2]) * scale + float3(x[6], x[7], x[8]);
+    uint many = uint(sane(x[9], 0.0, float(OCTAVES_MOST)));
     // what the eye sees as one is an ellipse on the surface, longer the more aslant it looks
     float slant = max(dot(here.eye, here.up), 0.05);
     float3 along = here.eye - here.up * dot(here.eye, here.up);
@@ -157,48 +222,40 @@ float octaves_of(float3 at, float3 scale, uint many, float rough, Here here, boo
     float3 across = beside(here.up), other = cross(here.up, across) * scale;
     across *= scale;
     float wide = here.wide * sqrt(dot(along, along) + max(dot(across, across), dot(other, other)));
-    float sum = 0.0, much = 1.0, fine = 1.0;
-    slope = 0.0;
-    lost = 0.0;
-    for (uint k = 0; k < min(many, OCTAVES_MOST); k++)
+    float much = x[11], fine = 1.0;
+    for (uint k = 0; k < many; k++)
     {
-        float s = sane((wide * fine - 0.25) / 0.75, 0.0, 1.0), seen = fades ? 1.0 - s * s * (3.0 - 2.0 * s) : 1.0;
+        float s = sane((wide * fine - 0.25) / 0.75, 0.0, 1.0), seen = 1.0 - s * s * (3.0 - 2.0 * s);
+        float3 d = 0.0;
         if (seen > 0.0)
         {
             worked += 4;
-            float3 d;
-            sum += much * seen * noise(at * fine, d);
-            slope += d * scale * (much * fine * seen);
+            d = steepness(at * fine) * scale * (much * fine * seen);
         }
         float3 l = scale * (much * fine);
-        lost += NOISE_SLOPE * l * l * (1.0 - seen * seen);
-        much *= rough;
+        l *= NOISE_SLOPE * l * (1.0 - seen * seen);
+        for (uint i = 0; i < 3; i++) { v[SLOPE + i] += d[i]; v[LOST + i] += l[i]; }
+        much *= x[10];
         fine *= 2.0;
     }
-    return sum;
 }
 
-// Perlin's noise as Blender has it, and its slopes.
-float noise(float3 p, out float3 slope)
+// The slopes of Perlin's noise as Blender has it.
+float3 steepness(float3 p)
 {
     // so far out there is no noise left in the numbers
     p = select(abs(p) < 1.0e6, p, 0.0);
     float3 cell = floor(p), f = p - cell;
-    float3 fade = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), steep = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    float sum = 0.0;
-    slope = 0.0;
+    float3 fade = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), steep = 30.0 * f * f * (f * (f - 2.0) + 1.0), slope = 0.0;
     for (uint corner = 0; corner < 8; corner++)
     {
         int3 on = int3(corner & 1, (corner >> 1) & 1, corner >> 2);
-        float3 way = pushes(hash(uint3(int3(cell) + on)));
+        float3 way = pushes(jenkins(uint4(uint3(int3(cell) + on), 0), 3));
         float value = dot(way, f - float3(on));
         float3 w = select(on == 1, fade, 1.0 - fade), s = select(on == 1, steep, -steep);
-        float all = w.x * w.y * w.z;
-        sum += all * value;
-        slope += way * all + float3(s.x * w.y * w.z, w.x * s.y * w.z, w.x * w.y * s.z) * value;
+        slope += way * (w.x * w.y * w.z) + float3(s.x * w.y * w.z, w.x * s.y * w.z, w.x * w.y * s.z) * value;
     }
-    slope *= 0.982;
-    return 0.982 * sum;
+    return 0.982 * slope;
 }
 
 // Which way a corner of the noise pushes.
@@ -208,15 +265,4 @@ float3 pushes(uint h)
     float a = (h & 1) != 0 ? -1.0 : 1.0, b = (h & 2) != 0 ? -1.0 : 1.0;
     float3 u = h < 8 ? float3(a, 0, 0) : float3(0, a, 0);
     return u + (h < 4 ? float3(0, b, 0) : (h == 12 || h == 14) ? float3(b, 0, 0) : float3(0, 0, b));
-}
-
-uint less(uint x, uint y, uint r) { return (x ^ y) - ((y << r) | (y >> (32 - r))); }
-
-// Bob Jenkins' last mix, as Blender uses it.
-uint hash(uint3 k)
-{
-    uint start = 0xdeadbeefu + (3 << 2) + 13, a = start + k.x, b = start + k.y, c = start + k.z;
-    c = less(c, b, 14); a = less(a, c, 11); b = less(b, a, 25); c = less(c, b, 16);
-    a = less(a, c, 4); b = less(b, a, 14); c = less(c, b, 24);
-    return c;
 }

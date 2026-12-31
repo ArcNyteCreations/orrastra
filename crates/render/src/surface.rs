@@ -9,7 +9,10 @@
 //! Each layer takes from the light what the ones above give back. The formulas are those of Blender's Cycles, so that
 //! a scene looks the same, and of OpenPBR 1.1 where a material says so.
 
-use crate::material::{Does, Instruction, Material, OCTAVES_MOST, Packed, SLOTS, Slot, flags};
+use orrastra_field::V3;
+use orrastra_geometry::{Formula, Numbers};
+
+use crate::material::{KNOWN, LOOK_SLOTS, MIXED_GLOW, MIXED_OPEN, Material, Packed, Relief, Slot, at_a_surface, flags};
 use crate::tables::{Tables, tables};
 
 const PI: f64 = std::f64::consts::PI;
@@ -73,6 +76,8 @@ pub struct Spot {
     pub inside: bool,
     /// It is the camera that looks, and not light on its way.
     pub seen: bool,
+    /// Which part of a mixture answers, 0 to 1.
+    pub pick: f64,
 }
 
 /// Shine by the small facets of a surface (GGX, Smith), in a frame of its own.
@@ -446,6 +451,9 @@ pub struct Surface {
     flat: P,
     flat_behind: P,
     grain: Grain,
+    steps: Option<Steps>,
+    /// Glass that reflects nothing.
+    whole: bool,
     /// How often a path takes each part.
     parts: [f64; PARTS],
 }
@@ -483,12 +491,100 @@ impl Material {
     /// The surface of this material at a place.
     pub fn at(&self, spot: &Spot) -> Surface {
         let packed = self.packed();
-        Surface::new(&packed, &worked_out(&packed, &packed.instructions, spot), spot)
+        let v = |of: &Material, p: &Packed| worked_out(&of.given, &of.reliefs, &p.values, spot);
+        let hidden = packed.flags & flags::HIDDEN_BACK != 0;
+        let Some(mixture) = &self.mixture else {
+            let alone = Mixed {
+                much: [1.0; 3],
+                glow: [0.0; 3],
+                open: [0.0; 3],
+                hidden,
+            };
+            return Surface::new(&packed, &v(self, &packed), spot, &alone);
+        };
+        let own = worked_out(&mixture.given(), &[], &packed.values, spot);
+        let color = |slot: Slot| -> P { std::array::from_fn(|k| sane(own[slot.0 as usize + k], 0.0, MOST_LIGHT)) };
+        let shares: Vec<P> = (0..mixture.parts.len()).map(|k| color(Slot(3 * k as u8))).collect();
+        let sum: f64 = shares.iter().map(|s| mean(*s)).sum();
+        let mut mixed = Mixed {
+            much: [0.0; 3],
+            glow: color(MIXED_GLOW),
+            open: color(MIXED_OPEN),
+            hidden,
+        };
+        let (mut part, mut left) = (0, spot.pick * sum);
+        for (k, share) in shares.iter().enumerate().filter(|(_, s)| mean(**s) > 0.0) {
+            (part, mixed.much) = (k, scaled(*share, sum / mean(*share)));
+            if left < mean(*share) {
+                break;
+            }
+            left -= mean(*share);
+        }
+        match mixture.parts.get(part) {
+            Some(p) => Surface::new(&packed.parts[part], &v(&p.of, &packed.parts[part]), spot, &mixed),
+            None => Surface::new(&packed, &own, spot, &mixed),
+        }
     }
 }
 
+/// What a mixture does beside the part that answers.
+struct Mixed {
+    /// What all the part does is multiplied by this.
+    much: P,
+    glow: P,
+    open: P,
+    hidden: bool,
+}
+
+/// Light in steps: Blender's Toon.
+#[derive(Clone, Copy, Debug)]
+struct Steps {
+    /// The angle up to which all light comes, and how much further some does.
+    whole: f64,
+    soft: f64,
+    around: P,
+}
+
+impl Steps {
+    fn widest(&self) -> f64 {
+        (self.whole + self.soft).min(PI / 2.0)
+    }
+
+    fn chance(&self) -> f64 {
+        1.0 / (2.0 * PI * (1.0 - self.widest().cos()).max(1.0e-6))
+    }
+
+    fn gives(&self, to: P) -> f64 {
+        let angle = dot(self.around, to).clamp(-1.0, 1.0).acos();
+        match angle {
+            a if a <= self.whole => 1.0,
+            a if a < self.widest() => 1.0 - (a - self.whole) / self.soft,
+            _ => 0.0,
+        }
+    }
+
+    fn way(&self, beside: P, u: [f64; 2]) -> P {
+        let z = 1.0 - u[0] * (1.0 - self.widest().cos());
+        let (r, (sin, cos)) = ((1.0 - z * z).max(0.0).sqrt(), (2.0 * PI * u[1]).sin_cos());
+        Facets::new(self.around, beside, [1.0; 2]).outward([r * cos, r * sin, z])
+    }
+}
+
+/// Light that the surface itself has just begun to see can't yet be all there on a bump that faces it: see shaders/material.slang.
+fn grazes(up: P, n: P, to: P) -> f64 {
+    let (d, c) = (dot(up, n).abs(), dot(up, to).abs());
+    if d >= 0.999999 || c >= 1.0 {
+        return 1.0;
+    }
+    if c < 1.0e-6 {
+        return 0.0;
+    }
+    let a2 = (0.125 * (1.0 / (d * d) - 1.0)).clamp(0.0, 1.0);
+    2.0 / (1.0 + (1.0 + a2 * (1.0 / (c * c) - 1.0)).sqrt())
+}
+
 impl Surface {
-    fn new(m: &Packed, v: &[f64; SLOTS], spot: &Spot) -> Surface {
+    fn new(m: &Packed, v: &[f64; LOOK_SLOTS], spot: &Spot, mixed_in: &Mixed) -> Surface {
         let t = tables();
         let open_pbr = m.flags & flags::OPEN_PBR != 0;
         let thin = m.flags & flags::THIN != 0;
@@ -503,14 +599,18 @@ impl Surface {
         };
 
         // which way it faces with its bumps
-        let outward = if spot.inside { scaled(spot.up, -1.0) } else { spot.up };
-        let bumped = |slope: P| {
-            let along = plus(slope, scaled(outward, -dot(slope, outward)));
-            let n = unit(plus(outward, scaled(along, -1.0)));
-            lifted(spot.up, spot.eye, if spot.inside { scaled(n, -1.0) } else { n })
+        let bumped = |given: P, slope: P| {
+            let n = if dot(given, given) > 1.0e-12 {
+                unit(given)
+            } else {
+                spot.up
+            };
+            let slope = scaled(slope, if spot.inside { -1.0 } else { 1.0 });
+            let along = plus(slope, scaled(spot.up, -dot(slope, spot.up)));
+            lifted(spot.up, spot.eye, unit(plus(n, scaled(along, -1.0))))
         };
-        o.n = bumped(way(Slot::SLOPE));
-        let coat_n = bumped(way(Slot::COAT_SLOPE));
+        o.n = bumped(way(Slot::NORMAL), way(Slot::SLOPE));
+        let coat_n = bumped(way(Slot::COAT_NORMAL), way(Slot::COAT_SLOPE));
         let place = spot.place;
         let brushed = way(Slot::TANGENT);
         let tangent = if dot(brushed, brushed) > 0.0 {
@@ -529,9 +629,13 @@ impl Surface {
 
         // the top layers. `left` is the light that gets below them
         let holes = share(Slot::ALPHA);
-        let hidden = m.flags & flags::HIDDEN_BACK != 0 && spot.inside && spot.seen;
-        let mut left = if hidden { [0.0; 3] } else { [holes; 3] };
-        o.open = each(left, |l| 1.0 - l);
+        let hidden = mixed_in.hidden && spot.inside && spot.seen;
+        let mut left = [0.0; 3];
+        o.open = [1.0; 3];
+        if !hidden {
+            left = scaled(mixed_in.much, holes);
+            o.open = plus(scaled(mixed_in.much, 1.0 - holes), mixed_in.open);
+        }
 
         let coat = share(Slot::COAT);
         let fuzz = share(Slot::SHEEN);
@@ -566,6 +670,9 @@ impl Surface {
             left = both(left, times(color, each(all, |a| 1.0 - a)), |l, c| l * mix(1.0, c, coat));
         }
         o.glow = times(three(Slot::EMISSION, MOST_LIGHT), left);
+        if !hidden {
+            o.glow = plus(o.glow, mixed_in.glow);
+        }
 
         // what all of the rest shares
         let base = scaled(three(Slot::BASE_COLOR, MOST_LIGHT), share(Slot::BASE_WEIGHT));
@@ -687,7 +794,12 @@ impl Surface {
                 } else {
                     scaled(much, t.glass(alpha, cos, o.glass_ior))
                 };
-                o.glass_off = times(more, if spot.inside { [1.0; 3] } else { off });
+                o.whole = m.flags & flags::NO_REFLECTION != 0;
+                o.glass_off = match (o.whole, spot.inside) {
+                    (true, _) => [0.0; 3],
+                    (_, true) => more,
+                    _ => times(more, off),
+                };
                 o.glass_through = times(more, tints);
             }
             left = scaled(left, 1.0 - through);
@@ -718,11 +830,19 @@ impl Surface {
             flat = plus(flat, scattered);
         }
         o.flat = flat;
+        if m.flags & (flags::TOON | flags::TOON_SHINE) != 0 {
+            let mirrored = plus(scaled(o.n, 2.0 * dot(o.n, spot.eye)), scaled(spot.eye, -1.0));
+            o.steps = Some(Steps {
+                whole: (share(Slot::ROUGHNESS) * PI / 2.0).max(1.0e-3),
+                soft: coat_rough * PI / 2.0,
+                around: if m.flags & flags::TOON != 0 { o.n } else { mirrored },
+            });
+        }
         o.grain = Grain::new(grain, mixed(color, under_color, under), cos);
 
         // how often a path goes each way: by how much light it is likely to bring
         let not_none = |x: f64| if o.facets.sharp() { x } else { x.clamp(0.1, 0.9) };
-        let f = clear(t, &o.glass_film, cos, or_one(o.glass_ior), o.glass_f0);
+        let f = o.off_glass(t, cos);
         let off = mean(times(o.metal, metals(t, &o.film, cos, o.metal_f0, o.metal_bend)))
             + mean(times(o.shine, clear(t, &o.film, cos, or_one(o.shine_ior), o.shine_f0)))
             + mean(times(o.glass_off, each(f, not_none)))
@@ -742,6 +862,14 @@ impl Surface {
             o.parts = o.parts.map(|p| p / sum);
         }
         o
+    }
+
+    /// Of the light on glass, for light that meets its facets so far aslant.
+    fn off_glass(&self, t: &Tables, cos: f64) -> P {
+        match self.whole {
+            true => [0.0; 3],
+            false => clear(t, &self.glass_film, cos, or_one(self.glass_ior), self.glass_f0),
+        }
     }
 
     /// What goes off the facets, for light that meets them so far aslant.
@@ -814,8 +942,20 @@ impl Surface {
             }
             let slant = dot(self.n, to);
             if slant > 0.0 {
-                let f = times(self.flat, self.grain.gives(self.n, self.eye, to));
-                add(FLAT, f, slant / PI);
+                match &self.steps {
+                    Some(steps) if steps.gives(to) > 0.0 => {
+                        add(
+                            FLAT,
+                            scaled(self.flat, steps.chance() * steps.gives(to)),
+                            steps.chance(),
+                        );
+                    }
+                    Some(_) => {}
+                    None => {
+                        let f = times(self.flat, self.grain.gives(self.n, self.eye, to));
+                        add(FLAT, scaled(f, grazes(self.up, self.n, to)), slant / PI);
+                    }
+                }
             }
         } else {
             let w = self.facets.inward(to);
@@ -826,9 +966,7 @@ impl Surface {
                 && eye[2] > 0.0
                 && let Some((f, p, cos)) = through_facets(self.facets.alpha, eye, w, self.glass_ior)
             {
-                let on = each(clear(t, &self.glass_film, cos, self.glass_ior, self.glass_f0), |f| {
-                    1.0 - f
-                });
+                let on = each(self.off_glass(t, cos), |f| 1.0 - f);
                 add(GLASS, scaled(times(self.glass_through, on), f), p);
             }
             let mirrored = plus(to, scaled(self.n, -2.0 * dot(self.n, to)));
@@ -839,7 +977,7 @@ impl Surface {
                     add(PANE, scaled(self.behind, f), p);
                 }
                 let f = times(self.flat_behind, self.grain.gives(self.n, self.eye, mirrored));
-                add(FLAT_BEHIND, f, slant / PI);
+                add(FLAT_BEHIND, scaled(f, grazes(self.up, self.n, to)), slant / PI);
             }
         }
         (sum, chances)
@@ -928,9 +1066,7 @@ impl Surface {
                 );
                 let to = unit(self.facets.outward(to));
                 if self.glass_sharp() {
-                    let on = each(clear(t, &self.glass_film, cos, self.glass_ior, self.glass_f0), |f| {
-                        1.0 - f
-                    });
+                    let on = each(self.off_glass(t, cos), |f| 1.0 - f);
                     return (dot(self.up, to) < 0.0).then(|| sure(to, times(self.glass_through, on)))?;
                 }
                 to
@@ -943,7 +1079,10 @@ impl Surface {
                 plus(to, scaled(self.n, -2.0 * dot(self.n, to)))
             }
             _ => {
-                let to = Facets::new(self.n, self.facets.x, [1.0; 2]).outward(evenly());
+                let to = match &self.steps {
+                    Some(steps) if part == FLAT => steps.way(self.facets.x, u),
+                    _ => Facets::new(self.n, self.facets.x, [1.0; 2]).outward(evenly()),
+                };
                 if part == FLAT {
                     to
                 } else {
@@ -1044,63 +1183,56 @@ fn lifted(up: P, eye: P, n: P) -> P {
     unit(plus(scaled(x, (1.0 - z2).sqrt()), scaled(up, z2.sqrt())))
 }
 
-/// All numbers of a material at a place, after its instructions.
-fn worked_out(m: &Packed, list: &[Instruction], spot: &Spot) -> [f64; SLOTS] {
-    let mut v = [0.0; SLOTS];
-    v.iter_mut().zip(&m.values).for_each(|(to, x)| *to = f64::from(*x));
-    let three = |v: &[f64; SLOTS], at: usize| -> P { std::array::from_fn(|k| v[at + k]) };
-    for i in list {
-        let (into, f) = (i.into as usize, i.from.map(usize::from));
-        let (a, b, c) = (v[f[0]], v[f[1]], v[f[2]]);
-        const DOES: [Does; 12] = [
-            Does::Copy,
-            Does::Add,
-            Does::Multiply,
-            Does::Mix,
-            Does::Smooth,
-            Does::Least,
-            Does::Most,
-            Does::Exp,
-            Does::Power,
-            Does::Place,
-            Does::Noise,
-            Does::Relief,
-        ];
-        v[into] = match DOES[i.does as usize] {
-            Does::Copy => a,
-            Does::Add => a + b,
-            Does::Multiply => a * b,
-            Does::Mix => mix(a, b, c),
-            Does::Smooth => {
-                let s = sane((a - b) / (c - b), 0.0, 1.0);
-                s * s * (3.0 - 2.0 * s)
-            }
-            Does::Least => a.min(b),
-            Does::Most => a.max(b),
-            Does::Exp => a.min(80.0).exp(),
-            Does::Power => a.max(0.0).powf(b),
-            Does::Place => {
-                v[into + 1] = spot.place[1];
-                v[into + 2] = spot.place[2];
-                spot.place[0]
-            }
-            Does::Noise | Does::Relief => {
-                let (scale, offset) = (three(&v, f[1]), three(&v, f[2]));
-                let at = plus(times(three(&v, f[0]), scale), offset);
-                let octaves = sane(v[f[3]], 0.0, OCTAVES_MOST as f64) as usize;
-                let is_relief = i.does == Does::Relief as u8;
-                let (high, slope, lost) = octaves_of(at, scale, octaves, v[f[4]], spot, is_relief);
-                if is_relief {
-                    let much = v[f[5]];
-                    for k in 0..3 {
-                        v[into + k] += slope[k] * much;
-                        v[Slot::LOST.0 as usize + k] += lost[k] * much * much;
-                    }
-                    continue;
-                }
-                high
-            }
-        };
+/// What formulas read here. The space is that of the form's axes, so the object is as large and turned as the form. The path has not
+/// come off anything before.
+fn known(name: &str, spot: &Spot) -> Vec<f32> {
+    let yes = |yes: bool| vec![f64::from(u8::from(yes))];
+    let all = match name {
+        "P" | "sh_own" | "obj_own" => spot.place.to_vec(),
+        "N" | "sh_ng" => spot.up.to_vec(),
+        "sh_view" => spot.eye.to_vec(),
+        "sh_step" => vec![spot.wide],
+        "sh_back" => yes(spot.inside),
+        "sh_camera" => yes(spot.seen),
+        _ => vec![0.0; KNOWN.iter().find(|k| k.0 == name).map_or(3, |k| k.2.size())],
+    };
+    all.into_iter().map(|x| x as f32).collect()
+}
+
+/// All numbers of a look at a place, those that formulas give as `geometry` works them out.
+fn worked_out(given: &[(Slot, Formula)], reliefs: &[Relief], look: &[f32], spot: &Spot) -> [f64; LOOK_SLOTS] {
+    let mut v: [f64; LOOK_SLOTS] = std::array::from_fn(|k| f64::from(look[k]));
+    let numbers: Vec<Formula> = given.iter().map(|(_, f)| f.clone()).collect();
+    let places = reliefs.iter().map(|r| r.place.sized(3));
+    let all: Vec<Formula> = numbers.into_iter().chain(places).collect();
+    let ready = at_a_surface(&all);
+    let reads: Vec<Vec<f32>> = (0..ready.attributes())
+        .map(|which| known(ready.attribute(which).unwrap_or_default(), spot))
+        .collect();
+    let reads: Vec<Numbers> = reads
+        .iter()
+        .map(|x| Numbers {
+            numbers: x,
+            size: x.len(),
+        })
+        .collect();
+    let made = ready.run(0, 1, 1, &reads);
+    let (numbers, places) = made.split_at(given.len());
+    for ((slot, _), x) in given.iter().zip(numbers) {
+        v[slot.0 as usize] = f64::from(x[0]);
+    }
+    for (relief, place) in reliefs.iter().zip(places) {
+        let single = |x: V3| x.map(f64::from);
+        let (slope, lost) = relief_at(
+            relief,
+            std::array::from_fn(|k| f64::from(place[k])),
+            single(relief.scale),
+            spot,
+        );
+        for k in 0..3 {
+            v[Slot::SLOPE.0 as usize + k] += slope[k];
+            v[Slot::LOST.0 as usize + k] += lost[k];
+        }
     }
     v
 }
@@ -1108,8 +1240,9 @@ fn worked_out(m: &Packed, list: &[Instruction], spot: &Spot) -> [f64; SLOTS] {
 /// How much the slope of the noise differs along one axis, squared, where a wave is 1 long.
 pub(crate) const NOISE_SLOPE: f64 = 0.48;
 
-/// The octaves of a noise: what they come to, their slopes for a meter, and those of the ones that are too fine to see.
-fn octaves_of(at: P, scale: P, many: usize, rough: f64, spot: &Spot, fades: bool) -> (f64, P, P) {
+/// The slopes of a relief, and those of its octaves that are too fine to see.
+fn relief_at(relief: &Relief, place: P, scale: P, spot: &Spot) -> (P, P) {
+    let at = plus(times(place, scale), relief.offset.map(f64::from));
     // what the eye sees as one is an ellipse on the surface, longer the more aslant it looks
     let slant = dot(spot.eye, spot.up).max(0.05);
     let along = plus(spot.eye, scaled(spot.up, -dot(spot.eye, spot.up)));
@@ -1119,28 +1252,23 @@ fn octaves_of(at: P, scale: P, many: usize, rough: f64, spot: &Spot, fades: bool
     let across = beside(spot.up);
     let other = cross(spot.up, across);
     let wide = spot.wide * (long(along) + long(across).max(long(other))).sqrt();
-    let (mut sum, mut slope, mut lost) = (0.0, [0.0; 3], [0.0; 3]);
-    let (mut much, mut fine) = (1.0, 1.0);
-    for _ in 0..many {
-        let seen = if fades {
-            let s = sane((wide * fine - 0.25) / 0.75, 0.0, 1.0);
-            1.0 - s * s * (3.0 - 2.0 * s)
-        } else {
-            1.0
-        };
+    let (mut slope, mut lost) = ([0.0; 3], [0.0; 3]);
+    let (mut much, mut fine) = (f64::from(relief.high), 1.0);
+    for _ in 0..relief.octaves.min(8) {
+        let s = sane((wide * fine - 0.25) / 0.75, 0.0, 1.0);
+        let seen = 1.0 - s * s * (3.0 - 2.0 * s);
         if seen > 0.0 {
-            let (n, d) = noise(scaled(at, fine));
-            sum += much * seen * n;
+            let (_, d) = noise(scaled(at, fine));
             slope = plus(slope, scaled(times(d, scale), much * fine * seen));
         }
         lost = plus(
             lost,
             each(scale, |s| NOISE_SLOPE * (s * much * fine).powi(2) * (1.0 - seen * seen)),
         );
-        much *= rough;
+        much *= f64::from(relief.roughness);
         fine *= 2.0;
     }
-    (sum, slope, lost)
+    (slope, lost)
 }
 
 /// Perlin's noise as Blender has it, and its slopes.
@@ -1205,10 +1333,10 @@ fn hash([kx, ky, kz]: [u32; 3]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::{Look, Noise, OpenPbr, Principled};
+    use crate::material::{Lobe, Look, Mixture, OpenPbr, Part, Principled};
     use crate::placed::{SubjectThere, sent};
     use crate::subject::{Form, Rows, Subject, Thing};
-    use orrastra_field::V3;
+    use orrastra_geometry::{Fractal, Math, MathTwo, RowMath, ValueKind};
     use orrastra_gpu::{Buffer, Card, Compute, Memory, Turns};
 
     /// White things in a white room can't be told from the room: no layer makes light, and none loses more than is said here. Brushed metal
@@ -1410,6 +1538,7 @@ mod tests {
                     wide: 0.0,
                     inside,
                     seen: true,
+                    pick: 0.0,
                 };
                 let (surface, mut dice, many) = (m.at(&spot), Dice(3), 60000);
                 let light = (0..many)
@@ -1434,6 +1563,7 @@ mod tests {
         inside: u32,
         u: [f32; 2],
         which: f32,
+        pick: f32,
     });
 
     crate::paths::shared!(Answer {
@@ -1552,29 +1682,71 @@ mod tests {
             })
         }
         fn material(&mut self) -> Material {
+            if self.number() < 0.7 {
+                return self.one_material();
+            }
+            let parts = (0..=(self.number() * 4.0) as u32).map(|_| Part {
+                much: match self.number() {
+                    x if x < 0.2 => 0.0.into(),
+                    x if x < 0.6 => Formula::number(x),
+                    x => Formula::fixed(&[x, 0.2, 0.7], ValueKind::Color),
+                },
+                of: self.one_material(),
+            });
+            let parts = parts.collect();
+            let color = || Formula::fixed(&[0.5, 0.3, 0.1], ValueKind::Color);
+            let mixture = Mixture {
+                parts,
+                open: Some(color()),
+                glow: Some(color()),
+            };
+            Material {
+                mixture: Some(mixture),
+                hidden_back: self.number() < 0.1,
+                ..Material::new(Look::Principled(Principled::default()))
+            }
+        }
+        fn one_material(&mut self) -> Material {
             let mut m = Material::new(self.look());
             m.hidden_back = self.number() < 0.1;
+            m.lobe = match (self.number() * 10.0) as u32 {
+                0 => Lobe::Refraction,
+                1 => Lobe::Toon,
+                2 => Lobe::ToonShine,
+                _ => Lobe::All,
+            };
+            if self.number() < 0.3 {
+                let way = |name| Formula::attribute(name, ValueKind::Vector, [0.0; 3]);
+                m.set(Slot::NORMAL, way("sh_ng") + way("sh_view") * self.number());
+                m.set(Slot::COAT_NORMAL, way("sh_ng") - way("sh_view") * 0.5);
+            }
             if self.number() < 0.5 {
-                let i = &mut m.instructions;
-                let place = i.place();
-                let mut noise = Noise {
-                    scale: std::array::from_fn(|_| self.between(1.0, 60.0)),
-                    offset: std::array::from_fn(|_| self.between(0.0, 9.0)),
-                    octaves: self.between(1.0, 9.0) as u32,
-                    roughness: self.between(0.2, 0.8),
-                };
-                i.relief(place, &noise, self.between(0.0, 0.01));
-                noise.scale = noise.scale.map(|s| s * 0.1);
-                let n = i.noise(place, &noise);
-                let (a, b) = (i.smooth(n, -0.3, 0.3), i.number(0.7));
-                let c = i.exp(n);
-                let (c, d) = (i.times(c, b), i.plus(a, n));
-                let (d, e) = (i.most(d, a), i.power(a, b));
-                let d = i.least(d, b);
-                let f = i.mix(a, c, b);
-                i.set_three(Slot::BASE_COLOR, [c, d, e]);
-                i.set(Slot::ROUGHNESS, a);
-                i.set(Slot::ALPHA, f);
+                let place = Formula::attribute("sh_own", ValueKind::Vector, [0.0; 3]);
+                let scale: V3 = std::array::from_fn(|_| self.between(1.0, 60.0));
+                let offset = std::array::from_fn(|_| self.between(0.0, 9.0));
+                let (octaves, roughness) = (self.between(1.0, 9.0) as u32, self.between(0.2, 0.8));
+                m.reliefs.push(Relief {
+                    place: place.clone(),
+                    scale,
+                    offset,
+                    octaves,
+                    roughness,
+                    high: self.between(0.0, 0.01),
+                });
+                let far = |v: V3| Formula::vector(v.map(f64::from));
+                let at = &place * far(scale.map(|s| s * 0.1)) + far(offset);
+                let layers = [f64::from(octaves), f64::from(roughness), 2.0, 0.0, 0.0, 0.0].map(Formula::number);
+                let from: Vec<&Formula> = layers.iter().chain([&at]).collect();
+                let n = Formula::rows(RowMath::Noise(Fractal::Fbm, false), &from, ValueKind::Number);
+                let a = ((&n + 0.3) / 0.6).max(0.0).min(1.0);
+                let c = n.math(Math::Exponent) * 0.7;
+                let d = (&a + &n).max(&a).min(0.7);
+                m.set(
+                    Slot::BASE_COLOR,
+                    Formula::join([c.clone(), d, a.with(MathTwo::Power, 0.7)]),
+                );
+                m.set(Slot::ALPHA, &a + (c - &a) * 0.7);
+                m.set(Slot::ROUGHNESS, a);
             }
             m
         }
@@ -1583,7 +1755,7 @@ mod tests {
     fn ask(card: &std::sync::Arc<Card>, materials: Vec<Material>, place: Rows, questions: &[Question]) -> Vec<Answer> {
         let mut turns = Turns::new(card).unwrap();
         let first = crate::programs::First::new(card, true).unwrap();
-        let program = Compute::new(card, orrastra_gpu::code!("surfaces"), "ask").unwrap();
+        let program = Compute::new(card, orrastra_gpu::code!("surfaces_formulas"), "ask").unwrap();
         let form = crate::trials::recipe(&[(crate::trials::block([1.0; 3]), orrastra_field::Join::Add)]);
         let subject = Subject {
             forms: vec![std::sync::Arc::new(Form::recipe(&form, 4).unwrap().unwrap())],
@@ -1592,6 +1764,7 @@ mod tests {
                 place,
                 material: 0,
                 id: 0,
+                object: 0,
             }],
             materials,
             ..Default::default()
@@ -1617,7 +1790,6 @@ mod tests {
         answers.read()
     }
 
-    /// The card's answers are those of this file, for materials nobody would make, on a thing that is turned and small.
     /// White things of all kinds, mixed by chance: none gives more than it gets. (Of many more, about one in 5000 does, by up to a fifth and
     /// near grazing, as the tables are for one lobe at a time.)
     #[test]
@@ -1649,6 +1821,7 @@ mod tests {
                 wide: 0.0,
                 inside: dice.number() < 0.4,
                 seen: true,
+                pick: 0.0,
             };
             let m = Material::new(look);
             let (surface, many) = (m.at(&spot), 2000.0);
@@ -1662,6 +1835,58 @@ mod tests {
             }
             let grain = squares.sqrt() / many;
             assert!(light < 1.05 + 4.0 * grain, "{m:?} from {cos}: {light}");
+        }
+    }
+
+    /// However many parts answer in turn, all together they give what each gives by itself, as often as there is of it.
+    #[test]
+    fn a_mixture_is_the_sum_of_its_parts() {
+        let mut dice = Dice(5);
+        for _ in 0..40 {
+            let parts: Vec<(P, Material)> = (0..3)
+                .map(|_| ([dice.number(), dice.number(), dice.number()], dice.one_material()))
+                .collect();
+            let part = |(much, of): &(P, Material)| Part {
+                much: Formula::fixed(much, ValueKind::Color),
+                of: of.clone(),
+            };
+            let all = Material {
+                mixture: Some(Mixture {
+                    parts: parts.iter().map(part).collect(),
+                    open: Some(0.25.into()),
+                    glow: Some(0.5.into()),
+                }),
+                ..Material::plain([0.0; 3])
+            };
+            let mut spot = Spot {
+                place: [0.3, 0.2, 0.0],
+                up: [0.0, 0.0, 1.0],
+                eye: unit([0.4, 0.1, 0.5]),
+                wide: 0.0,
+                inside: false,
+                seen: true,
+                pick: 0.0,
+            };
+            let to = unit([dice.number() - 0.5, dice.number() - 0.5, dice.number() - 0.3]);
+            let told = |s: &Surface| [s.gives(to).0, s.glow, s.open];
+            let mut wants = [[0.0; 3], [0.5; 3], [0.25; 3]];
+            for (much, of) in &parts {
+                let of = Material {
+                    hidden_back: false,
+                    ..of.clone()
+                };
+                let own = told(&of.at(&spot));
+                wants = std::array::from_fn(|i| plus(wants[i], times(*much, own[i])));
+            }
+            let (mut sum, many) = ([[0.0; 3]; 3], 2000);
+            for i in 0..many {
+                spot.pick = (f64::from(i) + 0.5) / f64::from(many);
+                let own = told(&all.at(&spot));
+                sum = std::array::from_fn(|k| plus(sum[k], scaled(own[k], 1.0 / f64::from(many))));
+            }
+            for (sum, wants) in sum.iter().flatten().zip(wants.iter().flatten()) {
+                assert!((sum - wants).abs() < 0.01 * (1.0 + wants), "{sum} for {wants}");
+            }
         }
     }
 
@@ -1681,6 +1906,7 @@ mod tests {
                 wide: 0.0,
                 inside: dice.number() < 0.4,
                 seen: true,
+                pick: dice.number(),
             };
             let surface = m.at(&spot);
             let narrow = |parts: &[usize], alpha: [f64; 2]| {
@@ -1734,6 +1960,7 @@ mod tests {
         assert!(tried > 50 && off == 0);
     }
 
+    /// The card's answers are those of this file, for materials nobody would make, on a thing that is turned and small.
     #[test]
     fn the_card_answers_the_same() {
         let card = std::sync::Arc::new(Card::open(None).unwrap());
@@ -1760,6 +1987,7 @@ mod tests {
                 wide: 0.03 * some.number().powi(3),
                 inside: some.number() < 0.4,
                 seen: true,
+                pick: some.number(),
             };
             let single = |v: P| v.map(|x| x as f32);
             let question = Question {
@@ -1772,6 +2000,7 @@ mod tests {
                 inside: spot.inside.into(),
                 u: [some.number() as f32, some.number() as f32],
                 which: some.number() as f32,
+                pick: spot.pick as f32,
             };
             spots.push((spot, to));
             questions.push(question);
@@ -1806,7 +2035,21 @@ mod tests {
             } else if flags & flags::OPEN_SHADOWS == 0 {
                 [0.0; 3]
             } else {
-                m.at(&Spot { seen: false, ..*spot }).open
+                // a shadow ray is told of all parts at once, unless one is clear
+                let unseen = Spot { seen: false, ..*spot };
+                match m.mixture.as_ref().filter(|_| flags & flags::THIN == 0) {
+                    Some(all) => all.parts.iter().fold([0.5, 0.3, 0.1], |sum, part| {
+                        let only = Material {
+                            mixture: Some(Mixture {
+                                parts: vec![part.clone()],
+                                ..Default::default()
+                            }),
+                            ..m.clone()
+                        };
+                        plus(sum, only.at(&unseen).open)
+                    }),
+                    None => m.at(&unseen).open,
+                }
             };
             wrong(2, near(open, a.open, 0.001), format!("{open:?} {:?}", a.open));
             wrong(
@@ -1820,6 +2063,261 @@ mod tests {
         }
         println!("{off:?} of {}", questions.len());
         assert!(off.iter().all(|o| *o * 1000 < questions.len()));
+    }
+
+    /// Everything a formula can do comes out on the card as `geometry` works it out, whose answers are held to Blender's. In the glow, which
+    /// is never below 0: so each number goes there twice, once turned round.
+    #[test]
+    fn formulas_are_worked_out_on_the_card() {
+        use orrastra_geometry::{BitMath, Compare, Dots, Feature, Metric, Picture, VoronoiPart, Wrap};
+        let place = Formula::attribute("sh_own", ValueKind::Vector, [0.0; 3]);
+        let [x, y, z] = place.picks();
+        let mut all: Vec<(String, Formula)> = vec![];
+        let far = &x * 7.0;
+        use Math::*;
+        for how in [
+            Negate, Absolute, Sign, Floor, Ceil, Round, Fraction, Root, Exponent, Logarithm, Sine, Cosine, Tangent,
+            Arcsine, Arccosine, Arctangent,
+        ] {
+            all.push((format!("{how:?}"), far.math(how)));
+        }
+        use MathTwo as Two;
+        let two = [
+            Two::Add,
+            Two::Subtract,
+            Two::Multiply,
+            Two::Divide,
+            Two::Minimum,
+            Two::Maximum,
+            Two::Power,
+            Two::Modulo,
+            Two::Arctangent,
+        ];
+        for how in two {
+            all.push((format!("{how:?}"), far.with(how, (&y * 2.0).abs())));
+        }
+        use Compare as Is;
+        let (a, b) = (far.math(Round), (&y * 7.0).math(Round));
+        for how in [
+            Is::Less,
+            Is::LessEqual,
+            Is::Greater,
+            Is::GreaterEqual,
+            Is::Equal,
+            Is::NotEqual,
+            Is::And,
+            Is::Or,
+        ] {
+            all.push((format!("{how:?}"), a.is(how, &b).choose(&x, &y)));
+        }
+        let whole = |f: &Formula| (f * 40.0).math(Round);
+        use BitMath as Bits;
+        let bits = [
+            Bits::And,
+            Bits::Or,
+            Bits::ExclusiveOr,
+            Bits::Not,
+            Bits::Shift,
+            Bits::Rotate,
+            Bits::GreatestDivisor,
+            Bits::LeastMultiple,
+        ];
+        for how in bits {
+            all.push((
+                format!("{how:?}"),
+                Formula::rows(RowMath::Bits(how), &[&whole(&x), &whole(&y)], ValueKind::Whole),
+            ));
+        }
+        let power = Formula::rows(RowMath::Bits(Bits::Power), &[&a, &b], ValueKind::Whole);
+        all.push(("whole power".into(), power));
+        let mut row = |name: String, how: RowMath, from: &[&Formula], kind: ValueKind| {
+            all.push((name, Formula::rows(how, from, kind)));
+        };
+        row("Random".into(), RowMath::Random, &[&whole(&x)], ValueKind::Number);
+        let number = |x: f64| Formula::number(x);
+        // each texture in all its dimensions; in one, Blender reads W
+        for many in 1..=4 {
+            let at = Formula::together(&[&x * 9.0, &y * 9.0, &z * 9.0, &x * 5.0 + 3.0][..many]);
+            row(format!("White {many}"), RowMath::White, &[&at], ValueKind::Number);
+            row(
+                format!("White color {many}"),
+                RowMath::WhiteColor,
+                &[&at],
+                ValueKind::Color,
+            );
+            for kind in [
+                Fractal::Fbm,
+                Fractal::Multifractal,
+                Fractal::Hybrid,
+                Fractal::Ridged,
+                Fractal::Hetero,
+            ] {
+                for (detail, much, normalize) in [(2.6, 0.0, true), (3.0, 0.7, false)] {
+                    let layers = [detail, 0.6, 2.1, 0.8, 1.2, much].map(number);
+                    let from: Vec<&Formula> = layers.iter().chain([&at]).collect();
+                    let name = format!("{kind:?} {many} {much}");
+                    row(name.clone(), RowMath::Noise(kind, normalize), &from, ValueKind::Number);
+                    row(
+                        name + " color",
+                        RowMath::NoiseColor(kind, normalize),
+                        &from,
+                        ValueKind::Color,
+                    );
+                }
+            }
+            for feature in [Feature::F1, Feature::F2, Feature::SmoothF1] {
+                for metric in [
+                    Metric::Euclidean,
+                    Metric::Manhattan,
+                    Metric::Chebychev,
+                    Metric::Minkowski,
+                ] {
+                    for (part, size) in [
+                        (VoronoiPart::Distance, 1),
+                        (VoronoiPart::Color, 3),
+                        (VoronoiPart::Place, 4),
+                    ] {
+                        let detail = if part == VoronoiPart::Color { 0.0 } else { 1.4 };
+                        let set = [2.0, detail, 0.6, 2.1, 0.7, 1.5, 0.9].map(number);
+                        let from: Vec<&Formula> = set.iter().chain([&at]).collect();
+                        let kind = if size == 1 {
+                            ValueKind::Number
+                        } else {
+                            ValueKind::Several(size)
+                        };
+                        let how = RowMath::Voronoi(feature, metric, part, size == 1);
+                        row(format!("{feature:?} {metric:?} {part:?} {many}"), how, &from, kind);
+                    }
+                }
+            }
+            for (detail, normalize) in [(0.0, true), (1.4, false)] {
+                let set = [detail, 0.6, 2.1, 0.9].map(number);
+                let from: Vec<&Formula> = set.iter().chain([&at]).collect();
+                row(
+                    format!("Edge {many} {detail}"),
+                    RowMath::VoronoiEdge(normalize),
+                    &from,
+                    ValueKind::Number,
+                );
+            }
+            row(
+                format!("Radius {many}"),
+                RowMath::VoronoiRadius,
+                &[&number(0.9), &at],
+                ValueKind::Number,
+            );
+            if many == 2 || many == 3 {
+                let set = [2.0, 0.6, 0.4, 0.3, -0.5, 0.8].map(number);
+                let from: Vec<&Formula> = set.iter().chain([&at]).collect();
+                row(format!("Gabor {many}"), RowMath::Gabor, &from, ValueKind::Vector);
+            }
+        }
+        let at = Formula::together(&[&x * 3.0, &y * 3.0]);
+        let wall = [0.05, 0.5, 0.1, 0.5, 0.25, 0.5, 0.7].map(number);
+        let from: Vec<&Formula> = wall.iter().chain([&at]).collect();
+        let how = RowMath::Brick {
+            offset_every: 2,
+            squash_every: 3,
+        };
+        row("Brick".into(), how, &from, ValueKind::Several(2));
+        for sides in [2.0, 5.0, 5.4] {
+            for much in [0.0, 0.4, 1.0] {
+                for normalize in [false, true] {
+                    let from = [&number(sides), &number(much), &at];
+                    let name = format!("Radial {sides} {much} {normalize}");
+                    row(name, RowMath::Radial(normalize), &from, ValueKind::Several(4));
+                }
+            }
+        }
+        row(
+            "Heat".into(),
+            RowMath::Heat,
+            &[&(&x * 9000.0 + 5000.0)],
+            ValueKind::Color,
+        );
+        let table = RowMath::table((0..40).map(|i| ((i * 7) % 11) as f32).collect());
+        row("Table".into(), table, &[&(&x + 0.5)], ValueKind::Number);
+        let bytes = (0..15).map(|i: u8| [i * 17, 255 - i * 9, i * 3, 200 + i]).collect();
+        let picture = |dots| std::sync::Arc::new(Picture::new(5, dots));
+        let dots = [
+            picture(Dots::Bytes {
+                all: bytes,
+                screen: true,
+            }),
+            picture(Dots::Reals(
+                (0..15).map(|i| [i as f32, -0.5, 7.0 / (i + 1) as f32, 1.0]).collect(),
+            )),
+        ];
+        for (i, one) in dots.iter().enumerate() {
+            for wrap in [Wrap::Repeat, Wrap::Extend, Wrap::Clip, Wrap::Mirror] {
+                for smooth in [false, true] {
+                    let how = RowMath::picture(one.clone(), wrap, smooth);
+                    row(
+                        format!("Picture {i} {wrap:?} {smooth}"),
+                        how,
+                        &[&at],
+                        ValueKind::Several(4),
+                    );
+                }
+            }
+        }
+
+        let mut materials = vec![];
+        let mut names = vec![];
+        for (name, f) in &all {
+            for k in 0..f.size() {
+                let one = f.pick(k);
+                let mut m = Material::plain([0.0; 3]);
+                m.set(Slot::EMISSION, Formula::join([one.clone(), -one, 0.0.into()]));
+                assert_eq!(m.wrong(), None, "{name}");
+                materials.push(m);
+                names.push(format!("{name}, number {k}"));
+            }
+        }
+        const PLACES: usize = 30;
+        let mut dice = Dice(4);
+        let spots: Vec<P> = (0..PLACES)
+            .map(|_| std::array::from_fn(|_| dice.number() - 0.5))
+            .collect();
+        let up = [0.0, 0.0, 1.0];
+        let question = |i: usize| Question {
+            own: spots[i % PLACES].map(|x| x as f32),
+            up,
+            eye: up,
+            to: up,
+            material: (i / PLACES) as u32,
+            ..Default::default()
+        };
+        let questions: Vec<_> = (0..materials.len() * PLACES).map(question).collect();
+        let place = std::array::from_fn(|r| std::array::from_fn(|c| if r == c { 1.0 } else { 0.0 }));
+        let card = std::sync::Arc::new(Card::open(None).unwrap());
+        let answers = ask(&card, materials.clone(), place, &questions);
+        let mut off = std::collections::BTreeMap::new();
+        for ((q, a), i) in questions.iter().zip(&answers).zip(0..) {
+            let which = i / PLACES;
+            let spot = Spot {
+                place: q.own.map(f64::from),
+                up: [0.0, 0.0, 1.0],
+                eye: [0.0, 0.0, 1.0],
+                wide: 0.0,
+                inside: false,
+                seen: true,
+                pick: 0.0,
+            };
+            let m = &materials[which];
+            let wants = worked_out(&m.given, &m.reliefs, &m.packed().values, &spot)[Slot::EMISSION.0 as usize];
+            let got = f64::from(a.glow[0]) - f64::from(a.glow[1]);
+            if (got - wants).abs() > 0.002 * (1.0 + wants.abs()) {
+                off.entry(which).or_insert_with(Vec::new).push((q.own, wants, got));
+            }
+        }
+        // where a texture jumps, one place in many may lie on the other side
+        let off: Vec<_> = off.iter().filter(|(_, all)| all.len() > 1).collect();
+        for (which, all) in &off {
+            println!("{}: {} places, {:?}", names[**which], all.len(), all[0]);
+        }
+        assert!(off.is_empty(), "{} of {} differ", off.len(), names.len());
+        assert_eq!(card.mistakes(), 0);
     }
 
     /// The part of a relief that is too fine to see becomes roughness by how steep the noise is.
@@ -1843,25 +2341,26 @@ mod tests {
         for slot in 0..crate::material::LOOK_SLOTS as u8 {
             for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, -1.0, 0.0, 1.0e-40] {
                 let mut m = dice.material();
-                m.instructions = Default::default();
-                let a = m.instructions.number(x);
-                let b = m.instructions.number(1.0);
-                let c = m.instructions.times(a, b);
-                m.instructions.set(Slot(slot), c);
+                (m.given, m.reliefs) = (vec![], vec![]);
+                // something that is worked out there, or it would be a constant
+                m.set(
+                    Slot(slot),
+                    Formula::attribute("sh_camera", ValueKind::Number, [0.0; 3]) * f64::from(x),
+                );
                 materials.push(m);
             }
         }
         // the noise of nothing and of too much
         for x in [f32::NAN, f32::INFINITY, 1.0e30] {
             let mut m = dice.material();
-            let place = m.instructions.place();
-            let noise = Noise {
+            m.reliefs.push(Relief {
+                place: Formula::vector([f64::from(x); 3]),
                 scale: [x; 3],
                 offset: [x; 3],
                 octaves: u32::MAX,
                 roughness: x,
-            };
-            m.instructions.relief(place, &noise, x);
+                high: x,
+            });
             materials.push(m);
         }
         let questions: Vec<_> = (0..materials.len() * 16)
@@ -1877,6 +2376,7 @@ mod tests {
                     material: (i / 16) as u32,
                     inside: u32::from(dice.number() < 0.5),
                     u: [dice.number() as f32, dice.number() as f32],
+                    pick: 0.0,
                     which: dice.number() as f32,
                 }
             })

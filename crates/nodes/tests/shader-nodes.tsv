@@ -1,0 +1,107 @@
+# Every shader node of Blender 5.3 (its name in scripts without ShaderNode, its name on screen), which node does its job here, and
+# what of it is not here. In [] is the setting that makes it that, with its choices. Made with dir(bpy.types).
+AddShader	Add Shader	look_mix[mode=add]
+AmbientOcclusion	Ambient Occlusion		not yet: it sends rays. Second half of piece 6
+Attribute	Attribute	value_attribute
+Background	Background		not yet: the world, piece 9
+Bevel	Bevel		not yet: it sends rays. Second half of piece 6
+Blackbody	Blackbody	value_blackbody
+BrightContrast	Brightness/Contrast	value_colour_adjust
+BsdfAnisotropic	Glossy BSDF	look_lobe[kind=glossy]
+BsdfDiffuse	Diffuse BSDF	look_lobe[kind=matt]
+BsdfGlass	Glass BSDF	look_lobe[kind=glass]
+BsdfHair	Hair BSDF		not yet: hair, piece 15
+BsdfHairPrincipled	Principled Hair BSDF		not yet: hair, piece 15
+BsdfMetallic	Metallic BSDF	look_lobe[kind=metal]	F82 with base and edge color. By refraction index and absorption: not yet, second half of piece 6
+BsdfPrincipled	Principled BSDF	look_surface
+BsdfRayPortal	Ray Portal BSDF		not yet: no piece has it so far. A ray would leave from another place
+BsdfRefraction	Refraction BSDF	look_lobe[kind=refraction]
+BsdfSheen	Sheen BSDF	look_lobe[kind=sheen]
+BsdfToon	Toon BSDF	look_lobe[kind=toon,toon_glossy]
+BsdfTranslucent	Translucent BSDF	look_lobe[kind=translucent]
+BsdfTransparent	Transparent BSDF	look_lobe[kind=transparent]
+Bump	Bump	look_bump
+CameraData	Camera Data	look_camera
+Clamp	Clamp	value_clamp
+CombineColor	Combine Color	value_combine[as=rgb,hsv,hsl]
+CombineXYZ	Combine XYZ	value_combine[as=vector]
+Displacement	Displacement	look_displace	Drawn as a bump. Real displacement: piece 11
+EeveeSpecular	Specular BSDF	look_surface	EEVEE only. The Principled BSDF says the same and more
+Emission	Emission	look_lobe[kind=glow]
+FloatCurve	Float Curve	value_curve
+Fresnel	Fresnel	look_fresnel
+Gamma	Gamma	value_colour_adjust
+Group	Group		A group of nodes, as everywhere in Orrastra
+HairInfo	Curves Info	curve_info	On curves. In the picture: piece 15
+Holdout	Holdout	look_lobe[kind=holdout]
+HueSaturation	Hue/Saturation/Value	value_colour_adjust
+Invert	Invert Color	value_colour_adjust
+LayerWeight	Layer Weight	look_fresnel
+LightAccumulation	Light Accumulation		not supported: EEVEE only
+LightEvaluation	Light Evaluation		not supported: EEVEE only
+LightFalloff	Light Falloff	look_falloff	Lamps that read it: piece 8
+LightInfo	Light Info		not supported: EEVEE only. The old app's Light Info comes with the lamps, piece 8
+LightIterInternalInput	Light Iter Internal Input		not supported: EEVEE only
+LightIterInternalOutput	Light Iter Internal Output		not supported: EEVEE only
+LightPath	Light Path	look_path	Portal depth and the depth of one kind of bounce that Blender has not split are 0
+MapRange	Map Range	value_range
+Mapping	Mapping	value_mapping
+Math	Math	value_math
+Mix	Mix	value_mix
+MixRGB	Mix (Legacy)	value_mix
+MixShader	Mix Shader	look_mix
+NewGeometry	Geometry	look_face + value_position	Parametric, Pointiness and Random Per Island: not yet, they need faces in the picture (piece 26)
+Normal	Normal	value_vector + value_vector_math	Its Dot is the dot product with a vector
+NormalMap	Normal Map	look_bump	By the way round the object's axis. By a UV map, DirectX's green and Blender's strength: second half of piece 6
+ObjectInfo	Object Info	look_object
+OutputAOV	AOV Output	look_pass	Kept in the material. Written into files: piece 24
+OutputLight	Light Output		not yet: lamps, piece 8
+OutputLineStyle	Line Style Output		not supported: Freestyle only
+OutputMaterial	Material Output	look_output	Or straight from a node to the material, in its settings
+OutputWorld	World Output		not yet: the world, piece 9
+ParticleInfo	Particle Info	value_attribute	Attributes of the points things are copied to. In the picture: piece 26
+PointInfo	Point Info	value_attribute	Attributes of points. In the picture: piece 26
+RGB	Color	value_colour
+RGBCurve	RGB Curves	value_curve
+RGBToBW	RGB to BW	value_separate
+RadialTiling	Radial Tiling	value_radial
+Raycast	Raycast		not yet: it sends rays. Second half of piece 6
+Script	Script	value_code	A formula, not OSL
+SeparateColor	Separate Color	value_separate[as=rgb,hsv,hsl]
+SeparateXYZ	Separate XYZ	value_separate[as=vector]
+ShaderToRGB	Shader to RGB		not supported: EEVEE only. The old app's Shader to RGB comes in the second half of piece 6
+ShadowRaycast	Shadow Raycast		not supported: EEVEE only
+Squeeze	Squeeze Value (Legacy)	value_math	A formula of three Math nodes
+SubsurfaceScattering	Subsurface Scattering	look_lobe[kind=subsurface]	Drawn as a matt surface. Light under it: piece 17
+Tangent	Tangent	look_face	Radial round Z. By a UV map: second half of piece 6
+TexBrick	Brick Texture	value_brick
+TexChecker	Checker Texture	value_checker
+TexCoord	Texture Coordinate	look_place	UV: once shapes with faces are in the picture (piece 26). From Instancer: piece 26
+TexEnvironment	Environment Texture		not yet: the world, piece 9
+TexGabor	Gabor Texture	value_gabor
+TexGradient	Gradient Texture	value_gradient
+TexIES	IES Texture	value_ies	For lamps, piece 8
+TexImage	Image Texture	value_image	In a material: second half of piece 6
+TexMagic	Magic Texture	value_magic
+TexNoise	Noise Texture	value_noise
+TexSky	Sky Texture		not yet: the sky, piece 9
+TexVoronoi	Voronoi Texture	value_voronoi
+TexWave	Wave Texture	value_wave
+TexWhiteNoise	White Noise Texture	value_white_noise
+UVAlongStroke	UV Along Stroke		not supported: Freestyle only
+UVMap	UV Map	look_place	Once shapes with faces are in the picture (piece 26)
+ValToRGB	Color Ramp	value_ramp
+Value	Value	value_number
+VectorCurve	Vector Curves	value_curve
+VectorDisplacement	Vector Displacement	look_displace	Drawn as a bump. Real displacement: piece 11
+VectorMath	Vector Math	value_vector_math
+VectorRotate	Vector Rotate	value_rotate_vector
+VectorTransform	Vector Transform	look_space
+VertexColor	Color Attribute	value_attribute
+VolumeAbsorption	Volume Absorption	look_volume	Kept in the material. Drawn: piece 14
+VolumeCoefficients	Volume Coefficients	look_volume	Kept in the material. Drawn: piece 14
+VolumeInfo	Volume Info	look_gas	Drawn: piece 14
+VolumePrincipled	Principled Volume	look_volume	Kept in the material. Drawn: piece 14
+VolumeScatter	Volume Scatter	look_volume	Kept in the material. Drawn: piece 14
+Wavelength	Wavelength	value_wavelength
+Wireframe	Wireframe	look_edge	On shapes with faces: piece 26

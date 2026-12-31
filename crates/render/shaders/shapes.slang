@@ -26,6 +26,7 @@ public struct Thing
     public uint form;
     public uint material;
     public uint id;              // what is given out for it
+    public uint object;          // which one it belongs to: see values.slang
 };
 
 // A box of our own tree. The nodes of a tree lie one after the other, a box before what is in it, so a walk is one number that only

@@ -79,6 +79,7 @@ fn subject(recipes: &[Recipe], things: Vec<(u32, Rows)>, sun: Sun) -> Result<Sub
         place,
         material: form,
         id: id as u32,
+        object: 0,
     };
     let color = |i: usize| [[0.6, 0.55, 0.5], [0.5, 0.35, 0.2], [0.3, 0.5, 0.3]][i % 3];
     Ok(Subject {
@@ -87,6 +88,7 @@ fn subject(recipes: &[Recipe], things: Vec<(u32, Rows)>, sun: Sun) -> Result<Sub
         materials: (0..recipes.len()).map(|i| Material::plain(color(i))).collect(),
         sun: Some(sun),
         sky: [0.4, 0.5, 0.7],
+        ..Default::default()
     })
 }
 

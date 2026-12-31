@@ -11,8 +11,8 @@ use orrastra_core::{
 use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
-    Constraint, DIMENSIONS, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User,
-    Value, color_settings, constraint_of, is_id, lengths, object_settings, unit_settings,
+    Constraint, DIMENSIONS, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene, Setting,
+    Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -23,7 +23,7 @@ use orrastra_ui::{
 use crate::Inside;
 use crate::cameras::camera_of;
 use crate::form::numeric;
-use crate::material::{is_offered, shown_choice};
+use crate::material::{NONE_PICKED, is_offered, shown_choice};
 use crate::messages::Help;
 use crate::names;
 use crate::nodes::shade;
@@ -175,6 +175,8 @@ pub(crate) enum Line<'a> {
     Wrong(String, Color),
     /// Which material an object has.
     Material(&'a Name, &'a Arc<Object>),
+    /// Which node gives a material its surface or its displacement.
+    Fed(&'a Name, &'a Material, &'static str),
     Gap,
 }
 
@@ -182,7 +184,7 @@ impl Line<'_> {
     fn height(&self) -> f32 {
         match self {
             Line::Head { .. } | Line::Rule(..) => 34.0,
-            Line::Set(..) | Line::More(..) | Line::Material(..) => 28.0,
+            Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Fed(..) => 28.0,
             Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
@@ -490,6 +492,13 @@ impl Inside {
             .iter()
             .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
         let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
+        // the node that says how its material looks, with its settings under those of the material
+        let material = object.and_then(|(_, o)| scene.materials().get(o.material()?));
+        let shader = material.and_then(|m| {
+            let node = m.fed(SURFACE)?.0;
+            scene.nodes().name(node).zip(scene.nodes().get(node))
+        });
+        let shader = shader.map(|(id, node)| (id, self.node_now(id, node), scene.title(id)));
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings).collect();
@@ -542,7 +551,7 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
-            self.material_part(ui, &mut lines, id, o, &scene, side.w - 36.0);
+            self.material_part(ui, &mut lines, (id, o), &scene, shader.as_ref(), side.w - 36.0);
             self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
@@ -671,6 +680,7 @@ impl Inside {
                         ui.say(Id::of(("line", i)), Role::Label, text, r, |_| {});
                     }
                     Line::Material(id, object) => self.material_row(ui, r, id, object.material()),
+                    Line::Fed(id, material, what) => self.fed_row(ui, r, id, material, what),
                     Line::Gap => {}
                 }
             }
@@ -1062,8 +1072,14 @@ impl Inside {
 
     /// Whether a wire brings what this setting would give.
     fn wired(&self, of: Of, s: &Setting) -> bool {
-        let Of::Node(id, ..) = of else { return false };
-        self.now.scene.wires_in(id).any(|w| w.into == s.id && !w.muted())
+        match of {
+            Of::Node(id, ..) => self.now.scene.wires_in(id).any(|w| w.into == s.id && !w.muted()),
+            Of::Material(_, material) => {
+                let node = material.fed(&s.id);
+                node.is_some_and(|(node, _)| self.now.scene.nodes().get(node).is_some())
+            }
+            _ => false,
+        }
     }
 
     /// How a setting with this unit is shown and typed.
@@ -1858,6 +1874,25 @@ impl Inside {
                 true,
             );
         }
+        if let Of::Material(_, material) = of
+            && matches!(s.kind, Kind::Number(_) | Kind::Color(_))
+            && !s.id.starts_with("made_of.")
+        {
+            let fed = material.fed(&s.id).is_some();
+            let none = self.now.nodes.is_empty().then_some(NONE_PICKED);
+            let help = "What that node gives counts instead of this value";
+            add(Do::Feed, "Take It from Picked Node", help, "", none, true);
+            if fed {
+                add(
+                    Do::Unfed,
+                    "Take the Node Away",
+                    "This value counts again",
+                    "",
+                    None,
+                    false,
+                );
+            }
+        }
         let numbers = range(s).is_some() && of.can_have_expressions() && s.id != DIMENSIONS.id;
         if numbers {
             if part.is_some() || s.wide() == 1 {
@@ -1946,6 +1981,8 @@ impl Inside {
                     self.set_expression(of, &params, "", Value::Null, all);
                 }
             }
+            Do::Feed => self.feed(of.id(), &s.id, self.now.nodes.last()),
+            Do::Unfed => self.feed(of.id(), &s.id, None),
             Do::Key(part, on) => self.key(of, s, part, on),
             Do::Line => ui.asks.copy = script_of(of, s, now),
             Do::Help => {
@@ -1994,6 +2031,9 @@ enum Do {
     Link(usize),
     /// Has no expression from then on.
     Free(Option<usize>),
+    /// A node gives a setting of a material, or none does any more.
+    Feed,
+    Unfed,
     /// Sets a key at this frame, or takes it away.
     Key(Option<usize>, bool),
     /// The command that gives it its value.

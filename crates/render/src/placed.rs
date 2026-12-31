@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A [`Subject`] on the card.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use orrastra_field::{Cells, Packed, V3};
+use orrastra_geometry::{Dots, Picture};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
 
 use crate::material::Material;
 use crate::paths::{
-    Field, FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, Page, ShapesOnCard, SubjectOnCard, ThingOnCard,
+    Field, FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
+    SubjectOnCard, ThingOnCard,
 };
 use crate::programs::First;
-use crate::subject::{Form, Kind, Rows, Subject};
+use crate::subject::{Form, Kind, Object, Rows, Subject};
 use crate::tables::tables;
 use crate::tree::{NONE, Node, Tree};
 
@@ -31,6 +35,8 @@ pub(crate) struct SubjectThere {
     pub told: SubjectOnCard,
     pub middle: [f64; 3],
     pub bytes: u64,
+    /// Whether any of its materials has some.
+    pub formulas: bool,
     _held: Vec<Buffer>,
     _trees: Vec<PlacedTree>,
     _box: Option<BoxTree>,
@@ -124,6 +130,7 @@ impl SubjectThere {
                 form: thing.form,
                 material: thing.material,
                 id: thing.id,
+                object: thing.object,
             });
             let (around, rows) = box_of(&thing.place, middle, form.low, form.high);
             boxes.push(around);
@@ -145,34 +152,60 @@ impl SubjectThere {
             tree.nodes
         };
         let nodes_at = send(turns, bytemuck::cast_slice(&nodes))?;
-        // the numbers and instructions of all materials one after the other
-        let (mut data, mut materials) = (vec![], Vec::with_capacity(subject.materials.len()));
-        for m in subject.materials.iter().map(Material::packed) {
+        // the numbers and formulas of all materials one after the other, and each picture once
+        let packed: Vec<_> = subject.materials.iter().map(Material::packed).collect();
+        let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
+        let mut pictures: HashMap<*const Picture, PictureOnCard> = HashMap::new();
+        // the parts of mixed ones come after all that things can name
+        let mut next = packed.len() as u32;
+        for m in packed.iter().chain(packed.iter().flat_map(|m| &m.parts)) {
+            for picture in &m.pictures {
+                if let Entry::Vacant(new) = pictures.entry(Arc::as_ptr(picture)) {
+                    new.insert(on_card(picture, |bytes| send(turns, bytes))?);
+                }
+            }
             let mut put = |bytes: &[u8]| {
                 data.resize(data.len().next_multiple_of(8), 0);
                 let at = data.len() as u64;
                 data.extend_from_slice(bytes);
                 at
             };
+            let own: Vec<_> = m.pictures.iter().map(|p| pictures[&Arc::as_ptr(p)]).collect();
             materials.push(MaterialOnCard {
                 values: put(bytemuck::cast_slice(&m.values)),
-                instructions: put(bytemuck::cast_slice(&m.instructions)),
+                words: put(bytemuck::cast_slice(&m.words)),
                 open: put(bytemuck::cast_slice(&m.open)),
-                values_many: m.values.len() as u32,
-                instructions_many: m.instructions.len() as u32,
+                pictures: put(bytemuck::cast_slice(&own)),
+                words_many: m.words.len() as u32,
                 open_many: m.open.len() as u32,
                 flags: m.flags,
+                first: next,
             });
+            next += m.parts.len() as u32;
         }
         let data = send(turns, &data)?;
         for m in &mut materials {
             m.values += data;
-            m.instructions += data;
+            m.words += data;
             m.open += data;
+            m.pictures += data;
         }
+        // whatever object a thing names, there is one
+        let many = things
+            .iter()
+            .map(|t: &ThingOnCard| t.object as usize + 1)
+            .max()
+            .unwrap_or(1);
+        ensure!(
+            many <= subject.objects.len().max(1),
+            "a thing of an object that isn't there"
+        );
+        let all = subject.objects.iter().copied().chain([Object::default()]);
+        let objects: Vec<_> = all.map(|o| object_on_card(&o, middle)).collect();
         let all = MaterialsOnCard {
             all: send(turns, bytemuck::cast_slice(&materials))?,
             tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
+            objects: send(turns, bytemuck::cast_slice(&objects))?,
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         let lights_at = send(turns, bytemuck::bytes_of(&lights(subject)))?;
@@ -254,6 +287,7 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
+            formulas: packed.iter().any(|m| !m.words.is_empty()),
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             _held: held,
             _trees: trees,
@@ -302,8 +336,40 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
     }
 }
 
-/// From the world to the form's own space, by rows, and the smallest part of a length that is left on the way.
-fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
+fn on_card(picture: &Picture, send: impl FnOnce(&[u8]) -> Result<u64>) -> Result<PictureOnCard> {
+    let [wide, high] = picture.size().map(|n| n as u32);
+    let (kind, dots) = match picture.dots() {
+        Dots::Bytes { all, screen } => (u32::from(*screen), all.as_flattened()),
+        Dots::Reals(all) => (2, bytemuck::cast_slice(all)),
+    };
+    Ok(PictureOnCard {
+        dots: send(dots)?,
+        wide,
+        high,
+        kind,
+        spare: 0,
+    })
+}
+
+fn object_on_card(o: &Object, middle: [f64; 3]) -> ObjectOnCard {
+    // one that is flat has no way back: there every place of the world is at its origin
+    let back = undone(&o.place).map(|row| {
+        let at = (0..3).map(|k| row[k] * (middle[k] - o.place[k][3])).sum::<f64>();
+        [row[0], row[1], row[2], at].map(|x| if x.is_finite() { x as f32 } else { 0.0 })
+    });
+    ObjectOnCard {
+        back,
+        rows: o.place.map(|row| row.map(|x| x as f32)),
+        low: o.low,
+        index: o.index,
+        size: std::array::from_fn(|k| o.high[k] - o.low[k]),
+        random: o.random,
+        color: o.color,
+    }
+}
+
+/// The turn and stretch back, by rows. Not of numbers for something flat.
+fn undone(m: &Rows) -> [[f64; 3]; 3] {
     let cross = |a: usize, b: usize| {
         let (a, b) = (&m[a], &m[b]);
         [
@@ -314,12 +380,17 @@ fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
     };
     let columns = [cross(1, 2), cross(2, 0), cross(0, 1)];
     let whole: f64 = (0..3).map(|k| m[0][k] * columns[0][k]).sum();
-    let back: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| columns[c][r] / whole));
+    std::array::from_fn(|r| std::array::from_fn(|c| columns[c][r] / whole))
+}
+
+/// From the world to the form's own space, by rows, and the smallest part of a length that is left on the way.
+fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
+    let back = undone(m);
     let longest = longest(m);
     let holds = |m: &[f64]| m.iter().all(|x| (*x as f32).is_finite());
     let fits = holds(back.as_flattened()) && holds(m.as_flattened()) && longest.is_finite() && longest > 0.0;
     // numbers that differ by more than a card's can hold: too flat to see
-    (fits && whole != 0.0).then(|| (back.map(|row| row.map(|x| x as f32)), (1.0 / longest) as f32))
+    fits.then(|| (back.map(|row| row.map(|x| x as f32)), (1.0 / longest) as f32))
 }
 
 /// How long a length of 1 becomes at most: the root of the largest number that `m` times its own turn leaves a way as it is by.

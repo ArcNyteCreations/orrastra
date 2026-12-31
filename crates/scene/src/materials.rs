@@ -2,14 +2,21 @@
 //! A material: what an object is made of, how that looks, and what lies on it. Objects name it, and one has no more than one. Its
 //! form in the file is told in docs/DESIGN.md, "Materials of objects".
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use crate::matter::{MATTER, Matter, matter};
-use crate::{Kind, Map, Name, Object, Range, Scene, Setting, Value};
+use crate::{Kind, Map, Name, Node, Object, Range, Scene, Setting, Value};
 
 /// The two models a look can be in, as files and scripts call them.
 pub const MODELS: [&str; 2] = ["principled", "openpbr"];
+
+/// Where a look says which nodes give what.
+const NODES: &str = "nodes";
+/// What a whole shader feeds: all of the look.
+pub const SURFACE: &str = "surface";
+/// What a way feeds by which the surface is moved.
+pub const DISPLACEMENT: &str = "displacement";
 
 /// What the graph says about the material of objects that name none.
 const DEFAULT: &str = "default_material";
@@ -142,6 +149,54 @@ impl Material {
         }
     }
 
+    /// The outputs of nodes that say how it looks: what each one gives ([`SURFACE`], [`DISPLACEMENT`] or the path of a number), the node and
+    /// its output.
+    pub fn feeds(&self) -> impl Iterator<Item = (&Name, &str, &str)> {
+        let all = self.all.map("look").and_then(|look| look.map(NODES));
+        all.into_iter().flat_map(Map::iter).filter_map(|(to, from)| {
+            // an old id can have dots in it, an output can't
+            let (node, out) = from.text()?.rsplit_once('.')?;
+            Some((to, node, out))
+        })
+    }
+
+    /// The node and the output that give this.
+    pub fn fed(&self, to: &str) -> Option<(&str, &str)> {
+        self.feeds()
+            .find(|(t, ..)| ***t == *to)
+            .map(|(_, node, out)| (node, out))
+    }
+
+    /// Lets a node give it, or nothing any more.
+    pub fn feed(&mut self, to: &str, from: Option<(&str, &str)>) {
+        let mut look = self.all.map("look").cloned().unwrap_or_default();
+        let mut nodes = look.map(NODES).cloned().unwrap_or_default();
+        nodes.set(
+            to,
+            from.map_or(Value::Null, |(node, out)| format!("{node}.{out}").as_str().into()),
+        );
+        look.set(
+            NODES,
+            if nodes.is_empty() {
+                Value::Null
+            } else {
+                Value::Map(nodes)
+            },
+        );
+        self.all.set("look", Value::Map(look));
+    }
+
+    /// The same with other ids of nodes.
+    pub fn with_nodes(&self, new: &HashMap<Name, Name>) -> Material {
+        let mut changed = self.clone();
+        for (to, node, out) in self.feeds() {
+            if let Some(node) = new.get(node) {
+                changed.feed(to, Some((node, out)));
+            }
+        }
+        changed
+    }
+
     /// Whether its look is that of what it is made of, untouched.
     pub fn looks_plain(&self) -> bool {
         let Some(stuff) = self.stuff() else { return false };
@@ -226,6 +281,64 @@ impl Scene {
 
     pub fn set_default_material(&mut self, id: Option<&str>) {
         self.set_graph(DEFAULT, id.map_or(Value::Null, Value::from));
+    }
+
+    /// Materials that this node gives something.
+    pub fn materials_fed_by<'a>(&'a self, node: &'a str) -> impl Iterator<Item = &'a Name> {
+        let all = self.materials().iter();
+        all.filter(move |(_, m)| m.feeds().any(|(_, n, _)| n == node))
+            .map(|(id, _)| id)
+    }
+
+    /// The nodes that say how these materials look, with all they are made from.
+    pub fn nodes_of_materials<'a>(&self, all: impl Iterator<Item = &'a Material>) -> BTreeSet<Name> {
+        let feeds = all.flat_map(|m| m.feeds().map(|(_, node, _)| node));
+        let mut next: Vec<Name> = feeds.filter_map(|n| self.nodes().name(n).cloned()).collect();
+        let mut seen = BTreeSet::new();
+        while let Some(node) = next.pop() {
+            if seen.insert(node.clone()) {
+                next.extend(self.wires_in(&node).map(|w| w.from.clone()));
+            }
+        }
+        seen
+    }
+
+    /// Whether nodes here give a material the same as others give one of another scene, whatever their ids are and wherever they lie.
+    pub(crate) fn fed_alike(&self, ours: &Material, other: &Scene, theirs: &Material) -> bool {
+        let mut next = vec![];
+        let (a, b): (Vec<_>, Vec<_>) = (ours.feeds().collect(), theirs.feeds().collect());
+        let ends = |a: &(&Name, &str, &str), b: &(&Name, &str, &str)| a.0 == b.0 && a.2 == b.2;
+        if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| ends(a, b)) {
+            return false;
+        }
+        next.extend(a.iter().zip(&b).map(|(a, b)| (Name::from(a.1), Name::from(b.1))));
+        let but_place = |node: &Node| {
+            let mut all = node.all().clone();
+            ["pos", "label", "net", "size"]
+                .into_iter()
+                .for_each(|name| drop(all.take(name)));
+            all
+        };
+        let mut seen = HashSet::new();
+        while let Some(pair) = next.pop() {
+            if seen.contains(&pair) {
+                continue;
+            }
+            let (a, b) = &pair;
+            match (self.nodes().get(a), other.nodes().get(b)) {
+                (None, None) => {}
+                (Some(x), Some(y)) if but_place(x) == but_place(y) => {
+                    let (x, y): (Vec<_>, Vec<_>) = (self.wires_in(a).collect(), other.wires_in(b).collect());
+                    if x.len() != y.len() || !x.iter().zip(&y).all(|(x, y)| x.out == y.out && x.into == y.into) {
+                        return false;
+                    }
+                    next.extend(x.iter().zip(&y).map(|(x, y)| (x.from.clone(), y.from.clone())));
+                }
+                _ => return false,
+            }
+            seen.insert(pair);
+        }
+        true
     }
 
     /// A name that no material has yet: `Steel`, then `Steel.001`.

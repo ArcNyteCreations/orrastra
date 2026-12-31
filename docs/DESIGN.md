@@ -150,6 +150,19 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **Copy and paste** bring materials along. The scene that takes them in goes on using its own where it has the very same one, layers compared by what they are made of, so pasting ten times makes no ten steels. What named no material gets one by name when the other scene's default is different, so it looks as it did.
 - What isn't known in any of these groups stays and is written back.
 
+## Materials by nodes
+
+- **A look can come from nodes,** in the one graph all other nodes are in. The material names them, in the group `nodes` of its look: `"surface": "~n4.shader"` is all of the look, `"displacement"` the way the surface is moved, and the path of a number, as `"principled.roughness"`, that number alone. A node that is gone counts as if nothing was wired. The old app's *Material Output* on a shape moves its points; which look its faces get waits for faces in the picture (piece 26).
+- **A shader is what a wire carries** (`nodes::Shader`): surfaces that share the light, each with how much of it and its numbers by the names a look has; and light it gives, light it lets through, holes, what fills it, layers for the finals. Mixing and adding only change how much, so any depth of Mix Shader is a flat list, 24 surfaces at most. More is refused in words.
+- **Every number is a formula** (`geometry::Formula`), the same that geometry nodes work with. So all value nodes work in materials without knowing of them. What a formula may read where a ray meets a surface is in `render::KNOWN`: the place, the ways it faces, the ray, the object, the camera. Attributes that no surface has count as 0, and `Material::lacks` names them.
+- **Textures with nothing wired in are read in the object's own space,** so a pattern goes along when the object moves. Blender takes its *Generated*, which stretches with the shape. *Position* and *Normal* stay those of the world, as there.
+- **The card reads formulas as a list of words** that one program steps through; `shaders/formulas.slang` and the processor's `geometry::Evaluator` give the same numbers, and a test holds them together. Pictures whose materials have none are made with programs without that part (`FORMULAS` in `render/build.rs`), which costs them nothing.
+- **At each hit chance picks one surface of a mixture,** by how much light each may bring. Light given and let through is always counted. So a mixture costs what its dearest surface costs.
+- **Bumps and displacement:** a height is read again a tenth of a pixel to the side in two ways, as Cycles does; the formula knows what reading beside means in every space (`beside` in `nodes/materials.rs`). Displacement is drawn as such a bump until piece 11.
+- **What can't be drawn is said,** and the thing is pink. Nodes that aren't here yet, a value where a shader belongs, too many surfaces: `view::Parts::subject` gives the sentences.
+- **Copies.** A copied material gets copies of its nodes, so a change shows nowhere else. A pasted one is the same as one that is there when their nodes do the same, wherever they lie. Cleaning up counts the nodes of a used material as used.
+- **Held to Blender:** `nodes/tests/shader-nodes.tsv` has every shader node of Blender 5.3 with what does its job here. `view/tests/like_cycles.rs` has what Cycles' nodes give on turned and scaled boxes, and what its shaders make of light; the scripts beside it make the numbers anew.
+
 ## Keys, time and constraints
 
 - **Keys are kept in an action** (`scene::Action`), a record beside objects and nodes with an id of its own, never in the thing that moves. An action has channels, one for each setting or number of it, by a path that counts from the thing the action is used on: `location.x`, `constraints.c1.influence`. So one action can serve several, and its layers,

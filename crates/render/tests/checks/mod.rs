@@ -145,6 +145,7 @@ fn subject(recipes: &[Recipe]) -> Subject {
         place: upright([0.0; 3], 0.005),
         material: i,
         id: i,
+        object: 0,
     };
     Subject {
         forms: forms.collect(),

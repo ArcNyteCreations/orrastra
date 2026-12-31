@@ -8,6 +8,7 @@ mod camera;
 mod choose;
 mod engine;
 mod making;
+mod materials;
 mod meet;
 mod parts;
 mod pick;

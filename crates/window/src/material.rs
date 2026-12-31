@@ -9,7 +9,8 @@ use anyhow::Result;
 use orrastra_core::{Job, State, Urgency};
 use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, places, weight};
 use orrastra_scene::{
-    Kind, MODELS, Material, Name, Object, Scene, Setting, Turn, Value, material_settings, matter, object_settings,
+    DISPLACEMENT, Kind, MODELS, Material, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value, material_settings,
+    matter, object_settings,
 };
 use orrastra_ui::{Button, Face, Id, Item, Rect, Ui, theme as t};
 
@@ -22,6 +23,8 @@ use crate::version_of;
 const WEIGHED: usize = 500;
 /// So many users are counted, and no more.
 const COUNTED: usize = 1000;
+
+pub(crate) const NONE_PICKED: &str = "No node is picked in the node editor";
 
 static LABEL: LazyLock<Setting> = LazyLock::new(|| Setting {
     id: "label".into(),
@@ -228,9 +231,9 @@ impl Inside {
         &mut self,
         ui: &mut Ui,
         lines: &mut Lines<'a>,
-        id: &'a Name,
-        object: &'a Arc<Object>,
+        (id, object): (&'a Name, &'a Arc<Object>),
         scene: &'a Scene,
+        shader: Option<&'a (&'a Name, Arc<Node>, String)>,
         wide: f32,
     ) {
         if object.node().is_none() {
@@ -275,11 +278,15 @@ impl Inside {
         let Some((id, material)) = own else { return };
         let of = Of::Material(id, material);
         let model = material.model();
-        for (part, all) in material_settings(model).filter(|(part, _)| *part != "Made Of") {
+        // a whole surface from a node leaves none of the others to set
+        let shown = |part: &str| part != "Made Of" && (part == "Look" || shader.is_none());
+        for (part, all) in material_settings(model).filter(|(part, _)| shown(part)) {
             let before = lines.all.len();
             let usual = matches!(part, "Look" | "Surface" | "Base");
             let open = self.part(lines, of, part, all.iter().collect(), usual);
             if open && lines.all() && part == "Look" {
+                let fed = [SURFACE, DISPLACEMENT].map(|what| Line::Fed(id, material, what));
+                lines.all.extend(fed);
                 let mut notes = vec![];
                 if !MODELS.contains(&model) {
                     notes.push(format!(
@@ -307,6 +314,100 @@ impl Inside {
             if lines.all.len() > before {
                 lines.all.push(Line::Gap);
             }
+        }
+        if let Some((id, node, title)) = shader {
+            let all = scene.kind(node).into_iter().flat_map(|k| &k.settings).collect();
+            let before = lines.all.len();
+            self.part(lines, Of::Node(id, node, None), title, all, true);
+            if lines.all.len() > before {
+                lines.all.push(Line::Gap);
+            }
+        }
+    }
+
+    /// Lets a node give something of a material, or none any more.
+    pub(crate) fn feed(&self, material: &Name, what: &str, node: Option<&Name>) {
+        let text = |n: &Name| Value::Text(n.clone());
+        self.desk.run(
+            "feed_material",
+            [
+                ("material", text(material)),
+                ("param", what.into()),
+                ("node", node.map_or("".into(), text)),
+            ],
+        );
+    }
+
+    /// Which node gives a material its surface or its displacement, with what can be done about it.
+    pub(crate) fn fed_row(&mut self, ui: &mut Ui, r: Rect, material: &Name, of: &Material, what: &'static str) {
+        let id = Id::of(("fed", &**material, what));
+        let mut row = r.shrink(6.0, 1.0);
+        let title = row.left(row.w * 0.42);
+        let surface = what == SURFACE;
+        ui.label(
+            title,
+            if surface { "Surface" } else { "Displacement" },
+            Face::Plain,
+            t::BODY,
+            t::TEXT_SOFT,
+        );
+        let scene = &self.now.scene;
+        let node = of.fed(what).and_then(|(node, _)| scene.nodes().name(node)).cloned();
+        let said = node.as_ref().map_or("No node".to_owned(), |n| scene.title(n));
+        let menu = id.and("menu");
+        if ui.button(id, row, &said, false) {
+            ui.open(menu, row);
+        }
+        let help = if surface {
+            "The node that says all of how it looks. Without one, the settings below do"
+        } else {
+            "The node that says which way its surface is moved. It is drawn as a bump, by now"
+        };
+        ui.tip(id, row, ui.over(row), help);
+        if !ui.is_open(menu) {
+            return;
+        }
+        let one = |text, help, off, line| Item {
+            text,
+            help,
+            off,
+            line,
+            ..Item::default()
+        };
+        let none = node.is_none().then_some("No node gives it");
+        let picked = self.now.nodes.last().cloned();
+        let mut items = vec![
+            one(
+                "Pick the Node",
+                "Its settings, and where it is in the node editor",
+                none,
+                false,
+            ),
+            one(
+                "Take It from Picked Node",
+                "The one picked last in the node editor",
+                picked.is_none().then_some(NONE_PICKED),
+                false,
+            ),
+            one("Take the Node Away", "It stays in the node editor", none, false),
+        ];
+        if surface {
+            let there = node.is_some().then_some("A node gives it already");
+            let help = "A Principled BSDF with the numbers it has now";
+            items.push(one("New Principled BSDF", help, there, true));
+        }
+        match ui.menu(menu, &items) {
+            Some(0) => {
+                if let Some(node) = node {
+                    self.select_nodes(&[node], "new");
+                }
+            }
+            Some(1) => self.feed(material, what, picked.as_ref()),
+            Some(2) => self.feed(material, what, None),
+            Some(3) => self
+                .desk
+                .run("use_material_nodes", [("material", Value::Text(material.clone()))]),
+            _ => {}
         }
     }
 

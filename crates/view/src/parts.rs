@@ -770,7 +770,7 @@ fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
 }
 
 /// The objects that are not hidden then. By id, which is always the same order.
-fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+pub(crate) fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
     let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
     let (now, blinks) = (at(time).object, scene.all_driven(&["view", "viewport"]));
     all.filter(move |(id, object)| {

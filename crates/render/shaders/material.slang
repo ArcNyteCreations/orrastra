@@ -7,6 +7,7 @@
 // src/surface.rs does the same on the processor, says which layers there are and where the formulas come from, and a test holds the two to
 // each other. Whoever changes one changes both.
 module material;
+import paths;
 import shapes;
 import values;
 
@@ -17,6 +18,7 @@ public struct Materials
 {
     public Material* all;
     public float* tables;        // src/tables.rs
+    public Object* objects;
 };
 
 // The place on a surface that is asked.
@@ -31,6 +33,9 @@ public struct Spot
     public float off;            // how far from it a ray has to start, not to meet the same place again
     public float time;           // in the shutter, 0 to 1
     public bool seen;            // by the camera itself, not by way of another surface
+    public bool shadow;          // by a shadow ray
+    public uint bounce, history; // of the path: see paths.slang
+    public float pick;           // which part of a mixed material answers, 0 to 1
     public Met met;              // which thing, box or triangle, and step it is
     public uint material;
 };
@@ -340,6 +345,28 @@ static const uint FLAT_BEHIND_PART = 6;
 static const uint OPEN_PART = 7;
 public static const uint PARTS = 8;
 
+// Light in steps: Blender's Toon.
+public struct Steps
+{
+    public float whole, soft;    // the angle up to which all light comes, and how much further some does. Both 0: there are no steps
+    public float3 around;
+
+    public bool are_there() { return whole + soft > 0.0; }
+    float widest() { return min(whole + soft, 0.5 * PI); }
+    public float chance() { return 1.0 / (2.0 * PI * max(1.0 - cos(widest()), 1.0e-6)); }
+    // of the light that comes with `chance`
+    public float gives(float3 to)
+    {
+        float angle = acos(clamp(dot(around, to), -1.0, 1.0));
+        return angle <= whole ? 1.0 : angle < widest() ? 1.0 - (angle - whole) / soft : 0.0;
+    }
+    public float3 way(float3 beside_, float2 u)
+    {
+        float z = 1.0 - u.x * (1.0 - cos(widest())), r = sqrt(max(1.0 - z * z, 0.0)), turn = 2.0 * PI * u.y;
+        return frame_of(around, beside_, 1.0).outward(float3(r * cos(turn), r * sin(turn), z));
+    }
+};
+
 // The material there, worked out once, with all that does not depend on where light comes from. Its fields are those in src/surface.rs, and
 // nobody's business but this file's.
 public struct Surface
@@ -357,9 +384,10 @@ public struct Surface
     public float3 shine, shine_f0; public float shine_ior;
     public float3 pane;
     public float3 behind; public float behind_alpha;
-    public float3 flat_, flat_behind; public Grain grain;
+    public float3 flat_, flat_behind; public Grain grain; public Steps steps;
     public float parts[PARTS];
 
+    public bool whole;           // glass that reflects nothing
     public bool glass_sharp() { return facets.sharp() || abs(glass_ior - 1.0) < 1.0e-3; }
 };
 
@@ -378,7 +406,10 @@ Axes axes_of(Thing t)
     return { t.back[0] / longs.x, t.back[1] / longs.y, t.back[2] / longs.z, longs };
 }
 
-Here here_of(Axes a, Spot spot) { return { spot.own / a.longs, a.inward(spot.up), a.inward(spot.eye), spot.wide }; }
+Here here_of(Axes a, Spot spot, Object* object)
+{
+    return { spot.own / a.longs, a.inward(spot.up), a.inward(spot.eye), spot.wide, spot.at, spot.up, spot.eye, spot.met.far, spot.inside, spot.shadow, spot.bounce, spot.history, object };
+}
 
 float2 brushed_alpha(float rough, float much, bool open_pbr)
 {
@@ -408,18 +439,54 @@ float3 lifted(float3 up, float3 eye, float3 n)
     return normalize(x * sqrt(1.0 - z2) + up * sqrt(z2));
 }
 
-float3 bumped(Spot spot, float3 slope)
+// `given`: which way it faces, where something says that; on the side of the eye. `slope` is told of the shape's own outside.
+float3 bumped(Spot spot, float3 given, float3 slope)
 {
-    float3 outward = spot.inside ? -spot.up : spot.up, n = normalize(outward - (slope - outward * dot(slope, outward)));
-    return lifted(spot.up, spot.eye, spot.inside ? -n : n);
+    float3 n = dot(given, given) > 1.0e-12 ? normalize(given) : spot.up;
+    slope = spot.inside ? -slope : slope;
+    return lifted(spot.up, spot.eye, normalize(n - (slope - spot.up * dot(slope, spot.up))));
+}
+
+// Which part of a mixed material answers: each as often as it brings light. `much` is what all it does counts then.
+uint part_of(Material* m, float pick, out float3 much)
+{
+    much = 0.0;
+    float sum = 0.0;
+    uint many = m.parts(), part = 0;
+    for (uint k = 0; k < many; k++) sum += mean(three(m, 3 * k, 0.0, MOST_LIGHT));
+    if (sum <= 0.0) return 0;
+    float left = pick * sum;
+    for (uint k = 0; k < many; k++)
+    {
+        float3 w = three(m, 3 * k, 0.0, MOST_LIGHT);
+        float share = mean(w);
+        if (share <= 0.0) continue;
+        part = k;
+        much = w * (sum / share);
+        if (left < share) break;
+        left -= share;
+    }
+    return part;
 }
 
 public Surface surface_at(Shapes* s, Materials* all, Spot spot)
 {
     Material* m = all.all + spot.material;
-    Axes axes = axes_of(thing_at(s, spot.met.thing, spot.time));
-    Here here = here_of(axes, spot);
-    work_out(m, here, false);
+    Thing thing = thing_at(s, spot.met.thing, spot.time);
+    Axes axes = axes_of(thing);
+    Here here = here_of(axes, spot, all.objects + thing.object);
+    bool hidden = (m.flags & HIDDEN_BACK) != 0 && spot.inside && spot.seen;
+    float3 much = 1.0, more_glow = 0.0, more_open = 0.0;
+    for (uint round = 0; round < 2; round++)
+    {
+        work_out(m, here, false);
+        if (!THERE_ARE_FORMULAS || (m.flags & MIXED) == 0) break;
+        more_glow = three(m, MIXED_GLOW, 0.0, MOST_LIGHT);
+        more_open = three(m, MIXED_OPEN, 0.0, MOST_LIGHT);
+        uint part = part_of(m, spot.pick, much);
+        if (m.parts() == 0) break;
+        m = all.all + m.first + part;
+    }
     float* t = all.tables;
     bool open_pbr = (m.flags & OPEN_PBR) != 0, thin = (m.flags & THIN) != 0;
     Surface o = {};
@@ -427,18 +494,19 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
     float3 up = spot.up, eye = spot.eye;
 
     // which way it faces with its bumps
-    o.n = bumped(spot, axes.outward(three(m, SLOPE, -1.0e3, 1.0e3)));
-    float3 coat_n = bumped(spot, axes.outward(three(m, COAT_SLOPE, -1.0e3, 1.0e3)));
+    o.n = bumped(spot, three(m, NORMAL, -1.0e3, 1.0e3), axes.outward(three(m, SLOPE, -1.0e3, 1.0e3)));
+    float3 coat_n = bumped(spot, three(m, COAT_NORMAL, -1.0e3, 1.0e3), axes.outward(three(m, COAT_SLOPE, -1.0e3, 1.0e3)));
     float3 brushed = three(m, TANGENT, -1.0e3, 1.0e3);
-    float3 tangent = axes.outward(dot(brushed, brushed) > 0.0 ? brushed : float3(-here.place.y, here.place.x, 0.0));
+    float3 tangent = dot(brushed, brushed) > 0.0 ? brushed : axes.outward(float3(-here.place.y, here.place.x, 0.0));
     tangent -= o.n * dot(tangent, o.n);
     tangent = dot(tangent, tangent) > 1.0e-18 ? normalize(tangent) : beside(o.n);
     float turned = 2.0 * PI * number(m, ANISOTROPIC_ROTATION, -1.0e3, 1.0e3);
     tangent = tangent * cos(turned) + cross(o.n, tangent) * sin(turned);
 
     // the top layers. `left` is the light that gets below them
-    float3 left = (m.flags & HIDDEN_BACK) != 0 && spot.inside && spot.seen ? 0.0 : share(m, ALPHA);
-    o.open = 1.0 - left;
+    float alpha_ = share(m, ALPHA);
+    float3 left = hidden ? 0.0 : much * alpha_;
+    o.open = hidden ? 1.0 : much * (1.0 - alpha_) + more_open;
     float coat = share(m, COAT), fuzz = share(m, SHEEN);
     if (fuzz > 0.0)
     {
@@ -461,7 +529,7 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
         float deep = coat_ior / sqrt(max(coat_ior * coat_ior - (1.0 - coat_cos * coat_cos), 1.0e-6));
         left *= lerp(1.0, power(three(m, COAT_TINT, 0.0, 1.0), deep) * (1.0 - all), coat);
     }
-    o.glow = three(m, EMISSION, 0.0, MOST_LIGHT) * left;
+    o.glow = three(m, EMISSION, 0.0, MOST_LIGHT) * left + (hidden ? 0.0 : more_glow);
 
     // what all of the rest shares
     float3 base = three(m, BASE_COLOR, 0.0, MOST_LIGHT) * share(m, BASE_WEIGHT);
@@ -542,7 +610,8 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
             // what goes straight on loses nothing between the facets
             float3 more = much;
             if (!o.glass_sharp()) more /= in_cube(t + (o.glass_ior < 1.0 ? GLASSES_INSIDE : GLASSES), rough_of(alpha), sqrt(c), o.glass_ior);
-            o.glass_off = more * (spot.inside ? 1.0 : off);
+            o.whole = (m.flags & NO_REFLECTION) != 0;
+            o.glass_off = o.whole ? 0.0 : more * (spot.inside ? 1.0 : off);
             o.glass_through = more * (open_pbr ? tints : sqrt(tints));
         }
         left *= 1.0 - through;
@@ -569,10 +638,15 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
         o.flat_behind = scattered * on;
     }
     else o.flat_ += scattered;
+    if ((m.flags & (TOON | TOON_SHINE)) != 0)
+    {
+        float3 around = (m.flags & TOON) != 0 ? o.n : 2.0 * dot(o.n, eye) * o.n - eye;
+        o.steps = { max(0.5 * PI * o.rough, 1.0e-3), 0.5 * PI * coat_rough, around };
+    }
     o.grain = grain_of(share(m, DIFFUSE_ROUGHNESS), lerp(color, under_color, under), c);
 
     // how often a path goes each way: by how much light it is likely to bring
-    float3 f = clear(t, o.glass_film, c, or_one(o.glass_ior), o.glass_f0), f_on = 1.0 - f;
+    float3 f = o.whole ? 0.0 : clear(t, o.glass_film, c, or_one(o.glass_ior), o.glass_f0), f_on = 1.0 - f;
     if (!o.facets.sharp()) { f = clamp(f, 0.1, 0.9); f_on = clamp(f_on, 0.1, 0.9); }
     float3 fuzzy = o.sheen, coated = o.coat * dielectric(coat_cos, or_one(o.coat_ior)).x, glassy = o.glass_through * f_on;
     float3 shining = o.metal * metals(t, o.film, c, o.metal_f0, o.metal_bend) + o.glass_off * f + o.pane
@@ -645,6 +719,17 @@ public struct Light { public float3 light; public float chance; };
 // takes this way, for each unit of angle. Mirrors are not in it: no lamp finds the way by chance.
 public Light gives(Surface m, Spot spot, float3 to) { float own; return lobes(m, spot, to, PARTS, PARTS, 0.0, own); }
 
+// Light that the surface itself has just begun to see can't yet be all there on a bump that faces it: without this a bumped ball has black
+// edges between light and shade. Cycles' Bump Map Correction (kernel/closure/bsdf.h).
+float grazes(float3 up, float3 n, float3 to)
+{
+    float d = abs(dot(up, n)), c = abs(dot(up, to));
+    if (d >= 0.999999 || c >= 1.0) return 1.0;
+    if (c < 1.0e-6) return 0.0;
+    float a2 = saturate(0.125 * (1.0 / (d * d) - 1.0));
+    return 2.0 / (1.0 + sqrt(1.0 + a2 * (1.0 / (c * c) - 1.0)));
+}
+
 // `mirror`: a part so smooth that `to` is the only way it takes, off a facet met so far `aslant`. Then the answer is that part's share alone, and `chance` counts nothing.
 // `own`: how likely the part `maker` by itself takes this way.
 Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float aslant, out float own)
@@ -685,9 +770,12 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
         float slant = dot(m.n, to);
         if (slant > 0.0 && mirror == PARTS)
         {
-            sum += m.flat_ * grain_gives(m.grain, m.n, spot.eye, to);
-            chance += slant / PI * m.parts[FLAT_PART];
-            if (maker == FLAT_PART) own = slant / PI;
+            // light in steps comes evenly from all sides that count
+            float all = m.steps.are_there() ? m.steps.chance() : slant / PI, much = m.steps.are_there() ? m.steps.gives(to) : 1.0;
+            all = much > 0.0 ? all : 0.0;
+            sum += m.steps.are_there() ? m.flat_ * (all * much) : m.flat_ * grain_gives(m.grain, m.n, spot.eye, to) * grazes(spot.up, m.n, to);
+            chance += all * m.parts[FLAT_PART];
+            if (maker == FLAT_PART) own = all;
         }
         return { sum, chance };
     }
@@ -698,7 +786,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
         float3 f = mirror == PARTS ? through_facets(m.facets.alpha, eye, w, m.glass_ior) : float3(1.0, 1.0, aslant);
         if (f.y > 0.0)
         {
-            sum += m.glass_through * (1.0 - clear(m.tables, m.glass_film, f.z, m.glass_ior, m.glass_f0)) * f.x;
+            sum += m.glass_through * (m.whole ? 1.0 : 1.0 - clear(m.tables, m.glass_film, f.z, m.glass_ior, m.glass_f0)) * f.x;
             chance += f.y * m.parts[GLASS_PART];
             if (maker == GLASS_PART) own = f.y;
         }
@@ -715,7 +803,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
     }
     if (m.parts[FLAT_BEHIND_PART] > 0.0)
     {
-        sum += m.flat_behind * grain_gives(m.grain, m.n, spot.eye, mirrored);
+        sum += m.flat_behind * grain_gives(m.grain, m.n, spot.eye, mirrored) * grazes(spot.up, m.n, to);
         chance += slant / PI * m.parts[FLAT_BEHIND_PART];
         if (maker == FLAT_BEHIND_PART) own = slant / PI;
     }
@@ -739,6 +827,7 @@ public struct Way
     public float3 share;         // of the light from there that goes on to the eye, divided by the chance of the way. 0: there is none
     public float chance;         // as above. ONLY_WAY when no lamp could have found it
     public bool straight;        // it is not a new way: the path goes on as if nothing was there
+    public uint was;             // what kind of bounce: see paths.slang
 };
 
 // Evenly on a disk, put up onto the half ball over it: more often where it counts more.
@@ -747,7 +836,7 @@ float3 evenly(float2 u) { float r = sqrt(u.x), around = 2.0 * PI * u.y; return {
 // `which` chooses among the parts of a material.
 public Way goes_on(Surface m, Spot spot, float2 u, float which)
 {
-    Way none = { spot.up, 0.0, ONLY_WAY, false };
+    Way none = { spot.up, 0.0, ONLY_WAY, false, 0 };
     uint part = PARTS;
     for (uint k = 0; k < PARTS; k++)
     {
@@ -758,7 +847,7 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     }
     if (part == PARTS) return none;
     float p = m.parts[part];
-    if (part == OPEN_PART) return { -spot.eye, m.open / p, ONLY_WAY, true };
+    if (part == OPEN_PART) return { -spot.eye, m.open / p, ONLY_WAY, true, 0 };
     bool behind = part == GLASS_PART || part == PANE_PART || part == FLAT_BEHIND_PART;
     bool sharp = false;
     float3 to;
@@ -771,7 +860,7 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     else if (part >= FLAT_PART)
     {
         Facets f = { m.facets.x, m.n, 1.0 };
-        to = f.outward(evenly(u));
+        to = m.steps.are_there() && part == FLAT_PART ? m.steps.way(m.facets.x, u) : f.outward(evenly(u));
         if (behind) to -= m.n * (2.0 * dot(m.n, to));
     }
     else
@@ -801,9 +890,10 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     if (behind != (dot(spot.up, to) < 0.0)) return none;
     float own;
     Light g = lobes(m, spot, to, part, sharp ? part : PARTS, aslant, own);
-    if (sharp) return { to, g.light / p, ONLY_WAY, false };
+    uint was = (part >= FLAT_PART || part == SHEEN_PART ? WAS_DIFFUSE : sharp ? WAS_GLOSSY | WAS_SHARP : WAS_GLOSSY) | (behind ? WAS_THROUGH : 0);
+    if (sharp) return { to, g.light / p, ONLY_WAY, false, was };
     if (own <= 0.0) return none;
-    return { to, g.light / g.chance, g.chance, false };
+    return { to, g.light / g.chance, g.chance, false, was };
 }
 
 // Shadows go through what is cut out or thin and clear, and take on its color. A walk asks the first of these at each thing in a shadow's
@@ -816,8 +906,9 @@ public float3 lets_through(Shapes* s, Materials* all, Spot spot)
     Material* m = all.all + spot.material;
     if ((m.flags & HIDDEN_BACK_SHADOWS) != 0 && spot.inside) return 1.0;
     if ((m.flags & OPEN_SHADOWS) == 0) return 0.0;
-    // clear thin glass has layers above it that take of the light. For all else only the few instructions that say how open it is count
-    if ((m.flags & THIN) != 0 && (m.instructions_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at(s, all, spot).open;
-    work_out(m, here_of(axes_of(thing_at(s, spot.met.thing, spot.time)), spot), true);
-    return 1.0 - alpha_of(m);
+    // clear thin glass has layers above it that take of the light. For all else only the formula that says how open it is count
+    if ((m.flags & THIN) != 0 && (m.words_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at(s, all, spot).open;
+    Thing thing = thing_at(s, spot.met.thing, spot.time);
+    work_out(m, here_of(axes_of(thing), spot, all.objects + thing.object), true);
+    return THERE_ARE_FORMULAS && (m.flags & MIXED) != 0 ? three(m, MIXED_OPEN, 0.0, MOST_LIGHT) : 1.0 - alpha_of(m);
 }

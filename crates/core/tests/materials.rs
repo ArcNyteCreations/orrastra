@@ -118,6 +118,64 @@ fn a_material_goes_through_its_life() {
     assert_eq!(bench.material("c").0, Some(steel));
 }
 
+/// A node takes over how a material looks, with its numbers. Copies and pasted ones have nodes of their own.
+#[test]
+fn a_material_is_made_with_nodes() {
+    let bench = Bench::new();
+    bench.run(
+        "new_material",
+        [("objects", names(&["a", "b"])), ("stuff", "gold".into())],
+    );
+    let id = Value::Text(bench.material("a").0.unwrap());
+    let feed = |param: &str, node: Value| {
+        let args = [("material", id.clone()), ("param", param.into()), ("node", node)];
+        bench.run("feed_material", args);
+        bench.material("a").1
+    };
+    let setting = |node: &str, id: &str| bench.0.now().scene.nodes().get(node).unwrap().setting(id).cloned();
+    let node = |m: &Material, what: &str| m.fed(what).map(|(node, _)| Name::from(node));
+    let nodes = || bench.0.now().scene.nodes().len();
+
+    bench.run("add_node", [("type", "value_math".into())]);
+    let math = Value::Text(bench.0.now().nodes[0].clone());
+    assert_eq!(
+        node(&feed("principled.roughness", math.clone()), "principled.roughness").as_deref(),
+        math.text()
+    );
+    assert_eq!(node(&feed("surface", math.clone()), "surface"), None, "it is no shader");
+    assert_eq!(node(&feed("made_of.density", math.clone()), "made_of.density"), None);
+
+    bench.run("use_material_nodes", [("material", id.clone())]);
+    let shader = node(&bench.material("a").1, "surface").unwrap();
+    assert_eq!(setting(&shader, "metallic"), Some(1.0.into()), "its numbers go along");
+    let wires: Vec<_> = bench.0.now().scene.wires_in(&shader).map(|w| w.into.clone()).collect();
+    assert_eq!(wires, ["roughness".into()], "and what a node gave");
+    assert_eq!(nodes(), 5);
+
+    // a copy looks the same, and a change to its nodes shows nowhere else
+    bench.run("copy_material", [("objects", names(&["b"]))]);
+    let copied = node(&bench.material("b").1, "surface").unwrap();
+    assert!(copied != shader && nodes() == 7);
+    assert_eq!(setting(&copied, "metallic"), Some(1.0.into()));
+
+    // two objects pasted over and over bring nothing that is there already
+    let piece = {
+        let now = bench.0.now();
+        now.scene.piece(&["a".into()], &[], &[]).write()
+    };
+    for _ in 0..2 {
+        bench.run("paste", [("piece", piece.as_str().into())]);
+    }
+    assert_eq!((bench.many(), nodes()), (2, 9), "only two boxes more");
+
+    // cleaning up leaves what a material is made with
+    bench.run("select_none", []);
+    bench.run("delete_unused", []);
+    let now = bench.0.now();
+    assert!([&shader, &copied].iter().all(|n| now.scene.nodes().get(n).is_some()));
+    assert_eq!(node(&feed("surface", "".into()), "surface"), None);
+}
+
 #[test]
 fn unused_ones_are_cleaned_up_and_the_same_are_found() {
     let bench = Bench::new();

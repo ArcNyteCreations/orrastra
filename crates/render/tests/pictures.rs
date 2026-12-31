@@ -192,6 +192,7 @@ fn heap() -> (Subject, View) {
             }),
             material: dice(4),
             id,
+            object: 0,
         }
     });
     let subject = Subject {
@@ -220,6 +221,7 @@ fn heap() -> (Subject, View) {
             wide: 5.0,
         }),
         sky: [0.3; 3],
+        ..Default::default()
     };
     (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
 }
@@ -409,6 +411,7 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
             place: upright([0.0; 3], 0.001),
             material: 0,
             id: 7,
+            object: 0,
         }],
         ..yard.clone()
     };
@@ -551,6 +554,7 @@ fn light_is_neither_lost_nor_made() {
             place: upright([0.0; 3], 0.1),
             material: 0,
             id: 7,
+            object: 0,
         }],
         materials: vec![Material::plain([0.5, 0.25, 0.0])],
         sun: Some(Sun {
@@ -559,6 +563,7 @@ fn light_is_neither_lost_nor_made() {
             wide: 0.53,
         }),
         sky: [0.3; 3],
+        ..Default::default()
     };
     let view = look([0.0, 0.0, 5.0], [0.0, 0.1, 0.0], 0.2);
     tracer
@@ -702,10 +707,8 @@ fn no_material_stops_the_engine() {
         }))
     };
     let mut too_big = Material::plain([0.5; 3]);
-    for i in 0..1000 {
-        let one = too_big.instructions.number(i as f32);
-        too_big.instructions.plus(one, one);
-    }
+    let relief = trials::looks::brushed_steel().reliefs[0].clone();
+    too_big.reliefs = vec![relief; 10_000];
     assert!(too_big.wrong().is_some());
     let all = vec![
         trials::looks::heaviest(),
@@ -771,6 +774,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     place: place.map(scale),
                     material: 0,
                     id: 0,
+                    object: 0,
                 }],
                 materials: vec![Material::plain([0.8; 3])],
                 sun: Some(Sun {
@@ -779,6 +783,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     wide: 0.53,
                 }),
                 sky: [0.0; 3],
+                ..Default::default()
             };
             // from above it, so that the side in the sun is the one that is seen
             let eye = [

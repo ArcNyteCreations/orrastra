@@ -190,7 +190,9 @@ jobs:
       matrix:
         include:
           - part: shapes  # as the view draws them
-            crates: -p orrastra-view
+            crates: -p orrastra-view --lib --test '[!l]*'
+          - part: render materials  # the one file of the view's tests that makes the picture engine's programs
+            crates: -p orrastra-view --test like_cycles
           - part: field
             crates: -p orrastra-field -p orrastra-cutting
           - part: window
@@ -261,14 +263,16 @@ jobs:
           - part: window
           # apart from the others: the software driver takes long for them, and twice as long on a slow machine
           - part: shapes
-            crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
+            crates: -p orrastra-field -p orrastra-cutting -p orrastra-view --lib --bins --test '[!l]*'
+          - part: materials
+            crates: -p orrastra-view --test like_cycles
           - part: window tests
             crates: -p orrastra-window
           - part: tests
             crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ matrix.part == 'tests' && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ (matrix.part == 'tests' || matrix.part == 'materials') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code

@@ -29,6 +29,7 @@ fn closed(open: &Subject) -> Result<Subject> {
         place: upright([0.0, 0.0, 4.0], 0.0625),
         material: 0,
         id: u32::MAX - 1,
+        object: 0,
     });
     Ok(all)
 }

@@ -1,0 +1,450 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What the picture engine makes of a scene's materials, and of the nodes that say how they look.
+
+use std::collections::HashMap;
+
+use orrastra_geometry::{Formula, ValueKind};
+use orrastra_nodes::{self as nodes, Data, Results, Shader, Want, Wrong};
+use orrastra_render::{Lobe, Look, Material, Mixture, NITS, OpenPbr, Part, Principled, Slot};
+use orrastra_scene::{DISPLACEMENT, MODELS, Material as Kept, Name, SURFACE, Value, material_setting};
+
+/// Where a material comes from.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum Of {
+    /// The scene, by its id. None is the usual one.
+    Scene(Option<Name>),
+    /// What a shape says it is made of.
+    Matter(&'static str),
+}
+
+/// Each once, however many things are made of it.
+pub(crate) struct Materials<'a> {
+    pub all: Vec<Material>,
+    /// What can't be drawn as it says, and why, in words.
+    pub wrong: Vec<String>,
+    known: HashMap<Of, u32>,
+    results: &'a Results,
+}
+
+impl<'a> Materials<'a> {
+    pub fn new(results: &'a Results) -> Materials<'a> {
+        Materials {
+            all: vec![],
+            wrong: vec![],
+            known: HashMap::new(),
+            results,
+        }
+    }
+
+    pub fn index(&mut self, of: Of, make: impl FnOnce() -> Kept) -> u32 {
+        if let Some(at) = self.known.get(&of) {
+            return *at;
+        }
+        let kept = make();
+        let (made, wrong) = match by_nodes(&kept, self.results) {
+            Ok(made) => {
+                let lacks = made
+                    .lacks()
+                    .iter()
+                    .map(|n| if **n == *"uv" { "UV map" } else { &**n }.to_owned())
+                    .collect::<Vec<_>>();
+                let lacks = (!lacks.is_empty()).then(|| {
+                    format!(
+                        "it reads {}, which the surface doesn't have. That counts as 0",
+                        lacks.join(" and ")
+                    )
+                });
+                let wrong = made.wrong().or(lacks);
+                (made, wrong)
+            }
+            Err(why) => (Material::cannot(), Some(why)),
+        };
+        if let Some(why) = wrong {
+            let name = kept.label().map_or("A material", |l| l);
+            self.wrong.push(format!("{name}: {why}"));
+        }
+        self.all.push(made);
+        let at = self.all.len() as u32 - 1;
+        self.known.insert(of, at);
+        at
+    }
+}
+
+/// What a node gives, or why not. None where there is no such node: that is as if nothing was wired.
+fn given<'a>(results: &'a Results, node: &str, out: &str) -> Result<Option<&'a Data>, String> {
+    let scene = &results.scene;
+    let Some((id, node)) = scene.nodes().full(node) else {
+        return Ok(None);
+    };
+    let place = scene
+        .kind(node)
+        .and_then(|kind| kind.outputs.iter().position(|o| *o.id == *out));
+    let Some(place) = place else { return Ok(None) };
+    let want = Want {
+        node: id.clone(),
+        facts: false,
+    };
+    let outcome = results.all.get(&want);
+    if let Some(data) = outcome.filter(|o| o.wrong.is_none()).and_then(|o| o.data.as_ref()) {
+        return Ok(data.get(place));
+    }
+    let mut wrong = outcome.and_then(|o| o.wrong.as_ref());
+    let mut at = id;
+    while let Some(Wrong::Waits(other)) = wrong {
+        let Some((deeper, why)) = results.wrong.get_key_value(other).filter(|(name, _)| *name != at) else {
+            break;
+        };
+        (at, wrong) = (deeper, Some(why));
+    }
+    Err(match wrong {
+        Some(why) => format!("its node {} gives nothing: {why}", scene.title(at)),
+        None => format!("its node {} is not worked out yet", scene.title(id)),
+    })
+}
+
+/// With what nodes give in place of its numbers.
+fn by_nodes(kept: &Kept, results: &Results) -> Result<Material, String> {
+    let base = look(kept);
+    let moved = match kept.fed(DISPLACEMENT) {
+        Some((node, out)) => match given(results, node, out)? {
+            Some(Data::Value(by)) => Some(by.to(ValueKind::Vector)),
+            Some(Data::Nothing) | None => None,
+            _ => return Err("what is wired into its displacement is no vector".into()),
+        },
+        None => None,
+    };
+    if let Some((node, out)) = kept.fed(SURFACE) {
+        match given(results, node, out)? {
+            Some(Data::Shader(shader)) => {
+                let shader = moved.map(|by| shader.moved(&by));
+                let made = match &shader {
+                    Some(moved) => shaded(moved),
+                    None => match given(results, node, out)? {
+                        Some(Data::Shader(plain)) => shaded(plain),
+                        _ => unreachable!("it was one a moment ago"),
+                    },
+                };
+                return Ok(Material {
+                    open_shadows: base.open_shadows,
+                    hidden_back: base.hidden_back,
+                    hidden_back_shadows: base.hidden_back_shadows,
+                    ..made
+                });
+            }
+            Some(Data::Nothing) | None => {}
+            _ => return Err("what is wired into its surface is no shader".into()),
+        }
+    }
+    let mut made = base;
+    let mut numbers = vec![];
+    for (to, node, out) in kept.feeds() {
+        // the other model keeps its own, and they count when it does
+        let Some(name) = to.strip_prefix(kept.model()).and_then(|rest| rest.strip_prefix('.')) else {
+            continue;
+        };
+        match given(results, node, out)? {
+            Some(Data::Value(f)) => numbers.push((name.to_owned(), f.clone())),
+            Some(Data::Nothing) | None => {}
+            _ => return Err(format!("what is wired into {name} is no number")),
+        }
+    }
+    if let Some(by) = moved {
+        let of = |f| nodes::Part {
+            much: f,
+            lobe: nodes::Lobe::All,
+            thin: false,
+            has: vec![],
+        };
+        let bent = Shader {
+            parts: vec![of(1.0.into())],
+            ..Default::default()
+        }
+        .moved(&by);
+        let normal = bent
+            .parts
+            .into_iter()
+            .flat_map(|p| p.has)
+            .find(|(name, _)| *name == "normal");
+        numbers.extend(normal.map(|(name, f)| (name.to_owned(), f)));
+    }
+    let all: Vec<_> = numbers.iter().map(|(name, f)| (&**name, f)).collect();
+    set_all(&mut made, &all);
+    Ok(made)
+}
+
+/// What a wire of a material carries, as the engine has it. One surface alone needs no mixture.
+fn shaded(shader: &Shader) -> Material {
+    let part = |p: &nodes::Part| {
+        let mut made = Material::new(Look::Principled(Principled {
+            thin_wall: p.thin,
+            ..Default::default()
+        }));
+        made.lobe = match p.lobe {
+            nodes::Lobe::All => Lobe::All,
+            nodes::Lobe::Refraction => Lobe::Refraction,
+            nodes::Lobe::Toon => Lobe::Toon,
+            nodes::Lobe::ToonShine => Lobe::ToonShine,
+        };
+        let has: Vec<_> = p.has.iter().map(|(name, f)| (*name, f)).collect();
+        set_all(&mut made, &has);
+        made
+    };
+    let whole = |f: &Formula| f.everywhere().is_some_and(|all| all.iter().all(|x| *x == 1.0));
+    match (&shader.parts[..], &shader.glow, &shader.open) {
+        ([one], None, None) if whole(&one.much) => return part(one),
+        _ => {}
+    }
+    // gas alone has no surface, and one that nothing is known of is black, as in Blender
+    let only_filled = shader.parts.is_empty() && shader.glow.is_none() && !shader.filling.is_empty();
+    let open = shader.open.clone().or_else(|| only_filled.then(|| 1.0.into()));
+    let much = |p: &nodes::Part| Part {
+        much: p.much.clone(),
+        of: part(p),
+    };
+    let mut made = Material::plain([0.0; 3]);
+    made.mixture = Some(Mixture {
+        parts: shader.parts.iter().map(much).collect(),
+        open,
+        glow: shader.glow.clone(),
+    });
+    made
+}
+
+/// Sets numbers by their names. What is the same everywhere becomes a plain number.
+fn set_all(made: &mut Material, all: &[(&str, &Formula)]) {
+    let mut left = vec![];
+    for (name, f) in all {
+        let plain = f.everywhere().is_some_and(|x| set_plain(&mut made.look, name, &x));
+        if !plain {
+            left.push((*name, *f));
+        }
+    }
+    let (color, strength) = match &made.look {
+        Look::Principled(p) => (p.emission_color, p.emission_strength),
+        Look::OpenPbr(p) => (p.emission_color, p.emission_luminance / NITS),
+    };
+    let mut glow = [None, None];
+    for (name, f) in left {
+        match name {
+            "emission_color" => glow[0] = Some(f.clone()),
+            "emission_strength" => glow[1] = Some(f.clone()),
+            "emission_luminance" => glow[1] = Some(f / f64::from(NITS)),
+            _ => {
+                if let Some((slot, size, times)) = slot(&made.look, name) {
+                    let f = f.sized(size);
+                    made.set(slot, if times == 1.0 { f } else { f * times });
+                }
+            }
+        }
+    }
+    if glow.iter().any(Option::is_some) {
+        let [c, s] = glow;
+        let c = c.unwrap_or_else(|| Formula::fixed(&color.map(f64::from), ValueKind::Color));
+        let s = s.unwrap_or_else(|| Formula::number(f64::from(strength)));
+        made.set(Slot::EMISSION, c.sized(3) * s);
+    }
+}
+
+/// The place of a number in the engine, how many numbers it is, and what the engine counts it in.
+fn slot(look: &Look, name: &str) -> Option<(Slot, usize, f64)> {
+    let one = |slot| Some((slot, 1, 1.0));
+    let three = |slot| Some((slot, 3, 1.0));
+    match (look, name) {
+        (_, "normal") => three(Slot::NORMAL),
+        (_, "tangent") => three(Slot::TANGENT),
+        (_, "base_color") => three(Slot::BASE_COLOR),
+        (_, "transmission_weight") => one(Slot::TRANSMISSION),
+        (_, "subsurface_weight") => one(Slot::SUBSURFACE),
+        (_, "coat_weight") => one(Slot::COAT),
+        (_, "coat_roughness") => one(Slot::COAT_ROUGHNESS),
+        (_, "coat_ior") => one(Slot::COAT_IOR),
+        (_, "thin_film_ior") => one(Slot::THIN_FILM_IOR),
+        (Look::Principled(_), _) => match name {
+            "metallic" => one(Slot::METALLIC),
+            "roughness" => one(Slot::ROUGHNESS),
+            "ior" => one(Slot::IOR),
+            "alpha" => one(Slot::ALPHA),
+            "diffuse_roughness" => one(Slot::DIFFUSE_ROUGHNESS),
+            "subsurface_anisotropy" => one(Slot::SUBSURFACE_ANISOTROPY),
+            "specular_ior_level" => one(Slot::SPECULAR),
+            "specular_tint" => three(Slot::SPECULAR_TINT),
+            "anisotropic" => one(Slot::ANISOTROPIC),
+            "anisotropic_rotation" => one(Slot::ANISOTROPIC_ROTATION),
+            "coat_tint" => three(Slot::COAT_TINT),
+            "sheen_weight" => one(Slot::SHEEN),
+            "sheen_roughness" => one(Slot::SHEEN_ROUGHNESS),
+            "sheen_tint" => three(Slot::SHEEN_TINT),
+            "thin_film_thickness" => one(Slot::THIN_FILM_THICKNESS),
+            _ => None,
+        },
+        (Look::OpenPbr(_), _) => match name {
+            "base_weight" => one(Slot::BASE_WEIGHT),
+            "base_metalness" => one(Slot::METALLIC),
+            "base_diffuse_roughness" => one(Slot::DIFFUSE_ROUGHNESS),
+            "specular_weight" => one(Slot::SPECULAR),
+            "specular_color" => three(Slot::SPECULAR_TINT),
+            "specular_roughness" => one(Slot::ROUGHNESS),
+            "specular_roughness_anisotropy" => one(Slot::ANISOTROPIC),
+            "specular_ior" => one(Slot::IOR),
+            "transmission_color" => three(Slot::TRANSMISSION_COLOR),
+            "subsurface_color" => three(Slot::SUBSURFACE_COLOR),
+            "subsurface_scatter_anisotropy" => one(Slot::SUBSURFACE_ANISOTROPY),
+            "coat_color" => three(Slot::COAT_TINT),
+            "coat_roughness_anisotropy" => one(Slot::COAT_ANISOTROPIC),
+            "coat_darkening" => one(Slot::COAT_DARKENING),
+            "fuzz_weight" => one(Slot::SHEEN),
+            "fuzz_color" => three(Slot::SHEEN_TINT),
+            "fuzz_roughness" => one(Slot::SHEEN_ROUGHNESS),
+            "thin_film_weight" => one(Slot::THIN_FILM),
+            "thin_film_thickness" => Some((Slot::THIN_FILM_THICKNESS, 1, 1000.0)),
+            "geometry_opacity" => one(Slot::ALPHA),
+            _ => None,
+        },
+    }
+}
+
+/// What the engine makes of the numbers of a material. A value that can't be is as if it wasn't there, and so is a model that isn't known.
+fn look(material: &Kept) -> Material {
+    let known = MODELS.contains(&material.model());
+    let shown = if known { material } else { Kept::usual() };
+    let look = match shown.model() {
+        "openpbr" => Look::OpenPbr(open_pbr(shown)),
+        _ => Look::Principled(principled(shown)),
+    };
+    let is = |name: &str| value(material, name).unwrap_or(false);
+    Material {
+        open_shadows: value(material, "transparent_shadow").unwrap_or(true),
+        hidden_back: is("backface_culling"),
+        hidden_back_shadows: is("backface_culling_shadow"),
+        ..Material::new(look)
+    }
+}
+
+trait Read: Sized {
+    fn read(value: &Value) -> Option<Self>;
+
+    /// From as many numbers as it is.
+    fn plain(all: &[f32]) -> Option<Self>;
+}
+
+impl Read for f32 {
+    fn read(value: &Value) -> Option<f32> {
+        value.number().map(|x| x as f32)
+    }
+
+    fn plain(all: &[f32]) -> Option<f32> {
+        all.first().copied()
+    }
+}
+
+impl Read for [f32; 3] {
+    fn read(value: &Value) -> Option<[f32; 3]> {
+        value.numbers::<3>().map(|all| all.map(|x| x as f32))
+    }
+
+    fn plain(all: &[f32]) -> Option<[f32; 3]> {
+        all.try_into().ok()
+    }
+}
+
+impl Read for bool {
+    fn read(value: &Value) -> Option<bool> {
+        match value {
+            Value::Bool(on) => Some(*on),
+            _ => None,
+        }
+    }
+
+    fn plain(_: &[f32]) -> Option<bool> {
+        None // a switch can't be different from place to place
+    }
+}
+
+fn value<T: Read>(material: &Kept, path: &str) -> Option<T> {
+    let setting = material_setting(path)?;
+    let value = material.setting(path)?;
+    let value = if setting.refuses(value).is_some() {
+        &setting.default
+    } else {
+        value
+    };
+    T::read(value)
+}
+
+/// Every number of a look by its name, which is the same in scenes and in the engine.
+macro_rules! numbers {
+    ($look:ident, $group:literal, $from:ident, $set:ident, $($name:ident)*) => {
+        fn $from(from: &Kept) -> $look {
+            let usual = $look::default();
+            $look { $($name: value(from, concat!($group, ".", stringify!($name))).unwrap_or(usual.$name)),* }
+        }
+
+        /// Whether there is one of this name.
+        fn $set(look: &mut $look, name: &str, all: &[f32]) -> bool {
+            match name {
+                $(stringify!($name) => Read::plain(all).map(|x| look.$name = x).is_some(),)*
+                _ => false,
+            }
+        }
+    };
+}
+
+numbers! { Principled, "principled", principled, set_principled,
+    base_color metallic roughness ior alpha thin_wall diffuse_roughness
+    subsurface_weight subsurface_anisotropy
+    specular_ior_level specular_tint anisotropic anisotropic_rotation transmission_weight
+    coat_weight coat_roughness coat_ior coat_tint sheen_weight sheen_roughness sheen_tint
+    emission_color emission_strength thin_film_thickness thin_film_ior
+}
+
+numbers! { OpenPbr, "openpbr", open_pbr, set_open_pbr,
+    base_weight base_color base_metalness base_diffuse_roughness
+    specular_weight specular_color specular_roughness specular_roughness_anisotropy specular_ior
+    transmission_weight transmission_color subsurface_weight subsurface_color subsurface_scatter_anisotropy
+    coat_weight coat_color coat_roughness coat_roughness_anisotropy coat_ior coat_darkening
+    fuzz_weight fuzz_color fuzz_roughness thin_film_weight thin_film_thickness thin_film_ior
+    emission_luminance emission_color geometry_opacity geometry_thin_walled
+}
+
+/// Whether the look has a number of this name.
+fn set_plain(look: &mut Look, name: &str, all: &[f32]) -> bool {
+    match look {
+        Look::Principled(p) => set_principled(p, name, all),
+        Look::OpenPbr(p) => set_open_pbr(p, name, all),
+    }
+}
+
+/// The names, the defaults and their number are the same in scenes and in the engine, so nothing is lost between them.
+#[test]
+fn a_look_is_the_same_on_both_sides() {
+    use orrastra_scene::{Kind, material_settings};
+    let drawn_as = |m: &Kept| format!("{:?}", look(m));
+    let usual = look(Kept::usual());
+    assert_eq!(usual.look, Look::Principled(Principled::default()));
+    let mut open = Kept::usual().clone();
+    open.set("look.model", "openpbr".into());
+    assert_eq!(look(&open).look, Look::OpenPbr(OpenPbr::default()));
+    for (model, start) in [("principled", Kept::usual().clone()), ("openpbr", open)] {
+        for s in material_settings(model).flat_map(|(_, all)| all) {
+            let other: Value = match (&s.kind, &s.default) {
+                (Kind::Switch, now) => (*now != Value::Bool(true)).into(),
+                (Kind::Color(_), _) => [0.1, 0.2, 0.3].into(),
+                (Kind::Number(range), now) => {
+                    let other: f64 = if now.number() == Some(0.25) { 0.5 } else { 0.25 };
+                    other.max(range.min).into()
+                }
+                _ => continue,
+            };
+            let drawn = ["principled.", "openpbr.", "backface", "transparent"];
+            if !drawn.iter().any(|d| s.id.starts_with(d)) || other == s.default {
+                continue;
+            }
+            let mut changed = start.clone();
+            changed.set(&s.id, other);
+            assert!(drawn_as(&changed) != drawn_as(&start), "{} does nothing", s.id);
+            // and what makes no sense does no harm
+            changed.set(&s.id, "nonsense".into());
+            assert!(drawn_as(&changed) == drawn_as(&start), "{}", s.id);
+        }
+    }
+}

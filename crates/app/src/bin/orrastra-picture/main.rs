@@ -217,7 +217,9 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     let time = Time::first(&scene);
     let engine = desk.engine();
     engine.want("picture", 1, &scene, time, Urgency::View, move |scene| {
-        Parts::wants(scene, time)
+        let mut all = Parts::wants(scene, time);
+        all.extend(Parts::looks(scene, time));
+        all
     });
     let results = loop {
         let results = engine.results("picture");
@@ -227,14 +229,14 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
         std::thread::sleep(Duration::from_millis(2));
     };
     let (send, made) = std::sync::mpsc::channel();
-    let (engine, shown) = (engine.clone(), scene.clone());
+    let (engine, shown, worked) = (engine.clone(), scene.clone(), results.clone());
     let work = move |job: &Arc<Job>| {
         let bench = engine.bench(job);
         Parts::of(
             &shown,
             1,
             time,
-            &results,
+            &worked,
             &Surfaces::default(),
             &Parts::default(),
             &bench,
@@ -244,10 +246,12 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     desk.jobs()
         .start("picture", "Making a picture", Urgency::View, work, after);
     let parts = made.recv()??;
+    let (subject, wrong) = parts.subject(&scene, &results);
+    wrong.iter().for_each(|why| println!("{why}"));
     let subject = Subject {
         sun: Some(SUN),
         sky: [0.5, 0.6, 0.8],
-        ..parts.subject(&scene)
+        ..subject
     };
     Ok((subject, grade))
 }
