@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_core::{Clocks, Desk};
+use orrastra_core::{Clocks, Desk, Folders};
 use orrastra_gpu::{Card, Checker, Image, Painter, Place, Screen, Work};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Cursor, Event, Rect, Theme, rect};
@@ -123,9 +123,13 @@ impl Open {
         let (to, checker) = (all.to.clone(), all.checker.clone());
         let letters = all.inside.ui_of(number).text.letters();
         let mut losses = (number == 0).then(lost::losses).into_iter().flatten();
+        let programs = Folders::usual().map(|f| f.local.join("programs"));
         let prepare = move |card: &Arc<Card>| {
             if let Some(after) = losses.next() {
                 lost::lose(card, after);
+            }
+            if let Some(folder) = &programs {
+                card.keep_programs(folder);
             }
             let mut pen = Pen::new(card, letters.clone())?;
             Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
