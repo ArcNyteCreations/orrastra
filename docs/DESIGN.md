@@ -368,6 +368,15 @@ A simulation is a start, an end, and nodes between them that take what it was an
 - **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
 - **What expressions and settings look at follows.** Copies look at the copies; deleting a node says who will miss it.
 
+## The step list
+
+- **A step is a node, and nothing else is written down.** `core::Steps` reads the graph below an object's shape as a list: the steps one after the other along the wire that brings each what it changes (`main_wire`), first to last, and under a step what goes into it from beside, such as the cylinder that is cut out. So every scene of the old app opens in it, and the node editor, scripts and the list always agree.
+- **What a step hangs on is asked before anything moves** (`Steps::hang`): a face named in its settings (`{"shape": id, "face": …}`, wherever it stands in them), or a wire from a step before it. `Steps::goes_after` is the one rule for the hand and for `move_steps`: the list shows its answer while a step is still held, and never lets go of one where it can't go. Edges of zones stay where they are.
+- **Deleting** joins what is left, and takes along only what nothing else uses. What hung on the deleted step stays where it was, and the message says so.
+- **Copied to another object,** a step goes on the same face there: a face of the first Box becomes that of the other shape's first Box, counted from the start, because the end is where shapes differ. What stands at a place of its own keeps it from the origin; of what goes into the step from beside, that is where its last turn or stretch puts it. What finds no such face, or has no place to move, is said.
+- **With a list on screen, a step that is picked shows in the settings of its object,** before all else (`Inside::is_at_step`). Without one the node editor works as before: a node picked by itself shows by itself.
+- **From the view to the step:** a click on an object asks its solids in a job which of them made the face there (`find_step`), and the list marks that row and goes to it. It picks nothing, so a click in the view still means the object.
+
 ## When a result is "the same"
 
 As the old app's, for data and nodes. For pictures it is still open.

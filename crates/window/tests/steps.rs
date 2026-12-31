@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The step list: what a person does with the steps of a shape by hand.
+
+mod stage;
+
+use orrastra_core::Editor;
+use orrastra_scene::{Name, Value};
+use orrastra_ui::accesskit::{Node, Role};
+use stage::{Camera, Stage};
+
+/// A plate that is lifted, turned and has a hole, which is a cylinder cut out of it.
+fn plate(s: &mut Stage) {
+    let desk = s.window.desk().clone();
+    let name = |s: &mut Stage, to: &str| {
+        s.until(|n| !n.nodes.is_empty());
+        s.window.desk().run("rename_nodes", [("label", to.into())]);
+    };
+    s.window.show(Editor::Steps, true);
+    desk.run("add_cube", []);
+    name(s, "Base");
+    for step in ["Lift", "Turn"] {
+        desk.run("add_step", [("type", "field_transform".into())]);
+        s.until(|n| n.scene.nodes().len() > 1);
+        name(s, step);
+    }
+    desk.run("add_cylinder", []);
+    name(s, "Drill");
+    desk.run("scale", [("by", [0.5, 0.5, 3.0].into())]);
+    desk.run("select", [("objects", "Cube".into()), ("how", "more".into())]);
+    desk.run("cut", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    desk.run("select", [("objects", "Cube".into())]);
+    s.until(|n| n.picked.len() == 1);
+}
+
+/// The rows of the step list from above, as they read, and what is said of each.
+fn rows(s: &Stage) -> Vec<(String, Node)> {
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let list = nodes
+        .iter()
+        .find(|(_, n)| n.label().is_some_and(|l| l.starts_with("Steps, ")));
+    let inside = list.expect("the list is there").1.children().to_vec();
+    let all = nodes
+        .iter()
+        .filter(|(id, n)| inside.contains(id) && n.role() == Role::TreeItem);
+    let mut all: Vec<(String, Node)> = all.map(|(_, n)| (n.label().unwrap().to_owned(), n.clone())).collect();
+    all.sort_by(|a, b| a.1.bounds().unwrap().y0.total_cmp(&b.1.bounds().unwrap().y0));
+    all
+}
+
+fn names(s: &Stage) -> Vec<String> {
+    rows(s).into_iter().map(|r| r.0).collect()
+}
+
+fn row(s: &Stage, name: &str) -> [f32; 2] {
+    let r = rows(s).into_iter().find(|r| r.0 == name).unwrap().1.bounds().unwrap();
+    [r.x0 as f32 + 60.0, ((r.y0 + r.y1) / 2.0) as f32]
+}
+
+fn id(s: &Stage, title: &str) -> Name {
+    let now = s.now();
+    let found = now.scene.nodes().iter().find(|(id, _)| now.scene.title(id) == title);
+    found.unwrap().0.clone()
+}
+
+#[test]
+fn steps_are_ordered_switched_and_deleted_by_hand() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
+    plate(&mut s);
+    let cut = names(&s)
+        .into_iter()
+        .find(|n| !["Base", "Lift", "Turn", "Drill"].contains(&&**n))
+        .unwrap();
+    assert_eq!(names(&s)[..3], ["Base", "Lift", "Turn"]);
+    assert_eq!(names(&s)[3..], [&*cut, "Drill"]);
+
+    // dragged above another
+    let [x, y] = row(&s, "Lift");
+    s.drag(row(&s, "Turn"), [x, y - 12.0]);
+    s.until(|n| n.undo.as_deref() == Some("Move Step"));
+    assert_eq!(names(&s)[..3], ["Base", "Turn", "Lift"]);
+    // the first can't go anywhere, and it says so before it is let go of
+    let (from, to) = (row(&s, "Base"), row(&s, "Lift"));
+    s.go(from);
+    s.press();
+    s.go([to[0], to[1] + 4.0]);
+    s.go([to[0], to[1] + 12.0]);
+    assert!(s.says("Base is what all others change"));
+    Camera::new(&s).save(&mut s, "steps-refused");
+    s.release();
+    assert_eq!(names(&s)[..3], ["Base", "Turn", "Lift"]);
+
+    // the settings stay those of the object, with the step first
+    s.click(row(&s, "Turn"));
+    let turn = id(&s, "Turn");
+    s.until(|n| *n.nodes == [turn.clone()]);
+    assert_eq!(s.now().picked.len(), 1);
+    assert!(s.find("Location X").is_some() || s.says("Transform"));
+    Camera::new(&s).save(&mut s, "steps");
+
+    // off with its eye, and back
+    s.click_on("On, Turn");
+    s.until(|n| n.scene.nodes().get(&turn).unwrap().muted());
+    s.click_on("On, Turn");
+    s.until(|n| !n.scene.nodes().get(&turn).unwrap().muted());
+
+    // Delete over the list takes the step out, and never the object
+    s.go(row(&s, "Turn"));
+    s.key("Delete");
+    s.until(|n| n.scene.nodes().get(&turn).is_none());
+    assert_eq!(s.now().scene.objects().len(), 1);
+    assert_eq!(names(&s)[..3], ["Base", "Lift", &*cut]);
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().get(&turn).is_some());
+
+    // a name typed in the row
+    s.click(row(&s, "Lift"));
+    s.until(|n| n.nodes.len() == 1);
+    s.key("F2");
+    s.key("Ctrl+A");
+    s.write("Raise");
+    s.key("Return");
+    s.until(|n| n.undo.as_deref() == Some("Rename"));
+    assert!(names(&s).contains(&"Raise".into()), "{:?}", names(&s));
+}
+
+/// A click on a wall of the hole shows the step whose cylinder made it, without the node editor.
+#[test]
+fn a_click_in_the_view_finds_the_step() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
+    plate(&mut s);
+    let desk = s.window.desk().clone();
+    desk.run("select", [("objects", Value::List([].into()))]);
+    s.until(|n| n.picked.is_empty());
+    let view = s.place("Panel: 3D View");
+    s.go([view[0] + 300.0, view[1] + 300.0]);
+    s.key("Home");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    s.until(|_| true);
+    let marked = |s: &Stage| {
+        let all = rows(s).into_iter().filter(|r| r.1.description().is_some());
+        all.map(|r| r.0).collect::<Vec<_>>()
+    };
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let r = nodes
+        .iter()
+        .find(|n| n.1.label().is_some_and(|l| l.starts_with("3D view")))
+        .unwrap()
+        .1
+        .bounds()
+        .unwrap();
+    let middle = [((r.x0 + r.x1) / 2.0) as f32, ((r.y0 + r.y1) / 2.0) as f32];
+    s.click([middle[0], middle[1] + 90.0]);
+    s.until(|n| n.picked.len() == 1);
+    assert_eq!(marked(&s), ["Base"]);
+    // past the rim of the hole to the wall behind it
+    let [x, y, _] = s.window.look().view().camera.place([0.0, 0.0, 0.97]);
+    let high = (r.y1 - r.y0) as f32 / 2.0;
+    s.click([middle[0] + x as f32 * high, middle[1] - y as f32 * high]);
+    s.until(|_| true);
+    assert_eq!(marked(&s), ["Drill"]);
+    Camera::new(&s).save(&mut s, "steps-found");
+}
