@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Everything that is done to a scene goes to disk while it is done, on a thread of its own, so a crash or a power cut loses a
-//! second at most. The scene's thread only hands over states, which cost nothing to keep. What lies on disk, and how it is
+//! Everything that is done to a scene goes to disk while it is done, on a thread of its own, so a crash or a power cut loses
+//! five seconds at most, and mostly far less. The scene's thread only hands over states, which cost nothing to keep. What lies on disk, and how it is
 //! read again, is in `sessions.rs`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -23,8 +23,9 @@ const ENDS: Duration = Duration::from_secs(10);
 const SYNC: Duration = Duration::from_secs(1);
 /// A drag, picking and looking around are written this often while they go on.
 const DRAG: Duration = Duration::from_millis(700);
-/// The same for a drag that writes more than [`MUCH`] each time.
-const BIG_DRAG: Duration = Duration::from_secs(10);
+/// The same for a drag that writes more than [`MUCH`] each time. With what a busy disk holds up on top, 2.4 seconds at worst so far, it stays
+/// within the five.
+const BIG_DRAG: Duration = Duration::from_millis(2500);
 const MUCH: u64 = 1 << 20;
 /// A hand that holds still for so long may have let go.
 const RESTS: Duration = Duration::from_millis(300);

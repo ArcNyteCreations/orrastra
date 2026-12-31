@@ -413,9 +413,10 @@ impl Inside {
                 self.look.tool = None;
             } else {
                 self.go(ui, command.id);
-                // the newest that is down, whatever letter it types
-                let key = ui.input.down.last().cloned().unwrap_or_default();
-                self.grab.key = Some((Held::down(ui.input.time), key, before));
+                // The newest that is down, whatever letter it types. None is when it was let go of before this picture: a tap, however
+                // long the next picture takes.
+                let key = ui.input.down.last().cloned();
+                self.grab.key = key.map(|key| (Held::down(ui.input.time), key, before));
             }
             ui.again(0.0);
         }

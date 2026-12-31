@@ -240,7 +240,9 @@ fn start(home: &Path, seed: u64) -> std::process::Child {
 fn kill_once(seed: u64) {
     let home = tempfile::tempdir().unwrap();
     let mut child = start(home.path(), seed);
-    let wait = Dice(seed * 31 + 5).roll(2500) + 300;
+    // some live long enough to lose more than may be lost
+    let long = if seed.is_multiple_of(5) { 6000 } else { 0 };
+    let wait = Dice(seed * 31 + 5).roll(2500) + 300 + long;
     std::thread::sleep(Duration::from_millis(wait));
     child.kill().unwrap();
     let killed = now_ms();
@@ -257,7 +259,7 @@ fn kill_once(seed: u64) {
         let lost = killed.saturating_sub(ended);
         let (held, troubles) = held_up(home.path(), ended, killed);
         assert!(
-            lost.saturating_sub(held) <= 1000,
+            lost.saturating_sub(held) <= 5000,
             "seed {seed}: {lost} ms are lost, and the machine was held up for {held} of them; the disk refused: {troubles:?}"
         );
     };
@@ -494,11 +496,8 @@ fn a_file_that_someone_else_changed_is_not_saved_over() {
     theirs.close();
 }
 
-/// A big change is written beside the scene's thread, and small.
-#[test]
-fn moving_50_000_objects_writes_little_and_holds_nobody_up() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("many.orrastra");
+/// A scene with so many objects.
+fn many(path: &Path, objects: i64) {
     let one = |i: i64| {
         let at = [i as f64 * 1.37, (i % 211) as f64 / 7.0, 0.1].into();
         let all = [("label", format!("Thing {i}").as_str().into()), ("location", at)];
@@ -506,8 +505,66 @@ fn moving_50_000_objects_writes_little_and_holds_nobody_up() {
         (id, Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect()))
     };
     let map = |name: &str, what: Value| Value::Map([(name.into(), what)].into_iter().collect());
-    let objects = Value::Map((1..=50_000).map(one).collect());
-    fs::write(&path, map("graph", map("objects", objects)).write_short()).unwrap();
+    let all = Value::Map((1..=objects).map(one).collect());
+    fs::write(path, map("graph", map("objects", all)).write_short()).unwrap();
+}
+
+/// What a drag of many objects writes each time is large, so it is written less often. A crash in the middle costs no more even so.
+#[test]
+fn a_crash_in_a_large_drag_costs_no_more() {
+    let [home, crashed] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let path = home.path().join("many.orrastra");
+    many(&path, 10_000);
+    let desk = open(home.path());
+    desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
+    until(&desk, |s| s.scene.objects().len() == 10_000);
+    go(&desk, "select_all", []);
+    assert!(desk.flush(LONG));
+    let place = |state: &State| {
+        let first = state.scene.objects().iter().next().unwrap().1;
+        first.setting("location").and_then(|v| v.list()?[2].number()).unwrap()
+    };
+    let (began, mut was) = (Instant::now(), vec![]);
+    while began.elapsed() < Duration::from_secs(8) {
+        let by = [0.0, 0.0, 1.0 + was.len() as f64].into();
+        desk.ask(Ask {
+            id: "move".into(),
+            args: [("by".into(), by)].into_iter().collect(),
+            drag: Some(1),
+        });
+        was.push((began.elapsed(), place(&until(&desk, |_| true))));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // what a crash would leave now
+    let sessions = crashed.path().join("local/sessions/one");
+    fs::create_dir_all(&sessions).unwrap();
+    for file in fs::read_dir(desk.session().unwrap()).unwrap().flatten() {
+        if file.file_name() != "lock" && file.path().is_file() {
+            // one that is being written can go meanwhile
+            let _ = fs::copy(file.path(), sessions.join(file.file_name()));
+        }
+    }
+    let over = began.elapsed();
+    let (back, now) = recover(crashed.path());
+    let kept = was.iter().rposition(|w| w.1 == place(&now)).expect("a place it had");
+    let lost = over - was.get(kept + 1).map_or(over, |w| w.0);
+    let steps: Vec<_> = was.windows(2).map(|w| w[1].0 - w[0].0).collect();
+    println!(
+        "{} places, the longest wait {:?}; {lost:?} are lost",
+        was.len(),
+        steps.iter().max()
+    );
+    assert!(lost < Duration::from_secs(5), "{lost:?} are lost");
+    back.close();
+    desk.close();
+}
+
+/// A big change is written beside the scene's thread, and small.
+#[test]
+fn moving_50_000_objects_writes_little_and_holds_nobody_up() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("many.orrastra");
+    many(&path, 50_000);
     let time = |desk: Desk| {
         desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
         until(&desk, |s| s.scene.objects().len() == 50_000);
