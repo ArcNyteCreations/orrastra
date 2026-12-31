@@ -27,6 +27,19 @@ fn main() -> ExitCode {
         Some(SIMULATE) => return simulate_here(),
         _ => {}
     }
+    // Without a card the driver takes up to a minute to make the engine's programs, and a few seconds when it doesn't improve them
+    if std::env::var_os("GALLIVM_PERF").is_none_or(|v| v.is_empty()) {
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        let did = again
+            .args(std::env::args_os().skip(1))
+            .env("GALLIVM_PERF", "nopt")
+            .status();
+        return if did.unwrap().success() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     let only = std::env::args().skip(1).find(|a| !a.starts_with('-'));
     type Test = (&'static str, fn(&Path));
     let all: [Test; 5] = [
@@ -159,7 +172,7 @@ fn killed(home: &Path) {
     let scene = scene(&[
         ("width", 192.into()),
         ("height", 108.into()),
-        ("spp", 400.into()),
+        ("spp", 100.into()),
         ("metadata", false.into()), // it says how long it took
     ]);
     let finals = ask(home, "whole", &scene, &[1], "whole.exr", 300.0);
@@ -257,8 +270,7 @@ fn paused(home: &Path) {
     let scene = scene(&[
         ("width", 96.into()),
         ("height", 54.into()),
-        ("spp", 4000.into()),
-        ("time_limit", 3.0.into()),
+        ("spp", 250.into()),
         ("metadata", false.into()),
     ]);
     let file = home.join("shot.orrastra");
@@ -268,7 +280,7 @@ fn paused(home: &Path) {
     desk.run("render_still", [("eye", EYE.write()), ("output", "a.exr".into())]);
     let now = || desk.finals().first().cloned();
     let is = |stage| now().is_some_and(|f| f.now.stage == stage);
-    until(home, "the first samples", || now().is_some_and(|f| f.now.samples > 1.0));
+    until(home, "the first samples", || now().is_some_and(|f| f.now.samples > 0.0));
     desk.run("pause_render", []);
     until(home, "the pause", || is(Stage::Paused));
     desk.run("resume_render", []);
@@ -281,9 +293,26 @@ fn paused(home: &Path) {
     let log = finals(home).log_file(&now().unwrap().of.id);
     let log = fs::read_to_string(log).unwrap();
     assert!(log.contains("goes on after"), "{log}");
-    let made = log.split(" samples in").next().unwrap().rsplit(' ').next().unwrap();
-    assert!(made.parse::<f64>().unwrap() < 4000.0, "the limit ended it: {log}");
     read(home.join("a.exr"));
+
+    // a time limit ends it with what is there by then, and that is no less than one sample for each pixel
+    let limit = [("spp", 1_000_000.into()), ("time_limit", 0.1.into())];
+    desk.run("set_render_settings", limit);
+    desk.run("render_still", [("eye", EYE.write()), ("output", "b.exr".into())]);
+    until(home, "the limit", || {
+        let all = desk.finals();
+        all.len() == 2 && all.iter().all(|f| f.now.stage == Stage::Done)
+    });
+    let ends = desk
+        .finals()
+        .iter()
+        .find(|f| f.of.output.ends_with("b.exr"))
+        .cloned()
+        .unwrap();
+    let log = fs::read_to_string(finals(home).log_file(&ends.of.id)).unwrap();
+    let made = log.split(" samples in").next().unwrap().rsplit(' ').next().unwrap();
+    assert!((1.0..1e6).contains(&made.parse().unwrap()), "{log}");
+    read(home.join("b.exr"));
     desk.close();
 }
 

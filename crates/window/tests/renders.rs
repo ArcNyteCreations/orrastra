@@ -3,7 +3,7 @@
 
 mod stage;
 
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, RENDER, Stage as At, Start};
@@ -13,6 +13,19 @@ use stage::{Camera, Stage};
 fn main() -> ExitCode {
     if std::env::args().nth(1).is_some_and(|a| a == RENDER) {
         return render_here();
+    }
+    // Without a card the driver takes up to a minute to make the engine's programs, and a few seconds when it doesn't improve them
+    if std::env::var_os("GALLIVM_PERF").is_none_or(|v| v.is_empty()) {
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        let did = again
+            .args(std::env::args_os().skip(1))
+            .env("GALLIVM_PERF", "nopt")
+            .status();
+        return if did.unwrap().success() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
     a_view_is_rendered_and_closing_leaves_it_going();
     ExitCode::SUCCESS
@@ -45,15 +58,14 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     s.window.desk().run("add_cube", []);
     s.until(|now| now.scene.objects().len() == 1);
     let settings = [
-        ("width", 320.into()),
-        ("height", 180.into()),
-        ("spp", 65_536.into()),
-        ("time_limit", 8.0.into()),
+        ("width", 64.into()),
+        ("height", 36.into()),
+        ("spp", 600.into()),
         ("output", place.to_string_lossy().as_ref().into()),
     ];
     s.window.desk().run("set_render_settings", settings);
     wait(&mut s, "the settings", |s| {
-        s.now().scene.render_setting("spp").number() == Some(65_536.0)
+        s.now().scene.render_setting("spp").number() == Some(600.0)
     });
     let is = |stage: At| move |s: &Stage| s.window.desk().finals().first().is_some_and(|f| f.now.stage == stage);
 
@@ -65,7 +77,7 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     s.click_on("Render");
     s.click_on("Render View");
     wait(&mut s, "the first samples", |s| {
-        s.window.desk().finals().first().is_some_and(|f| f.now.samples > 1.0)
+        s.window.desk().finals().first().is_some_and(|f| f.now.samples > 0.0)
     });
     s.click_on("Pause");
     wait(&mut s, "the pause", is(At::Paused));
@@ -89,7 +101,7 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     drop(s);
     let began = Instant::now();
     while !place.exists() {
-        assert!(began.elapsed() < Duration::from_secs(60), "the picture never came");
+        assert!(began.elapsed() < Duration::from_secs(150), "the picture never came");
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(orrastra_output::is_whole(&place));

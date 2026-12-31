@@ -425,8 +425,11 @@ impl Work<'_> {
                 asked = Instant::now();
             }
             let part = tracer.done().samples as f64 / all as f64;
+            self.now.part = part.min(1.0);
+            self.now.samples = part * f64::from(quality.samples);
             if ending.is_none() {
-                if quality.time.is_some_and(|t| time >= t) {
+                // no pixel stays empty, however short the limit
+                if quality.time.is_some_and(|t| time >= t) && self.now.samples >= 1.0 {
                     tracer.stop();
                 }
                 if tracer.is_finished() {
@@ -439,8 +442,6 @@ impl Work<'_> {
                 coming = time;
                 tracer.save();
             }
-            self.now.part = part.min(1.0);
-            self.now.samples = part * f64::from(quality.samples);
             if self.said.elapsed() > SAYS {
                 let begun = from.samples as f64 / all as f64;
                 self.now.left = self.left(working, part, begun, quality.time.map(|t| t.saturating_sub(time)));

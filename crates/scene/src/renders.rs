@@ -199,7 +199,7 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             one(
                 "time_limit",
                 "Time Limit",
-                "Each picture stops after so long, however clean it is. 0 is no limit",
+                "Each picture stops after so long, however clean it is, but not before each pixel has a sample. 0 is no limit",
                 "s",
                 number([0.0, 604_800.0], [0.0, 600.0], 1.0, 1),
                 0.0.into(),

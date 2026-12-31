@@ -13,6 +13,7 @@ fn a_farm_gets_its_files_and_an_exit_code() {
     let render = |more: &[&str]| -> Output {
         let mut run = Command::new(env!("CARGO_BIN_EXE_orrastra-render"));
         run.env("ORRASTRA_HOME", home.path().join("home"));
+        run.env("GALLIVM_PERF", "nopt"); // without a card the driver takes up to a minute to improve the engine's programs
         run.args([path, "--set", "width=32", "--set", "height=18", "--set", "spp=1"]);
         run.args(["--output", "out/a_##.png"]).args(more).output().unwrap()
     };
