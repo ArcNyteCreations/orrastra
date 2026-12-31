@@ -108,15 +108,10 @@ impl Card {
     /// Opens the best card. `display` is the window system a [`crate::Screen`] will be made on; `None` when only
     /// pictures are drawn.
     pub fn open(display: Option<RawDisplayHandle>) -> Result<Card> {
-        Card::open_named(display, "")
+        Card::open_after(display, Checker::default(), "")
     }
 
-    /// The same, but the card of this name when there is one that can do the work.
-    pub fn open_named(display: Option<RawDisplayHandle>, name: &str) -> Result<Card> {
-        Card::open_after(display, Checker::default(), name)
-    }
-
-    /// The same in place of one that was lost, and goes on counting its mistakes.
+    /// The same, but the card of this name when there is one that can do the work, and with a checker that goes on counting.
     pub(crate) fn open_after(display: Option<RawDisplayHandle>, checker: Checker, name: &str) -> Result<Card> {
         let vulkan = Vulkan::start(display, checker)?;
         let shows = display.is_some();

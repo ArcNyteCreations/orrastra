@@ -207,6 +207,55 @@ impl Body {
     }
 }
 
+/// A ray with a width, in a shape's own space.
+pub(crate) struct Beam {
+    pub from: V3,
+    pub way: V3,
+    /// Nothing of the shape is farther along it.
+    pub far: f32,
+    /// How wide it is at `from`, and how much wider it gets on its way: at least, as it may lie askew here.
+    pub wide: [f32; 2],
+    pub seen: Seen,
+}
+
+/// The same ray as it is in the world, in meters: there its width is square to it and the same all around.
+pub(crate) struct Seen {
+    /// Takes a way from the shape's own space to the world.
+    pub turn: [V3; 3],
+    pub way: V3,
+    pub wide: [f32; 2],
+}
+
+impl Body {
+    /// Whether something of it may be in a ray.
+    pub(crate) fn is_near(&self, beam: &Beam) -> bool {
+        match &self.shape {
+            Shape::Recipe(r) => is_near(|p| r.clear(p), beam),
+            Shape::Round(r) => is_near(|p| r.value(p), beam),
+            Shape::Mesh(mesh) => mesh.is_near(beam),
+        }
+    }
+}
+
+/// `clear` says how far around a point there is surely nothing.
+fn is_near(clear: impl Fn(V3) -> f32, beam: &Beam) -> bool {
+    let [wide, grows] = beam.wide;
+    let mut far = 0.0;
+    for _ in 0..200 {
+        let free = clear(add(beam.from, scale(beam.way, far)));
+        let wide = wide + grows * far;
+        if free <= wide + 1e-3 {
+            return true;
+        }
+        // the ball of nothing holds all of the ray up to here, however its width lies
+        far += ((free - wide) / (1.0 + grows)).max(1e-3);
+        if far > beam.far {
+            return false;
+        }
+    }
+    true
+}
+
 /// How many plain steps it is as much work as.
 fn much(recipe: &Recipe) -> usize {
     recipe.steps.len() + recipe.points.len() / 4

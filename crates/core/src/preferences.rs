@@ -13,9 +13,9 @@ use std::sync::{Arc, LazyLock};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, write_whole};
 
-use crate::Folders;
 use crate::commands::{Command, Where, command, commands};
 use crate::memory::usual_memory;
+use crate::{Colors, Folders};
 
 /// Counts the changes that make an older file say something else.
 const FORMAT: i64 = 1;
@@ -46,6 +46,51 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         default: on.into(),
     };
     vec![
+        Preference {
+            part: "Interface",
+            words: "theme dark light bright high contrast windows system look accessibility",
+            setting: Setting {
+                kind: Kind::Choice(Colors::ALL.iter().map(|c| c.1.into()).collect()),
+                default: Colors::default().name().into(),
+                ..switch(
+                    "colors",
+                    "Colors",
+                    "The colors of all windows. The 3D view keeps its own",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Interface",
+            words: "ui scale text bigger smaller zoom resolution",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.75,
+                    max: 2.0,
+                    usual: None,
+                    step: 0.05,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 1.0.into(),
+                ..switch(
+                    "interface_size",
+                    "Interface Size",
+                    "How large everything is, on top of what Windows has set for the screen",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Interface",
+            words: "animation glide smooth accessibility",
+            setting: switch(
+                "reduce_motion",
+                "Reduce Motion",
+                "The view jumps where it would glide. Always so when Windows' own animations are off",
+                false,
+            ),
+        },
         Preference {
             part: "Interface",
             words: "help hover hints popup",

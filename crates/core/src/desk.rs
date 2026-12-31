@@ -1046,7 +1046,7 @@ impl Now {
             };
             args.0.set("object", again);
         }
-        if let Some(shown) = last.command.in_view(&self.state)? {
+        if let Some(shown) = last.command.in_view(&self.state, |_| true)? {
             args.0
                 .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }

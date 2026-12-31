@@ -13,6 +13,7 @@ impl Inside {
     pub fn python(&mut self, ui: &mut Ui, mut area: Rect) {
         ui.fill(area, t::PANEL, t::PANEL_RADIUS);
         let mut bar = area.top(38.0).shrink(10.0, 4.0);
+        bar.left(crate::panels::LEAD - 10.0);
         let w = ui.label(bar, "Python", Face::Strong, t::BODY, t::TEXT);
         bar.left(w + 16.0);
         let on = self.desk.python().running();
