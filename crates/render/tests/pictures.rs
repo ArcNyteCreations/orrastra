@@ -3,7 +3,7 @@
 
 mod exact;
 
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use orrastra_gpu::{Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
@@ -23,7 +23,17 @@ const SMALL: Limits = Limits {
     own_walk: false,
 };
 
+/// The software driver takes long to make the programs, and only when they first run. When all tests did that at once, a slow machine got
+/// nothing done for a minute, which counts as a lost card. So one goes ahead, and the driver keeps them for the others.
 fn card() -> Arc<Card> {
+    static AHEAD: Once = Once::new();
+    AHEAD.call_once(|| {
+        let card = Arc::new(Card::open(None).unwrap());
+        for own_walk in [false, true] {
+            let limits = Limits { own_walk, ..SMALL };
+            finish(&mut began(&card, limits, &trials::slots(3).unwrap(), [16, 16], 1));
+        }
+    });
     Arc::new(Card::open(None).unwrap())
 }
 
