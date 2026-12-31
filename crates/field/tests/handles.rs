@@ -665,6 +665,46 @@ fn the_middles_and_centers_of_edges_and_faces_are_exact() {
     assert!(near(side.unwrap(), at(0.0, 0.13, 0.0)), "{side:?}");
 }
 
+/// Where an edge goes through a plane is known to the last digit: a round one through any plane, and a straight one through the mirror
+/// that it ends at.
+#[test]
+fn an_edge_crosses_a_plane_exactly() {
+    let near = |a: P3, b: P3| long(sub(a, b)) < 1e-12;
+    let hole = pulled(Contour::Circle, [0.15, 0.02, 0.04], 0.0, [0.03, 0.03], 0.02);
+    let half = cut(
+        &block("plate", [0.05, 0.0, 0.0], [0.2, 0.13, 0.04]),
+        shape(ShapeKind::Pulled(hole), "hole"),
+        "cut",
+    );
+    let spot = Spot::new([0.3, -0.1, 0.02], [0.0, 0.0, 25.0], 2.0);
+    let whole = changed(&half, Change::Mirror(0), "mirror");
+    let whole = shape(ShapeKind::Placed(spot, whole), "put");
+    let twin = Twin::new(&whole);
+    let [[at, out]] = whole.mirrors()[..] else {
+        panic!("one mirror")
+    };
+    assert!(near(at, spot.at) && dot(out, spot.axes[0]).abs() > 1.0 - 1e-15);
+    let meets = |on: P3, plane: [P3; 2]| {
+        let edge = grab(&twin, HandleKind::Edge, spot.outside(on));
+        let mut all = twin.crossings(&edge, &twin.course(&edge), plane);
+        all.sort_by(|a, b| spot.inside(*a)[1].total_cmp(&spot.inside(*b)[1]));
+        all
+    };
+    let front = meets([0.03, 0.13, 0.04], [at, out]);
+    assert!(
+        front.len() == 1 && near(front[0], spot.outside([0.0, 0.13, 0.04])),
+        "{front:?}"
+    );
+    let through = [spot.outside([0.16, 0.0, 0.0]), out];
+    let rim = meets([0.18, 0.02, 0.04], through);
+    let high = (0.03f64.powi(2) - 0.01f64.powi(2)).sqrt();
+    let both = [0.02 - high, 0.02 + high].map(|y| spot.outside([0.16, y, 0.04]));
+    assert!(
+        rim.len() == 2 && near(rim[0], both[0]) && near(rim[1], both[1]),
+        "{rim:?}"
+    );
+}
+
 #[test]
 fn a_part_made_thicker_keeps_its_edges_and_faces() {
     let half = [0.1, 0.1, 0.04];

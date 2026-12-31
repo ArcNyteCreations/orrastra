@@ -3,7 +3,7 @@
 //! formulas. It is worked out where it is used, a block of rows at a time, with 32-bit numbers as in the old app and later
 //! on the card.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -148,6 +148,12 @@ pub(crate) struct Asked {
 /// Two are the same when they are one thing in memory.
 pub struct Shared<T: ?Sized>(pub(crate) Arc<T>);
 
+impl<T: ?Sized> Shared<T> {
+    pub fn held(&self) -> &Arc<T> {
+        &self.0
+    }
+}
+
 impl<T: ?Sized> Clone for Shared<T> {
     fn clone(&self) -> Self {
         Shared(self.0.clone())
@@ -178,6 +184,23 @@ impl Step {
             Step::Choose(a, b, c) => vec![a, b, c],
             Step::Join(all) | Step::Row(_, all) => all.iter().collect(),
             Step::Look(asked, _) => asked.0.asks.iter().collect(),
+        }
+    }
+
+    /// Whether it does the same with the formulas inside it, whatever those are.
+    fn is_alike(&self, other: &Step) -> bool {
+        match (self, other) {
+            (Step::Number(a), Step::Number(b)) => a.map(f32::to_bits) == b.map(f32::to_bits),
+            (Step::Attribute(a, _), Step::Attribute(b, _)) => a == b,
+            (Step::One(a, _), Step::One(b, _)) => a == b,
+            (Step::Two(a, ..), Step::Two(b, ..)) => a == b,
+            (Step::Compare(a, ..), Step::Compare(b, ..)) => a == b,
+            (Step::Pick(_, a), Step::Pick(_, b)) => a == b,
+            (Step::Row(a, _), Step::Row(b, _)) => a == b,
+            (Step::Look(a, i), Step::Look(b, k)) => i == k && Arc::ptr_eq(&a.0.how, &b.0.how),
+            (Step::Place, Step::Place) | (Step::Count, Step::Count) | (Step::Random, Step::Random) => true,
+            (Step::Choose(..), Step::Choose(..)) | (Step::Join(_), Step::Join(_)) => true,
+            _ => false,
         }
     }
 
@@ -242,6 +265,36 @@ impl Drop for Term {
                 Step::Look(asked, _) => inside(Arc::into_inner(asked.0).map(|a| a.asks).unwrap_or_default()),
             }
         }
+    }
+}
+
+/// Two are the same when they work out the same from the same, step by step. A look is only the same as itself.
+impl PartialEq for Formula {
+    fn eq(&self, other: &Formula) -> bool {
+        // not one inside the other: some are ten thousand deep. And no pair twice, or one that is used twice in each step takes forever.
+        let (mut left, mut seen) = (vec![(self, other)], HashSet::new());
+        while let Some((a, b)) = left.pop() {
+            let pair = (Arc::as_ptr(&a.term), Arc::as_ptr(&b.term));
+            if a.kind != b.kind {
+                return false;
+            }
+            if pair.0 == pair.1 || !seen.insert(pair) {
+                continue;
+            }
+            let (parts, others) = (a.term.step.parts(), b.term.step.parts());
+            let alike = a.term.size == b.term.size && a.term.wrong == b.term.wrong && parts.len() == others.len();
+            if !alike || !a.term.step.is_alike(&b.term.step) {
+                return false;
+            }
+            left.extend(parts.into_iter().zip(others));
+        }
+        true
+    }
+}
+
+impl std::fmt::Debug for Formula {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a formula of {} steps", Formula::long(std::slice::from_ref(self)))
     }
 }
 
@@ -384,6 +437,18 @@ impl Formula {
             Step::Attribute(name, _) => Some(name),
             _ => None,
         }
+    }
+
+    /// The attributes these read that are 0 where there is none of the name.
+    pub fn attributes(all: &[Formula]) -> BTreeSet<Arc<str>> {
+        let read = |f: &Formula| match &f.term.step {
+            Step::Attribute(name, without) => {
+                let nothing = without.everywhere().is_some_and(|x| x.iter().all(|x| *x == 0.0));
+                nothing.then(|| name.clone())
+            }
+            _ => None,
+        };
+        steps(all).iter().filter_map(read).collect()
     }
 
     /// Fails when it can't be worked out, or has become too long to work with.

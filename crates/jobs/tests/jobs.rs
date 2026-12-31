@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One job doesn't stand in the way of another.
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -156,4 +156,52 @@ fn what_the_workers_do_is_counted_while_they_do_it() {
     );
     assert_eq!(worked.no_room, 1);
     go.send(()).unwrap();
+}
+
+/// Pieces that hold much are done by fewer threads where there is little room, and are done in any case.
+#[test]
+fn pieces_that_hold_much_stay_within_the_budget() {
+    for (budget, most) in [(8000, 4), (800, 2), (100, 1)] {
+        let budget = Budget::new(budget);
+        let jobs = Jobs::new(4, &budget);
+        let (send, done) = channel();
+        let (now, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (n, p) = (now.clone(), peak.clone());
+        let work = move |job: &Arc<Job>| {
+            job.share_holding(100, 40, move |i| {
+                p.fetch_max(n.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(1));
+                n.fetch_sub(1, Ordering::SeqCst);
+                Ok(i)
+            })
+        };
+        jobs.start("", "Test", Urgency::View, work, move |all| send.send(all).unwrap());
+        assert_eq!(done.recv().unwrap().unwrap(), (0..40).collect::<Vec<_>>());
+        assert!(peak.load(Ordering::SeqCst) <= most, "{most}");
+        assert_eq!(budget.shares(), 0);
+    }
+}
+
+/// A job that needs all of the budget would wait for as long as others take some for their pieces.
+#[test]
+fn pieces_take_no_room_that_a_big_job_waits_for() {
+    let budget = Budget::new(1000);
+    let jobs = Jobs::new(4, &budget);
+    let (tell, told) = channel();
+    let (go_on, may) = channel();
+    let (big, all) = (tell.clone(), budget.clone());
+    jobs.start_asking(100, "Pieces", Urgency::View, move |job| {
+        for _ in 0..2 {
+            may.recv()?;
+            let all = all.clone();
+            tell.send(job.share_holding(50, 8, move |_| Ok(all.shares()))?)?;
+        }
+        Ok(())
+    });
+    go_on.send(()).unwrap();
+    assert_eq!(told.recv().unwrap(), [300; 8], "all four threads, 50 for each");
+    jobs.start_asking(1000, "Big", Urgency::View, move |_| Ok(big.send(vec![])?));
+    go_on.send(()).unwrap();
+    assert_eq!(told.recv().unwrap(), [100; 8], "nothing more than before");
+    assert!(told.recv_timeout(Duration::from_secs(10)).unwrap().is_empty());
 }

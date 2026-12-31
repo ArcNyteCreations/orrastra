@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_color::{Check, Colors, Output};
-use orrastra_core::{CardShare, CardUse, Desk, Rendered, Shading};
+use orrastra_core::{CardShare, CardUse, Desk, Rendered, Shading, Urgency};
 use orrastra_gpu::{Card, Image};
+use orrastra_nodes::Time;
 use orrastra_render::{Follows, Heard, Limits, OnCard, Order, Quality, Renderer, Shown as Made, Subject, View};
 use orrastra_scene::Name;
-use orrastra_view::{Rendering, Shown, Subjects};
+use orrastra_view::{Parts, Rendering, Shown, Subjects};
 
 use crate::view_pen::RESTS;
 use crate::{Inside, Worked, version_of};
@@ -30,6 +31,8 @@ const FEWEST: u32 = 8;
 const ASLEEP: Duration = Duration::from_secs(2);
 /// When no picture of what moves came for so long, the next one has as few pixels too.
 const STUCK: Duration = Duration::from_millis(100);
+/// Whose wish the nodes of materials are.
+const WHO: &str = "rendered";
 /// A picture that gets cleaner is looked at so often, and once it is a few seconds old, so often.
 const LOOKS: Duration = Duration::from_millis(16);
 const LOOKS_LATER: Duration = Duration::from_millis(100);
@@ -394,6 +397,8 @@ impl RenderPen {
 #[derive(Default)]
 pub(crate) struct Prepared {
     subjects: Worked<Subjects>,
+    /// The version of the scene and the moment for which the nodes of its materials are worked out.
+    looks: Option<(u64, Time)>,
     colors: Worked<Option<Arc<Colors>>>,
 }
 
@@ -415,20 +420,41 @@ impl Inside {
     pub(crate) fn render(&mut self) {
         let views = self.renders();
         if views.is_empty() {
-            if !self.rendering.subjects.get().is_empty() {
+            if self.rendering.looks.is_some() {
+                let (scene, time) = (&self.now.scene, self.wanted.time);
+                let engine = self.desk.engine();
+                engine.want(WHO, self.now.version, scene, time, Urgency::View, |_| vec![]);
                 self.desk.used(std::mem::take(&mut self.rendering)); // it can be large
             }
             return;
         }
         let (parts, scene) = (self.parts.get(), self.now.scene.clone());
         let hidden: Vec<_> = views.iter().map(|h| Arc::as_ptr(h).addr()).collect();
-        let of = version_of((self.parts.version, Arc::as_ptr(&parts).addr(), hidden));
+        // How materials look is asked of nodes only where a view shows it.
+        let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
+        let fed = scene.materials().iter().any(|(_, m)| m.feeds().next().is_some());
+        if fed && self.rendering.looks != Some((number, time)) {
+            engine.want(WHO, number, &scene, time, Urgency::View, move |scene| {
+                Parts::default().looks(scene, time)
+            });
+        }
+        self.rendering.looks = Some((number, time));
+        let news = if fed { engine.number() } else { 0 };
+        let of = version_of((self.parts.version, Arc::as_ptr(&parts).addr(), hidden, news));
         let version = (self.now.version, of, 0);
-        let grade = scene.grade();
+        let (grade, desk) = (scene.grade(), self.desk.clone());
         self.rendering
             .subjects
             .keep_up(&self.desk, "Rendered view", version, move |old, _| {
-                old.next(&parts, &scene, &views)
+                let results = engine.results(WHO);
+                if fed && !results.done {
+                    return Ok(old.clone()); // they come, and until then the last ones are better than none
+                }
+                let next = old.next(&parts, &scene, &results, &views)?;
+                for wrong in next.wrong.iter().filter(|w| !old.wrong.contains(w)) {
+                    desk.tell(wrong, true);
+                }
+                Ok(next)
             });
         let version = (self.now.version, 0, 1);
         self.rendering

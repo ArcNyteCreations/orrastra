@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_gpu::{Card, Format, Image, Turns};
-use orrastra_render::{Limits, Quality, Tracer};
+use orrastra_render::{Limits, Look, Quality, Tracer};
+use orrastra_scene::Value;
 use orrastra_ui::{Button, Event, Rect};
 use orrastra_view::Shown;
 use stage::{Camera, PATIENCE, Stage};
@@ -236,4 +237,51 @@ fn rendered_views_share_the_engine() {
         std::thread::sleep(Duration::from_millis(10));
     }
     camera.save(&mut s, "two-after");
+}
+
+/// A material that a node says the look of is worked out for a rendered view, and follows that node. Nothing asks for it in Solid.
+#[test]
+fn a_rendered_view_has_what_nodes_say_of_a_material() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.window.desk().run("new_material", [("stuff", "gold".into())]);
+    s.until(|n| n.scene.materials().len() == 1);
+    let gold = s.now().scene.materials().iter().next().unwrap().0.clone();
+    let nodes = s.now().scene.nodes().len();
+    s.window
+        .desk()
+        .run("use_material_nodes", [("material", Value::Text(gold))]);
+    s.until(|n| n.scene.nodes().len() == nodes + 1);
+    let shows = |s: &mut Stage, metallic: f32| {
+        let began = Instant::now();
+        loop {
+            let picture = s.step(vec![]);
+            let looks = picture
+                .shown()
+                .unwrap()
+                .rendering
+                .as_ref()
+                .map(|r| r.subject.materials[0].look);
+            if let Some(Look::Principled(look)) = looks
+                && look.metallic == metallic
+            {
+                return;
+            }
+            assert!(began.elapsed() < PATIENCE, "it shows {looks:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    s.click_on("Rendered");
+    shows(&mut s, 1.0);
+    let now = s.now();
+    let mut nodes = now.scene.nodes().iter();
+    let node = nodes.find(|(_, n)| *n.kind == *"look_surface").unwrap().0.clone();
+    let args = [
+        ("node", Value::Text(node)),
+        ("param", "metallic".into()),
+        ("value", 0.25.into()),
+    ];
+    s.window.desk().run("set_node_param", args);
+    shows(&mut s, 0.25);
 }

@@ -589,6 +589,8 @@ impl Tracer {
     /// In strips, as nobody knows yet how long this takes.
     fn glance(&mut self) -> Result<()> {
         let [width, high] = self.pixels.as_ref().context("no picture was begun")?.size;
+        let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
+        let glance = self.first.glance(&self.card, self.limits.own_walk, formulas)?;
         let (mut rows, mut from) = (32, 0);
         while from < high {
             let mut work = begun_beside(&mut self.turns, &mut self.load)?;
@@ -601,7 +603,7 @@ impl Tracer {
             let mut told = told(&self.engine)?;
             told.rows = [from, rows];
             let groups = [width.div_ceil(8), rows.min(high - from).div_ceil(8), 1];
-            work.compute(&self.first.glance, &told, groups);
+            work.compute(glance, &told, groups);
             work.send()?;
             from += rows;
         }
@@ -611,6 +613,8 @@ impl Tracer {
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
+        let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
+        let [bounce, slow] = rest.follow(&self.card, self.limits.own_walk, formulas)?;
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
@@ -677,9 +681,9 @@ impl Tracer {
         work.compute(&rest.plan, &told, [1; 3]);
         work.compute_by(&rest.make, &told, counts, GROUPS);
         work.part("bounces");
-        work.compute_by(&rest.bounce, &told, counts, GROUPS + 12);
+        work.compute_by(bounce, &told, counts, GROUPS + 12);
         work.part("slow");
-        work.compute_by(&rest.slow, &told, counts, GROUPS + 24);
+        work.compute_by(slow, &told, counts, GROUPS + 24);
         work.part("counts");
         work.copy(counts, 0, &slot.counts, 0, COUNTS);
         if let Some((from, many, strip)) = &rows {

@@ -4,12 +4,12 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use orrastra_core::{Alone, Args, Ask, Camera, Seen, Shading, Task, Through, Urgency, View, Ways};
 use orrastra_nodes::places;
-use orrastra_scene::{Matrix, Name, V3, Value};
+use orrastra_scene::{Matrix, Name, V3, Value, turned};
 use orrastra_tools::Input;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, theme as t};
@@ -83,6 +83,8 @@ pub(crate) struct Walk {
     /// Meters a second.
     speed: f64,
     at: f64,
+    /// A jump to what this ray meets, for as long as nobody knows what that is.
+    jump: Option<([V3; 2], Receiver<Reach>)>,
 }
 
 /// What a ray into the scene found.
@@ -302,6 +304,7 @@ impl Inside {
         if let Some(task) = self.look.task.take() {
             self.do_task(ui, task, at, area, parts);
         }
+        self.lay_plane(ui, at);
         if self.frames_opened() {
             self.look.frame = Some(Seen::All);
         }
@@ -441,6 +444,7 @@ impl Inside {
                     before,
                     speed: 2.0,
                     at: ui.input.time,
+                    jump: None,
                 });
             }
             Task::Alone => {
@@ -481,6 +485,11 @@ impl Inside {
                 });
             }
             Task::Through => self.look_through(i, active),
+            Task::OntoPlane => {
+                let (at, degrees) = self.now.scene.plane().unwrap_or_default();
+                self.look.views[i].onto_plane(at, &turned(degrees));
+            }
+            Task::PlaneToPicks { looks } => self.lay_by_picks(looks, parts),
             Task::Follow => {
                 let time = self.time();
                 let look = &mut self.look.views[i];
@@ -1093,13 +1102,22 @@ impl Inside {
             let by: V3 = std::array::from_fn(|i| (right[i] * side - back[i] * ahead) * pace);
             c.go([by[0], by[1], by[2] + high * pace]);
         });
-        if ui.key("Space")
-            && let Ok(Reach { far: Some(far), .. }) = self.reach_at(i, parts, [0.0; 2])
-        {
-            let c = &mut self.look.views[i].camera;
-            let ([from, way], eye) = (c.ray([0.0; 2]), c.eye());
-            let to = along(from, way, far);
-            c.go(std::array::from_fn(|i| to[i] - eye[i] + [0.0, 0.0, 1.6][i])); // as high as eyes are
+        let jumps = ui.key("Space") && walk.jump.is_none();
+        if jumps {
+            let ray = self.look.views[i].camera.ray([0.0; 2]);
+            walk.jump = Some((ray, self.ask_reach(i, parts, ray)));
+        }
+        // in a large scene the answer comes some pictures later
+        if let Some(([from, way], asked)) = walk.jump.take() {
+            match asked.recv_timeout(if jumps { PATIENCE } else { Duration::ZERO }) {
+                Ok(Reach { far: Some(far), .. }) => {
+                    let c = &mut self.look.views[i].camera;
+                    let (to, eye) = (along(from, way, far), c.eye());
+                    c.go(std::array::from_fn(|i| to[i] - eye[i] + [0.0, 0.0, 1.6][i])); // as high as eyes are
+                }
+                Err(RecvTimeoutError::Timeout) => walk.jump = Some(([from, way], asked)),
+                Ok(_) | Err(RecvTimeoutError::Disconnected) => {}
+            }
         }
         ui.asks.endless = true;
         ui.again(0.0);

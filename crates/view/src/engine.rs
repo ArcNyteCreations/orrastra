@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the picture engine gets of what the view shows.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use orrastra_color::Colors;
 use orrastra_field::Written;
 use orrastra_levels::{Levels, MeshKind};
-use orrastra_render::{
-    Form, Kind, Look, Material, OpenPbr, Point, Principled, Projection, Rows, Subject, Sun, Thing, View,
-};
-use orrastra_scene::{MODELS, Matrix, Name, Object, Scene, Value, material_setting, matter};
+use orrastra_nodes::{Results, Time, Want};
+use orrastra_render::{Form, Kind, Object, Point, Projection, Rows, Subject, Sun, Thing, View};
+use orrastra_scene::{Matrix, Name, Scene};
 
+use crate::materials::Materials;
 use crate::meet::copy_place;
 use crate::parts::{self, Bodies, MM, Parts, Source};
 use crate::surfaces::Surface;
@@ -41,18 +41,26 @@ impl Eye {
 }
 
 /// What the engine gets for each view, made for the last [`Parts`]. What stays the same from one to the next is the same for the engine.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Subjects {
     /// By what a view leaves out.
     all: Vec<(Arc<HashSet<Name>>, Arc<Subject>)>,
     geometries: Geometries,
+    /// What of the materials can't be drawn as it says, and why.
+    pub wrong: Vec<String>,
 }
 
 impl Subjects {
     /// Those for views that leave these out. For jobs only, see [`Parts::subject`].
-    pub fn next(&self, parts: &Parts, scene: &Scene, views: &[Arc<HashSet<Name>>]) -> Result<Subjects> {
+    pub fn next(
+        &self,
+        parts: &Parts,
+        scene: &Scene,
+        results: &Results,
+        views: &[Arc<HashSet<Name>>],
+    ) -> Result<Subjects> {
         let mut geometries = Geometries::default();
-        let mut all: Vec<(_, Arc<Subject>)> = vec![];
+        let (mut all, mut wrong): (Vec<(_, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for hidden in views {
             let gathered = Gathered {
                 room: Some([THINGS, CORNERS]),
@@ -60,13 +68,14 @@ impl Subjects {
                 geometries: std::mem::take(&mut geometries),
                 ..Default::default()
             };
-            let (subject, used) = parts.gathered(scene, hidden, gathered)?;
+            let (subject, why, used) = parts.gathered(scene, results, hidden, gathered)?;
             geometries = used;
+            wrong.extend(why.into_iter().filter(|w| !wrong.contains(w)).collect::<Vec<_>>());
             let known = all.iter().chain(&self.all).map(|(_, s)| s).find(|s| s.same(&subject));
             let subject = known.cloned().unwrap_or_else(|| Arc::new(subject));
             all.push((hidden.clone(), subject));
         }
-        Ok(Subjects { all, geometries })
+        Ok(Subjects { all, geometries, wrong })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -81,21 +90,49 @@ impl Subjects {
 }
 
 impl Parts {
-    /// All that is drawn of a scene, as the engine knows it, by the same daylight for all until lamps come (piece 9), each made of what `scene` says. A thing's id
-    /// is its place in [`Parts::all`], the same for all copies in it. Geometry comes as it is, without its plainer patches, and so does the
+    /// All that is drawn of a scene, as the engine knows it, by the same daylight for all until lamps come (piece 9), each
+    /// made of what `scene` says. A thing's id is its place in [`Parts::all`], the same for all copies in it. Geometry comes as it is, without its plainer patches, and so does the
     /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
-    pub fn subject(&self, scene: &Scene) -> Result<Subject> {
-        Ok(self.gathered(scene, &HashSet::new(), Gathered::default())?.0)
+    ///
+    /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
+    pub fn subject(&self, scene: &Scene, results: &Results) -> Result<(Subject, Vec<String>)> {
+        let (subject, wrong, _) = self.gathered(scene, results, &HashSet::new(), Gathered::default())?;
+        Ok((subject, wrong))
     }
 
-    fn gathered(&self, scene: &Scene, hidden: &HashSet<Name>, mut all: Gathered) -> Result<(Subject, Geometries)> {
-        let mut materials = Materials::default();
+    fn gathered(
+        &self,
+        scene: &Scene,
+        results: &Results,
+        hidden: &HashSet<Name>,
+        mut all: Gathered,
+    ) -> Result<(Subject, Vec<String>, Geometries)> {
+        let (mut objects, mut materials) = (vec![], Materials::new(results));
         for (id, part) in self.all.iter().enumerate() {
             if hidden.contains(&part.object) {
+                objects.push(Object::default()); // the others keep their numbers
                 continue;
             }
             let object = scene.objects().get(&part.object).map(|o| &**o);
             let id = id as u32;
+            let boxes = part.shape.bodies.iter().map(|b| b.bounds);
+            let around = boxes.reduce(|[a, b], [c, d]| {
+                [
+                    std::array::from_fn(|k| a[k].min(c[k])),
+                    std::array::from_fn(|k| b[k].max(d[k])),
+                ]
+            });
+            let [low, high] = around.unwrap_or_default().map(|p| p.map(|x| x as f32));
+            objects.push(Object {
+                place: std::array::from_fn(|r| {
+                    let [x, y, z] = part.place.turn[r];
+                    [x, y, z, part.place.at[r]]
+                }),
+                low,
+                high,
+                random: chance(&part.object),
+                ..Object::default()
+            });
             let own = part.shape.drawn();
             let first = all.recipes(&part.shape, &own.recipes);
             for (form, (what, places)) in (first..).zip(&own.recipes) {
@@ -107,6 +144,7 @@ impl Parts {
                     place: rows(&part.place, own),
                     material,
                     id,
+                    object: id,
                 }));
             }
             for i in &own.meshes {
@@ -122,6 +160,7 @@ impl Parts {
         let subject = Subject {
             forms: all.forms,
             things: all.things,
+            objects,
             materials: materials.all,
             sun: Some(Sun {
                 to: [0.4, -0.3, 0.85],
@@ -130,7 +169,21 @@ impl Parts {
             }),
             sky: [0.25; 3],
         };
-        Ok((subject, all.geometries))
+        Ok((subject, materials.wrong, all.geometries))
+    }
+
+    /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
+    pub fn looks(&self, scene: &Scene, time: Time) -> Vec<Want> {
+        let used = crate::parts::seen(scene, time, self.renders).map(|(_, object)| scene.material_of(object));
+        let used: HashMap<_, _> = used.collect(); // each once, of a thousand objects
+        let feeds = used.values().flat_map(|m| m.feeds());
+        let nodes = feeds.filter_map(|(_, node, _)| Some(scene.nodes().full(node)?.0));
+        let nodes: BTreeSet<&Name> = nodes.collect();
+        let want = |node: &Name| Want {
+            node: node.clone(),
+            facts: false,
+        };
+        nodes.into_iter().map(want).collect()
     }
 }
 
@@ -243,6 +296,7 @@ impl Gathered {
             place: rows(place, &METERS),
             material: what.material,
             id: what.id,
+            object: what.id,
         });
     }
 
@@ -311,128 +365,6 @@ impl Geometry {
     }
 }
 
-/// Where a material comes from.
-#[derive(PartialEq, Eq, Hash)]
-enum Of {
-    /// The scene, by its id. None is the usual one.
-    Scene(Option<Name>),
-    /// What a shape says it is made of.
-    Matter(&'static str),
-}
-
-/// Each once, however many things are made of it.
-#[derive(Default)]
-struct Materials {
-    all: Vec<Material>,
-    known: HashMap<Of, u32>,
-}
-
-impl Materials {
-    /// What a part of this object is made of. `said`: what its shape says of that part, which counts where the object names none.
-    fn of(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> u32 {
-        let said = said.filter(|_| !object.is_some_and(|o| scene.has_material(o)));
-        match said.and_then(matter) {
-            Some(of) => self.index(Of::Matter(of.id), || look(&orrastra_scene::Material::new(of.name, of))),
-            None => {
-                let usual = || (None, orrastra_scene::Material::usual());
-                let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
-                self.index(Of::Scene(id.cloned()), || look(material))
-            }
-        }
-    }
-
-    fn index(&mut self, of: Of, make: impl FnOnce() -> Material) -> u32 {
-        *self.known.entry(of).or_insert_with(|| {
-            self.all.push(make());
-            self.all.len() as u32 - 1
-        })
-    }
-}
-
-/// What the engine makes of a material. A value that can't be is as if it wasn't there, and so is a model that isn't known.
-fn look(material: &orrastra_scene::Material) -> Material {
-    let known = MODELS.contains(&material.model());
-    let shown = if known {
-        material
-    } else {
-        orrastra_scene::Material::usual()
-    };
-    let look = match shown.model() {
-        "openpbr" => Look::OpenPbr(open_pbr(shown)),
-        _ => Look::Principled(principled(shown)),
-    };
-    let is = |name: &str| value(material, name).unwrap_or(false);
-    Material {
-        open_shadows: value(material, "transparent_shadow").unwrap_or(true),
-        hidden_back: is("backface_culling"),
-        hidden_back_shadows: is("backface_culling_shadow"),
-        ..Material::new(look)
-    }
-}
-
-trait Read: Sized {
-    fn read(value: &Value) -> Option<Self>;
-}
-
-impl Read for f32 {
-    fn read(value: &Value) -> Option<f32> {
-        value.number().map(|x| x as f32)
-    }
-}
-
-impl Read for [f32; 3] {
-    fn read(value: &Value) -> Option<[f32; 3]> {
-        value.numbers::<3>().map(|all| all.map(|x| x as f32))
-    }
-}
-
-impl Read for bool {
-    fn read(value: &Value) -> Option<bool> {
-        match value {
-            Value::Bool(on) => Some(*on),
-            _ => None,
-        }
-    }
-}
-
-fn value<T: Read>(material: &orrastra_scene::Material, path: &str) -> Option<T> {
-    let setting = material_setting(path)?;
-    let value = material.setting(path)?;
-    let value = if setting.refuses(value).is_some() {
-        &setting.default
-    } else {
-        value
-    };
-    T::read(value)
-}
-
-/// Every number of a look by its name, which is the same in scenes and in the engine.
-macro_rules! numbers {
-    ($look:ident, $group:literal, $material:expr, $($name:ident)*) => {{
-        let usual = $look::default();
-        $look { $($name: value($material, concat!($group, ".", stringify!($name))).unwrap_or(usual.$name)),* }
-    }};
-}
-
-fn principled(from: &orrastra_scene::Material) -> Principled {
-    numbers!(Principled, "principled", from,
-        base_color metallic roughness ior alpha thin_wall diffuse_roughness
-        subsurface_weight subsurface_anisotropy
-        specular_ior_level specular_tint anisotropic anisotropic_rotation transmission_weight
-        coat_weight coat_roughness coat_ior coat_tint sheen_weight sheen_roughness sheen_tint
-        emission_color emission_strength thin_film_thickness thin_film_ior)
-}
-
-fn open_pbr(from: &orrastra_scene::Material) -> OpenPbr {
-    numbers!(OpenPbr, "openpbr", from,
-        base_weight base_color base_metalness base_diffuse_roughness
-        specular_weight specular_color specular_roughness specular_roughness_anisotropy specular_ior
-        transmission_weight transmission_color subsurface_weight subsurface_color subsurface_scatter_anisotropy
-        coat_weight coat_color coat_roughness coat_roughness_anisotropy coat_ior coat_darkening
-        fuzz_weight fuzz_color fuzz_roughness thin_film_weight thin_film_thickness thin_film_ior
-        emission_luminance emission_color geometry_opacity geometry_thin_walled)
-}
-
 /// From a form's own space to the world.
 fn rows(place: &Matrix, own: &Rows) -> Rows {
     std::array::from_fn(|r| {
@@ -441,36 +373,9 @@ fn rows(place: &Matrix, own: &Rows) -> Rows {
     })
 }
 
-/// The names, the defaults and their number are the same in scenes and in the engine, so nothing is lost between them.
-#[test]
-fn a_look_is_the_same_on_both_sides() {
-    use orrastra_scene::{Kind, Material as Kept, material_settings};
-    let usual = look(Kept::usual());
-    assert_eq!(usual.look, Look::Principled(Principled::default()));
-    let mut open = Kept::usual().clone();
-    open.set("look.model", "openpbr".into());
-    assert_eq!(look(&open).look, Look::OpenPbr(OpenPbr::default()));
-    for (model, start) in [("principled", Kept::usual().clone()), ("openpbr", open)] {
-        for s in material_settings(model).flat_map(|(_, all)| all) {
-            let other: Value = match (&s.kind, &s.default) {
-                (Kind::Switch, now) => (*now != Value::Bool(true)).into(),
-                (Kind::Color(_), _) => [0.1, 0.2, 0.3].into(),
-                (Kind::Number(range), now) => {
-                    let other: f64 = if now.number() == Some(0.25) { 0.5 } else { 0.25 };
-                    other.max(range.min).into()
-                }
-                _ => continue,
-            };
-            let drawn = ["principled.", "openpbr.", "backface", "transparent"];
-            if !drawn.iter().any(|d| s.id.starts_with(d)) || other == s.default {
-                continue;
-            }
-            let mut changed = start.clone();
-            changed.set(&s.id, other);
-            assert!(look(&changed) != look(&start), "{} does nothing", s.id);
-            // and what makes no sense does no harm
-            changed.set(&s.id, "nonsense".into());
-            assert!(look(&changed) == look(&start), "{}", s.id);
-        }
-    }
+/// A number from 0 to 1 that an object keeps, so that no two look the same.
+fn chance(object: &Name) -> f32 {
+    let sum = blake3::hash(object.as_bytes());
+    let [a, b, c, ..] = *sum.as_bytes();
+    f32::from(a) / 256.0 + f32::from(b) / 65536.0 + f32::from(c) / 16_777_216.0
 }

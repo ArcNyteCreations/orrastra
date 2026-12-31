@@ -18,6 +18,8 @@ struct Inner {
     /// What blocks hold now, and the most they ever did.
     blocks: AtomicU64,
     peak: AtomicU64,
+    /// What the program holds beside blocks and shares, when it was looked at last.
+    beside: AtomicU64,
     /// All that was ever given back.
     gone: AtomicU64,
 }
@@ -67,6 +69,7 @@ impl Budget {
             shares: Mutex::new(0),
             blocks: AtomicU64::new(0),
             peak: AtomicU64::new(0),
+            beside: AtomicU64::new(0),
             gone: AtomicU64::new(0),
         }))
     }
@@ -117,9 +120,30 @@ impl Budget {
         self.0.gone.load(Ordering::Relaxed)
     }
 
-    /// Whether blocks have to give memory back.
+    /// All that is held: by blocks, by those with a share, and beside them.
+    pub fn held(&self) -> u64 {
+        self.blocks() + self.shares() + self.beside()
+    }
+
+    fn beside(&self) -> u64 {
+        self.0.beside.load(Ordering::Relaxed)
+    }
+
+    /// Tells how much the whole program holds. What is more than blocks and shares know of takes room from the blocks. A few megabytes
+    /// come and go all the time, and with them the number that a person sees, so they don't count.
+    pub fn say_held(&self, all: u64) {
+        const FEW: u64 = 4 << 20;
+        let beside = all.saturating_sub(self.blocks() + self.shares());
+        if beside.abs_diff(self.beside()) > FEW {
+            self.0.beside.store(beside, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether blocks have to give memory back. A quarter of what shares leave is theirs whatever else is held: with less, work would
+    /// only wait for the disk.
     pub(crate) fn over(&self) -> bool {
-        self.blocks() > self.most().saturating_sub(self.shares())
+        let left = self.most().saturating_sub(self.shares());
+        self.blocks() > left.saturating_sub(self.beside()).max(left / 4)
     }
 
     pub(crate) fn hold(&self, bytes: u64) {

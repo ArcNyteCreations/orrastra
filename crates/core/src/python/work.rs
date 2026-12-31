@@ -14,7 +14,7 @@ use super::log::LineKind;
 use super::{CONSOLE, sum};
 use crate::addons::function;
 use crate::ai::Watch;
-use crate::commands::{Args, Command, HIDE_OTHERS, Run, pick_now, unknown};
+use crate::commands::{Args, Command, HIDE_OTHERS, Run, drops, pick_now, unknown};
 use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
 use crate::{Desk, Edit, State, Who, command};
 
@@ -299,6 +299,20 @@ impl Work {
                 self.edit = old;
                 self.asked.commands.truncate(commands);
                 self.asked.questions.truncate(questions);
+            }
+            id if drops::drops(id) => {
+                let args = args.at(self.edit.frame);
+                let host = turn.host().clone();
+                // where things land hangs on everything there is, so it counts as read
+                let (at, over) = (self.asked.commands.len(), self.edit.state.version);
+                self.asked.questions.push((at, id.into(), args.clone(), over));
+                let (moves, said) =
+                    drops::work_out(&self.desk, &self.edit.state, id, args, Arc::new(move || host.stopped()))?;
+                if let Some(said) = said {
+                    self.print(&said, LineKind::Note);
+                }
+                let put = crate::command("put_down").expect("it is one of ours");
+                return moves.map_or(Ok(Value::Null), |moves| self.change(put, &moves));
             }
             "save" => {
                 let path = self.edit.state.file.clone();

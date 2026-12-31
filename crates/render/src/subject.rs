@@ -68,6 +68,36 @@ pub struct Thing {
     pub material: u32,
     /// Whatever tells the caller which one it is. Given out for each pixel.
     pub id: u32,
+    /// Which of the subject's objects it is a part of. Only materials ask for that.
+    pub object: u32,
+}
+
+/// What the formulas of a material can ask of an object: see [`crate::KNOWN`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Object {
+    /// From its own space to the world.
+    pub place: Rows,
+    /// The box around all of it, in its own space: from 0 to 1 in here are generated coordinates.
+    pub low: V3,
+    pub high: V3,
+    /// Red, green, blue and alpha.
+    pub color: [f32; 4],
+    pub index: f32,
+    /// 0 to 1, another one for each object.
+    pub random: f32,
+}
+
+impl Default for Object {
+    fn default() -> Object {
+        Object {
+            place: std::array::from_fn(|r| std::array::from_fn(|c| if r == c { 1.0 } else { 0.0 })),
+            low: [0.0; 3],
+            high: [1.0; 3],
+            color: [1.0; 4],
+            index: 0.0,
+            random: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +114,8 @@ pub struct Sun {
 pub struct Subject {
     pub forms: Vec<Arc<Form>>,
     pub things: Vec<Thing>,
+    /// Those that aren't here are as [`Object::default`] says.
+    pub objects: Vec<Object>,
     pub materials: Vec<Material>,
     pub sun: Option<Sun>,
     /// Light that comes from everywhere alike.
@@ -97,7 +129,8 @@ impl Subject {
         self.forms.len() == other.forms.len()
             && self.forms.iter().zip(&other.forms).all(forms)
             && (self.sun, self.sky) == (other.sun, other.sky)
-            && self.materials == other.materials
             && self.things == other.things
+            && self.objects == other.objects
+            && self.materials == other.materials
     }
 }

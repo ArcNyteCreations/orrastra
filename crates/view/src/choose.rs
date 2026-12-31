@@ -199,6 +199,8 @@ pub(crate) struct Chooser<'a> {
     corners: u64,
     /// It is too much. What was gathered means nothing then.
     pub over: bool,
+    /// And that is for want of the card's memory, not because it would take too long to draw.
+    pub is_full: bool,
     chosen: Chosen,
     wanted: HashMap<Sum, Wanted, std::hash::BuildHasherDefault<AsItIs>>,
     recipes: HashMap<Arc<Body>, f32>,
@@ -226,6 +228,7 @@ impl<'a> Chooser<'a> {
             bytes: 0,
             corners: 0,
             over: false,
+            is_full: false,
             chosen: Chosen {
                 draws: vec![],
                 places: vec![],
@@ -332,8 +335,9 @@ impl<'a> Chooser<'a> {
     }
 
     fn check(&mut self) {
-        let over = |room| self.bytes > room || self.corners > CORNERS || self.chosen.draws.len() > DRAWS;
-        self.over |= self.room.is_some_and(over);
+        let Some(room) = self.room else { return };
+        self.is_full |= self.bytes > room;
+        self.over |= self.is_full || self.corners > CORNERS || self.chosen.draws.len() > DRAWS;
     }
 
     /// Whether nobody sees that the mesh of a patch is not the real surface, where a meter is so many pixels.

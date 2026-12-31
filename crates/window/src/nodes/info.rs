@@ -327,6 +327,11 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
             }
         }
         Data::Matrix(_) => brief("A place, a rotation and a scale".into()),
+        Data::Shader(shader) => brief(match shader.parts.len() {
+            0 => String::new(),
+            1 => "One surface".into(),
+            many => format!("{many} surfaces, mixed"),
+        }),
         Data::Text(text) => {
             let first = text.lines().next().unwrap_or_default();
             let mut info = brief(format!("\"{first}\""));

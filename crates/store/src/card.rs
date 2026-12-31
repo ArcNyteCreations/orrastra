@@ -21,8 +21,22 @@ pub struct CardUse {
     pub coarse: f64,
     /// So much of `taken` can't be less, whatever the limit: it is not shared out among the others.
     pub needs: u64,
+    /// What keeps it from showing more, when it is coarser or leaves something out.
+    pub short: Short,
     /// So many things are not drawn, because not even their plainest shape found room.
     pub left_out: usize,
+}
+
+/// Why the 3D view shows less than there is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Short {
+    /// More at once would take the card too long. There may be a lot of room.
+    #[default]
+    Pace,
+    /// The limit that the person set is reached.
+    Limit,
+    /// The card has no more.
+    Card,
 }
 
 /// The place of one who draws among those who share the card. Dropped, it gives its share back.
@@ -60,6 +74,11 @@ impl CardMemory {
             most: a.most + b.most,
             needs: a.needs + b.needs,
             coarse: a.coarse.max(b.coarse),
+            short: match (a.is_less(), b.is_less()) {
+                (true, true) => a.short.max(b.short),
+                (true, false) => a.short,
+                _ => b.short,
+            },
             left_out: a.left_out + b.left_out,
         };
         self.uses().iter().fold(CardUse::default(), add)
@@ -70,9 +89,16 @@ impl CardMemory {
     }
 }
 
+impl CardUse {
+    fn is_less(&self) -> bool {
+        self.coarse > 1.0 || self.left_out > 0
+    }
+}
+
 impl CardShare {
-    /// How many bytes one may have, when so many are free on the card. Who [`CardUse::needs`] all it has gets that and no more.
-    pub fn most(&self, free: u64) -> u64 {
+    /// How many bytes one may have, when so many are free on the card, and what doesn't allow more. Who [`CardUse::needs`] all it has gets
+    /// that and no more.
+    pub fn most(&self, free: u64) -> (u64, Short) {
         /// The rest is for pictures, for textures, and for other programs that begin.
         const SHARE: f64 = 0.75;
         /// So much is asked for whatever the driver says.
@@ -80,17 +106,17 @@ impl CardShare {
         let uses = self.of.uses();
         let all = free + uses.iter().map(|(_, u)| u.taken).sum::<u64>();
         let all = ((all as f64 * SHARE) as u64).max(LEAST);
-        let all = match self.of.limit.load(Ordering::Relaxed) {
-            0 => all,
-            limit => all.min(limit),
+        let (all, short) = match self.of.limit.load(Ordering::Relaxed) {
+            limit if limit > 0 && limit < all => (limit, Short::Limit),
+            _ => (all, Short::Card),
         };
         let needs = |u: &CardUse| u.needs > 0;
         if let Some((_, mine)) = uses.iter().find(|(n, u)| *n == self.number && needs(u)) {
-            return mine.needs;
+            return (mine.needs, short);
         }
         let shared = uses.iter().filter(|(_, u)| !needs(u)).count().max(1) as u64;
         let left = all.saturating_sub(uses.iter().map(|(_, u)| u.needs).sum());
-        left.max(LEAST.min(all)) / shared
+        (left.max(LEAST.min(all)) / shared, short)
     }
 
     /// Tells what one has now.
@@ -118,7 +144,7 @@ fn what_one_needs_is_not_shared_out() {
             taken,
             ..Default::default()
         });
-        view.most(free)
+        view.most(free).0
     };
     assert_eq!(most(8 * GB, 0), 3 * GB);
     let has = |needs| CardUse {
@@ -127,7 +153,7 @@ fn what_one_needs_is_not_shared_out() {
         ..Default::default()
     };
     engine.say(has(2 * GB));
-    assert_eq!((engine.most(6 * GB), most(6 * GB, 0)), (2 * GB, 4 * GB));
+    assert_eq!((engine.most(6 * GB).0, most(6 * GB, 0)), (2 * GB, 4 * GB));
     assert_eq!(most(2 * GB, 4 * GB), 4 * GB);
     // more than there is still leaves the view a little
     engine.say(has(7 * GB));

@@ -54,10 +54,10 @@ impl Bench {
     fn new() -> Bench {
         let card = Arc::new(Card::open(None).unwrap());
         let code = orrastra_gpu::code!("meet");
-        let [take, cut, meet] = side_by_side(&card, [(CODE, "take_blocks"), (CODE, "cut_up"), (code, "meet")]).unwrap();
+        let [meet] = side_by_side(&card, [(code, "meet")]).unwrap();
         Bench {
             turns: Turns::new(&card).unwrap(),
-            recipes: Recipes::new(Arc::new([take, cut])),
+            recipes: Recipes::new(Arc::new(side_by_side(&card, PROGRAMS).unwrap())),
             meet,
             card,
         }
@@ -545,5 +545,63 @@ fn ten_thousand_steps_are_met() {
     ];
     let (asked, bad) = compare(&mut bench, &parts, 300, &mut Dice(7));
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// However often shapes are made ready, and whatever is made ready beside them, each is the same to the last bit. Most of these want more
+/// cells than they get: once chance said which did.
+#[test]
+fn a_shape_is_the_same_each_time() {
+    let mut bench = Bench::new();
+    let shapes: Vec<_> = (0..60)
+        .flat_map(|i| Written::all(&Gauge::new(&chance_shape(i))).0)
+        .map(|(written, _)| Arc::new(written))
+        .collect();
+    let mut dice = Dice(1);
+    let rays: Vec<Vec<_>> = shapes
+        .iter()
+        .map(|shape| {
+            let ray = |_| {
+                let place = |dice: &mut Dice| {
+                    let share = dice.place(0.5);
+                    std::array::from_fn(|k| {
+                        let [low, high] = [shape.low[k], shape.high[k]].map(f64::from);
+                        low + (high - low) * (0.5 + share[k])
+                    })
+                };
+                let (from, to) = (place(&mut dice), place(&mut dice));
+                (from, unit(sub(to, from)))
+            };
+            (0..200).map(ray).collect()
+        })
+        .collect();
+    let hits = |bench: &mut Bench, some: std::ops::Range<usize>| -> Vec<u8> {
+        bench.recipes = Recipes::new(bench.recipes.programs.clone());
+        let there = bench
+            .recipes
+            .ready(&bench.card, &mut bench.turns, &shapes[some.clone()])
+            .unwrap();
+        let asked: Vec<_> = there
+            .iter()
+            .zip(&rays[some])
+            .flat_map(|(there, rays)| {
+                rays.iter().map(|(from, way)| Ray {
+                    recipe: there.address,
+                    from: from.map(|x| x as f32),
+                    most: 10.0,
+                    way: way.map(|x| x as f32),
+                    wide: 0.0,
+                })
+            })
+            .collect();
+        bytemuck::cast_slice(&bench.meet(&asked)).to_vec()
+    };
+    let all = 0..shapes.len();
+    let first = hits(&mut bench, all.clone());
+    for _ in 0..3 {
+        assert!(hits(&mut bench, all.clone()) == first, "another time, another shape");
+    }
+    let alone: Vec<u8> = all.flat_map(|i| hits(&mut bench, i..i + 1)).collect();
+    assert!(alone == first, "a shape is another one with others beside it");
     assert_eq!(bench.card.mistakes(), 0);
 }
