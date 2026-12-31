@@ -191,6 +191,18 @@ impl Host {
         lock(&self.0.family).take();
     }
 
+    /// The number the process ended with. Its pipe closes a moment before it is over, on Windows a long one.
+    fn ended_with(&self) -> Option<i32> {
+        let began = Instant::now();
+        loop {
+            let ended = lock(&self.0.family).as_mut()?.child.try_wait().ok()?;
+            if ended.is_some() || began.elapsed() > Duration::from_secs(1) {
+                return ended?.code();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn how(&self) -> String {
         let memory = self.0.memory.load(Ordering::Relaxed);
         let how = [
@@ -226,7 +238,9 @@ impl Host {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let child = command.spawn().context("Python, which runs scripts, would not start")?;
-        let mut child = family::Whole::of(child, self.0.memory.load(Ordering::Relaxed), walled)
+        // behind the wall it counts for itself, to say so when it is too much. This is for when it can't
+        let more = if walled { 256 << 20 } else { 0 };
+        let mut child = family::Whole::of(child, self.0.memory.load(Ordering::Relaxed) + more, walled)
             .context("Python can't be kept in hand")?;
         let (Some(to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             bail!("Python can't be talked to");
@@ -290,8 +304,7 @@ impl Turn {
                 bail!(Broken("The script handed over more than 64 MB at once"));
             }
             if !line.ends_with('\n') {
-                let ended = lock(&shared.family).as_mut().and_then(|f| f.child.try_wait().ok()?);
-                if self.0.is_walled() && ended.and_then(|e| e.code()) == Some(65) {
+                if self.0.is_walled() && self.0.ended_with() == Some(65) {
                     bail!("It needed more memory than an AI's script may have"); // `OOM_EXIT_CODE` of monty
                 }
                 bail!(Broken("Python ended by itself"));
