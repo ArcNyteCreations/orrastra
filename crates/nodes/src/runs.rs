@@ -30,6 +30,7 @@ const STATE: u64 = 1;
 const OTHERS: usize = 8;
 
 /// A frame that is looked up.
+#[derive(Clone)]
 pub(crate) enum Kept {
     Run(Box<Wish>),
     /// Of a run that a person said is to stay as it is, whatever changes in the scene.

@@ -106,6 +106,7 @@ get_nodes
 get_nodes.names - None
 get_objects
 get_objects.names - None
+get_parts
 get_picked
 glide
 go_layout
@@ -282,6 +283,9 @@ select_nodes
 select_nodes.how - "new"
 select_nodes.nodes - None
 select_none
+select_parts
+select_parts.how - "new"
+select_parts.parts - None
 select_previous
 set_cursor
 set_cursor.location m [0.0, 0.0, 0.0]

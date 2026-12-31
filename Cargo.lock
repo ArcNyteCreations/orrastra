@@ -2944,6 +2944,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-tools"
+version = "0.0.1"
+dependencies = [
+ "orrastra-core",
+ "orrastra-nodes",
+ "orrastra-scene",
+]
+
+[[package]]
 name = "orrastra-ui"
 version = "0.0.1"
 dependencies = [

@@ -152,7 +152,8 @@ pub enum Change {
         count: u32,
         axis: usize,
     },
-    Copies(Vec<Spot>),
+    /// Each with an id that stays when others are left out.
+    Copies(Vec<(i64, Spot)>),
     Relief {
         relief: Relief,
         depth: f64,
@@ -191,7 +192,7 @@ impl Change {
                 };
                 (0..*count).map(spot).collect()
             }
-            Change::Copies(spots) => spots.clone(),
+            Change::Copies(spots) => spots.iter().map(|(_, spot)| *spot).collect(),
             _ => return None,
         })
     }
@@ -283,7 +284,7 @@ pub struct Inside {
 }
 
 /// An outline pulled along Z, up and down from its middle.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Pulled {
     pub at: [f64; 3],
     pub degrees: [f64; 3],
@@ -301,6 +302,8 @@ pub struct Pulled {
     pub wall: f64,
     /// For each point of a drawn outline, what the side that starts there is called. Where there is none, its number.
     pub names: Vec<Arc<str>>,
+    /// The ids of the points themselves, which stay when the outline is turned round.
+    pub points: Vec<Arc<str>>,
 }
 
 impl Pulled {
@@ -323,7 +326,7 @@ pub enum Ends {
     Cut,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Contour {
     Box,
     Circle,
