@@ -164,7 +164,9 @@ fn run(job: Job) -> Result<bool> {
 fn own(local: &Path) -> Result<(Finals, std::fs::File)> {
     const NAME: &str = "render-by-command-";
     for left in std::fs::read_dir(local).into_iter().flatten().flatten() {
-        if left.file_name().to_string_lossy().starts_with(NAME) {
+        // one that was just made may not be held yet by who made it
+        let old = |m: std::fs::Metadata| m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 60));
+        if left.file_name().to_string_lossy().starts_with(NAME) && left.metadata().is_ok_and(old) {
             let turn = Finals::new(left.path()).go();
             if let Ok(Some(turn)) = turn {
                 drop(turn);

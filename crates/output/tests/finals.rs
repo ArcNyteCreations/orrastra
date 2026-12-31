@@ -119,8 +119,9 @@ fn start(finals: &Finals) -> Child {
 fn until(home: &Path, what: &str, mut is: impl FnMut() -> bool) {
     let began = Instant::now();
     while !is() {
+        // a slow PC without a card makes its programs for half a minute
         assert!(
-            began.elapsed() < Duration::from_secs(40),
+            began.elapsed() < Duration::from_secs(150),
             "{what} never came. {}",
             told(home)
         );

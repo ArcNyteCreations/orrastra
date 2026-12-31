@@ -290,8 +290,8 @@ fn turn(request: &Request, job: &Job, say: &dyn Fn(Told)) -> Result<Option<File>
     let file = File::create(request.runs.join(format!("{}.turn", &name[..16])))?;
     let mut told: Option<Instant> = None;
     while let Err(e) = file.try_lock() {
-        if let std::fs::TryLockError::Error(e) = e {
-            return Err(e).context("Orrastra can't tell whether this is simulated already");
+        if let std::fs::TryLockError::Error(_) = e {
+            break; // some shared drives can't lock: at worst it is worked out twice
         }
         if job.stopped() {
             return Ok(None);

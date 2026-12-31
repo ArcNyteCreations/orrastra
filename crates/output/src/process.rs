@@ -68,7 +68,7 @@ fn go_through(finals: &Finals) -> Result<()> {
 /// Has one rendered, by as many processes as it takes.
 fn one(finals: &Finals, id: &str) -> Result<()> {
     let mut best = far(&finals.progress(id).unwrap_or_default());
-    let (mut tries, mut frames) = (0, 0);
+    let (mut tries, mut frames, mut done) = (0, 0, 0);
     loop {
         let mut child = start(finals, id)?;
         let held = child.stdin.take(); // `wait` would close it, and the child end
@@ -76,14 +76,21 @@ fn one(finals: &Finals, id: &str) -> Result<()> {
         drop(held);
         let mut now = finals.progress(id).unwrap_or_default();
         let wanted = finals.wanted(id);
-        if now.stage.is_over() || now.stage == Stage::Paused || wanted.pause {
+        if now.stage.is_over() || now.stage == Stage::Paused {
             return Ok(());
+        }
+        if wanted.pause && !wanted.stop {
+            now.stage = Stage::Paused; // it ended before it could say so
+            return finals.say(id, &now);
         }
         if wanted.stop {
             now.stage = Stage::Stopped;
             return finals.say(id, &now);
         }
         finals.log(id, &format!("Its process ended without a word ({ended})"));
+        if now.done > done {
+            (frames, done) = (0, now.done); // a picture came out since the last frame that failed
+        }
         let there = far(&now);
         tries = if there > best { 1 } else { tries + 1 };
         best = best.max(there);

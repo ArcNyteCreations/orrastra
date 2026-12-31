@@ -3,6 +3,7 @@
 //! by force, and the other goes on.
 
 use std::fs::{self, File, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -179,15 +180,34 @@ fn short(all: Vec<(&str, Value)>) -> String {
 /// down an older one is as good.
 fn swap(path: &Path, all: Vec<(&str, Value)>) -> Result<()> {
     let fresh = path.with_extension(format!("{}", std::process::id()));
-    let mut did = fs::write(&fresh, short(all)).and_then(|()| fs::rename(&fresh, path));
+    let words = short(all);
+    if let Err(e) = fs::write(&fresh, &words) {
+        let _ = fs::remove_file(&fresh); // half of it
+        if e.kind() == std::io::ErrorKind::StorageFull && write_over(path, &words).is_ok() {
+            return Ok(());
+        }
+        return Err(e).with_context(|| format!("{} can't be written", path.display()));
+    }
+    let mut did = fs::rename(&fresh, path);
     for _ in 0..20 {
-        if did.is_ok() || !fresh.exists() {
+        if did.is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_millis(5)); // on Windows somebody may be reading the old one
         did = fs::rename(&fresh, path);
     }
     did.with_context(|| format!("{} can't be written", path.display()))
+}
+
+/// On a full drive, or nobody would hear that it is full: a drive gives files room in blocks, so there is some for this in the old one's.
+fn write_over(path: &Path, words: &str) -> std::io::Result<()> {
+    const BLOCK: usize = 4096;
+    let mut file = File::options().write(true).open(path)?;
+    let old = file.metadata()?.len() as usize;
+    if words.len() > BLOCK || old == 0 {
+        return Err(std::io::ErrorKind::StorageFull.into());
+    }
+    file.write_all(format!("{words:old$}").as_bytes()) // spaces cover what the old one had more
 }
 
 /// None also while somebody is just putting another one there.
@@ -274,6 +294,9 @@ impl Finals {
                 Value::List(one.scripts.iter().map(|s| s.as_ref().into()).collect()),
             ),
         ];
+        // they are there from the start, so on a full drive they can be written over
+        self.want(&one.id, Wanted::default())?;
+        self.say(&one.id, &Progress::default())?;
         // last: without it there is no final
         write_whole(&folder.join(FINAL), &mut short(all).as_bytes())
     }
@@ -384,7 +407,6 @@ impl Finals {
 
     /// Adds a line to what it did.
     pub fn log(&self, id: &str, line: &str) {
-        use std::io::Write;
         let file = File::options().create(true).append(true).open(self.log_file(id));
         let _ = file.and_then(|mut f| writeln!(f, "{line}")); // a log is not worth a picture
     }
@@ -410,12 +432,11 @@ impl Finals {
     }
 
     pub fn has_made(&self, id: &str, frame: i64) -> Result<()> {
-        use std::io::Write;
         let mut file = File::options()
             .create(true)
             .append(true)
             .open(self.folder_of(id).join(MADE))?;
-        Ok(writeln!(file, "{frame}")?)
+        Ok(file.write_all(format!("{frame}\n").as_bytes())?) // in one piece, or half a number could stay
     }
 
     /// The two files that hold how far a picture is, in turn.

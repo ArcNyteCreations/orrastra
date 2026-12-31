@@ -128,8 +128,8 @@ impl SumsFiles {
 
     /// Writes it down in place of the older one. Gives how many bytes went to the disk.
     pub fn write(&mut self, of: [u8; 32], saved: &Saved, spent: Duration) -> Result<u64> {
-        self.turn += 1;
-        let which = (self.turn % 2) as usize;
+        let turn = self.turn + 1; // which counts only at the end: after a failure the same file is tried, and the whole one stays
+        let which = (turn % 2) as usize;
         let before = self.there[which].take(); // from here on it is half there
         let path = &self.paths[which];
         let many = pieces(saved.parts()).count();
@@ -177,7 +177,7 @@ impl SumsFiles {
             size: saved.size(),
             samples: saved.samples(),
             spent: spent.as_millis() as u64,
-            turn: self.turn,
+            turn,
             pieces: many as u64,
             sum: [0; 32],
         };
@@ -188,6 +188,7 @@ impl SumsFiles {
         file.seek(SeekFrom::Start(0))?;
         file.write_all(bytemuck::bytes_of(&head))?;
         file.sync_data()?;
+        self.turn = turn;
         // pieces that moved leave holes; when there are too many, all is written anew next time
         let used: u64 = entries.iter().map(|e| u64::from(e.room)).sum();
         self.there[which] = (end - begin < used + used / 4).then_some((head, entries));
@@ -286,6 +287,26 @@ mod tests {
         let before = fs::read(folder.path().join("b")).unwrap();
         next.write([7; 32], &saved(9), second).unwrap();
         assert!(fs::read(folder.path().join("b")).unwrap() == before);
+    }
+
+    /// As on a full drive. Two failures took both files.
+    #[test]
+    fn saves_that_fail_leave_the_newest_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut writes = files(folder.path());
+        for turn in 1..=2 {
+            writes.write([7; 32], &saved(turn), Duration::ZERO).unwrap();
+        }
+        let next = folder.path().join("b");
+        fs::remove_file(&next).unwrap();
+        fs::create_dir(&next).unwrap(); // nothing can be written there
+        for turn in 3..=5 {
+            assert!(writes.write([7; 32], &saved(turn), Duration::ZERO).is_err());
+            assert!(files(folder.path()).read([7; 32]).unwrap().saved == saved(2));
+        }
+        fs::remove_dir(&next).unwrap();
+        writes.write([7; 32], &saved(6), Duration::ZERO).unwrap();
+        assert!(files(folder.path()).read([7; 32]).unwrap().saved == saved(6));
     }
 
     #[test]

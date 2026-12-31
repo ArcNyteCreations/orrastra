@@ -330,6 +330,20 @@ fn whole(place: &Path, write: impl FnOnce(&File) -> Result<()>) -> Result<()> {
     did.with_context(|| format!("{} can't be written", place.display()))
 }
 
+/// Whether something else than a picture of the kind its name says is there, however broken that may be.
+pub fn is_other(place: &Path) -> bool {
+    let begin: &[&[u8]] = match Format::of(place) {
+        Ok(Format::Png) => &[b"\x89PNG"],
+        Ok(Format::Jpeg) => &[b"\xff\xd8"],
+        Ok(Format::Tiff) => &[b"II*\0", b"MM\0*"],
+        Ok(Format::Exr) => &[b"\x76\x2f\x31\x01"],
+        Err(_) => return false,
+    };
+    let mut first = vec![];
+    let read = File::open(place).and_then(|f| f.take(4).read_to_end(&mut first));
+    read.is_ok() && !first.is_empty() && !begin.iter().any(|b| first.starts_with(b) || b.starts_with(&first))
+}
+
 /// Whether a file is a picture from its beginning to its end, as far as one can tell without reading all of it.
 pub fn is_whole(place: &Path) -> bool {
     let look = || -> Result<bool> {
@@ -504,8 +518,11 @@ mod tests {
             }
             fs::write(&place, &bytes[..bytes.len() * 2 / 3]).unwrap();
             assert!(!is_whole(&place), "{name} is cut");
+            assert!(!is_other(&place), "{name} may be replaced");
+            fs::write(&place, "notes").unwrap();
+            assert!(is_other(&place), "{name} is somebody's");
             fs::write(&place, "").unwrap();
-            assert!(!is_whole(&place));
+            assert!(!is_whole(&place) && !is_other(&place));
         }
         assert_eq!(
             fs::read_dir(folder.path()).unwrap().count(),

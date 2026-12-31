@@ -20,7 +20,7 @@ use orrastra_render::{Done, Limits, Part, Projection, Quality, Saved, Tracer, Vi
 use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Ready};
-use crate::pictures::{How, Picture, is_whole};
+use crate::pictures::{How, Picture, is_other, is_whole};
 use crate::sums::{Kept, Pace, SumsFiles};
 
 /// The sums come down to main memory this often: so much a lost card costs.
@@ -152,10 +152,14 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
         id,
         &format!("Ends: {}, after {}. {}", now.stage.word(), long(now.spent), now.why),
     );
-    if now.stage == Stage::Done {
-        finals.settle(id);
+    let mut said = finals.say(id, &now);
+    while said.as_ref().is_err_and(is_full) {
+        std::thread::sleep(ROOM); // whoever started this would start it again, not knowing how it ended
+        said = finals.say(id, &now);
     }
-    let said = finals.say(id, &now);
+    if now.stage == Stage::Done && said.is_ok() {
+        finals.settle(id); // only now: without its scene and that word it would count as failed
+    }
     desk.close();
     said
 }
@@ -236,7 +240,10 @@ impl Work<'_> {
             }
         }
         // stops can still come while the last ones are written
-        self.does("Writing files");
+        while self.writer.is_at_it() {
+            self.does("Writing files");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         self.writer.finish()?;
         Ok(None)
     }
@@ -246,10 +253,15 @@ impl Work<'_> {
     }
 
     /// Whether this frame is still to be made here. Takes its place on the disk when others share the work.
-    fn is_mine(&self, place: &Path, frame: i64, skips: bool, shares: bool) -> Result<bool> {
+    fn is_mine(&mut self, place: &Path, frame: i64, skips: bool, shares: bool) -> Result<bool> {
         let claimed = self.finals.folder_of(&self.one.id).join(format!("claimed {frame}"));
         if skips {
             if is_whole(place) {
+                return Ok(false);
+            }
+            if is_other(place) {
+                let place = place.display();
+                self.note(format!("{place} is no such picture and stays, as Overwrite is off"));
                 return Ok(false);
             }
             let taken = shares && !claimed.exists() && fs::metadata(place).is_ok_and(|m| m.len() == 0);
@@ -583,7 +595,7 @@ impl Work<'_> {
         }
         self.looked = Instant::now();
         self.writer.check()?;
-        self.does(&self.writer.waits().unwrap_or(does.into()));
+        self.does(does);
         let wanted = self.finals.wanted(&self.one.id);
         Ok(match wanted {
             Wanted { stop: true, .. } => Some(Break::Stopped),
@@ -592,7 +604,10 @@ impl Work<'_> {
         })
     }
 
+    /// Unless the writer waits for room: that is what a person needs to hear.
     fn does(&mut self, what: &str) {
+        let waits = self.writer.waits();
+        let what = waits.as_deref().unwrap_or(what);
         if self.now.does != what || self.said.elapsed() > SAYS {
             self.now.does = what.into();
             self.say();
@@ -641,12 +656,11 @@ impl Work<'_> {
         self.sums.finish();
         self.now.kept = self.sums.wrote();
         self.say();
-        let id = &self.one.id;
         self.finals.log(
-            id,
+            &self.one.id,
             &format!("Wrote {} to go on from after a crash", size(self.now.kept)),
         );
-        self.now.done = self.finals.made(id).len();
+        self.now.done = self.finals.made(&self.one.id).len();
         for dark in self.writer.dark() {
             self.note(format!("Frame {dark} is all black"));
         }
@@ -658,7 +672,12 @@ impl Work<'_> {
         self.now.stage = match did.and_then(|d| wrote.map(|()| d)) {
             Err(e) => {
                 self.now.why = format!("{e:#}");
-                Stage::Failed
+                // on a full drive nothing but an error ends the waiting
+                match self.finals.wanted(&self.one.id) {
+                    Wanted { stop: true, .. } => Stage::Stopped,
+                    Wanted { pause: true, .. } => Stage::Paused,
+                    _ => Stage::Failed,
+                }
             }
             Ok(Some(Break::Stopped)) => Stage::Stopped,
             Ok(Some(Break::Paused)) => Stage::Paused,
@@ -784,6 +803,12 @@ impl Writer {
         std::mem::take(&mut lock(&self.says).dark)
     }
 
+    /// Whether there is still something to write, when nothing more comes.
+    fn is_at_it(&mut self) -> bool {
+        self.to = None;
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
     /// Waits until all is on the disk.
     fn finish(&mut self) -> Result<()> {
         self.to = None;
@@ -792,6 +817,43 @@ impl Writer {
         }
         self.check()
     }
+}
+
+fn is_full(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    let mut all = e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>());
+    all.any(|e| matches!(e.kind(), StorageFull | QuotaExceeded))
+}
+
+/// Tries again as long as the drive is full, until somebody wants a pause or the end.
+fn with_room(
+    finals: &Finals,
+    one: &Final,
+    says: &Mutex<WriterSays>,
+    folder: &Path,
+    write: impl Fn() -> Result<()>,
+) -> Result<()> {
+    while let Err(e) = write() {
+        if !is_full(&e) {
+            return Err(e);
+        }
+        let folder = folder.display();
+        let words = format!("Waits: the drive of {folder} is full");
+        let before = lock(says).waits.replace(words);
+        if before.is_none() {
+            finals.log(&one.id, &format!("The drive of {folder} is full"));
+        }
+        let until = Instant::now() + ROOM;
+        while Instant::now() < until {
+            let wanted = finals.wanted(&one.id);
+            if wanted.stop || wanted.pause {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    lock(says).waits = None;
+    Ok(())
 }
 
 /// Writes one picture. A drive without room is waited for: nothing that was rendered is lost.
@@ -822,31 +884,10 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
         about,
     };
     drop(made); // the sums of a large picture are a gigabyte
-    while let Err(e) = picture.write(&place, &how) {
-        let full = e.chain().any(|c| {
-            let of = c.downcast_ref::<std::io::Error>();
-            of.is_some_and(|e| {
-                matches!(
-                    e.kind(),
-                    std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
-                )
-            })
-        });
-        if !full || finals.wanted(&one.id).stop {
-            return Err(e);
-        }
-        let folder = place.parent().unwrap_or(&place).display().to_string();
-        let mut says = lock(says);
-        if says.waits.is_none() {
-            finals.log(&one.id, &format!("The drive of {folder} is full"));
-        }
-        says.waits = Some(format!("Waits: the drive of {folder} is full"));
-        drop(says);
-        std::thread::sleep(ROOM);
-    }
-    finals.has_made(&one.id, frame)?;
+    let folder = place.parent().unwrap_or(&place);
+    with_room(finals, one, says, folder, || picture.write(&place, &how))?;
+    with_room(finals, one, says, finals.folder(), || finals.has_made(&one.id, frame))?;
     let mut says = lock(says);
-    says.waits = None;
     says.newest = Some(place);
     if dark {
         says.dark.push(frame);

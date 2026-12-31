@@ -89,7 +89,8 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             switch(
                 "region_crop",
                 "Crop to Region",
-                "The file holds the region alone, and an EXR says where it lies. Off: the rest of the picture is what the file had there before, or black",
+                "The file holds the region alone, and an EXR says where it lies. Off: the rest of the picture is what the file had there before, or black. A \
+                 JPEG loses a little of that each time",
                 false,
             ),
         ),
@@ -310,7 +311,8 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             switch(
                 "placeholders",
                 "Placeholders",
-                "An empty file takes the place of a frame while it renders, so several PCs can share an animation",
+                "An empty file takes the place of a frame while it renders, so several PCs can share an animation. Delete the \
+                 empty files of a PC that crashed, or its frames stay out",
                 false,
             ),
         ),
