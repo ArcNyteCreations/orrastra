@@ -45,6 +45,15 @@ impl Form {
             && matches!(command.id, "select_saved" | "rename_selection" | "delete_selection");
         let names: Vec<Name> = if saved {
             saved_selections(&now.scene).into_iter().map(|s| s.0).collect()
+        } else if command.inputs.iter().any(|i| *i.id == *"material") {
+            let mut all: Vec<Name> = now
+                .scene
+                .materials()
+                .iter()
+                .filter_map(|(_, m)| m.label().cloned())
+                .collect();
+            all.sort();
+            all
         } else {
             vec![]
         };
@@ -91,7 +100,7 @@ impl Form {
     fn choices(&self, input: &Setting) -> Option<Vec<Name>> {
         match &input.kind {
             Kind::Choice(all) => Some(all.to_vec()),
-            _ if *input.id == *"name" && !self.names.is_empty() => Some(self.names.clone()),
+            _ if ["name", "material"].contains(&&*input.id) && !self.names.is_empty() => Some(self.names.clone()),
             _ => None,
         }
     }
@@ -210,7 +219,7 @@ impl Inside {
                         let items: Vec<Item> = all
                             .iter()
                             .map(|c| Item {
-                                text: c,
+                                text: crate::material::shown_choice(&input.id, c),
                                 ..Item::default()
                             })
                             .collect();

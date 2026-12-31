@@ -67,7 +67,7 @@ enum Message {
     Look,
     /// A person or a script wants these simulations, or all.
     Simulate {
-        scene: Scene,
+        scene: Box<Scene>,
         nodes: Option<Vec<Name>>,
         bake: bool,
     },
@@ -240,6 +240,7 @@ impl Simulations {
     }
 
     pub fn simulate(&self, scene: Scene, nodes: Option<Vec<Name>>, bake: bool) {
+        let scene = Box::new(scene);
         let _ = self.to.send(Message::Simulate { scene, nodes, bake });
     }
 

@@ -13,6 +13,7 @@ mod form;
 mod grab;
 mod layout;
 mod list;
+mod material;
 mod memory;
 mod messages;
 mod navigate;
@@ -236,6 +237,8 @@ struct Inside {
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
     same_for: (u64, Option<same::Asked>),
+    /// What the picked objects weigh.
+    weighed: Worked<material::Weighed>,
     /// The objects a field that takes one offers, for a version and a query.
     named: Worked<Named>,
     named_for: (u64, (u64, String)),
@@ -546,6 +549,7 @@ impl Window {
                 sheet: SettingsSheet::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
+                weighed: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
                 named_for: (0, (0, String::new())),

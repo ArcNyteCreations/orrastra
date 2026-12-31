@@ -2349,7 +2349,10 @@ impl Now {
             false,
         );
         let (old, new) = (&before.scene, &self.state.scene);
-        let [mut objects, ..] = new.differs_beside(old);
+        let [mut objects, .., materials] = new.differs_beside(old);
+        for material in &materials {
+            objects.extend(new.objects_made_of(material).cloned());
+        }
         let nodes = new.differs(old);
         if !nodes.is_empty() {
             let theirs = new.objects().iter();

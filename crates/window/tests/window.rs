@@ -351,7 +351,7 @@ fn typed(s: &mut Stage, field: &str, text: &str) {
 #[test]
 fn an_object_is_placed_by_hand() {
     let mut s = Stage::new();
-    s.size = [1440.0, 1600.0];
+    s.size = [1440.0, 1800.0];
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
     typed(&mut s, "Location X", "1 m + 5 mm + 2,5cm");
@@ -1113,7 +1113,7 @@ fn pictures_after(s: &mut Stage, shape: &str, tool: &str, twice: &str) -> Vec<(u
 #[test]
 fn objects_move_by_keys_and_by_each_other() {
     let mut s = Stage::new();
-    s.size = [1600.0, 1240.0];
+    s.size = [1600.0, 1440.0];
     let desk = s.window.desk().clone();
     desk.run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
@@ -1418,4 +1418,59 @@ fn the_menu_of_a_setting_sets_a_key_and_gives_a_script() {
         .filter_map(|(_, n)| n.label()?.strip_prefix("Help: "))
         .collect();
     assert_eq!(help, ["Location"]);
+}
+
+/// A material is made, set, shared and taken away with the hands, and the weight that shows goes along.
+#[test]
+fn a_material_is_given_and_weighed_by_hand() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 2300.0];
+    let materials = |s: &Stage| s.now().scene.materials().len();
+    let says = |s: &Stage, what: &str| {
+        let mut all = s.tree.iter().flat_map(|t| &t.nodes);
+        all.any(|(_, n)| n.label().or(n.value()).is_some_and(|l| l.contains(what)))
+    };
+    for _ in 0..2 {
+        s.window.desk().run("add_cube", []);
+    }
+    s.until(|n| n.scene.objects().len() == 2);
+    picture(&mut s, "material-none");
+    assert!(says(&s, "Weighs 1,050 kg"), "plastic, while it has none");
+    s.click_on("New Material");
+    s.until(|n| n.scene.materials().len() == 1);
+    assert!(says(&s, "Weighs 7,850 kg"));
+    typed(&mut s, "Density", "1000");
+    s.until(|_| true);
+    picture(&mut s, "material-own");
+    assert!(says(&s, "Weighs 1,000 kg"));
+    typed(&mut s, "Roughness", "0.75");
+    s.until(|n| n.undo.as_deref() == Some("Set Roughness"));
+    let number = |s: &Stage| {
+        let now = s.now();
+        let (_, material) = now.scene.materials().iter().next().unwrap();
+        material.setting("principled.roughness").cloned()
+    };
+    assert_eq!(number(&s), Some(0.75.into()));
+
+    // the other cube gets it too, then one of its own
+    s.window.desk().run("select_all", []);
+    s.until(|n| n.picked.len() == 2);
+    picture(&mut s, "material-two");
+    s.click_on("More for this material");
+    s.click_on("Give It to Selected");
+    s.until(|n| n.scene.objects().iter().all(|(_, o)| o.material().is_some()));
+    assert_eq!(materials(&s), 1);
+    picture(&mut s, "material-shared");
+    s.click_on("More for this material");
+    s.click_on("Remove");
+    s.until(|n| n.scene.materials().is_empty());
+    assert!(s.now().scene.objects().iter().all(|(_, o)| o.material().is_none()));
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.materials().len() == 1 && n.scene.objects().iter().all(|(_, o)| o.material().is_some()));
+}
+
+fn picture(s: &mut Stage, name: &str) {
+    if std::env::var_os("ORRASTRA_PICTURES").is_some() {
+        stage::Camera::new(s).save(s, name);
+    }
 }

@@ -165,7 +165,7 @@ fn work_out(
             &Parts::for_renders(),
             &bench,
         )?;
-        Ok(parts.subject())
+        Ok(parts.subject(&scene))
     };
     let after = move |made| drop(send.send(made));
     desk.jobs().start(who, "Making a picture", Urgency::View, work, after);

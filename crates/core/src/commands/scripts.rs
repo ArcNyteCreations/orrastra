@@ -10,7 +10,7 @@ use super::{Args, Command, Does, Run, command, commands, maybe, objects, one_of,
 use crate::events::{SceneScript, WHEN, scene_scripts};
 use crate::lines::python;
 use crate::near::meant;
-use crate::python::{get_data, list_data, measure};
+use crate::python::{get_data, list_data, measure, weigh};
 use crate::{Arrange, Edit, Editor, Script};
 
 pub(super) fn list() -> Vec<Command> {
@@ -135,6 +135,18 @@ pub(super) fn list() -> Vec<Command> {
                 ("", 0),
                 "The box around each object in the scene, in meters. For the boxes of every two: how far apart, whether they touch or overlap, and the gap along x, y and z, below 0 where they reach past each other",
                 Run::Data(measure),
+            )
+        },
+        Command {
+            menu: None,
+            words: "mass weight heavy kilograms density",
+            inputs: vec![objects()],
+            ..plain(
+                "weigh",
+                "Weigh",
+                ("", 0),
+                "What each object weighs in kg, by its size in the scene and its material, and all of them together. An object without a weight says why, and about means that its shape was too hard to measure exactly",
+                Run::Data(weigh),
             )
         },
         Command {
