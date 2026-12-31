@@ -484,14 +484,14 @@ command	pattern_info	5	Creatures, feathers, armor, stone hide, straps and buckle
 command	pattern_read	5	Creatures, feathers, armor, stone hide, straps and buckles
 command	pattern_remove	5	Creatures, feathers, armor, stone hide, straps and buckles
 command	pattern_set	5	Creatures, feathers, armor, stone hide, straps and buckles
-command	photo_info	3	Cameras and Camera Match
-command	photo_known	3	Cameras and Camera Match
-command	photo_match	3	Cameras and Camera Match
-command	photo_outline	3	Cameras and Camera Match
-command	photo_paint	3	Cameras and Camera Match
-command	photo_picture	3	Cameras and Camera Match
-command	photo_remove_outline	3	Cameras and Camera Match
-command	photo_solve	3	Cameras and Camera Match
+command	photo_info	4	Cameras and Camera Match
+command	photo_known	4	Cameras and Camera Match
+command	photo_match	4	Cameras and Camera Match
+command	photo_outline	4	Cameras and Camera Match
+command	photo_paint	4	Cameras and Camera Match
+command	photo_picture	4	Cameras and Camera Match
+command	photo_remove_outline	4	Cameras and Camera Match
+command	photo_solve	4	Cameras and Camera Match
 command	physics_accept	5	Keys and timeline
 command	physics_ghost	5	Keys and timeline
 command	pinch	5	Sewing pattern editor
@@ -675,7 +675,7 @@ command	skin_shapes	5	Expert rig tools
 command	skin_weights	5	Expert rig tools
 command	smoke_from_model	5	Water, fire, smoke, sand
 command	snap_objects	2	Arranging the scene
-command	start_recording	3	Import and export
+command	start_recording	5	Import and export
 command	step	2	Files, undo and the scene itself
 command	stop_moving	2	Keys and timeline
 command	story_add	5	Story editor
@@ -1059,7 +1059,7 @@ node	particle_kill	5	Particles, flocks and forces
 node	particle_source	5	Particles, flocks and forces
 node	particle_step	5	Particles, flocks and forces
 node	particle_streaks	5	Particles, flocks and forces
-node	photo_match	3	Cameras and Camera Match
+node	photo_match	4	Cameras and Camera Match
 node	plant	5	Plants and scatter
 node	plant_blend	5	Plants and scatter
 node	plant_branches	5	Plants and scatter
