@@ -73,9 +73,7 @@ fn a_face_keeps_its_name_when_other_things_change() {
             [-3.5, 9.0, 0.1],
             [3.9, 1.0, 0.4], // on the bevel
         ];
-        places
-            .map(|p| (probe.distance(p), gauge.face(&probe.owner(p).1).unwrap()))
-            .into()
+        places.map(|p| (probe.distance(p), probe.face(p).unwrap())).into()
     };
     let (old, new) = (faces(&plates(PLATE, 3, false)), faces(&plates(CHANGED, 5, true)));
     for (far, face) in old.iter().chain(&new) {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::HashSet;
+
 use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_nodes::Anchor;
 use orrastra_scene::{Collection, Ids, Kind, Map, Name, Node, NodeKind, Object, Scene, Setting, Value, Wire, kinds};
 
 use crate::desk::OnDisk;
@@ -96,6 +99,7 @@ impl Edit {
     }
 
     /// Picks these objects. The last is the active one, and its node is picked in the node editor.
+    /// Parts of objects that are not among them are let go.
     pub fn pick(&mut self, objects: Vec<Name>) {
         self.state.active = objects.last().cloned();
         let node = self
@@ -105,6 +109,20 @@ impl Edit {
             .and_then(|a| self.state.scene.objects().get(a)?.node().cloned());
         self.state.nodes = node.into_iter().collect();
         self.state.picked = objects.into();
+        self.leave_parts();
+    }
+
+    /// Lets go of parts whose object is not picked.
+    pub(crate) fn leave_parts(&mut self) {
+        let state = &mut self.state;
+        if state.parts.is_empty() {
+            return;
+        }
+        let picked: HashSet<&Name> = state.picked.iter().collect();
+        let stays = |part: &&Anchor| part.object.as_ref().is_some_and(|o| picked.contains(o));
+        if !state.parts.iter().all(|part| stays(&part)) {
+            state.parts = state.parts.iter().filter(stays).cloned().collect();
+        }
     }
 
     /// Takes from what is picked all that is no longer there.
@@ -132,6 +150,7 @@ impl Edit {
             let left = state.collections.iter().filter(|c| known.get(c).is_some());
             state.collections = left.cloned().collect();
         }
+        self.leave_parts();
     }
 
     /// Whether a thing may have keys or expressions. Most have none, and are done with quicker.

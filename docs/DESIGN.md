@@ -17,6 +17,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
+| `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `ui` | Our own toolkit | scenes |
@@ -117,7 +118,7 @@ can show one node, each with its own place and origin.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
 - **Whatever the card can't draw as a recipe is drawn from *levels*,** see [Levels of detail](#levels-of-detail): triangles, lines and dots, without colors of their own today.
-- **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
+- **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Points, edges and faces (`State::parts`) are picked with their object and let go with it. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
 ## Keys, time and constraints
 
@@ -252,8 +253,9 @@ can show one node, each with its own place and origin.
 - **A distance is never more than the true one,** so no ray jumps through a wall. A bend or a seam makes the plain value wrong in both directions. So the gauge also knows between which values everything within a ball lies, and takes the largest ball that the surface surely stays out of. A box that surely holds the shape helps from far away. Where a tube turns sharply its outline goes around the stop, so no notch is left there.
   `field/tests/gauge.rs` puts together thousands of chance shapes out of nearly everything there is, and looks for a place on the other side of the surface that is nearer than the distance.
 - **One tolerance.** Two surfaces are the same when they are less than 1e-9 of the shape's size apart: that is where a ray stops, for clicks, measuring and meshes alike. A hull of 200 m with a groove of 2 mm, or a screw of 2 mm, is as exact as a cube of one meter, also 5 km from the middle. The card works in 32 bits around the middle of each solid piece: 0.01 mm at 100 m.
-- **A face has a name that lasts** (`field::Face`): the id of the node that made it, which of its solids, which side, and which copy. A side is `+x` to `-z`, `wall` for a round one, or `s` and the id of the point of the outline where it starts; a point is `[x, y]` or `[x, y, "id"]`, and one without an id goes by its number, as in old files. A copy's name comes from the
-  id of the step that copied it and its number there. So a bevel, paint, a bone's weight or a joint hangs on a face and a place in that solid's own axes, and stays there when steps, copies or points are added elsewhere. An edge is its two faces.
+- **A face has a name that lasts** (`field::Face`): the id of the node that made it, which of its solids, which side, and the steps that copied it. A side is `+x` to `-z`, `wall` for a round one, or `s` and the id of the point of the outline where it starts; a point is `[x, y]` or `[x, y, "id"]`, and one without an id goes by its number, as in old files. A copy goes by its number in the step,
+  one on a point by the id of that point; the first of a row goes without. So a bevel, paint, a bone's weight or a joint hangs on a face and a place in that solid's own axes, and stays there when steps, copies or points are added elsewhere. An edge is its two faces, the upright one of a drawn outline the outline's point (`p` and its id).
+- **Points and edges are never stored** (`field::Twin`). They are worked out where the pointer is, from the sides of the solids near it (`gauge/routes.rs` finds these), on a twin of the shape with all seams at 0. Chance parts with a truth of their own check it: `field/tests/handles.rs`. The rules for names are in [STAGE4.md](STAGE4.md), *Its joints*.
 - **What the card can't draw as a recipe gets a mesh** (`view/making.rs` says which, `view/surfaces.rs` makes them), until stage 3 draws recipes in full. The card draws solids, round ones, tubes, their copies, and joins with sharp, round and chamfered seams, up to 128 steps in one piece. All else goes through a mesh: at once a rough one of 32 cells
   along the longest side, 128 when the hand lets go, up to 320 when something small is in it. **A detail smaller than a 320th of such a shape can be missing in the picture**, never in a click, which asks the shape itself. Of a shape without an end 50 m to each side are shown.
 - **A mesh** (`field/mesh.rs`) has one point in each cell that the surface goes through, put where the faces around it meet, so edges and corners stay sharp. Shape to Mesh is the same.

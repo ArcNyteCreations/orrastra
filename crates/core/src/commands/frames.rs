@@ -42,7 +42,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Pick nodes in the node editor. What is picked in the view stays",
                 change(|e, a| {
                     let given = a.given("nodes")?.unwrap_or_default();
-                    e.state.nodes = super::select::picked(&e.state.nodes, given, a.text("how"));
+                    e.state.nodes = super::select::picked(&e.state.nodes, &given, a.text("how"), |n| n).into();
                     Ok(())
                 }),
             )
@@ -145,8 +145,8 @@ pub(super) fn list() -> Vec<Command> {
                     let same = |(id, n): &(&Name, &std::sync::Arc<orrastra_scene::Node>)| {
                         n.kind == last.kind && scene.group_of(id) == group
                     };
-                    let all = scene.nodes().iter().filter(same).map(|(id, _)| id.clone()).collect();
-                    e.state.nodes = super::select::picked(&e.state.nodes, all, "more");
+                    let all: Vec<Name> = scene.nodes().iter().filter(same).map(|(id, _)| id.clone()).collect();
+                    e.state.nodes = super::select::picked(&e.state.nodes, &all, "more", |n| n).into();
                     Ok(())
                 }),
             )

@@ -898,7 +898,11 @@ impl Build<'_> {
             }
         }
         for (bolt, tall, spots) in kinds {
-            all.push(changed(self.call, self.bolt(bolt, tall), Change::Copies(spots)));
+            all.push(changed(
+                self.call,
+                self.bolt(bolt, tall),
+                Change::Copies((0..).zip(spots).collect()),
+            ));
         }
         Ok(all)
     }
