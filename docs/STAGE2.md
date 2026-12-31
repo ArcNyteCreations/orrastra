@@ -268,11 +268,11 @@ undoes the person's step.
 
 ### 14. Picking and tools
 
-*A person can* pick by click, again for what lies behind, by box and lasso, by kind and by name, hide and isolate, and drag with typed numbers, axis locks and fine steps, past the edge of the screen. Escape always gives back what was there.
+Done, see DESIGN.md. Left for others:
 
-One rule for how every tool starts, shows, confirms and cancels, so each tool of stage 4 has it for free. What is under the pointer is found on a worker, never waited for.
-
-*Passes if* its lists do; every tool there is goes through one test: cancel at each moment gives back scene, pick and undo as they were (only *Duplicate* leaves its copy, as in Blender, and says so), a confirmed drag is one step, and a change of nothing is none; a box over 50,000 objects takes under 50 ms; the window never waits.
+- The step or part inside a shape under the pointer (S-009's double-click) needs faces that know their step (10, 11). Until then a pick is a whole object and the node that makes it.
+- The keys a running tool takes are fixed, and the distance after which a click is a drag is too: they become preferences with 17.
+- How it feels on the owner's PC, and the box over many real shapes there, are not tried yet.
 
 ### 15. Numbers
 

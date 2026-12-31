@@ -17,9 +17,11 @@ mod places;
 mod scripts;
 mod select;
 mod settings;
+mod tools;
 mod view;
 
 pub(crate) use hiding::switched;
+pub use select::{count_pattern, saved};
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -102,7 +104,7 @@ impl FromIterator<(Name, Value)> for Args {
 }
 
 /// The inputs that name objects, nodes and collections. A person writes names, everything inside goes by ids.
-const OBJECTS: [&str; 4] = ["objects", "object", "to", "before"];
+const OBJECTS: [&str; 5] = ["objects", "among", "object", "to", "before"];
 const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
 const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
 
@@ -173,7 +175,7 @@ impl Args {
     /// The same with ids where names were written, each once.
     fn by_id(mut self, state: &State) -> Result<Args> {
         for input in OBJECTS.iter().chain(&NODES).chain(&COLLECTIONS) {
-            let one = !["objects", "nodes", "collections"].contains(input);
+            let one = !["objects", "among", "nodes", "collections"].contains(input);
             let listed = matches!(self.0.get(input), Some(Value::List(_)));
             if one && !listed && self.text(input).is_empty() {
                 continue;
@@ -232,15 +234,21 @@ impl Command {
         Ok(filled.at(args.frame()))
     }
 
-    /// The objects it is for when it is asked for in the view, where nobody sees what it does to hidden ones. None: all that is
-    /// picked, because all of it shows or the command is about just that. Says why when nothing is left.
-    pub fn in_view(&self, state: &State) -> Result<Option<Vec<Name>>> {
+    /// The objects it is for when it is asked for in the view, where hidden things and those that can't be picked there are left alone. None: all that is
+    /// picked, because all of it shows or the command is about just that. Says why when nothing is left. `here` says what this
+    /// one view shows.
+    pub fn in_view(&self, state: &State, here: impl Fn(&Name) -> bool) -> Result<Option<Vec<Name>>> {
         let works_on = self.inputs.iter().any(|i| *i.id == *"objects") && self.unseen != Unseen::Changed;
         if !works_on || !matches!(self.run, Run::Change(_)) {
             return Ok(None);
         }
         let scene = &state.scene;
-        let shows = |id: &&Name| scene.objects().get(id).is_some_and(|o| scene.shows(o, "view"));
+        let shows = |id: &&Name| {
+            scene
+                .objects()
+                .get(id)
+                .is_some_and(|o| here(id) && scene.shows(o, "view") && scene.shows(o, "selectable"))
+        };
         let shown: Vec<Name> = state.picked.iter().filter(shows).cloned().collect();
         if shown.len() == state.picked.len() {
             return Ok(None);
@@ -248,10 +256,21 @@ impl Command {
         let by_active = self.unseen == Unseen::NotActive;
         let hidden = state.active.as_ref().filter(|a| by_active && !shows(a));
         if let Some(hidden) = hidden.or(state.picked.first().filter(|_| shown.is_empty())) {
+            let locked = scene
+                .objects()
+                .get(hidden)
+                .is_some_and(|o| here(hidden) && scene.shows(o, "view"));
+            let (why, first) = if locked {
+                ("can't be picked in the view", "Unlock")
+            } else {
+                ("is hidden", "Show")
+            };
             bail!(
-                "{} is hidden, so {} does nothing here. Show it first, or do it over the scene list",
+                "{} {}, so {} does nothing here. {} it first, or do it over the scene list",
                 scene.label(hidden),
-                self.name.trim_end_matches("...")
+                why,
+                self.name.trim_end_matches("..."),
+                first
             );
         }
         Ok(Some(shown))
@@ -448,6 +467,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         files::list(),
         history::list(),
         select::list(),
+        tools::list(),
         view::list(),
         panels::list(),
         objects::list(),

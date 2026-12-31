@@ -788,6 +788,8 @@ impl Inside {
             }
             n.add_action(Action::Click);
         });
+        let here = row.kind != RowKind::Object || self.shows(self.look.at)(&row.id);
+        let left_out = (!here).then_some("The view shows only some objects, and not this one: / shows all again");
         if touch.hover && !shows {
             let mut why: Vec<String> = hidden_by(&now.scene, self.time(), &row.id)
                 .iter()
@@ -798,12 +800,13 @@ impl Inside {
                 let by = line.next().map(|(by, c)| c.label().unwrap_or(by));
                 why = vec![format!("Not seen: {} is off", by.map_or("it", |by| by))];
             }
+            why.extend(left_out.map(str::to_owned));
             ui.tip(id, r, true, &format!("{label}\n{}", why.join("\n")));
         } else if touch.hover && row.kind == RowKind::Object {
             let told = self.told.get();
             let wrong = object.and_then(|o| told.wrong.get(o.node()?));
             let why = hidden_by(&now.scene, self.time(), &row.id);
-            let why = why.first().map(|h| h.to_string());
+            let why = why.first().map(|h| h.to_string()).or(left_out.map(str::to_owned));
             let why = why.or_else(|| wrong.map(|(_, why)| why.clone()));
             if let Some(why) = why {
                 ui.tip(id, r, true, &format!("{label}\n{why}"));
@@ -1415,7 +1418,7 @@ impl Inside {
                     ("rename", "Rename"),
                     ("duplicate", "Duplicate"),
                     ("frame_picked", "Show Where It Is"),
-                    ("select_children", "Select Children"),
+                    ("select_all_children", "Select Children"),
                     LINE,
                     ("group", "New Collection from Selected"),
                     ("move_to_collection", "Move to Collection..."),

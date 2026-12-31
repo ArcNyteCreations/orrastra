@@ -49,6 +49,11 @@ wrong way costs a reader more than no name at all.
 | person, local | The person's own folder, which they would take to another PC, and what belongs to this PC: `core::Folders` | |
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
+| tool, `core::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `core::Drag` | A command, which people also find among the tools |
+| hold, `core::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
+| hover | What a click would pick now | |
+| region, `view::Region` | A part of the view: what is in a box or a lasso | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |

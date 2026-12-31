@@ -122,6 +122,7 @@ impl Hands {
                 ctrl: self.keys.control_key(),
                 shift: self.keys.shift_key(),
                 alt: self.keys.alt_key(),
+                again: false,
             })),
         }
     }
@@ -248,6 +249,7 @@ impl Hands {
             ctrl: self.keys.control_key(),
             shift: self.keys.shift_key(),
             alt: self.keys.alt_key(),
+            again: event.repeat,
         })
     }
 }

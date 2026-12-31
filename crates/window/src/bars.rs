@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use orrastra_core::{Command, Editor, Look, Opens, Run, Shading, Ways, command, commands, plain_name};
+use orrastra_core::{Command, Editor, Look, Opens, Pivot, Run, Shading, Tool, Ways, command, commands, plain_name};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
@@ -22,6 +22,7 @@ fn icon(name: &str) -> &'static str {
         "move" => "empty_arrows",
         "rotate" => "con_rotlike",
         "scale" => "con_sizelike",
+        "select" => "restrict_select_off",
         "cut" => "select_subtract",
         "join" => "select_extend",
         _ => "info",
@@ -33,6 +34,17 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
     Some(match id {
         "toggle_tools" => look.tools,
         "toggle_meter" => look.meter,
+        "tool_select" => look.tool.is_none(),
+        "tool_move" => look.tool == Some(Tool::Move),
+        "tool_rotate" => look.tool == Some(Tool::Rotate),
+        "tool_scale" => look.tool == Some(Tool::Scale),
+        "toggle_local" => look.handling.local,
+        "pivot_median" => look.handling.pivot == Pivot::Median,
+        "pivot_active" => look.handling.pivot == Pivot::Active,
+        "pivot_cursor" => look.handling.pivot == Pivot::Cursor,
+        "pivot_individual" => look.handling.pivot == Pivot::Individual,
+        "wholly_inside" => look.wholly,
+        "toggle_keys" => look.keys,
         "play" => look.plays,
         _ => return is_on_in_view(look, id),
     })
@@ -505,6 +517,17 @@ impl Inside {
             self.tool_button(ui, r, id, icon);
         }
         left.left(8.0);
+        // what the hand is at comes before all else
+        let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
+        if let Some([value, keys]) = self.tool_says().or(picking) {
+            let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);
+            left.left(if value.is_empty() { 0.0 } else { w + 20.0 });
+            if self.chosen.is("mouse_hints") {
+                ui.label(left, &keys, Face::Plain, t::SMALL, t::TEXT_SOFT);
+            }
+            ui.say(Id::of("tool"), Role::Status, &format!("{value}   {keys}"), bar, |_| {});
+            return;
+        }
         // what takes longer than a moment, with a way to stop it
         const SHOWN: usize = 2;
         let jobs = self.desk.jobs().oldest(100);
@@ -604,6 +627,8 @@ impl Inside {
         let mut said = vec![];
         if !self.now.picked.is_empty() {
             said.push(format!("{} picked", grouped(self.now.picked.len())));
+            let active = self.now.active.as_ref().filter(|a| self.is_picked.contains(*a));
+            said.extend(active.map(|a| format!("active: {}", self.now.scene.label(a))));
         }
         said.push(count(self.reading.objects, "object"));
         said.push(count(self.now.scene.nodes().len(), "node"));
@@ -633,9 +658,6 @@ impl Inside {
         let here = self.here(ui).map(|h| h.1);
         let held = (ui.input.shift, ui.input.ctrl, ui.input.alt);
         match () {
-            () if self.drag.is_some() => {
-                "Click: keep   Right, Escape: as before   X Y Z: one axis   Ctrl: in steps   Shift: fine".into()
-            }
             () if ui.menu_open() => {
                 "Click: take   Right: its key and help   Up, Down, Return: with the keys   Letters: find".into()
             }

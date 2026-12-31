@@ -152,7 +152,9 @@ impl Ui {
         let shown: Vec<Item> = some.iter().map(|i| all[*i].clone()).collect();
         let chosen = self.lines(id, &shown, true).map(|i| some[i]);
         if let Some(popup) = &mut self.popup {
-            popup.over = popup.over.and_then(|i| some.get(i).copied());
+            for line in [&mut popup.over, &mut popup.lit] {
+                *line = line.and_then(|i| some.get(i).copied());
+            }
         }
         chosen
     }
@@ -204,6 +206,7 @@ impl Ui {
                 self.scroll_to(id.and("menu"), seen, y, y + t::ROW + 6.0);
             }
         }
+        let mut lit_line = None;
         let mut chosen = row
             .or((find && !all.is_empty()).then_some(0))
             .filter(|_| self.key("Return"));
@@ -244,6 +247,7 @@ impl Ui {
                         }
                         let lit = (over || row == Some(i)) && item.off.is_none();
                         if lit {
+                            lit_line = Some(i);
                             ui.fill(r, t::ROW_PICKED, t::RADIUS);
                         }
                         let color = if item.off.is_some() { t::TEXT_OFF } else { t::TEXT };
@@ -280,7 +284,8 @@ impl Ui {
             });
         });
         if let Some(popup) = &mut self.popup {
-            (popup.row, popup.over, popup.is_menu) = (row, under, true);
+            (popup.row, popup.lit) = (row, lit_line);
+            (popup.over, popup.is_menu) = (under, true);
             popup.by_hold = by_hold.filter(|b| !self.released[*b as usize]);
         }
         if chosen.is_some() {

@@ -144,7 +144,7 @@ fn sides() -> Vec<Command> {
 }
 
 /// Id, name, keys, other words, place in the menu, help and what it does, of a command of the view under the mouse.
-type Row = (
+pub(super) type Row = (
     &'static str,
     &'static str,
     &'static [&'static str],
@@ -154,7 +154,7 @@ type Row = (
     fn(&mut Look, &Args),
 );
 
-fn rows(menu: &'static str, all: Vec<Row>) -> impl Iterator<Item = Command> {
+pub(super) fn rows(menu: &'static str, all: Vec<Row>) -> impl Iterator<Item = Command> {
     all.into_iter()
         .map(move |(id, name, keys, words, group, help, run)| Command {
             at: Where::View,

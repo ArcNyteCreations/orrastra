@@ -490,6 +490,7 @@ impl Inside {
                 Some(c) => self.select_nodes(std::slice::from_ref(&c.name), "new"),
                 None => self.select_nodes(&[], "new"),
             }
+            self.front = self.window; // it is shown there
             ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("node menu")));
         }
         let near = |c: &NodeCard| {
