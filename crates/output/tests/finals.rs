@@ -40,7 +40,7 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    // On some of GitHub's Windows machines a process takes two minutes to begin, so its parts of these tests start no more than four
+    // On Windows GitHub shares these tests between two machines
     let (mut only, mut skip) = (Vec::new(), Vec::new());
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
