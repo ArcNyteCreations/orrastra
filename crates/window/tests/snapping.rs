@@ -542,6 +542,85 @@ fn a_dropped_thing_lands_on_what_is_below() {
     assert!(floor.abs() < 1e-14, "{floor:e} over the floor");
 }
 
+/// Quick hands, a script beside them, and things that are elsewhere at another frame.
+#[test]
+fn drops_get_out_of_each_others_way() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    desk.run("move", [("by", [0.3, 0.2, 4.0].into())]);
+    desk.run("rotate", [("by", [10.0, 20.0, 5.0].into())]);
+    let lowest = |s: &Stage| {
+        let all = (0..8).map(|k| corner(s, "Cube", [0, 1, 2].map(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 })));
+        all.map(|p| p[2]).fold(f64::MAX, f64::min)
+    };
+    let lies = |s: &Stage| lowest(s).abs() < 1e-8;
+    let is_bad = |s: &Stage| s.window.desk().messages().iter().any(|m| m.bad);
+    s.until(|n| n.scene.objects().len() == 1 && frame(&n.scene, "Cube").at[2] > 3.0);
+
+    // a second change in the strip goes on from the first, which has not landed yet
+    desk.run("drop_onto_below", []);
+    desk.run("drop_onto_below", []);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "drop_onto_below"));
+    assert!(lies(&s), "{}", lowest(&s));
+    for how in ["align", "together"] {
+        let how = Value::Map([(how.into(), true.into())].into_iter().collect());
+        desk.run("adjust_last", [("inputs", how)]);
+    }
+    let is_on = |n: &State, name: &str| {
+        let last = n.last.as_ref().unwrap();
+        last.args.0.get(name) == Some(&Value::Bool(true))
+    };
+    s.until(|n| is_on(n, "together"));
+    assert!(is_on(&s.now(), "align") && !is_bad(&s));
+
+    // a script never ends with the hand's drop, nor puts things into the floor because of it
+    desk.run("move", [("by", [0.0, 0.0, 3.0].into())]);
+    s.until(|n| frame(&n.scene, "Cube").at[2] > 3.0);
+    let (to, code) = (
+        desk.clone(),
+        "for i in range(4):\n    app.drop_to_floor(objects='Cube')\n",
+    );
+    let script = std::thread::spawn(move || {
+        let script = Script {
+            code: code.into(),
+            ..Script::default()
+        };
+        to.python().wait(&to, script)
+    });
+    while !script.is_finished() {
+        desk.run("drop_onto_below", []);
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    s.until(|n| frame(&n.scene, "Cube").at[2] < 1.0);
+    assert!(lies(&s), "{}", lowest(&s));
+    let all = desk.messages();
+    assert!(
+        !all.iter()
+            .any(|m| m.text.contains("closed") || m.text.contains("stopped"))
+    );
+
+    // with keys, it lands at the frame it was dropped at and stays elsewhere at another
+    desk.run("move", [("by", [0.0, 0.0, 3.0].into())]);
+    for frame in [1.0, 20.0] {
+        desk.run("insert_key", [("frame", frame.into())]);
+    }
+    let high = |n: &State, frame: f64| {
+        let id: Name = n.scene.called("Cube").next().unwrap().clone();
+        let time = Time {
+            frame,
+            ..Time::first(&n.scene)
+        };
+        places(&n.scene, time).frame(&id).unwrap().at[2]
+    };
+    s.until(|n| high(n, 20.0) > 3.0);
+    let was = high(&s.now(), 1.0);
+    desk.run("drop_onto_below", [("frame", 20.0.into())]);
+    s.until(|n| high(n, 20.0) < 1.0);
+    assert_eq!(high(&s.now(), 1.0), was);
+}
+
 /// How high a place is over a plane.
 fn off(plane: (V3, V3), p: V3) -> f64 {
     let out = orrastra_scene::turned(plane.1).map(|row| row[2]);

@@ -67,6 +67,9 @@ const SQUARES: usize = 40_000;
 const LONGEST: Duration = Duration::from_secs(2);
 /// How often the least gap is looked for along another valley at most.
 const VALLEYS: u32 = 4;
+/// So many rounds of steps are taken from one place. A slanted valley takes any number of them, each a little better than the last, and is
+/// followed in another way.
+const ROUNDS: u32 = 400;
 /// The smallest square is so much smaller than the thing.
 const FINEST: f64 = 128.0;
 /// What stands in something is lifted out, and may then stand in the next.
@@ -539,6 +542,8 @@ struct Square {
     ends: [[f64; 2]; 2],
     /// No gap in it is less.
     least: f64,
+    /// What is under it begins no earlier than the first, and what falls ends no later than the second.
+    sides: [f64; 2],
     from: f64,
     deep: u32,
 }
@@ -710,7 +715,7 @@ impl Search {
     fn grazes(&self, own: &mut [Asked], there: &mut [Asked], best: &Column, moved: f64) -> bool {
         let Some((gap, _)) = best.gap else { return false };
         let wide = (0..2).map(|k| self.room[1][k] - self.room[0][k]).fold(0.0, f64::max);
-        let hair = (1e-3 * wide).min(1e-3);
+        let hair = (1e-3 * wide).min(1e-5);
         (0..4).any(|i| {
             let (sin, cos) = (std::f64::consts::FRAC_PI_4 * f64::from(i)).sin_cos();
             let [a, b] = [1.0, -1.0].map(|sign| {
@@ -777,6 +782,7 @@ impl Search {
                 next.push(Square {
                     ends: [end(x, y), end(x + 1, y + 1)],
                     least: f64::MIN,
+                    sides: [f64::MIN, f64::MAX],
                     from: low[2] + moved,
                     deep: 0,
                 });
@@ -798,6 +804,7 @@ impl Search {
                 ends: [a, b],
                 from,
                 deep,
+                sides,
                 ..
             } = square;
             let middle = [0, 1].map(|k| (a[k] + b[k]) / 2.0);
@@ -806,22 +813,24 @@ impl Search {
             let own_from = seen.map_or(from, |c| if deep < 2 { from } else { c.from });
             let half = [0, 1].map(|k| (b[k] - a[k]) / 2.0);
             if half[0].max(half[1]) * 2.0 * FINEST <= wide {
+                found.ledge([a, b], sides, from);
                 continue;
             }
             for i in 0..4 {
                 let low = [0, 1].map(|k| if i >> k & 1 == 0 { a[k] } else { middle[k] });
                 let ends = [low, [0, 1].map(|k| if i >> k & 1 == 0 { middle[k] } else { b[k] })];
-                if let Some(least) = found.bound(&ends, own_from) {
+                if let Some([under, low]) = found.bound(&ends, own_from) {
                     next.push(Square {
                         ends,
-                        least,
+                        least: under - low,
+                        sides: [under, low],
                         from: own_from,
                         deep: deep + 1,
                     });
                 }
             }
         }
-        found.closer(wide / FINEST);
+        found.closer(wide / FINEST, bench)?;
         Ok((found.best, found.buried))
     }
 }
@@ -860,8 +869,8 @@ impl Found<'_, '_> {
         Some(column)
     }
 
-    /// No gap in a square is less than this. None when the thing is not there, or nothing is under it.
-    fn bound(&mut self, square: &[[f64; 2]; 2], from: f64) -> Option<f64> {
+    /// What is under a square begins no earlier than the first, and what falls ends no later than the second: no gap is less than that. None when the thing is not there, or nothing is under it.
+    fn bound(&mut self, square: &[[f64; 2]; 2], from: f64) -> Option<[f64; 2]> {
         let first = |all: &mut [Asked], start: f64| {
             let bounds = all
                 .iter_mut()
@@ -885,20 +894,72 @@ impl Found<'_, '_> {
             (0..4).map(at).fold(f64::MAX, f64::min)
         });
         let under = under.into_iter().chain(floor).min_by(f64::total_cmp)?;
-        Some(under - low)
+        Some([under, low])
+    }
+
+    /// Looks whether the two overlap by a strip in a square, too narrow for the middles of squares to meet it.
+    fn ledge(&mut self, [a, b]: [[f64; 2]; 2], [under, low]: [f64; 2], from: f64) {
+        const NARROWEST: f64 = 1e-6;
+        let less = self.best_gap().unwrap_or(f64::MAX) - 1e-9;
+        // whether it is far enough down there, and whether something is far enough up
+        let mut falls = |at: [f64; 2]| {
+            let all = self.own.iter_mut().filter_map(|thing| thing.at(at, f64::MIN, f64::MIN));
+            let z = all.map(|met| met.z).min_by(f64::total_cmp);
+            z.is_some_and(|z| under - (self.moved - z) < less)
+        };
+        let mut holds = |at: [f64; 2]| {
+            let (met, _) = self.search.under(self.there, at, [from; 2]);
+            met.is_some_and(|(z, _)| z - low < less)
+        };
+        let corners = [a, [b[0], a[1]], [a[0], b[1]], b];
+        let seen = corners.map(|at| (falls(at), holds(at)));
+        let of = |want| seen.iter().position(|s| *s == want).map(|i| corners[i]);
+        if let Some(both) = of((true, true)) {
+            self.look(both);
+            return;
+        }
+        let (Some(one), Some(other)) = (of((true, false)), of((false, true))) else {
+            return;
+        };
+        let on = |share: f64| [0, 1].map(|k| one[k] + (other[k] - one[k]) * share);
+        let far = (other[0] - one[0]).hypot(other[1] - one[1]);
+        // from one to the other: how far the first goes, and from where on the second is there
+        let ends = |is: &mut dyn FnMut([f64; 2]) -> bool, at_first: bool| {
+            let (mut low, mut high) = (0.0, 1.0);
+            while (high - low) * far > NARROWEST {
+                let middle = (low + high) / 2.0;
+                if is(on(middle)) == at_first {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            (low + high) / 2.0
+        };
+        let (last, first) = (ends(&mut falls, true), ends(&mut holds, false));
+        if last > first {
+            self.look(on((last + first) / 2.0));
+        }
     }
 
     /// From the best place found so far on to where the gap is least, to the last digit.
-    fn closer(&mut self, wide: f64) {
-        self.around(wide);
+    fn closer(&mut self, wide: f64, bench: &Bench) -> Result<()> {
+        let began = Instant::now();
+        self.around(wide, bench)?;
         // a rim or two crossing edges make a valley with steep sides, which steps get stuck in: along it, and across it at each place
         let far = 4.0 * wide;
         for round in 0..VALLEYS {
-            let Some(best) = self.best else { return };
+            let Some(best) = self.best.filter(|_| began.elapsed() < LONGEST) else {
+                break;
+            };
+            bench.job.check()?;
             let before = self.best_gap();
             let (sin, cos) = (0.3 + 1.1 * f64::from(round)).sin_cos();
             let end = 1e-11 * (1.0 + wide);
             least_on([-far, far], 1e-6 * far, |t| {
+                if began.elapsed() > LONGEST || bench.job.stopped() {
+                    return f64::MAX;
+                }
                 least_on([-far, far], end, |s| {
                     let at = [best.at[0] + cos * t - sin * s, best.at[1] + sin * t + cos * s];
                     let gap = self.look(at).and_then(|c| c.gap);
@@ -906,21 +967,23 @@ impl Found<'_, '_> {
                 })
             });
             if self.best_gap() >= before.map(|b| b - 1e-10) {
-                return;
+                return Ok(());
             }
         }
-        self.around(1e-4 * wide);
+        self.around(1e-4 * wide, bench)
     }
 
     /// Goes on in steps to any side for as long as that is better, and then in shorter ones.
-    fn around(&mut self, wide: f64) {
+    fn around(&mut self, wide: f64, bench: &Bench) -> Result<()> {
         let mut step = wide;
         let (mut round, mut missed) = (0, 0);
         while step > 1e-11 * (1.0 + wide)
+            && round < ROUNDS
             && let Some(best) = self.best
         {
             // each time another way: a ridge can be narrow
             round += 1;
+            bench.job.check()?;
             let before = self.best_gap();
             for i in 0..8 {
                 let (sin, cos) = (f64::from(i) * std::f64::consts::FRAC_PI_4 + f64::from(round) * 0.618).sin_cos();
@@ -935,6 +998,7 @@ impl Found<'_, '_> {
                 (step, missed) = (step / 2.0, 0);
             }
         }
+        Ok(())
     }
 }
 

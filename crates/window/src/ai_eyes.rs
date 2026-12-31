@@ -4,6 +4,7 @@
 
 use std::cmp::Ordering::Equal;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use orrastra_scene::{Map, Name, Value};
 use orrastra_view::{Part, Parts, Shown, Viewer};
 
 use crate::view::eye_of;
-use crate::worked_out::Patient;
+use crate::worked_out::{Called, Patient};
 
 /// How long shapes may take that are not worked out yet. After that the picture says what is missing.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -43,13 +44,15 @@ pub fn open(desk: &Desk, card: &Arc<Mutex<String>>) {
 
 fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), shot: &Shot) -> Result<AiPicture> {
     let (scene, time) = (&shot.state.scene, shot.time);
+    let (called, given_up) = (Called::new("AI"), AtomicBool::new(false));
     let waits = Patient {
         engine,
         jobs,
-        who: "AI",
+        who: &called,
         what: "Drawing for an AI",
         urgency: Urgency::Panel,
         patience: PATIENCE,
+        given_up: &given_up,
     };
     let (parts, results) = waits.parts(scene, time, Default::default(), true)?;
 

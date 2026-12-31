@@ -10,7 +10,7 @@ use orrastra_nodes::places;
 use orrastra_scene::{Matrix, Name, V3, Value, plus, turned, unit};
 use orrastra_view::{Fall, Faller, Parts, Surfaces, Toward};
 
-use crate::worked_out::Patient;
+use crate::worked_out::{Called, Patient};
 
 /// How long shapes may take that are not worked out yet.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -79,13 +79,15 @@ fn work_out(desk: &Desk, drop: &Falling, known: &Known) -> Result<Vec<Option<Mat
         })
     };
     let fallers = drop.groups.iter().map(&mut one).collect::<Result<Vec<_>>>()?;
+    let called = Called::new("drop");
     let waits = Patient {
         engine: desk.engine(),
         jobs: desk.jobs(),
-        who: "drop",
+        who: &called,
         what: "Dropping",
         urgency: Urgency::Hand,
         patience: PATIENCE,
+        given_up: &drop.given_up,
     };
     let surfaces = known.surfaces.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let parts = known.parts.lock().unwrap_or_else(PoisonError::into_inner).clone();

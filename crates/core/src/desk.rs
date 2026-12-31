@@ -17,7 +17,7 @@ use orrastra_scene::{Map, Matrix, Name, Scene, Stamp, Time, Touched, Value, one_
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
-use crate::commands::drops::{self, Drops, Falling, Landed};
+use crate::commands::drops::{self, Drops, Falling, Landed, Underway};
 use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
@@ -1589,6 +1589,9 @@ pub(crate) fn answer(state: &State, id: &str, args: &Args) -> Result<Value> {
 
 /// Stands for what a script would find out now.
 fn seen(desk: &Desk, state: &State, id: &str, args: &Args) -> Result<u64> {
+    if drops::drops(id) {
+        return Ok(state.version);
+    }
     match command(id).map(|c| c.run) {
         Some(Run::Data(_)) => python::sum(desk, &state.scene, args),
         _ => Ok(number(&answer(state, id, args)?)),
@@ -1650,6 +1653,9 @@ struct Now {
     redo: VecDeque<Step>,
     dropped: bool,
     drag: Option<Going>, // the last one that began
+    /// The drop that is being worked out, and those that begin after it.
+    falling: Option<Underway>,
+    falls_later: VecDeque<(&'static Command, Args)>,
     /// What was picked before, and after going back there.
     earlier: VecDeque<Picked>,
     later: Vec<Picked>,
@@ -1677,6 +1683,8 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         redo: VecDeque::new(),
         dropped: false,
         drag: None,
+        falling: None,
+        falls_later: VecDeque::new(),
         earlier: VecDeque::new(),
         later: vec![],
         used: None,
@@ -1732,7 +1740,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
                 (ask.id, did)
             }
-            Message::Landed(landed) => (landed.command.id.into(), now.land(desk, *landed)),
+            Message::Landed(landed) => (landed.of.command.id.into(), now.land(desk, *landed)),
             Message::TakeBack(drag) => {
                 now.take_back(desk, drag);
                 ("undo".into(), Ok(()))
@@ -1924,6 +1932,9 @@ impl Now {
         let command = command(&ask.id).ok_or_else(|| unknown(&ask.id))?;
         if let Run::Outside(run) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
+            if drops::drops(command.id) {
+                return self.run(desk, command, args);
+            }
             match command.id {
                 "undo" => self.back(desk, 1, true),
                 "redo" => self.back(desk, 1, false),
@@ -2020,7 +2031,15 @@ impl Now {
     /// Runs a command on the newest state, with inputs that are complete.
     fn run(&mut self, desk: &Desk, command: &'static Command, args: Args) -> Result<()> {
         if drops::drops(command.id) {
-            return drops::start(desk, &self.state, command, args, None);
+            // one after the other, so the second finds the first where it came to rest
+            let same = |of: &'static Command, inputs: &Args| of.id == command.id && *inputs == args;
+            match (&self.falling, self.falls_later.back()) {
+                (None, _) => self.falling = Some(drops::start(desk, &self.state, command, args, None)?),
+                (_, Some((of, inputs))) if same(of, inputs) => {}
+                (Some(first), None) if !first.adjusts && same(first.command, &first.inputs) => {}
+                _ => self.falls_later.push_back((command, args)),
+            }
+            return Ok(());
         }
         let mut edit = Edit::new(State::clone(&self.state));
         run_change(&mut edit, command, &args)?;
@@ -2033,16 +2052,31 @@ impl Now {
         Ok(())
     }
 
-    /// Puts dropped objects where they came to rest, as a step of the command that dropped them.
+    /// Takes in where dropped objects came to rest, and begins the next drop.
     fn land(&mut self, desk: &Desk, landed: Landed) -> Result<()> {
-        let Landed {
+        let waited = |of: &mut Underway| Arc::ptr_eq(&of.given_up, &landed.of.given_up);
+        if self.falling.take_if(waited).is_none() {
+            return Ok(()); // the same with other inputs took its place, or another scene was opened
+        }
+        let mut done = self.put_down(desk, landed);
+        while self.falling.is_none()
+            && let Some((command, args)) = self.falls_later.pop_front()
+        {
+            done = done.and(self.run(desk, command, args));
+        }
+        done
+    }
+
+    /// Puts dropped objects where they came to rest, as a step of the command that dropped them.
+    fn put_down(&mut self, desk: &Desk, Landed { of, found }: Landed) -> Result<()> {
+        let Underway {
             command,
             inputs,
             over,
             adjusts,
-            moves,
-            said,
-        } = landed;
+            ..
+        } = of;
+        let (moves, said) = found?;
         ensure!(
             self.state.version == over,
             "Nothing was dropped, because the scene changed meanwhile. Try again"
@@ -2257,6 +2291,8 @@ impl Now {
             redo: back.redo.into_iter().rev().map(step).collect(),
             dropped: back.dropped,
             drag: None,
+            falling: None,
+            falls_later: VecDeque::new(),
             earlier: VecDeque::new(),
             later: vec![],
             used: None,
@@ -2318,6 +2354,10 @@ impl Now {
         self.later.clear();
         self.repeat = None;
         self.drag = None;
+        self.falls_later.clear();
+        if let Some(old) = self.falling.take() {
+            old.given_up.store(true, Ordering::Relaxed);
+        }
         self.spare = None;
         self.marks.clear();
         self.touched = None;
@@ -2338,7 +2378,14 @@ impl Now {
             },
             _ => bail!("Which inputs?"),
         };
-        let mut args = last.args.clone();
+        let going = self.falling.as_ref();
+        ensure!(
+            going.is_none_or(|of| of.adjusts),
+            "Something is still falling. Change this once it has landed"
+        );
+        // what was changed a moment ago counts too, though it has not landed yet
+        let newest = going.filter(|of| of.over == self.state.version).map(|of| &of.inputs);
+        let mut args = newest.unwrap_or(&last.args).clone();
         for (name, value) in given.iter() {
             args.0.set(name, value.clone());
         }
@@ -2346,7 +2393,11 @@ impl Now {
         let before = step.before.clone();
         let args = last.command.inputs(&before, &args)?;
         if drops::drops(last.command.id) {
-            return drops::start(desk, &self.state, last.command, args, Some(&before));
+            let going = drops::start(desk, &self.state, last.command, args, Some(&before))?;
+            if let Some(old) = self.falling.replace(going) {
+                old.given_up.store(true, Ordering::Relaxed);
+            }
+            return Ok(());
         }
         let mut edit = Edit::new(State::clone(&before));
         run_change(&mut edit, last.command, &args)?;

@@ -188,6 +188,37 @@ fn a_thing_rests_on_what_is_below() {
     );
 }
 
+/// Half a millimeter is a ledge, and not two things side by side. And a valley that takes hundreds of thousands of steps to walk down took
+/// 50 seconds.
+#[test]
+fn a_thing_catches_on_a_ledge_and_takes_no_time() {
+    let desk = Desk::open(|| {});
+    let cube = r#"{"size": [1, 1, 1]}"#;
+    let ledge = scene(&[
+        ("low", "field_box", cube, r#"{"location": [0, 0, 0.5]}"#),
+        ("top", "field_box", cube, r#"{"location": [0.9995, 0.2, 4]}"#),
+    ]);
+    goes(falls(&desk, &ledge, DOWN, &["top"])[0], [0.0, 0.0, -2.5], 1e-9);
+    let ring = scene(&[
+        (
+            "low",
+            "field_torus",
+            "{}",
+            r#"{"scale": [1.0401307784749687, 0.6766236294896748, 1.2708646125752459]}"#,
+        ),
+        (
+            "top",
+            "box_mesh",
+            cube,
+            r#"{"location": [0.13037092753684956, 0.27877318240019466, 6], "rotation": [50.87375885369223, 0, 348.335198711636],
+                "scale": [1.1891965642342424, -1.3087087497708225, -0.48354124512398733]}"#,
+        ),
+    ]);
+    let began = std::time::Instant::now();
+    assert!(falls(&desk, &ring, DOWN, &["top"])[0].is_some());
+    assert!(began.elapsed().as_secs() < 15, "{:?}", began.elapsed());
+}
+
 /// On a slope a thing can stand square to it, and it can go away from the eye or to what is nearest.
 #[test]
 fn a_thing_goes_the_way_it_is_sent() {

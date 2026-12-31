@@ -290,7 +290,10 @@ impl Work {
             }
             id if drops::drops(id) => {
                 let args = args.at(self.edit.frame);
-                let (moves, said) = drops::work_out(&self.desk, &self.edit.state, id, args)?;
+                // where things land hangs on everything there is, so it counts as read
+                let (at, over) = (self.asked.commands.len(), self.edit.state.version);
+                self.asked.questions.push((at, id.into(), args.clone(), over));
+                let (moves, said) = drops::work_out(&self.desk, &self.edit.state, id, args, Arc::default())?;
                 if let Some(said) = said {
                     self.print(&said, LineKind::Note);
                 }

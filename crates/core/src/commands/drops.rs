@@ -2,6 +2,10 @@
 //! Objects that go straight one way until they rest on something. Where that is follows from the shapes, so a job works it out
 //! ([`Falling`]), and a command of its own then puts the objects there.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::Time;
 use orrastra_scene::{Matrix, Name, Rotation, STILL, Scene, Setting, V3, Value, minus, turned};
@@ -19,6 +23,8 @@ pub struct Falling {
     pub groups: Vec<Vec<Name>>,
     /// The inputs of the command `drop_objects`.
     pub args: Args,
+    /// Turns true when nobody waits for it any more.
+    pub given_up: Arc<AtomicBool>,
 }
 
 /// Works out by what each of the groups of a [`Falling`] is moved, in the world. None: there is nothing to rest on.
@@ -54,14 +60,14 @@ pub(super) fn list() -> Vec<Command> {
             ),
         ]
     };
-    let drop = |id, name, keys, help, more: Vec<Setting>, run| Command {
+    let drop = |id, name, keys, help, more: Vec<Setting>| Command {
         words: "fall snap ground surface rest land gravity down face project",
         keys,
         at: Where::View,
         inputs: [vec![objects()], options(), more].concat(),
         refuses: PICKED,
         long: true,
-        ..plain(id, name, ("Snap", 7), help, Run::Outside(run))
+        ..plain(id, name, ("Snap", 7), help, Run::Outside(|_, _, _| Ok(())))
     };
     vec![
         drop(
@@ -70,7 +76,6 @@ pub(super) fn list() -> Vec<Command> {
             &["End"],
             "Each picked object goes straight down until its shape rests on what is under it, or on the floor",
             vec![],
-            |d, s, a| begin(d, s, "drop_onto_below", a),
         ),
         drop(
             "drop_to_floor",
@@ -78,7 +83,6 @@ pub(super) fn list() -> Vec<Command> {
             &["Ctrl+End"],
             "Each picked object goes straight down or up until its lowest spot is on the floor, through all that is between",
             vec![],
-            |d, s, a| begin(d, s, "drop_to_floor", a),
         ),
         drop(
             "drop_onto_behind",
@@ -86,7 +90,6 @@ pub(super) fn list() -> Vec<Command> {
             &["Shift+End"],
             "Each picked object goes away from your eye until its shape rests on what is behind it",
             eye(),
-            |d, s, a| begin(d, s, "drop_onto_behind", a),
         ),
         drop(
             "drop_objects",
@@ -106,7 +109,6 @@ pub(super) fn list() -> Vec<Command> {
                 eye(),
             ]
             .concat(),
-            |d, s, a| begin(d, s, "drop_objects", a),
         ),
         Command {
             menu: None,
@@ -152,7 +154,13 @@ fn whole(id: &str, mut args: Args) -> Args {
 
 /// Works out where they come to rest, which takes a while, and gives the inputs of `put_down`, and what there is to say. None when nothing
 /// has to be done.
-pub(crate) fn work_out(desk: &Desk, state: &State, id: &str, args: Args) -> Result<(Option<Args>, Option<String>)> {
+pub(crate) fn work_out(
+    desk: &Desk,
+    state: &State,
+    id: &str,
+    args: Args,
+    given_up: Arc<AtomicBool>,
+) -> Result<(Option<Args>, Option<String>)> {
     let args = whole(id, args).by_id(state)?;
     let scene = &state.scene;
     let time = args.frame().map_or_else(
@@ -184,6 +192,7 @@ pub(crate) fn work_out(desk: &Desk, state: &State, id: &str, args: Args) -> Resu
         time,
         groups,
         args,
+        given_up,
     };
     let rests = desk
         .shared
@@ -228,30 +237,36 @@ pub(crate) fn work_out(desk: &Desk, state: &State, id: &str, args: Args) -> Resu
     };
     let list = |all: Vec<Value>| Value::List(all.into());
     let args = (!ids.is_empty()).then(|| {
-        [("objects", list(ids)), ("moves", list(moves)), ("turns", list(turns))]
-            .map(|(name, value)| (name.into(), value))
-            .into_iter()
-            .collect()
+        let found = [
+            ("objects", list(ids)),
+            ("moves", list(moves)),
+            ("turns", list(turns)),
+            // where they were looked at, for those that are elsewhere at another frame
+            ("frame", time.frame.into()),
+        ];
+        found.map(|(name, value)| (name.into(), value)).into_iter().collect()
     });
     Ok((args, said))
 }
 
-/// What came of a drop, on its way to the scene.
-pub(crate) struct Landed {
+/// A drop whose end is being worked out.
+#[derive(Clone)]
+pub(crate) struct Underway {
     pub command: &'static Command,
     pub inputs: Args,
-    /// The version of the scene it was worked out for.
+    /// The version of the scene it is worked out for.
     pub over: u64,
     /// It takes the place of the last step, which was the same with other inputs.
     pub adjusts: bool,
-    /// The inputs of `put_down`, if anything moves.
-    pub moves: Option<Args>,
-    pub said: Option<String>,
+    /// Its own, so this also tells one from another.
+    pub given_up: Arc<AtomicBool>,
 }
 
-fn begin(desk: &Desk, state: &State, id: &str, args: &Args) -> Result<()> {
-    let command = super::command(id).expect("it is one of ours");
-    start(desk, state, command, args.clone(), None)
+/// What came of a drop, on its way to the scene.
+pub(crate) struct Landed {
+    pub of: Underway,
+    /// The inputs of `put_down`, if anything moves, and what there is to say.
+    pub found: Result<(Option<Args>, Option<String>)>,
 }
 
 /// Has it worked out beside the scene's own thread, which waits for nothing. `before` is the scene without the last step, when that is
@@ -262,26 +277,25 @@ pub(crate) fn start(
     command: &'static Command,
     inputs: Args,
     before: Option<&State>,
-) -> Result<()> {
-    let (over, adjusts, from) = (state.version, before.is_some(), before.unwrap_or(state).clone());
-    let to = desk.clone();
+) -> Result<Underway> {
+    let underway = Underway {
+        command,
+        inputs,
+        over: state.version,
+        adjusts: before.is_some(),
+        given_up: Arc::default(),
+    };
+    let (from, to, of) = (before.unwrap_or(state).clone(), desk.clone(), underway.clone());
     let work = move || {
-        let found = work_out(&to, &from, command.id, inputs.clone());
+        let work = || work_out(&to, &from, of.command.id, of.inputs.clone(), of.given_up.clone());
+        // the scene's thread always hears of it, or no other drop would ever begin
+        let found = catch_unwind(AssertUnwindSafe(work));
+        let found = found.unwrap_or_else(|_| Err(anyhow!("Where they land could not be worked out")));
         to.used(from);
-        to.tell_scene(match found {
-            Ok((moves, said)) => Message::Landed(Box::new(Landed {
-                command,
-                inputs,
-                over,
-                adjusts,
-                moves,
-                said,
-            })),
-            Err(why) => return to.tell(&format!("{why:#}"), true),
-        });
+        to.tell_scene(Message::Landed(Box::new(Landed { of, found })));
     };
     std::thread::Builder::new().name("drop".into()).spawn(work)?;
-    Ok(())
+    Ok(underway)
 }
 
 fn put_down(edit: &mut Edit, args: &Args) -> Result<()> {
