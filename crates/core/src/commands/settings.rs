@@ -605,25 +605,33 @@ fn guess_colors(edit: &mut Edit, old: &Node, node: &mut Node) {
     }
 }
 
-/// The word in the name of a picture's file by which it holds numbers: a normal, roughness or height map, or a mask.
+/// The word in the name of a picture's file by which it holds numbers: a normal, roughness or height map, or a mask. The last word that
+/// tells something counts, so `Metal046B_2K-JPG_Color.jpg` holds colors.
 fn says_data(file: &str) -> Option<String> {
-    const WORDS: [&str; 31] = [
+    const COLORS: [&str; 9] = [
+        "albedo",
+        "basecolor",
+        "basecolour",
+        "col",
+        "color",
+        "colour",
+        "diff",
+        "diffuse",
+        "emission",
+    ];
+    const NUMBERS: [&str; 24] = [
         "ao",
-        "arm",
         "bump",
         "bumpmap",
+        "ddn",
         "disp",
         "displacement",
-        "gloss",
         "glossiness",
         "height",
         "heightmap",
-        "mask",
-        "metal",
         "metallic",
         "metalness",
         "metalrough",
-        "mtl",
         "nor",
         "norm",
         "normal",
@@ -633,13 +641,13 @@ fn says_data(file: &str) -> Option<String> {
         "nrm",
         "occlusion",
         "opacity",
-        "orm",
         "rgh",
-        "rma",
-        "rough",
         "roughness",
         "roughnessmap",
     ];
+    // things are called so too: a metal plate, a robot's arm
+    const AT_THE_END: [&str; 9] = ["arm", "gloss", "mask", "metal", "mtl", "n", "orm", "rma", "rough"];
+    const SIZES: [&str; 10] = ["", "k", "px", "jpg", "png", "exr", "tif", "gl", "dx", "x"];
     let name = file.rsplit(['/', '\\']).next()?;
     let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
     // words apart by signs, or by a capital letter after a small one
@@ -654,7 +662,10 @@ fn says_data(file: &str) -> Option<String> {
         }
         was_small = c.is_lowercase();
     }
-    words.into_iter().rev().find(|w| WORDS.contains(&&**w))
+    let mut words = words.into_iter().rev().skip_while(|w| SIZES.contains(&&**w)).peekable();
+    let last = words.next_if(|w| AT_THE_END.contains(&&**w));
+    let tells = |w: &String| COLORS.contains(&&**w) || NUMBERS.contains(&&**w);
+    last.or_else(|| words.find(tells).filter(|w| !COLORS.contains(&&**w)))
 }
 
 fn set_node(kind: Option<&NodeKind>, node: &mut Node, task: &Task, over: bool) -> Result<bool> {
@@ -736,5 +747,41 @@ impl WhichStep {
             .into_iter()
             .find(|s| s.0 == *self)
             .map(|s| s.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_data;
+
+    /// Names as the big free libraries of textures give them, and some of a person.
+    #[test]
+    fn the_name_of_a_picture_says_what_it_holds() {
+        for color in [
+            "Metal046B_2K-JPG_Color.jpg",
+            "metal_plate_diff_2k.jpg",
+            "Metal_Plate_BaseColor.png",
+            "rough_linen_diff_4k.jpg",
+            "Gloss_Paint_Diffuse.png",
+            "robot_arm_basecolor.png",
+            "mask_of_a_king_albedo.png",
+            "metal plate.jpg",
+            "arm of a robot.png",
+            "T_Wood_D.png",
+        ] {
+            assert_eq!(says_data(color), None, "{color}");
+        }
+        for numbers in [
+            "Metal046B_2K-JPG_NormalGL.jpg",
+            "Metal046B_2K-JPG_Metalness.jpg",
+            "metal_plate_nor_gl_2k.exr",
+            "metal_plate_arm_4k.jpg",
+            "rough_linen_rough_2k.png",
+            "color_wall_Displacement.tif",
+            "C:\\maps\\wood_ao.png",
+            "T_Wood_N.png",
+        ] {
+            assert!(says_data(numbers).is_some(), "{numbers}");
+        }
     }
 }

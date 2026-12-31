@@ -223,13 +223,16 @@ impl Gathered {
                 drawable
             }
         };
-        let what = What {
-            material: material(&key.1),
-            id,
-        };
-        let own = place.of(&Matrix::moved(levels.patches[0].middle));
-        for form in &drawable.forms {
-            self.thing(*form, &own, what);
+        // what is made of copies alone has no surface that could lack anything
+        if !drawable.forms.is_empty() {
+            let what = What {
+                material: material(&key.1),
+                id,
+            };
+            let own = place.of(&Matrix::moved(levels.patches[0].middle));
+            for form in &drawable.forms {
+                self.thing(*form, &own, what);
+            }
         }
         for (thing, at) in &drawable.copies {
             let of = of.and_then(|(geometry, asks)| Some((geometry.things.get(*thing)?, asks)));

@@ -42,7 +42,10 @@ pub(crate) fn columns(geometry: &Geometry, asks: &Asks) -> Vec<Column> {
 
 fn kept<'a>(geometry: &'a Geometry, name: &str) -> Option<&'a Kept> {
     let all = [&geometry.corners, &geometry.points, &geometry.faces, &geometry.whole];
-    all.into_iter().find_map(|rows| rows.get(name))
+    // dots have no corners and no faces that could say anything
+    all.into_iter()
+        .filter(|rows| rows.many() > 0)
+        .find_map(|rows| rows.get(name))
 }
 
 /// Its own faces, curves and points, counted from `middle`, with these columns. Not its copies.

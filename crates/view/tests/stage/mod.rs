@@ -46,11 +46,19 @@ pub fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool)
 
 /// What a job makes.
 pub fn in_a_job<T: Send + 'static>(desk: &Desk, work: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> T {
+    in_a_job_at(desk, Urgency::View, work)
+}
+
+pub fn in_a_job_at<T: Send + 'static>(
+    desk: &Desk,
+    urgency: Urgency,
+    work: impl FnOnce(&Bench) -> Result<T> + Send + 'static,
+) -> T {
     let (send, made) = std::sync::mpsc::channel();
     let engine = desk.engine().clone();
     let work = move |job: &_| work(&engine.bench(job));
     let after = move |made: Result<T>| send.send(made).unwrap();
-    desk.jobs().start("", "Test", Urgency::View, work, after);
+    desk.jobs().start("", "Test", urgency, work, after);
     made.recv().unwrap().unwrap()
 }
 

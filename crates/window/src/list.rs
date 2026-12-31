@@ -1872,7 +1872,7 @@ fn tag(color: &Name) -> Option<Color> {
     COLORS.iter().position(|c| **c == **color).map(|i| t::TAGS[i])
 }
 
-fn mouse_at(ui: &Ui) -> Rect {
+pub(crate) fn mouse_at(ui: &Ui) -> Rect {
     let [x, y] = ui.mouse().unwrap_or([200.0, 200.0]);
     rect(x, y, 0.0, 0.0)
 }

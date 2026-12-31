@@ -375,3 +375,43 @@ fn drawn_looks_show_what_they_say() {
     let (least, most) = room.iter().fold((f32::MAX, 0.0f32), |(a, b), &x| (a.min(x), b.max(x)));
     assert!(least > 0.02 && most > 3.0 * least, "sofas and walls: {least} to {most}");
 }
+
+/// A copied thing that has what its material reads was said to lack it.
+#[test]
+fn copies_lack_nothing_that_they_have() {
+    let mut scene = Scene::new();
+    for (id, kind) in [
+        ("ground", "grid"),
+        ("thing", "box_mesh"),
+        ("place", "value_position"),
+        ("worn", "value_store"),
+        ("copies", "instance_on_points"),
+        ("look", "look_lobe"),
+        ("wear", "value_attribute"),
+    ] {
+        let mut node = Node::new(kind, Map::default(), [0.0; 2]);
+        if kind == "value_store" || kind == "value_attribute" {
+            node.set("name", "wear".into());
+        }
+        scene.set_node(id, node);
+    }
+    let read = scene.kind_of("value_attribute").unwrap().outputs[0].id.clone();
+    for (from, out, to, into) in [
+        ("thing", "geometry", "worn", "geometry"),
+        ("place", "position", "worn", "value"),
+        ("ground", "geometry", "copies", "points"),
+        ("worn", "geometry", "copies", "things"),
+        ("wear", &*read, "look", "colour"),
+    ] {
+        scene.add_wire(Wire::new(from, out, to, into));
+    }
+    let mut material = Material::new("worn", matter("plastic").unwrap());
+    material.feed(SURFACE, Some(("look", "shader")));
+    scene.set_material("worn", Some(material));
+    let mut object = Object::new("copies", Some("copies"));
+    object.set("material", "worn".into());
+    scene.set_object("copies", object);
+    // it fails when anything is said
+    let (_, subject) = subject(&Desk::open(|| {}), &scene);
+    assert!(subject.things.len() > 1);
+}

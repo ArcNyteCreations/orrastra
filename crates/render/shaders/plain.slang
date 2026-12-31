@@ -330,5 +330,5 @@ public float* columns_at(Shapes* s, uint form, uint box, out uint many)
     if (!is_plain(f.kind)) return nullptr;
     Plain* m = (Plain*)f.data;
     many = m.columns_many;
-    return m.columns + (f.kind == TRIANGLES ? 3 : f.kind == LINES ? 2 : 1) * 3 * many * box;
+    return m.columns + uint64_t((f.kind == TRIANGLES ? 3 : f.kind == LINES ? 2 : 1) * 3 * many) * box;
 }

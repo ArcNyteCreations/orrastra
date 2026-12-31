@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
-use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
+use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways, command};
 use orrastra_nodes::places;
 use orrastra_scene::{Matrix, Name, V3, Value, turned};
 use orrastra_tools::Input;
@@ -1149,6 +1149,12 @@ impl Inside {
             ));
             all.push("W A S D: go, Q E: down and up, Shift: faster, Alt: slower, Space: jump to what is ahead".into());
             all.push("Click: stay here, Escape: go back".into());
+        }
+        if self.look.only_origins {
+            let key = command("toggle_only_origins").map_or("", |c| self.chosen.key(c));
+            all.push(format!(
+                "Editing origins: shapes stay where they are. {key} or Escape ends it"
+            ));
         }
         if look.xray {
             all.push(format!("X-ray, {:.0} % clear", look.clear * 100.0));

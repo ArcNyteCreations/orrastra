@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
-use orrastra_jobs::Job;
+use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
 use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
@@ -19,7 +19,7 @@ use crate::body::Body;
 use crate::engine::Drawn;
 use crate::making::{Making, What, plain, shorter};
 use crate::ray::Ray;
-use crate::surfaces::{Surface, Surfaces};
+use crate::surfaces::{AT_ONCE, Surface, Surfaces};
 
 pub(crate) const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
@@ -302,6 +302,7 @@ impl Parts {
         old: &Parts,
         bench: &Bench,
     ) -> Result<Parts> {
+        let began = Instant::now();
         let from = [results.changes, surfaces.number];
         let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
         let nothing_new = old.settled && old.from == from;
@@ -458,7 +459,9 @@ impl Parts {
                                 });
                                 known.collect::<HashSet<Arc<Body>>>()
                             });
-                            Arc::new(Bodies::of(&from, bodies, surfaces, bench)?)
+                            // while it plays a frame doesn't wait for one more picture, as far as it is soon done
+                            let at_once = bench.job.urgency() == Urgency::Hand && began.elapsed() < AT_ONCE;
+                            Arc::new(Bodies::of(&from, bodies, surfaces, at_once, bench)?)
                         }
                     };
                     shapes.insert(node.clone(), shape.clone());
@@ -482,7 +485,13 @@ impl Parts {
                     has = has.min(ready.of);
                     let shape = match newer_shapes.get(node) {
                         Some(shape) => Arc::clone(shape),
-                        None => Arc::new(Bodies::of(&ready.bodies.from, &mut HashSet::new(), surfaces, bench)?),
+                        None => Arc::new(Bodies::of(
+                            &ready.bodies.from,
+                            &mut HashSet::new(),
+                            surfaces,
+                            false,
+                            bench,
+                        )?),
                     };
                     newer_shapes.insert(node, shape.clone());
                     all.push(Arc::new(Part {
@@ -598,7 +607,7 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let made = Bodies::of(&from, &mut known.collect(), surfaces, bench).ok()?;
+                    let made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
                     if made.waits() || made.wrong || made.bodies.is_empty() {
                         return None;
                     }
@@ -955,14 +964,18 @@ impl Bodies {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
     }
 
-    /// No mesh in it has a finer one by now, and nothing of it was lost on the disk.
+    /// No mesh in it has a finer one by now, no levels were made anew that were only moved, and nothing of it was lost on the disk.
     fn is_newest(&self, surfaces: &Surfaces) -> bool {
         let same = |(shape, made): &(_, Option<Arc<Surface>>)| {
             surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr)
         };
-        let is_lost = |b: &Placed| matches!(&b.look, Look::Levels(levels, _) if levels.is_lost());
+        let anew = surfaces.levels(&self.from).flatten().filter(|made| !made.moved);
+        let is_old = |b: &Placed| match &b.look {
+            Look::Levels(levels, _) => levels.is_lost() || levels.moved && (anew.is_some() || surfaces.is_exact()),
+            Look::Recipe(..) => false,
+        };
         let comes = self.waits() && self.later && surfaces.levels(&self.from).is_some();
-        self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_lost)
+        self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_old)
     }
 
     fn new(from: &Source, surfaces: &Surfaces) -> Bodies {
@@ -980,14 +993,27 @@ impl Bodies {
     }
 
     /// Geometry is ready to be drawn once it is in levels of detail.
-    fn of_geometry(from: &Source, geometry: &Arc<Geometry>, surfaces: &Surfaces, bench: &Bench) -> Result<Bodies> {
+    fn of_geometry(
+        from: &Source,
+        geometry: &Arc<Geometry>,
+        surfaces: &Surfaces,
+        at_once: bool,
+        bench: &Bench,
+    ) -> Result<Bodies> {
         let made = match surfaces.levels(from) {
             Some(made) => made,
             None if !surfaces.is_quick(geometry) => {
-                return Ok(Bodies {
-                    later: true,
-                    ..Bodies::new(from, surfaces)
-                });
+                let moved = at_once
+                    .then(|| surfaces.at_once(geometry, bench))
+                    .transpose()?
+                    .flatten();
+                if moved.is_none() {
+                    return Ok(Bodies {
+                        later: true,
+                        ..Bodies::new(from, surfaces)
+                    });
+                }
+                moved
             }
             None => surfaces.make(geometry, bench)?,
         };
@@ -1019,11 +1045,12 @@ impl Bodies {
         from: &Source,
         bodies: &mut HashSet<Arc<Body>>,
         surfaces: &Surfaces,
+        at_once: bool,
         bench: &Bench,
     ) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
-            Source::Geometry(geometry) => return Bodies::of_geometry(from, geometry, surfaces, bench),
+            Source::Geometry(geometry) => return Bodies::of_geometry(from, geometry, surfaces, at_once, bench),
         };
         let stop = || bench.job.check();
         let (making, groups) = Making::of(shape);

@@ -475,6 +475,7 @@ mod tests {
 /// window `ci/lose-card.sh` and `ci/see-window.ps1` try the whole program.
 #[cfg(all(test, target_os = "linux"))]
 mod losing {
+    use std::sync::MutexGuard;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use raw_window_handle::{
@@ -500,6 +501,17 @@ mod losing {
             // SAFETY: only a number.
             Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Web(WebWindowHandle::new(1))) })
         }
+    }
+
+    /// A card of its own for a test. Vulkan's checker, which only Linux has here, keeps one list of all cards and guards it with nothing
+    /// (1.3.275): a call for one card while another is opened or closed can go to nowhere and end the program. So there the tests
+    /// take turns, for as long as they hold the first.
+    fn open() -> (Option<MutexGuard<'static, ()>>, Arc<NoWindow>, Arc<Card>) {
+        static TURN: Mutex<()> = Mutex::new(());
+        let turn = cfg!(target_os = "linux").then(|| lock(&TURN));
+        let window = Arc::new(NoWindow);
+        let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
+        (turn, window, card)
     }
 
     type Picture = [u8; 4]; // all of one color
@@ -531,8 +543,7 @@ mod losing {
     /// Shows five pictures in windows of several sizes. The first card is lost when it is asked something for the `at`th time.
     /// Gives how often it was asked, and whether it was lost before the window closed.
     fn show(at: u32) -> (u32, bool) {
-        let window = Arc::new(NoWindow);
-        let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
+        let (_turn, window, card) = open();
         let screen = Screen::new(&card, window, false).unwrap();
         let (calls, checker): (Arc<Calls>, _) = (card.calls.clone(), card.checker());
         calls.count.store(0, Ordering::Relaxed);
@@ -594,8 +605,7 @@ mod losing {
 
     /// What the window hears when it shows one picture after another, until it hears of `until` losses or the end.
     fn hear(prepare: impl FnMut(&Arc<Card>) -> Result<Draws> + Send + 'static, until: usize) -> Vec<News> {
-        let window = Arc::new(NoWindow);
-        let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
+        let (_turn, window, card) = open();
         let screen = Screen::new(&card, window, false).unwrap();
         drop(card);
         let (tell, news) = channel();
@@ -670,8 +680,7 @@ mod losing {
     /// anew into an image that fits, and comes out of the last step as bright as it should.
     #[test]
     fn a_window_goes_to_an_hdr_screen_and_back() {
-        let window = Arc::new(NoWindow);
-        let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
+        let (_turn, window, card) = open();
         let screen = Screen::new(&card, window, false).unwrap();
         let checker = card.checker();
         drop(card);

@@ -37,13 +37,14 @@ public struct Here
     public float3 part;                  // how much each of them counts
 };
 
-static const uint GOES = 4, GO_BOXES = 256;
+// A ray looks into so many boxes at most, `goes` times this: one of many gives up sooner, one alone has to get through a forest.
+static const uint GO_BOXES = 256, GOES = 4, GOES_ALONE = 64;
 
-bool probe(Asked a, out Met met)
+bool probe(Asked a, uint goes, out Met met)
 {
     met = nothing(a.far);
     Stand stand = START;
-    for (uint k = 0; k < GOES; k++)
+    for (uint k = 0; k < goes; k++)
         if (walk(scene_there, a, met, stand, GO_BOXES, MARCH_SOLIDS)) return met.thing != NONE;
     met = nothing(a.far);
     return false;
@@ -195,7 +196,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
             if (share <= 0.0) continue;
         }
         Met met;
-        bool there = probe(a, met);
+        bool there = probe(a, rays == 1 ? GOES_ALONE : GOES, met);
         Touched t = {};
         if (there && which != OPEN && which != LIT) t = touched(s, a, met);
         float3 up = dot(t.up, a.way) > 0.0 ? -t.up : t.up;
