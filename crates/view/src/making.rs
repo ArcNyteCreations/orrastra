@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From a shape to what the card draws of it as it is: solids, joined and cut one after the other.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use orrastra_field::{
@@ -19,21 +21,20 @@ pub(crate) fn plain(group: &[Piece]) -> bool {
     group.iter().all(|p| p.join == Join::Add) && group.iter().skip(1).all(|p| p.seam.size == 0.0)
 }
 
-/// Makes one of all that are plain, for the card looks up many solids in one recipe quicker than in many.
+/// Makes one of all that are plain and of the same thing, for the card looks up many solids in one recipe quicker than in many.
 fn gather(groups: Vec<Group>) -> Vec<Group> {
     let mut all: Vec<Group> = vec![];
-    let mut first = None;
+    let mut first: HashMap<Option<u32>, usize> = HashMap::new();
     for mut group in groups {
         let solid = group.iter().all(|p| matches!(p.what, What::Solid(_)));
-        match first {
-            Some(i) if solid && plain(&group) => {
-                let known: &mut Group = &mut all[i];
-                known.append(&mut group);
-            }
-            _ => {
-                if solid && plain(&group) {
-                    first = Some(all.len());
-                }
+        if !solid || !plain(&group) {
+            all.push(group);
+            continue;
+        }
+        match first.entry(group[0].tag) {
+            Entry::Occupied(known) => all[*known.get()].append(&mut group),
+            Entry::Vacant(new) => {
+                new.insert(all.len());
                 all.push(group);
             }
         }
@@ -47,6 +48,8 @@ pub(crate) struct Piece {
     pub at: [f64; 3],
     join: Join,
     seam: Edge,
+    /// Which of [`Making::tags`] says what it is made of.
+    pub tag: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -82,6 +85,8 @@ pub(crate) struct Making {
     points: Vec<Point>,
     /// What needs a mesh, and where that stands.
     pub surfaces: Vec<(Arc<Shape>, Spot)>,
+    /// What the shape says its parts are made of.
+    pub tags: Vec<Arc<str>>,
 }
 
 impl Making {
@@ -93,6 +98,7 @@ impl Making {
             partly: false,
             points: vec![],
             surfaces: vec![],
+            tags: vec![],
         };
         let mut groups = making.groups(shape, &Spot::HERE, 0);
         if making.over {
@@ -104,7 +110,35 @@ impl Making {
 
     fn surface(&mut self, shape: &Arc<Shape>, spot: &Spot) -> Vec<Group> {
         self.surfaces.push((shape.clone(), *spot));
-        alone(What::Surface(self.surfaces.len() - 1), spot.at)
+        let mut groups = alone(What::Surface(self.surfaces.len() - 1), spot.at);
+        // One mesh is of one thing, that of its first part.
+        let mut part = shape;
+        let said = loop {
+            part = match &part.kind {
+                ShapeKind::Changed {
+                    change: Change::Material(material),
+                    ..
+                } => break Some(material.name.as_str()),
+                ShapeKind::Changed { of, .. } | ShapeKind::Placed(_, of) => of,
+                ShapeKind::Joined { a, .. } => a,
+                _ => break None,
+            };
+        };
+        if let Some(said) = said {
+            self.tag(&mut groups, said);
+        }
+        groups
+    }
+
+    /// Says what these are made of, where nothing nearer to them has.
+    fn tag(&mut self, groups: &mut [Group], said: &str) {
+        let known = self.tags.iter().position(|tag| **tag == *said);
+        let tag = known.unwrap_or_else(|| {
+            self.tags.push(said.into());
+            self.tags.len() - 1
+        }) as u32;
+        let open = groups.iter_mut().flatten().filter(|p| p.tag.is_none());
+        open.for_each(|p| p.tag = Some(tag));
     }
 
     fn groups(&mut self, shape: &Arc<Shape>, spot: &Spot, deep: usize) -> Vec<Group> {
@@ -142,7 +176,12 @@ impl Making {
                 alone(what, at)
             }
             ShapeKind::Changed { of, change } => match change {
-                Change::Material(_) | Change::Inside(_) => self.groups(of, spot, deep + 1),
+                Change::Material(material) => {
+                    let mut all = self.groups(of, spot, deep + 1);
+                    self.tag(&mut all, &material.name);
+                    all
+                }
+                Change::Inside(_) => self.groups(of, spot, deep + 1),
                 change => {
                     let spots = change.spots()?;
                     let mut all = vec![];
@@ -320,6 +359,7 @@ fn alone(what: What, at: [f64; 3]) -> Vec<Group> {
         at,
         join: Join::Add,
         seam: Edge::SHARP,
+        tag: None,
     }]]
 }
 

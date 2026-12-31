@@ -209,7 +209,7 @@ The plan calls a material worked out once for a small patch a "material card". I
 
 Every later format has a step that converts (DESIGN.md, *Scene files*). What no step can add afterwards is what a file never knew, so these go in with the piece that first needs them:
 
-- a material as one record: what it is made of with its density, its look with the model's own numbers and units, finishes, and layers with their thickness
+- a material as one record: what it is made of with its density, its look with the model's own numbers and units, finishes, and layers with their thickness (DESIGN.md, *Materials of objects*)
 - a camera as a record of its own: lens or angle, sensor and how it fits, kind, shift, clip, roll, focus, f-stop, shutter, and the picture's size
 - a lamp's numbers as they were typed, with their unit
 - a picture's color space; the scene's working space; the step to the screen with its version

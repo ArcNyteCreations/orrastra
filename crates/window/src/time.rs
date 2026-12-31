@@ -518,7 +518,7 @@ impl Inside {
         match of {
             Of::Node(id, node, _) => Some(("node", id.clone(), node.action().cloned())),
             Of::Object(id, object) | Of::Rule(id, object, _) => Some(("object", id.clone(), object.action().cloned())),
-            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => None,
+            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) | Of::Material(..) => None,
         }
     }
 }

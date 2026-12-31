@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, color_settings, constraint_of, neat,
-    object_setting, object_settings, unit_settings,
+    DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, color_settings, constraint_of,
+    material_setting, neat, object_setting, object_settings, unit_settings,
 };
 
 use super::expressions::is_said;
@@ -178,6 +178,15 @@ pub(super) fn described(object: &Object, setting: &str) -> Option<&'static Setti
 
 /// The setting a script means, and which number of it: `location.x`, `constraints.<id>.offset.x`.
 pub(super) fn split(param: &str) -> (&str, Option<&str>) {
+    // those of materials have a point in their names
+    if material_setting(param).is_some() {
+        return (param, None);
+    }
+    if let Some((setting, _)) = param.rsplit_once('.')
+        && material_setting(setting).is_some()
+    {
+        return (setting, Some(param));
+    }
     let own = constraint_of(param).map_or(param, |(_, own)| own);
     match own.split_once('.') {
         Some((setting, _)) => (&param[..param.len() - own.len() + setting.len()], Some(own)),
@@ -188,7 +197,7 @@ pub(super) fn split(param: &str) -> (&str, Option<&str>) {
 /// What a step of undo is called that changed a setting: "Set Radius", "Lock Location of 3 objects".
 pub(crate) fn set_name(command: &Command, args: &Args, before: &State) -> Option<String> {
     let verb = match command.id {
-        "set_object_param" | "set_node_param" => "Set",
+        "set_object_param" | "set_node_param" | "set_material_param" => "Set",
         "lock_object_param" | "lock_node_param" if args.is("on") => "Lock",
         "lock_object_param" | "lock_node_param" => "Unlock",
         _ => return None,
@@ -204,6 +213,7 @@ pub(crate) fn set_name(command: &Command, args: &Args, before: &State) -> Option
             let object = || before.scene.objects().get(args.text("object"));
             let setting = match node {
                 Some(node) => before.scene.kind(node)?.setting(one),
+                None if command.id == "set_material_param" => material_setting(one),
                 None => object_setting(one).or_else(|| described(object()?, one)),
             };
             setting?.name.to_string()
@@ -242,14 +252,14 @@ pub(super) fn params(args: &Args) -> Result<Vec<Name>> {
 }
 
 /// What to do with one setting.
-struct Task {
+pub(super) struct Task {
     setting: Name,
     /// One number or switch of several.
     channel: Option<Name>,
     how: How,
 }
 
-enum How {
+pub(super) enum How {
     To(Value),
     Add(f64),
     Times(f64),
@@ -272,7 +282,24 @@ impl Task {
         }
     }
 
-    fn all(args: &Args) -> Result<Vec<Task>> {
+    pub fn setting(&self) -> &str {
+        &self.setting
+    }
+
+    pub fn is_default(&self) -> bool {
+        matches!(self.how, How::Default)
+    }
+
+    /// What it is set to, whatever that is now.
+    pub fn to<'a>(&'a self, s: &'a Setting) -> Option<&'a Value> {
+        match &self.how {
+            How::To(value) => Some(value),
+            How::Default => Some(&s.default),
+            How::Add(_) | How::Times(_) => None,
+        }
+    }
+
+    pub fn all(args: &Args) -> Result<Vec<Task>> {
         let (params, value) = (params(args)?, args.0.get("value").unwrap_or(&Value::Null));
         let how = args.text("how");
         let each = value.list().filter(|l| params.len() > 1 && l.len() == params.len());
@@ -291,7 +318,7 @@ impl Task {
     }
 
     /// The new value of the whole setting, and whether it stopped at a limit.
-    fn of(&self, s: &Setting, now: &Value) -> Result<(Value, bool)> {
+    pub fn of(&self, s: &Setting, now: &Value) -> Result<(Value, bool)> {
         let range = match &s.kind {
             Kind::Number(r) | Kind::Numbers(r) | Kind::Color(r) => Some(r),
             _ => None,
@@ -350,7 +377,7 @@ fn tidy(x: f64) -> f64 {
 
 /// Counts what came of changing many, to say it.
 #[derive(Default)]
-struct Count {
+pub(super) struct Count {
     all: usize,
     stopped: usize,
     /// Those that didn't take all of it, and why the first didn't.
@@ -361,7 +388,7 @@ struct Count {
 
 impl Count {
     /// Does each task by itself: what is locked doesn't keep the others from changing.
-    fn each(&mut self, tasks: &[Task], mut one: impl FnMut(&Task) -> Result<bool>) {
+    pub fn each(&mut self, tasks: &[Task], mut one: impl FnMut(&Task) -> Result<bool>) {
         let (mut stopped, mut left) = (false, false);
         for task in tasks {
             match one(task) {
@@ -377,7 +404,7 @@ impl Count {
         self.left += usize::from(left);
     }
 
-    fn say(self, edit: &mut Edit) -> Result<()> {
+    pub fn say(self, edit: &mut Edit) -> Result<()> {
         let all = self.all;
         match self.why {
             // one thing takes all of it or nothing
