@@ -14,7 +14,7 @@ use orrastra_core::{Desk, Folders, Job, Start, Urgency, hall};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Time;
 use orrastra_render::trials::look;
-use orrastra_render::{Limits, Material, Quality, Subject, Sun, Tracer};
+use orrastra_render::{Lamp, LampKind, Limits, Material, Quality, Subject, Tracer};
 use orrastra_view::{Parts, Surfaces};
 
 mod materials;
@@ -165,10 +165,12 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
 }
 
 /// A sun for scenes that have none here yet.
-const SUN: Sun = Sun {
-    to: [0.35, -0.5, 0.75],
+const SUN: Lamp = Lamp {
     light: [4.0, 3.8, 3.4],
-    wide: 0.53,
+    kind: LampKind::Sun {
+        to: [0.35, -0.5, 0.75],
+        wide: 0.53,
+    },
 };
 
 fn color_view(name: &str) -> Result<&'static View> {
@@ -246,7 +248,7 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
         .start("picture", "Making a picture", Urgency::View, work, after);
     let parts = made.recv()??;
     let mut subject = Subject {
-        sun: Some(SUN),
+        lamps: vec![SUN],
         sky: [0.5, 0.6, 0.8],
         ..parts.subject(&scene)?
     };

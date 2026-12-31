@@ -95,9 +95,28 @@ shared!(LightsOnCard {
     sun: V3,
     sun_wide: f32,
     sunlight: V3,
-    spare: u32,
+    lamps_many: u32,
     sky: V3,
-    spare_too: u32,
+    suns_many: u32,
+    /// [`LampOnCard`], suns first.
+    lamps: u64,
+    /// [`crate::lights::Branch`].
+    tree: u64,
+});
+
+shared!(LampOnCard {
+    at: V3,
+    kind: u32,
+    x: V3,
+    half_x: f32,
+    y: V3,
+    half_y: f32,
+    light: V3,
+    edge: f32,
+    soft: f32,
+    trail: u32,
+    number: u32,
+    spare: u32,
 });
 
 shared!(PlainOnCard {

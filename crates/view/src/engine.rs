@@ -50,7 +50,7 @@ impl Parts {
             forms: all.forms,
             things: all.things,
             materials: materials.all,
-            sun: None,
+            lamps: vec![],
             sky: [1.0; 3],
         })
     }

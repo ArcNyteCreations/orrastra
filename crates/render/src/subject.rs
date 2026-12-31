@@ -3,7 +3,7 @@
 //!
 //! **Light and color.** All colors and lights are linear, with the primaries of Rec. 709 and D65 as white. Light along a ray is in watts for
 //! each square meter and unit of solid angle, as in Blender, and 1.0 is what a screen shows as white at exposure 0. So a white matte surface
-//! under a [`Subject::sky`] of 1 comes out as 1, and so does one that faces a [`Sun`] of pi. Middle gray is 0.18. Nothing is held to what a
+//! under a [`Subject::sky`] of 1 comes out as 1, and so does one that faces a sun of pi. Middle gray is 0.18. Nothing is held to what a
 //! screen can show: light may be any number from 0 up, and a color outside of Rec. 709 has parts below 0, which light in the engine can't
 //! have (`give` in shaders/engine.slang counts it as bad), so a wider space would be a change of these primaries here and in the step to the
 //! screen. Sums count in steps of a millionth of 1.0 (rounded by chance, so nothing dimmer is lost), and one path gives 16 million at most.
@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use orrastra_field::{Gauge, Shape, Spot, V3, Written};
 
+use crate::lights::Lamp;
 use crate::material::Material;
 use crate::plain::Plain;
 
@@ -70,22 +71,12 @@ pub struct Thing {
     pub id: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sun {
-    /// The way to it.
-    pub to: [f64; 3],
-    /// What falls on a surface that faces it, in watts for each square meter.
-    pub light: V3,
-    /// How wide it is in the sky, in degrees. The real one is 0.53. Never less than a hundredth.
-    pub wide: f64,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Subject {
     pub forms: Vec<Arc<Form>>,
     pub things: Vec<Thing>,
     pub materials: Vec<Material>,
-    pub sun: Option<Sun>,
+    pub lamps: Vec<Lamp>,
     /// Light that comes from everywhere alike.
     pub sky: V3,
 }

@@ -296,6 +296,17 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
         ))?;
     }
 
+    // the same paths each time: only the choice of a lamp and the ways of the shadow rays differ
+    let mut lit = shut.clone();
+    for many in [1, 20, 2000] {
+        lit.lamps = trials::lamps(many, [-28.0, -11.0, 5.0], [28.0, 11.0, 8.0]);
+        let began = Instant::now();
+        tracer.begin(&lit, false, &view, sizes[0], quality, None)?;
+        let ready = began.elapsed().as_secs_f32();
+        let row = run(&mut tracer, warm, long)?;
+        say(&row.text(&format!("closed hall, lamps: {many}, there after {ready:.3} s")))?;
+    }
+
     tracer.begin(&open, false, &view, sizes[0], quality, None)?;
     let row = run(&mut tracer, warm, long)?;
     tracer.save();

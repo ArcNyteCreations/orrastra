@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use orrastra_field::V3;
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
 
+use crate::lights::Lamps;
 use crate::material::{Material, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, Page, ShapesOnCard, SubjectOnCard, ThingOnCard,
@@ -178,7 +179,19 @@ impl SubjectThere {
             tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
-        let lights_at = send(turns, bytemuck::bytes_of(&lights(subject)))?;
+        let lamps = Lamps::new(&subject.lamps, middle);
+        let sun = lamps.strongest_sun();
+        let lights = LightsOnCard {
+            sun: sun.map_or([0.0, 0.0, 1.0], |s| s.at),
+            sun_wide: sun.map_or(1.0, |s| s.half_x),
+            sunlight: sun.map_or([0.0; 3], |s| subject.lamps[s.number as usize].light.map(|x| x.max(0.0))),
+            lamps_many: lamps.all.len() as u32,
+            sky: subject.sky,
+            suns_many: lamps.suns,
+            lamps: send(turns, bytemuck::cast_slice(&lamps.all))?,
+            tree: send(turns, bytemuck::cast_slice(&lamps.tree))?,
+        };
+        let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
         // the ray hardware's trees, one a page
         let (mut trees, mut pages, mut one_box) = (vec![], vec![], None);
@@ -259,18 +272,6 @@ impl SubjectThere {
     }
 }
 
-fn lights(subject: &Subject) -> LightsOnCard {
-    let sun = subject.sun;
-    let half = sun.map_or(1.0, |s| s.wide.max(0.01)).to_radians() / 2.0;
-    LightsOnCard {
-        sun: sun.map_or([0.0, 0.0, 1.0], |s| unit(s.to)).map(|x| x as f32),
-        sun_wide: (2.0 * (half / 2.0).sin().powi(2)) as f32, // 1 - cos, without losing its digits
-        sunlight: sun.map_or([0.0; 3], |s| s.light),
-        sky: subject.sky,
-        ..Default::default()
-    }
-}
-
 /// A new buffer on the card with these bytes, sent there in pieces.
 pub(crate) fn sent(card: &Arc<Card>, turns: &mut Turns, what: &[u8]) -> Result<Buffer> {
     sent_all(card, turns, &[what])
@@ -313,15 +314,6 @@ fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer) -> R
         at += full;
     }
     Ok(())
-}
-
-fn unit(v: [f64; 3]) -> [f64; 3] {
-    let long = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-    if long > 0.0 {
-        v.map(|x| x / long)
-    } else {
-        [0.0, 0.0, 1.0]
-    }
 }
 
 /// From the world to the form's own space, by rows, and the smallest part of a length that is left on the way.

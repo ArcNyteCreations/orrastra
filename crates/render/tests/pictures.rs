@@ -5,6 +5,7 @@ mod checks;
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;
+mod lamps;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -13,8 +14,8 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Order, Part, Principled, Projection, Quality, Renderer,
-    Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
+    Bend, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Material, Order, Part, Principled, Projection,
+    Quality, Renderer, Saved, Shown, Subject, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -67,6 +68,13 @@ impl Stage {
 
     fn began(&self, limits: Limits, scene: &(Subject, View), size: [u32; 2], samples: u32) -> Tracer {
         began(self.tracer(limits), scene, size, samples)
+    }
+}
+
+fn sun(to: [f64; 3], light: [f32; 3], wide: f64) -> Lamp {
+    Lamp {
+        light,
+        kind: LampKind::Sun { to, wide },
     }
 }
 
@@ -217,11 +225,7 @@ fn heap() -> (Subject, View) {
             }),
             Material::plain([0.8; 3]),
         ],
-        sun: Some(Sun {
-            to: [0.3, 0.5, 0.8],
-            light: [2.0; 3],
-            wide: 5.0,
-        }),
+        lamps: vec![sun([0.3, 0.5, 0.8], [2.0; 3], 5.0)],
         sky: [0.3; 3],
     };
     (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
@@ -338,11 +342,7 @@ fn both_ways_of_asking_rays_meet_the_same() {
         .collect();
     let at = |i: u32| [f64::from(i % 8) * 6.0 - 21.0, f64::from(i / 8) * 6.0 - 12.0, 0.0];
     let places: Vec<_> = (0..40).map(|i| (i, upright(at(i), 1.0))).collect();
-    let sun = Sun {
-        to: [0.5, -0.4, 0.8],
-        light: [3.0; 3],
-        wide: 0.5,
-    };
+    let sun = sun([0.5, -0.4, 0.8], [3.0; 3], 0.5);
     let scene = (
         trials::subject(&shapes, &places, sun),
         look([5.0, -30.0, 25.0], [0.0; 3], 0.5),
@@ -669,7 +669,7 @@ fn light_is_neither_lost_nor_made() {
     let mut turn = turn();
     let stage = stage(&mut turn);
     let (mut subject, view) = trials::yard();
-    subject.sun = None;
+    subject.lamps = vec![];
     subject.sky = [1.0; 3];
     subject
         .materials
@@ -695,11 +695,7 @@ fn light_is_neither_lost_nor_made() {
             id: 7,
         }],
         materials: vec![Material::plain([0.5, 0.25, 0.0])],
-        sun: Some(Sun {
-            to: [0.6, 0.0, 0.8],
-            light: [2.0; 3],
-            wide: 0.53,
-        }),
+        lamps: vec![sun([0.6, 0.0, 0.8], [2.0; 3], 0.53)],
         sky: [0.3; 3],
     };
     let view = look([0.0, 0.0, 5.0], [0.0, 0.1, 0.0], 0.2);
@@ -722,9 +718,8 @@ fn light_is_neither_lost_nor_made() {
 
     // A sun so wide that many paths run into it by themselves: both ways to find it together give its light once, whether a floor is asked
     // or the camera looks into it.
-    let sun = subject.sun.as_mut().unwrap();
-    sun.wide = 60.0;
-    let to = [sun.to[0] * 10.0, 0.0, 5.0 + sun.to[2] * 10.0];
+    subject.lamps = vec![sun([0.6, 0.0, 0.8], [2.0; 3], 60.0)];
+    let to = [6.0, 0.0, 13.0];
     let mean_of = |tracer: &mut Tracer, view: &View| {
         tracer
             .begin(&subject, false, view, [32, 32], quality(64), None)
@@ -763,7 +758,7 @@ fn nothing_shines_through_triangles() {
                     id: 0,
                 }],
                 materials: vec![Material::plain([1.0; 3])],
-                sun: None,
+                lamps: vec![],
                 sky: [1.0; 3],
             };
             let away = |x: f64| [at[0] + x * size, at[1] + 0.3 * x * size, at[2] + 0.1 * x * size];
@@ -915,7 +910,7 @@ fn glass_and_mirrors_neither_lose_nor_make_light() {
     ];
     let (mut subject, _) = trials::plates(all);
     subject.materials[0] = Material::plain([1.0; 3]);
-    subject.sun = None;
+    subject.lamps = vec![];
     subject.sky = [1.0; 3];
     let mut tracer = stage.tracer(SMALL);
     let many = Quality {
@@ -947,11 +942,7 @@ fn glass_and_mirrors_neither_lose_nor_make_light() {
 
     subject.materials.iter_mut().for_each(|m| *m = metal(0.0));
     subject.sky = [0.0; 3];
-    subject.sun = Some(Sun {
-        to: [0.0, 0.6, 0.8],
-        light: [2.0; 3],
-        wide: 20.0,
-    });
+    subject.lamps = vec![sun([0.0, 0.6, 0.8], [2.0; 3], 20.0)];
     let view = look([0.0, -0.7 - 0.6, -0.24 + 0.8], [0.0, -0.7, -0.24], 0.1);
     tracer
         .begin(&subject, false, &view, [16, 16], quality(16), None)
@@ -1046,11 +1037,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     id: 0,
                 }],
                 materials: vec![Material::plain([0.8; 3])],
-                sun: Some(Sun {
-                    to: [0.3, -sin + 0.2 * cos, cos + 0.2 * sin],
-                    light: [1.0; 3],
-                    wide: 0.53,
-                }),
+                lamps: vec![sun([0.3, -sin + 0.2 * cos, cos + 0.2 * sin], [1.0; 3], 0.53)],
                 sky: [0.0; 3],
             };
             // from above it, so that the side in the sun is the one that is seen
