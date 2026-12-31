@@ -302,7 +302,15 @@ impl Drag {
                     return refused(why);
                 }
                 self.go_on();
+                let was = self.is_local(i);
                 self.moved[i].typed[k] = value;
+                if self.tool.numbers[i].follows == Follows::Turn && self.is_local(i) != was {
+                    // it goes by other axes now, and another one of those points toward the person
+                    self.moved[i].about = None;
+                    let about = self.turns_about(i);
+                    self.moved[i].about = Some(about);
+                    self.moved[i].typed = std::array::from_fn(|k| value.filter(|_| k == about));
+                }
             }
             Input::Set(name, value) => {
                 let Some(setting) = self.tool.command.inputs.iter().find(|s| s.id == name) else {
@@ -644,7 +652,8 @@ impl Drag {
             let parts = self.parts_of(number);
             let typed = moved.typed.iter().any(Option::is_some);
             // one size is for all sides
-            let all = moved.typed[0].filter(|_| follows == Follows::Times && moved.typed[1..] == [None; 2]);
+            let only = moved.typed.iter().flatten().count() == 1 && follows == Follows::Times;
+            let all = parts.first().filter(|_| only).and_then(|k| moved.typed[*k]);
             let one = |i: usize| match () {
                 () if !parts.contains(&i) => tool.from,
                 () if typed => moved.typed[i].or(all).unwrap_or(tool.from),

@@ -428,6 +428,52 @@ fn move_rotate_and_scale_go_where_keys_and_numbers_say() {
     assert!(size.numbers(0).iter().all(|n| (n - 2.0).abs() < 1e-3));
     size.take(Input::Typed(0, Some(3.0)), &camera);
     assert_eq!(size.numbers(0), [3.0; 3]);
+    // with one side left out, one number is for the two others
+    for out in 0..3 {
+        let mut size = of_object("scale", middle, [x + 0.2, y]);
+        size.take(Input::Lock(Lock::Plane(out)), &camera);
+        size.take(Input::Typed(0, Some(2.0)), &camera);
+        let want: Vec<f64> = (0..3).map(|i| if i == out { 1.0 } else { 2.0 }).collect();
+        assert_eq!(size.numbers(0), want);
+    }
+}
+
+/// It happened: a typed angle was for an axis of the object that lay across the view.
+#[test]
+fn a_typed_turn_goes_about_the_own_axis_that_points_to_the_person() {
+    let camera = Camera::FIRST;
+    let [_, _, back] = camera.axes();
+    for pose in [[90.0, 0.0, 0.0], [0.0, 90.0, 0.0], [70.0, 30.0, 10.0], [0.0, 0.0, 0.0]] {
+        let axes = turned(pose);
+        let hold = Hold {
+            axes,
+            local: true,
+            ..hold([0.0, 0.0, 0.5])
+        };
+        let mut drag = Drag::new(
+            tool("rotate").unwrap(),
+            hold,
+            &Map::default(),
+            1,
+            &camera,
+            at([0.2, 0.0]),
+        );
+        let by_hand = |drag: &mut Drag, x: f64| {
+            drag.take(Input::Pointer(at([0.2, x])), &camera);
+            drag.numbers(0).iter().position(|n| *n != 0.0).unwrap()
+        };
+        let world = by_hand(&mut drag, 0.1);
+        drag.take(Input::Typed(0, Some(30.0)), &camera);
+        let typed = drag.numbers(0);
+        let much = [0, 1, 2].map(|i| (0..3).map(|r| axes[r][i] * back[r]).sum::<f64>().abs());
+        let most = much.iter().copied().fold(0.0, f64::max);
+        for i in 0..3 {
+            assert_eq!(typed[i], if much[i] == most { 30.0 } else { 0.0 }, "{pose:?}");
+        }
+        // the number is taken away again: the world's axis, as before
+        drag.take(Input::Typed(0, None), &camera);
+        assert_eq!(by_hand(&mut drag, 0.2), world);
+    }
 }
 
 #[test]
