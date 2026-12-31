@@ -613,6 +613,7 @@ impl Engine {
                 names,
                 within,
                 step,
+                shot,
             } => {
                 let upstream = within.as_deref().map(|within| Upstream {
                     plan: Plan::new(self.codes(), within.clone()).into(),
@@ -621,6 +622,7 @@ impl Engine {
                     within,
                     node: &spec.node,
                     kind,
+                    shot,
                 });
                 let call = Call {
                     bench,

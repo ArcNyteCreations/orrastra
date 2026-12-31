@@ -3,11 +3,12 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
 use orrastra_scene::{Map, Name, NodeKind, Scene, Time, Value, outside};
 
+use crate::plan::Seen;
 use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Step, Upstream};
 
@@ -56,6 +57,9 @@ pub enum Sort {
     Upstream,
     /// Passes on what comes in as it is at another frame, which this tells from the settings and the moment.
     Held(HeldAt),
+    /// The end of a camera's nodes: it takes what comes in at every frame of a shot, by [`Upstream::over`]. [`Call::time`] is the last
+    /// one.
+    Shot,
     /// The end of a simulation: a process of its own makes its frames, and here they are only looked up.
     Simulated,
 }
@@ -75,7 +79,7 @@ pub struct Call<'a> {
     pub(crate) frame: f64,
     /// The settings that name files, and where those are at this moment.
     pub(crate) files: &'a [(&'static str, String)],
-    pub(crate) camera: Option<&'a Map>,
+    pub(crate) camera: Option<&'a Seen>,
     /// The scene, when the name of a file comes in by a wire: it says which may be opened.
     pub(crate) names: Option<&'a Scene>,
     pub(crate) upstream: Option<Upstream<'a>>,
@@ -149,10 +153,25 @@ impl Call<'_> {
         there(&outside::at_frame(name, self.frame))
     }
 
-    /// The camera that the scene is rendered with: `eye`, `target`, `up`, `fov`, and the `width` and `height` of the picture.
-    pub fn camera(&self) -> Result<&Map> {
-        self.camera
-            .ok_or_else(|| anyhow!("The scene has no render camera yet: set one in the render settings"))
+    /// The camera that the scene is rendered with: `eye`, `target`, `up`, `fov`, and the `width` and `height` of the picture. When it is
+    /// made of nodes, `lens` too, for one that is not plain.
+    pub fn camera(&self) -> Result<Cow<'_, Map>> {
+        let seen = self.camera.ok_or_else(|| anyhow!("The scene has no camera yet. Add one"))?;
+        let Some(carried) = &seen.carried else {
+            return Ok(Cow::Borrowed(&seen.camera));
+        };
+        let path = self.inputs.iter().find_map(|(_, data)| match data {
+            Data::CameraPath(path) => Some(path),
+            _ => None,
+        });
+        let shot = path.context("The camera in use can't be worked out")?.at(self.frame).carried(carried);
+        let mut all = shot.written();
+        let own = shot.size.map(|size| size.map(|x| Value::from(i64::from(x))));
+        for (i, id) in ["width", "height"].into_iter().enumerate() {
+            let size = own.as_ref().map(|own| own[i].clone());
+            all.set(id, size.or_else(|| seen.camera.get(id).cloned()).unwrap_or(Value::Null));
+        }
+        Ok(Cow::Owned(all))
     }
 
     /// The graph before it, for a type that has it worked out itself.

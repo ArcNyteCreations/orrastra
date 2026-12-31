@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use orrastra_geometry::{Bench, Domain, Geometry};
-use orrastra_scene::{Name, NodeKind};
+use orrastra_scene::{Name, NodeKind, Scene};
 
 use crate::engine::Broke;
 use crate::key::KeyMaker;
@@ -67,6 +67,7 @@ pub struct Upstream<'a> {
     pub(crate) plan: RefCell<Plan>,
     pub(crate) node: &'a Name,
     pub(crate) kind: &'static NodeKind,
+    pub(crate) shot: &'a [(Arc<Spec>, usize)],
 }
 
 impl Upstream<'_> {
@@ -75,6 +76,19 @@ impl Upstream<'_> {
         let scene = self.within.scene();
         let mut wires = scene.wires_in(self.node).filter(|w| *w.into == *input && !w.muted());
         wires.find_map(|w| scene.nodes().name(&w.from).cloned())
+    }
+
+    /// The scene it is in, with its assets opened up.
+    pub fn scene(&self) -> &Scene {
+        self.within.scene()
+    }
+
+    /// What comes in at each frame of a shot, for a type of [`Sort::Shot`]. One for all when nothing in it moves, none when nothing is
+    /// wired in.
+    pub fn over(&self) -> Result<Vec<Data>> {
+        let mut made = HashMap::new();
+        let one = |(from, out): &(Arc<Spec>, usize)| data(self.engine, self.bench, from, *out, &mut made);
+        self.shot.iter().map(one).collect()
     }
 
     /// What comes into an input for each of these that a node gives, side by side on all threads that are free.
@@ -91,6 +105,7 @@ impl Upstream<'_> {
                 plan: Plan::new(engine.codes(), within.clone()).into(),
                 node: &to,
                 kind,
+                shot: &[],
             };
             let here = given.iter().skip(i * some).take(some);
             here.map(|given| part.work(&input, [(from.clone(), given.clone())]))

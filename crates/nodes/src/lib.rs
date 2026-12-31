@@ -3,6 +3,7 @@
 //! a type with a [`NodeCode`] here is worked out, the others are "not here yet".
 
 mod call;
+pub mod camera;
 mod center;
 mod channels;
 mod engine;
@@ -49,6 +50,10 @@ pub enum Data {
     Nothing,
     Value(Formula),
     Field(Arc<Shape>),
+    /// The nodes of a camera so far, at one frame.
+    Camera(Arc<[camera::Stage]>),
+    /// Where a camera is and what it sees over a whole shot. Camera gives it.
+    CameraPath(Arc<camera::Path>),
     /// How to turn and move something: the rows of a matrix, each number a formula.
     Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
@@ -102,6 +107,6 @@ pub struct Attribute {
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     let all = points::CODES.iter().chain(values::CODES).copied();
-    all.chain([moves::CODES, shapes::CODES, zones::CODES, simulations::CODES])
+    all.chain([camera::CODES, moves::CODES, shapes::CODES, zones::CODES, simulations::CODES])
         .flatten()
 }
