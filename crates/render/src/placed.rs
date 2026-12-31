@@ -8,9 +8,11 @@ use anyhow::{Context, Result, ensure};
 use orrastra_field::V3;
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
 
-use crate::paths::{Field, FormOnCard, Page, SubjectOnCard, ThingOnCard};
+use crate::material::Material;
+use crate::paths::{Field, FormOnCard, MaterialOnCard, Page, SubjectOnCard, ThingOnCard};
 use crate::programs::First;
 use crate::subject::{Kind, Rows, Subject};
+use crate::tables::tables;
 use crate::tree::{NONE, Node, Tree};
 
 /// So many bytes at most go to the card in one work, and so many solids are worked out to sort steps into cells.
@@ -118,11 +120,33 @@ impl SubjectThere {
             tree.nodes
         };
         let nodes_at = send(turns, bytemuck::cast_slice(&nodes))?;
-        let materials: Vec<[f32; 4]> = subject
-            .materials
-            .iter()
-            .map(|m| [m.color[0], m.color[1], m.color[2], 0.0])
-            .collect();
+        let tables = send(turns, bytemuck::cast_slice(tables().numbers()))?;
+        // the numbers and instructions of all materials one after the other
+        let (mut data, mut materials) = (vec![], Vec::with_capacity(subject.materials.len()));
+        for m in subject.materials.iter().map(Material::packed) {
+            let mut put = |bytes: &[u8]| {
+                data.resize(data.len().next_multiple_of(8), 0);
+                let at = data.len() as u64;
+                data.extend_from_slice(bytes);
+                at
+            };
+            materials.push(MaterialOnCard {
+                values: put(bytemuck::cast_slice(&m.values)),
+                instructions: put(bytemuck::cast_slice(&m.instructions)),
+                open: put(bytemuck::cast_slice(&m.open)),
+                tables,
+                values_many: m.values.len() as u32,
+                instructions_many: m.instructions.len() as u32,
+                open_many: m.open.len() as u32,
+                flags: m.flags,
+            });
+        }
+        let data = send(turns, &data)?;
+        for m in &mut materials {
+            m.values += data;
+            m.instructions += data;
+            m.open += data;
+        }
         let materials_at = send(turns, bytemuck::cast_slice(&materials))?;
 
         // the ray hardware's trees, one a page

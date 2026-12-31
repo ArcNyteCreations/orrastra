@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the programs share with us, byte for byte: the other half of shaders/paths.slang, subject.slang, camera.slang and engine.slang.
 
-use bytemuck::{Pod, Zeroable};
 use orrastra_field::V3;
+
+macro_rules! shared {
+    ($(#[$of:meta])* $name:ident { $($(#[$about:meta])* $field:ident: $kind:ty,)* }) => {
+        $(#[$of])*
+        #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+        #[repr(C)]
+        pub(crate) struct $name { $($(#[$about])* pub $field: $kind,)* }
+    };
+}
+
+#[cfg(test)]
+pub(crate) use shared;
 
 /// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.
 pub(crate) const PATH: u64 = 112;
@@ -13,15 +24,6 @@ pub(crate) const GIVEN: u64 = 32;
 /// The sums of a pixel: light from a lamp or the sky, light that came over other surfaces, and three that nothing gives yet.
 pub(crate) const SUMS: usize = 5;
 pub(crate) const USED: [usize; 2] = [0, 1];
-
-macro_rules! shared {
-    ($(#[$of:meta])* $name:ident { $($(#[$about:meta])* $field:ident: $kind:ty,)* }) => {
-        $(#[$of])*
-        #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-        #[repr(C)]
-        pub(crate) struct $name { $($(#[$about])* pub $field: $kind,)* }
-    };
-}
 
 shared!(Field {
     steps: u64,
@@ -56,6 +58,21 @@ shared!(Page {
     spare: u32,
     tree: u64,
 });
+
+shared!(
+    /// What a [`crate::material::Packed`] is on the card.
+    MaterialOnCard {
+        values: u64,
+        instructions: u64,
+        /// Only those that say how open it is.
+        open: u64,
+        tables: u64,
+        values_many: u32,
+        instructions_many: u32,
+        open_many: u32,
+        flags: u32,
+    }
+);
 
 shared!(SubjectOnCard {
     forms: u64,

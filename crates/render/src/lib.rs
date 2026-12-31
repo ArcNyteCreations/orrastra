@@ -8,17 +8,22 @@
 //!
 //! The programs are in `shaders`: `bounce.slang` is what happens at a surface, `rays.slang` and `walk.slang` find it.
 
+mod material;
 mod pace;
 mod paths;
 mod placed;
 mod programs;
 mod renderer;
 mod subject;
+mod surface;
+mod tables;
 mod tracer;
 mod tree;
 pub mod trials;
 
+pub use material::{Instructions, Look, Material, NITS, Noise, OpenPbr, Principled, Slot};
 pub use programs::Lay;
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
-pub use subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};
+pub use subject::{Form, Kind, Rows, Subject, Sun, Thing, View};
+pub use surface::{EXACT, Spot, Surface, Way};
 pub use tracer::{Done, Given, Limits, Load, Quality, Saved, Tracer};

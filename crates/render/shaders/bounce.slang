@@ -66,15 +66,19 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     spot.eye = -a.way;
     spot.wide = a.wide + a.grows * p.far;
     spot.material = s.things[p.thing].material;
+    spot.thing = p.thing;
+    spot.time = a.time;
+    spot.inside = dot(t.up, a.way) > 0.0;
+    spot.first = bounce == 0;
     Surface surface = surface_at(s, spot);
     if (gives_out)
     {
         given.depth = dot(t.at - e.view.at, -e.view.back);
         given.facing = pack_way16(spot.up);
-        given.color = pack_color(surface.color);
+        given.color = pack_color(looks_like(surface).rgb);
         given.shine = 0;
         uint2 shift = uint2(chance.two(0, IN_PIXEL) * 255.0 + 0.5);
-        given.rough_shift = uint(surface.rough * 255.0) | (shift.x << 16) | (shift.y << 24);
+        given.rough_shift = uint(looks_like(surface).w * 255.0) | (shift.x << 16) | (shift.y << 24);
         given.moved = 0;
         given.thing = s.things[p.thing].id;
         given.material = spot.material;
@@ -86,7 +90,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     ShadowRay shadow = {};
     bool asks = false, stops = false;
     Asks lamp = ask_lamp(s, spot, chance.two(bounce, WHICH_LAMP).x, chance.two(bounce, ON_LAMP));
-    float3 light = p.through * gives(surface, spot, lamp.to) * lamp.light;
+    float3 light = p.through * gives(surface, spot, lamp.to).light * lamp.light;
     if (any(light > 0.0))
     {
         asks = true;
@@ -183,9 +187,9 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     {
         Touched t = touched(s, a, met);
         float3 up = dot(t.up, a.way) > 0.0 ? -t.up : t.up;
-        Spot spot = { t.at, t.own, up, -a.way, a.wide + a.grows * met.far, s.things[met.thing].material };
+        Spot spot = { t.at, t.own, up, -a.way, a.wide + a.grows * met.far, s.things[met.thing].material, met.thing, a.time, dot(t.up, a.way) > 0.0, true };
         Surface surface = surface_at(s, spot);
-        light = surface.color * light * (0.4 + 0.2 * up.z) + gives(surface, spot, s.sun) * s.sunlight;
+        light = looks_like(surface).rgb * light * (0.4 + 0.2 * up.z) + gives(surface, spot, s.sun).light * s.sunlight;
     }
     pictures[e.picture][at] = float4(light, 1.0);
 }

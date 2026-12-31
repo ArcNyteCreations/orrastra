@@ -6,7 +6,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step};
 
-use crate::subject::{Form, Material, Rows, Subject, Sun, Thing, View};
+use crate::material::Material;
+use crate::subject::{Form, Rows, Subject, Sun, Thing, View};
 
 /// A block around its middle, from half its sides.
 pub fn block(half: [f32; 3]) -> Solid {
@@ -85,7 +86,7 @@ fn subject(recipes: &[Recipe], things: Vec<(u32, Rows)>, sun: Sun) -> Result<Sub
     Ok(Subject {
         forms: forms.collect::<Result<_>>()?,
         things: things.into_iter().enumerate().map(thing).collect(),
-        materials: (0..recipes.len()).map(|i| Material { color: color(i) }).collect(),
+        materials: (0..recipes.len()).map(|i| Material::plain(color(i))).collect(),
         sun: Some(sun),
         sky: [0.4, 0.5, 0.7],
     })

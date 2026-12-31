@@ -44,7 +44,16 @@ public struct Page
     public uint64_t tree;                    // 0 without ray hardware
 };
 
-public struct Material { public float3 color; public uint spare; };
+// What a material is on the card.
+public struct Material
+{
+    public float* values;
+    public uint2* instructions;
+    public uint2* open;          // only those that say how open it is
+    public float* tables;
+    public uint values_many, instructions_many, open_many;
+    public uint flags;
+};
 
 public struct Subject
 {
