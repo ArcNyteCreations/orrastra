@@ -1,0 +1,568 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Landing on what is near the pointer: for every tool that runs, for the 3D cursor, for the work plane and for the point tools
+//! turn about. What is there is worked out in a job from the shapes themselves; the window shows the last answer, and a click waits
+//! for the one of its own place.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use orrastra_core::{Aim, Ask, CURSOR, Camera, Target, Targets};
+use orrastra_field::Shape;
+use orrastra_scene::{Name, Rotation, STILL, Scene, Turn, V3, flipped, minus, neat, turned, unit, way};
+use orrastra_tools::{Found, Landing, Search};
+use orrastra_ui::{Button, Color, Cursor, Face, Quad, Rect, Touch, Ui, rect, theme as t};
+use orrastra_view::{Part, Parts};
+
+use crate::Inside;
+use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
+use crate::picking::Spot;
+
+/// From so many points off a place is landed on.
+const REACH: f64 = 12.0;
+/// So many middles and centers that the pointer has shown stay where they can be landed on.
+const KNOWN: usize = 24;
+/// A click waits so long for what is under it, then it goes by what is known. In seconds.
+pub(crate) const WAITS: f64 = 1.0;
+
+/// What is looked for.
+#[derive(Clone)]
+pub(crate) struct Seeks {
+    pub to: Targets,
+    /// Where the tool began.
+    pub from: Option<V3>,
+    /// These objects, and what hangs on them: left out, or the only ones that count.
+    pub held: Arc<HashSet<Name>>,
+    pub only_held: bool,
+}
+
+/// What is known of the places near the pointer.
+#[derive(Default)]
+pub(crate) struct Snaps {
+    finds: Option<(Asked, Receiver<Answer>)>,
+    have: Option<(Asked, Option<Landing>)>,
+    /// Middles and centers of what the pointer went over.
+    known: Vec<Landing>,
+    /// What the next click would land on, when no tool runs.
+    shown: Option<Landing>,
+    /// A press that places something, until the button is let go of and what is under it is known.
+    placing: Option<Placing>,
+}
+
+struct Placing {
+    what: Placed,
+    button: Button,
+    /// All of it is one step to undo.
+    drag: u64,
+    since: Option<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Placed {
+    Cursor,
+    Pivot,
+    Plane,
+}
+
+struct Answer {
+    landing: Option<Landing>,
+    known: Vec<Landing>,
+}
+
+/// Which question an answer belongs to.
+struct Asked {
+    spot: Spot,
+    to: Targets,
+    from: Option<V3>,
+    only_held: bool,
+}
+
+impl Asked {
+    fn same(&self, o: &Asked) -> bool {
+        (self.to, self.from, self.only_held) == (o.to, o.from, o.only_held)
+            && self.spot.same_place(&o.spot)
+            // what is moved changes all the time, and all else stands still meanwhile
+            && (!self.only_held || Arc::ptr_eq(&self.spot.parts.all, &o.spot.parts.all))
+    }
+}
+
+impl Spot {
+    /// What the pointer could land on, the likeliest first, and the places to remember.
+    fn lands(&self, scene: &Scene, seeks: &Seeks, known: Vec<Landing>) -> Answer {
+        let search = Search {
+            camera: &self.camera,
+            at: self.at,
+            point: self.point,
+            reach: REACH,
+            to: seeks.to,
+            from: seeks.from,
+        };
+        let counts = |id: &Name| {
+            let held = !seeks.held.is_empty() && scene.line(id).iter().any(|(n, _)| seeks.held.contains(*n));
+            let lets = || scene.objects().get(id).is_none_or(|o| o.is("snaps"));
+            held == seeks.only_held && lets() && !self.is_hidden(id)
+        };
+        let ray = self.camera.ray(self.at);
+        let slack = self.camera.wide(REACH * self.point);
+        let near = self.near(slack, |part| counts(&part.object));
+        let mut all = vec![];
+        for part in &near {
+            let Found {
+                near: here,
+                known: more,
+            } = match part.shape.shape() {
+                Some(shape) => self.of_shape(&search, part, shape),
+                None => {
+                    let facets = part.facets(ray[0], ray[1], slack);
+                    let facets: Vec<_> = facets.iter().map(|f| (f.ends, f.kind as usize)).collect();
+                    search.of_facets(&facets, &part.object)
+                }
+            };
+            all.extend(here);
+            all.extend(more);
+        }
+        let hits = |part: &Arc<Part>| part.hit(ray[0], ray[1], [0.0; 2]);
+        if seeks.to.has(Target::Volume)
+            && let Some((first, part)) = near
+                .iter()
+                .filter_map(|p| Some((hits(p)?, p)))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        {
+            // from the other side to where the ray leaves it
+            let around = Parts::bounds(std::iter::once(*part)).unwrap_or_default();
+            let past = first + 2.0 * (0..3).map(|i| around.1[i] - around.0[i]).sum::<f64>() + 1.0;
+            let behind = std::array::from_fn(|i| ray[0][i] + ray[1][i] * past);
+            if let Some(last) = part.hit(behind, ray[1].map(|x| -x), [0.0; 2]) {
+                let far = 0.5 * (first + past - last);
+                all.push(Landing {
+                    at: std::array::from_fn(|i| ray[0][i] + ray[1][i] * far),
+                    target: Target::Volume,
+                    out: None,
+                    along: None,
+                    object: Some(part.object.clone()),
+                });
+            }
+        }
+        if seeks.to.has(Target::Origin) {
+            let shapes = self.parts.all.iter().map(|p| (&p.object, p.origin));
+            let empties = self.parts.empties.iter().map(|e| (&e.object, e.frame.at));
+            let near = shapes
+                .chain(empties)
+                .filter(|(_, at)| search.off(*at).is_some_and(|off| off <= REACH));
+            all.extend(near.filter(|(id, _)| counts(id)).map(|(id, at)| Landing {
+                at,
+                target: Target::Origin,
+                out: None,
+                along: None,
+                object: Some(id.clone()),
+            }));
+        }
+        let shown: Vec<Landing> = all
+            .iter()
+            .filter(|l| matches!(l.target, Target::Middle | Target::Center | Target::FaceMiddle))
+            .cloned()
+            .collect();
+        all.extend(known.into_iter().filter(|k| k.object.as_ref().is_none_or(&counts)));
+        let sorted = search.sorted(all);
+        // what others hide is not there. An origin and what is inside show through
+        let landing = sorted
+            .into_iter()
+            .find(|l| matches!(l.target, Target::Origin | Target::Volume) || !self.hides(&near, l));
+        Answer { landing, known: shown }
+    }
+
+    fn of_shape(&self, search: &Search, part: &Part, shape: &Arc<Shape>) -> Found {
+        self.twins
+            .with(shape, |twin| search.of_shape(twin, &part.place, &part.object))
+    }
+
+    /// Whether another object, or geometry's own front, lies before a place.
+    fn hides(&self, near: &[&Arc<Part>], landing: &Landing) -> bool {
+        near.iter().any(|part| {
+            let own = landing.object.as_ref() == Some(&part.object);
+            // a shape has been asked whether it hides its own points and edges
+            !(own && part.shape.shape().is_some()) && self.is_before(part, landing.at)
+        })
+    }
+}
+
+impl Inside {
+    /// What is near the pointer, and whether that is the answer for this very place. Until it is, the one from a moment ago stays.
+    pub(crate) fn seek(
+        &mut self,
+        ui: &Ui,
+        view: Rect,
+        mouse: [f32; 2],
+        parts: &Parts,
+        seeks: Seeks,
+    ) -> (Option<Landing>, bool) {
+        let asked = Asked {
+            spot: self.spot(ui, view, mouse, parts),
+            to: seeks.to,
+            from: seeks.from,
+            only_held: seeks.only_held,
+        };
+        // what was shown a while ago can stand elsewhere now. While a tool runs only what it holds does
+        let stands = |of: &Asked| Arc::ptr_eq(&of.spot.parts.all, &asked.spot.parts.all);
+        if seeks.held.is_empty() && self.snaps.have.as_ref().is_some_and(|(of, _)| !stands(of)) {
+            (self.snaps.have, self.snaps.finds) = (None, None);
+            self.snaps.known.clear();
+        }
+        if let Some((of, answer)) = self.snaps.finds.take() {
+            match answer.try_recv() {
+                Ok(answer) => {
+                    for one in answer.known {
+                        let same = |k: &Landing| k.target == one.target && k.at == one.at;
+                        self.snaps.known.retain(|k| !same(k));
+                        self.snaps.known.push(one);
+                    }
+                    let more = self.snaps.known.len().saturating_sub(KNOWN);
+                    self.snaps.known.drain(..more);
+                    self.snaps.have = Some((of, answer.landing));
+                }
+                Err(TryRecvError::Empty) => self.snaps.finds = Some((of, answer)),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
+        let have = self.snaps.have.as_ref();
+        let fresh = have.is_some_and(|(of, _)| of.same(&asked)) && (!seeks.only_held || !self.desk.behind());
+        if !fresh && self.snaps.finds.is_none() {
+            let (spot, known) = (asked.spot.clone(), self.snaps.known.clone());
+            let scene = self.now.scene.clone();
+            let answer = self.work_out(move |_| Ok(spot.lands(&scene, &seeks, known)));
+            self.snaps.finds = Some((asked, answer));
+        }
+        let landing = self.snaps.have.as_ref().and_then(|(_, l)| l.clone());
+        (landing, fresh)
+    }
+
+    /// For another use: what was found for the last one says nothing.
+    pub(crate) fn forget_snaps(&mut self) {
+        let placing = self.snaps.placing.take();
+        self.snaps = Snaps {
+            placing,
+            ..Snaps::default()
+        };
+    }
+
+    /// Clicks that give the 3D cursor, the work plane or the pivot a place. True when the mouse is theirs.
+    pub(crate) fn places(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) -> bool {
+        self.snaps.shown = None;
+        let free = !ui.something_open() && self.form.is_none() && self.dropper.is_none() && !self.is_picking();
+        let by_key = ui.input.shift && ui.pressed(Button::Right) && touch.pressed;
+        let what = match (&self.snaps.placing, self.look.aim) {
+            (Some(placing), _) => Some(placing.what),
+            _ if !free => None,
+            _ if by_key => Some(Placed::Cursor),
+            (_, Some(Aim::Pivot)) => Some(Placed::Pivot),
+            (_, Some(Aim::Plane)) => Some(Placed::Plane),
+            _ if self.look.tool == Some(CURSOR) => Some(Placed::Cursor),
+            _ => None,
+        };
+        let Some(what) = what else { return false };
+        if self.snaps.placing.is_none() && self.look.aim.is_some() && (ui.key("Escape") || ui.pressed(Button::Right)) {
+            self.look.aim = None;
+            ui.again(0.0);
+            return true;
+        }
+        let Some(mouse) = ui.mouse().filter(|_| touch.hover || self.snaps.placing.is_some()) else {
+            return false;
+        };
+        if touch.pressed && self.snaps.placing.is_none() && (by_key || ui.pressed(Button::Left)) {
+            let drag = (1 << 62) + ui.drag;
+            ui.drag += 1;
+            self.snaps.placing = Some(Placing {
+                what,
+                button: if by_key { Button::Right } else { Button::Left },
+                drag,
+                since: None,
+            });
+        }
+        let exact = |t: &(Target, &str)| !matches!(t.0, Target::Square | Target::Volume);
+        let to: Vec<Target> = Target::ALL.iter().filter(|t| exact(t)).map(|t| t.0).collect();
+        let seeks = Seeks {
+            to: Targets::of(&to),
+            from: None,
+            held: Arc::default(),
+            only_held: false,
+        };
+        let (landing, fresh) = self.seek(ui, view, mouse, parts, seeks);
+        self.snaps.shown = landing.clone();
+        ui.asks.cursor = Cursor::Hand;
+        let Some(mut placing) = self.snaps.placing.take() else {
+            return true;
+        };
+        let holds = ui.held(placing.button);
+        if !holds {
+            let since = *placing.since.get_or_insert(ui.input.time);
+            if !fresh && ui.input.time - since < WAITS {
+                ui.again(0.02);
+                self.snaps.placing = Some(placing);
+                return true;
+            }
+        }
+        if fresh || !holds {
+            self.put(ui, &placing, landing, mouse, view);
+        }
+        if holds {
+            ui.again(0.0);
+            self.snaps.placing = Some(placing);
+        } else {
+            self.look.aim = None;
+        }
+        true
+    }
+
+    /// Gives it its place.
+    fn put(&mut self, ui: &Ui, placing: &Placing, landing: Option<Landing>, mouse: [f32; 2], view: Rect) {
+        let camera = self.look.view().camera;
+        let scene = &self.now.scene;
+        let (id, was) = match placing.what {
+            Placed::Pivot => {
+                let Some(landing) = landing else {
+                    return self.desk.note("There is nothing here to turn about");
+                };
+                self.pivot = Some((self.now.picked.clone(), landing.at));
+                return;
+            }
+            Placed::Plane => ("set_work_plane", scene.plane()),
+            Placed::Cursor => ("set_cursor", scene.cursor()),
+        };
+        let was = was.unwrap_or_default();
+        let (location, rotation) = match landing {
+            Some(landing) => {
+                let turn = axes_of(&landing);
+                let degrees = turn.map(|turn| Rotation::of(&turn).map(|x| (x * 1e9).round() / 1e9 + 0.0));
+                (landing.at, degrees.unwrap_or(was.1))
+            }
+            None if placing.what == Placed::Plane => {
+                return self
+                    .desk
+                    .note("Click a face, an edge or a point: the work plane lies there then");
+            }
+            // on nothing: on the work plane, and where that is not ahead as deep as it was
+            None => {
+                let (zero, degrees) = scene.plane().unwrap_or_default();
+                let out = turned(degrees).map(|row| row[2]);
+                let at = crate::view::pointer(ui, view, mouse).at;
+                let [from, along] = camera.ray(at);
+                let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+                let far = dot(minus(zero, from), out) / dot(along, out);
+                let seen = far > 0.0 && far < 1e3 * camera.distance;
+                let there = match seen {
+                    true => std::array::from_fn(|i| from[i] + along[i] * far),
+                    false => camera.point(at, camera.place(was.0)[2].max(Camera::NEAR)),
+                };
+                // no more digits than the view can show
+                let step = camera.least_step(there);
+                (there.map(|x| orrastra_core::round_to(x, step)), degrees)
+            }
+        };
+        let args = [("location", location.map(neat)), ("rotation", rotation)];
+        self.desk.ask(Ask {
+            id: id.into(),
+            args: args.into_iter().map(|(n, v)| (n.into(), v.into())).collect(),
+            drag: Some(placing.drag),
+        });
+    }
+
+    /// The point tools turn about for now, as long as the same is picked.
+    pub(crate) fn chosen_pivot(&self) -> Option<V3> {
+        let (picked, at) = self.pivot.as_ref()?;
+        (*picked == self.now.picked).then_some(*at)
+    }
+
+    /// What the next click lands on, and the lines of the work plane.
+    pub(crate) fn snap_marks(&self, ui: &mut Ui, i: usize, view: Rect, camera: &Camera, grid: f64) {
+        let look = &self.look.views[i];
+        if let Some((at, degrees)) = self.now.scene.plane().filter(|_| look.grid && look.overlays) {
+            plane_lines(ui, view, camera, at, &turned(degrees), grid);
+        }
+        if i != self.look.at {
+            return;
+        }
+        if let Some([x, y]) = self.chosen_pivot().and_then(|at| on_screen(camera, view, at)) {
+            let ring = Quad::plain(ui.px(rect(x - 6.0, y - 6.0, 12.0, 12.0)), t::APP.thin(0.4)).round(ui.at(6.0));
+            ui.quad(ring.border(t::CYAN, ui.at(2.0)));
+            ui.fill(rect(x - 1.5, y - 1.5, 3.0, 3.0), t::CYAN, 1.5);
+        }
+        if let Some(landing) = &self.snaps.shown {
+            if self.look.aim == Some(Aim::Plane)
+                && let Some(turn) = axes_of(landing)
+            {
+                let size = 40.0 * 2.0 / f64::from(view.h.max(1.0)) * camera.half_at(landing.at);
+                square_at(ui, view, camera, landing.at, &turn, size);
+            }
+            landing_mark(ui, view, camera, landing);
+        }
+    }
+
+    /// What the bar below says while a click is to give something a place.
+    pub(crate) fn places_says(&self) -> Option<[String; 2]> {
+        let what = match self.look.aim {
+            Some(Aim::Pivot) => "Pivot",
+            Some(Aim::Plane) => "Work plane",
+            None if self.look.tool == Some(CURSOR) => "3D cursor",
+            None => return None,
+        };
+        let on = self.snaps.shown.as_ref().map_or("", |l| name_of(l.target));
+        let keys = match self.look.aim {
+            Some(_) => "Click: put it there   Escape: leave it",
+            None => "Click or drag: put it there   Escape: done",
+        };
+        Some([format!("{what}   {on}").trim_end().to_owned(), keys.into()])
+    }
+}
+
+/// The axes of a place that lies on something, by columns: Z out of it, X along its edge or side. None in the air.
+pub(crate) fn axes_of(landing: &Landing) -> Option<Turn> {
+    let z = landing.out?;
+    let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let flat = |v: V3| {
+        let off = dot(v, z);
+        unit(std::array::from_fn(|i| v[i] - z[i] * off)).filter(|_| off.abs() < 0.99)
+    };
+    let mut x = landing
+        .along
+        .and_then(flat)
+        .or_else(|| STILL.into_iter().find_map(flat))?;
+    // the same way round however the edge was found: to the right rather than to the left
+    let most = (0..3).max_by(|a, b| x[*a].abs().total_cmp(&x[*b].abs()))?;
+    if x[most] < 0.0 {
+        x = x.map(|v| -v);
+    }
+    let y = [
+        z[1] * x[2] - z[2] * x[1],
+        z[2] * x[0] - z[0] * x[2],
+        z[0] * x[1] - z[1] * x[0],
+    ];
+    Some(flipped(&[x, y, z]))
+}
+
+pub(crate) fn name_of(target: Target) -> &'static str {
+    match target {
+        Target::Point => "Point",
+        Target::Middle => "Middle of the edge",
+        Target::Center => "Center",
+        Target::FaceMiddle => "Middle of the face",
+        Target::Origin => "Origin",
+        Target::Square => "Square to the edge",
+        Target::Edge => "On the edge",
+        Target::Volume => "Halfway through",
+        Target::Face => "On the face",
+    }
+}
+
+/// Another sign for each kind of place, and what it is in words.
+pub(crate) fn landing_mark(ui: &mut Ui, view: Rect, camera: &Camera, landing: &Landing) {
+    let Some([x, y]) = on_screen(camera, view, landing.at).filter(|p| view.has(*p)) else {
+        return;
+    };
+    let ring = |ui: &mut Ui, r: f32, color: Color| {
+        let one = Quad::plain(ui.px(rect(x - r, y - r, 2.0 * r, 2.0 * r)), Color::NONE).round(ui.at(r));
+        ui.quad(one.border(color, ui.at(2.0)));
+    };
+    // dark below, so that it shows on anything
+    for (wide, color) in [(4.5, t::APP.thin(0.7)), (2.0, t::CYAN)] {
+        let lines = |ui: &mut Ui, points: &[[f32; 2]], closed: bool| {
+            let next = points.iter().skip(1).chain(points.first().filter(|_| closed));
+            for (a, b) in points.iter().zip(next) {
+                ui.line([x + a[0], y + a[1]], [x + b[0], y + b[1]], wide, color);
+            }
+        };
+        match landing.target {
+            Target::Point => lines(ui, &[[-6.0, -6.0], [6.0, -6.0], [6.0, 6.0], [-6.0, 6.0]], true),
+            Target::Middle => lines(ui, &[[0.0, -7.0], [7.0, 5.0], [-7.0, 5.0]], true),
+            Target::Origin | Target::FaceMiddle => {
+                lines(ui, &[[0.0, -7.0], [7.0, 0.0], [0.0, 7.0], [-7.0, 0.0]], true);
+            }
+            Target::Edge => lines(ui, &[[-6.0, -6.0], [6.0, 6.0], [-6.0, 6.0], [6.0, -6.0]], true),
+            Target::Square => {
+                lines(ui, &[[-6.0, -7.0], [-6.0, 6.0], [7.0, 6.0]], false);
+                lines(ui, &[[-6.0, 0.0], [0.0, 0.0], [0.0, 6.0]], false);
+            }
+            Target::Center | Target::Face | Target::Volume => {}
+        }
+    }
+    match landing.target {
+        Target::Center => ring(ui, 7.0, t::CYAN),
+        Target::Volume => {
+            ring(ui, 7.0, t::CYAN);
+            ring(ui, 3.5, t::CYAN);
+        }
+        _ => {}
+    }
+    ui.fill(rect(x - 2.5, y - 2.5, 5.0, 5.0), t::APP, 2.5);
+    ui.fill(rect(x - 1.75, y - 1.75, 3.5, 3.5), t::CYAN, 1.75);
+    let name = name_of(landing.target);
+    let w = ui.width(name, Face::Plain, t::SMALL);
+    let at = [(x + 12.0).min(view.right() - w - 4.0), (y - 24.0).max(view.y + 2.0)];
+    ui.write(at[0] + 1.0, at[1] + 1.0, name, Face::Plain, t::SMALL, t::APP.thin(0.9));
+    ui.write(at[0], at[1], name, Face::Plain, t::SMALL, t::CYAN);
+}
+
+/// What of a long line is not beside the person or behind: from there on it is thousands of times as wide as the view.
+fn ahead(camera: &Camera, [a, b]: [V3; 2]) -> Option<[V3; 2]> {
+    let least = 0.05 * camera.distance;
+    let [near, far] = [a, b].map(|p| camera.place(p)[2]);
+    if camera.flat || near.min(far) >= least {
+        return Some([a, b]);
+    }
+    if near.max(far) < least {
+        return None;
+    }
+    let part = (least - near) / (far - near);
+    let cut = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part);
+    Some(if near < far { [cut, b] } else { [a, cut] })
+}
+
+/// The grid on the work plane, and its X and Y.
+fn plane_lines(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, step: f64) {
+    const LINES: i32 = 20;
+    // around what is looked at, on whole steps from its zero point
+    let own = way(&flipped(turn), minus(camera.target, at));
+    let far = f64::from(LINES) * step;
+    let near = |x: f64| ((x / step).round() * step).clamp(-1e6 * step, 1e6 * step);
+    let middle = [near(own[0]), near(own[1])];
+    let place = |p: [f64; 2]| -> V3 {
+        let to = way(turn, [p[0], p[1], 0.0]);
+        std::array::from_fn(|i| at[i] + to[i])
+    };
+    for i in -LINES..=LINES {
+        let off = f64::from(i) * step;
+        let faint = 0.32 * (1.0 - (i.abs() as f32 / LINES as f32).powi(2)) + 0.04;
+        for k in 0..2 {
+            let mut ends = [middle; 2];
+            (ends[0][k], ends[1][k]) = (middle[k] - far, middle[k] + far);
+            ends.iter_mut().for_each(|e| e[1 - k] += off);
+            let is_zero = ends[0][1 - k].abs() < 0.5 * step;
+            let color = match (is_zero, k) {
+                (true, 0) => X.thin(0.8),
+                (true, _) => Y.thin(0.8),
+                _ => t::CYAN.thin(faint),
+            };
+            let Some(ends) = ahead(camera, ends.map(place)) else {
+                continue;
+            };
+            if let Some([a, b]) = line_on_screen(camera, view, ends) {
+                ui.line(a, b, 1.0, color);
+            }
+        }
+    }
+}
+
+/// A square where the work plane would lie, and the way out of it.
+fn square_at(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, size: f64) {
+    let place = |p: V3| -> V3 {
+        let to = way(turn, p.map(|x| x * size));
+        std::array::from_fn(|i| at[i] + to[i])
+    };
+    let corners = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+    let sides = (0..4).map(|i| ([corners[i], corners[(i + 1) % 4]], t::CYAN));
+    let axes = [([1.0, 0.0, 0.0], X), ([0.0, 1.0, 0.0], Y), ([0.0, 0.0, 1.0], Z)];
+    for (ends, color) in sides.chain(axes.map(|(end, color)| ([[0.0; 3], end], color))) {
+        if let Some([a, b]) = line_on_screen(camera, view, ends.map(place)) {
+            ui.line(a, b, 2.0, color);
+        }
+    }
+}

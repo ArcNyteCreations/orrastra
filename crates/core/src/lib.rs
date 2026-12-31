@@ -50,7 +50,7 @@ pub use canvas::{
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::{
     Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
-    custom_values, help, link, names_things, saved, unused, with_ids, with_labels,
+    custom_values, help, kept_planes, link, names_things, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, Start, State, Who, change};
@@ -60,8 +60,8 @@ pub use folders::Folders;
 pub use home::{Home, Recent};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
-    Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Seen, Shading, Task, Through, View,
-    Ways,
+    Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Pie, Seen, Shading, Task,
+    Through, View, Ways,
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
@@ -77,7 +77,7 @@ pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
-pub use tools::{Handling, Pivot, Pointer, SHAPE, round_to};
+pub use tools::{Axes, Base, CURSOR, Handling, Pivot, Pointer, SHAPE, Snapping, Target, Targets, round_to};
 pub use trial::{Part, Trial};
 pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};

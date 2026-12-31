@@ -567,17 +567,15 @@ impl Parts {
 
     /// The box around some of them, in meters.
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
-        let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b.bounds)));
-        let corners = all.flat_map(|(part, ends)| {
-            (0..8).map(move |k| part.place.point(std::array::from_fn(|i| ends[k >> i & 1][i])))
-        });
-        corners.fold(None, |all: Option<(V3, V3)>, c| {
-            let (low, high) = all.unwrap_or((c, c));
-            Some((
-                std::array::from_fn(|i| low[i].min(c[i])),
-                std::array::from_fn(|i| high[i].max(c[i])),
-            ))
-        })
+        parts
+            .flat_map(|part| part.corners())
+            .fold(None, |all: Option<(V3, V3)>, c| {
+                let (low, high) = all.unwrap_or((c, c));
+                Some((
+                    std::array::from_fn(|i| low[i].min(c[i])),
+                    std::array::from_fn(|i| high[i].max(c[i])),
+                ))
+            })
     }
 }
 
@@ -636,6 +634,12 @@ pub(crate) fn enter(from: V3, way: V3, [near, grow]: [f64; 2], [low, high]: [V3;
 }
 
 impl Part {
+    /// The corners of the boxes around its bodies, turned as it is, in the world.
+    pub fn corners(&self) -> impl Iterator<Item = V3> {
+        let boxes = self.shape.bodies.iter().map(|b| b.bounds);
+        boxes.flat_map(move |ends| (0..8).map(move |k| self.place.point(std::array::from_fn(|i| ends[k >> i & 1][i]))))
+    }
+
     /// What of it a ray may meet, from a point in meters: it goes through its box. Lines and dots beside the ray count too: up to
     /// `slack` meters off where it starts, and so much more for each meter along it.
     pub(crate) fn near(self: &Arc<Part>, from: V3, way: V3, slack: [f64; 2]) -> impl Iterator<Item = Near<'_>> {

@@ -134,6 +134,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What people make on the card is data, read by fixed programs** (stage 3, piece 5). Slang does not ship to make programs of materials. Measured on an RTX 4090 with 200 different materials mixed: as quick as
   with programs made for them. A new material never waits.
 
+- **Placing the 3D cursor or the work plane is an undo step** (stage 4, piece 2), one for each press however far it is dragged, as both are in the scene. The pivot of the moment is not in the scene and no step: it goes when something else is picked.
+- **A size goes along an object's own axes** (stage 4, piece 2) unless other axes are chosen by name. Along those an object that is turned gets a slant, which it can hold.
+
 ## Open
 
 - **A window beside the main one has a card of its own** (stage 2, piece 19): `Painter` stays as it is, and one stuck window holds up no other. The price: shapes and letters are on the card twice when two windows

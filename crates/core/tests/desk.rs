@@ -111,6 +111,28 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("rename", args([("label", "Pipe".into())])),
         ("set_object_param", of("Pipe", "rotation_mode", "QUATERNION".into())),
         ("origin_to_geometry", args([])),
+        ("set_cursor", args([("location", [0.2, 0.0, 1.0].into())])),
+        ("cursor_to_selected", args([])),
+        ("cursor_to_active", args([])),
+        ("cursor_to_grid", args([])),
+        ("selected_to_cursor", args([])),
+        ("selected_together", args([])),
+        ("selected_to_active", args([])),
+        ("selected_to_grid", args([])),
+        ("cursor_to_zero", args([])),
+        (
+            "set_work_plane",
+            args([
+                ("location", [0.0, 0.0, 1.0].into()),
+                ("rotation", [0.0, 30.0, 0.0].into()),
+            ]),
+        ),
+        ("keep_work_plane", args([("name", "Roof".into()), ("new", KEPT.into())])),
+        ("work_plane_to_cursor", args([])),
+        ("work_plane_to_active", args([])),
+        ("use_work_plane", args([("name", "Roof".into())])),
+        ("forget_work_plane", args([("name", "Roof".into())])),
+        ("work_plane_to_floor", args([])),
         ("set_cursor", args([("location", [0.0, 0.0, 1.0].into())])),
         ("origin_to_cursor", args([])),
         ("set_origin", args([("at", [0.0, 0.0, 3.0].into())])),
@@ -495,6 +517,7 @@ const END: &str = "~000000000000000000000a0000";
 
 const PIECE: &str =
     r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
+const KEPT: &str = "~00000000000000000000000ac0";
 const NODE: &str = "~00000000000000000000000abc";
 const COPIES: &str = "~00000000000000000000000abf";
 const OTHER: &str = "~00000000000000000000000abd";

@@ -4,15 +4,41 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Args, Ask, Camera, Handling, Pivot, Pointer, State, round_to};
+use orrastra_core::{Args, Ask, Axes, Base, Camera, Handling, Pivot, Pointer, Snapping, State, Targets, round_to};
 use orrastra_nodes::{Time, places};
-use orrastra_scene::{Kind, Map, Name, Range, STILL, Setting, Turn, V3, Value};
+use orrastra_scene::{
+    Delta, Kind, Map, Name, Order, Range, Rotation, STILL, Setting, Turn, V3, Value, after, flipped, minus, plus,
+    turned, way,
+};
 
+use crate::snap::Landing;
 use crate::strip::{Control, Of, Strip};
+use crate::vectors::{across, along, column, dot, long};
 use crate::{Follows, Number, Tool};
 
 /// The setting of a command that says which axes its numbers go along.
 const ORIENTATION: &str = "orientation";
+/// The settings beside it that other axes, the way to face and the point to turn about for that are told by.
+const AXES: &str = "axes";
+const FACING: &str = "facing";
+const BASE: &str = "base";
+
+/// An axis is seen from beside when so little of it points to the person, and then the near side of what turns about it is so far
+/// out, as the camera counts.
+const BESIDE: f64 = 0.25;
+const NEAR_SIDE: f64 = 0.25;
+
+/// How the held axes are told to a command.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Speaks {
+    /// Each object has its own.
+    #[default]
+    Own,
+    /// These, turned so from the world's.
+    These(V3),
+    /// Those of the three numbers of a rotation.
+    Gimbal,
+}
 
 /// What a tool has taken hold of.
 #[derive(Clone, Debug)]
@@ -21,10 +47,47 @@ pub struct Hold {
     pub given: Map,
     /// The place it goes about, in the world.
     pub middle: V3,
-    /// By columns, each of length 1. Of a face: two in its plane, and the way out of it. Of objects: the axes of the active one.
+    /// By columns, each of length 1. Of a face: two in its plane, and the way out of it. Of objects: the axes of the active one,
+    /// or others that were chosen.
     pub axes: Turn,
+    pub speaks: Speaks,
     /// Locks and typed numbers go along these axes first, not along the world's.
     pub local: bool,
+    /// The axes of the work plane, whose Z points out of it. A move without a lock stays in it.
+    pub plane: Option<Turn>,
+    pub snapping: Snapping,
+    /// The places of it that can land on something. None: where it has hold of it.
+    pub bases: Vec<V3>,
+}
+
+impl Default for Hold {
+    fn default() -> Hold {
+        Hold {
+            given: Map::default(),
+            middle: [0.0; 3],
+            axes: STILL,
+            speaks: Speaks::Own,
+            local: false,
+            plane: None,
+            snapping: Snapping::default(),
+            bases: vec![],
+        }
+    }
+}
+
+/// What a tool goes by besides the scene.
+#[derive(Clone, Debug, Default)]
+pub struct Around {
+    /// How the view is turned: its right, its up, and toward the person, by columns.
+    pub view: Turn,
+    /// The axes of the part that is picked, Z out of it.
+    pub normal: Option<Turn>,
+    /// The box around the shapes of what is picked.
+    pub bounds: Option<[V3; 2]>,
+    /// The corners of the shapes, as [`Hold::bases`].
+    pub corners: Vec<V3>,
+    /// The point a person gave to turn about, for now.
+    pub pivot: Option<V3>,
 }
 
 impl Hold {
@@ -33,16 +96,28 @@ impl Hold {
     }
 
     /// Of these objects, as they stand at a moment. None when there are none.
-    pub fn of_objects(state: &State, time: Time, objects: &[Name], handling: Handling) -> Option<Hold> {
+    pub fn of_objects(
+        state: &State,
+        time: Time,
+        objects: &[Name],
+        tool: &Tool,
+        handling: Handling,
+        around: Around,
+    ) -> Option<Hold> {
         let scene = &state.scene;
         let mut places = places(scene, time);
         let frames: Vec<_> = objects.iter().filter_map(|id| places.frame(id)).collect();
         let sum = frames.iter().fold([0.0; 3], |sum, f| along(sum, f.at, 1.0));
         let active = state.active.as_ref().filter(|a| objects.contains(a));
-        let frame = active.or(objects.last()).and_then(|a| places.frame(a))?;
-        let middle = match handling.pivot {
-            Pivot::Active if active.is_some() => frame.at,
-            Pivot::Cursor => scene.cursor().unwrap_or_default().0,
+        let first = active.or(objects.last())?;
+        let frame = places.frame(first)?;
+        let middle = match (around.pivot, handling.pivot) {
+            (Some(pivot), _) => pivot,
+            (_, Pivot::Active) if active.is_some() => frame.at,
+            (_, Pivot::Cursor) => scene.cursor().unwrap_or_default().0,
+            (_, Pivot::Bounds) if let Some([low, high]) = around.bounds => {
+                std::array::from_fn(|i| 0.5 * (low[i] + high[i]))
+            }
             _ => sum.map(|x| x / frames.len() as f64),
         };
         let mut given = Map::default();
@@ -50,16 +125,68 @@ impl Hold {
             let all = objects.iter().map(|o| Value::Text(o.clone()));
             given.set("objects", Value::List(all.collect()));
         }
-        if handling.pivot != Pivot::Individual {
+        if handling.pivot != Pivot::Individual || around.pivot.is_some() {
             given.set("about", middle.into());
         }
+        let own = frame.apart().map_or(STILL, |a| a.0);
+        let says = |what: &str| {
+            let inputs = tool.command.inputs.iter().find(|s| *s.id == *ORIENTATION);
+            matches!(inputs.map(|s| &s.kind), Some(Kind::Choice(all)) if all.iter().any(|c| **c == *what))
+        };
+        let these = |turn: Turn| (turn, Speaks::These(Rotation::of(&turn)), true);
+        let (axes, speaks, local) = match handling.axes {
+            Axes::Global => (own, Speaks::Own, false),
+            Axes::Gimbal if says("GIMBAL") => {
+                let parent = places.carried(first).apart().map_or(STILL, |a| a.0);
+                match scene.objects().get(first).map(|o| places_of(o.transform())) {
+                    Some(Some(axes)) => (after(&parent, &axes), Speaks::Gimbal, true),
+                    _ => (own, Speaks::Own, true),
+                }
+            }
+            Axes::Normal if let Some(normal) = around.normal => these(normal),
+            Axes::Local | Axes::Gimbal | Axes::Normal => (own, Speaks::Own, true),
+            Axes::View => these(around.view),
+            Axes::Cursor => these(turned(scene.cursor().unwrap_or_default().1)),
+            Axes::Plane => these(turned(scene.plane().unwrap_or_default().1)),
+            Axes::Parent => {
+                let parent = scene.objects().get(first).and_then(|o| places.parent(o));
+                let turn = parent.and_then(|p| places.frame(&p)?.apart());
+                these(turn.map_or(STILL, |a| a.0))
+            }
+        };
+        let bases = match handling.snapping.base {
+            Base::Closest => around.corners.into_iter().chain(frames.iter().map(|f| f.at)).collect(),
+            Base::Active => vec![frame.at],
+            Base::Pivot => vec![],
+        };
         Some(Hold {
             given,
             middle,
-            axes: frame.apart().map_or(STILL, |a| a.0),
-            local: handling.local,
+            axes,
+            speaks,
+            local,
+            plane: scene.plane().map(|(_, degrees)| turned(degrees)),
+            snapping: handling.snapping,
+            bases,
         })
     }
+}
+
+/// The ways the three numbers of a rotation turn about, as the parent sees them. None when it is not written as three.
+fn places_of(at: orrastra_scene::Transform) -> Option<Turn> {
+    let Rotation::Euler(Order(order), degrees) = at.rotation else {
+        return None;
+    };
+    let Delta { rotation, .. } = at.delta;
+    // what turns later carries those that turned before along
+    let mut carries = turned(rotation);
+    let mut all = STILL;
+    for i in order.into_iter().rev() {
+        all[i] = column(&carries, i);
+        let one = std::array::from_fn(|k| if k == i { degrees[k] } else { 0.0 });
+        carries = after(&carries, &turned(one));
+    }
+    Some(flipped(&all))
 }
 
 /// Where a number may go: anywhere, along one axis, or anywhere but along one.
@@ -88,6 +215,16 @@ pub enum Input {
     Typed(usize, Option<f64>),
     /// Another setting.
     Set(Name, Value),
+    /// What the pointer is near now, that it can land on.
+    Snap(Option<Landing>),
+    /// It stands where it was when the hand began, for as long as something is chosen on it.
+    Rest,
+    /// This place of the held thing lands on what it snaps to.
+    Base(V3),
+    /// What it lands on now counts from here on, together with what comes: it lands in the middle of them all.
+    Add,
+    /// Turns like a ball under the hand, or no longer.
+    Ball,
     /// The arrow keys: one step this way in the view, or a tenth of it.
     Nudge([f64; 2], bool),
     /// Takes the last click back, not a step of the scene.
@@ -126,6 +263,14 @@ pub enum Guide {
         way: V3,
         axis: usize,
     },
+    /// From what it turns or sizes about to the pointer.
+    Arm(V3),
+    /// What it lands on.
+    Landing(Landing),
+    /// From there to where the thing stands, when a lock keeps it beside.
+    Beside([V3; 2]),
+    /// The place of the thing that is beside what it lands on, as it stands now.
+    Base(V3),
 }
 
 /// What was done to one number.
@@ -140,6 +285,10 @@ struct Moved {
     local: bool,
     /// Without a lock it turns about this axis.
     about: Option<usize>,
+    /// Without any axis: so far it has turned.
+    ball: Option<Turn>,
+    /// What it was when the hand went on to the next number.
+    done: Option<Vec<f64>>,
 }
 
 #[derive(Clone)]
@@ -157,20 +306,15 @@ pub struct Drag {
     start: [f64; 2],
     last: Pointer,
     seen: Camera,
+    /// What the pointer is near, and what was added before.
+    snap: Option<Landing>,
+    added: Vec<V3>,
+    /// The place that lands, when a person chose it.
+    base: Option<V3>,
+    /// What was under the hand when it began, as deep as what it holds.
+    grip: V3,
     asked: Option<Map>,
     over: bool,
-}
-
-fn along(at: V3, way: V3, far: f64) -> V3 {
-    std::array::from_fn(|i| at[i] + way[i] * far)
-}
-
-fn dot(a: V3, b: V3) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-
-fn column(axes: &Turn, i: usize) -> V3 {
-    std::array::from_fn(|r| axes[r][i])
 }
 
 fn range(setting: &Setting) -> Option<&Range> {
@@ -196,6 +340,8 @@ impl Drag {
                 lock: Lock::Free,
                 local: hold.local,
                 about: None,
+                ball: None,
+                done: None,
             }
         };
         let mut drag = Drag {
@@ -205,6 +351,10 @@ impl Drag {
             start: from.at,
             last: from,
             seen: *camera,
+            snap: None,
+            added: vec![],
+            base: None,
+            grip: grip(camera, hold.middle, from.at),
             asked: None,
             over: false,
             tool,
@@ -269,6 +419,9 @@ impl Drag {
             }
             Input::Here(at) => {
                 self.go_on();
+                if self.asked.is_none() {
+                    self.grip = grip(camera, self.hold.middle, at.at);
+                }
                 (self.last, self.start) = (at, at.at);
                 return Told::default();
             }
@@ -277,8 +430,12 @@ impl Drag {
                     return self.take(Input::Keep, camera);
                 }
                 let next = self.next_by_hand(self.at + 1);
+                let done = self.numbers(self.at);
                 self.go_on();
-                self.at = next;
+                self.moved[self.at].done = Some(done);
+                (self.at, self.snap, self.base) = (next, None, None);
+                self.added.clear();
+                self.grip = grip(camera, self.hold.middle, self.last.at);
             }
             Input::Wheel(by) => {
                 let wheel = self.tool.numbers.iter().position(|n| n.follows == Follows::Wheel);
@@ -303,7 +460,9 @@ impl Drag {
                 }
                 self.go_on();
                 let was = self.is_local(i);
-                self.moved[i].typed[k] = value;
+                let moved = &mut self.moved[i];
+                moved.typed[k] = value;
+                (moved.ball, moved.done) = (None, None);
                 if self.tool.numbers[i].follows == Follows::Turn && self.is_local(i) != was {
                     // it goes by other axes now, and another one of those points toward the person
                     self.moved[i].about = None;
@@ -321,6 +480,7 @@ impl Drag {
                 }
                 match self.tool.numbers.iter().position(|n| *n.input == *name) {
                     Some(i) => {
+                        self.moved[i].done = None;
                         let all = value.list().unwrap_or(std::slice::from_ref(&value));
                         let many = self.tool.numbers[i].follows.many();
                         if all.len() != many {
@@ -335,6 +495,30 @@ impl Drag {
                 }
             }
             Input::Nudge(way, fine) => self.nudge(way, fine),
+            Input::Snap(landing) => self.snap = landing,
+            Input::Rest => {
+                let from = self.tool.numbers.get(self.at).map_or(0.0, |n| n.from);
+                if let Some(moved) = self.moved.get_mut(self.at) {
+                    (moved.before, moved.typed, moved.ball) = ([from; 3], [None; 3], None);
+                }
+                (self.start, self.snap) = (self.last.at, None);
+            }
+            Input::Base(at) => (self.base, self.snap) = (Some(at), None),
+            Input::Add => {
+                let Some(landing) = self.snap.as_ref().filter(|_| self.seeks().is_some()) else {
+                    return refused("There is nothing to land on under the pointer");
+                };
+                self.added.push(landing.at);
+            }
+            Input::Ball => {
+                if self.follows() != Some(Follows::Turn) {
+                    return refused("Only turning can go like a ball");
+                }
+                self.go_on();
+                let moved = &mut self.moved[self.at];
+                moved.ball = moved.ball.is_none().then_some(STILL);
+                (moved.lock, moved.typed, moved.before) = (Lock::Free, [None; 3], [0.0; 3]);
+            }
             Input::Back => {
                 let before = (0..self.at)
                     .rev()
@@ -353,7 +537,10 @@ impl Drag {
                     );
                     self.moved[self.at] = from.moved[self.at].clone();
                 }
+                self.moved[before].done = None;
                 (self.at, self.start) = (before, self.last.at);
+                (self.snap, self.base) = (None, None);
+                self.added.clear();
             }
             Input::Keep => {
                 self.over = true;
@@ -375,8 +562,10 @@ impl Drag {
                 }
                 for (moved, number) in self.moved.iter_mut().zip(&self.tool.numbers) {
                     (moved.before, moved.typed) = ([number.from; 3], [None; 3]);
+                    (moved.ball, moved.done) = (None, None);
                 }
-                self.start = self.last.at;
+                (self.start, self.snap) = (self.last.at, None);
+                self.added.clear();
                 return Told {
                     ask: self.ask(),
                     end: Some(End::Left),
@@ -443,7 +632,7 @@ impl Drag {
                     () => (Lock::Free, first),
                 };
                 // other axes than those it was typed for
-                moved.typed = [None; 3];
+                (moved.typed, moved.ball) = ([None; 3], None);
             }
             _ => return false,
         }
@@ -487,9 +676,153 @@ impl Drag {
         }
     }
 
+    /// Whether it goes in round steps, or lands on what is near.
+    fn steps(&self) -> bool {
+        self.last.steps != (self.hold.snapping.on && self.lands())
+    }
+
+    /// Whether what the hand does now is to land on things.
+    fn lands(&self) -> bool {
+        let snapping = &self.hold.snapping;
+        match self.follows() {
+            Some(Follows::Turn | Follows::Around) => snapping.turns,
+            Some(Follows::Times) => snapping.sizes,
+            Some(Follows::Wheel) | None => false,
+            Some(_) => snapping.moves,
+        }
+    }
+
+    /// What it would land on, and the place it began from. None while it snaps to nothing.
+    pub fn seeks(&self) -> Option<(Targets, V3)> {
+        let from = self.base.unwrap_or(self.hold.middle);
+        (self.steps() && self.lands()).then_some((self.hold.snapping.to, from))
+    }
+
+    /// The place near the pointer, whether it lands there or not.
+    pub fn near(&self) -> Option<V3> {
+        self.snap.as_ref().map(|l| l.at)
+    }
+
+    /// Where it lands: on what is near, or in the middle of all that was added.
+    fn lands_at(&self) -> Option<V3> {
+        self.seeks()?;
+        let all = || self.added.iter().copied().chain(self.snap.as_ref().map(|l| l.at));
+        let many = all().count();
+        let sum = all().fold([0.0; 3], plus);
+        (many > 0).then(|| if many == 1 { sum } else { sum.map(|x| x / many as f64) })
+    }
+
+    /// The place of the held thing that lands there, as it stood when the tool began.
+    fn base(&self, to: V3) -> V3 {
+        let follows = self.follows();
+        if let Some(base) = self.base {
+            return base;
+        }
+        match follows {
+            // what is nearest to it as the hand holds it now
+            Some(Follows::Place) => {
+                let come = self.come_in_all();
+                let far = |b: &V3| long(minus(plus(*b, come), to));
+                let all = self.hold.bases.iter().copied();
+                all.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(self.hold.middle)
+            }
+            Some(Follows::Turn | Follows::Around | Follows::Times) => self.grip,
+            _ => self.hold.middle,
+        }
+    }
+
+    /// The number that lands it, as [`Drag::come_in_all`] has it. Of a size, one for each of the three.
+    fn landed(&self) -> Option<V3> {
+        let to = self.lands_at()?;
+        let (hold, moved) = (&self.hold, &self.moved[self.at]);
+        if moved.ball.is_some() {
+            return None;
+        }
+        let base = self.base(to);
+        let by = minus(to, base);
+        let turned = |about: V3| {
+            let [a, b] = [base, to].map(|p| {
+                let off = minus(p, hold.middle);
+                along(off, about, -dot(off, about))
+            });
+            let least = 1e-9 * long(by).max(1e-9);
+            let angle = dot(about, across(a, b)).atan2(dot(a, b)).to_degrees();
+            (long(a) > least && long(b) > least).then_some([angle, 0.0, 0.0])
+        };
+        Some(match self.follows()? {
+            Follows::Place => {
+                let lies = |axis: V3| along(by, axis, -dot(by, axis));
+                let by = match moved.lock {
+                    Lock::Free if hold.snapping.flat => {
+                        lies(hold.plane.map_or(self.seen.axes()[2], |plane| column(&plane, 2)))
+                    }
+                    Lock::Free => by,
+                    Lock::Axis(i) => {
+                        let axis = self.axis(self.at, i);
+                        axis.map(|a| a * dot(by, axis))
+                    }
+                    Lock::Plane(i) => lies(self.axis(self.at, i)),
+                };
+                by.map(|x| x + 0.0)
+            }
+            Follows::Turn => turned(self.axis(self.at, self.turns_about(self.at)))?,
+            Follows::Around => turned(hold.axis(2))?,
+            Follows::Times => {
+                let [was, now] = [base, to].map(|p| {
+                    let off = minus(p, hold.middle);
+                    [0, 1, 2].map(|i| dot(off, hold.axis(i)))
+                });
+                let one = |i: usize| now[i] / was[i];
+                let all = |but: Option<usize>| {
+                    let far = |p: V3| {
+                        (0..3)
+                            .filter(|i| Some(*i) != but)
+                            .map(|i| p[i] * p[i])
+                            .sum::<f64>()
+                            .sqrt()
+                    };
+                    far(now) / far(was)
+                };
+                let times = match moved.lock {
+                    Lock::Free => all(None),
+                    Lock::Axis(i) => one(i),
+                    Lock::Plane(i) => all(Some(i)),
+                };
+                // nothing is so near the middle that it could reach there
+                if !(times.is_finite() && times.abs() < 1e6) {
+                    return None;
+                }
+                [times; 3]
+            }
+            Follows::Out => [dot(by, hold.axis(2)), 0.0, 0.0],
+            Follows::Along(i) => [dot(by, hold.axis(i.min(2))), 0.0, 0.0],
+            Follows::Across => {
+                let goes = |i: usize| i < 2 && (moved.lock == Lock::Free || moved.lock == Lock::Axis(i));
+                std::array::from_fn(|i| if goes(i) { dot(by, hold.axis(i)) } else { 0.0 })
+            }
+            Follows::Away => [long(by), 0.0, 0.0],
+            Follows::Wheel => return None,
+        })
+    }
+
+    /// How a ball has turned under the hand.
+    fn rolled(&self, before: &Turn) -> Turn {
+        let part = if self.last.fine { 0.1 } else { 1.0 };
+        let by = [0, 1].map(|i| (self.last.at[i] - self.start[i]) * 90.0 * part);
+        let [right, up, back] = self.seen.axes();
+        let view = flipped(&[right, up, back]);
+        let seen = turned([-by[1], by[0], 0.0]);
+        after(&after(&view, &after(&seen, &flipped(&view))), before)
+    }
+
     /// Counts anew from here, from how far it has come.
     fn go_on(&mut self) {
         if self.at < self.moved.len() {
+            if let Some(ball) = self.moved[self.at].ball {
+                self.moved[self.at].ball = Some(self.rolled(&ball));
+                self.start = self.last.at;
+                return;
+            }
             self.moved[self.at].before = self.come_in_all();
             if self.follows() == Some(Follows::Turn) {
                 self.moved[self.at].about = Some(self.turns_about(self.at));
@@ -508,9 +841,16 @@ impl Drag {
         };
         let [x, y, _] = camera.place(at);
         let turned = |about: V3| {
+            // seen from beside, what turns goes to and fro: the hand goes with its near side
+            let [right, up, back] = camera.axes();
+            if dot(about, back).abs() < BESIDE {
+                let goes = across(about, back);
+                let (side, high) = (dot(goes, right), dot(goes, up));
+                let by = (to[0] - self.start[0]) * side + (to[1] - self.start[1]) * high;
+                return [(by / side.hypot(high) / NEAR_SIDE).to_degrees(), 0.0, 0.0];
+            }
             let angle = |p: [f64; 2]| (p[1] - y).atan2(p[0] - x).to_degrees();
             let turned = (angle(to) - angle(self.start) + 540.0).rem_euclid(360.0) - 180.0;
-            let [_, _, back] = camera.axes();
             [turned * dot(about, back).signum(), 0.0, 0.0]
         };
         match self.follows() {
@@ -526,7 +866,10 @@ impl Drag {
             Some(Follows::Place) => {
                 let from = self.held_at();
                 match self.moved[self.at].lock {
-                    Lock::Free => camera.moved(from, self.start, to),
+                    Lock::Free => match &self.hold.plane {
+                        Some(plane) => camera.moved_across(from, column(plane, 2), self.start, to),
+                        None => camera.moved(from, self.start, to),
+                    },
                     Lock::Axis(i) => {
                         let axis = self.axis(self.at, i);
                         axis.map(|a| a * camera.moved_along(from, axis, self.start, to))
@@ -566,11 +909,12 @@ impl Drag {
     /// From one round step to the next. Lengths go by how much is seen, as the grid does.
     fn step(&self, fine: bool) -> f64 {
         match (self.follows(), fine) {
-            (Some(Follows::Around | Follows::Turn), false) => 5.0,
-            (Some(Follows::Around | Follows::Turn), true) => 1.0,
+            (Some(Follows::Around | Follows::Turn), false) => self.hold.snapping.angle,
+            (Some(Follows::Around | Follows::Turn), true) => self.hold.snapping.angle / 5.0,
             (follows, fine) => {
                 let step = match follows {
                     Some(Follows::Times) => 0.1,
+                    _ if self.hold.snapping.length > 0.0 => self.hold.snapping.length,
                     _ => self.seen.round_step(self.held_at()),
                 };
                 step * if fine { 0.1 } else { 1.0 }
@@ -641,9 +985,22 @@ impl Drag {
         let (moved, tool) = (&self.moved[number], self.tool.numbers[number]);
         let follows = tool.follows;
         let by_hand = number == self.at;
-        let come = if by_hand { self.come_in_all() } else { moved.before };
+        if let Some(done) = moved.done.as_ref().filter(|_| !by_hand) {
+            return done.clone();
+        }
+        if let Some(ball) = moved.ball {
+            let turn = if by_hand { self.rolled(&ball) } else { ball };
+            return Rotation::of(&turn).map(|x| round_to(x, 1e-4) + 0.0).into();
+        }
+        // what lands is not rounded: it is there to the last digit
+        let landed = self
+            .landed()
+            .filter(|_| by_hand && moved.typed.iter().all(Option::is_none));
+        let is_landed = landed.is_some();
+        let come = landed.unwrap_or_else(|| if by_hand { self.come_in_all() } else { moved.before });
         let step = match follows {
-            _ if by_hand && self.last.steps => self.step(self.last.fine),
+            _ if is_landed => 0.0,
+            _ if by_hand && self.steps() => self.step(self.last.fine),
             Follows::Around | Follows::Turn | Follows::Times => 1e-4,
             Follows::Place => self.seen.least_step(self.held_at()),
             _ => self.seen.least_step(self.hold.middle),
@@ -654,18 +1011,43 @@ impl Drag {
             // one size is for all sides
             let only = moved.typed.iter().flatten().count() == 1 && follows == Follows::Times;
             let all = parts.first().filter(|_| only).and_then(|k| moved.typed[*k]);
+            // round along the lines of the work plane, so that it stays in it
+            let in_plane = self
+                .hold
+                .plane
+                .filter(|_| follows == Follows::Place && moved.lock == Lock::Free);
+            let come = match in_plane.filter(|_| !is_landed && !typed) {
+                Some(plane) => {
+                    let own = way(&flipped(&plane), come);
+                    way(
+                        &plane,
+                        [0, 1, 2].map(|i| if i < 2 { rounded(own[i], step) } else { 0.0 }),
+                    )
+                }
+                None => come,
+            };
+            let on_grid = self.hold.snapping.grid && by_hand && self.steps() && !is_landed;
+            let place = |i: usize| {
+                let axis = self.axis(number, i);
+                let (by, from) = (dot(come, axis), dot(self.hold.middle, axis));
+                match () {
+                    () if in_plane.is_some() => by,
+                    () if on_grid => rounded(from + by, step) - from,
+                    () => rounded(by, step),
+                }
+            };
             let one = |i: usize| match () {
                 () if !parts.contains(&i) => tool.from,
                 () if typed => moved.typed[i].or(all).unwrap_or(tool.from),
-                () if follows == Follows::Place => round_to(dot(come, self.axis(number, i)), step) + 0.0,
-                () => round_to(come[0], step) + 0.0,
+                () if follows == Follows::Place => place(i) + 0.0,
+                () => rounded(come[0], step) + 0.0,
             };
             return (0..3).map(one).collect();
         }
         let one = |k: usize| {
             let x = match follows {
                 Follows::Wheel => come[k],
-                _ => round_to(come[k], step),
+                _ => rounded(come[k], step),
             };
             moved.typed[k].unwrap_or_else(|| self.within(number, x) + 0.0) // no minus zero
         };
@@ -698,11 +1080,36 @@ impl Drag {
                 _ => by[0].clone(),
             };
         }
-        if *setting.id == *ORIENTATION && (0..self.moved.len()).any(|i| self.is_local(i)) {
-            return "LOCAL".into();
+        let held = || (0..self.moved.len()).any(|i| self.is_local(i) || self.sizes_along(i));
+        match (&*setting.id, self.hold.speaks) {
+            (ORIENTATION, speaks) if held() => {
+                return match speaks {
+                    Speaks::Own => "LOCAL",
+                    Speaks::These(_) => "AXES",
+                    Speaks::Gimbal => "GIMBAL",
+                }
+                .into();
+            }
+            (AXES, Speaks::These(degrees)) if held() => return degrees.into(),
+            (FACING, _) => return self.facing().map_or(Value::Null, |(way, _)| way.into()),
+            (BASE, _) => return self.facing().map_or(Value::Null, |(_, base)| base.into()),
+            _ => {}
         }
         let given = self.set.get(&setting.id).or_else(|| self.hold.given.get(&setting.id));
         given.unwrap_or(&setting.default).clone()
+    }
+
+    /// A size along axes that are not the object's own.
+    fn sizes_along(&self, number: usize) -> bool {
+        self.tool.numbers[number].follows == Follows::Times && matches!(self.hold.speaks, Speaks::These(_))
+    }
+
+    /// Which way what is moved turns to stand on what it lands on, and the place it turns about.
+    fn facing(&self) -> Option<(V3, V3)> {
+        let to = self.lands_at().filter(|_| self.hold.snapping.align)?;
+        let out = self.snap.as_ref()?.out?;
+        let free = self.moved[self.at].typed.iter().all(Option::is_none);
+        free.then(|| (out, self.base(to)))
     }
 
     fn ask(&mut self) -> Option<Ask> {
@@ -729,7 +1136,8 @@ impl Drag {
         let shown = command
             .inputs
             .iter()
-            .filter(|s| self.hold.given.get(&s.id).is_none() || self.number_of(s).is_some());
+            .filter(|s| self.hold.given.get(&s.id).is_none() || self.number_of(s).is_some())
+            .filter(|s| ![AXES, FACING, BASE].contains(&&*s.id));
         let control = |s: &Setting| {
             let number = self.number_of(s);
             Control {
@@ -762,7 +1170,7 @@ impl Drag {
             return vec![];
         };
         let (by, middle) = (self.numbers(self.at), self.hold.middle);
-        match number.follows {
+        let mut all = match number.follows {
             Follows::Out => vec![Guide::Line([middle, along(middle, self.hold.axis(2), by[0])])],
             Follows::Along(i) => vec![Guide::Line([middle, along(middle, self.hold.axis(i.min(2)), by[0])])],
             Follows::Across => {
@@ -781,11 +1189,38 @@ impl Drag {
                     way: self.axis(self.at, axis),
                     axis,
                 };
-                lines.into_iter().map(guide).collect()
+                let lines = lines.into_iter().map(guide);
+                let arm = (number.follows != Follows::Place).then_some(Guide::Arm(middle));
+                lines.chain(arm).collect()
             }
             _ => vec![],
+        };
+        if let Some(to) = self.lands_at() {
+            if let Some(landing) = &self.snap {
+                all.push(Guide::Landing(landing.clone()));
+            }
+            if number.follows == Follows::Place {
+                // where the place that lands is with these numbers
+                let come = (0..3).fold([0.0; 3], |come, i| along(come, self.axis(self.at, i), by[i]));
+                let is = plus(self.base(to), come);
+                if long(minus(is, to)) > 1e-3 * self.seen.half_at(to) {
+                    all.extend([Guide::Beside([to, is]), Guide::Base(is)]);
+                }
+            }
         }
+        all
     }
+}
+
+/// To whole steps. 0: as it is.
+fn rounded(x: f64, step: f64) -> f64 {
+    if step > 0.0 { round_to(x, step) } else { x }
+}
+
+/// The place in the world that the pointer holds, as deep in the view as what the tool has hold of.
+fn grip(camera: &Camera, middle: V3, at: [f64; 2]) -> V3 {
+    let [_, _, far] = camera.place(middle);
+    camera.point(at, far)
 }
 
 fn refused(why: impl Into<String>) -> Told {

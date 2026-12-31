@@ -10,6 +10,7 @@ use anyhow::Result;
 use orrastra_core::{Camera, Job, Outline, SHAPE, Urgency, command};
 use orrastra_field::Kinds;
 use orrastra_scene::Name;
+use orrastra_tools::TRANSFORM;
 use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts, Region};
 
@@ -93,7 +94,7 @@ pub(crate) struct Spot {
 }
 
 impl Spot {
-    fn same_place(&self, o: &Spot) -> bool {
+    pub fn same_place(&self, o: &Spot) -> bool {
         (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
     }
 
@@ -103,6 +104,10 @@ impl Spot {
             && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
             && Arc::ptr_eq(&self.hidden, &o.hidden)
             && (self.shapes, self.empties, self.kinds) == (o.shapes, o.empties, o.kinds)
+    }
+
+    pub fn is_hidden(&self, object: &Name) -> bool {
+        self.hidden.contains(object)
     }
 
     pub fn counts(&self, part: &Part) -> bool {
@@ -406,6 +411,20 @@ impl Inside {
         }
     }
 
+    /// The tool that a drag in the view begins. Without one in the hand, a drag on what is picked moves it.
+    fn dragged_by(&self) -> Option<&'static str> {
+        match self.look.tool {
+            Some(TRANSFORM) => Some("move"),
+            Some(tool) => Some(tool).filter(|t| *t != SHAPE),
+            None => {
+                let alone = !self.picking.by_ctrl;
+                let picked = |of: &Found| self.is_picked.contains(&of.object);
+                let on = self.grab.under_hand.as_ref().is_some_and(picked);
+                (alone && on).then_some("move")
+            }
+        }
+    }
+
     /// What the mouse picks in the view, when no tool runs and nothing moves the view.
     pub(crate) fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
         if ui.ids_of(0, |ui| self.list(ui)) {
@@ -458,7 +477,7 @@ impl Inside {
         if went
             && !self.hand.zooms
             && self.look.outline.is_none()
-            && let Some(tool) = self.look.tool.filter(|t| *t != SHAPE)
+            && let Some(tool) = self.dragged_by()
         {
             self.picking.start = None;
             // what isn't seen stays where it is

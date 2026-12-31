@@ -15,7 +15,7 @@ use orrastra_window::{Pen, Picture, Window};
 
 /// How long to wait for something that has to come. Only a test that hangs gets there: GitHub's slow machines, with other
 /// tests beside this one, took over 30 seconds for what takes one.
-pub const PATIENCE: Duration = Duration::from_secs(120);
+pub const PATIENCE: Duration = Duration::from_secs(12);
 
 fn bounds(node: &Node) -> Option<Rect> {
     let b = node.bounds()?;

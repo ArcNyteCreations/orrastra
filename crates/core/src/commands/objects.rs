@@ -27,7 +27,13 @@ pub(super) fn list() -> Vec<Command> {
             keys: &["Shift+D"],
             at: Where::View, // over the nodes it copies nodes
             words: "copy",
-            inputs: vec![objects(), by(), places::orientation(), new()],
+            inputs: vec![
+                objects(),
+                by(),
+                places::orientation(&["GLOBAL", "LOCAL", "AXES"]),
+                places::axes(),
+                new(),
+            ],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -41,7 +47,13 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Alt+D"],
             words: "copy instance clone share",
-            inputs: vec![objects(), by(), places::orientation(), new()],
+            inputs: vec![
+                objects(),
+                by(),
+                places::orientation(&["GLOBAL", "LOCAL", "AXES"]),
+                places::axes(),
+                new(),
+            ],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -277,7 +289,7 @@ pub(super) fn list() -> Vec<Command> {
                 id,
                 name,
                 ("Add", 0),
-                "Add this shape on the ground, at the 3D cursor",
+                "Add this shape on the work plane, at the 3D cursor",
                 change(super::steps::add_object),
             )
         });
@@ -295,10 +307,9 @@ pub(super) fn tidy(label: &str) -> Option<String> {
 }
 
 fn add_empty(edit: &mut Edit, args: &Args) -> Result<()> {
-    let (location, _) = edit.state.scene.cursor().unwrap_or_default();
     let object = edit.id()?;
     let mut record = Object::new(&edit.state.scene.free_label("Empty"), None);
-    record.set("location", location.into());
+    super::planes::stand_new(&edit.state.scene, &mut record, 0.0);
     record.set("display_type", args.text("type").into());
     super::collections::into_active(edit, &mut record);
     edit.put_object(&object, record);

@@ -6,11 +6,11 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use orrastra_core::{Camera, Job, SHAPE, command};
+use orrastra_core::{Camera, Job, SHAPE, Target, command};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Name, V3, Value, flipped};
-use orrastra_tools::{Held, Let};
+use orrastra_scene::{Name, Turn, V3, Value, flipped, unit, way};
+use orrastra_tools::{Held, Landing, Let, eye_in};
 use orrastra_ui::{Color, Rect, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
 
@@ -18,6 +18,7 @@ use crate::Inside;
 use crate::overlays::{HOVER, line_on_screen, on_screen};
 use crate::picking::Spot;
 use crate::side::shown_unit;
+use crate::snapping::axes_of;
 use crate::strip::line_beside;
 use crate::view::pointer;
 
@@ -84,7 +85,7 @@ impl Twins {
     const KEPT: usize = 16;
 
     /// Not on the window's thread: getting a big shape ready takes a while.
-    fn with<T>(&self, shape: &Arc<Shape>, what: impl FnOnce(&Twin) -> T) -> T {
+    pub fn with<T>(&self, shape: &Arc<Shape>, what: impl FnOnce(&Twin) -> T) -> T {
         let twin = {
             let mut all = lock(&self.0);
             let at = all.iter().position(|(s, _)| Arc::ptr_eq(s, shape));
@@ -131,6 +132,8 @@ struct Mark {
     at: V3,
     stands: Stands,
     lines: Vec<Vec<V3>>,
+    /// Out of it, and one that lies in it.
+    ways: Option<[V3; 2]>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -156,6 +159,7 @@ impl Asked {
             at,
             stands,
             lines,
+            ways: None,
         };
         let reached = match reached {
             Standing::Here(reached) => *reached,
@@ -171,7 +175,18 @@ impl Asked {
             Some((_, size)) => stripes(&self.shape, twins, eye, size, &reached, job)?,
             None => vec![],
         };
-        Ok(mark(reached.at, Stands::Here, lines))
+        let out = |sum: V3, n: &V3| std::array::from_fn(|i| sum[i] + n[i]);
+        let out = unit(reached.out.iter().fold([0.0; 3], out));
+        let cross =
+            |a: V3, b: V3| std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
+        let along = match reached.out[..] {
+            [a, b] => cross(a, b),
+            _ => reached.axes[0],
+        };
+        Ok(Mark {
+            ways: out.map(|out| [out, along]),
+            ..mark(reached.at, Stands::Here, lines)
+        })
     }
 }
 
@@ -229,55 +244,51 @@ fn stripes(
     Ok(all.into_iter().flatten().collect())
 }
 
-/// The eye of a camera in the space of a part, in points of a view this high.
-fn eye_in(camera: &Camera, part: &Part, high: f64) -> Eye {
-    let [right, up, back] = camera.axes();
-    let turn = flipped(&part.place.turn);
-    let size = high / 2.0 / if camera.flat { camera.half() } else { camera.spread };
-    let to = |v: V3, size: f64| orrastra_scene::Matrix { turn, at: [0.0; 3] }.way(v).map(|x| x * size);
-    Eye {
-        from: part.back.point(camera.eye()),
-        right: to(right, size),
-        up: to(up, size),
-        ahead: to(back, -1.0),
-        flat: camera.flat,
-    }
-}
-
 impl Spot {
     /// In points from the middle of the view.
     fn pixel(&self, at: [f64; 2]) -> [f64; 2] {
         at.map(|x| x / self.point)
     }
 
-    /// The points, edges and faces under the pointer, the likeliest first.
-    pub fn handles(&self, kinds: Kinds) -> Vec<Found> {
+    /// The objects the pointer meets or passes closely, the nearest first, and not all where there are many.
+    pub fn near(&self, slack: [f64; 2], counts: impl Fn(&Part) -> bool) -> Vec<&Arc<Part>> {
         let [from, to] = self.camera.ray(self.at);
-        let slack = self.camera.wide(REACH * self.point);
-        let hits = self.parts.hits(from, to, slack, |p| self.counts(p));
+        let hits = self.parts.hits(from, to, slack, &counts);
         let mut near: Vec<&Arc<Part>> = hits.iter().map(|(_, part)| *part).take(OBJECTS).collect();
         // an edge against what lies behind is also met from just beside the shape
-        for part in self.parts.near(from, to, slack, |p| self.counts(p)) {
+        for part in self.parts.near(from, to, slack, counts) {
             if near.len() < 2 * OBJECTS && !near.iter().any(|n| Arc::ptr_eq(n, part)) {
                 near.push(part);
             }
         }
+        near
+    }
+
+    /// Whether an object lies before a place, as it is seen from here.
+    pub fn is_before(&self, part: &Arc<Part>, at: V3) -> bool {
+        let [x, y, _] = self.camera.place(at);
+        let [from, way] = self.camera.ray([x, y]);
+        let far: f64 = (0..3).map(|i| (at[i] - from[i]) * way[i]).sum();
+        let least = far - 2.0 * self.point * self.camera.half_at(at);
+        part.hit(from, way, [0.0; 2]).is_some_and(|hit| hit < least)
+    }
+
+    /// The points, edges and faces under the pointer, the likeliest first.
+    pub fn handles(&self, kinds: Kinds) -> Vec<Found> {
+        let near = self.near(self.camera.wide(REACH * self.point), |p| self.counts(p));
         let mut all: Vec<(HandleKind, f64, Found)> = vec![];
         for part in &near {
             let Some(shape) = part.shape.shape() else { continue };
-            let eye = eye_in(&self.camera, part, 2.0 / self.point);
+            let eye = eye_in(&self.camera, [&part.place, &part.back], 2.0 / self.point);
             let found = self
                 .twins
                 .with(shape, |twin| twin.under(&eye, self.pixel(self.at), REACH, kinds));
             for one in found {
                 let at = part.place.point(one.at);
                 let [x, y, _] = self.camera.place(at);
-                let [from, way] = self.camera.ray([x, y]);
-                let far: f64 = (0..3).map(|i| (at[i] - from[i]) * way[i]).sum();
-                let least = far - 2.0 * self.point * self.camera.half_at(at);
-                let hidden = near.iter().any(|other| {
-                    !Arc::ptr_eq(other, part) && other.hit(from, way, [0.0; 2]).is_some_and(|hit| hit < least)
-                });
+                let hidden = near
+                    .iter()
+                    .any(|other| !Arc::ptr_eq(other, part) && self.is_before(other, at));
                 if !hidden {
                     let off = (x - self.at[0]).hypot(y - self.at[1]);
                     all.push((one.handle.kind, off, found_of(part, one)));
@@ -406,7 +417,7 @@ impl Inside {
 
     /// A drag that begins on a part. True when it is not for a box.
     pub(crate) fn pulls(&mut self) -> bool {
-        let part = self.grab.under_hand.take().filter(|f| f.grip.is_some());
+        let part = self.grab.under_hand.take_if(|f| f.grip.is_some());
         if part.is_some() {
             let not = "Pulling points, edges and faces is not here yet. A click picks one, a drag from beside the shape draws a box";
             self.desk.note(not);
@@ -476,6 +487,26 @@ impl Inside {
         Some(part.place.point(found.grip.as_ref()?.anchor.at))
     }
 
+    /// The axes of the part that was picked last, Z out of it.
+    pub(crate) fn normal_of(&self, parts: &Parts) -> Option<Turn> {
+        let picked = self.now.parts.last()?;
+        let handle = |m: &&Mark| {
+            let of = m.of.found.grip.as_ref().map(|g| &g.anchor.handle);
+            Some(&m.of.found.object) == picked.object.as_ref() && of == Some(&picked.handle)
+        };
+        let mark = self.grab.marks.iter().find(handle)?;
+        let part = part_of(parts, &mark.of.found.object)?;
+        let [out, along] = mark.ways?;
+        let square = flipped(&part.back.turn);
+        axes_of(&Landing {
+            at: mark.at,
+            target: Target::Face,
+            out: unit(way(&square, out)),
+            along: Some(part.place.way(along)),
+            object: None,
+        })
+    }
+
     /// Draws what is lit, and the points, edges and faces that are picked.
     pub(crate) fn handles(&mut self, ui: &mut Ui, i: usize, view: Rect, camera: &Camera, parts: &Parts) {
         let hover = self.picking.hover.clone();
@@ -530,7 +561,7 @@ impl Inside {
                 continue;
             };
             let Some(shape) = part.shape.shape() else { continue };
-            let eye = eye_in(camera, part, f64::from(view.h));
+            let eye = eye_in(camera, [&part.place, &part.back], f64::from(view.h));
             let is_face = found
                 .grip
                 .as_ref()

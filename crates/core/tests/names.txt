@@ -3,6 +3,10 @@ add_capsule
 add_capsule.type - "field_capsule"
 add_cone
 add_cone.type - "field_cone"
+add_constraint
+add_constraint.object - None
+add_constraint.to - None
+add_constraint.type - "copy_location"
 add_cube
 add_cube.type - "field_box"
 add_cylinder
@@ -12,32 +16,102 @@ add_empty.type - "PLAIN_AXES"
 add_menu
 add_node
 add_node.at - ""
+add_node.group - None
+add_node.input - None
+add_node.output - None
+add_node.socket - None
+add_node.source - None
+add_node.target - None
 add_node.type - ""
+add_note
+add_note.color - "paper"
+add_note.group - None
+add_note.rect - None
+add_note.text - ""
+add_object
+add_object.type - ""
+add_ring
 add_sphere
 add_sphere.type - "field_sphere"
+add_step
+add_step.object - None
+add_step.type - ""
 add_torus
 add_torus.type - "field_torus"
 adjust_last
 adjust_last.inputs - ""
+aim_camera
+aim_camera.aim m None
+aim_camera.camera - ""
+aim_camera.eye m None
+aim_camera.fov ° None
+aim_camera.roll ° None
+align_nodes
+align_nodes.nodes - None
+align_nodes.where - "left"
 align_to_view
 align_to_view.object - None
 align_to_view.view - None
 apply_all
+apply_all.bake_keys - False
 apply_all.objects - None
 apply_all.single_user - False
+apply_constraint
+apply_constraint.bake_keys - False
+apply_constraint.constraint - ""
+apply_constraint.object - None
 apply_location
+apply_location.bake_keys - False
 apply_location.objects - None
 apply_location.single_user - False
 apply_rotation
+apply_rotation.bake_keys - False
 apply_rotation.objects - None
 apply_rotation.single_user - False
 apply_rotation_scale
+apply_rotation_scale.bake_keys - False
 apply_rotation_scale.objects - None
 apply_rotation_scale.single_user - False
 apply_scale
+apply_scale.bake_keys - False
 apply_scale.objects - None
 apply_scale.single_user - False
+arrange_nodes
+arrange_nodes.group - None
+arrange_nodes.nodes - None
+axes_cursor
+axes_gimbal
+axes_global
+axes_normal
+axes_parent
+axes_pie
+axes_plane
+axes_view
+bake_motion
+bake_motion.objects - None
+bake_simulation
+bake_simulation.nodes - None
+bookmark_nodes
+bookmark_nodes.at - ""
+bookmark_nodes.group - None
+bookmark_nodes.name - ""
+bookmark_nodes.zoom - 1.0
+bring_in
+bring_in.groups - None
+bring_in.path - ""
+bring_in.things - None
 center_view
+change_paths
+change_paths.paths - ""
+clean_up_data
+clear_cache
+clear_constraints
+clear_constraints.objects - None
+clear_inverse
+clear_inverse.constraint - ""
+clear_inverse.object - None
+clear_keys
+clear_keys.objects - None
 clear_location
 clear_location.deltas - False
 clear_location.objects - None
@@ -46,6 +120,8 @@ clear_origin.objects - None
 clear_output
 clear_parent
 clear_parent.objects - None
+clear_parent_from_here
+clear_parent_from_here.objects - None
 clear_parent_jump
 clear_parent_jump.objects - None
 clear_rotation
@@ -54,17 +130,61 @@ clear_rotation.objects - None
 clear_scale
 clear_scale.deltas - False
 clear_scale.objects - None
+close_panel
+collect_files
+collect_files.files - None
 color_collections
 color_collections.collections - None
 color_collections.color - "None"
+color_nodes
+color_nodes.color - "none"
+color_nodes.nodes - None
+comment_nodes
+comment_nodes.comment - ""
+comment_nodes.nodes - None
 connect
 connect.input - ""
 connect.output - ""
+connect.place - None
 connect.source - ""
 connect.target - ""
+copy
+copy.objects - None
+copy_nodes
+copy_nodes.nodes - None
 copy_report
+create_asset
+create_asset.group - None
+create_asset.help - ""
+create_asset.name - ""
+create_camera
+create_camera.aim m None
+create_camera.eye m None
+create_camera.fov ° None
+create_camera.name - ""
+create_camera.object - None
+create_camera.shot - "plain"
+create_camera.use - True
+create_zone
+create_zone.at - None
+create_zone.group - None
+create_zone.input - None
+create_zone.kind - "each"
+create_zone.object - None
+create_zone.output - None
+create_zone.source - None
+create_zone.target - None
+cursor_to_active
+cursor_to_grid
+cursor_to_grid.grid - 1.0
+cursor_to_selected
+cursor_to_zero
 cut
 cut.objects - None
+cut_to_camera
+cut_to_camera.camera - ""
+cut_wires
+cut_wires.wires - ""
 delete
 delete.objects - None
 delete_collection
@@ -73,23 +193,92 @@ delete_collection_hierarchy
 delete_collection_hierarchy.collections - None
 delete_hierarchy
 delete_hierarchy.objects - None
+delete_key
+delete_key.objects - None
 delete_nodes
 delete_nodes.nodes - None
+delete_selection
+delete_selection.name - ""
+delete_setting_key
+delete_setting_key.node - None
+delete_setting_key.object - None
+delete_setting_key.param - ""
+delete_simulated_frames
+delete_workspace
+describe_asset
+describe_asset.type - ""
+describe_asset.version - 0.0
 deselect_collection
 deselect_collection.collections - None
+detach_nodes
+detach_nodes.by - [0.0, 0.0, 0.0]
+detach_nodes.nodes - None
 digits_are_pad
+direct_camera
+direct_camera.camera - ""
+direct_camera.shot - ""
 disconnect
 disconnect.input - ""
 disconnect.target - ""
+dissolve_nodes
+dissolve_nodes.nodes - None
 duplicate
+duplicate.axes ° None
+duplicate.by m [0.0, 0.0, 0.0]
 duplicate.objects - None
+duplicate.orientation - "GLOBAL"
 duplicate_linked
+duplicate_linked.axes ° None
+duplicate_linked.by m [0.0, 0.0, 0.0]
 duplicate_linked.objects - None
+duplicate_linked.orientation - "GLOBAL"
+duplicate_nodes
+duplicate_nodes.by How far from the old ones; a little when left out None
+duplicate_nodes.keep - False
+duplicate_nodes.nodes - None
+edit_asset
+edit_asset.node - None
+extend_keys
+extend_keys.how - "hold"
+extend_keys.objects - None
+extend_to_children
+extend_to_children.among - None
+extend_to_parent
+extend_to_parent.among - None
 favorites
+fetch
+fetch.mark - ""
+find_files
+find_files.folder - ""
+finish_asset_edit
+finish_asset_edit.back - False
+finish_asset_edit.group - None
+finish_asset_edit.only - False
+first_frame
+focus_camera
+focus_camera.camera - ""
+focus_camera.fstop - None
+focus_camera.on - ""
+focus_camera.pull_from - None
+focus_camera.pull_over - 18.0
+fold_nodes
+fold_nodes.nodes - None
+forget_recent
+forget_recent.path - None
+forget_startup
+forget_work_plane
+forget_work_plane.name - ""
 four_views
 frame_all
+frame_nodes
+frame_nodes.nodes - None
+frame_nodes.title - None
 frame_picked
+free_bake
+free_bake.nodes - None
+gather_windows
 geometry_to_origin
+geometry_to_origin.bake_keys - False
 geometry_to_origin.objects - None
 get_active
 get_collections
@@ -102,12 +291,15 @@ get_data.attribute - "P"
 get_data.domain - "point"
 get_data.node - None
 get_data.object - None
+get_files
+get_frame
 get_nodes
 get_nodes.names - None
 get_objects
 get_objects.names - None
 get_parts
 get_picked
+get_view_settings
 glide
 go_layout
 go_modeling
@@ -117,6 +309,9 @@ go_to_step.step - 0
 group
 group.label - ""
 group.objects - None
+group_nodes
+group_nodes.label - ""
+group_nodes.nodes - None
 help
 help.command - ""
 help_here
@@ -124,28 +319,64 @@ hide
 hide.objects - None
 hide_others
 hide_others.objects - None
+hide_sockets
+hide_sockets.nodes - None
+hold
+hold.mark - ""
+insert_key
+insert_key.objects - None
+insert_key.what - "place"
+insert_node
+insert_node.at - None
+insert_node.input - ""
+insert_node.node - ""
+insert_node.output - ""
+insert_node.source - ""
+insert_node.target - ""
 install_addon
 install_addon.path - ""
+interface_larger
+interface_normal
+interface_smaller
+invert_nodes
+invert_nodes.group - None
 isolate_collection
 isolate_collection.collection - ""
 isolate_collection.switch - "view"
 join
 join.objects - None
+keep_bakes
+keep_bakes.bakes - ""
+keep_nodes
+keep_nodes.keep - False
+keep_nodes.nodes - None
 keep_script
 keep_script.code - ""
 keep_script.name - ""
 keep_script.on - "never"
+keep_work_plane
+keep_work_plane.name - ""
+last_frame
+leave_frame
+leave_frame.nodes - None
 level_view
+link_nodes
+link_nodes.nodes - None
+link_nodes.replace - False
 link_to_collection
 link_to_collection.collection - ""
 link_to_collection.label - None
 link_to_collection.objects - None
+list_assets
+list_cameras
 list_data
 list_data.node - None
 list_data.object - None
 list_nodes
 list_objects
 list_scripts
+list_shots
+list_views
 load_scene
 load_scene.path - ""
 lock_node_param
@@ -163,15 +394,27 @@ make_links.objects - None
 make_links.what - "Shape"
 make_single_user
 make_single_user.objects - None
+maximize_panel
+measure
+measure.objects - None
+memory_and_disk
 menus
 messages
 move
+move.axes ° None
+move.base m None
 move.by m [0.0, 0.0, 0.0]
+move.facing - None
 move.objects - None
+move.orientation - "GLOBAL"
 move_collections
 move_collections.above - None
 move_collections.collections - None
 move_collections.inside - ""
+move_constraint
+move_constraint.constraint - ""
+move_constraint.object - None
+move_constraint.way - "up"
 move_nodes
 move_nodes.by - [0.0, 0.0, 0.0]
 move_nodes.nodes - None
@@ -181,51 +424,142 @@ move_to_collection.collection - ""
 move_to_collection.from - None
 move_to_collection.label - None
 move_to_collection.objects - None
+move_wires
+move_wires.input - None
+move_wires.output - None
+move_wires.place - None
+move_wires.source - None
+move_wires.target - None
+move_wires.wires - ""
+mute_constraint
+mute_constraint.constraint - ""
+mute_constraint.object - None
+mute_nodes
+mute_nodes.nodes - None
+mute_wires
+mute_wires.wires - ""
 new_collection
 new_collection.inside - None
 new_collection.label - ""
 new_scene
 new_script
+new_workspace
+new_workspace.name - ""
+next_frame
+next_key
+next_panel
+next_workspace
+number_node
+number_node.node - None
+number_node.number - 1.0
 one_view
 open_closed_script
+open_older
+open_older.path - ""
 open_practice
 open_script
 open_script.path - ""
 order_objects
 order_objects.before - None
 order_objects.objects - None
+order_wire
+order_wire.input - ""
+order_wire.output - ""
+order_wire.place - 1.0
+order_wire.source - ""
+order_wire.target - ""
 origin_to_cursor
 origin_to_cursor.align - False
+origin_to_cursor.bake_keys - False
 origin_to_cursor.objects - None
 origin_to_geometry
+origin_to_geometry.bake_keys - False
 origin_to_geometry.objects - None
+origin_to_median
+origin_to_median.bake_keys - False
+origin_to_median.objects - None
+origin_to_surface
+origin_to_surface.bake_keys - False
+origin_to_surface.objects - None
+origin_to_volume
+origin_to_volume.bake_keys - False
+origin_to_volume.objects - None
+pack_scene
+pack_scene.files - None
+pack_scene.path - ""
+panel_addons
+panel_ai
+panel_copy_to_window
+panel_nodes
+panel_objects
+panel_pin
+panel_python
+panel_settings
+panel_to_window
+panel_view
 parent
 parent.objects - None
 parent.to - None
+parent_from_here
+parent_from_here.objects - None
+parent_from_here.to - None
 parent_to_empty
 parent_to_empty.objects - None
 parent_without_inverse
 parent_without_inverse.objects - None
 parent_without_inverse.to - None
+paste
+paste.at - None
+paste.group - None
+paste.piece - ""
 pick_collections
 pick_collections.collections - None
 pick_empties
 pick_shapes
+pivot_active
+pivot_bounds
+pivot_cursor
+pivot_here
+pivot_individual
+pivot_median
+pivot_pie
+play
 preferences
+previous_frame
+previous_key
+previous_panel
 previous_view
+previous_workspace
+promote_param
+promote_param.label - None
+promote_param.node - ""
+promote_param.param - ""
+put_in_frame
+put_in_frame.by How far they go [0.0, 0.0, 0.0]
+put_in_frame.frame - None
+put_in_frame.nodes - None
+put_in_group
+put_in_group.group - ""
+put_in_group.nodes - None
 quit
 read_addons
+recover
 redo
+remove_constraint
+remove_constraint.constraint - ""
+remove_constraint.object - None
 remove_custom
 remove_custom.name - ""
 remove_custom.node - None
 remove_custom.object - None
 remove_custom.owner - None
+remove_cut
 remove_from_collection
 remove_from_collection.collections - None
 remove_from_collection.objects - None
 remove_script
 remove_script.name - ""
+remove_unused
 remove_view
 remove_view.name - ""
 rename
@@ -234,17 +568,33 @@ rename.objects - None
 rename_collection
 rename_collection.collections - None
 rename_collection.label - ""
+rename_nodes
+rename_nodes.label - ""
+rename_nodes.nodes - None
+rename_selection
+rename_selection.label - ""
+rename_selection.name - ""
 rename_view
 rename_view.label - ""
 rename_view.name - ""
+rename_workspace
+rename_workspace.name - ""
 repeat_last
+repeat_step
+repeat_step.step - 0
 reset_console
+reset_layout
+reset_layouts
+restore_undone
+revert
 roll_left
 roll_right
 rotate
 rotate.about m None
+rotate.axes ° None
 rotate.by ° [0.0, 0.0, 0.0]
 rotate.objects - None
+rotate.orientation - "GLOBAL"
 run_script
 run_script.code - ""
 run_script.keep - False
@@ -253,6 +603,10 @@ run_selection
 run_trial
 running_jobs
 save
+save.replace - False
+save_copy
+save_copy.path - ""
+save_incremental
 save_output
 save_output.path - ""
 save_scene
@@ -260,13 +614,19 @@ save_scene.path - ""
 save_script
 save_script_as
 save_script_as.path - ""
+save_selection
+save_selection.name - ""
+save_selection.objects - None
+save_startup
 save_view
 save_view.name - ""
 save_view.view - None
 scale
 scale.about m None
+scale.axes ° None
 scale.by - [1.0, 1.0, 1.0]
 scale.objects - None
+scale.orientation - "LOCAL"
 script_memory
 script_memory.limit GB 8.0
 search
@@ -275,18 +635,79 @@ select.active - None
 select.how - "new"
 select.objects - None
 select_all
+select_all.among - None
+select_all_children
+select_all_children.among - None
+select_all_nodes
+select_all_nodes.group - None
+select_box
 select_children
+select_children.among - None
 select_collection
 select_collection.collections - None
+select_downstream
+select_invert
+select_invert.among - None
+select_lasso
+select_linked
+select_linked.among - None
+select_linked.shares - "SHAPE"
 select_next
+select_no_nodes
 select_nodes
 select_nodes.how - "new"
 select_nodes.nodes - None
 select_none
+select_parent
+select_parent.among - None
 select_parts
 select_parts.how - "new"
 select_parts.parts - None
+select_pattern
+select_pattern.among - None
+select_pattern.how - "new"
+select_pattern.pattern - ""
 select_previous
+select_same_nodes
+select_same_type
+select_same_type.among - None
+select_saved
+select_saved.how - "new"
+select_saved.name - ""
+select_siblings
+select_siblings.among - None
+select_type
+select_type.among - None
+select_type.how - "new"
+select_type.type - "SOLID"
+select_upstream
+select_used
+select_used_later
+selected_to_active
+selected_to_active.objects - None
+selected_to_cursor
+selected_to_cursor.objects - None
+selected_to_grid
+selected_to_grid.grid - 1.0
+selected_to_grid.objects - None
+selected_together
+selected_together.objects - None
+separate_nodes
+separate_nodes.nodes - None
+set_channel
+set_channel.keys - None
+set_channel.node - None
+set_channel.object - None
+set_channel.param - ""
+set_colors
+set_colors.dither - None
+set_colors.exposure - None
+set_colors.gamma - None
+set_colors.look - None
+set_colors.temperature K None
+set_colors.tint - None
+set_colors.view_transform - None
+set_colors.white_balance - None
 set_cursor
 set_cursor.location m [0.0, 0.0, 0.0]
 set_cursor.rotation ° [0.0, 0.0, 0.0]
@@ -297,6 +718,32 @@ set_custom.node - None
 set_custom.object - None
 set_custom.owner - None
 set_custom.value - None
+set_expression
+set_expression.node - None
+set_expression.object - None
+set_expression.objects - None
+set_expression.param - ""
+set_expression.text - ""
+set_expression.value - None
+set_frames
+set_frames.end - None
+set_frames.fps - None
+set_frames.start - None
+set_group_sockets
+set_group_sockets.group - ""
+set_group_sockets.sockets - ""
+set_in_between
+set_in_between.in_between - "smooth"
+set_in_between.objects - None
+set_in_between.way - "auto"
+set_inverse
+set_inverse.constraint - ""
+set_inverse.object - None
+set_key
+set_key.node - None
+set_key.object - None
+set_key.param - ""
+set_key.value - None
 set_node_param
 set_node_param.how - "set"
 set_node_param.node - ""
@@ -304,6 +751,9 @@ set_node_param.objects - None
 set_node_param.override - False
 set_node_param.param - ""
 set_node_param.value - ""
+set_note
+set_note.collections - None
+set_note.note - ""
 set_object_param
 set_object_param.how - "set"
 set_object_param.object - ""
@@ -312,8 +762,17 @@ set_object_param.param - ""
 set_object_param.value - ""
 set_origin
 set_origin.at m [0.0, 0.0, 0.0]
+set_origin.bake_keys - False
 set_origin.objects - None
 set_origin.rotation ° None
+set_origins
+set_origins.bake_keys - False
+set_origins.objects - None
+set_origins.points - ""
+set_sticky_note
+set_sticky_note.note - ""
+set_sticky_note.rect - None
+set_sticky_note.text - None
 set_switch
 set_switch.children - False
 set_switch.collections - None
@@ -325,28 +784,98 @@ set_units.angle_unit - None
 set_units.length_unit - None
 set_units.separate_units - None
 set_units.unit_scale - None
+set_view_settings
+set_view_settings.settings - ""
+set_wire_dots
+set_wire_dots.dots - ""
+set_wire_dots.wires - ""
+set_work_plane
+set_work_plane.location m [0.0, 0.0, 0.0]
+set_work_plane.rotation ° [0.0, 0.0, 0.0]
 shade_color
 shade_solid
+shape_edges
+shape_faces
+shape_points
+shift_time
+shift_time.by - 0.0
 show_all
+show_all_settings
+show_all_settings.nodes - None
 show_collection_too
 show_collection_too.number - 1
 show_empties
+show_files
+show_in_folder
+show_in_folder.path - None
+show_node
+show_node.node - None
+show_node.object - None
+show_older
 show_only_collection
 show_only_collection.number - 1
+show_pictures
+show_pictures.nodes - None
+show_recent
 show_shapes
+show_unused
+simulate
+simulate.nodes - None
+simulated_frames
+simulated_frames.wait - False
+size_frame
+size_frame.frame - ""
+size_frame.rect - None
 slide_down
 slide_left
 slide_right
 slide_up
+snap_center
+snap_edge
+snap_face
+snap_face_middle
+snap_middle
+snap_moves
+snap_on_grid
+snap_origin
+snap_pie
+snap_point
+snap_sizes
+snap_square
+snap_stays_flat
+snap_steps
+snap_steps.angle ° 5.0
+snap_steps.length m 0.0
+snap_turns
+snap_turns_along
+snap_volume
+snap_with_active
+snap_with_closest
+snap_with_pivot
+split_side
+split_top
 stop_jobs
 stop_script
+stop_simulating
+swap_node
+swap_node.nodes - None
+swap_node.type - ""
+swap_panels
+theme_contrast
+theme_dark
+theme_light
+theme_system
 to_deltas
+to_deltas.bake_keys - False
 to_deltas.objects - None
 to_deltas.what - "ALL"
 toggle_addons
+toggle_ai
 toggle_axes
 toggle_counts
 toggle_grid
+toggle_keys
+toggle_local
 toggle_meter
 toggle_names
 toggle_nodes
@@ -357,10 +886,18 @@ toggle_render
 toggle_render.objects - None
 toggle_script_names
 toggle_sidebar
+toggle_snap
+toggle_still
 toggle_tools
 toggle_view
 toggle_view.objects - None
 toggle_xray
+tool_cursor
+tool_move
+tool_rotate
+tool_scale
+tool_select
+tool_shape
 turn_about_picked
 turn_as_ball
 turn_down
@@ -373,6 +910,13 @@ undo
 undo_history
 ungroup
 ungroup.objects - None
+ungroup_nodes
+ungroup_nodes.nodes - None
+unlock_all
+use_camera
+use_camera.camera - ""
+use_work_plane
+use_work_plane.name - ""
 version
 view_alone
 view_back
@@ -393,8 +937,19 @@ ways_blender
 ways_houdini
 ways_max
 ways_maya
+wholly_inside
 why_hidden
 why_hidden.object - ""
+widen_nodes
+widen_nodes.left - False
+widen_nodes.nodes - None
+widen_nodes.width - 260.0
+work_plane_to_active
+work_plane_to_cursor
+work_plane_to_face
+work_plane_to_floor
+workspace_left
+workspace_right
 xray_clearer
 xray_denser
 zoom_box

@@ -260,7 +260,9 @@ fn numbers_reach_a_tool_after_tab() {
     cubes(&mut s, &[[0.0, 0.0, 0.0]]);
     s.key("A");
     s.until(|n| n.picked.len() == 1);
-    s.key("Shift+Tab");
+    let beside = view(&s);
+    s.go([beside.right() + 60.0, beside.middle()[1]]);
+    s.key("Tab");
     assert!(s.window.ui.focus.is_some());
     s.go(view(&s).middle());
     for key in ["G", "X", "5", "Return"] {

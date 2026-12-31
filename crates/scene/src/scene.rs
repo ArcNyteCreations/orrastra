@@ -543,7 +543,16 @@ impl Scene {
 
     /// The 3D cursor: where it is, and how it is turned, in degrees. None while nobody has set it.
     pub fn cursor(&self) -> Option<(V3, V3)> {
-        let Value::Map(all) = self.top("cursor")? else {
+        self.stands("cursor")
+    }
+
+    /// The work plane, in the same way: Z points out of it. None while it is the floor.
+    pub fn plane(&self) -> Option<(V3, V3)> {
+        self.stands("plane")
+    }
+
+    fn stands(&self, name: &str) -> Option<(V3, V3)> {
+        let Value::Map(all) = self.top(name)? else {
             return None;
         };
         let get = |name| all.get(name).and_then(Value::numbers).unwrap_or_default();

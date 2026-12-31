@@ -44,7 +44,8 @@ pub use groups::GROUP;
 pub use ids::{Ids, is_id, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};
 pub use matrix::{
-    Matrix, Order, Rotation, STILL, Turn, V3, after, back, flipped, lengths, neat, stretch_of, stretched, turned,
+    Matrix, Order, Rotation, STILL, Turn, V3, after, back, flipped, lengths, minus, neat, plus, sized, stretch_of,
+    stretched, turned, unit, way,
 };
 pub use motion::{curve_shape, held_frame, motion, still_frames};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};

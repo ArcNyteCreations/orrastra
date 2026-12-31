@@ -105,6 +105,73 @@ pub(crate) fn hit(levels: &Levels, from: V3, way: V3, slack: [f64; 2]) -> Option
     best.is_finite().then_some(best)
 }
 
+/// A triangle, a line or a dot of geometry. The last point stands for those it doesn't have.
+#[derive(Clone, Copy, Debug)]
+pub struct Facet {
+    pub ends: [V3; 3],
+    pub kind: MeshKind,
+}
+
+/// So many facets near one ray are enough: more are smaller than anyone can see.
+const MOST_FACETS: usize = 4000;
+
+/// What lies around a ray, as [`hit`] has it. `out` is the way from this space to where the facets are wanted.
+pub(crate) fn facets(levels: &Levels, out: &Matrix, from: V3, way: V3, slack: [f64; 2], all: &mut Vec<Facet>) {
+    let mut next: Vec<usize> = (0..levels.patches.len().min(1)).collect();
+    while let Some(i) = next.pop() {
+        let patch = &levels.patches[i];
+        if all.len() >= MOST_FACETS || enter(from, way, slack, bounds(patch)).is_none() {
+            continue;
+        }
+        if !patch.finer().is_empty() {
+            next.extend(patch.finer());
+            continue;
+        }
+        let Ok(held) = levels.read(i) else { continue };
+        if patch.copies == 0 {
+            let ray = Ray {
+                from: std::array::from_fn(|k| (from[k] - patch.middle[k]) as f32),
+                way: way.map(|x| x as f32),
+                near: slack[0] as f32,
+                grow: slack[1] as f32,
+            };
+            corners(&held, &mut |kind, ends| {
+                let [a, b, c] = ends;
+                let near = match kind {
+                    MeshKind::Triangles => {
+                        ray.through(a, b, c).is_some()
+                            || [[a, b], [b, c], [c, a]]
+                                .iter()
+                                .any(|[a, b]| ray.passes(*a, *b).is_some())
+                    }
+                    _ => ray.passes(a, b).is_some(),
+                };
+                if near && all.len() < MOST_FACETS {
+                    let place = |p: [f32; 3]| out.point(std::array::from_fn(|k| patch.middle[k] + f64::from(p[k])));
+                    let ends = ends.map(place);
+                    all.push(Facet { ends, kind });
+                }
+            });
+            continue;
+        }
+        for group in held.groups() {
+            let thing = &*levels.things[group.thing as usize];
+            let Some(whole) = thing.bounds() else { continue };
+            for spot in &held.spots()[group.first as usize..][..group.many as usize] {
+                let there = copy_place(patch, spot, thing);
+                let Some(back) = there.back() else { continue };
+                let (own, own_way) = (back.point(from), back.way(way));
+                let long = dot(own_way, own_way).sqrt();
+                let own_way = own_way.map(|x| x / long);
+                let slack = [slack[0] * long, slack[1]];
+                if enter(own, own_way, slack, whole).is_some() {
+                    facets(thing, &out.of(&there), own, own_way, slack, all);
+                }
+            }
+        }
+    }
+}
+
 /// Whether some of it is in a wide ray from `from`, when it stands at `place`.
 pub(crate) fn is_near(levels: &Levels, place: &Matrix, from: V3, ray: &Wide) -> bool {
     let much = stretch(&place.turn);

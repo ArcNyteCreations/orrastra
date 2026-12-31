@@ -63,6 +63,14 @@ wrong way costs a reader more than no name at all.
 | answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
 | ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
+| target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
+| base, `core::Base` | What of the moved thing lands | |
+| axes, `core::Axes` | Which way X, Y and Z go for tools. Commands and Blender call it orientation | The lines through the zero point, `ViewLook::axes` |
+| gizmo | The arrows, squares and rings of a tool over the view | A handle, which is a point, an edge or a face |
+| grip, `tools::Grip` | One arrow, square or ring of the gizmo | `Grip` in `window/grab.rs`, a part of a shape |
+| work plane, `Scene::plane` | Where moves stay and new shapes stand in place of the floor | |
+| course, `field::Course` | An edge from end to end, with its middle or center | |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |
 | region, `view::Region` | A part of the view: what is in a box or a lasso | |
