@@ -18,6 +18,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
+| `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
@@ -622,6 +623,10 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Each frame goes through the camera in use then**, with the scene's cuts, and has that camera's size. A final can have one camera for all of it (*Render All Cameras* makes one final for each, all from the same simulation) or an eye of its own (*Render View*). Without a camera nothing begins.
 - **A part of a picture is made of the same paths as the whole one** (`render::Part`), to the bit: chance goes by the pixel's place in the whole. So a region can go into the file that is there, in the middle of what it shows, and *Overscan* adds around the picture without changing it. An EXR says where in the camera's picture its pixels lie.
 - **An EXR holds the light as it is**, linear with the colors of sRGB; with *Layers* also depth, the way surfaces face and the number of the object, under the names Blender gives them. PNG, TIFF and JPEG hold what the scene's view makes of it. `orrastra-render` does the same from a command line, without the two processes.
+- **A video is made of picture files that are there**, never of what is still in memory (`output::video`). So a render that ends for whatever reason has its pictures, a video can be made of them later without rendering (*Make Video*), and a drive that is full holds up the video only. It grows beside its place under a name that begins with a dot, and is moved when it is whole.
+  Each picture stays until the next one's turn comes, so with every second frame or a gap the rest keeps its speed and its place in the sound. A video of an EXR goes through the scene's view as the picture beside it does. In .mov, ProRes and DNxHR carry the number of the first frame as time code, so an editing program counts as we do.
+- **FFmpeg packs the videos, as a program of its own** in the folder `ffmpeg` beside ours: a fault in it can't take a render down. `ci/ffmpeg.sh` builds it with nothing inside but what we ask for. For tests, `ORRASTRA_FFMPEG` says where it is; on Linux the system's own does when there is none.
+- **Words are burned into what is to be looked at** (`output::words`): PNG, TIFF, JPEG and the video, never into the light of an EXR. A file says that it has them, so a video of it doesn't burn them a second time. A region that goes into a picture that is there gets none.
 
 ## Judging pictures
 
@@ -723,6 +728,21 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **The picture comes the short way** also for a step that the drag makes: once the view has the new step, only its settings change (`window/sooner.rs`). With several objects it goes the long way.
 - **What the last cut was set to is kept on this PC** (`Kept::Tools`), once a cut is kept. Bevels and corners wait for their key.
 - **A drawn outline with round corners** is the line pushed outward by the corner's size. The card does so too (`solid` in `field.slang`), and the grid of its sides reaches so much farther. *Keep inside* still goes through a mesh.
+
+## Brushes and strokes
+
+`crates/strokes`. Nothing in the program uses it yet; sculpting, paint and hair do (docs/STAGE4.md, pieces 18 to 21).
+
+- **A brush is its settings by name** (`strokes/src/settings.json`, described like those of nodes), and curves. Whoever needs more for what a dab does puts it there too, and it is kept.
+- **The hand becomes points, the points become dabs.** `Laying` takes the samples of the hand one by one: the middle of the last few, a string that pulls the brush, a curve through the places, and along it a point at each spacing, measured in meters of the world on the surface.
+  `Stroke::dabs` makes dabs of them: pressure, tilt, chance, dashes, the turn of the tip, copies. It goes by the stroke alone, so a file gives the same dabs.
+- **How quickly pictures come makes no difference,** because each sample is taken for itself, and rays ask the surface **as it was when the stroke began**. Whoever lays dabs keeps that surface until the hand lets go.
+- **What is laid stays,** but for strokes that are one thing until the hand lets go (a line, a stamp, one sized by the drag): `Laying::ready` says how many points are sure.
+- **One pass does what the strength says, at any spacing:** each dab gets its `share`, so that all that go over a place add up to 1. A point knows how far the next one was to be, as dabs lie no closer than a quarter of a pixel. `strength` is the most one stroke does to a place unless the brush accumulates, `flow` how much of it a dab lays.
+- **Round in the world, kept in the shape's space.** A stroke knows how the object was stretched when it was drawn (`Stroke::world`), so a brush is round on it and stays so.
+- **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
+- **In a file** a stroke is a map: `made` (the version of the code that makes dabs; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
+- `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
 
 ## Measuring the window
 

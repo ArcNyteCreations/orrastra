@@ -57,6 +57,12 @@ wrong way costs a reader more than no name at all.
 | cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
+| brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
+| stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
+| dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
+| touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
+| sample, `strokes::Sample` | Where the hand was at one moment, with pressure and tilt | One path of light for each pixel, in `render` |
+| share, `Dab::share` | What part of a stroke's strength falls to each dab, as they lie over each other | `store::Budget`'s |
 | strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
 | ring, `tools::Ring` | Eight commands round the pointer, and the last ones used | A row of copies all the way round |
 | guide, `tools::Guide` | A line that a tool shows over the view | |
@@ -89,6 +95,8 @@ wrong way costs a reader more than no name at all.
 | opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
 | final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
+| video, `output::Video` | One file made of a final's pictures, or of pictures that are there. `output::Frame` is one of those pictures, read | The number on the time bar; `nodes::runs::Frame` |
+| burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
@@ -256,6 +264,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Code` | A text of many lines being written or read, with colors, line numbers and its own undo |
 | `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
 | `ui::Entry` | What typing came to: a value, or a change by one |
+| `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
