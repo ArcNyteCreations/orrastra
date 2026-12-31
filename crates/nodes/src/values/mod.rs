@@ -10,8 +10,10 @@ mod functions;
 mod lists;
 mod maths;
 mod near;
+mod pictures;
 mod rotations;
 mod scene;
+mod sounds;
 mod sources;
 mod surfaces;
 mod texts;
@@ -36,8 +38,10 @@ pub(crate) const CODES: &[&[NodeCode]] = &[
     lists::CODES,
     maths::CODES,
     near::CODES,
+    pictures::CODES,
     rotations::CODES,
     scene::CODES,
+    sounds::CODES,
     sources::CODES,
     surfaces::CODES,
     texts::CODES,

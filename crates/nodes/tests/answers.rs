@@ -112,11 +112,7 @@ static DIFFERENT: LazyLock<BTreeSet<[String; 2]>> = LazyLock::new(|| {
 /// The first sources as our own nodes make them: the file has 7 digits of a number, and some answers need them all.
 static EXACT: OnceLock<Geometry> = OnceLock::new();
 
-#[test]
-fn nodes_answer_as_the_old_app() {
-    let works = Works::new(4, 1 << 30, MORE);
-    let bench = works.bench();
-    let here: BTreeSet<&str> = codes().map(|code| code.of).collect();
+fn make_exact(works: &Works) {
     let mut scene = Scene::new();
     for name in ["flat", "bent", "harder"] {
         let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
@@ -136,6 +132,14 @@ fn nodes_answer_as_the_old_app() {
         panic!("no geometry")
     };
     EXACT.get_or_init(|| Geometry::clone(made));
+}
+
+#[test]
+fn nodes_answer_as_the_old_app() {
+    let works = Works::new(4, 1 << 30, MORE);
+    let bench = works.bench();
+    let here: BTreeSet<&str> = codes().map(|code| code.of).collect();
+    make_exact(&works);
     let (mut seen, mut different) = (BTreeSet::new(), BTreeSet::new());
     let (mut checked, mut later, mut wrong) = (BTreeMap::new(), BTreeMap::new(), vec![]);
     for file in FAMILIES {
@@ -165,6 +169,71 @@ fn nodes_answer_as_the_old_app() {
     assert!(same.is_empty(), "listed as different, but they are the same: {same:?}");
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
     assert_eq!(seen.len(), here.len(), "no case for some");
+}
+
+#[test]
+fn point_code_does_what_it_did() {
+    let works = Works::new(4, 1 << 30, MORE);
+    make_exact(&works);
+    let sheet = SOURCE["sheet.geometry"]
+        .map("attributes")
+        .unwrap()
+        .map("point")
+        .unwrap();
+    let mut wrong = vec![];
+    for case in lines("../tables/point-code.jsonl") {
+        let code = text(&case, "code").unwrap();
+        // longer than code may be, and only told of in the file; names that the old app kept for itself
+        if code.ends_with(" spaces") || code == "A_x = 1" {
+            continue;
+        }
+        let mut scene = Scene::new();
+        source(&mut scene, "sheet.geometry", 10.0).unwrap();
+        let numbers = [("a", 1.5), ("b", 0.25), ("c", -2.0), ("d", 10.0)].map(|(id, x)| (id, Value::from(x)));
+        let settings = [("code", Value::from(code))].into_iter().chain(numbers);
+        let settings = settings.map(|(id, value)| (id.into(), value)).collect();
+        scene.set_node("it", Node::new("point_code", settings, [0.0; 2]));
+        wire(&mut scene, "sheet.geometry", "it.geometry");
+        let time = Time { frame: 10.0, fps: 24.0 };
+        let results = works.ask_at(&scene, time, vec![want("it")], Urgency::View);
+        let outcome = &results.all[&want("it")];
+        let check = || match (case.map("result"), &outcome.wrong) {
+            (None, Some(_)) => Ok(()),
+            (None, None) => Err(format!("the old app refused it: {:?}", case.get("refused"))),
+            (Some(_), Some(why)) => Err(why.to_string()),
+            (Some(result), None) => {
+                let Data::Geometry(made) = &outcome.data.as_ref().unwrap()[0] else {
+                    panic!("no geometry")
+                };
+                let mut known: BTreeMap<&str, &Value> = sheet.iter().map(|(name, column)| (&**name, column)).collect();
+                let changed = result.map("attributes").and_then(|all| all.map("point"));
+                known.extend(
+                    changed
+                        .iter()
+                        .flat_map(|all| all.iter())
+                        .map(|(name, column)| (&**name, column)),
+                );
+                let ours: BTreeSet<&str> = made.points.attributes.iter().map(|(name, _)| &**name).collect();
+                if !ours.iter().eq(known.keys()) {
+                    return Err(format!("it has {ours:?}, not {:?}", known.keys()));
+                }
+                known.into_iter().try_for_each(|(name, theirs)| {
+                    let Value::Map(theirs) = theirs else {
+                        panic!("no column")
+                    };
+                    let ours = made.points.get(name).unwrap();
+                    match text(theirs, "type") {
+                        Some("text") => same_texts(name, ours, theirs),
+                        _ => same_numbers(name, ours, theirs),
+                    }
+                })
+            }
+        };
+        if let Err(why) = check() {
+            wrong.push(format!("{code}: {why}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
 /// Gives what a case needs that is not here yet, or how it differs.

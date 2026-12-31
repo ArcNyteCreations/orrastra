@@ -76,12 +76,15 @@ point_math 1 ff20600f0857dfda
 point_noise 1 bd82aa122d8f1fc2
 point_remap 1 fd9694a66ab87bbb
 scatter 1 0a19c22eb5b432d4
+scene_camera 1 3fa82e00efe5dd1d
+scene_final 1 a4a81e148a4d8947
 shading_normals 1 34241259920b0513
 shape_join 1 42bd6ec2fa3ec4ad
 shape_name 1 27ab17fdc933b087
 shape_repeat 1 ea60736b78f494d5
 shape_sort 1 022fa4609665c677
 text_change 1 f1704a125ebce4e9
+text_file 1 9f9daf2f8edda820
 text_find 1 749efa1d64dd6f00
 text_format 1 7d42358c1332c7d7
 text_from_number 1 67f800d3b2a4c8d6
@@ -111,6 +114,9 @@ value_curve 1 92bfc221424e9dde
 value_gabor 1 9e04293b218e9612
 value_gradient 1 eadb6dda1b841c29
 value_group 1 dbc37ebcf5ba8c50
+value_ies 1 ac8e3b521c19f5e3
+value_image 1 3341e6a0c4101b8b
+value_image_info 1 6a6b7bedeca49a91
 value_integer_math 1 d7cc6ae23fc8851a
 value_magic 1 7bfdb9834cd9373a
 value_mapping 1 ecce52c96bdc3d6e
@@ -134,6 +140,7 @@ value_rotation 1 d4e536dda6d684e5
 value_rotation_parts 1 f88fc696f03d6221
 value_round 1 c793e008953312c9
 value_separate 1 68948a2e9871030a
+value_sound 1 b28318f0d9e52cec
 value_store 1 94e7bedaddf30ec9
 value_switch 1 ceedede38419274b
 value_time 1 6e64f35e4cab667f
@@ -144,3 +151,6 @@ value_voronoi 1 a583ac48d296ebdb
 value_wave 1 3a96f0c49b7fdc4b
 value_wavelength 1 2cad3f348c72f2d3
 value_white_noise 1 12dc6f9eaebf465e
+volume_info 1 c024001be7dcf225
+volume_sample 1 343fc87b92494ef0
+volume_slope 1 276d5f86309687d0

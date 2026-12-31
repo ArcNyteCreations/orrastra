@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Formula, Geometry, ValueKind};
 
 use super::lists::{listed, whole};
+use super::pictures::{chosen, file};
 use super::{quick, values, writing};
-use crate::{Call, Data, NodeCode, Sort};
+use crate::{Call, Data, NodeCode, Reads, Sort};
 
 pub(super) const CODES: &[NodeCode] = &[
     quick("text_change", |call| text(change(call)?)),
@@ -52,6 +53,17 @@ pub(super) const CODES: &[NodeCode] = &[
         };
         ensure!(parts.len() <= MOST, "That is too many parts");
         Ok(vec![listed(call.bench, parts, "text")?.into()])
+    }),
+    file("text_file", &[Reads::File("file")], |call| {
+        let path = chosen(call, "file")?.context("Choose a file")?;
+        ensure!(
+            std::fs::metadata(&path)?.len() <= 4 * MOST as u64,
+            "{} is too long for a text",
+            path.display()
+        );
+        let bytes = std::fs::read(&path)?;
+        let read = String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes));
+        text(read.replace("\r\n", "\n"))
     }),
     quick("text_tags", |call| {
         let (want, have) = (call.text("filter"), call.text("tags"));
