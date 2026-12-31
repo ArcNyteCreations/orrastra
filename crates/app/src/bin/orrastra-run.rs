@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_core::{Allow, Desk, Folders, LineKind, Script, Start};
+use orrastra_core::{Allow, Desk, Folders, LineKind, SIMULATE, Script, Start, simulate_here};
 
 const HELP: &str = "\
 Runs a Python script on a scene, without a window.
@@ -32,6 +32,9 @@ struct Job {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().nth(1).is_some_and(|a| a == SIMULATE) {
+        return simulate_here();
+    }
     match read(std::env::args().skip(1)).and_then(|j| j.map_or(Ok(true), run)) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),

@@ -1154,7 +1154,7 @@ impl Inside {
         let made = engine.results("view");
         let there = made.done && made.version == self.now.version;
         let surfaces = self.surfaces.get();
-        let shown = [false, true].map(|held| self.parts_version(engine.number(), surfaces.number, held));
+        let shown = [false, true].map(|held| self.parts_version(self.results_number(), surfaces.number, held));
         let shown = shown.iter().any(|of| self.parts.is_done(*of)) && !surfaces.lack(&self.parts.get(), false);
         let now = there && shown;
         if now {

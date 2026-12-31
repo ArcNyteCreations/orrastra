@@ -2,7 +2,8 @@
 //! A geometry in a few bytes: what it is made of, with the sums of its blocks in place of what is in them. So it can be kept, and
 //! found again when its blocks are there.
 //!
-//! Whoever changes what is written here raises [`FORM`]: a record of another form is no record.
+//! Whoever changes what is written here raises [`FORM`] and goes on reading form 2 and all after it: the frames of simulations are
+//! kept in them for years (`nodes/tests/runs` has one of each).
 
 use std::sync::Arc;
 
@@ -13,6 +14,8 @@ use crate::geometry::{Domain, Faces, Geometry};
 use crate::rows::{Ids, Rows};
 
 const FORM: u64 = 2;
+/// Things of things of things: a file with more could use up the stack.
+pub const MOST_LEVELS: usize = 100;
 
 impl Geometry {
     pub fn write(&self, to: &mut Vec<u8>) {
@@ -41,7 +44,19 @@ impl Geometry {
     /// The geometry that was written, and what comes behind it goes on in `from`. None when it can't be read, or a block is not
     /// there any more.
     pub fn read(from: &mut &[u8], store: &Store) -> Option<Geometry> {
-        if take(from)? != FORM {
+        Geometry::read_level(from, store, MOST_LEVELS)
+    }
+
+    /// Whether it can be read again when it was written.
+    pub fn can_be_read(&self) -> bool {
+        fn fits(geometry: &Geometry, levels: usize) -> bool {
+            levels > 0 && geometry.things.iter().all(|thing| fits(thing, levels - 1))
+        }
+        fits(self, MOST_LEVELS)
+    }
+
+    fn read_level(from: &mut &[u8], store: &Store, levels: usize) -> Option<Geometry> {
+        if levels == 0 || take(from)? != FORM {
             return None;
         }
         let mut geometry = Geometry::empty();
@@ -64,7 +79,7 @@ impl Geometry {
             closed: read_column(from, store, &geometry.faces.cuts)?,
         };
         geometry.points.get("P")?;
-        let things = (0..take(from)?).map(|_| Geometry::read(from, store).map(Arc::new));
+        let things = (0..take(from)?).map(|_| Geometry::read_level(from, store, levels - 1).map(Arc::new));
         geometry.things = things.collect::<Option<_>>()?;
         Some(geometry)
     }

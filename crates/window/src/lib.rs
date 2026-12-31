@@ -27,6 +27,7 @@ mod script;
 mod search;
 mod side;
 mod sight;
+mod simulations;
 mod thumbnail;
 mod time;
 mod view;
@@ -42,13 +43,14 @@ use orrastra_core::{
     Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Tool, Urgency, Ways,
     Where, command, commands, plain_name,
 };
-use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
+use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown, Surfaces};
 
 use crate::nodes::in_words;
+use crate::simulations::Simulation;
 
 use files::Files;
 use form::Form;
@@ -313,10 +315,14 @@ struct Told {
     facts: HashMap<Name, Arc<Facts>>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
+    /// That is only because frames are not simulated yet.
+    waits_for_frames: bool,
+    simulations: Vec<Simulation>,
 }
 
 impl Told {
-    fn of(scene: &Scene, engine: &Engine) -> Told {
+    fn of(scene: &Scene, desk: &Desk) -> Told {
+        let engine = desk.engine();
         let (view, picked) = (engine.results("view"), engine.results("picked"));
         let facts = picked.all.iter().filter_map(|(want, outcome)| {
             let facts = outcome
@@ -343,7 +349,14 @@ impl Told {
                 .filter_map(|node| short.get(node))
                 .for_each(|old| objects[usize::from(!old)] += 1);
         }
-        Told { wrong, facts, objects }
+        let waits = |wrong: &Wrong| matches!(wrong, Wrong::NotMade(_) | Wrong::Waits(_));
+        Told {
+            wrong,
+            facts,
+            objects,
+            waits_for_frames: !view.wrong.is_empty() && view.wrong.iter().all(|(_, wrong)| waits(wrong)),
+            simulations: simulations::simulations(scene, desk),
+        }
     }
 }
 
@@ -842,6 +855,12 @@ impl Inside {
         }
     }
 
+    /// Another one when there is something new in the results or in the frames of simulations.
+    fn results_number(&self) -> u64 {
+        let engine = self.desk.engine();
+        engine.number() + engine.runs().number()
+    }
+
     fn title(&self, window: u32) -> String {
         if window != 0 {
             let shown = self.layout.panels(window);
@@ -908,8 +927,8 @@ impl Inside {
             });
             self.wanted = wanted;
         }
-        let version = (number, engine.number(), time.frame.to_bits());
-        let of = (scene.clone(), engine.clone());
+        let version = (number, self.results_number(), time.frame.to_bits());
+        let of = (scene.clone(), self.desk.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
         if let Some(left) = held.filter(|left| !left.is_zero()) {
             ui.again(left.as_secs_f64());

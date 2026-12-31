@@ -84,6 +84,11 @@ impl PackFile {
         self.places.keys()
     }
 
+    /// The block that was written first: what the others are for, where that is one of them.
+    pub fn first(&self) -> Option<Sum> {
+        self.places.iter().min_by_key(|(_, p)| p.at).map(|(sum, _)| *sum)
+    }
+
     /// How many bytes a block has, when it is here.
     pub fn long(&self, sum: &Sum) -> Option<u64> {
         self.places.get(sum).map(|p| p.long)

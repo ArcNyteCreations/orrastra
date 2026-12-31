@@ -100,9 +100,13 @@ impl Inside {
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
         let [old, none] = self.told.get().objects;
         let [partly, unread] = less;
+        let [why, why_not] = match self.told.get().waits_for_frames {
+            true => ["not simulated yet"; 2],
+            false => ["a node failed", "a node failed or is not here yet"],
+        };
         let failed = [
-            (old > 0).then(|| format!("{old} shown as before: a node failed")),
-            (none > 0).then(|| format!("{none} not shown: a node failed or is not here yet")),
+            (old > 0).then(|| format!("{old} shown as before: {why}")),
+            (none > 0).then(|| format!("{none} not shown: {why_not}")),
             (unread > 0).then(|| format!("{unread} not shown: what a node made can't be drawn")),
             (partly > 0).then(|| format!("{partly} shown in part: too much for the view, or not here yet")),
         ];

@@ -333,7 +333,15 @@ pub fn by_wire(before: &Looked, now: &Looked) -> Option<Name> {
             let asset = scene.nodes().get(&id).and_then(|n| scene.asset(n));
             let inside = asset.into_iter().flat_map(|a| &a.outputs);
             let inside = inside.map(|(inner, _)| Name::from(format!("{id}/{inner}")));
-            for from in scene.wires_in(&id).map(|w| w.from.clone()).chain(inside) {
+            // Within a simulation it is also made of what came out a moment before, there and in all that it may feel.
+            let kind = scene.nodes().get(&id).map(|n| &n.kind);
+            let is_in_one = kind.is_some_and(|kind| {
+                **kind == *"sim_begin"
+                    || orrastra_nodes::codes().any(|c| *c.of == **kind && c.reads.contains(&Reads::World))
+            });
+            let ends = scene.nodes().iter().filter(|(_, n)| is_in_one && *n.kind == *"sim_end");
+            let ends = ends.map(|(end, _)| end.clone());
+            for from in scene.wires_in(&id).map(|w| w.from.clone()).chain(inside).chain(ends) {
                 if seen.insert(from.clone()) {
                     next.push(from);
                 }

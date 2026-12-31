@@ -641,7 +641,7 @@ impl Inside {
         };
         let far = zoom < FAR || cards.len() > MANY;
         if far || self.nodes.map {
-            let (version, of) = ((canvas.version, version_of(&canvas.group), 0), canvas.clone());
+            let (version, of) = ((canvas.same_since, version_of(&canvas.group), 0), canvas.clone());
             let work = move |_: &Drawn, job: &Arc<orrastra_core::Job>| sheet::draw(&of, job);
             self.nodes.sheet.keep_up(&self.desk, "Nodes", version, work);
         }

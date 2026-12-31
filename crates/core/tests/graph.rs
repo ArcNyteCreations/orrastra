@@ -67,13 +67,17 @@ fn wires(edit: &Edit) -> Vec<String> {
 }
 
 fn canvas(edit: &Edit, group: Option<&Name>) -> Canvas {
+    canvas_after(edit, group, &Canvas::default())
+}
+
+fn canvas_after(edit: &Edit, group: Option<&Name>, last: &Canvas) -> Canvas {
     let (jobs, (done, made)) = (Jobs::new(1, &Budget::new(1 << 30)), std::sync::mpsc::channel());
-    let (scene, group) = (edit.state.scene.clone(), group.cloned());
+    let (scene, group, last) = (edit.state.scene.clone(), group.cloned(), last.clone());
     jobs.start(
         "canvas",
         "canvas",
         Urgency::Window,
-        move |job| Canvas::of(&scene, 1, group.as_ref(), &Canvas::default(), job),
+        move |job| Canvas::of(&scene, 1, group.as_ref(), &last, job),
         move |canvas| done.send(canvas).unwrap(),
     );
     made.recv().unwrap().unwrap()
@@ -287,4 +291,57 @@ fn arranged_cards_lie_beside_each_other() {
         args([("nodes", Value::Text(frame)), ("by", [10.0, 0.0, 0.0].into())]),
     );
     assert!(canvas(&edit, None).card("one").unwrap().at[0] > before[0]);
+}
+
+/// While a number is dragged only what changed is looked at. Whatever is done, that gives the canvas that looking at all gives.
+#[test]
+fn a_canvas_that_goes_on_from_the_last_is_the_same() {
+    let mut edit = scene();
+    let two = || Value::from("two");
+    let set = |node: &str, param: &str, value: Value| {
+        let all = [("node", node.into()), ("param", param.into()), ("value", value)];
+        ("set_node_param", args(all))
+    };
+    let steps = [
+        set("two", "radius", 0.8.into()),
+        set("join", "mode", "union".into()),
+        (
+            "group_nodes",
+            args([("nodes", "two,join".into()), ("label", "Both".into())]),
+        ),
+        set("two", "radius", 0.9.into()),
+        set("one", "size", [1.0, 2.0, 3.0].into()),
+        ("rename_nodes", args([("nodes", two()), ("label", "Ball".into())])),
+        ("mute_nodes", args([("nodes", "join".into())])),
+        (
+            "move_nodes",
+            args([("nodes", "last".into()), ("by", [30.0, 10.0, 0.0].into())]),
+        ),
+        ("detach_nodes", args([("nodes", "two".into())])),
+        set("last", "translate", [1.0, 0.0, 0.0].into()),
+        ("delete_nodes", args([("nodes", "one".into())])),
+        set("last", "rotate", [0.0, 0.0, 9.0].into()),
+    ];
+    let shown = |c: &Canvas| {
+        let wires: Vec<_> = c.wires.iter().map(|w| (w.from, w.to, &w.dots, &w.wire)).collect();
+        let mut places: Vec<_> = c.places.iter().collect();
+        places.sort();
+        format!("{:#?}", (&c.path, &c.cards, places, wires, &c.frames, &c.notes))
+    };
+    let mut open: [Option<Name>; 2] = [None, None];
+    let mut last = [canvas(&edit, None), canvas(&edit, None)];
+    let mut quick = 0;
+    for (i, (id, given)) in steps.into_iter().enumerate() {
+        go(&mut edit, id, given);
+        if id == "group_nodes" {
+            open[1] = Some(edit.state.nodes[0].clone());
+        }
+        for (last, group) in last.iter_mut().zip(&open) {
+            let new = canvas_after(&edit, group.as_ref(), last);
+            assert_eq!(shown(&new), shown(&canvas(&edit, group.as_ref())), "step {i}, {id}");
+            quick += usize::from(std::sync::Arc::ptr_eq(&new.wires, &last.wires));
+            *last = new;
+        }
+    }
+    assert!(quick >= 10, "{quick} times only what changed was looked at");
 }

@@ -315,8 +315,8 @@ impl Scene {
             .get(node)
             .and_then(|n| self.asset(n).filter(|_| !n.muted()))
         {
-            let place = asset.kind.outputs.iter().position(|o| Some(&o.id) == out).unwrap_or(0);
-            let inside = asset.outputs.get(place);
+            let place = |out: &Name| asset.kind.outputs.iter().position(|o| o.id == *out);
+            let inside = out.map_or(Some(0), place).and_then(|i| asset.outputs.get(i));
             let inside = inside.and_then(|(id, out)| Some((self.nodes().full(&format!("{node}/{id}"))?.0, out)));
             let Some((inner, from)) = inside else { break };
             (node, out) = (inner, Some(from));

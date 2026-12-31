@@ -145,7 +145,7 @@ impl Driven {
 }
 
 /// One line of the settings.
-enum Line<'a> {
+pub(crate) enum Line<'a> {
     /// What folds a part of them.
     Head {
         id: Id,
@@ -457,6 +457,12 @@ impl Inside {
                     }
                     about.push(Line::Note(text));
                 }
+                about.extend(
+                    told.simulations
+                        .iter()
+                        .filter(|s| s.nodes.contains(id))
+                        .flat_map(|s| s.lines()),
+                );
                 lines.all.splice(before + 1..before + 1, about); // under its head
             }
             if open && lines.all() {
