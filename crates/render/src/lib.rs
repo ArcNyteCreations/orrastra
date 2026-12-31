@@ -1,4 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The picture engine of docs/STAGE3.md. So far only what judges its pictures.
+//! The picture engine: a picture from paths of light, and the only way there is to work one out. It knows shapes, materials and light as
+//! plain numbers ([`Subject`]), and nothing of scenes, windows or the 3D view.
+//!
+//! - A [`Tracer`] makes one picture on one card, work by work. Paths wait in queues on the card between their bounces; each work brings
+//!   as many of them to their next surface as fit its time.
+//! - A [`Renderer`] keeps a thread that gives a [`Tracer`] all it needs, for whoever draws a window on the same card.
+//!
+//! [`judge`] compares pictures.
+//!
+//! The programs are in `shaders`: `bounce.slang` is what happens at a surface, `rays.slang` and `walk.slang` find it.
 
 pub mod judge;
+mod material;
+mod pace;
+mod paths;
+mod placed;
+mod programs;
+mod renderer;
+mod screen;
+mod subject;
+mod surface;
+mod tables;
+mod tracer;
+mod tree;
+pub mod trials;
+
+pub use material::{Instructions, Look, Material, NITS, Noise, OpenPbr, Principled, Slot};
+pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
+pub use screen::{Lay, ToScreen};
+pub use subject::{Form, Kind, Rows, Subject, Sun, Thing, View};
+pub use surface::{ONLY_WAY, Spot, Surface, Way};
+pub use tracer::{Done, Given, Limits, Load, Pixel, Quality, Saved, Tracer};

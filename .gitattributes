@@ -4,3 +4,4 @@
 tests/old-app/answers/** linguist-generated
 *.ttf binary
 *.pack binary
+*.bin binary

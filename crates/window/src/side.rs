@@ -11,7 +11,7 @@ use orrastra_core::{
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User, Value,
-    constraint_of, is_id, lengths, object_settings, unit_settings,
+    color_settings, constraint_of, is_id, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -424,6 +424,13 @@ impl Inside {
                 "Units",
                 unit_settings().iter().collect(),
                 true,
+            );
+            self.part(
+                &mut lines,
+                Of::Scene(&scene),
+                "Color Management",
+                color_settings().iter().collect(),
+                false,
             );
         }
         // Where it is comes first, then its shape, then what is changed less often.
@@ -1009,7 +1016,7 @@ impl Inside {
             }
             Of::Object(_, object) => object.setting(&s.id),
             Of::Rule(.., c) => c.setting(&s.id),
-            Of::Scene(scene) => return Some(scene.unit_setting(s).clone()),
+            Of::Scene(scene) => return Some(scene.own_setting(s)),
             Of::Custom(_, all) => all.iter().find(|(own, _)| own.id == s.id).map(|(_, value)| value),
             Of::Addon(addon) => addon.set.get(&s.id),
         };
@@ -1062,14 +1069,14 @@ impl Inside {
             }
             Of::Scene(_) => {
                 for (i, param) in params.iter().enumerate() {
-                    let s = unit_settings().iter().find(|s| s.id == *param);
+                    let s = unit_settings().iter().chain(color_settings()).find(|s| s.id == *param);
                     let value = match (how, &value) {
                         ("default", _) => s.map_or(Value::Null, |s| s.default.clone()),
                         (_, Value::List(l)) => l.get(i).cloned().unwrap_or(Value::Null),
                         _ => value.clone(),
                     };
                     self.desk.ask(Ask {
-                        id: "set_units".into(),
+                        id: sets_own(param).into(),
                         args: [(param.clone(), value)].into_iter().collect(),
                         drag,
                     });
@@ -1943,6 +1950,14 @@ enum Do {
     Help,
 }
 
+/// The command that changes one of the scene's own settings.
+fn sets_own(id: &str) -> &'static str {
+    match color_settings().iter().any(|s| *s.id == *id) {
+        true => "set_colors",
+        false => "set_units",
+    }
+}
+
 /// The line of a script that gives a setting the value it has.
 fn script_of(of: Of, s: &Setting, now: &Value) -> Option<String> {
     let text = |n: &Name| Value::Text(n.clone());
@@ -1953,7 +1968,7 @@ fn script_of(of: Of, s: &Setting, now: &Value) -> Option<String> {
         Of::Node(..) => ("set_node_param", set("node")),
         Of::Scene(_) => {
             let args = [(s.id.clone(), now.clone())].into_iter().collect();
-            return Some(line(command("set_units")?, &args));
+            return Some(line(command(sets_own(&s.id))?, &args));
         }
         Of::Custom(object, _) => {
             let whose = object.map(|o| ("object".into(), text(o)));

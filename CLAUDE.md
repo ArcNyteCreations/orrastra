@@ -31,6 +31,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/app` | The program, `orrastra.exe` |
 | `crates/gpu` | The graphics card: one Vulkan device for the window and the 3D view. Knows no window toolkit |
 | `crates/scene` | A scene and its files. Nothing in a file is ever lost |
+| `crates/color` | From light to the colors of a screen: views, exposure, HDR. Knows no card and no scene |
 | `crates/jobs` | The workers: long work beside the window |
 | `crates/store` | Data in blocks, in memory or on disk |
 | `crates/geometry` | Points, faces and curves as columns, and formulas over them |
@@ -40,7 +41,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/tools` | The frame around every tool: a tool is data around a command. Knows no window; no tool uses it yet |
 | `crates/mcp` | What stands between an AI and the app: the program AI programs start, and the walled-in Python for their scripts |
 | `crates/view` | The 3D view, drawn into an image. Knows no toolkit |
-| `crates/render` | The picture engine. So far only `judge`: compares pictures by numbers, and makes blind pairs (`orrastra-judge`) |
+| `crates/render` | The picture engine: paths of light on the card, on a thread of its own. `judge` compares pictures by numbers and makes blind pairs (`orrastra-judge`). Knows no scene files and no toolkit |
 | `crates/ui` | Our own toolkit: text, fields, menus, icons. Knows nothing of scenes |
 | `crates/window` | Everything inside our window. Tests use it without a screen (`tests/stage`) |
 | `assets` | Fonts and icons, with their licences |

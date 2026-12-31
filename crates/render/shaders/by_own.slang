@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The steps of a render that ask rays, by our own walk, on cards without ray hardware.
+import bounce;
+import engine;
+import walk;
+
+[[vk::push_constant]] Told told;
+
+[shader("compute")] [numthreads(64, 1, 1)]
+void bounce(uint i : SV_DispatchThreadID) { one_bounce<OwnWalk>(told, i); }
+
+[shader("compute")] [numthreads(8, 8, 1)]
+void glance(uint2 at : SV_DispatchThreadID) { one_glance<OwnWalk>(told, at); }
