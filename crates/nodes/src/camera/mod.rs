@@ -15,8 +15,8 @@ use orrastra_geometry::{Formula, Geometry, ValueKind};
 use orrastra_scene::{Kind, Map, Matrix, Name, Node, NodeKind, Scene, Time, Value};
 
 pub use optics::{Lens, fisheye_polynomial, shutter_curve};
-pub use path::{FIRST, Path, Shot, Stage};
 pub(crate) use path::{Chain, long_enough};
+pub use path::{FIRST, Path, Shot, Stage};
 pub use shots::{Around, READY_SHOTS, ReadyShot, Step as ShotStep};
 
 use crate::channels::places;
@@ -69,14 +69,26 @@ fn staged(call: &Call) -> Result<Vec<Data>> {
     }
     let mut settings = call.settings.to_vec();
     for (setting, value) in call.kind.settings.iter().zip(&mut settings) {
-        let input = call.kind.inputs.iter().find(|i| i.id == setting.id && &*i.carries == "value");
+        let input = call
+            .kind
+            .inputs
+            .iter()
+            .find(|i| i.id == setting.id && &*i.carries == "value");
         if let Some(wired) = input.and_then(|i| call.any(&i.id)) {
-            *value = one_value(&wired, &setting.kind)
-                .with_context(|| format!("{} takes one value for the whole camera, not one for each point", setting.name))?;
+            *value = one_value(&wired, &setting.kind).with_context(|| {
+                format!(
+                    "{} takes one value for the whole camera, not one for each point",
+                    setting.name
+                )
+            })?;
         }
     }
     let track = match call.kind.inputs.iter().any(|i| &*i.id == "track") {
-        true => call.geometries("track").next().map(|track| line(call, track)).transpose()?,
+        true => call
+            .geometries("track")
+            .next()
+            .map(|track| line(call, track))
+            .transpose()?,
         false => None,
     };
     let stage = Stage {
@@ -136,7 +148,10 @@ fn check(stage: &Stage) -> Result<()> {
         "camera_move" => {
             let kind = stage.word("move");
             let grows = matches!(kind, "zoom" | "dolly zoom" | "rack focus");
-            ensure!(!grows || stage.number("amount") > 0.0, "A {kind} needs an Amount above 0");
+            ensure!(
+                !grows || stage.number("amount") > 0.0,
+                "A {kind} needs an Amount above 0"
+            );
         }
         "camera_stereo" => {
             let fits = !stage.on("pole_merge") || stage.number("pole_from") <= stage.number("pole_to");
@@ -159,7 +174,10 @@ fn camera(call: &Call) -> Result<Vec<Data>> {
         _ => None,
     });
     let chains: Vec<Chain> = chains.collect();
-    ensure!(!chains.is_empty(), "Wire a camera into it. A camera begins with Camera Body");
+    ensure!(
+        !chains.is_empty(),
+        "Wire a camera into it. A camera begins with Camera Body"
+    );
     let set = path::Set {
         many,
         aspect: aspect(scene, call.setting("width"), call.setting("height")),
@@ -232,7 +250,11 @@ pub struct Camera<'a> {
 /// The cameras of a scene that have something wired in, by their names.
 pub fn cameras(scene: &Scene) -> Vec<Camera<'_>> {
     let mut all = vec![];
-    for (id, node) in scene.nodes().iter().filter(|(_, node)| *node.kind == *CAMERA && !node.muted()) {
+    for (id, node) in scene
+        .nodes()
+        .iter()
+        .filter(|(_, node)| *node.kind == *CAMERA && !node.muted())
+    {
         if scene.wires_in(id).all(|wire| wire.muted()) {
             continue;
         }
@@ -254,7 +276,9 @@ pub fn cameras(scene: &Scene) -> Vec<Camera<'_>> {
 pub fn in_use(scene: &Scene, frame: f64) -> Option<Name> {
     let known = cameras(scene);
     let render = scene.top("render").and_then(Value::map)?;
-    let active = render.text("active_camera").and_then(|id| known.iter().find(|c| c.id == id));
+    let active = render
+        .text("active_camera")
+        .and_then(|id| known.iter().find(|c| c.id == id));
     let has_own = render.map("camera").is_some_and(|camera| !camera.is_empty());
     let active = match &known[..] {
         [only] if active.is_none() && !has_own => only, // nothing else to look through

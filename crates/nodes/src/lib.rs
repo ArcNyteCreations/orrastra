@@ -107,6 +107,12 @@ pub struct Attribute {
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     let all = points::CODES.iter().chain(values::CODES).copied();
-    all.chain([camera::CODES, moves::CODES, shapes::CODES, zones::CODES, simulations::CODES])
-        .flatten()
+    all.chain([
+        camera::CODES,
+        moves::CODES,
+        shapes::CODES,
+        zones::CODES,
+        simulations::CODES,
+    ])
+    .flatten()
 }

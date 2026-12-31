@@ -67,7 +67,8 @@ void make(uint i : SV_DispatchThreadID)
     }
     Chance chance = chance_of(pixel, sample, e.seed);
     float time = chance.two(0, IN_SHUTTER).x;
-    Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), time);
+    float share;
+    Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time, share);
     Path p = {};
     p.pixel = pixel.x | (pixel.y << 16);
     p.sample_state = sample;
@@ -77,7 +78,7 @@ void make(uint i : SV_DispatchThreadID)
     p.far = a.far;
     p.wide = pack_wide(float2(a.wide, a.grows));
     p.time_wave = uint(time * 65535.0);
-    p.through = 1.0;
+    p.through = share;
     p.thing = NONE;
     uint path = e.free[in_ring(e, c.make_from + i)];
     e.paths[path] = p;

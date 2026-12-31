@@ -69,7 +69,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     Surface surface = surface_at(s, spot);
     if (gives_out)
     {
-        given.depth = dot(t.at - e.view.at, -e.view.back);
+        given.depth = on_picture(e.view, e.pixels.size, t.at).z;
         given.facing = pack_way16(spot.up);
         given.color = pack_color(surface.color);
         given.shine = 0;
@@ -174,7 +174,8 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     at.y += told.rows.x;
     if (any(at >= e.pixels.size)) return;
     Subject* s = &e.subject;
-    Asked a = camera_ray(e.view, e.pixels.size, at, 0.5, 0.0);
+    float share;
+    Asked a = camera_ray(e.view, e.pixels.size, at, 0.5, 0.5, 0.0, share);
     Met met;
     Stand stand;
     W.meet(s, a, met, stand);
@@ -187,5 +188,5 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
         Surface surface = surface_at(s, spot);
         light = surface.color * light * (0.4 + 0.2 * up.z) + gives(surface, spot, s.sun) * s.sunlight;
     }
-    pictures[e.picture][at] = float4(light, 1.0);
+    pictures[e.picture][at] = float4(light * share, 1.0);
 }

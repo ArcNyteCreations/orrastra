@@ -4,6 +4,7 @@
 //! is drawn as triangles, lines and dots, its copies all at once.
 
 mod body;
+mod camera;
 mod crowd;
 mod engine;
 mod making;
@@ -14,6 +15,7 @@ mod small;
 mod surfaces;
 mod viewer;
 
+pub use camera::through;
 pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed};
 pub use pick::Region;
 pub use small::{Small, reach, small};

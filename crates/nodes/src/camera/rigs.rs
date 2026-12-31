@@ -37,7 +37,12 @@ fn spring_step(pace: f64, damping: f64, h: f64) -> [f64; 4] {
     let swing = pace * (1.0 - damping * damping).sqrt();
     let (q, c, s) = ((-damping * pace * h).exp(), (swing * h).cos(), (swing * h).sin());
     let k = damping * pace / swing;
-    [q * (c + k * s), q * s / swing, -q * pace * pace / swing * s, q * (c - k * s)]
+    [
+        q * (c + k * s),
+        q * s / swing,
+        -q * pace * pace / swing * s,
+        q * (c - k * s),
+    ]
 }
 
 /// Goes after `goal` like a weight on a spring that takes about `seconds` to catch up. With a damping of 1 it arrives without passing,
@@ -92,11 +97,7 @@ pub fn looking(eye: &[Vector], target: &[Vector], roll: &[f64]) -> Vec<Axes> {
         }
         let (right, up) = (side, cross(back, side));
         let (s, c) = roll[i].sin_cos();
-        [
-            plus(times(right, c), up, s),
-            plus(times(up, c), right, -s),
-            back,
-        ]
+        [plus(times(right, c), up, s), plus(times(up, c), right, -s), back]
     };
     (0..eye.len()).map(&mut one).collect()
 }
@@ -157,7 +158,15 @@ pub struct Operator {
 impl Operator {
     /// Where the camera looks when this operator keeps `seen` in the picture. `aim` is where it would look without one, `angle` how
     /// much it sees from bottom to top, in radians.
-    pub fn follow(&self, eye: &[Vector], aim: &[Vector], seen: &[Vector], angle: &[f64], aspect: f64, fps: f64) -> Vec<Vector> {
+    pub fn follow(
+        &self,
+        eye: &[Vector],
+        aim: &[Vector],
+        seen: &[Vector],
+        angle: &[f64],
+        aspect: f64,
+        fps: f64,
+    ) -> Vec<Vector> {
         let many = eye.len();
         let each = |one: &dyn Fn(usize) -> Vector| (0..many).map(one).collect::<Vec<_>>();
         let pace = each(&|i| match i {
@@ -190,7 +199,10 @@ impl Operator {
         });
         // the spring turns and tilts, so that a pan stays level and one past the back goes on
         let turn = unwrapped(held.iter().map(|v| v[1].atan2(v[0])));
-        let angles = turn.iter().zip(&held).map(|(turn, v)| [*turn, v[2].clamp(-1.0, 1.0).asin()]);
+        let angles = turn
+            .iter()
+            .zip(&held)
+            .map(|(turn, v)| [*turn, v[2].clamp(-1.0, 1.0).asin()]);
         let damping: Vec<f64> = self.overshoot.iter().map(|o| 1.0 - 0.8 * o).collect();
         let angles = sprung(&angles.collect::<Vec<_>>(), &self.speed, &damping, fps);
         each(&|i| {
@@ -290,7 +302,8 @@ impl Thump {
         const FAR: Jolt = [0.01, 0.015, 0.008, 0.012, 0.009, 0.006];
         std::array::from_fn(|k| {
             let tones = self.tones.iter();
-            let all = tones.map(|(pitch, strong, fades)| strong[k] * (TAU * pitch[k] * seconds).sin() * (-seconds / fades).exp());
+            let all = tones
+                .map(|(pitch, strong, fades)| strong[k] * (TAU * pitch[k] * seconds).sin() * (-seconds / fades).exp());
             FAR[k] * all.sum::<f64>()
         })
     }

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use orrastra_gpu::{Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{
-    Form, Heard, Limits, Material, Order, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, Tracer, View,
+    Bend, Form, Heard, Limits, Material, Order, Projection, Quality, Renderer, Saved, Shown, Subject, Sun, Thing,
+    Tracer, View,
 };
 
 use exact::Exact;
@@ -169,6 +170,78 @@ fn every_ray_ends_and_meets_what_is_there() {
                 "{name}: {} pixels are wrong: {:?}",
                 wrong.len(),
                 &wrong[..wrong.len().min(5)]
+            );
+        }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Through every kind of camera each pixel shows what is there, and as much light arrives as the lens lets through.
+#[test]
+fn every_kind_of_camera_shows_what_is_there() {
+    let card = card();
+    let size = [64, 48];
+    let (subject, eye) = trials::yard().unwrap();
+    let nothing = Subject {
+        sky: [1.0; 3],
+        ..Default::default()
+    };
+    let mut tracer = Tracer::new(&card, SMALL).unwrap();
+    tracer.ready().unwrap();
+    let of = |kind| View { kind, ..eye };
+    let bend = Bend {
+        round: [0.15, -0.03, 0.01],
+        decentre: [0.01, -0.02],
+        uneven: [0.05, -0.03],
+    };
+    let numbers = [0.0, 1.1, 0.0, -0.05, 0.0];
+    let pi = std::f64::consts::PI;
+    for view in [
+        View {
+            shift: [0.2, -0.1],
+            pixel: 1.5,
+            falloff: 1.0,
+            bend,
+            ..eye
+        },
+        View {
+            clip: [6.0, 9.0],
+            ..eye
+        },
+        of(Projection::Flat { half: 4.0, before: 3.0 }),
+        of(Projection::Globe {
+            up: [-pi / 2.0, pi / 2.0],
+            round: [-pi, pi],
+        }),
+        of(Projection::CubeFace),
+        of(Projection::MirrorBall),
+        of(Projection::Fisheye { sees: 3.0 }),
+        of(Projection::FisheyeLens { sees: 3.4, long: 0.6 }),
+        of(Projection::FisheyeMeasured { sees: 2.0, numbers }),
+        of(Projection::Cylinder {
+            round: [-pi, pi],
+            heights: [-1.0, 0.5],
+        }),
+    ] {
+        tracer.begin(&subject, false, &view, size, quality(1), None).unwrap();
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        let shows = given.iter().filter(|g| g.thing != u32::MAX).count();
+        assert!(shows > 200, "{view:?} shows only {shows}");
+        let wrong = Exact::of(&subject).wrong(&view, size, &given);
+        assert!(
+            wrong.is_empty(),
+            "{view:?}: {} pixels are wrong: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(5)]
+        );
+        tracer.begin(&nothing, false, &view, size, quality(1), None).unwrap();
+        for (i, got) in light(&mut tracer).into_iter().enumerate() {
+            let pixel = [i as u32 % size[0], i as u32 / size[0]];
+            let wants = view.ray(size, exact::first_place(pixel)).map_or(0.0, |r| r.share);
+            assert!(
+                (f64::from(got[0]) - wants).abs() < 1e-3,
+                "{view:?} {pixel:?}: {got:?}, not {wants}"
             );
         }
     }

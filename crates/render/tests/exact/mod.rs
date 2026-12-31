@@ -3,7 +3,7 @@
 //! one along a single stretch.
 
 use orrastra_field::Packed;
-use orrastra_render::{Given, Subject, View};
+use orrastra_render::{Given, Projection, Subject, View};
 
 type P = [f64; 3];
 
@@ -98,15 +98,27 @@ impl Exact {
         let mut wrong = vec![];
         for (i, given) in given.iter().enumerate() {
             let pixel = [i as u32 % size[0], i as u32 / size[0]];
-            let inside = in_first_pixel(pixel);
+            let first_place = first_place(pixel);
             let ray = |dx: f64, dy: f64| {
-                let on: [f64; 2] = std::array::from_fn(|k| {
-                    let p = f64::from(pixel[k]) + inside[k] + [dx, dy][k];
-                    (2.0 * p - f64::from(size[k])) / f64::from(size[1]) * view.half
-                });
-                let [right, up, back] = view.axes;
-                let way: P = std::array::from_fn(|k| right[k] * on[0] - up[k] * on[1] - back[k]);
-                self.meet(view.at, way) // so long that how far is how deep
+                let place = std::array::from_fn(|k| first_place[k] + [dx, dy][k]);
+                let Some(ray) = view.ray(size, place) else {
+                    return vec![]; // the picture shows nothing here
+                };
+                // so long that how far is how deep
+                let long = match view.kind {
+                    Projection::Eye { .. } | Projection::Flat { .. } => -1.0 / dot(ray.way, view.axes[2]),
+                    _ => 1.0,
+                };
+                let mut all = self.meet(ray.from, ray.way.map(|x| x * long));
+                all.retain(|(s, _)| s[1] > ray.near / long && s[0] < ray.far / long);
+                let before = match view.kind {
+                    Projection::Flat { before, .. } => before,
+                    _ => 0.0,
+                };
+                for (s, _) in &mut all {
+                    *s = [s[0].max(ray.near / long) - before, s[1] - before];
+                }
+                all
             };
             let first = |stretches: &[([f64; 2], u32)]| {
                 let near = stretches.iter().min_by(|a, b| a.0[0].total_cmp(&b.0[0]));
@@ -185,8 +197,8 @@ impl Solid {
     }
 }
 
-/// Where in its pixel the first sample of a picture with seed 0 lies: shaders/random.slang once more.
-fn in_first_pixel(pixel: [u32; 2]) -> [f64; 2] {
+/// Where on the picture the first sample of this pixel lies, with seed 0: shaders/random.slang once more.
+pub fn first_place(pixel: [u32; 2]) -> [f64; 2] {
     let mix = |mut x: u32| {
         x ^= x >> 16;
         x = x.wrapping_mul(0x7feb_352d);
@@ -218,9 +230,9 @@ fn in_first_pixel(pixel: [u32; 2]) -> [f64; 2] {
         }
         column ^= column >> 1;
     }
-    [
+    let inside = [
         scramble(i.reverse_bits(), mix2(purpose, 1)),
         scramble(y, mix2(purpose, 2)),
-    ]
-    .map(|x| f64::from(x) / 4_294_967_296.0)
+    ];
+    std::array::from_fn(|k| f64::from(pixel[k]) + f64::from(inside[k]) / 4_294_967_296.0)
 }

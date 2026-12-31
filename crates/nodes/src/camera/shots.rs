@@ -121,7 +121,10 @@ pub const READY_SHOTS: &[ReadyShot] = &[
         room: 1.7,
         nodes: &[
             SUBJECT,
-            ("camera_move", r#"{"move":"push in","amount":"$away*0.4","length":96.0}"#),
+            (
+                "camera_move",
+                r#"{"move":"push in","amount":"$away*0.4","length":96.0}"#,
+            ),
         ],
         ..PLAIN
     },
@@ -313,8 +316,15 @@ fn neat(x: f64) -> f64 {
 impl ReadyShot {
     /// The types of its nodes, from the body to the camera.
     pub fn kinds(&self) -> impl Iterator<Item = &'static str> {
-        let more = self.nodes.iter().map(|(kind, _)| *kind).filter(|kind| *kind != "camera_lens");
-        ["camera_body", "camera_lens"].into_iter().chain(more).chain([super::CAMERA])
+        let more = self
+            .nodes
+            .iter()
+            .map(|(kind, _)| *kind)
+            .filter(|kind| *kind != "camera_lens");
+        ["camera_body", "camera_lens"]
+            .into_iter()
+            .chain(more)
+            .chain([super::CAMERA])
     }
 
     pub fn size(&self) -> Option<[u32; 2]> {

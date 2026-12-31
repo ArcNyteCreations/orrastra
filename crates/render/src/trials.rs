@@ -6,7 +6,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step};
 
-use crate::subject::{Form, Material, Rows, Subject, Sun, Thing, View};
+use crate::View;
+use crate::subject::{Form, Material, Rows, Subject, Sun, Thing};
 
 /// A block around its middle, from half its sides.
 pub fn block(half: [f32; 3]) -> Solid {
@@ -57,12 +58,7 @@ pub fn look(at: [f64; 3], to: [f64; 3], half: f64) -> View {
     };
     let back = unit(std::array::from_fn(|k| at[k] - to[k]));
     let right = unit(across([0.0, 0.0, 1.0], back));
-    View {
-        at,
-        axes: [right, across(back, right), back],
-        half,
-        flat: None,
-    }
+    View::plain(at, [right, across(back, right), back], half)
 }
 
 const NOON: Sun = Sun {

@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow};
 use orrastra_gpu::{Card, Format, Image};
 
+use crate::camera::View;
 use crate::programs::Rest;
-use crate::subject::{Subject, View};
+use crate::subject::Subject;
 use crate::tracer::{Done, Limits, Load, Quality, Saved, Tracer};
 
 /// The sums come down to main memory this often: so much a lost card costs.

@@ -577,7 +577,9 @@ impl Plan {
                 None if scene.nodes().get(&wire.from).is_none() && !to.inputs[into].keeps_places() => continue,
                 None => 0,
             };
-            let Some((from, out)) = self.through_cameras(&wire.from, out) else { continue };
+            let Some((from, out)) = self.through_cameras(&wire.from, out) else {
+                continue;
+            };
             if to.inputs[into].many || all.iter().all(|(i, ..)| *i != into) {
                 all.push((into, from, out));
             }
@@ -796,7 +798,12 @@ impl Plan {
             if by_node.is_some() {
                 (time, frames) = (Some(now), Frames::NONE);
             }
-            if !scene.top("markers").and_then(Value::list).unwrap_or_default().is_empty() {
+            if !scene
+                .top("markers")
+                .and_then(Value::list)
+                .unwrap_or_default()
+                .is_empty()
+            {
                 frames = Frames::NONE; // one of them may cut to another camera
             }
         }

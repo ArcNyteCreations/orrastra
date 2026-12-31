@@ -176,10 +176,15 @@ pub fn shutter_curve(text: &str) -> Result<Vec<[f64; 2]>> {
     for part in parts(text) {
         let pair = part.split_once(':').map(|(t, open)| [t.parse(), open.parse()]);
         let Some([Ok(time), Ok(open)]) = pair else {
-            anyhow::bail!("A shutter curve is written as pairs of time and how open it is, such as 0:0 0.5:1 1:0, not {part}");
+            anyhow::bail!(
+                "A shutter curve is written as pairs of time and how open it is, such as 0:0 0.5:1 1:0, not {part}"
+            );
         };
         let fits = (0.0..=1.0).contains(&time) && (0.0..f64::INFINITY).contains(&open);
-        ensure!(fits, "The times of a shutter curve go from 0 to 1, and how open it is from 0 up");
+        ensure!(
+            fits,
+            "The times of a shutter curve go from 0 to 1, and how open it is from 0 up"
+        );
         all.push([time, open]);
     }
     ensure!(all.len() != 1, "A shutter curve needs two points or more");
@@ -204,5 +209,6 @@ pub fn fisheye_polynomial(text: &str) -> Result<Option<[f64; 5]>> {
 
 /// What a text lists, with spaces or commas between.
 pub(super) fn parts(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| c == ',' || c.is_whitespace()).filter(|part| !part.is_empty())
+    text.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
 }

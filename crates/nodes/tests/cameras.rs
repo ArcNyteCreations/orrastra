@@ -64,7 +64,11 @@ fn scene_of(case: &Map) -> Scene {
             wire(&mut scene, &format!("{last}.camera"), &format!("{name}.camera"));
         }
         if let Some(track) = case.map("track").filter(|_| &**kind == "camera_rig") {
-            let track = Node::new(track.text("type").unwrap(), track.map("params").unwrap().clone(), [0.0; 2]);
+            let track = Node::new(
+                track.text("type").unwrap(),
+                track.map("params").unwrap().clone(),
+                [0.0; 2],
+            );
             scene.set_node("track", track);
             wire(&mut scene, "track.geometry", &format!("{name}.track"));
         }
@@ -115,7 +119,12 @@ fn as_theirs(shot: &Shot, theirs: &Map, off: f64) -> Result<(), String> {
     same("eye", &shot.eye, &vector("eye"), off)?;
     same("target", &shot.target, &vector("target"), off)?;
     same("up", &shot.up, &vector("up"), off)?;
-    same("fov", &[shot.angle], &[theirs.get("fov").unwrap().number().unwrap()], off)?;
+    same(
+        "fov",
+        &[shot.angle],
+        &[theirs.get("fov").unwrap().number().unwrap()],
+        off,
+    )?;
     let size = theirs.get("size").map(|s| s.numbers::<2>().unwrap());
     if shot.size.map(|s| s.map(f64::from)) != size {
         return Err(format!("size is {:?}, not {size:?}", shot.size));
@@ -185,7 +194,12 @@ fn set(scene: &mut Scene, node: &str, setting: &str, value: Value) {
 #[test]
 fn a_camera_goes_with_the_scene() {
     let works = Works::new(2, 1 << 30, &[]);
-    let line = |name: &str| lines().into_iter().find(|l| l.text("case").is_some_and(|c| **c == *name)).unwrap();
+    let line = |name: &str| {
+        lines()
+            .into_iter()
+            .find(|l| l.text("case").is_some_and(|c| **c == *name))
+            .unwrap()
+    };
     let mut scene = scene_of(&line("tripod after the mover"));
     let first = shot(&works, &scene, 24.0).unwrap();
     assert!((first.eye[0] - 2.0).abs() < 1e-9);
@@ -194,7 +208,11 @@ fn a_camera_goes_with_the_scene() {
     mover.take("action");
     mover.set("location", [1.0, 0.0, 0.0].into());
     scene.set_object("one", mover);
-    assert_eq!(shot(&works, &scene, 24.0).unwrap().eye, [0.0, -6.0, 1.6], "it stands still now");
+    assert_eq!(
+        shot(&works, &scene, 24.0).unwrap().eye,
+        [0.0, -6.0, 1.6],
+        "it stands still now"
+    );
 
     // a second camera goes on where the first one ends
     let roll = [("move", "roll".into()), ("amount", 30.0.into()), ("length", 0.0.into())];
@@ -217,7 +235,10 @@ fn a_camera_goes_with_the_scene() {
     assert_eq!(eye_and_up(&scene, 30.0), [0.0, 0.0]);
     let cut = r#"[{"frame":20,"name":"Second","note":""}]"#;
     scene.set_top("markers", Value::read(cut).unwrap());
-    assert!((eye_and_up(&scene, 30.0)[1] + 0.5).abs() < 1e-6, "rolled by 30 degrees after the cut");
+    assert!(
+        (eye_and_up(&scene, 30.0)[1] + 0.5).abs() < 1e-6,
+        "rolled by 30 degrees after the cut"
+    );
     assert_eq!(eye_and_up(&scene, 10.0)[1], 0.0, "not before it");
     set(&mut scene, "n0", "position", [3.0, -6.0, 1.6].into());
     assert_eq!(eye_and_up(&scene, 30.0)[0], 3.0);
@@ -250,11 +271,14 @@ fn ready_shots_stand_where_the_old_app_put_them() {
             let settings = theirs.map("params").unwrap();
             let mut same = *ours.0 == **theirs.text("type").unwrap() && ours.1.len() == settings.len();
             for (id, value) in settings.iter() {
-                same &= ours.1.get(id).is_some_and(|ours| match (ours.numbers::<3>(), ours.number()) {
-                    (Some(ours), _) => self::same(id, &ours, &value.numbers::<3>().unwrap(), 1.1e-3).is_ok(),
-                    (_, Some(ours)) => self::same(id, &[ours], &[value.number().unwrap()], 1.1e-4).is_ok(),
-                    _ => ours == value,
-                });
+                same &= ours
+                    .1
+                    .get(id)
+                    .is_some_and(|ours| match (ours.numbers::<3>(), ours.number()) {
+                        (Some(ours), _) => self::same(id, &ours, &value.numbers::<3>().unwrap(), 1.1e-3).is_ok(),
+                        (_, Some(ours)) => self::same(id, &[ours], &[value.number().unwrap()], 1.1e-4).is_ok(),
+                        _ => ours == value,
+                    });
             }
             if !same {
                 wrong.push(format!("{id}: {ours:?}, not {theirs:?}"));

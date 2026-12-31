@@ -309,7 +309,11 @@ impl Taking<'_> {
         let how = how.unwrap_or(self.chains[0][stage].word("ease"));
         self.each(|i| {
             let past = (i as i64 + FIRST) as f64 - start[i];
-            let share = if takes[i] > 0.0 { past / takes[i].max(1e-9) } else { f64::from(past >= 0.0) };
+            let share = if takes[i] > 0.0 {
+                past / takes[i].max(1e-9)
+            } else {
+                f64::from(past >= 0.0)
+            };
             eased(share, how)
         })
     }
@@ -320,7 +324,11 @@ impl Taking<'_> {
         let still = self.lenses.len() == 1 && (focus.is_none() || lens(0).number("breathing") == 0.0);
         let first = lens(0).angle(self.set.aspect, focus.map(|f| f[0]));
         self.each(|i| {
-            let angle = if still { first } else { lens(i).angle(self.set.aspect, focus.map(|f| f[i])) };
+            let angle = if still {
+                first
+            } else {
+                lens(i).angle(self.set.aspect, focus.map(|f| f[i]))
+            };
             2.0 * ((0.5 * angle.to_radians()).tan() / self.zoom[i]).atan()
         })
     }
@@ -426,7 +434,11 @@ impl Taking<'_> {
             let (at, way): (Vec<_>, Vec<_>) = all.unzip();
             (eye, ways) = (at, Some(way));
         } else if kind == "crane" {
-            let (arm, swing, lift) = (self.numbers(i, "arm"), self.numbers(i, "swing"), self.numbers(i, "lift"));
+            let (arm, swing, lift) = (
+                self.numbers(i, "arm"),
+                self.numbers(i, "swing"),
+                self.numbers(i, "lift"),
+            );
             for k in 0..many {
                 let (swing, lift) = (swing[k].to_radians(), lift[k].to_radians());
                 let way = [swing.sin() * lift.cos(), swing.cos() * lift.cos(), lift.sin()];
@@ -442,7 +454,11 @@ impl Taking<'_> {
             // it goes where the camera goes, without turning
             target = self.each(|k| plus(eye[k], less(self.target[k], self.eye[k]), 1.0));
         }
-        let weight = if stage.on("own_weight") { vec![weight_of(kind); many] } else { self.numbers(i, "weight") };
+        let weight = if stage.on("own_weight") {
+            vec![weight_of(kind); many]
+        } else {
+            self.numbers(i, "weight")
+        };
         if weight.iter().any(|w| *w > 0.0) {
             let want = eye;
             eye = sprung(&want, &weight, &self.numbers(i, "damping"), self.set.fps);
@@ -452,7 +468,11 @@ impl Taking<'_> {
         }
         if kind == "drone" {
             let bank = self.numbers(i, "bank");
-            for (roll, lean) in self.roll.iter_mut().zip(lean(&eye, &target, self.set.fps).iter().zip(bank)) {
+            for (roll, lean) in self
+                .roll
+                .iter_mut()
+                .zip(lean(&eye, &target, self.set.fps).iter().zip(bank))
+            {
                 *roll -= lean.1 * lean.0;
             }
         }
@@ -519,7 +539,9 @@ impl Taking<'_> {
         for k in 0..self.set.many {
             frames += if k == 0 { 0.0 } else { speed[k] };
             let by = rigs::shake(kind, frames / self.set.fps, seed);
-            let lens = lens.as_ref().map_or(1.0, |all| (0.5 * all[k]).tan() / (0.5 * NATURAL).to_radians().tan());
+            let lens = lens
+                .as_ref()
+                .map_or(1.0, |all| (0.5 * all[k]).tan() / (0.5 * NATURAL).to_radians().tan());
             let [place, turn] = [strength[k] * moves[k] * scale[k], strength[k] * lens * turns[k]];
             for (a, jolt) in self.jolt[k].iter_mut().enumerate() {
                 *jolt += by[a] * if a < 3 { place } else { turn };
@@ -615,7 +637,13 @@ impl Taking<'_> {
         now.iter().map(|d| d.max(1e-3)).collect()
     }
 
-    fn focused_on(&mut self, i: usize, [on, object, point, distance]: [&str; 4], axes: &[Axes], far: &[f64]) -> Vec<f64> {
+    fn focused_on(
+        &mut self,
+        i: usize,
+        [on, object, point, distance]: [&str; 4],
+        axes: &[Axes],
+        far: &[f64],
+    ) -> Vec<f64> {
         let chains = self.chains;
         let stage = &chains[0][i];
         let seen = match stage.word(on) {
@@ -648,7 +676,11 @@ fn lean(eye: &[Vector], target: &[Vector], fps: f64) -> Vec<f64> {
     };
     let axes = rigs::looking(eye, target, &vec![0.0; eye.len()]);
     let lean = (0..eye.len()).map(|k| {
-        let push = if k == 0 { [0.0; 3] } else { times(less(speed(k), speed(k - 1)), fps) };
+        let push = if k == 0 {
+            [0.0; 3]
+        } else {
+            times(less(speed(k), speed(k - 1)), fps)
+        };
         [(dot(push, axes[k][0]) / GRAVITY).atan()]
     });
     let lean: Vec<_> = lean.collect();
@@ -675,7 +707,10 @@ fn along(line: &[Vector], at: f64) -> (Vector, Vector) {
         plus(line[next - 1], less(line[next], line[next - 1]), share)
     };
     const STEP: f64 = 0.01;
-    (place(at), unit(less(place((at + STEP).min(1.0)), place((at - STEP).max(0.0)))))
+    (
+        place(at),
+        unit(less(place((at + STEP).min(1.0)), place((at - STEP).max(0.0)))),
+    )
 }
 
 /// Blows as a person writes them: "40 72:2.5" is one at frame 40 and one of 2.5 times its size at 72.

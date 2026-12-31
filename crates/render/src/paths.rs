@@ -75,13 +75,21 @@ shared!(SubjectOnCard {
 
 shared!(ViewOnCard {
     at: V3,
-    half: f32,
+    kind: u32,
     right: V3,
-    flat: u32,
+    high: f32,
     up: V3,
-    before: f32,
+    near: f32,
     back: V3,
-    spare: u32,
+    far: f32,
+    round: V3,
+    falloff: f32,
+    decentre: [f32; 2],
+    uneven: [f32; 2],
+    aside: [f32; 2],
+    grows: f32,
+    bends: u32,
+    number: [f32; 8],
 });
 
 shared!(Pixels {

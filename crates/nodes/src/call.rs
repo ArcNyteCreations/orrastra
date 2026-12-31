@@ -156,7 +156,9 @@ impl Call<'_> {
     /// The camera that the scene is rendered with: `eye`, `target`, `up`, `fov`, and the `width` and `height` of the picture. When it is
     /// made of nodes, `lens` too, for one that is not plain.
     pub fn camera(&self) -> Result<Cow<'_, Map>> {
-        let seen = self.camera.ok_or_else(|| anyhow!("The scene has no camera yet. Add one"))?;
+        let seen = self
+            .camera
+            .ok_or_else(|| anyhow!("The scene has no camera yet. Add one"))?;
         let Some(carried) = &seen.carried else {
             return Ok(Cow::Borrowed(&seen.camera));
         };
@@ -164,7 +166,10 @@ impl Call<'_> {
             Data::CameraPath(path) => Some(path),
             _ => None,
         });
-        let shot = path.context("The camera in use can't be worked out")?.at(self.frame).carried(carried);
+        let shot = path
+            .context("The camera in use can't be worked out")?
+            .at(self.frame)
+            .carried(carried);
         let mut all = shot.written();
         let own = shot.size.map(|size| size.map(|x| Value::from(i64::from(x))));
         for (i, id) in ["width", "height"].into_iter().enumerate() {
