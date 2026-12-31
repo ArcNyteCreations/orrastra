@@ -3,7 +3,7 @@
 A free, open 3D film tool: modeling, materials, animation, simulation and final renders in one app.
 
 This is Orrastra built again from the ground up, in Rust, with Slang on the graphics card. **It is at the very
-start: so far you can add, move, cut and join simple shapes, wire nodes, run Python, open and save.** The app people can use today is the old one,
+start: so far you can add, move, cut and join simple shapes, wire nodes, write scripts and add-ons ([how](docs/ADDONS.md)), open and save.** The app people can use today is the old one,
 [orrun-fx](https://github.com/ArcNyteCreations/orrun-fx).
 
 ## Try the newest build

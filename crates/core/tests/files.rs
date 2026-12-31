@@ -4,7 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Copied, Desk, Folders, Home, State};
+use orrastra_core::{Copied, Desk, Folders, Start, State};
+use orrastra_nodes::{Time, places};
 use orrastra_scene::{Name, Scene, Value};
 
 fn until<T>(desk: &Desk, what: impl Fn(&State) -> Option<T>) -> T {
@@ -47,7 +48,7 @@ fn paste(desk: &Desk, piece: &str) -> Arc<State> {
 
 const FROM: &str = r#"{"graph": {
     "nodes": {
-        "box": {"type": "field_box", "net": "group", "params": {"size": [2.0, 1.0, 0.1]}, "pos": [900.0, 50.0]},
+        "box": {"type": "field_box", "net": "group", "action": "grows", "params": {"size": [2.0, 1.0, 0.1]}, "pos": [900.0, 50.0]},
         "leg box": {"type": "field_box", "params": {}, "pos": [900.0, 150.0], "expr": {"radius": "ch(\"box.size.x\") / 10"}},
         "own": {"type": "asset.wobble", "params": {}, "pos": [1100.0, 50.0]}},
     "links": [{"from": "box", "out": "field", "to": "own", "in": "field", "via": [[1, 2]]}],
@@ -57,8 +58,12 @@ const FROM: &str = r#"{"graph": {
     "objects": {
         "room": {"label": "Room", "location": [10.0, 0.0, 0.0]},
         "table": {"label": "Table", "node": "own", "parent": "room", "location": [1.0, 0.0, 0.0], "collections": ["old"]},
-        "leg": {"label": "Leg", "node": "leg box", "parent": "table", "location": [0.0, 0.0, -1.0], "wish": 1,
+        "leg": {"label": "Leg", "node": "leg box", "parent": "table", "location": [0.0, 0.0, -1.0], "wish": 1, "action": "kick",
                 "constraints": [{"type": "copy_location", "target": "table"}, {"type": "limit", "target": "room"}]}},
+    "actions": {
+        "kick": {"label": "Kick", "channels": {"rotation.x": [[1, 0.0, "linear"], [11, 90.0, "linear"]]}, "wish": 2},
+        "grows": {"channels": {"size.x": [[1, 2.0, "linear"], [11, 4.0, "linear"]]}},
+        "other": {"channels": {"location.x": [[1, 0.0, "linear"]]}}},
     "collections": {"old": {"label": "Old"}}}}"#;
 
 const TO: &str = r#"{"graph": {
@@ -83,12 +88,13 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     let label = |id: &Name| scene.label(id).to_string();
     assert_eq!(now.picked.iter().map(label).collect::<Vec<_>>(), ["Table.001", "Leg"]);
     let [table, leg] = [&now.picked[0], &now.picked[1]];
+    let world = |id: &Name| places(scene, Time::first(scene)).world(id).unwrap();
     assert_eq!(
-        scene.world(table).unwrap().at,
+        world(table).at,
         [11.0, 0.0, 0.0],
         "the room stayed behind, and the table in its place"
     );
-    assert_eq!(scene.world(leg).unwrap().at, [11.0, 0.0, -1.0]);
+    assert_eq!(world(leg).at, [11.0, 0.0, 0.0], "where its constraint says");
     let [table_is, leg_is] = [table, leg].map(|id| scene.objects().get(id).unwrap());
     assert_eq!((table_is.parent(), leg_is.parent()), (None, Some(table)));
     assert!(
@@ -115,6 +121,15 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
         (called(group), called("group"), nets.iter().count()),
         ("From".into(), "To".into(), 2)
     );
+    // and it moves as it did, by keys of its own
+    let kick = scene.actions().get(leg_is.action().unwrap()).unwrap();
+    assert_eq!(
+        (kick.settings(), kick.all().get("wish")),
+        (vec!["rotation"], Some(&2.into()))
+    );
+    let grows = scene.nodes().get(board).unwrap().action().unwrap();
+    assert_eq!(scene.actions().get(grows).unwrap().settings(), ["size"]);
+    assert_eq!(scene.actions().len(), 2, "no keys of what stayed behind");
     let text = scene.write();
     assert!(text.contains("Another wobble") && text.contains("\"Wobble\"") && !text.contains("asset.unused"));
     let said = to.notice().map(|n| n.text).unwrap_or_default();
@@ -131,10 +146,11 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     let again = paste(&to, &piece);
     assert_eq!(again.scene.objects().len(), 5);
     assert_eq!(again.scene.called("Leg.001").count(), 1);
+    assert_eq!(again.scene.actions().len(), 4, "the second copy has its own keys too");
     to.run("undo", []);
     to.run("undo", []);
     let before = until(&to, |s| (s.scene.objects().len() == 1).then(|| s.scene.write()));
-    assert!(!before.contains("asset.wobble_2") && !before.contains("Leg"));
+    assert!(!before.contains("asset.wobble_2") && !before.contains("Leg") && !before.contains("Kick"));
 }
 
 #[test]
@@ -204,11 +220,11 @@ fn saving_opening_and_going_back() {
     let folder = tempfile::tempdir().unwrap();
     let file = |name: &str| folder.path().join(name);
     let at = |name: &str| file(name).to_string_lossy().into_owned();
-    let desk = Desk::open(|| ());
-    desk.live_in(Home::new(Folders {
+    let folders = Folders {
         person: file("home"),
         local: file("here"),
-    }));
+    };
+    let desk = Desk::open_in(Some(folders.clone()), Start::default(), || ());
     let is_at = |name: &str| {
         until(&desk, |s| {
             (s.file.as_ref() == Some(&file(name)) && !s.changed()).then_some(())
@@ -301,6 +317,9 @@ fn saving_opening_and_going_back() {
         (labels(&now).len(), now.name().as_str(), now.changed()),
         (2, "untitled", false)
     );
+    let begins = Desk::open_in(Some(folders.clone()), Start::default(), || ());
+    begins.begin(None);
+    until(&begins, |s| (s.scene.objects().len() == 2).then_some(()));
     std::fs::write(file("home/startup.orrastra"), "broken").unwrap();
     desk.run("new_scene", []);
     until(&desk, |s| s.scene.objects().is_empty().then_some(()));

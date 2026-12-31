@@ -11,8 +11,8 @@ use std::sync::LazyLock;
 use anyhow::Result;
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::{Call, Data, NodeCode, Sort, Time, codes};
-use orrastra_scene::{Map, Node, Scene, Value};
+use orrastra_nodes::{Call, Data, NodeCode, Reads, Sort, Time, codes};
+use orrastra_scene::{Action, Map, Node, Scene, Value};
 
 use works::{Works, muted, node, want, wire};
 
@@ -25,9 +25,12 @@ const MORE: &[NodeCode] = &[
     NodeCode {
         of: "point_code",
         version: 1,
-        reads: &[],
+        reads: &[Reads::Time],
         sort: Sort::Rows,
-        work: |call| Ok(vec![read(call.bench, call.word("code"))?.into()]),
+        work: |call| match call.word("code") {
+            "moving.geometry" => moving(call),
+            name => Ok(vec![read(call.bench, name)?.into()]),
+        },
     },
     NodeCode {
         of: "value_attribute",
@@ -62,6 +65,18 @@ const MORE: &[NodeCode] = &[
         },
     },
 ];
+
+/// The source that moves, which is wanted at frames the file does not have: what its line of code does to the sheet.
+fn moving(call: &Call) -> Result<Vec<Data>> {
+    let (place, time) = (Formula::place(), call.time());
+    let along = Formula::vector([0.1 * time.seconds(), 0.02 * time.frame, 0.0]);
+    let up = place.pick(0) * (0.3 * (3.0 * time.seconds()).sin());
+    let place = place + along + Formula::join([Formula::number(0.0), Formula::number(0.0), up]);
+    let sheet = read(call.bench, "sheet.geometry")?;
+    Ok(vec![
+        sheet.set(call.bench, Domain::Point, &[("P", place)], None)?.into(),
+    ])
+}
 
 /// The nodes that are wired in.
 static GRAPH: LazyLock<Map> = LazyLock::new(|| match Value::read(&read_file("sources.json")).unwrap() {
@@ -149,11 +164,16 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     let mut scene = Scene::new();
     for (name, one) in case.map("nodes").unwrap().iter() {
         let Value::Map(one) = one else { panic!("no node") };
-        if one.map("keys").is_some() || one.get("keys").is_some() {
-            return Ok(Some("keys"));
-        }
         let settings = one.map("params").cloned().unwrap_or_default();
-        let made = Node::new(text(one, "type").unwrap(), settings, [0.0; 2]);
+        let mut made = Node::new(text(one, "type").unwrap(), settings, [0.0; 2]);
+        if let Some(keys) = one.map("keys") {
+            let mut action = Action::new("Keys");
+            for (channel, keys) in keys.iter() {
+                action.set_channel(channel, Some(keys.clone()));
+            }
+            scene.set_action("keys", Some(action));
+            made.set_all("action", "keys".into());
+        }
         let is_muted = one.get("muted") == Some(&Value::Bool(true));
         scene.set_node(name, if is_muted { muted(&made) } else { made });
     }
@@ -164,7 +184,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         if !wires.insert((from, to)) {
             continue; // the old app makes no second wire between the same two
         }
-        match source(&mut scene, from, frame, case) {
+        match source(&mut scene, from, case) {
             Ok(from) => wire(&mut scene, &from, to),
             Err(later) => return Ok(Some(later)),
         }
@@ -214,7 +234,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
 
 /// Puts in the node that a wire comes from, and what that needs. Gives where the wire starts then, or what is not
 /// here yet.
-fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<String, &'static str> {
+fn source(scene: &mut Scene, from: &str, case: &Map) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
     if case.map("nodes").unwrap().get(name).is_some() {
         return Ok(from.into());
@@ -227,10 +247,7 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
     };
     if text(made, "is") == Some("geometry") {
         node(scene, name, "point_code", [("code", from.into())]);
-        return match name == "moving" && frame != 0.0 {
-            true => Err("wired to something that moves"),
-            false => Ok(from.into()),
-        };
+        return Ok(from.into());
     }
     let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
     let of = text(one, "type").unwrap();
@@ -240,7 +257,7 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
         for ends in GRAPH.get("wires").and_then(Value::list).unwrap() {
             let [from, to] = [0, 1].map(|i| ends.list().unwrap()[i].text().unwrap());
             if to.split_once('.').unwrap().0 == name {
-                let from = source(scene, from, frame, case)?;
+                let from = source(scene, from, case)?;
                 wire(scene, &from, to);
             }
         }

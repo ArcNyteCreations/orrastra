@@ -3,6 +3,7 @@
 
 use orrastra_core::{Args, Canvas, CardKind, Edit, Jobs, State, Urgency, change, command};
 use orrastra_scene::{Name, Scene, Value};
+use orrastra_store::Budget;
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
     all.into_iter().map(|(n, v)| (n.into(), v)).collect()
@@ -66,7 +67,7 @@ fn wires(edit: &Edit) -> Vec<String> {
 }
 
 fn canvas(edit: &Edit, group: Option<&Name>) -> Canvas {
-    let (jobs, (done, made)) = (Jobs::new(1), std::sync::mpsc::channel());
+    let (jobs, (done, made)) = (Jobs::new(1, &Budget::new(1 << 30)), std::sync::mpsc::channel());
     let (scene, group) = (edit.state.scene.clone(), group.cloned());
     jobs.start(
         "canvas",

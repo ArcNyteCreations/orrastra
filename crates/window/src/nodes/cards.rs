@@ -211,7 +211,7 @@ impl Inside {
             let around = Quad::plain(ui.px(r.inside(-1.0)), Color::NONE).round(ui.at(t::PANEL_RADIUS + 1.0));
             ui.quad(around.border(edge, least(wide)));
         }
-        if self.nodes.preview.as_ref() == Some(&card.id) {
+        if self.canvases.preview.as_ref() == Some(&card.id) {
             let eye = rect(r.right() - 22.0, r.y - 20.0, 18.0, 18.0);
             ui.icon(eye, "hide_off", 16.0, t::CYAN);
         }

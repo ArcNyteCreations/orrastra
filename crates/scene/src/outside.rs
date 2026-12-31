@@ -5,10 +5,11 @@
 //! A path is known by its look, not by the setting it is in: a text that is a full path to something with an ending. So files that
 //! belong to parts we don't understand yet are found and moved along too.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::Result;
 use orrastra_store::Sum;
@@ -19,7 +20,7 @@ use crate::{Map, Name, Scene, User, Value};
 const NO_PATHS: [&str; 9] = [
     "format", "files", "window", "label", "note", "title", "help", "expr", "output",
 ];
-const WHOLE: u64 = 64 << 20; // files up to this size are read whole to know them again
+const WHOLE: u64 = 3 << 20; // files up to this size are read whole to know them again: a save looks at every new one
 const PIECE: u64 = 1 << 20; // of bigger ones the beginning, the middle and the end
 
 /// Whether a text says where something is, without a folder to start from. Both kinds, whatever system this runs on.
@@ -39,6 +40,40 @@ fn is_file_path(text: &str) -> bool {
             && e.bytes().all(|b| b.is_ascii_alphanumeric())
             && e.bytes().any(|b| b.is_ascii_alphabetic())
     })
+}
+
+/// The server a path is on, in small letters. A drive that stands for one is none: Windows is signed in there already.
+pub fn server(path: &str) -> Option<String> {
+    if !path.starts_with(['/', '\\']) || !path[1..].starts_with(['/', '\\']) {
+        return None;
+    }
+    let mut parts = path.split(['/', '\\']).filter(|p| !p.is_empty());
+    let mut name = parts.next()?;
+    if ["?", "."].contains(&name) {
+        name = parts.next()?;
+        if name.ends_with(':') {
+            return None; // `\\?\C:\`, a drive after all
+        }
+        if name.eq_ignore_ascii_case("unc") {
+            name = parts.next()?;
+        }
+    }
+    Some(name.to_lowercase())
+}
+
+static TRUSTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// From now on files on the server of this path are looked at. Only after the person chose something there: looking signs in to
+/// it, and a scene from someone else can name any server.
+pub fn trust(path: &str) {
+    let name = server(path).into_iter();
+    TRUSTED.lock().unwrap_or_else(PoisonError::into_inner).extend(name);
+}
+
+/// The server that this path is on, when nobody has said yet that it may be looked at.
+pub fn waits(path: &str) -> Option<String> {
+    let known = |name: &String| TRUSTED.lock().unwrap_or_else(PoisonError::into_inner).contains(name);
+    server(path).filter(|name| !known(name))
 }
 
 /// The last part of a path of either system.
@@ -187,8 +222,11 @@ impl Looker {
         there
     }
 
-    /// The file, or the first of a row of numbered ones.
+    /// The file, or the first of a row of numbered ones. None also for one that [`waits`].
     pub fn find(&mut self, path: &str) -> Option<PathBuf> {
+        if waits(path).is_some() {
+            return None;
+        }
         let folder = folder_of(path);
         if !folder.is_empty() && !self.folder(folder) {
             return None;
@@ -202,7 +240,7 @@ impl Looker {
 
 /// All numbered files that a path with `####` stands for, in their order.
 pub(crate) fn row(path: &str) -> Vec<PathBuf> {
-    let Some((before, _, after)) = hashes(path) else {
+    let Some((before, _, after)) = hashes(path).filter(|_| waits(path).is_none()) else {
         return vec![];
     };
     let before = file_name(before);
@@ -514,6 +552,18 @@ mod tests {
                 let same = |p: &str| p.replace('\\', "/").to_lowercase();
                 assert_eq!(same(&along(folder, &found)), same(file));
             }
+        }
+        for (path, name) in [
+            ("\\\\NAS\\film\\oak.png", Some("nas")),
+            ("//nas/film/oak.png", Some("nas")),
+            ("\\/nas/film/oak.png", Some("nas")),
+            ("\\\\?\\UNC\\nas\\film\\oak.png", Some("nas")),
+            ("//./unc/nas/film/oak.png", Some("nas")),
+            ("\\\\?\\C:\\film\\oak.png", None),
+            ("C:\\film\\oak.png", None),
+            ("/film/oak.png", None),
+        ] {
+            assert_eq!(server(path).as_deref(), name, "{path}");
         }
         assert_eq!(at_frame("/x/a.####.png", 12.7), "/x/a.0012.png");
         for no in [

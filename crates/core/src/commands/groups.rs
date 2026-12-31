@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{ASSET, GROUP, Map, Name, Node, Scene, Socket, Value, Wire};
+use orrastra_scene::{ASSET, Action, GROUP, Map, Name, Node, Scene, Socket, Value, Wire};
 
 use super::frames::open_group;
 use super::nodes::STEP;
@@ -808,9 +808,12 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
         one_is_shown(&scene, &nodes)?;
         let sockets = |list: Vec<Map>| Value::List(list.into_iter().map(Value::Map).collect());
         let own: HashSet<&Name> = nodes.iter().collect();
-        let mut all = Map::default();
+        let (mut all, mut actions) = (Map::default(), Map::default());
         for id in &nodes {
-            let mut one = edit.node(id)?;
+            let mut one = edit.bare_node(id)?;
+            if let Some((action, keys)) = one.action().and_then(|a| scene.actions().full(a)) {
+                actions.set(action, Value::Map(keys.all().clone()));
+            }
             if one.all().text(GROUP) == Some(group) {
                 one.put(GROUP, Value::Null);
             }
@@ -827,6 +830,9 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
                 Value::List(wires.map(|w| Value::Map(w.all().clone())).collect()),
             ),
         ]);
+        if !actions.is_empty() {
+            graph.set("actions", Value::Map(actions));
+        }
         let inner = scene.groups_within(group);
         let lift = |one: &Map| {
             let mut one = one.clone();
@@ -915,15 +921,18 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     let mut new = Node::new(asset.id, Map::default(), at);
     new.put("version", asset.version.into());
     new.put(GROUP, of.text(GROUP).cloned().map_or(Value::Null, Value::Text));
+    let mut keys = None;
     for (name, inner, setting, _) in &shown {
-        let one = edit.node(inner)?;
+        let one = edit.bare_node(inner)?;
         let default = scene
             .kind(&one)
             .and_then(|k| k.setting(setting))
             .map(|s| s.default.clone());
         new.take_setting(name, &one, setting, &default.unwrap_or(Value::Null));
+        let theirs = one.action().and_then(|a| scene.actions().get(a));
+        keys = Action::with_setting(keys, name, theirs.map(|a| &**a), setting);
     }
-    edit.put_node(node, new);
+    with_keys(edit, node, new, keys);
     // the wires across the edge end at the new node, each in its place among the others
     let of_asset = edit.state.scene.kind_of(asset.id);
     let has = |name: &str| of_asset.is_some_and(|k| k.outputs.iter().any(|o| *o.id == *name));
@@ -971,14 +980,26 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     Ok(())
 }
 
+/// Puts in a node, and keys of its own that it has.
+fn with_keys(edit: &mut Edit, id: &str, mut node: Node, keys: Option<Action>) {
+    node.put("action", Value::Null);
+    if let Some(keys) = keys {
+        let action = edit.free_action(id);
+        edit.put_action(&action, keys);
+        node.put("action", Value::Text(action));
+    }
+    edit.put_bare_node(id, node);
+}
+
 fn open(edit: &mut Edit, args: &Args) -> Result<()> {
     let picked = args
         .given("node")?
         .and_then(|n| n.first().cloned())
         .or(edit.state.nodes.last().cloned());
     let id = picked.ok_or_else(|| anyhow!("No node is picked in the node editor"))?;
-    let node = edit.node(&id)?;
+    let node = edit.bare_node(&id)?;
     let scene = edit.state.scene.clone();
+    let keys = node.action().and_then(|a| scene.actions().get(a));
     let asset = scene
         .asset(&node)
         .ok_or_else(|| anyhow!("{} is no asset", scene.title(&id)))?;
@@ -1048,23 +1069,22 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
                 ("label", Value::Text(s.name.clone())),
             ]))
         });
+    // how it was, to put it back
+    let mut was = map([
+        ("id", Value::Text(id.clone())),
+        ("node", Value::Map(node.all().clone())),
+        (
+            "nodes",
+            graph::list_of(asset.nodes.iter().map(|(inner, _)| renamed(inner))),
+        ),
+    ]);
+    was.put("action", keys.map_or(Value::Null, |k| Value::Map(k.all().clone())));
     let mut own = map([
         ("label", scene.title(&id).as_str().into()),
         ("pos", node.at().into()),
         ("params", Value::List(params.collect())),
         ("sockets", Value::List(sockets.collect())),
-        // how it was, to put it back
-        (
-            "asset",
-            Value::Map(map([
-                ("id", Value::Text(id.clone())),
-                ("node", Value::Map(node.all().clone())),
-                (
-                    "nodes",
-                    graph::list_of(asset.nodes.iter().map(|(inner, _)| renamed(inner))),
-                ),
-            ])),
-        ),
+        ("asset", Value::Map(was)),
     ]);
     own.put(GROUP, scene.group_of(&id).cloned().map_or(Value::Null, Value::Text));
     edit.put_group(&group, Some(own));
@@ -1079,17 +1099,14 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
             edit.put_group(&renamed(inner), Some(one));
         }
     }
-    for (inner, one) in &asset.nodes {
-        let mut one = one.clone();
-        for ((of, setting), shown) in asset.settings.iter().zip(&asset.kind.settings) {
-            if of == inner {
-                one.take_setting(setting, &node, &shown.id, &shown.default);
-            }
-        }
+    for (inner, _) in &asset.nodes {
+        let Some((mut one, keys)) = asset.inside(inner, &node, keys.map(|k| &**k)) else {
+            continue;
+        };
         let around = one.all().text(GROUP).and_then(|g| new.get(g)).unwrap_or(&group).clone();
         one = one.with_ids(&new);
         one.put(GROUP, Value::Text(around));
-        edit.put_node(&renamed(inner), one);
+        with_keys(edit, &renamed(inner), one, keys.map(|k| k.with_ids(&new)));
     }
     for list in [FRAMES, NOTES] {
         for one in all.get(list).and_then(Value::list).unwrap_or_default() {
@@ -1187,15 +1204,23 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
     }
     close(edit, &group, saved, &id, !back)?;
     // what the group didn't know of the node: its name, color and comment, and its settings when it goes back
-    let mut node = edit.node(&id)?;
+    let mut node = edit.bare_node(&id)?;
     for (what, value) in was.iter() {
-        let own = ["type", "version", "pos", GROUP].contains(&&**what);
-        let driven = ["params", "expr", "anim", "curves"].contains(&&**what);
+        let own = ["type", "version", "pos", "action", GROUP].contains(&&**what);
+        let driven = ["params", "expr"].contains(&&**what);
         if !own && (back || !driven) {
             node.put(what, value.clone());
         }
     }
-    edit.put_node(&id, node);
+    if back {
+        node.action()
+            .cloned()
+            .inspect(|a| edit.put_action(a, Action::default()));
+        let keys = of.map("asset").and_then(|a| a.map("action"));
+        with_keys(edit, &id, node, keys.map(|k| Action::read(k.clone())));
+    } else {
+        edit.put_bare_node(&id, node);
+    }
     if !back && !args.is("only") {
         let others = edit
             .state
@@ -1205,9 +1230,9 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
             .filter(|(_, n)| n.kind == kind && n.version() != version);
         let others: Vec<Name> = others.map(|(id, _)| id.clone()).collect();
         for other in &others {
-            let mut node = edit.node(other)?;
+            let mut node = edit.bare_node(other)?;
             node.put("version", version.into());
-            edit.put_node(other, node);
+            edit.put_bare_node(other, node);
         }
         let mut said = vec![];
         if !others.is_empty() {

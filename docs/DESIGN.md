@@ -9,8 +9,8 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `slang` | Build scripts turn Slang files into programs for the card | everything else |
 | `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
-| `jobs` | The workers: long work beside the window, by urgency, a big job shared out | everything else |
-| `store` | Data in blocks that never change, in memory or on disk | what the data is |
+| `jobs` | The workers: long work beside the window, by urgency and by the memory there is, a big job shared out | everything but `store` |
+| `store` | Data in blocks that never change, in memory or on disk; the one budget for memory | what the data is |
 | `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
@@ -63,7 +63,7 @@ those the window has read, are sent to a worker to be dropped.
 - **A file from a newer Orrastra** opens with what we know, says so in a bar, and is never saved over: Save asks for another name.
 - `State` = the scene, what is picked, and which version is on disk. **Undo** is a list of states with names, so it brings back what was picked too. The
   frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
-  Undo ends where a scene was opened. It keeps 1,000 steps or 1 GB, whichever comes first, and says when it forgets.
+  Undo ends where a scene was opened. It keeps 1,000 steps, or as many as fit in 1 GB (a quarter of the memory for results where that is less), and says when it forgets.
 - A drag is one step: its commands carry the same gesture number, and each replaces the last. What changes nothing is no step and keeps redo, and so does a drag that was given up.
 - A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. It knows whether a person or a script made it.
 - Settings that hold big text in old files (strokes, parts) stay as shared text; nothing copies them. On disk they lie in packs, see below.
@@ -74,15 +74,19 @@ All of it is in `crates/scene` and runs in jobs. The commands are in `core/comma
 
 - **`shot.orrastra` is JSON; big data lies in packs beside it,** in `shot.orrastra.data`. A text of more than 64 KB goes there and the file names it by its sum (`scene/data.rs`). A save writes
   only what is not there yet. A piece that is missing stays named, so putting the folder back is all it takes. *Clean Up* takes out what neither the scene nor a kept file names; nothing does so by itself.
-- **Saving is whole or not at all** (`scene/files.rs`): packs first, then the file beside the old one, forced to the disk, swapped in. A test stops it at each step. The one before is kept as `shot.orrastra1`, and an original of an older format for good, as
+  A save and *Clean Up* hold a lock in that folder, because another Orrastra can have the same scene.
+- **Saving is whole or not at all** (`scene/files.rs`): packs first, then the file beside the old one, forced to the disk, swapped in. A test stops it at each step. The ones before are kept, `shot.orrastra1` the newest (a preference says how many), and an original of an older format for good, as
   `shot.format1.orrastra`. A file that another program holds is tried again for a while. Saves are done one after the other, and the scene has its new name only once the file is there.
 - **Files a scene uses** (`scene/outside.rs`). A setting holds the full path while the scene is open. The file has a table, `files`, with the way from the scene, size, date and sum of each. On opening, the way from the scene is tried first, then the
   full path, so a folder that moved, or a drive with another letter, changes nothing. What is a path is known by its look, so the files of nodes that aren't here yet are listed too. `####` stands for a row of numbered files.
+  **A server is not looked at by itself:** that signs in there, and a scene from someone else can name any. It waits until the person looks there, opens or saves there, or puts it in the preference *Trusted Servers*.
   A missing file keeps its path. It is looked for by name, then by sum; finding one by hand offers the others that lie the same way from there.
 - **One file to send** (`scene/one_file.rs`): a zip of a folder with the scene, its packs and its files. Opening it makes that folder beside it. *Collect Files* copies outside files into `files` beside the scene.
-- **A piece of a scene** (`scene/piece.rs`) is some objects with all they need: nodes, wires, collections, outside files. Copy, paste and *Bring In from Scene* are this one thing. What comes in gets new ids, and all in the piece that pointed at the old ones
+  **No file leaves the computer unseen:** whoever made the scene can have named any. Only what lies in the scene's folder and is named by a setting for such files (`one_file::along`) goes when nobody was asked. The window lists all of them with
+  ticks first, and a script names them in the command's `files`. When a new type of node reads files, its setting goes into `READS`.
+- **A piece of a scene** (`scene/piece.rs`) is some objects with all they need: nodes, wires, collections, keys, outside files. Copy, paste and *Bring In from Scene* are this one thing. What comes in gets new ids, and all in the piece that pointed at the old ones
   points at the new ones, in expressions too. What was left behind is said.
-- **`window` in the file** has how the scene was looked at: the camera, what is open, what is picked, rows of the scene list. A window tells it with `Desk::keep`; it is no change and nothing to undo. A camera that no picture can come of is not taken: the view
+- **`window` in the file** has how the scene was looked at: the camera, the frame, what is picked, rows of the scene list. Panels belong to the person, not to the scene. A window tells it with `Desk::keep`; it is no change and nothing to undo. A camera that no picture can come of is not taken: the view
   then shows everything. **`info`** has when the scene was made and saved, with how many objects. Never whose PC it was.
 - **The person's own folders** (`core/folders.rs`, `core/home.rs`) have the scene that New starts with and the list of recent files. A test has none unless it asks for them.
 
@@ -105,6 +109,20 @@ can show one node, each with its own place and origin.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
 - **Triangles** (`view/mesh.rs`) are a second sort of body: the faces of a geometry, today flat and without colors of their own. The card draws one mesh in all its places with one call, and a tree of boxes finds the triangle under a ray.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
+
+## Keys, time and constraints
+
+- **Keys are kept in an action** (`scene::Action`), a record beside objects and nodes with an id of its own, never in the thing that moves. An action has channels, one for each setting or number of it, by a path that counts from the thing the action is used on: `location.x`, `constraints.c1.influence`. So one action can serve several, and its layers,
+  mutes and later its strips have a place. A key stands at any frame, also between two or before 0, and holds any kind of value. A path to something we don't know is kept.
+- **What a thing is at a frame** is worked out in one place, `scene::object_at` and `node_at`; the settings of nodes go through `nodes::setting_at`, where expressions are added. Curves give the old app's numbers (`tests/old-app/answers/tables/keys.jsonl`), with its 15 in-betweens and its modifiers.
+- **Tools see things as they are at the frame, and what they change becomes keys where there are keys** (`Edit::object`, `put_object`). So a tool needs to know nothing of time, and no typed or dragged number is lost at the next frame. Where there are no keys, nothing makes any. What must see the keys themselves uses `bare_object`.
+- **Tools that write a place another way** (Apply, Set Origin, deltas) take its keys along (`core/remake.rs`), and check every frame. Where one amount for all keys is not enough, *A Key on Each Frame* does it; without that, or with an expression, the tool refuses and says so.
+- **The frame belongs to Orrastra on this PC**, the same in all windows, and not to the scene: `Look::time`, handed to the scene's thread with `Desk::go_to`, and to each command as the input `frame`, so a command that is written down does the same again.
+- **Playing keeps the clock.** When pictures take longer than a frame, frames are left out, and the bar says how many came. It plays the scene's own range over and over.
+- **Constraints** (`scene::Constraint`) come after the parent, from first to last, in `scene/places.rs`. Each has an id that keys go by, and a target by id. What they do to a place is worked out from places alone, so jumping to a frame gives the same as playing to it; *Lag* and *Spring* look back over the frames before.
+- **A circle is refused in words** by the tool that would close it: whether by parents, targets or a parent that comes later. A file that holds one still opens, and those in it don't follow each other.
+- **A parent can change over time**: a list on the object says from which frame which parent counts, each with its own `kept`, so nothing jumps.
+- **Nodes that move things** (`field_move`, `geometry_move`) move the shape. What goes along with the object goes along with that too, as in the old app. `hold_frames` wants what comes in at another frame (`Sort::Held`), which is then in the key.
 
 ## Collections and the scene list
 
@@ -133,8 +151,7 @@ can show one node, each with its own place and origin.
 
 - **What runs through a wire** (`nodes::Data`) is a formula, a shape (a recipe), or geometry: points, faces and curves as columns. Everything counts in 64 bits.
 - **A column is a list of blocks** of at most 65,536 rows. A node that changes one column shares the others. A **block** never changes and is known by the BLAKE3 of what is in it, so the same
-  data is there once. What was not used for longest goes to disk (packs: files of blocks one after the other, each checked when it is read back, gone when the app ends) once results hold more than
-  2 GB, and comes back when it is read. Piece 5 of stage 2 makes that one budget for everything, with a cache that stays.
+  data is there once. See "Memory and disk".
 - **A formula is data:** a short list of steps over columns. `value` wires carry one, not numbers, as in the old app and in Blender. One evaluator runs it over a block of rows, with 32-bit numbers like the old app, so a formula on a billion points needs memory for a few blocks.
   A number that goes into a vector or the other way round is changed on the way.
 - **A type's function** (`nodes::NodeCode`) has a version and says what it reads besides settings and wires, and how much it holds: *quick* ones make formulas and shapes and touch no rows, *row by row* ones go block by block and work at any size, *whole* ones say beforehand how many bytes they
@@ -143,7 +160,7 @@ can show one node, each with its own place and origin.
 - **A result's key holds everything the result depends on**: the type, *the version of the code*, the settings at this frame, the keys of what is wired in and by which socket, whether it is muted, the frame if the type
   reads it, and what was given. The node's name is not in it, so two equal nodes share a result, and going back in undo finds the old one.
 - So a correction to a node makes its old results old. A test keeps the sum of each type's answers beside its version (`nodes/tests/versions.txt`) and fails when one changes without the other.
-- **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys and expressions go in there; it notes the other nodes an expression looks at, and a change to those asks again.
+- **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys go in there, and expressions will; it notes the other nodes an expression looks at, and a change to those asks again.
 - **Whoever wants something says what and how urgent** (`Engine::want`): under the hand, in view, for a panel, ahead. Only what is wanted is worked out. The next want replaces the last: versions are compared by pointer, on a worker, and only
   new keys are worked out, on all cores. What nobody wants any more is stopped, except in a drag, where it may finish within 0.3 s, so that a slow node shows something under way.
 - **One set of threads.** A big node hands out its blocks to the same workers and does pieces of itself, and of nothing else, while it waits, so nothing waits in a circle. One more thread takes only what is under the hand and one only the short jobs that keep the panels up, so neither waits for less urgent jobs to end. The result is the same bytes whatever the number of threads.
@@ -153,11 +170,30 @@ can show one node, each with its own place and origin.
   possible, and the view marks it.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
 
+## Memory and disk
+
+- **One budget for memory** (`store::Budget`), half of the PC's until the person sets another (`memory_limit`, a preference as `disk_limit` and `undo_memory`). A job that will hold much says so and is given a *share*, or it is not started; blocks have what is left. So nobody
+  ever waits for memory inside a job, and nothing can lock up.
+  - Once a big job waits for room, later ones that are not more urgent don't pass it.
+  - A job that turns out to need more asks for it (`Bench::needs`). When there is none now, it ends, gives everything back and starts anew once there is that much. When there never is, it fails in words.
+    One that asked for nothing at the start gets none while a job at least as urgent waits for room.
+  - The pieces of a big node work under its share and never ask themselves.
+  - Beside the budget are the recipe, the steps to undo and what the panels read. A test holds the whole process to the budget and 300 MB.
+- **Blocks that were not used for longest go to the disk** and come back when somebody reads them.
+- **The disk is a cache in the person's own folder** (`store/src/disk.rs`), 100 GB at most until they set another limit. Blocks go into *packs* of 64 MB at most, one after the other, each with its length and sum. A torn end costs its
+  last block. Each Orrastra writes files of its own and reads those of all, so several share what they made. A small log beside the packs says which result a key stands for.
+- **What took over a second to work out is kept there at once,** and what is slower to make than to read once the scene is left alone for two seconds. So it is there the next time, also after a crash. Formulas and shapes are never kept: they are made quicker than they are read.
+- **When it is full** the pack goes that was not used for longest, whole. 15% of the drive, or 50 GB where that is less, stay free of what is only kept for later. Without that room nothing is kept for the next time, and Memory and Disk says so. What is needed right now may use more, down to the last 1 GB, because the other way is to stop working.
+- **Anything there may be gone or wrong at any moment.** Files are never mapped and can be deleted while they are open, on Windows too. Each block is checked when it is read. One that is gone or damaged fails with `store::Lost`: its
+  pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
+- **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.
+- **A result of a node** is written as a *record*: what it is made of, with sums in place of its blocks (`geometry/src/record.rs`).
+
 ## Groups, assets and zones
 
 - **A group is only a look** (`scene/groups.rs`). The graph stays flat: a node says which group it is in, and nothing that works nodes out knows of groups. So making or opening one changes no result. Files hold them as "nets", as the old app did.
 - **An asset is a type of node made of nodes.** The scene holds every version that it uses. Before anything is worked out, each node of such a type is opened up into the nodes inside (`scene::Opened`); the node itself lets through what they made. Opening it in the editor turns it into a group for a while,
-  *Save Asset* makes the next version of it, and all its nodes go to that version. One that holds itself is refused, and so is one that opens into more than 100,000 nodes. Making or saving one never changes what an object shows: what is shown comes out first, wires keep their order (`Asset::wires_inside`), and when objects show different nodes of the group it is refused. `core/tests/groups.rs` tries that with random graphs.
+  *Save Asset* makes the next version of it, and all its nodes go to that version. One that holds itself is refused, and so is one that opens into more than 100,000 nodes. Making or saving one never changes what an object shows: what is shown comes out first, wires keep their order (`Asset::wires_inside`), and when objects show different nodes of the group it is refused. Keys on a setting of an asset drive the node inside that has it (`Asset::inside`); the keys of nodes inside are actions of the asset. `core/tests/groups.rs` tries that with random graphs.
 - **A zone** (`nodes/zones.rs`) is a start and an end. The end is of the sort *upstream*: it has what lies between them worked out once for each piece, or many times, all in its own job. Runs for equal pieces are one result. 100,000 runs at most for *For Each*. What each run made is kept like any result, for as long as there is room; its size counts with what a small geometry takes beside its blocks. A node in between that is looked at by itself shows the first run.
 - **An order or a panel of a group's inputs** is the order of `params` and `sockets` in the file. What we don't know there stays, so named panels (stage 4) have a place.
 
@@ -169,6 +205,7 @@ can show one node, each with its own place and origin.
 - **What cards tell comes from the engine** (`window/nodes/info.rs`), asked for under the name "cards" and only for those on screen, 200 at most. A value that differs from point to point is worked out on the first 4,096 points of the geometry it ends up on. Small pictures are drawn by a job without the graphics card (`view/small.rs`).
 - **One gesture is one step to undo.** Everything the hand does to the graph is a command with the number of its drag: the card dropped on a wire is `move_nodes`, replaced by `insert_node` when it is let go. Escape is `Desk::take_back`.
 - **Who takes a press first:** what is held, then the overview, then the fields on the cards, then the canvas.
+- **Each node editor has its own place, zoom and open group** (`window::Nodes`, kept per panel). What they share is in `window::Canvases`: the node on show, *Auto*, and what is asked of the engine, because it has one list "cards" for all of them.
 - **A preview belongs to the sitting.** The view gets a copy of the scene in which the objects that hang on the node show it instead. The scene itself, and so what is saved and rendered, stays as it is.
 - **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
 - **What expressions and settings look at follows.** Copies look at the copies; deleting a node says who will miss it.
@@ -196,7 +233,7 @@ As the old app's, for data and nodes. For pictures it is still open.
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
 - **Tools that are dragged** (moving, turning, the cutter) are in `core` too. A tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
-- "Where am I" is one value, the workspace. It decides the tool column and the open panels.
+- What a command asks of the panels and windows, it puts in `Look::arrange`; the window does it with the panel that was last under the mouse.
 - Old command names stay where they fit, so old scripts mostly read the same.
 
 ## Settings and numbers
@@ -221,6 +258,26 @@ words, the text stays to be mended, and while a sum is typed its result shows be
 
 **Colors** (`ui/color.rs`) are kept linear and picked as they look on screen. One visit to the picker is one undo step.
 
+## Preferences and keys
+
+What belongs to the person and not to a scene (`core/preferences.rs`): how Orrastra behaves, their keys, their favorites, what search found last. Nothing in it changes what is in a scene.
+
+- **A new preference is one entry in `preferences()`**: a `scene::Setting`, its section and search words. The page, search, reset, export and the file need no more. Read it with `desk.preferences()`.
+- The file is `preferences.json` in the person's folder (`core::Folders`), and holds only what differs from what comes with Orrastra. What a newer version wrote stays. Changes count at once; a job writes only
+  them into the file as it is then, under a lock (`preferences.lock`, which stays), so two running copies keep each other's. A value that doesn't fit falls back alone; a file that can't be read is kept beside it. The person is told.
+- **Keys** are kept by the command's id, all keys of a changed command together. An empty one is a place that was taken away, so the third key stays the third. The person's keys win: a key that comes
+  with a newer version and is taken already is left out. Whatever shows a key asks `Preferences::key`, never `Command::keys`.
+- A chosen graphics card that is gone or can't draw never stops the start: the best one draws, and the person is told.
+- `ORRASTRA_HOME` puts all folders elsewhere. `--factory` starts without the preferences and panels of the person and writes none; the speed trial does that too.
+
+**The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
+Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
+
+**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
+
+**What a person is told** goes through `Desk::tell`. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
+mouse as a box, so whoever writes a good tooltip has written the help.
+
 ## Jobs
 
 A name, a stop flag and a key. Progress comes with the first job that can tell how far it is. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
@@ -231,6 +288,23 @@ longer than a moment, with a stop button.
 
 Anything that grows with the scene (the object list, node positions and wires, search entries) is worked out by a job and published like the state.
 It goes over the whole scene, which keeps up with a drag at 50,000 nodes, and keeps the cards that did not change. The window touches only rows and cards it shows.
+
+## Panels and windows
+
+- **A window is a tree of areas** (`window/layout.rs`): one panel, or two areas with a border. The main window has a tree for each workspace. A window beside it has one of its own, stays when the
+  workspace changes, and has no bars. Closing it brings its panel back to where it came from; a hidden panel stands there meanwhile.
+- **A panel has an id that is never given twice.** What an editor remembers in one panel (place, search, pin) is kept under it (`Kept`) and put in place while that panel is drawn, so two node editors don't
+  know of each other. A new thing an editor remembers goes there. Ids of the toolkit are the panel's own too (`Ui::ids_of`): the same button in two panels is two buttons.
+  What lies over the whole window (search, forms, choosing a collection) is of no panel and is kept in `Inside` itself.
+  The 3D views are the exception: they are in `core::Look`, by the panel's id, as commands and the scene's file need them. The person is in one of them at a time,
+  in whatever window, and that one has the hand. A scene from another PC, where the panels have other ids, gives its views to the panels that are there (`views_find_panels`).
+- **The layout belongs to the person at this PC,** not to the scene: `layout.json` in their local folder (`core::Folders`), written by a job a second after the last change and at the end. A file that can't be
+  read or is of a newer Orrastra gives the usual layout and a message, and is kept as `layout.old.json`. `--factory` leaves the file alone. A saved place counts only as far as it is on a screen that is there.
+- **Every window on the desktop has a painter and a card of its own,** opened on another thread; the main one too, so the window's thread waits for no driver. One that can't be drawn gives its panels back.
+- **How large everything is, the colors and reduced motion** are preferences, like all else a person chooses. The commands in the Window menu set the same ones.
+- **Colors go by the names of the dark theme** (`ui/theme.rs`) and are changed to those of the other themes when a frame goes to the card. What lies over the 3D view keeps the dark ones. A test holds text to 4.5 : 1 and marks to 3 : 1 in each.
+- Size is one number on top of the screen's own scale. It changes how many pixels a point has, so all of it follows: text, hands, node cards.
+- What takes more room than there is folds into one button (menus), one list (workspaces) or scrolls. Nothing is cut off without a way to it.
 
 ## Python: processes of its own
 
@@ -243,8 +317,17 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - **A script works on one version.** What it reads doesn't shift under it, its commands build on that version, and the
   whole script is put in as one swap and one undo step.
 - **Questions take many things at once**, so a script that looks at every node asks once, not 5,032 times. One call takes about 70 microseconds.
-- **Big data** (points, fields, pictures) goes through shared memory, not the pipe. Comes with the first node that has some.
-- One process for each add-on and for AI-written scripts later, so none can take down another.
+- **Big data** (the columns of a result) goes through shared memory, not the pipe: a file in memory that Python can only read. 10 million points take about 0.04 s. It goes back through a command.
+- **When someone changed the scene meanwhile**, what the script asked for is done again on the newer one. Its questions are asked again too: when an answer is another one, the script fails and says so.
+- A script can also open, save and undo. Those wait until they are done. A saved file stays when the script fails, and the output says so.
+- **Limits**: memory (8 GB, the person can change it), 2 million uses of tools a script, 64 MB a message. The newest 5,000 lines of output are kept, each up to 12,000 letters. All end with a plain sentence.
+- **One process for each add-on**, and one for scripts, so none can take down another. How to write one: [ADDONS.md](ADDONS.md).
+- **What an add-on brings is data**: its tools, settings and panels are read from `addon.json` without running it, and the window draws them with its own fields. Turned off, all of it is gone at once. What it kept in a scene stays, under `addons`, whether it is there or not.
+- **Nothing in a scene runs by itself.** A script kept in a scene waits for the person's yes, which counts for that very text on this computer (`local/scripts.json`).
+- **Scripts being typed** are written to the person's folder 0.3 s after a change, by a thread of their own. Each running Orrastra has a folder that stays locked; one whose lock is free is of a crash, and its scripts come back.
+- A start reads the add-ons, opens the file it was given, and runs the start scripts on that, in this order. When one was cut off, nothing runs by
+  itself in the next. It shows the add-ons all the same, so that the one at fault can be turned off.
+- `orrastra-run` is the same `core` without a window.
 
 ## Drawing
 
@@ -274,14 +357,33 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   is right before the eye, and on by the size of the scene where nothing is.
 - **`core::Look` holds the views of all panels**, each with its own camera, shading, overlays and local view. The one the mouse is in has the keys, except in the
   middle of a drag. A running tool counts anew from where it is when the view moves (`Drag::view_moves`). None of it is a step to undo. It
-  goes into the scene's file as `look` whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
+  goes into the scene's file as `look` in its `window` entry whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
   saving one is a step.
+- **How the mouse, the keys and a 3D mouse move a view is the person's** (`core::Navigation`), read from the preferences, section *Navigation*. A command in the menus that switches one of them changes the preference.
 - **The mouse goes on past the window's edge** while something asks for it (`Asks::endless`): `app::Hands` puts it at the other side and counts on. Never for a pen.
 - **Pens and fingers become a mouse by Windows itself**, which gets the messages back that winit would keep (`app/devices.rs`). A 3D mouse is read
   raw, without its maker's driver. Both on Windows only.
 - **A view is never slower than it may be.** All pixels of a view that moves are drawn when the card can do that in 12 ms, all moving views together, else one of 4 or of
   9; whole again, in strips, once it rests. What a picture costs can jump twentyfold from one to the next, and its time comes two pictures
   later. So the card draws each one roughly first, reads its own clock, and leaves out the rest when that would take more than 24 ms (`Viewer::draw_quickly`).
+
+## Picking and tools
+
+- **One rule for every tool that runs in the view** (`core::Drag`, `window/dragging.rs`). It begins with a hold on what is picked, and changes nothing until the hand moves or a number is typed. From then on
+  it gives its whole command anew each time, all under one gesture number. A click or Enter keeps it (letting go, when it began with a button held down). Escape, the right button or going to
+  another window takes that one step back, so scene, pick and undo are as they were. The click that ends a tool never picks. Only *Duplicate* leaves its copy, as in Blender, and says so.
+- **What a tool says about itself** is its command, its unit, its number at rest and how the hand moves it. Axis and plane locks, own axes, steps, fine moves, arrows,
+  typed numbers, the lines in the view and the words in the bar below come with the rule. *Handling* (own axes, pivot) counts for all tools and is kept with the look.
+- **The active tool** is one value, `Look::tool`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
+- **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
+  numbers then count there, the mouse only in the view (`Inside::view_is_here`). A menu or list that waits for a pick opens in the window it was asked for in.
+- **What is under the pointer is found in a job,** and so is what is in a box or a lasso (`window/picking.rs`). A click is remembered with the view as it was at that moment, and
+  picks when the answer is there, in the order of the clicks. What lights up, what a click takes, the next one behind and the list of *Alt+click* are all the same list.
+- **A box or a lasso goes by the shapes** (`view::Region`). A box around an object that lies wholly in it or beside it decides at once. For the others the part of the view they share is cut in
+  four again and again, and a ray as wide as each part asks how near the surface comes. 50,000 objects take about 25 ms on four cores.
+- **What is left alone:** objects that are hidden or can't be picked are not touched by tools in the view, though they may be picked in the list; the person is told how many. Scripts reach them by name.
+- **Lines around things** are put there after the picture is drawn: a thin one around what is picked, a white one twice as thick around the active object, a blue one around what a click would take, a faint one where
+  something picked is behind something else. A new hover draws only the lines anew, not the view.
 
 ## Measuring the window
 

@@ -2,59 +2,91 @@
 //! The inside of the window: takes what the person does, gives what to draw. It opens no window itself, so a test uses it
 //! just as the program does.
 
+mod addons;
 mod bars;
+mod dragging;
 mod files;
 mod form;
+mod layout;
 mod list;
+mod memory;
+mod messages;
 mod navigate;
 mod nodes;
 mod overlays;
+mod panels;
 mod pen;
+mod picking;
+mod preferences;
+mod rules;
 mod same;
 mod script;
+mod search;
 mod side;
+mod time;
 mod view;
 mod view_pen;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Job, Look, Panel, Run, Speeds, State, Tool, Urgency, Where, command, commands,
+    Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Tool, Urgency, Ways,
+    Where, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
-use orrastra_ui::{Button, Frame, Id, Input, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown};
 
 use crate::nodes::in_words;
 
 use files::Files;
 use form::Form;
-use list::List;
-use nodes::Nodes;
+pub use layout::Spot;
+use layout::{Layout, Placed};
+use list::{Destination, List};
+use memory::Memory;
+pub use messages::Cards;
+use messages::{Help, Said};
+use nodes::{Canvases, Nodes};
+pub use panels::Inner;
+use panels::{Held, Keeper, Kept, Pin};
 pub use pen::Pen;
+use preferences::{Page, blender_key, stays};
 use same::{Named, Same};
-use side::Dropper;
+use side::{Dropper, SettingsSheet};
 
-/// All of Orrastra's window but the window.
+/// All of Orrastra's windows but the windows. The main one is number 0; a panel can have one of its own.
 pub struct Window {
+    /// The main window's.
     pub ui: Ui,
+    beside: BTreeMap<u32, Ui>,
     inside: Inside,
+}
+
+/// How the system is set to look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct System {
+    pub theme: Theme,
+    /// Nothing is to glide or slide.
+    pub still: bool,
 }
 
 /// One picture of the window, for [`Pen`].
 #[derive(Clone)]
 pub struct Picture {
     frame: Arc<Frame>,
+    /// The 3D views in it and their sizes, by the number the frame has them under.
     views: Vec<(Shown, [u32; 2])>,
 }
 
 impl Picture {
-    /// What the 3D view shows, for tests.
+    /// What the first 3D view shows, for tests.
     pub fn shown(&self) -> Option<&Shown> {
         self.views.first().map(|(shown, _)| shown)
     }
@@ -77,35 +109,88 @@ pub enum File {
     Folder,
     /// Any file, in place of a missing one.
     Other,
-    /// A file that fell on the window. Nobody is asked for it.
-    Dropped,
+    OpenScript,
+    SaveScript,
+    SaveOutput,
+    Addon,
+    /// Preferences from a file, and into one.
+    Import,
+    Export,
 }
 
 struct Inside {
     desk: Desk,
+    /// What the person chose, as it was when this picture began.
+    chosen: Arc<Preferences>,
+    page: Page,
+    said: Said,
+    help: Option<Help>,
+    /// The command under the mouse.
+    over: Option<&'static Command>,
+    /// The one its own menu is open for.
+    menu_about: Option<&'static Command>,
+    cards: Cards,
+    /// How Orrastra broke last time, and whether that is still to be told.
+    broke: Option<String>,
+    broke_new: bool,
+    /// Whether Windows is to open scenes with this Orrastra. The window around it does that and clears it.
+    opens_files: Option<bool>,
+    /// The objects that search found, for a version and a query.
+    objects_found: Worked<Named>,
+    objects_for: (u64, (u64, String)),
+    /// The window that shows the preferences in place of its panels.
+    page_in: Option<u32>,
+    /// How large everything is drawn.
+    size: f32,
     look: Look,
     now: Arc<State>,
     parts: Worked<Parts>,
+    /// The window that is being described, and the one that shows what lies over a window: search, forms, questions.
+    window: u32,
+    front: u32,
+    /// The numbers of the windows, the one that was used last at the end.
+    order: Vec<u32>,
+    inners: HashMap<u32, Inner>,
+    layout: Layout,
+    keeper: Keeper,
+    /// Where the panels and borders of each window were in its last picture.
+    placed: HashMap<u32, Placed>,
+    /// What each panel remembers. The fields after it are that of the panel being drawn.
+    kept: HashMap<u64, Kept>,
     /// What was asked for last.
     wanted: Wanted,
+    clock: time::Clock,
     told: Worked<Told>,
+    /// How many objects the pattern that is being typed finds.
+    counted: Worked<usize>,
     nodes: Nodes,
+    sheet: SettingsSheet,
+    pin: Option<Pin>,
+    canvases: Canvases,
+    holds: Option<Held>,
+    /// The panel the mouse was in last, and the one the keyboard went to.
+    last: u64,
+    keyed: Option<u64>,
+    menu_at: [f32; 2],
+    /// Every window is to come to the screen of the front one.
+    gather: bool,
+    system: System,
     hand: navigate::Hand,
     /// What the tool that was asked for last works on, when that is not all that is picked.
     on: Option<Value>,
-    /// What is dragged in the view, and whether the mouse was in the view yet.
-    drag: Option<(Drag, bool)>,
-    /// Ctrl and Shift, as the drag last saw them.
-    held: (bool, bool),
+    /// Where what is picked is to be moved or linked to.
+    to: Destination,
+    /// The tool that runs in the view.
+    drag: Option<dragging::Running>,
+    picking: picking::Picking,
+    /// The keys and buttons that were down last, and when.
+    pressed: (String, f64),
     view_area: Rect,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
     /// The last number among the settings.
     number_area: Rect,
     report: Option<String>,
-    printed: u64,
-    /// The mouse went down in the view here: a click, or the start of a box.
-    start: Option<[f32; 2]>,
     form: Option<Form>,
     file: Option<File>,
     files: Files,
@@ -114,21 +199,16 @@ struct Inside {
     searching: bool,
     search: String,
     found: usize,
-    settings_filter: String,
-    changed_only: bool,
+    /// The panel that is being drawn.
+    panel: Option<u64>,
     /// What lengths and angles are shown in.
     units: orrastra_scene::Units,
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
-    same_for: (u64, Option<(u64, Option<orrastra_scene::Name>, usize)>),
+    same_for: (u64, Option<same::Asked>),
     /// The objects a field that takes one offers, for a version and a query.
     named: Worked<Named>,
     named_for: (u64, (u64, String)),
-    /// What the numbers on screen are called in scripts, and whose they are.
-    fields: std::collections::HashMap<Id, orrastra_scene::Name>,
-    fields_of: orrastra_scene::Name,
-    /// Whose setting is being typed: its id and its name.
-    typed_for: Option<(orrastra_scene::Name, orrastra_scene::Name)>,
     /// The switches the mouse was swept over, in which drag and of whom.
     swept: ((u64, orrastra_scene::Name), Vec<orrastra_scene::Name>),
     dropper: Option<Dropper>,
@@ -140,30 +220,32 @@ struct Inside {
     /// Parts of the settings that were folded or unfolded by hand.
     folded: std::collections::HashMap<Id, bool>,
     picked: Arc<[orrastra_scene::Name]>,
+    /// The windows whose lists have not yet gone to what was picked last.
+    to_show: Vec<u32>,
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
-    /// A tool that begins once the copies are there. What was picked before says when.
-    next: Option<(Tool, Arc<[orrastra_scene::Name]>)>,
+    /// A tool that begins once the one before it is taken back.
+    next: Option<Tool>,
     /// The list of undo steps is on screen.
     listing: bool,
-    script: String,
-    side: f32,
-    /// How much of the side the scene list has.
-    list_part: f32,
-    panel: f32,
+    memory: Memory,
+    scripting: script::Scripting,
+    /// The add-on that is shown.
+    addon: Option<Name>,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     closed: bool,
     speeds: Speeds, // measured by whoever opened the window
 }
 
-/// What the engine works out for the view and the panels: of this version, with this node in the view for now, and with what is
-/// told about that one.
+/// What the engine works out for the view and the panels: this version at this moment, with this node in the view for now, and
+/// with what is told about those.
 #[derive(Default, PartialEq)]
 struct Wanted {
     version: Option<u64>,
+    time: Time,
     preview: Option<Name>,
-    node: Option<Name>,
+    nodes: Vec<Name>,
 }
 
 struct Leaving {
@@ -187,10 +269,17 @@ enum At {
     Saves(Instant, u64),
 }
 
+/// One number for all of this. An [`Id`] won't do: the same things give another one in each panel.
+fn version_of(what: impl Hash) -> u64 {
+    let mut all = std::hash::DefaultHasher::new();
+    what.hash(&mut all);
+    all.finish()
+}
+
 /// Something a job works out from the scene, a moment behind it.
 struct Worked<T> {
-    /// Of the scene, and what else it is made from.
-    version: (u64, u64),
+    /// Of the scene, what else it is made from, and the frame.
+    version: (u64, u64, u64),
     done: Arc<Mutex<Arc<T>>>,
     /// A job holds this too until it is over.
     works: Arc<()>,
@@ -201,8 +290,8 @@ struct Worked<T> {
 struct Told {
     /// Those without a result, and why, in words.
     wrong: HashMap<Name, (Wrong, String)>,
-    /// What the last picked node made.
-    facts: Option<(Name, Arc<Facts>)>,
+    /// What the nodes made whose settings are shown.
+    facts: HashMap<Name, Arc<Facts>>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
 }
@@ -210,7 +299,7 @@ struct Told {
 impl Told {
     fn of(scene: &Scene, engine: &Engine) -> Told {
         let (view, picked) = (engine.results("view"), engine.results("picked"));
-        let facts = picked.all.iter().find_map(|(want, outcome)| {
+        let facts = picked.all.iter().filter_map(|(want, outcome)| {
             let facts = outcome
                 .data
                 .iter()
@@ -221,6 +310,7 @@ impl Told {
                 });
             Some((want.node.clone(), facts?))
         });
+        let facts = facts.collect();
         let wrong = view.wrong.iter().chain(&picked.wrong);
         let wrong = wrong
             .map(|(node, wrong)| (node.clone(), (wrong.clone(), in_words(scene, wrong))))
@@ -241,7 +331,7 @@ impl Told {
 impl<T: Default + Send + Sync + 'static> Default for Worked<T> {
     fn default() -> Self {
         Worked {
-            version: (0, 0),
+            version: (0, 0, 0),
             done: Arc::default(),
             works: Arc::default(),
         }
@@ -254,7 +344,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
     }
 
     /// Whether what is there is of this version.
-    fn is_done(&self, version: (u64, u64)) -> bool {
+    fn is_done(&self, version: (u64, u64, u64)) -> bool {
         self.version == version && Arc::strong_count(&self.works) == 1
     }
 
@@ -264,7 +354,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         &mut self,
         desk: &Desk,
         name: &str,
-        version: (u64, u64),
+        version: (u64, u64, u64),
         work: impl FnOnce(&T, &Job) -> Result<T> + Send + 'static,
     ) {
         if self.version == version || Arc::strong_count(&self.works) > 1 {
@@ -287,6 +377,8 @@ impl<T: Send + Sync + 'static> Worked<T> {
                         waker.used(old);
                         waker.wake();
                     }
+                    // what was lost on the disk is made again, and then this is done anew
+                    Err(e) if waker.engine().mend(&e) => {}
                     Err(e) => waker.tell(&format!("{e:#}"), true),
                 }
             },
@@ -296,25 +388,70 @@ impl<T: Send + Sync + 'static> Worked<T> {
 
 impl Window {
     pub fn new(desk: Desk) -> Window {
+        Window::open(desk, None)
+    }
+
+    /// `layout` is the file that keeps the panels and windows from one sitting to the next.
+    pub fn open(desk: Desk, layout: Option<std::path::PathBuf>) -> Window {
         let now = desk.now();
+        let (keeper, layout, trouble) = Keeper::open(layout);
+        if let Some(trouble) = trouble {
+            desk.tell(&trouble, true);
+        }
         Window {
-            ui: Ui::default(),
+            ui: Ui::new(),
+            beside: BTreeMap::new(),
             inside: Inside {
-                look: Look::default(),
+                look: Look {
+                    tools: layout.tools,
+                    navigation: Navigation::of(&desk.preferences()),
+                    ..Look::default()
+                },
+                window: 0,
+                front: 0,
+                order: vec![0],
+                inners: HashMap::new(),
+                layout,
+                keeper,
+                placed: HashMap::new(),
+                kept: HashMap::new(),
+                pin: None,
+                canvases: Canvases::default(),
+                holds: None,
+                last: 0,
+                keyed: None,
+                menu_at: [0.0; 2],
+                gather: false,
+                system: System::default(),
+                chosen: desk.preferences(),
+                page: Page::default(),
+                page_in: None,
+                size: desk.preferences().number("interface_size") as f32,
+                said: Said::default(),
+                help: None,
+                over: None,
+                menu_about: None,
+                cards: Cards::default(),
+                broke: None,
+                broke_new: false,
+                opens_files: None,
+                objects_found: Worked::default(),
+                objects_for: (0, (0, String::new())),
                 parts: Worked::default(),
                 wanted: Wanted::default(),
+                clock: time::Clock::default(),
                 told: Worked::default(),
+                counted: Worked::default(),
                 nodes: Nodes::default(),
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
-                held: (false, false),
+                picking: picking::Picking::default(),
+                pressed: (String::new(), 0.0),
                 view_area: Rect::default(),
                 drawn: vec![],
                 number_area: Rect::default(),
                 report: None,
-                printed: 0,
-                start: None,
                 form: None,
                 file: None,
                 files: Files::default(),
@@ -322,31 +459,29 @@ impl Window {
                 searching: false,
                 search: String::new(),
                 found: 0,
-                settings_filter: String::new(),
-                changed_only: false,
+                sheet: SettingsSheet::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
                 named_for: (0, (0, String::new())),
-                fields: Default::default(),
-                fields_of: "".into(),
-                typed_for: None,
                 swept: ((0, "".into()), vec![]),
                 dropper: None,
                 menu_part: None,
                 mirrors: false,
                 list: List::default(),
+                to: Destination::default(),
+                panel: None,
                 folded: Default::default(),
                 picked: now.picked.clone(),
+                to_show: vec![],
                 is_picked: now.picked.iter().cloned().collect(),
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
                 listing: false,
-                script: script::FIRST.into(),
-                side: 320.0,
-                list_part: 0.42,
-                panel: 0.5,
+                memory: Memory::default(),
+                scripting: Default::default(),
+                addon: None,
                 leaving: None,
                 closed: false,
                 speeds: Speeds::default(),
@@ -368,7 +503,124 @@ impl Window {
     /// The person wants to close. Goes on in pictures until [`Window::closed`].
     pub fn close(&mut self) {
         self.inside.look.quit = true;
-        self.ui.focus = None; // what is still being typed goes into the scene first
+        self.inside.front = 0;
+        // what is still being typed goes into the scene first
+        self.ui.focus = None;
+        self.beside.values_mut().for_each(|ui| ui.focus = None);
+    }
+
+    /// The windows there are to be, the main one first.
+    pub fn windows(&self) -> Vec<(u32, Spot)> {
+        let all = &self.inside.layout;
+        let beside = all.beside.iter().map(|b| (b.number, b.spot));
+        std::iter::once((0, all.main)).chain(beside).collect()
+    }
+
+    /// A window is here now. `inner` is None where the system doesn't say.
+    pub fn placed(&mut self, window: u32, spot: Spot, inner: Option<Inner>) {
+        let all = &mut self.inside;
+        let mine = match window {
+            0 => Some(&mut all.layout.main),
+            _ => all
+                .layout
+                .beside
+                .iter_mut()
+                .find(|b| b.number == window)
+                .map(|b| &mut b.spot),
+        };
+        let Some(mine) = mine else { return };
+        if spot.maximized {
+            mine.maximized = true; // and where it was before stays, to go back there
+        } else {
+            *mine = spot;
+        }
+        match inner {
+            Some(inner) => drop(all.inners.insert(window, inner)),
+            None => drop(all.inners.remove(&window)),
+        }
+    }
+
+    /// The person went to this window.
+    pub fn used(&mut self, window: u32) {
+        self.inside.order.retain(|w| *w != window);
+        self.inside.order.push(window);
+    }
+
+    /// A window beside the main one was closed. Its panels go back to where they came from.
+    pub fn gone(&mut self, window: u32) {
+        self.inside.layout.close_window(window);
+        self.forget_windows();
+    }
+
+    fn forget_windows(&mut self) {
+        let there: Vec<u32> = self.inside.layout.windows().collect();
+        self.beside.retain(|w, _| there.contains(w));
+        let all = &mut self.inside;
+        all.order.retain(|w| there.contains(w));
+        all.inners.retain(|w, _| there.contains(w));
+        all.placed.retain(|w, _| there.contains(w));
+        if !there.contains(&all.front) {
+            all.front = 0;
+        }
+        if all.holds.as_ref().is_some_and(|h| !there.contains(&h.window())) {
+            all.holds = None;
+        }
+    }
+
+    /// The window whose screen every other has to come to now.
+    pub fn gathers(&mut self) -> Option<u32> {
+        std::mem::take(&mut self.inside.gather).then_some(self.inside.front)
+    }
+
+    /// The window whose mouse holds a panel: every other shows where it would go.
+    pub fn carries(&self) -> Option<u32> {
+        self.inside.holds.as_ref().map(Held::window)
+    }
+
+    /// Another number each time the panels, windows or colors changed.
+    pub fn arranged(&self) -> u64 {
+        self.inside.keeper.changes
+    }
+
+    /// How the system is set, for who wants the window to look the same.
+    pub fn system(&mut self, system: System) {
+        self.inside.system = system;
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.inside.theme()
+    }
+
+    /// How large everything is, on top of the screen's own scale.
+    pub fn size(&self) -> f32 {
+        self.inside.size
+    }
+
+    /// Writes down where everything is, when the windows are gone.
+    pub fn keep(&mut self) {
+        self.inside.keep_now();
+    }
+
+    /// Shows an editor in the main window or hides it, for the hand of the speed trial and for tests.
+    pub fn show(&mut self, editor: Editor, on: bool) {
+        self.inside.layout.show(&[editor], on);
+    }
+
+    pub fn ui_of(&mut self, window: u32) -> &mut Ui {
+        self.parts(window).0
+    }
+
+    /// What a window describes itself with, and what is in all of them.
+    fn parts(&mut self, window: u32) -> (&mut Ui, &mut Inside) {
+        let ui = match window {
+            0 => &mut self.ui,
+            _ => self.beside.entry(window).or_insert_with(|| {
+                let mut ui = Ui::new();
+                ui.drag = u64::from(window) << 40; // no two windows give a drag the same number
+                ui
+            }),
+        };
+        (ui, &mut self.inside)
     }
 
     /// Nothing is left to ask: the window can go.
@@ -395,22 +647,48 @@ impl Window {
 
     /// The person chose a file, or none.
     pub fn chosen(&mut self, file: File, path: Option<&std::path::Path>) {
+        let (ui, inside) = self.parts(self.inside.front);
         match (file, path) {
-            (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
-            (File::Older, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Older(path.into())),
-            (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
-            (File::Save, None) => self.inside.leaving = None,
-            (File::Copy, Some(path)) => self.inside.with_file("save_copy", path),
-            (File::Pack, Some(path)) => self.inside.with_file("pack_scene", path),
-            (File::Bring, Some(path)) => self.inside.bring_from(&mut self.ui, path),
+            (File::Open, Some(path)) => inside.leave_for(ui, Then::Open(path.into())),
+            (File::Older, Some(path)) => inside.leave_for(ui, Then::Older(path.into())),
+            (File::Save, Some(path)) => inside.with_file("save_scene", path),
+            (File::Save, None) => inside.leaving = None,
+            (File::Copy, Some(path)) => inside.with_file("save_copy", path),
+            (File::Pack, Some(path)) => inside.pack_into(path),
+            (File::Bring, Some(path)) => inside.bring_from(ui, path),
             (File::Folder, Some(path)) => {
                 let folder = path.to_string_lossy();
-                self.inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
+                inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
             }
-            (File::Other, Some(path)) => self.inside.relinked(path),
-            (File::Dropped, Some(path)) => self.inside.dropped(&mut self.ui, path),
+            (File::Other, Some(path)) => inside.relinked(path),
+            (File::Import | File::Export, Some(path)) => inside.preferences_file(file, path),
+            (File::OpenScript, Some(path)) => inside.with_file("open_script", path),
+            (File::SaveScript, Some(path)) => inside.with_file("save_script_as", path),
+            (File::SaveOutput, Some(path)) => inside.with_file("save_output", path),
+            (File::Addon, Some(path)) => inside.with_file("install_addon", path),
             (_, None) => {}
         }
+    }
+
+    /// Something was dropped on the window.
+    pub fn dropped(&mut self, path: &std::path::Path) {
+        self.inside.front = 0; // one beside it can be too small for the question
+        self.inside.dropped(&mut self.ui, path);
+    }
+
+    /// Which cards there are, and which one draws.
+    pub fn draws_on(&mut self, cards: Cards) {
+        self.inside.cards = cards;
+    }
+
+    /// How Orrastra broke when it ran last: it offers a report.
+    pub fn broke(&mut self, how: String) {
+        (self.inside.broke, self.inside.broke_new) = (Some(how), true);
+    }
+
+    /// Whether scenes are to be opened with this Orrastra from now on, when the person asked for one of both.
+    pub fn wants_opening(&mut self) -> Option<bool> {
+        self.inside.opens_files.take()
     }
 
     /// How fast the window was of late.
@@ -420,12 +698,28 @@ impl Window {
 
     /// What the node editor shows, for tests.
     pub fn canvas(&self) -> Arc<orrastra_core::Canvas> {
-        self.inside.nodes.canvas.get()
+        let all = &self.inside;
+        let shown = all.panels_of(Editor::Nodes).first().and_then(|id| all.kept.get(id));
+        shown.map(|kept| kept.nodes.canvas.get()).unwrap_or_default()
     }
 
     /// The view, the node editor and a number among the settings, for the hand of the speed trial. Empty when not shown.
     pub fn places(&self) -> [Rect; 3] {
-        [self.inside.view_area, self.inside.nodes.area, self.inside.number_area]
+        let all = &self.inside;
+        let of = |editor| {
+            let placed = all.placed.get(&0)?.0.iter().find(|p| p.0.editor == editor)?;
+            Some(placed.1)
+        };
+        // the canvas, not the bar over it
+        let canvas = |mut r: Rect| {
+            r.top(38.0);
+            r
+        };
+        [
+            all.view_area,
+            of(Editor::Nodes).map(canvas).unwrap_or_default(),
+            all.number_area,
+        ]
     }
 
     /// Shows how the speed trial went.
@@ -434,34 +728,64 @@ impl Window {
         self.ui.open(Id::of("report"), Rect::default());
     }
 
+    /// The window with the 3D view the person is in.
+    pub fn looks_in(&self) -> u32 {
+        let panel = self.inside.look.view().panel;
+        self.inside.layout.window_of(panel).unwrap_or(0)
+    }
+
     /// The text that names the window.
-    pub fn title(&self) -> String {
-        let now = &self.inside.now;
-        let star = if now.changed() { "*" } else { "" };
-        format!("{star}{} - Orrastra", now.name())
+    pub fn title(&self, window: u32) -> String {
+        self.inside.title(window)
     }
 
     /// Takes what happened, and gives the picture that shows it.
     pub fn picture(&mut self, input: Input) -> (Picture, Option<TreeUpdate>) {
-        self.ui.begin(input);
-        self.inside.number_area = Rect::default();
-        let views = self.inside.show(&mut self.ui);
-        let title = self.title();
-        let (frame, access) = self.ui.end(&title);
+        self.picture_in(0, input)
+    }
+
+    /// The same for one of the [`Window::windows`].
+    pub fn picture_in(&mut self, window: u32, input: Input) -> (Picture, Option<TreeUpdate>) {
+        let theme = self.theme();
+        let (ui, inside) = self.parts(window);
+        ui.theme = theme;
+        ui.begin(input);
+        if window == 0 {
+            inside.number_area = Rect::default();
+        }
+        inside.window = window;
+        let views = inside.show(ui);
+        let (frame, access) = ui.end(&inside.title(window));
+        self.forget_windows();
         let frame = Arc::new(frame);
         (Picture { frame, views }, access)
     }
 }
 
 impl Inside {
-    /// What the 3D view is worked out for: the scene, these results, whether shapes were held back long enough, and the node on
-    /// show.
-    fn parts_version(&self, results: u64, held: bool) -> (u64, u64) {
-        let of = Id::of((results, held, &self.wanted.preview)).0;
-        (self.now.version, of)
+    /// What the 3D view is worked out for: the scene, these results, whether shapes were held back long enough, the node on show,
+    /// and the frame.
+    fn parts_version(&self, results: u64, held: bool) -> (u64, u64, u64) {
+        let of = version_of((results, held, &self.wanted.preview));
+        (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
+    fn title(&self, window: u32) -> String {
+        if window != 0 {
+            let shown = self.layout.panels(window);
+            return format!("{} - Orrastra", shown.first().map_or("", |p| panels::title(p.editor)));
+        }
+        let star = if self.now.changed() { "*" } else { "" };
+        format!("{star}{} - Orrastra", self.now.name())
+    }
     fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
+        let chosen = self.desk.preferences();
+        if !Arc::ptr_eq(&chosen, &self.chosen) {
+            self.look.navigation = Navigation::of(&chosen);
+            self.chosen = chosen;
+        }
+        ui.tips = self.chosen.is("tooltips");
+        self.over = None;
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
@@ -469,30 +793,46 @@ impl Inside {
             }
             self.units = now.scene.units();
             self.desk.used(std::mem::replace(&mut self.now, now));
+            self.look_after_pins();
         }
-        let (scene, engine) = (self.nodes.shown(&self.now), self.desk.engine().clone());
-        let (number, time) = (self.now.version, Time::first(&scene));
-        let last = self.now.nodes.last().filter(|n| scene.nodes().get(n).is_some());
+        // what a script asked of the window
+        for (command, args) in self.desk.for_window() {
+            match command.run {
+                Run::Window(_) if command.id == "run_trial" => self.go(ui, command.id),
+                Run::Window(run) => run(&mut self.look, &args),
+                _ => {}
+            }
+        }
+        if std::mem::take(&mut self.look.run_selection) {
+            self.run_page(true);
+        }
+        self.keep_time(ui);
+        let (scene, engine) = (self.canvases.shown(&self.now), self.desk.engine().clone());
+        let (number, time) = (self.now.version, self.time());
+        let mut nodes = self.nodes_shown();
+        nodes.retain(|n| scene.nodes().get(n).is_some());
         let wanted = Wanted {
             version: Some(number),
-            preview: self.nodes.previewed().cloned(),
-            node: last.cloned(),
+            time,
+            preview: self.canvases.previewed().cloned(),
+            nodes,
         };
-        let once = std::mem::take(&mut self.nodes.once_more);
-        self.nodes.once = once;
-        if once || wanted != self.wanted && !self.nodes.still {
-            if once || (wanted.version, &wanted.preview) != (self.wanted.version, &self.wanted.preview) {
+        if wanted != self.wanted && self.canvases.works_out(number) {
+            let of = |w: &Wanted| (w.version, w.time, w.preview.clone());
+            if of(&wanted) != of(&self.wanted) {
                 let held = ui.held(Button::Left);
                 let urgency = if held { Urgency::Hand } else { Urgency::View };
-                engine.want("view", number, &scene, time, urgency, Parts::wants);
+                engine.want("view", number, &scene, time, urgency, move |scene| {
+                    Parts::wants(scene, time)
+                });
             }
-            let node = wanted.node.clone();
+            let nodes = wanted.nodes.clone();
             engine.want("picked", number, &scene, time, Urgency::Panel, |_| {
-                node.map(|node| Want { node, facts: true }).into_iter().collect()
+                nodes.into_iter().map(|node| Want { node, facts: true }).collect()
             });
             self.wanted = wanted;
         }
-        let version = (number, engine.number());
+        let version = (number, engine.number(), time.frame.to_bits());
         let of = (scene.clone(), engine.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
         if let Some(left) = held.filter(|left| !left.is_zero()) {
@@ -500,99 +840,151 @@ impl Inside {
         }
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
-        let held = held == Some(Duration::ZERO);
-        let version = self.parts_version(version.1, held);
+        let version = self.parts_version(version.1, held == Some(Duration::ZERO));
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            Parts::of(&scene, &engine.results("view"), old, || job.check())
+            Parts::of(&scene, time, &engine.results("view"), old, || job.check())
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();
+            self.to_show = self.layout.windows().collect();
+        }
+        if self.to_show.extract_if(.., |w| *w == self.window).next().is_some() {
             self.show_picked(ui);
         }
-        if let Some((tool, before)) = self.next.take_if(|_| !self.desk.behind())
-            && !Arc::ptr_eq(&before, &self.now.picked)
+        if !self.desk.behind()
+            && Arc::ptr_eq(&self.desk.now(), &self.now)
+            && let Some(tool) = self.next.take()
         {
-            self.on = None; // the copies, all of them
-            self.begin_drag(ui, tool);
+            self.begin_tool(ui, tool, None);
         }
 
+        if self.window == self.front {
+            self.arrange(ui);
+        }
+        self.settle_picks(ui);
+        self.look.still = self.chosen.is("reduce_motion") || self.system.still;
         self.views_go();
+        self.drawn.clear();
 
         let [w, h] = ui.input.size;
         let whole = rect(0.0, 0.0, w, h);
         ui.fill(whole, t::APP, 0.0);
         let mut rest = whole.inside(5.0);
-        self.top_bar(ui, rest.top(44.0));
-        self.bottom_bar(ui, rest.cut_bottom(42.0));
-        rest.top(3.0);
-        self.file_bars(ui, &mut rest);
-        rest.cut_bottom(3.0);
-        if self.look.sidebar {
-            self.side = self.side.clamp(220.0, (w - 400.0).max(220.0));
-            let side = rest.cut_right(self.side);
-            let gap = rest.cut_right(5.0);
-            self.side -= ui.split(Id::of("side"), gap, true);
-            self.sidebar(ui, side);
+        if !self.look.preferences {
+            self.page_in = None;
+        } else if self.window == self.front && self.page_in.is_none_or(|w| w != 0 && self.layout.room(w).is_none()) {
+            let fits = w >= 640.0; // like the least the main window can be
+            self.page_in = Some(if fits { self.window } else { 0 });
         }
-        if self.look.tools {
-            self.tool_column(ui, rest.left(44.0));
-            rest.left(3.0);
-        }
-        if let Some(panel) = self.look.panel {
-            let tall = (rest.h * self.panel).clamp(120.0, (rest.h - 100.0).max(120.0));
-            let area = rest.cut_bottom(tall);
-            let gap = rest.cut_bottom(5.0);
-            self.panel -= ui.split(Id::of("panel"), gap, false) / (rest.h + tall + 5.0).max(1.0);
-            match panel {
-                Panel::Nodes => self.node_editor(ui, area),
-                Panel::Python => self.python(ui, area),
+        let low = h < 320.0; // the panels need the room more than the time does
+        if self.window == 0 {
+            self.top_bar(ui, rest.top(44.0), low);
+            self.bottom_bar(ui, rest.cut_bottom(42.0));
+            rest.top(3.0);
+            self.file_bars(ui, &mut rest);
+            rest.cut_bottom(3.0);
+            if !self.on_page() {
+                self.trust_bar(ui, &mut rest);
             }
+            if !self.on_page() && !low {
+                self.time_bar(ui, rest.cut_bottom(40.0));
+                rest.cut_bottom(3.0);
+            }
+            if self.look.tools {
+                self.tool_column(ui, rest.left(44.0));
+                rest.left(3.0);
+            }
+            self.layout.tools = self.look.tools;
         }
-        self.view(ui, 0, rest);
-        self.messages(ui, rest);
-        self.over_everything(ui, whole);
-        self.shortcuts(ui, rest);
-        self.leave(ui, whole);
+        if self.window == self.front {
+            self.message_clicked(ui);
+        }
+        if self.on_page() {
+            self.placed.remove(&self.window);
+            self.preferences_page(ui, rest);
+        } else {
+            self.panels(ui, rest);
+        }
+        if self.window == self.front {
+            self.messages(ui, rest);
+            self.over_everything(ui, whole);
+        }
+        if !self.view_is_here() && !self.on_page() && ui.focus.is_none() && !ui.something_open() {
+            self.run_tool(ui, None);
+        }
+        self.shortcuts(ui);
+        if self.window == self.front {
+            self.leave(ui, whole);
+        }
+        self.keep(ui);
+        let size = self.chosen.number("interface_size") as f32;
+        // not while it is dragged on the page: the number would run away from under the mouse
+        let rests = self.page_in.is_none() || self.on_page() && !ui.held(Button::Left);
+        if rests && size != self.size {
+            self.size = size;
+            self.keeper.changes += 1; // for all windows
+            ui.again(0.0);
+        }
         self.desk.keep(self.now.opened, "look", self.look.write());
         std::mem::take(&mut self.drawn)
+    }
+
+    /// Whether this window shows the 3D view the person is in.
+    pub(crate) fn view_is_here(&self) -> bool {
+        let panel = self.look.view().panel;
+        let shown = self.placed.get(&self.window);
+        shown.is_some_and(|p| p.0.iter().any(|(p, _)| p.id == panel && p.editor == Editor::View))
+    }
+
+    /// Whether this window shows the preferences now.
+    fn on_page(&self) -> bool {
+        self.look.preferences && self.page_in == Some(self.window)
     }
 
     /// Does a command as a button, a menu or a key asks for it.
     fn go(&mut self, ui: &mut Ui, id: &str) {
         let Some(command) = command(id) else { return };
+        self.front = self.window;
         let Ok(objects) = self.not_hidden(command) else { return };
         self.go_for(ui, command, objects);
     }
 
     /// What a command works on when it is not asked for in the scene list: hidden things are left alone, and that is said.
     /// None is all that is picked. An error is told already.
-    fn not_hidden(&self, command: &Command) -> Result<Option<Value>, ()> {
+    pub(crate) fn not_hidden(&self, command: &Command) -> Result<Option<Value>, ()> {
         let shown = command
-            .in_view(&self.now)
+            .in_view(&self.now, self.shows(self.look.at))
             .map_err(|why| self.desk.tell(&why.to_string(), true))?;
         Ok(shown.map(|shown| {
             let what = match self.now.picked.len() - shown.len() {
-                1 => "1 hidden object is".to_owned(),
-                many => format!("{many} hidden objects are"),
+                1 => "1 object that is hidden or can't be picked here is".to_owned(),
+                many => format!("{many} objects that are hidden or can't be picked here are"),
             };
-            self.desk
-                .tell(&format!("{what} picked too, and left alone here"), false);
+            self.desk.tell(&format!("{what} left alone"), false);
             names(&shown)
         }))
     }
 
     /// The same for these objects, or for all that is picked.
     fn go_for(&mut self, ui: &mut Ui, command: &'static Command, objects: Option<Value>) {
+        self.front = self.window;
+        if self.on_page() && !stays(command) {
+            self.look.preferences = false;
+        }
+        // Shift+D does what the person chose for it. In a script each name does one thing.
+        let command = match command.id {
+            "duplicate" if self.chosen.is("duplicate_shares") => {
+                orrastra_core::command("duplicate_linked").unwrap_or(command)
+            }
+            _ => command,
+        };
         self.on = objects;
         match (command.id, command.run) {
-            ("move", _) => self.begin_drag(ui, Tool::Move),
-            ("rotate", _) => self.begin_drag(ui, Tool::Rotate),
-            ("scale", _) => self.begin_drag(ui, Tool::Scale),
-            ("duplicate" | "duplicate_linked", _) => {
-                self.next = Some((Tool::Move, self.now.picked.clone()));
-                self.run_on(command.id);
-            }
+            ("move", _) => self.begin_tool(ui, Tool::Move, None),
+            ("rotate", _) => self.begin_tool(ui, Tool::Rotate, None),
+            ("scale", _) => self.begin_tool(ui, Tool::Scale, None),
+            ("duplicate" | "duplicate_linked", _) => self.begin_copy(ui, command.id),
             ("save_view", _) => self.save_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
@@ -606,17 +998,25 @@ impl Inside {
         match (command.id, command.run) {
             (id, _) if self.files_do(ui, id) => {}
             ("paste", _) => self.pastes = true,
-            ("run_script", _) => self.desk.run("run_script", [("code", self.script.as_str().into())]),
-            (_, Run::Window(run)) => {
+            (id, _) if self.go_script(id) => ui.again(0.0),
+            (_, Run::Window(run)) if command.inputs.is_empty() => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
+                let before = self.look.navigation;
                 run(&mut self.look, &args);
+                self.desk.prefer(self.look.navigation.changes(&before));
                 ui.again(0.0);
             }
             ("adjust_last", _) => {
                 self.form = Form::of_last(&self.now);
                 ui.again(0.0);
             }
-            ("bookmark_nodes", _) => self.keep_place(ui),
+            ("bookmark_nodes", _) => {
+                self.in_one(ui, Editor::Nodes, |all, ui| {
+                    all.keep_place(ui);
+                    true
+                });
+            }
+            // where the panel is that was used last
             ("add_node" | "create_zone" | "add_note", _) => {
                 self.form = Some(Form::with(command, &self.now, [("group", self.group_shown())]));
                 ui.again(0.0);
@@ -631,18 +1031,33 @@ impl Inside {
 
     /// Runs a command on what [`Inside::go_for`] was told.
     fn run_on(&self, id: &str) {
+        let Some(command) = command(id) else { return };
+        let mut args = self.in_this_view(command, Args::default());
         // these are about the canvas that is shown
         if ["select_all_nodes", "invert_nodes", "arrange_nodes"].contains(&id) {
-            self.desk.run(id, [("group", self.group_shown())]);
-            return;
+            args.0.set("group", self.group_shown());
         }
-        match self.on.clone() {
-            Some(objects) => self.desk.run(id, [("objects", objects)]),
-            None => self.desk.run(id, []),
+        if let Some(objects) = self.on.clone() {
+            args.0.set("objects", objects);
         }
+        self.desk.ask(Ask {
+            id: id.into(),
+            args,
+            drag: None,
+        });
     }
 
-    fn shortcuts(&mut self, ui: &mut Ui, view: Rect) {
+    /// Rules that pick look only at what this view shows.
+    fn in_this_view(&self, command: &Command, mut args: Args) -> Args {
+        if command.inputs.iter().any(|i| *i.id == *"among")
+            && let Some(among) = self.among()
+        {
+            args.0.set("among", names(&among));
+        }
+        args
+    }
+
+    fn shortcuts(&mut self, ui: &mut Ui) {
         // What lies over the window has the keys to itself.
         let walks = self.hand.walk.is_some();
         if walks || self.form.is_some() || self.look.search || ui.something_open() {
@@ -655,19 +1070,21 @@ impl Inside {
                 self.desk.tell("Not opened. This is the scene from before", false);
             }
         }
+        // a key that is held down does again only what is done step by step
+        const AGAIN: [&str; 4] = ["Left", "Right", "Up", "Down"];
+        ui.keys
+            .retain(|k| !k.again || k.ctrl && k.key == "Z" || AGAIN.contains(&&*k.key) || k.key.starts_with("Num "));
         let drags = self.drag.is_some();
-        let at = match () {
-            () if self.nodes.area.has(ui.mouse().unwrap_or([-1.0; 2])) && self.look.panel == Some(Panel::Nodes) => {
-                Where::Nodes
-            }
-            () if ui.mouse().is_some_and(|m| view.has(m)) => Where::View,
-            () => Where::Anywhere,
+        let at = match self.here(ui) {
+            Some((_, Editor::Nodes)) => Where::Nodes,
+            Some((_, Editor::View)) => Where::View,
+            _ => Where::Anywhere,
         };
-        // a key may mean one thing over the nodes and another everywhere
-        let (own, rest): (Vec<_>, Vec<_>) = commands().iter().partition(|c| c.at == at);
-        for command in own.into_iter().chain(rest) {
+        let chosen = self.chosen.clone();
+        for &command in commands() {
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
+            let here = here && (!self.on_page() || stays(command));
             // while a tool is dragged only the view goes on
             let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));
             if drags && !moves {
@@ -678,18 +1095,43 @@ impl Inside {
             if numbers && digits {
                 continue; // they turn the view
             }
-            let mut pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
-            let Some(key) = command.keys.iter().position(|k| here && pressed(k)) else {
+            // in the Houdini way Space and a button turn the view
+            let turns = at == Where::View && self.look.navigation.ways == Ways::Houdini;
+            let mut pressed = |k: &str| {
+                if turns && k == "Space" {
+                    return false;
+                }
+                !k.is_empty() && ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""))
+            };
+            let Some(key) = chosen.keys(command).iter().position(|k| here && pressed(k)) else {
                 continue;
             };
             match (command.refuses)(&self.now) {
-                Some(why) => self.desk.tell(why, true),
+                Some(why) => self.desk.tell(&format!("{}: {why}", plain_name(command)), true),
                 None if numbers => {
                     self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }
-                None if self.look.sidebar && ui.over(self.list.area) => self.go_for(ui, command, None),
+                None if matches!(self.here(ui), Some((_, Editor::Objects))) => self.go_for(ui, command, None),
                 None => self.go(ui, command.id),
             }
+        }
+        // Nothing else wanted it: it stops what runs, the newest first.
+        if ui.key("Escape") {
+            let jobs = self.desk.jobs().now();
+            let job = jobs.iter().rfind(|j| !j.must && j.since() > Duration::from_millis(300));
+            match job {
+                _ if self.desk.python().running().is_some() => self.go(ui, "stop_script"),
+                Some(job) => job.stop(),
+                None => {}
+            }
+        }
+        let missed = ui
+            .keys
+            .iter()
+            .map(|k| k.name())
+            .find_map(|k| Some((blender_key(&k)?, k)));
+        if let Some((what, key)) = missed.filter(|_| at == Where::View) {
+            self.desk.tell(&format!("{key}: {what}"), false);
         }
     }
 
@@ -774,14 +1216,15 @@ impl Inside {
         }
     }
 
-    /// What a menu shows.
-    fn menu_of(&self, menu: &str) -> Vec<&'static Command> {
-        let mut all: Vec<_> = commands()
-            .iter()
-            .filter(|c| c.menu.is_some_and(|m| m.0 == menu))
-            .collect();
-        all.sort_by_key(|c| c.menu.map(|m| m.1));
-        all
+    /// What a menu shows, in its parts.
+    fn menu_of(&self, menu: &str) -> Vec<Vec<&'static Command>> {
+        let mut parts: std::collections::BTreeMap<u8, Vec<_>> = Default::default();
+        for &command in commands() {
+            if let Some((_, part)) = command.menu.filter(|m| m.0 == menu) {
+                parts.entry(part).or_default().push(command);
+            }
+        }
+        parts.into_values().collect()
     }
 }
 

@@ -11,14 +11,15 @@ mod sheet;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use orrastra_core::{Canvas, CardKind, CardWire, NodeCard, Panel, Seen, State, Urgency, command, in_file, on_canvas};
+use orrastra_core::{Canvas, CardKind, CardWire, Editor, NodeCard, Seen, State, Urgency, command, in_file, on_canvas};
 use orrastra_nodes::Wrong;
-use orrastra_scene::{GROUP, Name, Object, Scene, Value, Wire};
+use orrastra_scene::{GROUP, Name, Object, Scene, Socket, Value, Wire};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Color, Face, Id, Item, Quad, Rect, Ui, rect, theme as t};
 
 use crate::form::Form;
-use crate::{Inside, Worked};
+use crate::panels::LEAD;
+use crate::{Inside, Worked, version_of};
 use find::{Finder, What};
 use hands::{Grab, Hit};
 pub use info::in_words;
@@ -37,6 +38,37 @@ const FARTHEST: f32 = 0.03;
 const MANY: usize = 1500;
 const ZOOMS: [f32; 2] = [0.005, 2.5];
 
+/// The place in the middle of a canvas, and the zoom.
+type LooksAt = ([f32; 2], f32);
+
+/// What all node editors have in common.
+#[derive(Default)]
+pub struct Canvases {
+    /// Which scene all this is about.
+    opened: u64,
+    /// The panel of the editor that was used last, and the group that is open there.
+    last: u64,
+    group: Option<Name>,
+    /// How each canvas was looked at last. Saved with the scene.
+    kept: BTreeMap<Option<Name>, LooksAt>,
+    /// The types of nodes that were added last.
+    recent: Vec<Name>,
+    /// Where on the canvas something is to be pasted.
+    pastes_at: Option<[f32; 2]>,
+    /// The view shows this node, for now.
+    preview: Option<Name>,
+    /// The scene with that node shown, and what it was made for.
+    shown: Option<(u64, Name, Scene)>,
+    /// Changes are not worked out until the person says so.
+    pub still: bool,
+    /// But this version is.
+    but: Option<u64>,
+    /// The cards on screen in each panel, and what was asked about all of them.
+    cards: BTreeMap<u64, Arc<[Arc<NodeCard>]>>,
+    asked: u64,
+}
+
+/// One node editor.
 pub struct Nodes {
     pub area: Rect,
     /// Where the canvas starts in the area, and how big it is.
@@ -48,8 +80,8 @@ pub struct Nodes {
     pictures: Worked<Pictures>,
     /// The group that is open.
     pub group: Option<Name>,
-    /// The place in the middle and the zoom each canvas was looked at with last. Saved with the scene.
-    kept: BTreeMap<Option<Name>, ([f32; 2], f32)>,
+    /// How this one was looked at when that was last noted.
+    looked: Option<LooksAt>,
     /// The canvases before this one.
     back: Vec<Option<Name>>,
     /// An asset that is being opened: its group is shown as soon as it is there.
@@ -67,31 +99,18 @@ pub struct Nodes {
     /// Whose name or text is being typed.
     renames: Option<Name>,
     finder: Option<Finder>,
-    /// The types of nodes that were added last.
-    recent: Vec<Name>,
     menu_at: [f32; 2],
     menu_on: Option<Hit>,
-    /// Where on the canvas something is to be pasted.
-    pastes_at: Option<[f32; 2]>,
     /// When the canvas last moved because the mouse was at the edge.
     scrolled: f64,
-    /// The view shows this node, for now.
-    preview: Option<Name>,
-    /// The scene with that node shown, and what it was made for.
-    shown: Option<(u64, Name, Scene)>,
-    /// Changes are not worked out until the person says so.
-    pub still: bool,
-    /// Now they are, for one picture; and in the next one.
-    pub once: bool,
-    pub once_more: bool,
     /// The overview is on screen.
     map: bool,
     /// Something else was picked: the editor goes there.
     pub follow: bool,
+    /// It stays where it is, whatever is picked.
+    pub pinned: bool,
     /// Which scene all this is about.
     opened: u64,
-    /// Which cards are asked about.
-    asked: u64,
 }
 
 impl Default for Nodes {
@@ -105,7 +124,7 @@ impl Default for Nodes {
             infos: Worked::default(),
             pictures: Worked::default(),
             group: None,
-            kept: BTreeMap::new(),
+            looked: None,
             back: vec![],
             enters: None,
             settled: false,
@@ -116,26 +135,19 @@ impl Default for Nodes {
             lands: None,
             renames: None,
             finder: None,
-            recent: vec![],
             menu_at: [0.0; 2],
             menu_on: None,
-            pastes_at: None,
             scrolled: 0.0,
-            preview: None,
-            shown: None,
-            still: false,
-            once: false,
-            once_more: false,
             map: false,
             follow: false,
+            pinned: false,
             opened: 0,
-            asked: 0,
         }
     }
 }
 
 /// How each canvas was looked at when the scene was saved.
-fn looks(scene: &Scene) -> BTreeMap<Option<Name>, ([f32; 2], f32)> {
+fn looks(scene: &Scene) -> BTreeMap<Option<Name>, LooksAt> {
     let window = scene.top("window").and_then(Value::map);
     let all = window.and_then(|w| w.get("canvases")?.list()).unwrap_or_default();
     let one = |v: &Value| {
@@ -148,7 +160,7 @@ fn looks(scene: &Scene) -> BTreeMap<Option<Name>, ([f32; 2], f32)> {
     all.iter().filter_map(one).collect()
 }
 
-fn look_in_file((group, (at, zoom)): (&Option<Name>, &([f32; 2], f32))) -> Value {
+fn look_in_file((group, (at, zoom)): (&Option<Name>, &LooksAt)) -> Value {
     let at = ("at".into(), Value::from(in_file(*at)));
     let zoom = ("zoom".into(), f64::from(*zoom).into());
     let group = group.iter().map(|g| (GROUP.into(), Value::Text(g.clone())));
@@ -172,6 +184,21 @@ fn wire_of<'a>(canvas: &'a Canvas, wire: &Wire) -> Option<&'a CardWire> {
 }
 
 impl Nodes {
+    /// Another editor that looks at the same place.
+    pub fn alike(&self) -> Nodes {
+        Nodes {
+            area: self.area,
+            at: self.at,
+            zoom: self.zoom,
+            group: self.group.clone(),
+            settled: self.settled,
+            map: self.map,
+            pinned: self.pinned,
+            opened: self.opened,
+            ..Nodes::default()
+        }
+    }
+
     fn origin(&self) -> [f32; 2] {
         [self.area.x + self.at[0], self.area.y + self.at[1]]
     }
@@ -239,11 +266,8 @@ impl Nodes {
         if self.opened != now.opened {
             *self = Nodes {
                 area: self.area,
-                recent: std::mem::take(&mut self.recent),
-                still: self.still,
                 map: self.map,
                 opened: now.opened,
-                kept: looks(&now.scene),
                 ..Nodes::default()
             };
         }
@@ -260,7 +284,27 @@ impl Nodes {
                 self.go_to(Some(group.clone()));
             }
         }
-        if self.preview.as_ref().is_some_and(|p| scene.nodes().get(p).is_none()) {
+    }
+}
+
+impl Canvases {
+    /// Leaves what is gone from the scene.
+    fn keep_up(&mut self, now: &State) {
+        if self.opened != now.opened {
+            *self = Canvases {
+                last: self.last,
+                recent: std::mem::take(&mut self.recent),
+                still: self.still,
+                opened: now.opened,
+                kept: looks(&now.scene),
+                ..Canvases::default()
+            };
+        }
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|p| now.scene.nodes().get(p).is_none())
+        {
             self.preview = None;
         }
     }
@@ -303,6 +347,11 @@ impl Nodes {
         scene
     }
 
+    /// Whether a version of the scene is to be worked out now.
+    pub fn works_out(&self, version: u64) -> bool {
+        !self.still || self.but == Some(version)
+    }
+
     /// The node on show, for the words over the view.
     pub fn previewed(&self) -> Option<&Name> {
         self.preview.as_ref()
@@ -312,17 +361,21 @@ impl Nodes {
 impl Inside {
     /// Whether "frame" means the node editor: the mouse is over it.
     pub fn frames_nodes(&self, ui: &Ui) -> bool {
-        self.look.panel == Some(Panel::Nodes) && ui.mouse().is_some_and(|m| self.nodes.area.has(m))
+        matches!(self.here(ui), Some((_, Editor::Nodes)))
     }
 
-    /// The group that is open, as commands take it; empty for the top.
+    /// The group that is open in the node editor used last, as commands take it; empty for the top.
     pub fn group_shown(&self) -> Value {
-        self.nodes.group.as_ref().map_or("".into(), |g| Value::Text(g.clone()))
+        self.canvases
+            .group
+            .as_ref()
+            .map_or("".into(), |g| Value::Text(g.clone()))
     }
 
     fn enter(&mut self, ui: &mut Ui, group: Option<Name>) {
         self.nodes.back.push(self.nodes.group.clone());
         self.nodes.go_to(group);
+        self.canvases.group = self.nodes.group.clone();
         ui.again(0.0);
     }
 
@@ -371,8 +424,8 @@ impl Inside {
             kind(n).is_some_and(|k| k.outputs.iter().any(|o| shows(&o.carries)))
         };
         match node.filter(shape) {
-            Some(node) if self.nodes.preview.as_ref() == Some(&node) => self.nodes.preview = None,
-            Some(node) => self.nodes.preview = Some(node),
+            Some(node) if self.canvases.preview.as_ref() == Some(&node) => self.canvases.preview = None,
+            Some(node) => self.canvases.preview = Some(node),
             None => {
                 let text = format!(
                     "{} makes no shape to show. Its card says what it gives",
@@ -401,12 +454,23 @@ impl Inside {
 
     pub fn node_editor(&mut self, ui: &mut Ui, mut area: Rect) {
         ui.fill(area, t::PANEL, t::PANEL_RADIUS);
-        let bar = area.top(38.0).shrink(10.0, 0.0);
+        self.nodes.keep_up(&self.now);
+        let me = self.panel.unwrap_or_default();
+        let others: Vec<u64> = self.panels_of(Editor::Nodes);
+        if self.last == me || !others.contains(&self.canvases.last) {
+            self.canvases.last = me;
+        }
+        if self.canvases.last == me {
+            self.canvases.group = self.nodes.group.clone();
+        }
+        self.canvases.cards.retain(|id, _| others.contains(id));
+        let mut bar = area.top(38.0).shrink(10.0, 0.0);
+        bar.left(LEAD - 10.0);
         let mut area = area.shrink(5.0, 0.0);
         area.cut_bottom(5.0);
         self.nodes.area = area;
 
-        let version = (self.now.version, Id::of(&self.nodes.group).0);
+        let version = (self.now.version, version_of(&self.nodes.group), 0);
         let (scene, group) = (self.now.scene.clone(), self.nodes.group.clone());
         self.nodes
             .canvas
@@ -452,16 +516,52 @@ impl Inside {
     /// Asks for what is on the clipboard, to put it at this place of the canvas.
     fn paste_here(&mut self, at: [f32; 2]) {
         self.pastes = true;
-        self.nodes.pastes_at = Some(at);
+        self.canvases.pastes_at = Some(at);
     }
 
     /// Where what is pasted goes, when that was asked for on the canvas.
     pub fn pasted_where(&mut self) -> Vec<(&'static str, Value)> {
-        let Some(at) = self.nodes.pastes_at.take() else {
+        let Some(at) = self.canvases.pastes_at.take() else {
             return vec![];
         };
         let at = in_file(at).map(f64::round);
         vec![("at", at.into()), ("group", self.group_shown())]
+    }
+
+    /// What there is to say about the node under the mouse: its name first.
+    pub fn node_help(&self, ui: &Ui) -> Option<String> {
+        let mouse = ui.mouse().filter(|m| self.nodes.area.has(*m))?;
+        let [x, y] = self.nodes.on_canvas(mouse);
+        let canvas = self.nodes.canvas.get();
+        let card = canvas.cards_in([x, y, 0.0, 0.0]).into_iter().next_back()?;
+        let node = self.now.scene.nodes().get(&card.id)?;
+        let Some(kind) = self.now.scene.kind(node) else {
+            return Some(format!(
+                "{}\nOrrastra doesn't have this type yet. It is kept as it is",
+                card.title
+            ));
+        };
+        let about = match self.now.scene.asset(node) {
+            Some(asset) => format!("An asset. {}", asset.help),
+            None => format!("A node of the group {}", kind.group),
+        };
+        let mut lines = vec![kind.name.to_string(), about];
+        let sockets = |all: &[Socket]| {
+            all.iter()
+                .map(|s| format!("{} ({})", s.id, s.carries))
+                .collect::<Vec<_>>()
+        };
+        for (way, all) in [("Takes", sockets(&kind.inputs)), ("Gives", sockets(&kind.outputs))] {
+            if !all.is_empty() {
+                lines.push(format!("{way}: {}", all.join(", ")));
+            }
+        }
+        lines.extend(kind.settings.iter().map(|s| match s.help.lines().next() {
+            Some(help) if !help.is_empty() => format!("{}: {help}", s.name),
+            _ => s.name.to_string(),
+        }));
+        lines.push(format!("In scripts: app.add_node(type=\"{}\")", kind.id));
+        Some(lines.join("\n"))
     }
 
     /// Moves the canvas to what was asked for, or picked elsewhere.
@@ -476,6 +576,7 @@ impl Inside {
         let last = self.now.nodes.last().cloned();
         if ready
             && std::mem::take(&mut self.nodes.follow)
+            && !self.nodes.pinned
             && let Some(last) = &last
         {
             let known = self.now.scene.nodes().get(last).is_some() || self.now.scene.group(last).is_some();
@@ -499,7 +600,7 @@ impl Inside {
         }
         let seen = self.look.nodes_seen.take();
         if !(self.nodes.settled || canvas.cards.is_empty()) || seen == Some(Seen::All) {
-            match self.nodes.kept.get(&self.nodes.group).copied() {
+            match self.canvases.kept.get(&self.nodes.group).copied() {
                 Some((middle, zoom)) if seen != Some(Seen::All) => {
                     self.nodes.zoom = zoom;
                     self.nodes.look_at(middle);
@@ -519,8 +620,10 @@ impl Inside {
         }
         if self.nodes.settled && self.nodes.grab.is_none() {
             let look = (self.nodes.on_canvas(area.middle()), self.nodes.zoom);
-            if self.nodes.kept.insert(self.nodes.group.clone(), look) != Some(look) {
-                let all = Value::List(self.nodes.kept.iter().map(look_in_file).collect());
+            if self.nodes.looked.replace(look) != Some(look)
+                && self.canvases.kept.insert(self.nodes.group.clone(), look) != Some(look)
+            {
+                let all = Value::List(self.canvases.kept.iter().map(look_in_file).collect());
                 self.desk.keep(self.now.opened, "canvases", all);
             }
         }
@@ -538,7 +641,7 @@ impl Inside {
         };
         let far = zoom < FAR || cards.len() > MANY;
         if far || self.nodes.map {
-            let (version, of) = ((canvas.version, Id::of(&canvas.group).0), canvas.clone());
+            let (version, of) = ((canvas.version, version_of(&canvas.group), 0), canvas.clone());
             let work = move |_: &Drawn, job: &orrastra_core::Job| sheet::draw(&of, job);
             self.nodes.sheet.keep_up(&self.desk, "Nodes", version, work);
         }
@@ -594,21 +697,31 @@ impl Inside {
     /// Has it worked out what the cards on screen tell.
     fn told_on(&mut self, cards: &[Arc<NodeCard>]) {
         let cards: Arc<[Arc<NodeCard>]> = cards.iter().take(info::MOST).cloned().collect();
-        let which: Vec<_> = cards
-            .iter()
-            .map(|c| (&c.id, c.picture, c.folded, c.width as u32))
-            .collect();
-        let which = Id::of(which).0;
-        let engine = self.desk.engine().clone();
-        let version = Id::of((self.now.version, which)).0;
-        if self.nodes.asked != version && (self.nodes.once || !self.nodes.still) {
-            self.nodes.asked = version;
-            let time = orrastra_nodes::Time::first(&self.now.scene);
-            let asked = cards.clone();
-            let wants = move |scene: &Scene| info::wants(scene, &asked);
+        let which = |cards: &[Arc<NodeCard>]| {
+            let all: Vec<_> = cards
+                .iter()
+                .map(|c| (&c.id, c.picture, c.folded, c.width as u32))
+                .collect();
+            version_of(all)
+        };
+        let mine = which(&cards);
+        self.canvases
+            .cards
+            .insert(self.panel.unwrap_or_default(), cards.clone());
+        let (engine, time) = (self.desk.engine().clone(), self.time());
+        // the engine has one list of what is wanted for cards, so all panels ask together
+        let all: Vec<Arc<NodeCard>> = self.canvases.cards.values().flat_map(|c| c.iter().cloned()).collect();
+        let version = version_of((self.now.version, time.frame.to_bits(), which(&all)));
+        if self.canvases.asked != version && self.canvases.works_out(self.now.version) {
+            self.canvases.asked = version;
+            let wants = move |scene: &Scene| info::wants(scene, &all);
             engine.want("cards", self.now.version, &self.now.scene, time, Urgency::Panel, wants);
         }
-        let version = (self.now.version, Id::of((engine.number(), which)).0);
+        let version = (
+            self.now.version,
+            version_of((engine.number(), mine)),
+            time.frame.to_bits(),
+        );
         let (of, shown, units) = (engine.clone(), cards.clone(), self.units.clone());
         self.nodes.infos.keep_up(&self.desk, "Cards", version, move |old, job| {
             let results = of.results("cards");
@@ -664,7 +777,7 @@ impl Inside {
                 &text,
             );
         }
-        if self.nodes.still {
+        if self.canvases.still {
             let r = rect(area.x + 8.0, area.y + 8.0, 330.0_f32.min(area.w - 16.0), 26.0);
             ui.framed(r, t::PANEL, t::WARNING, t::RADIUS);
             let text = "Updates are off: results are how they were";
@@ -731,15 +844,13 @@ impl Inside {
                 r,
                 "Auto",
                 "Work out every change at once",
-                !self.nodes.still,
+                !self.canvases.still,
             ) {
-                self.nodes.still = !self.nodes.still;
-                self.nodes.asked = 0;
+                self.canvases.still = !self.canvases.still;
                 ui.again(0.0);
             }
-            if self.nodes.still && button(ui, &mut bar, 70.0, "Update") {
-                self.nodes.once_more = true;
-                self.nodes.asked = 0;
+            if self.canvases.still && button(ui, &mut bar, 70.0, "Update") {
+                self.canvases.but = Some(self.now.version);
                 ui.again(0.0);
             }
             self.places_menu(ui, &mut bar);
@@ -981,11 +1092,7 @@ impl Inside {
                 "~mute wire" => ("Mute", "M", None),
                 "~cut wire" => ("Cut", "X", None),
                 id => match command(id) {
-                    Some(c) => (
-                        c.name,
-                        c.keys.first().copied().unwrap_or_default(),
-                        (c.refuses)(&self.now),
-                    ),
+                    Some(c) => (c.name, self.chosen.key(c), (c.refuses)(&self.now)),
                     None => continue,
                 },
             };

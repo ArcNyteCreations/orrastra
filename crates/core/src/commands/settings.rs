@@ -6,11 +6,14 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, neat, object_setting, unit_settings,
+    DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, constraint_of, neat, object_setting,
+    object_settings, unit_settings,
 };
 
 use super::{Args, Command, Run, maybe, objects, one_of, plain, switch, text};
 use crate::edit::checked;
+use crate::keyed::Keyed;
+use crate::near::meant;
 use crate::{Edit, State};
 
 /// Steps of a shape that count as an object's own, for whoever changes many objects at once.
@@ -109,7 +112,8 @@ pub(super) fn list() -> Vec<Command> {
                     for id in alike_nodes(e, a)?.0 {
                         let mut node = e.node(&id)?;
                         for param in params(a)? {
-                            known(e.state.scene.kind(&node).and_then(|k| k.setting(&param)), &param)?;
+                            let known = e.state.scene.kind(&node).and_then(|k| k.setting(&param));
+                            ensure!(known.is_some(), "There is no setting {param}");
                             node.lock(&param, a.is("on"));
                         }
                         e.put_node(&id, node);
@@ -143,7 +147,27 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 fn known<'a>(setting: Option<&'a Setting>, param: &str) -> Result<&'a Setting> {
-    setting.ok_or_else(|| anyhow!("There is no setting {param}"))
+    setting.ok_or_else(|| {
+        let all = object_settings().flat_map(|(_, all)| all.iter().map(|s| &*s.id));
+        anyhow!("There is no setting {param}{}", meant(param, all))
+    })
+}
+
+/// What is said about a setting of an object, or of one of its constraints.
+pub(super) fn described(object: &Object, setting: &str) -> Option<&'static Setting> {
+    match constraint_of(setting) {
+        Some((id, setting)) => object.constraints().find(|c| c.id() == id)?.kind()?.setting(setting),
+        None => object_setting(setting),
+    }
+}
+
+/// The setting a script means, and which number of it: `location.x`, `constraints.<id>.offset.x`.
+pub(super) fn split(param: &str) -> (&str, Option<&str>) {
+    let own = constraint_of(param).map_or(param, |(_, own)| own);
+    match own.split_once('.') {
+        Some((setting, _)) => (&param[..param.len() - own.len() + setting.len()], Some(own)),
+        None => (param, None),
+    }
 }
 
 /// What a step of undo is called that changed a setting: "Set Radius", "Lock Location of 3 objects".
@@ -155,17 +179,17 @@ pub(crate) fn set_name(command: &Command, args: &Args, before: &State) -> Option
         _ => return None,
     };
     let mut all = params(args).ok()?;
-    all.iter_mut()
-        .for_each(|p| *p = p.split('.').next().unwrap_or_default().into());
+    all.iter_mut().for_each(|p| *p = split(p).0.into());
     all.dedup();
     let name = match &all[..] {
         [one] if **one == *DIMENSIONS.id => DIMENSIONS.name.to_string(),
         [one] if **one == *"label" => "Name".into(),
         [one] => {
             let node = before.scene.nodes().get(args.text("node"));
+            let object = || before.scene.objects().get(args.text("object"));
             let setting = match node {
                 Some(node) => before.scene.kind(node)?.setting(one),
-                None => object_setting(one),
+                None => object_setting(one).or_else(|| described(object()?, one)),
             };
             setting?.name.to_string()
         }
@@ -221,7 +245,16 @@ impl Task {
     /// Whether it changes more than the object itself: what finds it, or where its origin and its children are.
     fn reaches(&self) -> bool {
         let reaching = ["label", "parent", "parent_takes", "origin", "origin_rotation"];
-        reaching.contains(&&*self.setting)
+        reaching.contains(&&*self.setting) || constraint_of(&self.setting).is_some()
+    }
+
+    fn of_one(param: &str, how: How) -> Task {
+        let (setting, channel) = split(param);
+        Task {
+            setting: setting.into(),
+            channel: channel.map(Name::from),
+            how,
+        }
     }
 
     fn all(args: &Args) -> Result<Vec<Task>> {
@@ -237,11 +270,7 @@ impl Task {
                 "default" => How::Default,
                 _ => How::To(value.clone()),
             };
-            let (setting, channel) = match param.split_once('.') {
-                Some((setting, _)) => (setting.into(), Some(param.clone())),
-                None => (param.clone(), None),
-            };
-            Ok(Task { setting, channel, how })
+            Ok(Task::of_one(param, how))
         };
         params.iter().enumerate().map(one).collect()
     }
@@ -386,6 +415,19 @@ fn set_objects(edit: &mut Edit, args: &Args) -> Result<()> {
     count.into_inner().say(edit)
 }
 
+/// Gives one thing one value, by the same door as every other change: checked, and into a key where the setting has some.
+pub(super) fn give(edit: &mut Edit, of_node: bool, id: &Name, param: &str, value: Value, over: bool) -> Result<()> {
+    let task = Task::of_one(param, How::To(value));
+    if of_node {
+        let mut node = edit.node(id)?;
+        set_node(edit.state.scene.kind(&node), &mut node, &task, over)?;
+        edit.put_node(id, node);
+    } else {
+        set_reaching(edit, id, &task, over)?;
+    }
+    Ok(())
+}
+
 /// Changes a setting that others hang on, or any other. Whether it stopped at a limit.
 fn set_reaching(edit: &mut Edit, id: &Name, task: &Task, over: bool) -> Result<bool> {
     let mut object = edit.object(id)?;
@@ -402,16 +444,16 @@ fn set_reaching(edit: &mut Edit, id: &Name, task: &Task, over: bool) -> Result<b
         super::objects::set(edit, id, "label", value.clone())?;
         return Ok(false);
     }
-    let s = known(object_setting(setting), setting)?;
+    let s = known(described(&object, setting), setting)?;
     free(
         &edit.label(id),
         &s.name,
         object.locked(setting) && !over,
-        object.is_driven(setting),
+        object.has_expression(setting),
     )?;
-    let now = object.setting(setting).unwrap_or(&s.default);
-    let (new, stopped) = task.of(s, now)?;
-    if new != *now {
+    let now = Keyed::get(&object, &edit.state.scene, setting).unwrap_or_else(|| s.default.clone());
+    let (new, stopped) = task.of(s, &now)?;
+    if new != now {
         super::objects::set(edit, id, setting, new)?;
     }
     Ok(stopped)
@@ -427,7 +469,7 @@ fn set_object(scene: &Scene, object: &mut Object, task: &Task, over: bool) -> Re
         &label,
         &s.name,
         object.locked(setting) && !over,
-        object.is_driven(setting),
+        object.has_expression(setting),
     )?;
     if sizes {
         return set_size(scene, &label, object, task);
@@ -438,7 +480,7 @@ fn set_object(scene: &Scene, object: &mut Object, task: &Task, over: bool) -> Re
         return Ok(stopped);
     }
     if setting == "rotation_mode" {
-        super::objects::set_mode(object, new)?;
+        super::objects::set_mode(scene, object, new)?;
     } else {
         object.set(setting, new);
     }
@@ -447,10 +489,7 @@ fn set_object(scene: &Scene, object: &mut Object, task: &Task, over: bool) -> Re
 
 fn free(whose: &str, name: &str, locked: bool, driven: bool) -> Result<()> {
     ensure!(!locked, "{name} of {whose} is locked. Right-click it to unlock it");
-    ensure!(
-        !driven,
-        "{name} of {whose} has keys or an expression. Take them away first"
-    );
+    ensure!(!driven, "{name} of {whose} has an expression. Take it away first");
     Ok(())
 }
 
@@ -501,8 +540,16 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
 fn set_node(kind: Option<&NodeKind>, node: &mut Node, task: &Task, over: bool) -> Result<bool> {
     let kind = kind.ok_or_else(|| anyhow!("{} is of a type Orrastra doesn't have", node.kind))?;
     let s = kind.setting(&task.setting);
-    let s = s.ok_or_else(|| anyhow!("{} has no setting {}", kind.name, task.setting))?;
-    free(&kind.name, &s.name, node.locked(&s.id) && !over, node.is_driven(&s.id))?;
+    let s = s.ok_or_else(|| {
+        let have = meant(&task.setting, kind.settings.iter().map(|s| &*s.id));
+        anyhow!("{} has no setting {}{have}", kind.name, task.setting)
+    })?;
+    free(
+        &kind.name,
+        &s.name,
+        node.locked(&s.id) && !over,
+        node.has_expression(&s.id),
+    )?;
     let now = node.setting(&s.id).unwrap_or(&s.default).clone();
     let (new, stopped) = task.of(s, &now)?;
     if new != now {

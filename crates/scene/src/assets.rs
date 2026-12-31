@@ -5,12 +5,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use crate::{Map, Name, Node, NodeKind, Scene, Setting, Socket, Value, Wire, kind};
+use crate::scene::apart;
+use crate::{Action, Map, Name, Node, NodeKind, Scene, Setting, Socket, Value, Wire, kind};
 
 /// What the ids of all such types begin with.
 pub const ASSET: &str = "asset.";
-/// Where a setting's keys and expressions are kept in a node.
-const DRIVERS: [&str; 3] = ["anim", "expr", "curves"];
 const DEEPEST: usize = 32; // assets in assets
 const READ_DEEPEST: usize = 200; // far more than can be opened, and far less than the stack has room for
 const MOST: usize = 100_000; // nodes one asset may open into
@@ -29,6 +28,8 @@ pub struct Asset {
     /// The nodes inside, by the ids they have there, and the wires between them.
     pub nodes: Vec<(Name, Node)>,
     pub wires: Vec<Wire>,
+    /// The keys of the nodes inside.
+    actions: HashMap<Name, Action>,
     /// For each input, where inside it goes.
     pub inputs: Vec<Vec<InnerInput>>,
     /// For each output, the node inside and its output.
@@ -134,6 +135,9 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
     let graph = all.map("graph")?;
     let wires = graph.get("links")?.list()?.iter();
     let wires = wires.filter_map(Wire::read).collect();
+    let actions = graph.map("actions").into_iter().flat_map(Map::iter);
+    let actions = actions.filter_map(|(id, one)| Some((id.clone(), Action::read(one.map()?.clone()))));
+    let actions = actions.collect();
     let of = |name| all.get(name).and_then(Value::list).unwrap_or_default().iter();
     let maps = |name| {
         of(name).filter_map(|v| match v {
@@ -160,6 +164,7 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
         help: all.text("help").cloned().unwrap_or_default(),
         nodes: vec![],
         wires,
+        actions,
         inputs: vec![],
         outputs: vec![],
         settings: vec![],
@@ -208,6 +213,23 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
 }
 
 impl Asset {
+    /// A node inside as it is in one that was opened: with the settings of `node`, the asset's own, and with its keys beside it.
+    /// Those of `node` are in `keys`.
+    pub fn inside(&self, id: &str, node: &Node, keys: Option<&Action>) -> Option<(Node, Option<Action>)> {
+        let mut one = self.nodes.iter().find(|(inner, _)| **inner == *id)?.1.clone();
+        let mut own = one.action().and_then(|a| self.actions.get(a)).cloned();
+        for ((of, setting), shown) in self.settings.iter().zip(&self.kind.settings) {
+            if **of == *id {
+                one.take_setting(setting, node, &shown.id, &shown.default);
+                own = Action::with_setting(own, setting, keys, &shown.id);
+            }
+        }
+        if one.action().is_some() {
+            one.set_all("action", Value::Null);
+        }
+        Some((one, own))
+    }
+
     /// The wires between the nodes inside and those that come in from outside, `came`, where they go. `name` says what a node
     /// inside is called there. Those that end in one node are in their order.
     pub fn wires_inside(&self, came: &[Arc<Wire>], name: impl Fn(&str) -> Name) -> Vec<Wire> {
@@ -311,10 +333,21 @@ impl Opened {
         // the nodes as they were, with what changed; the rest of the scene is new
         let mut all = scene.clone();
         (all.nodes, all.wires) = (self.all.nodes.clone(), self.all.wires.clone());
+        all.actions = self.all.actions.clone();
+        apart(scene.actions.iter(), self.own.actions.iter(), |id| {
+            match scene.actions.get(id) {
+                Some(action) => all.actions.set(id, action.clone()),
+                None => drop(all.actions.remove(id)),
+            }
+        });
+        let away = |all: &mut Scene, inner: &str| {
+            all.actions.remove(&format!("/{inner}"));
+            all.remove_node(inner);
+        };
         let mut more = vec![];
         for id in &changed {
             for inner in self.inside.remove(id).into_iter().flatten().flatten() {
-                all.remove_node(&inner);
+                away(&mut all, &inner);
                 more.push(inner);
             }
         }
@@ -329,7 +362,7 @@ impl Opened {
                 let mut inside = vec![];
                 let opened = open(&mut all, id, node, asset, &mut vec![], &mut inside);
                 if opened.is_err() {
-                    inside.drain(..).for_each(|inner| all.remove_node(&inner));
+                    inside.drain(..).for_each(|inner| away(&mut all, &inner));
                 }
                 more.extend(inside.iter().cloned());
                 self.inside.insert(id.clone(), opened.map(|()| inside));
@@ -358,16 +391,19 @@ fn open(
     }
     around.push(&asset.kind.id);
     let name = |inner: &str| format!("{id}/{inner}");
-    for (inner, one) in &asset.nodes {
-        let mut one = one.clone();
-        for ((of, setting), shown) in asset.settings.iter().zip(&asset.kind.settings) {
-            if of == inner {
-                one.take_setting(setting, node, &shown.id, &shown.default);
-            }
-        }
+    let keys = node.action().and_then(|a| all.actions.get(a)).cloned();
+    for (inner, _) in &asset.nodes {
+        let Some((mut one, own)) = asset.inside(inner, node, keys.as_deref()) else {
+            continue;
+        };
         let inner = Name::from(name(inner));
         if all.nodes.get(&inner).is_some() {
             return Err(TAKEN);
+        }
+        if let Some(own) = own {
+            let action = format!("/{inner}"); // no id of ours begins like that
+            all.actions.set(&action, own);
+            one.set_all("action", (*action).into());
         }
         all.nodes.set(&inner, one);
         inside.push(inner);
@@ -388,29 +424,46 @@ fn open(
     Ok(())
 }
 
+/// What of a channel's path, `size.x`, comes after the setting it is for. None when it is for another.
+fn rest_of<'a>(channel: &'a str, setting: &str) -> Option<&'a str> {
+    let rest = channel.strip_prefix(setting)?;
+    (rest.is_empty() || rest.starts_with('.')).then_some(rest)
+}
+
 impl Node {
-    /// Gives a setting the value another node has for `theirs`, and what drives it there.
+    /// Gives a setting the value another node has for `theirs`, and its expression there. Keys are apart, in actions.
     pub fn take_setting(&mut self, name: &str, from: &Node, theirs: &str, without: &Value) {
         self.set(name, from.setting(theirs).unwrap_or(without).clone());
-        for drivers in DRIVERS {
-            let (own, given) = (self.all.map(drivers), from.all.map(drivers));
-            if own.is_none() && given.is_none() {
-                continue;
-            }
-            // "size" or, for one of several numbers, "size.1"
-            let of = |channel: &str, name: &str| {
-                let rest = channel.strip_prefix(name)?;
-                (rest.is_empty() || rest.starts_with('.')).then(|| rest.to_owned())
-            };
-            let stays = own.into_iter().flat_map(|all| all.iter());
-            let stays = stays.filter(|(channel, _)| of(channel, name).is_none());
-            let mut new: Map = stays.map(|(c, v)| (c.clone(), v.clone())).collect();
-            for (channel, value) in given.into_iter().flat_map(|all| all.iter()) {
-                if let Some(rest) = of(channel, theirs) {
-                    new.set(&format!("{name}{rest}"), value.clone());
-                }
-            }
-            self.all.set(drivers, Value::Map(new));
+        let (own, given) = (self.all.map("expr"), from.all.map("expr"));
+        if own.is_none() && given.is_none() {
+            return;
         }
+        let stays = own.into_iter().flat_map(Map::iter);
+        let stays = stays.filter(|(channel, _)| rest_of(channel, name).is_none());
+        let mut new: Map = stays.map(|(c, v)| (c.clone(), v.clone())).collect();
+        for (channel, value) in given.into_iter().flat_map(Map::iter) {
+            if let Some(part) = rest_of(channel, theirs) {
+                new.set(&format!("{name}{part}"), value.clone());
+            }
+        }
+        self.all.set("expr", Value::Map(new));
+    }
+}
+
+impl Action {
+    /// `own` with the keys that another has for the setting `theirs`, for its setting `name`. None when no keys are left.
+    pub fn with_setting(own: Option<Action>, name: &str, from: Option<&Action>, theirs: &str) -> Option<Action> {
+        if own.is_none() && from.is_none() {
+            return None;
+        }
+        let mut own = own.unwrap_or_default();
+        own.change_channels(|path, keys| rest_of(path, name).is_none().then(|| (path.clone(), keys.clone())));
+        if let Some(from) = from {
+            let mut given = from.clone();
+            given
+                .change_channels(|path, keys| Some((format!("{name}{}", rest_of(path, theirs)?).into(), keys.clone())));
+            own.add(&given);
+        }
+        (!own.is_empty()).then_some(own)
     }
 }

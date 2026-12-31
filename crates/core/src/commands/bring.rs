@@ -234,6 +234,9 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
     let new: HashMap<Name, Name> = ids.into_iter().map(|id| Ok((id, edit.id()?))).collect::<Result<_>>()?;
     let piece = piece.with_ids(&new);
 
+    for (id, action) in piece.actions().in_order() {
+        edit.put_action(id, action.as_ref().clone());
+    }
     // everything on the canvas of the node editor keeps its place beside the rest
     let place = |one: &Map| one.get("pos").and_then(Value::numbers::<2>);
     let rect = |one: &Map| one.get("rect").and_then(Value::numbers::<4>);
@@ -323,8 +326,9 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
         edit.say(said.join(". "));
     }
     if objects.is_empty() {
+        let scene = &edit.state.scene;
         // what lies in a group or a frame is picked with it
-        let on_top = |id: &Name| edit.state.scene.group_of(id).is_none();
+        let on_top = |id: &Name| scene.group_of(id).is_none();
         let framed: Vec<Name> = lists
             .iter()
             .flat_map(|(_, all)| *all)
@@ -334,6 +338,7 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
         let ids = piece.ids();
         edit.state.nodes = ids
             .into_iter()
+            .filter(|id| scene.nodes().get(id).is_some() || scene.actions().get(id).is_none())
             .filter(|id| on_top(id) && !framed.contains(id))
             .collect();
     } else {

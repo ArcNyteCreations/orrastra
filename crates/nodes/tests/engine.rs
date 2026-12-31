@@ -4,14 +4,14 @@
 mod works;
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
 use orrastra_geometry::{Domain, Evaluator, Formula, Ids, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Reads, Sort, Time, Want, Wrong};
-use orrastra_scene::Scene;
+use orrastra_scene::{Scene, outside};
 
 use works::{Works, bytes, geometry, node, want, wire};
 
@@ -157,7 +157,7 @@ fn a_column_may_be_bigger_than_the_memory() {
     }
     assert_eq!(last, [1.1, 1.2, 0.3]);
     // what the threads work on at a time comes on top
-    let most = works.store.held()[1];
+    let most = works.store.budget().peak();
     assert!(most < HOLD + (6 << 20), "held {most} bytes");
 }
 
@@ -300,13 +300,20 @@ fn stopping_is_quick() {
     let mut scene = Scene::new();
     node(&mut scene, "slow", "attribute_create", []);
     works.want(&scene, vec![works::want("slow")], Urgency::View);
-    std::thread::sleep(Duration::from_millis(50));
+    // a busy machine takes a while to begin it
+    let asked = Instant::now();
+    let jobs = loop {
+        let jobs = works.jobs.now();
+        if jobs.iter().any(|j| j.progress().is_some_and(|p| p > 0.0 && p < 1.0)) {
+            break jobs;
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "it doesn't say how far it is"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
     let began = Instant::now();
-    let jobs = works.jobs.now();
-    assert!(
-        jobs.iter().any(|j| j.progress().is_some_and(|p| p < 1.0)),
-        "it doesn't say how far it is"
-    );
     jobs.iter().for_each(|j| j.stop());
     let results = works.wait();
     assert_eq!(results.wrong["slow"], Wrong::Failed("It was stopped".into()));
@@ -352,6 +359,121 @@ fn what_was_stopped_is_tried_again_for_everyone() {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+}
+
+/// What fails for a reason outside the scene is tried again when anybody asks next. A node that still waited for it then began
+/// without it, and said it waited for itself until the next change.
+#[test]
+fn what_waits_for_something_tried_again_gets_it() {
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static TRIES: AtomicUsize = AtomicUsize::new(0);
+    static CODES: &[NodeCode] = &[
+        NodeCode {
+            of: "attribute_create",
+            version: 1,
+            reads: &[],
+            sort: Sort::Rows,
+            work: |call| {
+                while !OPEN.load(Ordering::Relaxed) {
+                    call.bench.job.check()?;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(vec![Data::Nothing])
+            },
+        },
+        // the drive is away the first time; the second time it takes longer than the other one
+        NodeCode {
+            of: "attribute_delete",
+            version: 1,
+            reads: &[],
+            sort: Sort::Rows,
+            work: |call| {
+                if TRIES.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return Err(std::io::Error::other("the drive is not there").into());
+                }
+                while !OPEN.load(Ordering::Relaxed) {
+                    call.bench.job.check()?;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                Ok(vec![Data::Nothing])
+            },
+        },
+    ];
+    let works = Works::new(3, 1 << 28, CODES);
+    let mut scene = Scene::new();
+    node(&mut scene, "long", "attribute_create", []);
+    node(&mut scene, "reads", "attribute_delete", []);
+    node(&mut scene, "both", "merge_geometry", []);
+    wire(&mut scene, "long.geometry", "both.geometry");
+    wire(&mut scene, "reads.geometry", "both.geometry");
+    let until = |what: &dyn Fn() -> bool| {
+        let began = Instant::now();
+        while !what() {
+            assert!(began.elapsed() < Duration::from_secs(20), "it never came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    works.want(&scene, vec![works::want("both")], Urgency::View);
+    // it has failed and that is known: only the long one is left
+    until(&|| TRIES.load(Ordering::Relaxed) == 1 && works.jobs.now().len() == 1);
+    node(&mut scene, "elsewhere", "grid", []);
+    works.want(&scene, vec![works::want("both")], Urgency::View);
+    until(&|| TRIES.load(Ordering::Relaxed) == 2);
+    OPEN.store(true, Ordering::Relaxed);
+    let results = works.wait();
+    assert!(results.wrong.is_empty(), "{:?}", results.wrong);
+}
+
+/// The view and a panel ask for the same version one after the other. What failed for the view must not lose its reason
+/// when the panel asks: the object then stayed away, and nothing said why.
+#[test]
+fn a_reason_stays_when_someone_else_asks() {
+    static TRIES: AtomicUsize = AtomicUsize::new(0);
+    static CODES: &[NodeCode] = &[NodeCode {
+        of: "attribute_delete",
+        version: 1,
+        reads: &[],
+        sort: Sort::Rows,
+        work: |_| {
+            TRIES.fetch_add(1, Ordering::Relaxed);
+            Err(std::io::Error::other("the drive is not there").into())
+        },
+    }];
+    let works = Works::new(3, 1 << 28, CODES);
+    let mut scene = Scene::new();
+    node(&mut scene, "reads", "attribute_delete", []);
+    node(&mut scene, "both", "merge_geometry", []);
+    wire(&mut scene, "reads.geometry", "both.geometry");
+    node(&mut scene, "elsewhere", "grid", []);
+    let time = Time::first(&scene);
+    let ask = |who: &str, node: &'static str| {
+        works
+            .engine
+            .want(who, 1, &scene, time, Urgency::View, move |_| vec![works::want(node)]);
+    };
+    let done = |who: &str| {
+        let began = Instant::now();
+        loop {
+            let results = works.engine.results(who);
+            if results.done && results.version == 1 {
+                return results;
+            }
+            assert!(began.elapsed() < Duration::from_secs(20), "it never ends");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    ask("view", "both");
+    let began = Instant::now();
+    while TRIES.load(Ordering::Relaxed) == 0 || !works.jobs.now().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(20), "it never fails");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    ask("panel", "elsewhere");
+    done("panel");
+    let results = done("view");
+    assert_eq!(results.wrong.get("both"), Some(&Wrong::Waits("reads".into())));
+    assert!(matches!(results.wrong.get("reads"), Some(Wrong::Failed(_))));
 }
 
 static BEGAN: AtomicU64 = AtomicU64::new(0);
@@ -492,4 +614,12 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
     assert_eq!(ask("b.####.txt", 2.0), Ok(6.0));
     let gone = ask("b.####.txt", 3.0).unwrap_err();
     assert!(gone.contains("b.0003.txt is missing"), "{gone}");
+    if cfg!(target_os = "linux") {
+        // here a path like a server's leads to an own folder, so it would be read
+        let there = format!("/{}", path("a.txt"));
+        let waits = ask(&there, 0.0).unwrap_err();
+        assert!(waits.contains("not looked at yet"), "{waits}");
+        outside::trust(&there);
+        assert_eq!(ask(&there, 0.0), Ok(5.0), "worked out again once it may be");
+    }
 }

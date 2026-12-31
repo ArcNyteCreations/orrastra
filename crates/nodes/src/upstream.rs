@@ -128,8 +128,8 @@ impl Upstream<'_> {
                 false => vec![],
             };
             let began = Instant::now();
-            let did = self.engine.work(&here, &inputs, self.bench);
-            let did = did.map_err(|why| anyhow!("{}: {why}", here.node))?;
+            let did = self.engine.work_out(&here, &inputs, self.bench);
+            let did = did.map_err(|why| anyhow!(why).context(here.node.to_string()))?;
             self.engine.keep(here.key, &did, began.elapsed());
             made.insert(here.key, did);
         }

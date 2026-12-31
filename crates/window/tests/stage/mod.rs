@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The window without a window: hands and keys go in, pictures come out.
-#![allow(dead_code)] // each test program uses its own part of it
+#![allow(dead_code)] // each file of tests uses a part of it
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,11 +10,13 @@ use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 use orrastra_core::{Desk, State};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_ui::accesskit::{Node, TreeUpdate};
-use orrastra_ui::{Button, Event, Input, Rect, Stroke, rect};
+use orrastra_ui::{Button, Event, Input, Letters, Rect, Stroke, rect};
 use orrastra_window::{Pen, Picture, Window};
 
 pub struct Stage {
     pub window: Window,
+    /// The window the hands are in; 0 is the main one.
+    pub at: u32,
     pub size: [f32; 2],
     pub scale: f32,
     pub mouse: [f32; 2],
@@ -22,7 +25,9 @@ pub struct Stage {
     pub push: [f32; 6],
     began: Instant,
     pub tree: Option<TreeUpdate>,
-    reader: Option<Tree>,
+    readers: HashMap<u32, Tree>,
+    /// Those of the window the hands are in.
+    letters: Letters,
 }
 
 /// A screen reader that says nothing. It breaks at a tree no real one could read.
@@ -37,10 +42,18 @@ impl TreeChangeHandler for Quiet {
 
 impl Stage {
     pub fn new() -> Stage {
-        let mut window = Window::new(Desk::open(|| {}));
-        window.ui.access_on = true;
+        Stage::of(Desk::open(|| {}))
+    }
+
+    pub fn of(desk: Desk) -> Stage {
+        Stage::with(Window::new(desk))
+    }
+
+    pub fn with(window: Window) -> Stage {
         Stage {
+            letters: window.ui.text.letters(),
             window,
+            at: 0,
             size: [1440.0, 810.0],
             scale: 1.0,
             mouse: [-1.0; 2],
@@ -49,7 +62,7 @@ impl Stage {
             push: [0.0; 6],
             began: Instant::now(),
             tree: None,
-            reader: None,
+            readers: HashMap::new(),
         }
     }
 
@@ -66,11 +79,13 @@ impl Stage {
             push: self.push,
             events,
         };
-        let (picture, tree) = self.window.picture(input);
+        self.window.ui_of(self.at).access_on = true;
+        let (picture, tree) = self.window.picture_in(self.at, input);
+        self.letters = self.window.ui_of(self.at).text.letters();
         let update = tree.clone().unwrap();
-        match &mut self.reader {
+        match self.readers.get_mut(&self.at) {
             Some(reader) => reader.update_and_process_changes(update, &mut Quiet),
-            None => self.reader = Some(Tree::new(update, true)),
+            None => drop(self.readers.insert(self.at, Tree::new(update, true))),
         }
         self.tree = tree;
         picture
@@ -82,6 +97,7 @@ impl Stage {
 
     /// Makes pictures until this is so and all work is done. One job can lead to another by way of a picture, so it has to stay
     /// quiet for a few.
+    #[track_caller]
     pub fn until(&mut self, what: impl Fn(&State) -> bool) {
         let began = Instant::now();
         let mut quiet = 0;
@@ -237,7 +253,7 @@ impl Camera {
         let card = Arc::new(Card::open(None).unwrap());
         Camera {
             turns: Turns::new(&card).unwrap(),
-            pen: Pen::new(&card, stage.window.ui.text.letters()).unwrap(),
+            pen: Pen::new(&card, stage.letters.clone()).unwrap(),
             card,
             again: None,
         }

@@ -2,11 +2,12 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use std::thread::ScopedJoinHandle;
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use orrastra_field::Cells;
-use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Work};
+use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Painting, Work};
 use orrastra_scene::{Matrix, Name};
 
 use crate::body::Body;
@@ -48,6 +49,8 @@ pub struct Shown {
     /// The objects with a line around them.
     pub picked: Arc<[Name]>,
     pub active: Option<Name>,
+    /// What a click would pick.
+    pub hover: Option<Name>,
     pub eye: Eye,
     /// Each object in its own color.
     pub colors: bool,
@@ -61,7 +64,13 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Whether a picture of this is a picture of the other, too.
     pub fn same(&self, o: &Shown) -> bool {
+        self.hover == o.hover && self.same_but_hover(o)
+    }
+
+    /// The same without [`Shown::hover`], which costs next to nothing to draw anew.
+    pub fn same_but_hover(&self, o: &Shown) -> bool {
         Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.picked, &o.picked)
             && self.active == o.active
@@ -119,7 +128,7 @@ struct View {
     rough: u32,
     clock: u64,
     clear: f32,
-    _gap: u32,
+    marks: u32,
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -138,6 +147,8 @@ pub struct Viewer {
     outside: Paint,
     inside: Paint,
     behind: Paint,
+    /// What only gets a line around it: seen from outside, with the eye in its box, and triangles.
+    marks: [Paint; 3],
     mesh: Paint,
     /// The same four for shapes one looks through, made when someone does: they would keep the first picture waiting.
     thin: Option<[Paint; 4]>,
@@ -159,6 +170,10 @@ struct Held {
     color: Image,
     depth: Image,
     done: Image,
+    /// What a click would pick, and where something picked is behind something else. Made when it is needed first.
+    marks: Option<Image>,
+    /// Whether `color` is what was drawn, or a rough picture, is known on the card only: this is how it finds out.
+    gate: Option<View>,
     /// What `done` shows, if it is all there.
     shows: Option<Shown>,
 }
@@ -174,6 +189,21 @@ const CLOCKS: usize = 16;
 struct Listed {
     things: u64,
     runs: Vec<Run>,
+}
+
+impl Listed {
+    /// Draws all, with one way for each of [`What`].
+    fn draw(&self, p: &mut Painting, told: &Told, [outside, inside, mesh]: [&Paint; 3]) {
+        for run in &self.runs {
+            let things = self.things + run.start as u64 * size_of::<Thing>() as u64;
+            let (paint, corners) = match run.what {
+                What::Outside => (outside, 36),
+                What::Inside => (inside, 36),
+                What::Mesh(corners) => (mesh, corners),
+            };
+            p.draw(paint, &Told { things, ..*told }, corners, run.many);
+        }
+    }
 }
 
 /// Things drawn at once: so many from `start` on.
@@ -199,6 +229,23 @@ fn rows(size: [u32; 2], part: u32, parts: u32) -> Range<u32> {
     row(part)..row(part + 1)
 }
 
+/// Makes programs, each on a thread of its own: a driver takes up to 0.4 s for one, and does several as fast.
+fn side_by_side<N: Copy + Send, T: Send, const MANY: usize>(
+    names: [N; MANY],
+    make: impl Fn(N) -> Result<T> + Sync,
+) -> Result<[T; MANY]> {
+    let made: Result<Vec<T>> = std::thread::scope(|s| {
+        let make = &make;
+        let threads = names.map(|name| s.spawn(move || make(name)));
+        threads.into_iter().map(joined).collect()
+    });
+    Ok(made?.try_into().ok().expect("one for each name"))
+}
+
+fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
+    thread.join().unwrap_or_else(|broke| std::panic::resume_unwind(broke))
+}
+
 impl Viewer {
     /// The rough picture has so many fewer pixels each way.
     pub const ROUGH: u32 = 3;
@@ -209,15 +256,34 @@ impl Viewer {
             over: false,
             sorts: true,
         };
-        let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
+        let plain = How { sorts: false, ..how };
+        let paints = [
+            ("corner", "color", how),
+            ("corner_inside", "color_inside", how),
+            ("whole", "behind", how),
+            ("mesh_corner", "mesh_color", how),
+            ("corner", "color_mark", plain),
+            ("corner_inside", "color_mark", plain),
+            ("mesh_corner", "mesh_mark", plain),
+        ];
+        let (computes, paints) = std::thread::scope(|s| {
+            let computes = s.spawn(|| side_by_side(["sort", "finish"], |name| Compute::new(card, CODE, name)));
+            let paints = side_by_side(paints, |(corner, color, how)| {
+                Paint::new(card, CODE, corner, color, how)
+            });
+            (joined(computes), paints)
+        });
+        let ([sort, finish], [outside, inside, behind, mesh, marks @ ..]) = (computes?, paints?);
+        card.save_programs();
         Ok(Viewer {
             card: card.clone(),
-            sort: Compute::new(card, CODE, "sort")?,
-            finish: Compute::new(card, CODE, "finish")?,
-            outside: paint("corner", "color")?,
-            inside: paint("corner_inside", "color_inside")?,
-            behind: paint("whole", "behind")?,
-            mesh: paint("mesh_corner", "mesh_color")?,
+            sort,
+            finish,
+            outside,
+            inside,
+            behind,
+            marks,
+            mesh,
             thin: None,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
@@ -235,13 +301,15 @@ impl Viewer {
             over: true,
             sorts: false,
         };
-        let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
-        Ok([
-            paint("corner", "color_thin")?,
-            paint("corner_inside", "color_thin")?,
-            paint("whole", "behind")?,
-            paint("mesh_corner", "mesh_thin")?,
-        ])
+        let paints = [
+            ["corner", "color_thin"],
+            ["corner_inside", "color_thin"],
+            ["whole", "behind"],
+            ["mesh_corner", "mesh_thin"],
+        ];
+        let paints = side_by_side(paints, |[corner, color]| Paint::new(card, CODE, corner, color, how))?;
+        card.save_programs();
+        Ok(paints)
     }
 
     /// Whether objects are missing in the last picture, because the card is not done with them. Drawing again adds more.
@@ -285,8 +353,9 @@ impl Viewer {
         parts: u32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, shown, size, rows(size, part, parts))?;
-            me.paint(work, shown, held, &list, part, parts, None)?;
+            let list = me.list(work, shown, size, false, rows(size, part, parts))?;
+            held.gate = None;
+            me.paint(work, shown, held, &list, part, parts)?;
             Ok(part + 1 == parts)
         })
     }
@@ -303,7 +372,7 @@ impl Viewer {
         most: f32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, shown, size, 0..size[1].max(1))?;
+            let list = me.list(work, shown, size, false, 0..size[1].max(1))?;
             let small = size.map(|s| s.max(1).div_ceil(Self::ROUGH));
             if me.rough.len() <= view {
                 me.rough.resize_with(view + 1, Vec::new);
@@ -320,13 +389,15 @@ impl Viewer {
             let clock = (view < CLOCKS)
                 .then(|| work.clock(&me.clocks, 16 * view as u64))
                 .flatten();
-            let gate = clock.map(|tick| View {
+            // the others of this view went by the same clock
+            me.forget(view);
+            held.gate = clock.map(|tick| View {
                 most: (most / (Self::ROUGH * Self::ROUGH) as f32 * 1e6 / tick) as u32,
                 rough: color.number(),
                 clock: me.clocks.address() + 16 * view as u64,
                 ..View::default()
             });
-            me.paint(work, shown, held, &list, 0, 1, gate)?;
+            me.paint(work, shown, held, &list, 0, 1)?;
             let old = &mut me.rough[view];
             old.drain(..old.len().saturating_sub(1));
             old.push([color, depth]);
@@ -341,7 +412,7 @@ impl Viewer {
         view: usize,
         shown: &Shown,
         size: [u32; 2],
-        draw: impl FnOnce(&mut Viewer, &mut Work, &Held) -> Result<bool>,
+        draw: impl FnOnce(&mut Viewer, &mut Work, &mut Held) -> Result<bool>,
     ) -> Result<()> {
         let size = size.map(|s| s.max(1));
         if self.images.len() <= view {
@@ -357,17 +428,24 @@ impl Viewer {
                 color: image(Format::Color)?,
                 depth: image(Format::Depth)?,
                 done: image(Format::Color)?,
+                marks: None,
+                gate: None,
                 shows: None,
             }
         };
         images.drain(..images.len().saturating_sub(1));
-        let there = held.shows.as_ref().is_some_and(|s| s.same(shown));
-        if !there {
+        let shows = held.shows.as_ref();
+        if shows.is_some_and(|s| s.same_but_hover(shown)) {
+            if !shows.is_some_and(|s| s.same(shown)) {
+                self.finish(work, shown, &mut held)?;
+                held.shows = Some(shown.clone());
+            }
+        } else {
             self.keep(work, &shown.parts)?;
             if shown.xray.is_some() && self.thin.is_none() {
                 self.thin = Some(Self::thin(&self.card)?);
             }
-            let whole = draw(self, work, &held)?;
+            let whole = draw(self, work, &mut held)?;
             held.shows = (whole && !self.waits).then(|| shown.clone());
         }
         self.images[view].push(held);
@@ -395,12 +473,21 @@ impl Viewer {
         }
     }
 
-    fn list(&self, work: &mut Work, shown: &Shown, size: [u32; 2], rows_now: Range<u32>) -> Result<Listed> {
+    /// The bodies to draw in some rows. With `marks` only those that get a line around them.
+    fn list(
+        &self,
+        work: &mut Work,
+        shown: &Shown,
+        size: [u32; 2],
+        marks: bool,
+        rows_now: Range<u32>,
+    ) -> Result<Listed> {
         let eye = &shown.eye;
         let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
         let view = Self::view(shown, size.map(|s| s.max(1)));
         let View { right, up, back, .. } = view;
         let picked: HashSet<&Name> = shown.picked.iter().collect();
+        let is_hover = |object: &Name| marks && shown.hover.as_ref() == Some(object);
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
         // in the order they come, or two in the same plane would flicker
         let (mut meshes, mut known) = (Vec::<(&Arc<Body>, Vec<Thing>)>::new(), HashMap::new());
@@ -409,6 +496,7 @@ impl Viewer {
             .all
             .iter()
             .filter(|p| !shown.hidden.contains(&p.object))
+            .filter(|p| !marks || is_hover(&p.object) || shown.xray.is_none() && picked.contains(&p.object))
             .flat_map(|p| p.shape.bodies.iter().map(move |b| (p, b)))
         {
             let Some(field) = self.bodies.get(body) else { continue }; // it comes later
@@ -443,7 +531,12 @@ impl Viewer {
                     } else {
                         view.spread * view.aspect.max(1.0)
                     });
-            if ahead < -reach || dot(right).abs() > half(view.aspect) + slack || dot(up).abs() > half(1.0) + slack {
+            // without perspective, what is behind the eye is seen as well
+            let begins = if eye.flat { -view.before } else { 0.0 };
+            if ahead < begins - reach
+                || dot(right).abs() > half(view.aspect) + slack
+                || dot(up).abs() > half(1.0) + slack
+            {
                 continue;
             }
             let rgb = if shown.colors { object.color } else { [0.62, 0.62, 0.63] }.map(|x| (x * 255.0) as u32);
@@ -454,7 +547,8 @@ impl Viewer {
                 low,
                 flags: u32::from(picked.contains(&object.object))
                     | u32::from(body.is_round()) << 1
-                    | u32::from(shown.active.as_ref() == Some(&object.object)) << 2,
+                    | u32::from(shown.active.as_ref() == Some(&object.object)) << 2
+                    | u32::from(is_hover(&object.object)) << 3,
                 high,
                 unit,
                 turn,
@@ -531,22 +625,52 @@ impl Viewer {
         &self,
         work: &mut Work,
         shown: &Shown,
-        Held { color, depth, done, .. }: &Held,
+        held: &mut Held,
         list: &Listed,
         part: u32,
         parts: u32,
-        gate: Option<View>,
     ) -> Result<()> {
-        let gate = View {
-            from: color.number(),
-            to: done.number(),
-            ..gate.unwrap_or_default()
-        };
-        let told = self.pass(work, shown, [color, depth], list, part, parts, gate)?;
+        let gate = held.gate.unwrap_or_default();
+        self.pass(work, shown, [&held.color, &held.depth], list, part, parts, gate)?;
         if part + 1 == parts {
-            let [w, h] = color.size();
-            work.compute(&self.finish, &told, [w.div_ceil(8), h.div_ceil(8), 1]);
+            self.finish(work, shown, held)?;
         }
+        Ok(())
+    }
+
+    /// Puts the lines around things, and softens edges.
+    fn finish(&self, work: &mut Work, shown: &Shown, held: &mut Held) -> Result<()> {
+        let size = held.color.size();
+        let list = self.list(work, shown, size, true, 0..size[1])?;
+        let some = !list.runs.is_empty();
+        if some && held.marks.is_none() {
+            held.marks = Some(Image::new(&self.card, size, Format::Color)?);
+        }
+        let marks = held.marks.as_ref().filter(|_| some);
+        let View { most, rough, clock, .. } = held.gate.unwrap_or_default();
+        let view = Self::view(shown, size);
+        let view = View {
+            from: held.color.number(),
+            to: held.done.number(),
+            grid: view.grid | u32::from(some) << 3,
+            marks: marks.map_or(0, Image::number),
+            most,
+            rough,
+            clock,
+            ..view
+        };
+        let told = Told {
+            view: work.put(&[view])?,
+            things: list.things,
+            field: Field::default(),
+        };
+        if let Some(marks) = marks {
+            let [outside, inside, mesh] = &self.marks;
+            work.paint(marks, None, Some([0.0; 4]), |p| {
+                list.draw(p, &told, [outside, inside, mesh])
+            });
+        }
+        work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
         Ok(())
     }
 
@@ -559,20 +683,10 @@ impl Viewer {
         list: &Listed,
         part: u32,
         parts: u32,
-        gate: View,
-    ) -> Result<Told> {
+        View { most, rough, clock, .. }: View,
+    ) -> Result<()> {
         let size = color.size();
-        let View {
-            from,
-            to,
-            most,
-            rough,
-            clock,
-            ..
-        } = gate;
         let view = View {
-            from,
-            to,
             most,
             rough,
             clock,
@@ -591,17 +705,9 @@ impl Viewer {
         work.paint(color, shown.xray.is_none().then_some(depth), clear, |p| {
             p.only(rows(size, part, parts));
             p.draw(behind, &told, 3, 1);
-            for run in &list.runs {
-                let things = told.things + run.start as u64 * size_of::<Thing>() as u64;
-                let (paint, corners) = match run.what {
-                    What::Outside => (outside, 36),
-                    What::Inside => (inside, 36),
-                    What::Mesh(corners) => (mesh, corners),
-                };
-                p.draw(paint, &Told { things, ..told }, corners, run.many);
-            }
+            list.draw(p, &told, [outside, inside, mesh]);
         });
-        Ok(told)
+        Ok(())
     }
 
     /// Sees to it that the card has every body.

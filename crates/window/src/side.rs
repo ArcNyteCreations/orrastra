@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The right side: every object, and every setting of what is picked.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use orrastra_core::{Ask, STEPS, shown_settings};
-use orrastra_nodes::Facts;
+use orrastra_core::{Addon, Args, Ask, Command, PanelRow, STEPS, custom_values, shown_settings};
+use orrastra_nodes::{Facts, Time, places};
 use orrastra_scene::{
-    DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, lengths, object_settings,
-    unit_settings,
+    Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, constraint_of,
+    lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -19,23 +20,47 @@ use crate::Inside;
 use crate::form::numeric;
 use crate::names;
 use crate::nodes::shade;
+use crate::rules::rule_id;
 use crate::same::{Named, Same};
+
+/// At the end of a row, for the mark that says whether it has keys.
+const MARK: f32 = 16.0;
 
 /// Whose setting it is.
 #[derive(Clone, Copy)]
-pub(crate) enum Of<'a> {
+pub enum Of<'a> {
     /// A step, and the object whose shape it is shown for.
     Node(&'a Name, &'a Arc<Node>, Option<&'a Name>),
     Object(&'a Name, &'a Arc<Object>),
+    /// A constraint of this object.
+    Rule(&'a Name, &'a Arc<Object>, &'a Constraint),
     Scene(&'a Scene),
+    /// Values the person added, to an object or to the scene.
+    Custom(Option<&'a Name>, &'a [(Setting, Value)]),
+    Addon(&'a Addon),
 }
 
 impl<'a> Of<'a> {
     fn id(self) -> &'a Name {
         static NONE: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| "".into());
         match self {
-            Of::Node(id, ..) | Of::Object(id, _) => id,
+            Of::Node(id, ..) | Of::Object(id, _) | Of::Rule(id, ..) => id,
+            Of::Custom(object, _) => object.unwrap_or(&NONE),
+            Of::Addon(addon) => &addon.id,
             Of::Scene(_) => &NONE,
+        }
+    }
+
+    /// Whether others that are picked can have the same setting, and it can be locked.
+    fn is_shared(self) -> bool {
+        matches!(self, Of::Node(..) | Of::Object(..))
+    }
+
+    /// What scripts call a setting of it, or a number of one.
+    pub fn path(self, setting: &str) -> Name {
+        match self {
+            Of::Rule(.., c) => format!("constraints.{}.{setting}", c.id()).into(),
+            _ => setting.into(),
         }
     }
 
@@ -44,15 +69,16 @@ impl<'a> Of<'a> {
         match self {
             Of::Node(_, node, _) => node.locked(setting),
             Of::Object(_, o) => o.locked(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
-            Of::Scene(_) => false,
+            Of::Rule(..) | Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => false,
         }
     }
 
-    fn driven(self, setting: &str) -> bool {
+    fn has_expression(self, setting: &str) -> bool {
         match self {
-            Of::Node(_, node, _) => node.is_driven(setting),
-            Of::Object(_, o) => o.is_driven(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
-            Of::Scene(_) => false,
+            Of::Node(_, node, _) => node.has_expression(setting),
+            Of::Object(_, o) => o.has_expression(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
+            Of::Rule(_, o, _) => o.has_expression(&self.path(setting)),
+            Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => false,
         }
     }
 }
@@ -69,7 +95,13 @@ enum Line<'a> {
     },
     /// A setting, or one number of one that has more than three.
     Set(Of<'a>, &'a Setting, Option<usize>),
+    /// The head of a constraint, and whether it is open.
+    Rule(&'a Name, &'a Constraint, bool),
+    /// Buttons under a Child Of, or the one for another constraint.
+    More(&'a Name, Option<&'a Constraint>),
     Note(String),
+    /// A tool an add-on shows, with what to give it.
+    Tool(&'static Command, &'a Args),
     /// One line of why a node has no result.
     Wrong(String, Color),
     Gap,
@@ -78,8 +110,9 @@ enum Line<'a> {
 impl Line<'_> {
     fn height(&self) -> f32 {
         match self {
-            Line::Head { .. } => 34.0,
-            Line::Set(..) => 28.0,
+            Line::Head { .. } | Line::Rule(..) => 34.0,
+            Line::Set(..) | Line::More(..) => 28.0,
+            Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
             Line::Gap => 8.0,
@@ -88,7 +121,7 @@ impl Line<'_> {
 }
 
 /// A text in lines no wider than this.
-pub(crate) fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
+pub fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let last = lines.last_mut().expect("there is one");
@@ -141,53 +174,105 @@ pub(crate) fn grouped(x: u64) -> String {
     text
 }
 
-impl Inside {
-    pub fn sidebar(&mut self, ui: &mut Ui, mut side: Rect) {
-        let list = side.top((side.h * self.list_part).clamp(100.0, (side.h - 120.0).max(100.0)));
-        let gap = side.top(5.0);
-        self.list_part += ui.split(Id::of("list"), gap, false) / (list.h + side.h).max(1.0);
-        self.scene_list(ui, list);
-        self.settings(ui, side);
-    }
+/// What the settings of one panel remember.
+pub struct SettingsSheet {
+    filter: String,
+    changed_only: bool,
+    /// What the numbers on screen are called in scripts, and whose they are.
+    fields: HashMap<Id, Name>,
+    fields_of: Name,
+    /// Whose setting is being typed: its id and its name.
+    typed_for: Option<(Name, Name)>,
+    /// A constraint is on its way to this object, which had so many: the settings go to it once it is there.
+    pub adding: Option<(Name, usize)>,
+}
 
-    /// Whose settings show: of the active object with the steps of its shape, or of a node that was picked by itself.
+impl SettingsSheet {
+    /// Shows only the settings of this name.
+    pub fn find(&mut self, name: &str) {
+        (self.filter, self.changed_only) = (name.into(), false);
+    }
+}
+
+impl Default for SettingsSheet {
+    fn default() -> SettingsSheet {
+        SettingsSheet {
+            filter: String::new(),
+            changed_only: false,
+            fields: HashMap::new(),
+            fields_of: "".into(),
+            typed_for: None,
+            adding: None,
+        }
+    }
+}
+
+impl Inside {
+    /// Whose settings show: of the active object with the steps of its shape, or of a node that was picked by itself. With a pin
+    /// it is what was pinned.
     fn shown(&self) -> Option<(Option<Name>, Option<Name>)> {
-        let node = self.now.nodes.last().cloned();
+        let node = self
+            .pin
+            .as_ref()
+            .map_or(self.now.nodes.last(), |p| p.node.as_ref())
+            .cloned();
         let scene = &self.now.scene;
-        let object = self.now.active.as_ref().and_then(|a| scene.objects().full(a));
+        let object = self
+            .pin
+            .as_ref()
+            .map_or(self.now.active.as_ref(), |p| p.object.as_ref());
+        let object = object.and_then(|a| scene.objects().full(a));
         let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
         let object = object.map(|(id, _)| id.clone());
         (object.is_some() || node.is_some()).then_some((object, node))
     }
 
-    /// Whether the settings show for all that is picked, and change for all of it. With Alt only the active one does.
+    /// Whether the settings show for all that is picked, and change for all of it. With Alt only the active one does, and with a
+    /// pin only that one.
     fn many(&self) -> bool {
-        self.now.picked.len() > 1 && self.now.active.as_ref().is_some_and(|a| self.is_picked.contains(a))
+        self.pin.is_none()
+            && self.now.picked.len() > 1
+            && self.now.active.as_ref().is_some_and(|a| self.is_picked.contains(a))
     }
 
-    fn settings(&mut self, ui: &mut Ui, mut side: Rect) {
+    pub fn settings(&mut self, ui: &mut Ui, mut side: Rect) {
         ui.fill(side, t::PANEL, t::PANEL_RADIUS);
         let scene = self.now.scene.clone();
+        let pin = self.pin.clone();
         self.keep_same();
         let (object, node) = self.shown().unwrap_or_default();
         self.gone(&scene);
         let object = object.as_ref();
         let object = object.and_then(|o| scene.objects().name(o).zip(scene.objects().get(o)));
+        let whole = scene.top("custom").map(|_| {
+            let part = |n: &str| Some((n.into(), scene.top(n)?.clone()));
+            ["custom", "custom_about"].into_iter().filter_map(part).collect()
+        });
+        let custom = match (object, &node) {
+            (Some((_, o)), _) => custom_values(o.all()),
+            (None, None) => whole.as_ref().map(custom_values).unwrap_or_default(),
+            _ => vec![],
+        };
+        let addons = self.desk.addons().all();
         let (whose, name, icon) = match (object, &node) {
             (Some((id, o)), _) if o.node().is_none() => (id.clone(), scene.label(id).clone(), "outliner_ob_empty"),
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
             (None, Some(node)) => (node.clone(), scene.title(node).into(), "nodetree"),
             (None, None) => (Name::from(""), Name::from("Scene"), "grid"),
         };
-        if self.fields_of != whose {
-            self.fields.clear();
-            self.fields_of = whose.clone();
+        if self.sheet.fields_of != whose {
+            self.sheet.fields.clear();
+            self.sheet.fields_of = whose.clone();
         }
         let mut head = side.top(36.0).shrink(10.0, 0.0);
+        head.left(crate::panels::LEAD - 10.0);
+        let r = head.cut_right(28.0).center(28.0, 28.0);
+        self.tool_button(ui, r, "panel_pin", if pin.is_some() { "pinned" } else { "unpinned" });
         ui.icon(head.left(20.0), icon, 16.0, t::AMBER);
         head.left(4.0);
         let many = object.is_some() && self.many();
         let more = match object {
+            _ if pin.is_some() => String::new(),
             Some(_) if many => {
                 let same = self.same.get();
                 let hidden = match same.hidden {
@@ -216,9 +301,9 @@ impl Inside {
             changed,
             "Changed",
             "Only what is not as usual",
-            self.changed_only,
+            self.sheet.changed_only,
         ) {
-            self.changed_only = !self.changed_only;
+            self.sheet.changed_only = !self.sheet.changed_only;
         }
         let how = TextField {
             label: "Filter settings",
@@ -226,18 +311,22 @@ impl Inside {
             lines: false,
             framed: true,
         };
-        match ui.text_field(Id::of("filter settings"), field, &self.settings_filter, how) {
-            Some(Typed::Now(text)) => self.settings_filter = text,
-            Some(Typed::Back(_)) => self.settings_filter.clear(),
+        match ui.text_field(Id::of("filter settings"), field, &self.sheet.filter, how) {
+            Some(Typed::Now(text)) => self.sheet.filter = text,
+            Some(Typed::Back(_)) => self.sheet.filter.clear(),
             _ => {}
         }
         side.top(4.0);
         side.cut_bottom(4.0);
 
         let told = self.told.get();
+        // all of it as it is at this frame
+        let whole = object.map(|(id, o)| (id, self.object_now(id, o)));
+        let object = whole.as_ref().map(|(id, o)| (*id, o));
+        let rules: Vec<Constraint> = object.map_or(vec![], |(_, o)| o.constraints().collect());
         let mut lines = Lines {
-            wanted: half_width(&self.settings_filter).to_lowercase(),
-            changed: self.changed_only,
+            wanted: half_width(&self.sheet.filter).to_lowercase(),
+            changed: self.sheet.changed_only,
             hidden: 0,
             all: vec![],
         };
@@ -263,10 +352,12 @@ impl Inside {
         }
         let group = node.as_ref().and_then(|n| scene.group(n)).filter(|_| object.is_none());
         let promoted = group.map_or(vec![], |g| promoted(&scene, g));
-        for (node, setting) in &promoted {
-            if let Some((id, node)) = scene.nodes().name(node).zip(scene.nodes().get(node)) {
-                lines.all.push(Line::Set(Of::Node(id, node, None), setting, None));
-            }
+        let inner: Vec<Arc<Node>> = promoted
+            .iter()
+            .filter_map(|(id, _)| Some(self.node_now(id, scene.nodes().get(id)?)))
+            .collect();
+        for ((id, setting), node) in promoted.iter().zip(&inner) {
+            lines.all.push(Line::Set(Of::Node(id, node, None), setting, None));
         }
         if group.is_some() && promoted.is_empty() {
             let text = "Right-click a setting inside this group to show it here and on its card";
@@ -274,10 +365,11 @@ impl Inside {
         }
         let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
         let titles: Vec<String> = steps.iter().map(|step| scene.title(step)).collect();
-        for (i, step) in steps.iter().enumerate() {
-            let Some((id, node)) = scene.nodes().name(step).zip(scene.nodes().get(step)) else {
-                continue;
-            };
+        let whole = steps
+            .iter()
+            .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
+        let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
+        for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings).collect();
             let before = lines.all.len();
@@ -285,10 +377,10 @@ impl Inside {
             let open = self.part(&mut lines, of, &titles[i], all, i < 2);
             if lines.all.len() > before {
                 let mut about = vec![];
-                if let Some((wrong, why)) = told.wrong.get(id) {
+                if let Some((wrong, why)) = told.wrong.get(*id) {
                     let why = fitted(ui, why, side.w - 36.0);
                     about.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
-                } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == id) {
+                } else if let Some(facts) = told.facts.get(*id) {
                     let mut text = made_of(facts);
                     if let Some(around) = facts.bounds {
                         let around = around.map(|p| p.map(f64::from));
@@ -308,7 +400,7 @@ impl Inside {
                 }
             }
             if i == 0 && lines.all() {
-                let shapes = object.map(|(object, _)| shared(&scene, object, id, &self.unit("m")));
+                let shapes = object.map(|(object, _)| shared(&scene, self.time(), object, id, &self.unit("m")));
                 lines.all.extend(shapes.into_iter().flatten().map(Line::Note));
             }
             if lines.all.len() > before {
@@ -321,9 +413,26 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
+            self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
             }
+        }
+        if !custom.is_empty() {
+            let of = Of::Custom(object.map(|o| o.0), &custom);
+            let before = lines.all.len();
+            let open = self.part(&mut lines, of, "Custom", custom.iter().map(|c| &c.0).collect(), true);
+            if open && lines.all() && many {
+                lines
+                    .all
+                    .push(Line::Note("These are of the active object alone".into()));
+            }
+            if lines.all.len() > before {
+                lines.all.push(Line::Gap);
+            }
+        }
+        for addon in addons.iter().filter(|a| a.on && a.broken.is_none()) {
+            self.addon_parts(ui, &mut lines, addon, side.w - 36.0);
         }
         if !lines.all() {
             let mut row = side.top(26.0).shrink(10.0, 2.0);
@@ -334,17 +443,32 @@ impl Inside {
             };
             ui.label(row, &text, Face::Plain, t::SMALL, t::AMBER);
             if ui.button(Id::of("clear filter"), clear, "Clear", false) {
-                self.settings_filter.clear();
-                self.changed_only = false;
+                self.sheet.filter.clear();
+                self.sheet.changed_only = false;
                 ui.focus = None;
                 ui.again(0.0);
             }
         }
         let lines = lines.all;
         let height = lines.iter().map(Line::height).sum();
+        let me = Id::of(("settings", &*whose));
+        if self.sheet.adding.as_ref().is_some_and(|(_, had)| rules.len() > *had) {
+            self.sheet.adding = None;
+            let last = lines.iter().rposition(|l| matches!(l, Line::Rule(..))).unwrap_or(0);
+            let from = lines[..last].iter().map(Line::height).sum::<f32>();
+            ui.scroll_to(me, side, from, from + side.h);
+            ui.again(0.0);
+        } else if self
+            .sheet
+            .adding
+            .as_ref()
+            .is_some_and(|(id, _)| object.is_none_or(|o| o.0 != id))
+        {
+            self.sheet.adding = None;
+        }
         // Tab has to reach what is out of sight
         let tabs = ui.keys.iter().any(|k| k.key == "Tab");
-        ui.scroll(Id::of(("settings", &*whose)), side, height, |ui, mut y| {
+        ui.scroll(me, side, height, |ui, mut y| {
             let seen = ui.clipped();
             for line in &lines {
                 let r = rect(side.x + 8.0, y, side.w - 20.0, line.height());
@@ -375,7 +499,30 @@ impl Inside {
                             ui.again(0.0);
                         }
                     }
+                    Line::Rule(object, c, open) => {
+                        if self.rule_head(ui, r, object, c, *open) {
+                            self.folded.insert(rule_id(object, c), !open);
+                            ui.again(0.0);
+                        }
+                    }
+                    Line::More(object, c) => self.rule_add(ui, r, *c, object),
                     Line::Set(of, s, n) => self.setting(ui, r, Id::of("settings"), *of, s, *n),
+                    Line::Tool(command, args) => {
+                        let id = Id::of(("addon tool", command.id, Value::Map(args.0.clone()).write_short()));
+                        let name = command.name.trim_end_matches("...");
+                        if ui.button(id, r.shrink(8.0, 2.0), name, false) {
+                            match (command.refuses)(&self.now) {
+                                Some(why) => self.desk.tell(why, true),
+                                None if args.0.is_empty() => self.go(ui, command.id),
+                                None => self.desk.ask(Ask {
+                                    id: command.id.into(),
+                                    args: (*args).clone(),
+                                    drag: None,
+                                }),
+                            }
+                        }
+                        ui.tip(id, r, ui.over(r), command.help);
+                    }
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
                     }
@@ -386,8 +533,8 @@ impl Inside {
                 }
             }
         });
-        let typing = ui.is_typing() && ui.focus.is_some_and(|f| self.fields.contains_key(&f));
-        self.typed_for = typing.then_some((whose, name));
+        let typing = ui.is_typing() && ui.focus.is_some_and(|f| self.sheet.fields.contains_key(&f));
+        self.sheet.typed_for = typing.then_some((whose, name));
     }
 
     /// Has jobs work out what differs among all that is picked.
@@ -395,8 +542,14 @@ impl Inside {
         if !self.many() {
             return;
         }
+        // what differs has time to wait until it stands still
+        let time = match (&self.same_for.1, self.look.plays) {
+            (Some(last), true) => last.1,
+            _ => self.time(),
+        };
         let key = (
             self.now.version,
+            time,
             self.now.active.clone(),
             Arc::as_ptr(&self.now.picked).cast::<()>() as usize,
         );
@@ -405,14 +558,14 @@ impl Inside {
         }
         let state = self.now.clone();
         self.same
-            .keep_up(&self.desk, "Settings", (self.same_for.0, 0), move |_, job| {
-                Same::of(&state, job)
+            .keep_up(&self.desk, "Settings", (self.same_for.0, 0, 0), move |_, job| {
+                Same::of(&state, time, job)
             });
     }
 
     /// Says so when what was being typed has nothing left to go to.
     fn gone(&mut self, scene: &Scene) {
-        if let Some((id, name)) = self.typed_for.take()
+        if let Some((id, name)) = self.sheet.typed_for.take()
             && !id.is_empty()
             && scene.objects().get(&id).is_none()
             && scene.nodes().get(&id).is_none()
@@ -450,6 +603,10 @@ impl Inside {
             && !is_id(name)
         {
             ui.label(inner, name, Face::Plain, t::SMALL, t::TEXT_OFF);
+        } else if let Of::Addon(addon) = of
+            && *addon.name != *title
+        {
+            ui.label(inner, &addon.name, Face::Plain, t::SMALL, t::TEXT_OFF);
         }
         ui.say(id, Role::Button, title, r, |n| {
             n.set_expanded(open);
@@ -482,7 +639,7 @@ impl Inside {
         if !ui.is_open(menu) || all.is_empty() {
             return;
         }
-        let one = (!self.many()).then_some("Only one object is picked");
+        let one = self.alone(of);
         let place = title == "Transform";
         let line = |text, help, off, line| Item {
             text,
@@ -528,6 +685,15 @@ impl Inside {
         }
     }
 
+    /// Why a value can't go to all that is picked.
+    fn alone(&self, of: Of) -> Option<&'static str> {
+        match () {
+            () if !of.is_shared() => Some("Other objects don't have these"),
+            () if !self.many() => Some("Only one object is picked"),
+            () => None,
+        }
+    }
+
     fn paste_part(&self, of: Of, title: &str, all: &[&Setting], text: &str, mirrored: bool) {
         let Ok(Value::Map(mut new)) = Value::read(text.trim()) else {
             self.desk
@@ -569,6 +735,41 @@ impl Inside {
         !lines.all() || *self.folded.get(&head).unwrap_or(&usual)
     }
 
+    /// The lines of an object's constraints.
+    fn rules<'a>(&self, lines: &mut Lines<'a>, id: &'a Name, object: &'a Arc<Object>, all: &'a [Constraint]) {
+        for c in all {
+            let of = Of::Rule(id, object, c);
+            let title = c.kind().map_or("", |k| k.name);
+            let settings = c
+                .kind()
+                .into_iter()
+                .flat_map(|k| k.settings.iter().filter(|s| k.reads(&s.id, c)));
+            let settings: Vec<&Setting> = settings.collect();
+            let shown: Vec<&Setting> = settings
+                .iter()
+                .copied()
+                .filter(|s| self.fits(lines, of, title, s))
+                .collect();
+            lines.hidden += settings.len() - shown.len();
+            if !lines.all() && shown.is_empty() {
+                continue;
+            }
+            let open = self.is_open(rule_id(id, c), true, lines);
+            lines.all.push(Line::Rule(id, c, open));
+            if open {
+                shown.into_iter().for_each(|s| lines.set(of, s));
+                if c.kind().is_some_and(|k| k.id == "child_of") && lines.all() {
+                    lines.all.push(Line::More(id, Some(c)));
+                }
+            }
+            lines.all.push(Line::Gap);
+        }
+        if lines.all() || !lines.changed && "add constraint".contains(&lines.wanted) {
+            lines.all.push(Line::More(id, None));
+            lines.all.push(Line::Gap);
+        }
+    }
+
     /// The lines of one part. Whether it is open.
     fn part<'a>(&self, lines: &mut Lines<'a>, of: Of<'a>, title: &'a str, all: Vec<&'a Setting>, open: bool) -> bool {
         // folded by type, so that every Box is as the last one was left
@@ -591,17 +792,53 @@ impl Inside {
             open,
         });
         if open {
-            for s in shown {
-                match s.kind {
-                    // three stand beside each other
-                    Kind::Numbers(_) if s.wide() != 3 => {
-                        lines.all.extend((0..s.wide()).map(|n| Line::Set(of, s, Some(n))));
-                    }
-                    _ => lines.all.push(Line::Set(of, s, None)),
-                }
-            }
+            shown.into_iter().for_each(|s| lines.set(of, s));
         }
         open
+    }
+
+    /// The panels of an add-on.
+    fn addon_parts<'a>(&self, ui: &mut Ui, lines: &mut Lines<'a>, addon: &'a Addon, wide: f32) {
+        let of = Of::Addon(addon);
+        for panel in &addon.panels {
+            let setting = |row: &PanelRow| match row {
+                PanelRow::Setting(id) => addon.settings.iter().find(|s| s.id == *id),
+                _ => None,
+            };
+            let all: Vec<&Setting> = panel.rows.iter().filter_map(setting).collect();
+            let fits = |lines: &Lines, s| self.fits(lines, of, &panel.name, s) || self.fits(lines, of, &addon.name, s);
+            let some = all.iter().filter(|s| fits(lines, s)).count();
+            lines.hidden += all.len() - some;
+            let named = [&panel.name, &addon.name].map(|n| n.to_lowercase().contains(&lines.wanted));
+            let named = !lines.changed && named.contains(&true);
+            if some == 0 && !named {
+                continue;
+            }
+            let id = Id::of(("addon", &*addon.id, &*panel.name));
+            let open = self.is_open(id, true, lines);
+            let title = &panel.name;
+            lines.all.push(Line::Head {
+                id,
+                of,
+                title,
+                all,
+                open,
+            });
+            for row in panel.rows.iter().filter(|_| open) {
+                match row {
+                    PanelRow::Text(text) if named => {
+                        lines.all.extend(fitted(ui, text, wide).into_iter().map(Line::Note));
+                    }
+                    PanelRow::Button(command, args) if named => lines.all.push(Line::Tool(command, args)),
+                    _ => {
+                        if let Some(s) = setting(row).filter(|s| fits(lines, s)) {
+                            lines.set(of, s);
+                        }
+                    }
+                }
+            }
+            lines.all.push(Line::Gap);
+        }
     }
 
     fn fits(&self, lines: &Lines, of: Of, title: &str, s: &Setting) -> bool {
@@ -648,7 +885,10 @@ impl Inside {
                 return self.now.scene.dimensions(object).map(Value::from);
             }
             Of::Object(_, object) => object.setting(&s.id),
+            Of::Rule(.., c) => c.setting(&s.id),
             Of::Scene(scene) => return Some(scene.unit_setting(s).clone()),
+            Of::Custom(_, all) => all.iter().find(|(own, _)| own.id == s.id).map(|(_, value)| value),
+            Of::Addon(addon) => addon.set.get(&s.id),
         };
         Some(now.unwrap_or(&s.default).clone())
     }
@@ -679,6 +919,24 @@ impl Inside {
         };
         let many = all && self.many();
         let (id, whose) = match of {
+            Of::Custom(object, _) => {
+                for (name, value) in self.whole_values(of, params, &value, how) {
+                    let object = object.map(|o| ("object".into(), one(o)));
+                    let args = [("name".into(), Value::Text(name)), ("value".into(), value)];
+                    self.desk.ask(Ask {
+                        id: "set_custom".into(),
+                        args: args.into_iter().chain(object).collect(),
+                        drag,
+                    });
+                }
+                return;
+            }
+            Of::Addon(addon) => {
+                for (name, value) in self.whole_values(of, params, &value, how) {
+                    self.desk.addons().set_setting(&self.desk, &addon.id, &name, value);
+                }
+                return;
+            }
             Of::Scene(_) => {
                 for (i, param) in params.iter().enumerate() {
                     let s = unit_settings().iter().find(|s| s.id == *param);
@@ -696,7 +954,7 @@ impl Inside {
                 return;
             }
             Of::Object(..) if many => ("set_object_param", vec![("object", names(&self.now.picked))]),
-            Of::Object(id, _) => ("set_object_param", vec![("object", one(id))]),
+            Of::Object(id, _) | Of::Rule(id, ..) => ("set_object_param", vec![("object", one(id))]),
             Of::Node(id, _, Some(_)) if many => (
                 "set_node_param",
                 vec![("node", one(id)), ("objects", names(&self.now.picked))],
@@ -713,14 +971,58 @@ impl Inside {
         });
     }
 
+    /// What becomes of custom values and those of add-ons, which are only ever set whole: `params` can be numbers of them.
+    fn whole_values(&self, of: Of, params: &[Name], value: &Value, how: &str) -> Vec<(Name, Value)> {
+        let all: Vec<&Setting> = match of {
+            Of::Custom(_, all) => all.iter().map(|(s, _)| s).collect(),
+            Of::Addon(addon) => addon.settings.iter().collect(),
+            _ => vec![],
+        };
+        let mut new: Vec<(Name, Value)> = vec![];
+        for (i, param) in params.iter().enumerate() {
+            let part = |s: &Setting| (0..s.wide()).find(|i| s.wide() > 1 && s.channel(*i) == *param);
+            let Some(s) = all.iter().find(|s| s.id == *param || part(s).is_some()) else {
+                continue;
+            };
+            let part = part(s);
+            let known = new.iter().position(|(id, _)| *id == s.id);
+            let at = known.unwrap_or_else(|| {
+                new.push((s.id.clone(), self.value(of, s).unwrap_or(Value::Null)));
+                new.len() - 1
+            });
+            let to = match value {
+                Value::List(l) if params.len() > 1 => l.get(i).cloned().unwrap_or(Value::Null),
+                one => one.clone(),
+            };
+            let made = |old: &Value, usual: &Value| match (how, old.number(), to.number()) {
+                ("default", ..) => usual.clone(),
+                ("add", Some(x), Some(by)) => (x + by).into(),
+                ("times", Some(x), Some(by)) => (x * by).into(),
+                // a whole number stays one
+                (_, Some(_), Some(x)) if matches!(old, Value::Int(_)) && x.fract() == 0.0 => (x as i64).into(),
+                _ => to.clone(),
+            };
+            let old = &mut new[at].1;
+            *old = match (part, old.list()) {
+                (Some(part), Some(l)) => {
+                    let usual = s.default.list().and_then(|d| d.get(part)).unwrap_or(&Value::Null);
+                    let one = |(i, v): (usize, &Value)| if i == part { made(v, usual) } else { v.clone() };
+                    Value::List(l.iter().enumerate().map(one).collect())
+                }
+                _ => made(old, &s.default),
+            };
+        }
+        new
+    }
+
     /// Does what the person did to one number of a setting.
     fn change(&mut self, ui: &mut Ui, id: Id, of: Of, s: &Setting, i: usize, change: Change) {
-        let mut params = vec![s.channel(i)];
+        let mut params = vec![of.path(&s.channel(i))];
         for id in &change.also {
-            params.extend(self.fields.get(id).filter(|p| !params.contains(p)).cloned());
+            params.extend(self.sheet.fields.get(id).filter(|p| !params.contains(p)).cloned());
         }
         let all = !ui.input.alt;
-        let several = params.len() > 1 || all && self.many() && !matches!(of, Of::Scene(_));
+        let several = params.len() > 1 || all && self.many() && of.is_shared();
         let drag = change.drag;
         let set = |params: &[Name], value: Value, how: &str| self.set(of, params, value, how, drag, all);
         match change.what {
@@ -749,7 +1051,7 @@ impl Inside {
                     );
                     return;
                 }
-                let params: Vec<Name> = (from..from + all.len()).map(|i| s.channel(i)).collect();
+                let params: Vec<Name> = (from..from + all.len()).map(|i| of.path(&s.channel(i))).collect();
                 set(&params, Value::List(all.into_iter().map(Value::from).collect()), "set");
             }
             What::Back => drag.into_iter().for_each(|d| self.desk.take_back(d)),
@@ -758,11 +1060,21 @@ impl Inside {
 
     /// One row: a setting with its name, its field and its menu, in any rectangle. `at` is what the rectangle is part of,
     /// so that the same setting can show in two places.
-    pub(crate) fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
+    pub fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
         let known = self.value(of, s);
         let now = known.clone().unwrap_or(s.default.clone());
-        let id = at.and(("set", matches!(of, Of::Node(..)), of.id(), &*s.id, n));
+        let id = at.and(("set", std::mem::discriminant(&of), of.id(), &*of.path(&s.id), n));
         let mut row = r.shrink(6.0, 1.0);
+        if let Of::Custom(object, _) = of {
+            let at = row.cut_right(24.0).center(20.0, 20.0);
+            if ui.tool(id.and("remove"), at, "cancel", "Remove this value", false, None) {
+                let object = object.map_or(Value::Null, |o| Value::Text(o.clone()));
+                let args = [("name", Value::Text(s.id.clone())), ("object", object)];
+                self.desk.run("remove_custom", args);
+            }
+        }
+        let mark = row.cut_right(MARK).center(14.0, 14.0);
+        self.key_mark(ui, r, mark, of, s, n);
         let three = s.wide() == 3 && matches!(s.kind, Kind::Numbers(_));
         let title = row.left(if three { row.w * 0.3 } else { row.w * 0.42 });
         row.left(6.0);
@@ -782,7 +1094,7 @@ impl Inside {
         let locked = of.locked(&s.id);
         let off = match () {
             () if locked => Some("It is locked. Right-click it to unlock it"),
-            () if of.driven(&s.id) => Some("It has keys or an expression, which would change it back"),
+            () if of.has_expression(&s.id) => Some("It has an expression, which would change it back"),
             () if known.is_none() => Some("How big this is isn't known yet"),
             () if self.wired(of, s) => Some("What is wired into it counts instead"),
             () => None,
@@ -799,7 +1111,7 @@ impl Inside {
         let unit = shown_unit(&units, &s.unit);
         if ui.over(r) && !ui.is_typing() {
             let part = n.unwrap_or(((ui.mouse().map_or(0.0, |m| m[0] - row.x) / row.w * 3.0).max(0.0) as usize).min(2));
-            ui.tip(id.and("tip"), r, true, &tip(s, part, &now, unit, any, off));
+            ui.tip(id.and("tip"), r, true, &tip(of, s, part, &now, unit, any, off));
         }
         let on_title = ui.over(title);
         self.setting_menu(ui, r, id, of, s, n, &now, off, unit);
@@ -807,7 +1119,8 @@ impl Inside {
         let numeric = |range: &'_ Range, i: usize| Numeric {
             mixed: differs(i) || any && matches!(s.kind, Kind::Color(_)),
             off,
-            group: Some(Id::of((of.id(), &*s.unit))),
+            // what is set whole can't slide along with others
+            group: (!matches!(of, Of::Custom(..) | Of::Addon(_))).then(|| Id::of((of.id(), &*s.unit))),
             ..numeric(range, unit)
         };
         match (&s.kind, n) {
@@ -822,7 +1135,7 @@ impl Inside {
                     name: Some(title),
                     ..numeric(range, i)
                 };
-                self.fields.insert(id, s.channel(i));
+                self.sheet.fields.insert(id, of.path(&s.channel(i)));
                 if let Some(change) = ui.number(id, row, &label, x.unwrap_or_default(), &how) {
                     self.change(ui, id, of, s, i, change);
                 }
@@ -835,14 +1148,7 @@ impl Inside {
                         ui.asks.copy = Some(exact(&now, unit));
                     }
                     if on_title && ui.key("Backspace") && off.is_none() {
-                        self.set(
-                            of,
-                            std::slice::from_ref(&s.id),
-                            Value::Null,
-                            "default",
-                            None,
-                            !ui.input.alt,
-                        );
+                        self.set(of, &[of.path(&s.id)], Value::Null, "default", None, !ui.input.alt);
                     }
                     if on_title && ui.key("Ctrl+V") && off.is_none() {
                         ui.paste_into(id.and(0));
@@ -850,15 +1156,16 @@ impl Inside {
                 }
                 let w = (row.w - 8.0) / 3.0;
                 let along = [id.and(1), id.and(2)];
+                let slides = !matches!(of, Of::Custom(..) | Of::Addon(_));
                 for (i, x) in all.into_iter().enumerate() {
                     let field = row.left(w);
                     let me = id.and(i);
                     let how = Numeric {
                         name: (i == 0).then_some(title),
-                        along: if i == 0 { &along } else { &[] },
+                        along: if i == 0 && slides { &along } else { &[] },
                         ..numeric(range, i)
                     };
-                    self.fields.insert(me, s.channel(i));
+                    self.sheet.fields.insert(me, of.path(&s.channel(i)));
                     if let Some(change) = ui.number(me, field, &format!("{label} {}", axis(s, i)), x, &how) {
                         self.change(ui, me, of, s, i, change);
                     }
@@ -872,11 +1179,11 @@ impl Inside {
                         // one color for all of them, not one number for each
                         What::Row(all) => {
                             let value = Value::List([Value::List(all.into_iter().map(Value::from).collect())].into());
-                            let ids = std::slice::from_ref(&s.id);
+                            let ids = &[of.path(&s.id)];
                             self.set(of, ids, value, "set", change.drag, !ui.input.alt);
                         }
                         What::Default => {
-                            let ids = std::slice::from_ref(&s.id);
+                            let ids = &[of.path(&s.id)];
                             self.set(of, ids, Value::Null, "default", None, !ui.input.alt);
                         }
                         What::Back => change.drag.into_iter().for_each(|d| self.desk.take_back(d)),
@@ -915,7 +1222,7 @@ impl Inside {
         differs: &dyn Fn(usize) -> bool,
     ) {
         let all = !ui.input.alt;
-        let mine = std::slice::from_ref(&s.id);
+        let mine = &[of.path(&s.id)];
         if ui.over(row) && !ui.is_typing() && !ui.something_open() {
             if ui.key("Backspace") {
                 self.set(of, mine, Value::Null, "default", None, all);
@@ -934,7 +1241,7 @@ impl Inside {
             Kind::Switch => {
                 let on = *now == Value::Bool(true);
                 if ui.check(id, row, label, on) {
-                    self.switch(ui, of, s.id.clone(), !on);
+                    self.switch(ui, of, of.path(&s.id), !on);
                 }
                 if differs(0) {
                     row.left(26.0);
@@ -957,7 +1264,7 @@ impl Inside {
                         short.to_owned()
                     };
                     if ui.toggle(id.and(i), row.left(w), &shown, &format!("{label} {short}"), on) {
-                        self.switch(ui, of, s.channel(i), !on);
+                        self.switch(ui, of, of.path(&s.channel(i)), !on);
                     }
                     row.left(4.0);
                 }
@@ -993,11 +1300,12 @@ impl Inside {
                     lines: false,
                     framed: true,
                 };
-                self.fields.insert(id, s.id.clone());
+                self.sheet.fields.insert(id, of.path(&s.id));
                 if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.text_field(id, row, &written, how)
                     && text != written
                 {
-                    let plain = matches!(s.kind, Kind::Text) || matches!(now, Value::Text(_));
+                    let written = matches!(now, Value::List(_) | Value::Map(_));
+                    let plain = matches!(s.kind, Kind::Text) && !written || matches!(now, Value::Text(_));
                     let value = Value::read(&text).ok().filter(|_| !plain);
                     let value = value.unwrap_or_else(|| text.as_str().into());
                     self.set(of, mine, value, "set", None, all);
@@ -1040,7 +1348,7 @@ impl Inside {
         // the name of an object is looked up where the scene is changed
         match s.refuses(&value) {
             Some(why) => ui.remark(id, &format!("{why}. What was copied is: {text}")),
-            None => self.set(of, std::slice::from_ref(&s.id), value, "set", None, !ui.input.alt),
+            None => self.set(of, &[of.path(&s.id)], value, "set", None, !ui.input.alt),
         }
     }
 
@@ -1058,7 +1366,7 @@ impl Inside {
         differs: bool,
     ) {
         let all = !ui.input.alt;
-        let mine = std::slice::from_ref(&s.id);
+        let mine = &[of.path(&s.id)];
         let object = now.text().filter(|t| !t.is_empty());
         let dropper = row.cut_right(26.0);
         let takes = self.dropper.as_ref().is_some_and(|d| d.field == id);
@@ -1067,7 +1375,7 @@ impl Inside {
             self.dropper = (!takes).then(|| Dropper {
                 field: id,
                 object: of.id().clone(),
-                setting: s.id.clone(),
+                setting: of.path(&s.id),
                 name: s.name.clone(),
             });
         }
@@ -1106,7 +1414,7 @@ impl Inside {
         }
         let (scene, wanted) = (self.now.scene.clone(), query.clone());
         self.named
-            .keep_up(&self.desk, "Names", (self.named_for.0, 0), move |_, job| {
+            .keep_up(&self.desk, "Names", (self.named_for.0, 0, 0), move |_, job| {
                 Named::find(&scene, wanted, job)
             });
         let named = self.named.get();
@@ -1153,7 +1461,7 @@ impl Inside {
                 Value::Text(object.clone()),
                 "set",
                 None,
-                true,
+                constraint_of(&dropper.setting).is_none(), // that is this object's alone
             );
         }
         true
@@ -1176,7 +1484,8 @@ impl Inside {
         let menu = id.and("menu");
         if ui.asks_menu(menu, r) {
             // over one of three numbers, it is about that one
-            let fields = r.shrink(6.0, 1.0);
+            let mut fields = r.shrink(6.0, 1.0);
+            fields.cut_right(MARK);
             let x = (ui.start[0] - fields.x) / fields.w;
             let on_one = matches!(s.kind, Kind::Numbers(_)) && s.wide() == 3 && x > 0.3;
             self.menu_part = n.or(on_one.then_some((((x - 0.3) / 0.7 * 3.0) as usize).min(2)));
@@ -1190,9 +1499,9 @@ impl Inside {
         let one_part = part.map(|i| axis(s, i)).unwrap_or_default();
         let [reset, copy] = ["Reset", "Copy"].map(|w| format!("{w} {one_part}").trim_end().to_owned());
         let several = s.wide() > 1 && !matches!(s.kind, Kind::Color(_));
-        let single = (!self.many()).then_some("Only one object is picked");
+        let single = self.alone(of);
         let same = (*now == s.default && s.id != DIMENSIONS.id).then_some("It is as usual");
-        let can_lock = !matches!(of, Of::Scene(_)) && s.id != DIMENSIONS.id;
+        let can_lock = of.is_shared() && s.id != DIMENSIONS.id;
         let target = now.text().filter(|t| self.now.scene.objects().get(t).is_some());
         let mut items = vec![];
         let mut add = |what: Do, text, help, keys, off, line| {
@@ -1240,7 +1549,7 @@ impl Inside {
             );
         }
         add(Do::Paste, "Paste", "One value, or all of them", "Ctrl+V", off, false);
-        if !matches!(of, Of::Scene(_)) {
+        if of.is_shared() {
             let help = "Gives every picked object this value";
             add(Do::Share, "Copy to Selected", help, "", single, false);
         }
@@ -1279,10 +1588,10 @@ impl Inside {
         let shown: Vec<Item> = items.iter().map(|(_, i)| i.clone()).collect();
         let Some(chosen) = ui.menu(menu, &shown) else { return };
         let all = !ui.input.alt;
-        let mine = std::slice::from_ref(&s.id);
+        let mine = &[of.path(&s.id)];
         match items[chosen].0 {
             Do::Reset(part) => {
-                let param = part.map_or(s.id.clone(), |i| s.channel(i));
+                let param = of.path(&part.map_or(s.id.clone(), |i| s.channel(i)));
                 self.set(of, &[param], Value::Null, "default", None, all);
             }
             Do::Copy(part) => {
@@ -1313,7 +1622,7 @@ impl Inside {
                 let args = [("node", of.id()), ("param", &s.id)];
                 self.does("promote_param", args.map(|(n, v)| (n, Value::Text(v.clone()))));
             }
-            Do::Script => ui.asks.copy = Some(part.map_or(s.id.clone(), |i| s.channel(i)).to_string()),
+            Do::Script => ui.asks.copy = Some(of.path(&part.map_or(s.id.clone(), |i| s.channel(i))).to_string()),
         }
     }
 
@@ -1322,7 +1631,7 @@ impl Inside {
         let what = [("param", one(setting)), ("on", on.into())];
         let many = all && self.many();
         let (id, whose) = match of {
-            Of::Scene(_) => return,
+            Of::Scene(_) | Of::Rule(..) | Of::Custom(..) | Of::Addon(_) => return,
             Of::Object(..) if many => ("lock_object_param", vec![("object", names(&self.now.picked))]),
             Of::Object(id, _) => ("lock_object_param", vec![("object", one(id))]),
             Of::Node(id, _, Some(_)) if many => (
@@ -1370,7 +1679,17 @@ struct Lines<'a> {
     all: Vec<Line<'a>>,
 }
 
-impl Lines<'_> {
+impl<'a> Lines<'a> {
+    fn set(&mut self, of: Of<'a>, s: &'a Setting) {
+        match s.kind {
+            // three stand beside each other
+            Kind::Numbers(_) if s.wide() != 3 => {
+                self.all.extend((0..s.wide()).map(|n| Line::Set(of, s, Some(n))));
+            }
+            _ => self.all.push(Line::Set(of, s, None)),
+        }
+    }
+
     /// Nothing is filtered.
     fn all(&self) -> bool {
         self.wanted.is_empty() && !self.changed
@@ -1401,7 +1720,7 @@ pub fn is_id(name: &str) -> bool {
 }
 
 /// What a person calls one number of several.
-fn axis(s: &Setting, i: usize) -> String {
+pub fn axis(s: &Setting, i: usize) -> String {
     let channel = s.channel(i);
     channel.rsplit('.').next().unwrap_or_default().to_uppercase()
 }
@@ -1448,7 +1767,7 @@ fn exact(value: &Value, unit: Unit) -> String {
 }
 
 /// All there is to say about a setting.
-fn tip(s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool, off: Option<&str>) -> String {
+fn tip(of: Of, s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool, off: Option<&str>) -> String {
     let mut lines = vec![s.name.to_string()];
     lines.extend(s.help.lines().map(str::to_owned));
     if differs {
@@ -1475,7 +1794,7 @@ fn tip(s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool, off: Op
     } else {
         s.id.clone()
     };
-    lines.push(format!("In scripts: {part}"));
+    lines.push(format!("In scripts: {}", of.path(&part)));
     lines.extend(off.map(str::to_owned));
     lines.join("\n")
 }
@@ -1521,6 +1840,9 @@ fn about(scene: &Scene, object: &Object, part: &str) -> Vec<String> {
         if let Some(parent) = object.parent().filter(|p| scene.objects().get(p).is_some()) {
             all.push(format!("As seen from its parent, {}", scene.label(parent)));
         }
+        if object.constraints().any(|c| !c.muted()) {
+            all.push("Its constraints move it on from here".into());
+        }
         if object.transform().slant != STILL {
             all.push("Slanted too, by a parent it had. Clear Scale takes that away".into());
         }
@@ -1529,13 +1851,13 @@ fn about(scene: &Scene, object: &Object, part: &str) -> Vec<String> {
 }
 
 /// What someone who changes the shape of an object has to know.
-fn shared(scene: &Scene, id: &Name, node: &Name, unit: &Unit) -> Vec<String> {
+fn shared(scene: &Scene, time: Time, id: &Name, node: &Name, unit: &Unit) -> Vec<String> {
     let mut all = vec![];
     let many = scene.objects_of(node).count();
     if many > 1 {
         all.push(format!("{many} objects share this shape and change together"));
     }
-    if let Some(place) = scene.world(id) {
+    if let Some(place) = places(scene, time).world(id) {
         let size = lengths(&place.turn).map(|x| (x * 1e4).round() / 1e4);
         if size != [1.0; 3] {
             let [x, y, z] = size;

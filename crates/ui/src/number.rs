@@ -777,7 +777,7 @@ impl Ui {
         };
         self.framed(r, if how.off.is_some() { t::PANEL } else { t::INPUT }, edge, t::RADIUS);
         if focus {
-            self.ring(r);
+            self.ring(id, r);
         }
         let mine = dragged_by(self, id);
         let mixed = how.mixed && !mine;
@@ -813,7 +813,17 @@ impl Ui {
         let seen = match () {
             () if fits(self, &text) => text.clone(),
             () if how.unit.split && fits(self, &shorter[0]) => shorter[0].clone(),
-            () => shorter[1].clone(),
+            () => {
+                // then fewer places, as many as there is room for
+                let places = shorter[1].split_once('.').map_or(0, |(_, all)| all.len());
+                let rounded = shorter[1].parse::<f64>().ok().and_then(|x| {
+                    let mut all = (0..places).rev().map(|places| format!("{x:.places$}"));
+                    all.find(|text| fits(self, text))
+                });
+                rounded
+                    .filter(|_| !fits(self, &shorter[1]))
+                    .unwrap_or(shorter[1].clone())
+            }
         };
         let w = self.width(&seen, Face::Mono, t::SMALL).min(inner.w);
         let color = if mixed || how.off.is_some() {

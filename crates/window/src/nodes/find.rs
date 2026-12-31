@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Canvas, in_file, rate};
+use orrastra_core::{Canvas, Search, in_file};
 use orrastra_nodes::codes;
 use orrastra_scene::{Name, NodeKind, Scene, Value, kinds};
 use orrastra_ui::accesskit::{Action, Role};
@@ -84,7 +84,7 @@ fn takes(kind: &NodeKind, pull: &Pull) -> bool {
 }
 
 /// The types that fit, best first.
-fn types(scene: &Scene, text: &str, pull: Option<&Pull>, recent: &[Name], more: bool) -> Vec<Line> {
+fn types(scene: &Scene, search: &Search, pull: Option<&Pull>, recent: &[Name], more: bool) -> Vec<Line> {
     let assets = scene.assets();
     let own = assets.iter().map(|a| (&a.kind, &*a.help, true));
     let all = own.chain(kinds().iter().map(|k| (k, "", false)));
@@ -97,10 +97,10 @@ fn types(scene: &Scene, text: &str, pull: Option<&Pull>, recent: &[Name], more: 
         } else {
             kind.group.replace('_', " ")
         };
-        let Some(mut rate) = rate(text, &kind.name, &format!("{of} {} {help}", kind.id)) else {
+        let Some(mut rate) = search.rate(&kind.name, &format!("{of} {} {help}", kind.id)) else {
             continue;
         };
-        if text.trim().is_empty() {
+        if search.is_empty() {
             rate = recent.iter().position(|r| *r == kind.id).unwrap_or(RECENT + rate);
         }
         rate += if later { 10_000 } else { 0 };
@@ -130,7 +130,7 @@ fn types(scene: &Scene, text: &str, pull: Option<&Pull>, recent: &[Name], more: 
                 makes,
                 later: false,
             };
-            found.extend(rate(text, name, more).map(|r| (r + RECENT, line)));
+            found.extend(search.rate(name, more).map(|r| (r + RECENT, line)));
         }
     }
     found.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
@@ -139,7 +139,7 @@ fn types(scene: &Scene, text: &str, pull: Option<&Pull>, recent: &[Name], more: 
 
 /// The nodes with this in their name, type, comment, id or settings, also those in groups.
 fn nodes(scene: &Scene, text: &str, job: &orrastra_core::Job) -> anyhow::Result<Vec<Line>> {
-    let mut found = vec![];
+    let (search, mut found) = (Search::new(text), vec![]);
     for (i, (id, node)) in scene.nodes().iter().enumerate() {
         if i % 1024 == 0 {
             job.check()?;
@@ -154,7 +154,7 @@ fn nodes(scene: &Scene, text: &str, job: &orrastra_core::Job) -> anyhow::Result<
                 .filter_map(|(_, v)| v.text())
                 .for_each(|text| more += &format!(" {text}"));
         }
-        let Some(rate) = rate(text, &title, &more) else {
+        let Some(rate) = search.rate(&title, &more) else {
             continue;
         };
         let of = scene.kind(node).map_or(String::new(), |k| k.name.to_string());
@@ -200,17 +200,24 @@ impl Inside {
                     let lines = nodes(&scene, &text, job)?.into();
                     Ok(Found { text, lines })
                 };
-                finder.found.keep_up(&self.desk, "Find", (listed.0, hash), work);
+                finder.found.keep_up(&self.desk, "Find", (listed.0, hash, 0), work);
                 finder.lines = finder.found.get().lines.clone();
             }
             _ if finder.listed.as_ref() == Some(&listed) => {}
             What::Add(pull) => {
                 let more = pull.is_none();
-                finder.lines = types(scene, &finder.text, pull.as_ref(), &self.nodes.recent, more).into();
+                finder.lines = types(
+                    scene,
+                    &Search::new(&finder.text),
+                    pull.as_ref(),
+                    &self.canvases.recent,
+                    more,
+                )
+                .into();
                 finder.listed = Some(listed);
             }
             What::Swap => {
-                finder.lines = types(scene, &finder.text, None, &self.nodes.recent, false).into();
+                finder.lines = types(scene, &Search::new(&finder.text), None, &self.canvases.recent, false).into();
                 finder.listed = Some(listed);
             }
         }
@@ -309,12 +316,12 @@ impl Inside {
         ui.shut();
         if let Some(line) = finder.lines.get(row) {
             let makes = line.makes.clone();
-            self.take_found(ui, canvas, finder, makes);
+            self.take_node(ui, canvas, finder, makes);
         }
     }
 
     /// Does what a line of the list stands for.
-    fn take_found(&mut self, ui: &mut Ui, canvas: &Canvas, finder: Finder, makes: Makes) {
+    fn take_node(&mut self, ui: &mut Ui, canvas: &Canvas, finder: Finder, makes: Makes) {
         let text = |n: &Name| Value::Text(n.clone());
         let group = self.group_shown();
         match (makes, finder.what) {
@@ -358,8 +365,8 @@ impl Inside {
     }
 
     fn used(&mut self, of: &Name) {
-        self.nodes.recent.retain(|r| r != of);
-        self.nodes.recent.insert(0, of.clone());
-        self.nodes.recent.truncate(RECENT);
+        self.canvases.recent.retain(|r| r != of);
+        self.canvases.recent.insert(0, of.clone());
+        self.canvases.recent.truncate(RECENT);
     }
 }

@@ -31,7 +31,7 @@ fn with(nodes: &[(&str, [f64; 2])], wires: &[[usize; 2]]) -> Stage {
         );
     }
     s.until(|n| n.scene.wires().count() == wires.len());
-    s.window.look().panel = Some(orrastra_core::Panel::Nodes);
+    s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|_| true);
     s.click_on("Frame All");
     s.until(|_| true);
@@ -62,7 +62,7 @@ fn a_card_has_its_settings_and_says_what_it_made() {
         &[("box_mesh", [0.0, 0.0]), ("value_position_set", [150.0, 0.0])],
         &[[0, 1]],
     );
-    s.window.look().sidebar = false; // so there is only one field of each name
+    s.window.show(orrastra_core::Editor::Settings, false); // so there is only one field of each name
     s.until(|_| true);
     assert_eq!(told(&s, 0), "8 points, 6 faces, 1 m × 1 m × 1 m");
     s.click_on("Size X");
@@ -208,6 +208,41 @@ fn groups_and_assets_open_like_folders() {
     assert!(s.window.canvas().group.is_none() && s.now().scene.nodes().get(&asset).is_some());
 }
 
+/// Two node editors side by side: one stays inside a group while the other shows what is around it, and each tells what its cards
+/// made.
+#[test]
+fn two_node_editors_show_two_places() {
+    let mut s = with(&[("field_box", [0.0, 0.0]), ("field_sphere", [150.0, 0.0])], &[]);
+    s.window.desk().run("group_nodes", [("nodes", Value::Text(id(&s, 0)))]);
+    s.until(|n| n.scene.groups().count() == 1);
+    s.until(|_| true);
+    let r = s.find("Node Editor").unwrap().1;
+    s.drag([r.right() - 4.0, r.y + 4.0], [r.x + r.w * 0.5, r.y + r.h * 0.5]);
+    s.until(|_| true);
+    let boxes = |s: &Stage, starts: &str| {
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let named = nodes
+            .iter()
+            .filter(|(_, n)| n.label().is_some_and(|l| l.starts_with(starts)));
+        named.map(|(_, n)| n.bounds().unwrap()).collect::<Vec<_>>()
+    };
+    let titled = |s: &Stage, id: &Name| format!("{} {id}", s.now().scene.title(id));
+    let group = s.now().scene.groups().next().unwrap().0.clone();
+    let (name, inner) = (titled(&s, &group), titled(&s, &id(&s, 0)));
+    assert_eq!(boxes(&s, &name).len(), 2, "both show the same at first");
+    s.window
+        .desk()
+        .run("select_nodes", [("nodes", Value::Text(group.clone()))]);
+    s.until(|n| n.nodes.len() == 1);
+    let one = boxes(&s, &name)[0];
+    s.go([one.x0 as f32 + 20.0, one.y1 as f32 + 20.0]);
+    s.key("Tab");
+    s.until(|_| true);
+    assert_eq!(boxes(&s, &name).len(), 1, "one went inside, the other stayed");
+    assert_eq!(boxes(&s, &inner).len(), 1);
+    Camera::new(&s).save(&mut s, "two");
+}
+
 /// Copied and pasted, as the program does it with the clipboard: the copy lies under the mouse.
 #[test]
 fn nodes_are_pasted_at_the_mouse() {
@@ -291,7 +326,7 @@ fn a_node_is_previewed_in_the_view() {
 fn the_canvas_keeps_up_with_a_drag() {
     let mut s = Stage::new();
     s.hall();
-    s.window.look().panel = Some(orrastra_core::Panel::Nodes);
+    s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|_| true);
     let (first, began) = (s.window.canvas().version, std::time::Instant::now());
     let mut x = 0.0;
@@ -332,7 +367,7 @@ fn a_huge_canvas_is_panned_without_waiting() {
     }
     orrastra_scene::save(&scene, &path, Default::default()).unwrap();
     s.window.chosen(orrastra_window::File::Open, Some(&path));
-    s.window.look().panel = Some(orrastra_core::Panel::Nodes);
+    s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|n| n.scene.nodes().len() == 50_000);
     s.until(|_| true);
     std::fs::remove_file(path).unwrap();

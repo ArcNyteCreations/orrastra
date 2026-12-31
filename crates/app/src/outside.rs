@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The clipboard and the file dialog. Both can wait for another program, so neither is on the window's thread.
+//! The clipboard, the file dialog and how the system is set. The first two can wait for another program, so neither is on
+//! the window's thread.
 
 use std::sync::mpsc::{Sender, channel};
 
 use orrastra_core::{Copied, State};
-use orrastra_window::File;
-use winit::event_loop::EventLoopProxy;
+use orrastra_ui::Theme;
+use orrastra_window::{File, System};
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::Window;
 
 use crate::{What, clipboard};
@@ -21,10 +23,10 @@ enum Does {
 }
 
 impl Clipboard {
-    pub fn open(to: EventLoopProxy<What>) -> Clipboard {
+    pub fn open(window: &Window, to: EventLoopProxy<What>) -> Clipboard {
         let (ask, asked) = channel();
+        let mut held = clipboard::Held::new(window);
         std::thread::spawn(move || {
-            let mut held = clipboard::Held::new();
             for ask in asked {
                 match ask {
                     Does::Copy(text) => held.write(&text),
@@ -66,7 +68,7 @@ impl Clipboard {
 pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<What>) {
     // scenes of the old app are opened too, and saved as ours beside themselves
     let (title, kinds): (&str, &[&str]) = match file {
-        File::Open | File::Dropped => ("Open", &["orrastra", "orrun"]),
+        File::Open => ("Open", &["orrastra", "orrun"]),
         File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
         File::Older => ("Open Older Version", &[]),
         File::Folder => ("Look for Missing Files in", &[]),
@@ -74,10 +76,23 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         File::Save => ("Save As", &["orrastra"]),
         File::Copy => ("Save Copy", &["orrastra"]),
         File::Pack => ("Pack into One File", &["orrastra"]),
+        File::OpenScript => ("Open Script", &["py"]),
+        File::SaveScript => ("Save Script As", &["py"]),
+        File::SaveOutput => ("Save Output", &["txt"]),
+        File::Addon => ("Install Add-on", &["zip"]),
+        File::Import => ("Import Preferences", &["json"]),
+        File::Export => ("Export Preferences", &["json"]),
     };
     let mut dialog = rfd::FileDialog::new().set_parent(window).set_title(title);
     if !kinds.is_empty() {
-        dialog = dialog.add_filter("Scene", kinds);
+        let what = match kinds[0] {
+            "json" => "Preferences",
+            "py" => "Script",
+            "txt" => "Text",
+            "zip" => "Add-on",
+            _ => "Scene",
+        };
+        dialog = dialog.add_filter(what, kinds);
     }
     if file != File::Folder {
         dialog = dialog.add_filter("All files", &["*"]);
@@ -91,12 +106,63 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
     std::thread::spawn(move || {
         let save = |name: String| dialog.clone().set_file_name(format!("{name}.orrastra")).save_file();
         let path = match file {
-            File::Open | File::Dropped | File::Bring | File::Older | File::Other => dialog.pick_file(),
+            File::Open | File::Import | File::Bring | File::Older | File::Other | File::OpenScript | File::Addon => {
+                dialog.pick_file()
+            }
             File::Folder => dialog.pick_folder(),
             File::Save => save(name),
             File::Copy => save(format!("{name} copy")),
             File::Pack => save(format!("{name} packed")),
+            File::Export => dialog.set_file_name("orrastra-preferences.json").save_file(),
+            File::SaveScript => dialog.set_file_name(format!("{name}.py")).save_file(),
+            File::SaveOutput => dialog.set_file_name(format!("{name}.txt")).save_file(),
         };
         let _ = to.send_event(What::Chosen(file, path));
     });
+}
+
+/// How the system is set to look.
+pub fn system(events: &ActiveEventLoop) -> System {
+    let theme = match events.system_theme() {
+        _ if contrast() => Theme::Contrast,
+        Some(winit::window::Theme::Light) => Theme::Light,
+        _ => Theme::Dark,
+    };
+    System { theme, still: still() }
+}
+
+#[cfg(windows)]
+fn contrast() -> bool {
+    use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
+
+    let size = size_of::<HIGHCONTRASTW>() as u32;
+    let mut set = HIGHCONTRASTW {
+        cbSize: size,
+        ..Default::default()
+    };
+    // SAFETY: this question is answered into such a struct, whose size it is told.
+    let known = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, (&raw mut set).cast(), 0) };
+    known != 0 && set.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+/// "Animation effects" are off.
+#[cfg(windows)]
+fn still() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+
+    let mut on = 1i32;
+    // SAFETY: this question is answered into a BOOL, which is an i32.
+    let known = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    known != 0 && on == 0
+}
+
+#[cfg(not(windows))]
+fn contrast() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn still() -> bool {
+    false
 }

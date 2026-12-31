@@ -22,6 +22,25 @@ pub enum ColumnKind {
     Yes,
 }
 
+impl ColumnKind {
+    /// As it is written down.
+    pub fn number(self) -> u64 {
+        match self {
+            ColumnKind::Whole => 0,
+            ColumnKind::Yes => 1,
+            ColumnKind::Real(size) => 1 + size as u64,
+        }
+    }
+
+    pub fn from_number(number: u64) -> Option<ColumnKind> {
+        Some(match number {
+            0 => ColumnKind::Whole,
+            1 => ColumnKind::Yes,
+            more => ColumnKind::Real(usize::try_from(more - 1).ok()?),
+        })
+    }
+}
+
 /// A number as blocks hold it.
 pub trait Element: Pod + Send + Sync {
     /// The kind of column with `size` of them in a row.
@@ -54,6 +73,11 @@ pub struct Cuts(Arc<[u64]>);
 impl Cuts {
     pub fn even(rows: u64) -> Cuts {
         Cuts((1..=rows.div_ceil(BLOCK)).map(|i| (i * BLOCK).min(rows)).collect())
+    }
+
+    /// The end of each block. None when they don't go up.
+    pub(crate) fn from_ends(ends: Vec<u64>) -> Option<Cuts> {
+        ends.is_sorted().then(|| Cuts(ends.into()))
     }
 
     pub fn rows(&self) -> u64 {

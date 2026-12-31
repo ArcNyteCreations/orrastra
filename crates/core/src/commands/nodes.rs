@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Name, Node, Setting, Value, Wire, kind};
+use orrastra_scene::{Name, Node, Setting, Value, Wire, setting_of};
 
 use super::{Args, Command, NODES_PICKED, Run, Where, maybe, new, nodes, number, plain, switch, text, three};
 use crate::Edit;
@@ -20,11 +20,11 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             inputs: vec![
                 text("type", "Type", "Which node"),
-                maybe(text(
+                text(
                     "at",
                     "Place",
                     "Where its card goes; beside what is picked when left out",
-                )),
+                ),
                 maybe(text("group", "Group", "The group it goes into")),
                 maybe(text("source", "From", "A node to wire it to")),
                 maybe(text("output", "Output", "The output there")),
@@ -639,7 +639,7 @@ fn link(edit: &mut Edit, args: &Args) -> Result<()> {
 /// same.
 fn swap(edit: &mut Edit, id: &str, to: &str) -> Result<()> {
     let scene = &edit.state.scene;
-    let old = edit.node(id)?;
+    let old = edit.bare_node(id)?;
     let new = scene.kind_of(to).ok_or_else(|| anyhow!("There is no node type {to}"))?;
     let was = scene.kind(&old);
     let mut left = vec![];
@@ -663,19 +663,10 @@ fn swap(edit: &mut Edit, id: &str, to: &str) -> Result<()> {
         gone && old.setting(&s.id).is_some_and(|v| *v != s.default)
     });
     left.extend(changed.map(|s| s.name.to_string()));
-    for drivers in ["anim", "expr", "curves"] {
-        if let Some(all) = old.all().map(drivers) {
-            let there = |c: &str| new.setting(c.split('.').next().unwrap_or(c)).is_some();
-            node.put(
-                drivers,
-                Value::Map(
-                    all.iter()
-                        .filter(|(c, _)| there(c))
-                        .map(|(c, v)| (c.clone(), v.clone()))
-                        .collect(),
-                ),
-            );
-        }
+    let there = |channel: &str| new.setting(setting_of(channel)).is_some();
+    if let Some(all) = old.all().map("expr") {
+        let all = all.iter().filter(|(c, _)| there(c));
+        node.put("expr", Value::Map(all.map(|(c, v)| (c.clone(), v.clone())).collect()));
     }
     let came: Vec<Wire> = scene.wires_in(id).map(|w| Wire::clone(w)).collect();
     let went: Vec<Wire> = scene.wires_out(id).map(|w| Wire::clone(w)).collect();
@@ -695,7 +686,20 @@ fn swap(edit: &mut Edit, id: &str, to: &str) -> Result<()> {
             None => left.push(format!("the wire into {}", wire.into)),
         }
     }
-    edit.put_node(id, node);
+    if node.action().is_some() {
+        edit.own_action_if_shared(id, &mut node);
+        edit.keys_of(id, &mut node, &new.name, |keys| {
+            keys.change_channels(|channel, all| there(channel).then(|| (channel.clone(), all.clone())));
+            Ok(())
+        })?;
+        if node
+            .action()
+            .is_some_and(|a| edit.state.scene.actions().get(a).is_none())
+        {
+            node.put("action", Value::Null); // no keys are left
+        }
+    }
+    edit.put_bare_node(id, node);
     edit.wires_into(id, |all| *all = wires);
     for wire in went {
         let carries = was
@@ -728,7 +732,7 @@ fn mute(edit: &mut Edit, args: &Args) -> Result<()> {
     let on = !all.iter().all(Node::muted);
     let mut refused = None;
     for (id, mut node) in nodes.iter().zip(all) {
-        if on && let Some(kind) = kind(&node.kind) {
+        if on && let Some(kind) = edit.state.scene.kind(&node) {
             let passes = |o: &orrastra_scene::Socket| kind.inputs.iter().any(|i| i.carries == o.carries);
             let zone = kind.inputs.iter().chain(&kind.outputs).any(|s| *s.carries == *"zone");
             let why = match kind.outputs.iter().any(passes) {

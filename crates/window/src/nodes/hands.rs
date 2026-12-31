@@ -452,7 +452,7 @@ impl Inside {
     }
 
     /// Takes back what the mouse holds.
-    fn give_up(&mut self, ui: &mut Ui) {
+    fn hold_nothing(&mut self, ui: &mut Ui) {
         self.nodes.lands = None;
         let number = match self.nodes.grab.take() {
             Some(Grab::Carry(Carry { number, .. }))
@@ -470,7 +470,7 @@ impl Inside {
         }
         let gone = ui.pressed(Button::Right) && !matches!(self.nodes.grab, Some(Grab::Line { .. }));
         if ui.key("Escape") || ui.key("Ctrl+Z") || gone {
-            self.give_up(ui);
+            self.hold_nothing(ui);
             return;
         }
         if !matches!(&self.nodes.grab, Some(Grab::Carry(c)) if c.free) {
@@ -1111,7 +1111,7 @@ impl Inside {
             self.nodes.map = !self.nodes.map;
         }
         if ui.key("Escape") {
-            if self.nodes.preview.take().is_some() {
+            if self.canvases.preview.take().is_some() {
                 ui.again(0.0);
             }
             self.nodes.wire = None;

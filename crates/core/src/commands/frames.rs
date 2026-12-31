@@ -132,7 +132,7 @@ pub(super) fn list() -> Vec<Command> {
             refuses: NODES_PICKED,
             long: true,
             ..plain(
-                "select_same_type",
+                "select_same_nodes",
                 "Same Type",
                 ("Node Select", 1),
                 "Pick all nodes of the type of the one picked last",

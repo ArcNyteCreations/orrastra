@@ -152,7 +152,7 @@ impl Ui {
         self.framed(r, ground, edge, t::RADIUS);
         let mut inner = r.inside(3.0);
         let swatch = inner.left(44.0);
-        self.fill(swatch, screen(now.map(on_screen)), 2.0);
+        self.over_picture(|ui| ui.fill(swatch, screen(now.map(on_screen)), 2.0));
         inner.left(8.0);
         // what is brighter than white has no hex number
         let bright = now.iter().any(|x| *x > 1.0);
@@ -225,7 +225,7 @@ impl Ui {
             for i in 0..STRIPS {
                 let s = (i as f64 + 0.5) / STRIPS as f64;
                 let strip = ui.px(rect(square.x + i as f32 * wide, square.y, wide, square.h));
-                ui.quad(Quad::plain(strip, screen(of_hsv([hue, s, 1.0]))).fade(Color::hex(0)));
+                ui.over_picture(|ui| ui.quad(Quad::plain(strip, screen(of_hsv([hue, s, 1.0]))).fade(Color::hex(0))));
             }
             let touch = ui.touch(id.and("square"), square);
             if let Some([x, y]) = ui.mouse().filter(|_| touch.down && ui.held(Button::Left)) {
@@ -238,14 +238,15 @@ impl Ui {
                 square.bottom() - m.hsv[2].min(1.0) as f32 * square.h,
             ];
             let ring = rect(dot[0] - 6.0, dot[1] - 6.0, 12.0, 12.0);
-            ui.framed(ring, screen(m.now.map(on_screen)), t::VALUE, 6.0);
+            ui.over_picture(|ui| ui.framed(ring, screen(m.now.map(on_screen)), t::VALUE, 6.0));
 
             inner.top(8.0);
             let bar = inner.top(16.0);
             let wide = bar.w / 72.0;
             for i in 0..72 {
                 let color = screen(of_hsv([(i as f64 + 0.5) * 5.0, 1.0, 1.0]));
-                ui.fill(rect(bar.x + i as f32 * wide, bar.y, wide, bar.h), color, 0.0);
+                let part = rect(bar.x + i as f32 * wide, bar.y, wide, bar.h);
+                ui.over_picture(|ui| ui.fill(part, color, 0.0));
             }
             let touch = ui.touch(id.and("bar"), bar);
             if touch.hover || touch.down {
@@ -261,14 +262,14 @@ impl Ui {
             inner.top(8.0);
             let mut row = inner.top(26.0);
             let before = row.left(44.0);
-            ui.fill(before, screen(m.old.map(on_screen)), 2.0);
+            ui.over_picture(|ui| ui.fill(before, screen(m.old.map(on_screen)), 2.0));
             let touch = ui.touch(id.and("old"), before);
             ui.tip(id.and("old"), before, touch.hover, "As it was\nClick to go back to it");
             if touch.clicked {
                 new = Some(m.old);
                 m.hsv = to_hsv(m.old);
             }
-            ui.fill(row.left(44.0), screen(m.now.map(on_screen)), 2.0);
+            ui.over_picture(|ui| ui.fill(row.left(44.0), screen(m.now.map(on_screen)), 2.0));
             row.left(8.0);
             let how = TextField {
                 label: "Hex",
@@ -349,7 +350,7 @@ impl Ui {
             let mut row = inner.top(22.0);
             for (i, rgb) in ui.recent.clone().into_iter().enumerate() {
                 let (r, me) = (row.left(22.0), id.and(("recent", i)));
-                ui.fill(r, screen(rgb.map(on_screen)), 2.0);
+                ui.over_picture(|ui| ui.fill(r, screen(rgb.map(on_screen)), 2.0));
                 let touch = ui.touch(me, r);
                 ui.tip(me, r, touch.hover, &format!("{}\nUsed before", hex(rgb)));
                 if touch.clicked {

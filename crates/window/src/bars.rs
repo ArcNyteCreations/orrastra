@@ -3,11 +3,12 @@
 
 use std::time::Duration;
 
-use orrastra_core::{Command, Look, Panel, Shading, Ways, Workspace, command, commands};
+use orrastra_core::{Command, Editor, Look, Opens, Pivot, Run, Shading, Tool, Ways, command, commands, plain_name};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Face, Id, Item, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
+use crate::messages::{Help, time};
 use crate::side::grouped;
 
 /// The icon file for a name in the list of tools.
@@ -22,20 +23,31 @@ fn icon(name: &str) -> &'static str {
         "move" => "empty_arrows",
         "rotate" => "con_rotlike",
         "scale" => "con_sizelike",
+        "select" => "restrict_select_off",
         "cut" => "select_subtract",
         "join" => "select_extend",
         _ => "info",
     }
 }
 
-/// Whether what this command turns on is on.
+/// Whether what this command turns on in the view is on.
 fn is_on(look: &Look, id: &str) -> Option<bool> {
     Some(match id {
-        "toggle_sidebar" => look.sidebar,
         "toggle_tools" => look.tools,
-        "toggle_nodes" => look.panel == Some(Panel::Nodes),
-        "toggle_python" => look.panel == Some(Panel::Python),
+        "toggle_script_names" => look.script_names,
         "toggle_meter" => look.meter,
+        "tool_select" => look.tool.is_none(),
+        "tool_move" => look.tool == Some(Tool::Move),
+        "tool_rotate" => look.tool == Some(Tool::Rotate),
+        "tool_scale" => look.tool == Some(Tool::Scale),
+        "toggle_local" => look.handling.local,
+        "pivot_median" => look.handling.pivot == Pivot::Median,
+        "pivot_active" => look.handling.pivot == Pivot::Active,
+        "pivot_cursor" => look.handling.pivot == Pivot::Cursor,
+        "pivot_individual" => look.handling.pivot == Pivot::Individual,
+        "wholly_inside" => look.wholly,
+        "toggle_keys" => look.keys,
+        "play" => look.plays,
         _ => return is_on_in_view(look, id),
     })
 }
@@ -80,23 +92,77 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
     })
 }
 
-/// The name, its keys, and what it does.
-fn tip(c: &Command) -> String {
-    let keys = c.keys.first().map_or(String::new(), |k| format!("   {k}"));
-    format!("{}{keys}\n{}", c.name.trim_end_matches("..."), c.help)
+/// Where a command is in the menus.
+pub fn place_of(c: &Command) -> Option<String> {
+    Some(format!("{} > {}", c.menu?.0, plain_name(c)))
+}
+
+/// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
+const ON_OBJECT: &[&[&str]] = &[
+    &["duplicate", "duplicate_linked", "rename", "delete"],
+    &["join", "cut"],
+    &["set_origin", "apply_all", "parent", "clear_parent"],
+    &["hide", "frame_picked", "add_menu"],
+];
+const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
+
+fn parts_of(ids: &[&[&str]]) -> Vec<Vec<&'static Command>> {
+    let part = |ids: &&[&str]| ids.iter().filter_map(|id| command(id)).collect();
+    ids.iter().map(part).collect()
+}
+
+/// The name of a command away from its own menu, where "All" alone says too little.
+fn full_name(c: &Command) -> String {
+    match c.menu {
+        Some(("Select", _)) => format!("Select {}", c.name),
+        _ => c.name.into(),
+    }
 }
 
 impl Inside {
-    /// A row of menus. Once one is open, going to another opens that.
+    /// A row of menus. Once one is open, going to another opens that, with the mouse or the arrow keys. Where they have no room
+    /// they are all in one.
     pub fn menus(&mut self, ui: &mut Ui, bar: &mut Rect, names: &[&'static str]) {
+        let first = self.window == self.front && self.look.opens.take_if(|o| *o == Opens::Menus).is_some();
+        if self.wide(ui, names) > bar.w + 0.5 && names.len() > 1 {
+            let me = Id::of(("menus", names[0]));
+            let r = bar.left(36.0);
+            let touch = ui.press(me, r);
+            if touch.hover || ui.is_open(me) {
+                ui.fill(r.shrink(1.0, 6.0), t::BUTTON, t::RADIUS);
+            }
+            ui.icon(r, "collapsemenu", 18.0, t::TEXT);
+            let all = names.join(", ");
+            ui.tip(me, r, touch.hover, &all);
+            ui.say(me, Role::MenuItem, &all, r, |n| {
+                n.add_action(orrastra_ui::accesskit::Action::Click);
+                n.set_has_popup(orrastra_ui::accesskit::HasPopup::Menu);
+            });
+            if touch.pressed || touch.clicked && !ui.is_open(me) || first {
+                ui.open(me, r);
+            }
+            self.command_menu(ui, me, names);
+            return;
+        }
         let id = |name: &str| Id::of(("menu", name));
-        let open = names.iter().any(|n| ui.is_open(id(n)));
-        for name in names {
+        let open = names.iter().position(|n| ui.is_open(id(n)));
+        let mut next = None;
+        if let Some(at) = open.filter(|_| ui.query().is_empty()) {
+            for (key, by) in [("Right", 1), ("Left", names.len() - 1)] {
+                if ui.key(key) {
+                    next = Some((at + by) % names.len());
+                }
+            }
+        }
+        if first {
+            next = Some(0);
+        }
+        for (i, name) in names.iter().enumerate() {
             let me = id(name);
             let r = bar.left(ui.width(name, Face::Plain, t::BODY) + 22.0);
             let touch = ui.press(me, r);
-            let over = open && ui.moved() != [0.0; 2] && ui.mouse().is_some_and(|m| r.has(m));
-            if touch.pressed || touch.clicked && !open || over && !ui.is_open(me) {
+            let over = open.is_some() && ui.moved() != [0.0; 2] && ui.mouse().is_some_and(|m| r.has(m));
+            if touch.pressed || touch.clicked && open.is_none() || over && !ui.is_open(me) || next == Some(i) {
                 ui.open(me, r);
             }
             if touch.hover || ui.is_open(me) {
@@ -107,30 +173,207 @@ impl Inside {
                 n.add_action(orrastra_ui::accesskit::Action::Click);
                 n.set_has_popup(orrastra_ui::accesskit::HasPopup::Menu);
             });
-            if ui.is_open(me) {
-                let all = self.menu_of(name);
-                let mut last = None;
-                let texts: Vec<String> = all.iter().map(|c| self.said(c)).collect();
-                let items: Vec<Item> = all
-                    .iter()
-                    .zip(&texts)
-                    .map(|(c, text)| Item {
-                        text,
-                        help: c.help,
-                        keys: c.keys.first().copied().unwrap_or_default(),
-                        icon: c.icon.map(icon),
-                        off: (c.refuses)(&self.now),
-                        on: is_on(&self.look, c.id),
-                        line: last
-                            .replace(c.menu.map(|m| m.1))
-                            .is_some_and(|l| l != c.menu.map(|m| m.1)),
-                    })
-                    .collect();
-                if let Some(i) = ui.menu(me, &items) {
-                    self.go(ui, all[i].id);
-                }
+            self.command_menu(ui, me, &[name]);
+        }
+    }
+
+    /// The room a row of menus takes.
+    fn wide(&self, ui: &mut Ui, names: &[&str]) -> f32 {
+        let one = |n: &&str| ui.width(n, Face::Plain, t::BODY) + 22.0;
+        names.iter().map(one).sum()
+    }
+
+    /// Shows the commands of these menus while `me` is open, and does what is chosen.
+    pub fn command_menu(&mut self, ui: &mut Ui, me: Id, names: &[&str]) {
+        if ui.is_open(me) {
+            let all: Vec<_> = names.iter().flat_map(|n| self.menu_of(n)).collect();
+            self.menu_with(ui, me, &all, true);
+        }
+    }
+
+    /// A menu of these commands, if it is open. A right click on a line opens what can be done with the command itself.
+    pub fn menu_with(&mut self, ui: &mut Ui, id: Id, parts: &[Vec<&'static Command>], own: bool) {
+        if !ui.is_open(id) {
+            return;
+        }
+        let all: Vec<&'static Command> = parts.iter().flatten().copied().collect();
+        if let Some(c) = ui.row_over(id).and_then(|i| all.get(i)) {
+            self.over = Some(c);
+            if ui.pressed(Button::Right) {
+                return self.open_own_menu(ui, c);
+            }
+            if let Some(help) = command("help_here")
+                && self.chosen.keys(help).iter().any(|k| ui.key(k))
+            {
+                return self.help(ui);
             }
         }
+        let text = |c: &&'static Command| if own { self.said(c) } else { full_name(c) };
+        let texts: Vec<String> = all.iter().map(text).collect();
+        let helps: Vec<String> = all.iter().map(|c| self.help_of(c)).collect();
+        let starts: Vec<usize> = parts
+            .iter()
+            .scan(0, |at, p| Some(std::mem::replace(at, *at + p.len())))
+            .collect();
+        let items: Vec<Item> = all
+            .iter()
+            .zip(texts.iter().zip(&helps))
+            .enumerate()
+            .map(|(i, (c, (text, help)))| Item {
+                text,
+                help,
+                keys: self.chosen.key(c),
+                icon: c.icon.map(icon),
+                off: (c.refuses)(&self.now),
+                on: self.on(c.id),
+                line: i > 0 && starts.contains(&i),
+            })
+            .collect();
+        if let Some(i) = ui.menu(id, &items) {
+            self.go(ui, all[i].id);
+        }
+    }
+
+    fn on(&self, id: &str) -> Option<bool> {
+        is_on(&self.look, id).or_else(|| self.is_on(id))
+    }
+
+    /// Opens the menu about a command: its key, its help, whether it is a favorite.
+    pub fn open_own_menu(&mut self, ui: &mut Ui, c: &'static Command) {
+        self.menu_about = Some(c);
+        ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("own menu")));
+    }
+
+    fn own_menu(&mut self, ui: &mut Ui) {
+        let id = Id::of("own menu");
+        let Some(c) = self.menu_about.filter(|_| ui.is_open(id)) else {
+            return;
+        };
+        let kept = self.chosen.favorites().iter().any(|f| f.id == c.id);
+        let line = |text, help, off| Item {
+            text,
+            help,
+            off,
+            ..Item::default()
+        };
+        let items = [
+            match kept {
+                true => line("Remove from Quick Favorites", "", None),
+                false => line("Add to Quick Favorites", "Your own menu, for what you use most", None),
+            },
+            line("Change Key", "Gives it another key, or takes its key away", None),
+            line("Help", "", None),
+            line("Copy as Script", "With the numbers it was used with last", None),
+            line("Copy Name", "What scripts call it", None),
+            line("Help for Scripts", "All it takes, with units and examples", None),
+        ];
+        match ui.menu(id, &items) {
+            Some(0) => {
+                self.favorite(c, !kept);
+                let key = command("favorites").map_or("", |f| self.chosen.key(f));
+                if !kept {
+                    let name = plain_name(c);
+                    self.desk
+                        .tell(&format!("{name} is in your Quick Favorites ({key})"), false);
+                }
+            }
+            Some(1) => self.page_for_key(ui, c),
+            Some(2) => {
+                self.help = Some(Help::Command(c));
+                ui.open_at_mouse(Id::of("help"));
+            }
+            Some(3) => {
+                let mut args = c.fill(&Default::default()).unwrap_or_default().0;
+                if let Some(last) = self.now.last.as_ref().filter(|l| l.command.id == c.id) {
+                    args = last.args.0.clone();
+                }
+                ui.asks.copy = Some(orrastra_core::line(c, &args));
+            }
+            Some(4) => ui.asks.copy = Some(c.id.into()),
+            Some(5) => {
+                self.layout.show(&[Editor::Python], true);
+                self.show_help(c.id);
+            }
+            _ => {}
+        }
+    }
+
+    /// The menus that open where the mouse is.
+    pub fn menus_at_mouse(&mut self, ui: &mut Ui) {
+        let [add, favorites, object, pie] = ["add here", "favorites", "object menu", "view pie"].map(Id::of);
+        if let Some(what) = self.look.opens.take() {
+            let whole = Rect::default();
+            match what {
+                Opens::Messages => ui.open(Id::of("messages"), whole),
+                Opens::Jobs => ui.open(Id::of("jobs"), whole),
+                Opens::About => ui.open(Id::of("about"), whole),
+                Opens::Help => self.help(ui),
+                Opens::Report => self.copy_report(ui),
+                Opens::Add => ui.open_at_mouse(add),
+                Opens::ViewPie => ui.open_at_mouse(pie),
+                Opens::Menus => {}
+                Opens::Favorites if self.chosen.favorites().is_empty() => {
+                    let how = "Right-click any tool or line of a menu to put it into your Quick Favorites";
+                    self.desk.tell(how, false);
+                }
+                Opens::Favorites => ui.open_at_mouse(favorites),
+            }
+        }
+        if ui.is_open(add) {
+            let lines = self.menu_of("Add");
+            self.menu_with(ui, add, &lines, true);
+        }
+        self.menu_with(ui, favorites, &[self.chosen.favorites()], false);
+        let on = if self.now.picked.is_empty() {
+            ON_NOTHING
+        } else {
+            ON_OBJECT
+        };
+        self.menu_with(ui, object, &parts_of(on), false);
+        self.own_menu(ui);
+        // the same places as in Blender
+        const SIDES: [&str; 8] = [
+            "view_left",
+            "view_right",
+            "view_bottom",
+            "view_top",
+            "view_front",
+            "view_back",
+            "view_flat",
+            "frame_picked",
+        ];
+        let sides = SIDES.map(|id| command(id).expect("it is in the list"));
+        let items: Vec<Item> = sides
+            .iter()
+            .map(|c| Item {
+                text: c.name,
+                ..Item::default()
+            })
+            .collect();
+        if let Some(i) = ui.pie(pie, &items) {
+            self.go(ui, sides[i].id);
+        }
+    }
+
+    /// The name, its key, and what it does.
+    fn tip(&self, c: &Command) -> String {
+        let key = match self.chosen.key(c) {
+            "" => String::new(),
+            key => format!("   {key}"),
+        };
+        format!("{}{key}\n{}", plain_name(c), self.help_of(c))
+    }
+
+    /// What it does, whose it is, and what scripts call it when the person wants to know that.
+    pub fn help_of(&self, c: &Command) -> String {
+        let mut help = c.help.to_owned();
+        if let Run::Addon(id) = c.run {
+            help += &format!("\nFrom the add-on {}", self.desk.addons().name(id));
+        }
+        if self.look.script_names {
+            help += &format!("\napp.{}()", c.id);
+        }
+        help
     }
 
     /// A command as a menu names it: with what it would do now.
@@ -148,12 +391,19 @@ impl Inside {
     /// The button of a command, with this icon.
     pub fn tool_button(&mut self, ui: &mut Ui, r: Rect, id: &'static str, icon: &str) {
         let Some(c) = command(id) else { return };
-        let on = is_on(&self.look, id).unwrap_or(false);
+        let on = self.on(id).unwrap_or(false);
+        if ui.over(r) {
+            self.over = Some(c);
+            if ui.pressed(Button::Right) || ui.key("ContextMenu") || ui.key("Shift+F10") {
+                self.open_own_menu(ui, c);
+            }
+        }
+        let tip = self.tip(c);
         if ui.tool(
             Id::of(("tool", id, [r.x as i32, r.y as i32])),
             r,
             icon,
-            &tip(c),
+            &tip,
             on,
             (c.refuses)(&self.now),
         ) {
@@ -161,15 +411,37 @@ impl Inside {
         }
     }
 
-    pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect) {
+    /// With the menu of the bar for time, where that has no room.
+    pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect, time: bool) {
+        const MENUS: [&str; 6] = ["Animation", "File", "Edit", "Script", "Window", "Help"];
+        let all = if time { &MENUS[..] } else { &MENUS[1..] };
         ui.fill(bar, t::HEADER, t::PANEL_RADIUS);
-        let mut left = bar.shrink(6.0, 0.0);
-        self.menus(ui, &mut left, &["File", "Edit", "Script", "Window"]);
+        let bar = bar.shrink(6.0, 0.0);
+        let mut right = bar;
+        for (id, icon) in [("search", "viewzoom"), ("redo", "loop_forwards"), ("undo", "loop_back")] {
+            let r = right.cut_right(36.0).center(32.0, 32.0);
+            self.tool_button(ui, r, id, icon);
+        }
+
+        let names: Vec<String> = self.layout.spaces.iter().map(|s| s.name.clone()).collect();
+        let wide: Vec<f32> = names
+            .iter()
+            .map(|n| (ui.width(n, Face::Plain, t::BODY) + 28.0).clamp(92.0, 220.0) + 4.0)
+            .collect();
+        const MORE: f32 = 34.0; // the button after them
+        let (tabs, menus) = (wide.iter().sum::<f32>() + MORE, self.wide(ui, all));
+        // where there is no room for the tabs they are one list, and after that the menus are one too
+        const LIST: f32 = 150.0;
+        let folded = menus + tabs + 10.0 > right.w;
+        let tabs = if folded { LIST + MORE } else { tabs };
+        let mut left = right;
+        left.w = (right.w - tabs - 10.0).max(36.0);
+        self.menus(ui, &mut left, all);
         left.left(10.0);
-        // the workspaces are in the middle, and stay there however long the name is
-        const TAB: f32 = 96.0;
-        let mut middle = bar.center(3.0 * TAB, bar.h);
-        middle.x = middle.x.max(left.x);
+        // they are in the middle, and stay there however long the name is
+        let mut middle = bar.center(tabs, bar.h);
+        middle.x = middle.x.min(right.right() - tabs).max(left.x);
+        middle.w = middle.w.min((right.right() - middle.x).max(0.0));
         left.w = (middle.x - left.x).max(0.0);
         if left.w > 110.0 {
             let mark = left.cut_right(90.0);
@@ -188,42 +460,59 @@ impl Inside {
             mark.left(6.0);
             ui.label(mark, state, Face::Plain, t::SMALL, t::TEXT_FAINT);
         }
+        self.workspaces(ui, middle, &names, &wide, folded);
+    }
 
-        let mut right = bar.shrink(6.0, 0.0);
-        for (id, icon) in [("search", "viewzoom"), ("redo", "loop_forwards"), ("undo", "loop_back")] {
-            let r = right.cut_right(36.0).center(32.0, 32.0);
-            self.tool_button(ui, r, id, icon);
-        }
-
-        let tabs = [
-            ("go_layout", Workspace::Layout),
-            ("go_modeling", Workspace::Modeling),
-            ("go_shading", Workspace::Shading),
-        ];
-        for (id, workspace) in tabs {
-            let Some(c) = command(id) else { continue };
-            let r = middle.left(TAB).center(TAB - 4.0, 32.0);
-            let on = self.look.workspace == workspace;
-            let me = Id::of(id);
-            let touch = ui.press(me, r);
-            if on {
-                ui.framed(r, t::LATCH, t::AMBER, t::RADIUS);
-            } else if touch.hover {
-                ui.fill(r, t::BUTTON, t::RADIUS);
+    fn workspaces(&mut self, ui: &mut Ui, mut bar: Rect, names: &[String], wide: &[f32], folded: bool) {
+        let (me, now) = (Id::of("workspace menu"), self.layout.now);
+        let more = bar.cut_right(34.0).center(28.0, 28.0);
+        let mut to = None;
+        if folded {
+            let items: Vec<Item> = names
+                .iter()
+                .map(|text| Item {
+                    text,
+                    ..Item::default()
+                })
+                .collect();
+            let r = bar.center(bar.w - 4.0, 28.0);
+            to = ui.choice(Id::of("workspaces"), r, "Workspace", &items, now);
+        } else {
+            for (i, (name, wide)) in names.iter().zip(wide).enumerate() {
+                let r = bar.left(*wide).center(wide - 4.0, 32.0);
+                let tab = Id::of(("workspace", name));
+                let touch = ui.press(tab, r);
+                if i == now {
+                    ui.framed(r, t::LATCH, t::AMBER, t::RADIUS);
+                } else if touch.hover {
+                    ui.fill(r, t::BUTTON, t::RADIUS);
+                }
+                ui.centered(r.shrink(6.0, 0.0), name, Face::Plain, t::BODY, t::TEXT);
+                ui.say(tab, Role::Tab, name, r, |n| {
+                    n.add_action(orrastra_ui::accesskit::Action::Click);
+                    n.set_selected(i == now);
+                });
+                if touch.clicked || touch.right {
+                    to = Some(i);
+                }
+                if touch.right {
+                    ui.open(me, r);
+                }
             }
-            ui.centered(r, c.name, Face::Plain, t::BODY, t::TEXT);
-            ui.say(me, Role::Tab, c.name, r, |n| {
-                n.add_action(orrastra_ui::accesskit::Action::Click);
-                n.set_selected(on);
-            });
-            if touch.clicked {
-                self.go(ui, id);
-            }
         }
+        if let Some(i) = to {
+            self.layout.now = i;
+            ui.again(0.0);
+        }
+        let help = "Workspaces\nKeep these panels under a name, or change the workspace you are in";
+        if ui.tool(me, more, "add", help, false, None) {
+            ui.open(me, more);
+        }
+        self.command_menu(ui, me, &["Workspace"]);
     }
 
     pub fn tool_column(&mut self, ui: &mut Ui, column: Rect) {
-        let tools: Vec<_> = commands().iter().filter_map(|c| Some((c, c.icon?))).collect();
+        let tools: Vec<_> = commands().iter().filter_map(|c| Some((*c, c.icon?))).collect();
         let height = tools.len() as f32 * 38.0 + 5.0;
         let column = rect(column.x, column.y, column.w, (height + 8.0).min(column.h));
         ui.fill(column, t::PANEL, t::PANEL_RADIUS);
@@ -257,70 +546,73 @@ impl Inside {
             self.tool_button(ui, r, id, icon);
         }
         left.left(8.0);
+        // what the hand is at comes before all else
+        let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
+        if let Some([value, keys]) = self.tool_says().or(picking) {
+            let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);
+            left.left(if value.is_empty() { 0.0 } else { w + 20.0 });
+            if self.chosen.is("mouse_hints") {
+                ui.label(left, &keys, Face::Plain, t::SMALL, t::TEXT_SOFT);
+            }
+            ui.say(Id::of("tool"), Role::Status, &format!("{value}   {keys}"), bar, |_| {});
+            return;
+        }
         // what takes longer than a moment, with a way to stop it
-        let jobs = self.desk.jobs().oldest(3);
-        let shown = jobs.iter().filter(|j| j.since() > Duration::from_millis(300));
+        const SHOWN: usize = 2;
+        let jobs = self.desk.jobs().oldest(100);
+        let slow: Vec<_> = jobs.iter().filter(|j| j.since() > Duration::from_millis(300)).collect();
         let mut busy = false;
-        for (i, job) in shown.enumerate() {
+        for (i, job) in slow.iter().take(SHOWN).enumerate() {
             busy = true;
             let much = job.progress().map(|p| format!("  {:.0} %", (p * 100.0).floor()));
             let much = much.unwrap_or_default();
-            let text = format!("{}{much}  {:.0} s", job.name, job.since().as_secs_f32());
-            let w = ui.width(&text, Face::Plain, t::SMALL) + 20.0;
-            let r = left.left(w);
-            ui.fill(rect(r.x, r.middle()[1] - 4.0, 8.0, 8.0), t::WARNING, 4.0);
-            ui.label(
-                rect(r.x + 13.0, r.y, r.w, r.h),
-                &text,
-                Face::Plain,
-                t::SMALL,
-                t::TEXT_SOFT,
-            );
-            if !job.must
-                && ui.tool(
-                    Id::of(("stop", i)),
-                    left.left(28.0).center(26.0, 26.0),
-                    "cancel",
-                    "Stop this",
-                    false,
-                    None,
-                )
-            {
-                job.stop();
+            let text = format!("{}{much}  {}", job.name, time(job.since()));
+            self.busy_mark(ui, &mut left, &text, t::WARNING);
+            let r = left.left(28.0).center(26.0, 26.0);
+            if !job.must && ui.tool(Id::of(("stop", i)), r, "cancel", "Stop this", false, None) {
+                self.stop_job(job);
             }
             left.left(10.0);
         }
-        if self.desk.python().running() {
+        if slow.len() > SHOWN {
+            let more = slow.len() - SHOWN;
+            let more = if jobs.len() == 100 {
+                "Many more".into()
+            } else {
+                format!("{more} more")
+            };
+            self.busy_mark(ui, &mut left, &more, t::WARNING);
+        }
+        for (addon, run) in self.running() {
             busy = true;
-            let r = left.left(110.0);
-            ui.fill(rect(r.x, r.middle()[1] - 4.0, 8.0, 8.0), t::CYAN, 4.0);
-            ui.label(
-                rect(r.x + 13.0, r.y, r.w, r.h),
-                "Script runs",
-                Face::Plain,
-                t::SMALL,
-                t::TEXT_SOFT,
-            );
-            self.tool_button(ui, left.left(28.0).center(26.0, 26.0), "stop_script", "cancel");
+            let much = match run.progress {
+                Some([at, of]) if of > 0.0 => format!("  {:.0} %", (at / of * 100.0).clamp(0.0, 100.0).floor()),
+                _ => String::new(),
+            };
+            let text = format!("{}{much}  {}  {}", run.name, time(run.since.elapsed()), run.text);
+            self.busy_mark(ui, &mut left, text.trim(), t::CYAN);
+            let (me, tip) = (Id::of(("stop script", &addon)), format!("Stop {}", run.name));
+            if ui.tool(me, left.left(28.0).center(26.0, 26.0), "cancel", &tip, false, None) {
+                self.stop_running(addon.as_deref());
+            }
+            left.left(10.0);
         }
         if busy || !jobs.is_empty() {
             ui.again(0.25);
         }
 
         let mut right = bar.shrink(12.0, 0.0);
-        let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n as u64), if n == 1 { "" } else { "s" });
-        let mut said = format!(
-            "{}   {}",
-            count(self.now.scene.objects().len(), "object"),
-            count(self.now.scene.nodes().len(), "node")
-        );
-        if !self.now.picked.is_empty() {
-            said = format!("{} picked   {said}", grouped(self.now.picked.len() as u64));
-        }
-        let w = ui.width(&said, Face::Mono, t::SMALL);
-        ui.label(right.cut_right(w), &said, Face::Mono, t::SMALL, t::TEXT_FAINT);
-        if self.look.meter {
+        right.w = (right.right() - left.x).max(0.0);
+        right.x = left.x;
+        self.errors_button(ui, &mut right);
+        if self.chosen.is("statistics") {
+            self.memory_button(ui, &mut right);
+            let said = self.statistics();
+            let w = ui.width(&said, Face::Mono, t::SMALL).min(right.w);
+            ui.label(right.cut_right(w), &said, Face::Mono, t::SMALL, t::TEXT_FAINT);
             right.cut_right(24.0);
+        }
+        if self.look.meter {
             let s = self.speeds;
             let (slow, what) = self.desk.slowest();
             let text = format!(
@@ -330,33 +622,133 @@ impl Inside {
                 ms(s.lag),
                 ms(slow)
             );
-            let w = ui.width(&text, Face::Mono, t::SMALL).min(right.w - 100.0);
+            let w = ui.width(&text, Face::Mono, t::SMALL).min(right.w);
             ui.label(right.cut_right(w), &text, Face::Mono, t::SMALL, t::CYAN);
             ui.again(0.5);
+        } else if self.chosen.is("mouse_hints") {
+            let hints = self.hints(ui);
+            // half a line helps nobody
+            let mut fits = hints.as_str();
+            while ui.width(fits, Face::Plain, t::SMALL) > right.w {
+                fits = fits.rsplit_once("   ").map_or("", |(before, _)| before);
+            }
+            let r = right.shrink(6.0, 0.0);
+            ui.label(r, fits, Face::Plain, t::SMALL, t::TEXT_FAINT);
+            ui.say(Id::of("hints"), Role::Status, "Mouse and keys", r, |n| {
+                n.set_value(&*hints)
+            });
         }
     }
 
-    /// The newest message, for a while, at the bottom of the view.
-    pub fn messages(&mut self, ui: &mut Ui, view: Rect) {
-        let Some(notice) = self.desk.notice() else { return };
-        let stays = if notice.bad { 8.0 } else { 3.0 };
-        let left = stays - notice.at.elapsed().as_secs_f64();
-        if left <= 0.0 {
-            return;
+    /// Something that is being worked on. A click opens the whole list.
+    fn busy_mark(&mut self, ui: &mut Ui, bar: &mut Rect, text: &str, color: Color) {
+        let r = bar.left(ui.width(text, Face::Plain, t::SMALL) + 20.0);
+        let id = Id::of(("busy", text.split("  ").next()));
+        let touch = ui.touch(id, r);
+        ui.fill(rect(r.x, r.middle()[1] - 4.0, 8.0, 8.0), color, 4.0);
+        let light = if touch.hover { t::TEXT } else { t::TEXT_SOFT };
+        ui.label(rect(r.x + 13.0, r.y, r.w, r.h), text, Face::Plain, t::SMALL, light);
+        ui.tip(
+            id,
+            r,
+            touch.hover,
+            "Running Jobs\nClick to see everything that is being worked on",
+        );
+        if touch.clicked {
+            self.go(ui, "running_jobs");
         }
-        ui.again(left);
-        let w = (ui.width(&notice.text, Face::Plain, t::BODY) + 44.0).min(view.w - 24.0);
-        let r = rect(view.x + (view.w - w) / 2.0, view.bottom() - 50.0, w, 36.0);
-        ui.framed(r, t::PANEL, t::EDGE, t::PANEL_RADIUS);
-        let mut inner = r.shrink(10.0, 0.0);
-        let (icon, color) = if notice.bad {
-            ("error", t::WARNING)
-        } else {
-            ("checkmark", t::GOOD)
+    }
+
+    /// How much is in the scene.
+    fn statistics(&self) -> String {
+        let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n as u64), if n == 1 { "" } else { "s" });
+        let mut said = vec![];
+        if !self.now.picked.is_empty() {
+            said.push(format!("{} picked", grouped(self.now.picked.len() as u64)));
+            let active = self.now.active.as_ref().filter(|a| self.is_picked.contains(*a));
+            said.extend(active.map(|a| format!("active: {}", self.now.scene.label(a))));
+        }
+        said.push(count(self.now.scene.objects().len(), "object"));
+        said.push(count(self.now.scene.nodes().len(), "node"));
+        let told = self.told.get();
+        if let Some(facts) = self.now.nodes.last().and_then(|n| told.facts.get(n))
+            && facts.points > 0
+        {
+            said.push(count(facts.points as usize, "point"));
+            said.push(count(facts.faces as usize, "face"));
+        }
+        said.join("   ")
+    }
+
+    /// What the mouse and the keys do now, where the mouse is.
+    fn hints(&self, ui: &Ui) -> String {
+        let key = |id: &str| command(id).map_or("", |c| self.chosen.key(c));
+        let with = |all: &[(&str, &str)]| {
+            let all = all
+                .iter()
+                .map(|(name, id)| (name, key(id)))
+                .filter(|(_, k)| !k.is_empty());
+            all.map(|(name, k)| format!("   {k}: {name}")).collect::<String>()
         };
-        ui.icon(inner.left(24.0), icon, 16.0, color);
-        ui.label(inner, &notice.text, Face::Plain, t::BODY, t::TEXT);
-        ui.say(Id::of("message"), Role::Alert, &notice.text, r, |_| {});
+        if ui.mouse().is_none() {
+            return String::new();
+        }
+        let here = self.here(ui).map(|h| h.1);
+        let held = (ui.input.shift, ui.input.ctrl, ui.input.alt);
+        // where the middle button alone moves the view
+        let middle = |what: &str| match self.look.navigation.ways {
+            Ways::Blender => format!("   Middle: {what}"),
+            Ways::Max => "   Middle: move the view".into(),
+            _ => String::new(),
+        };
+        match () {
+            () if ui.menu_open() => {
+                "Click: take   Right: its key and help   Up, Down, Return: with the keys   Letters: find".into()
+            }
+            () if ui.something_open() => "Escape: close".into(),
+            () if self.on_page() => {
+                let search = with(&[("search", "search")]);
+                format!("Click a key: change it   Right: menu   Escape: back to the scene{search}")
+            }
+            () if here == Some(Editor::View) => match held {
+                (_, ctrl, true) => match self.look.navigation.ways {
+                    Ways::Blender => "Left, Middle: turn   with Shift: move the view   with Ctrl: zoom".into(),
+                    Ways::Max if ctrl => "Middle: zoom".into(),
+                    Ways::Max => "Middle: turn   with Ctrl: zoom".into(),
+                    _ => "Left: turn   Middle: move the view   Right: zoom".into(),
+                },
+                (true, ..) => format!("Left: add to the pick   Drag: add a box{}", middle("move the view")),
+                (_, true, _) => format!("Left: pick or drop{}", middle("zoom")),
+                _ => {
+                    let tools = with(&[
+                        ("move", "move"),
+                        ("rotate", "rotate"),
+                        ("scale", "scale"),
+                        ("add", "add_menu"),
+                        ("sides", "view_pie"),
+                    ]);
+                    let turns = match self.look.navigation.ways {
+                        Ways::Blender => "Middle: turn",
+                        Ways::Max => "Middle: move   Alt+Middle: turn",
+                        Ways::Maya | Ways::Houdini => "Alt+Left: turn   Alt+Middle: move",
+                    };
+                    format!("Left: pick, drag a box   {turns}   Wheel: zoom   Right: menu{tools}")
+                }
+            },
+            () if here == Some(Editor::Nodes) => match held {
+                (true, ..) | (_, true, _) => "Left: pick or drop".into(),
+                _ => format!(
+                    "Left: pick, drag cards and wires   Middle: move   Wheel: zoom   Right: menu{}",
+                    with(&[("delete", "delete_nodes")])
+                ),
+            },
+            () if matches!(here, Some(Editor::Objects | Editor::Settings)) => {
+                "Left: click to type, drag to change   Ctrl+Wheel: step   Right: menu   Shift: fine".into()
+            }
+            () => with(&[("search", "search"), ("help on what is under the mouse", "help_here")])
+                .trim()
+                .into(),
+        }
     }
 }
 

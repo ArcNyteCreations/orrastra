@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::devices::{self, Puck};
 use orrastra_ui::{Button, Event, Input, Stroke};
-use winit::dpi::LogicalPosition;
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -75,6 +75,19 @@ impl Hands {
         self.mouse = Some(to);
     }
 
+    /// Where the mouse is and was, when a point has another size now.
+    pub fn rescale(&mut self, by: f32) {
+        let endless = &mut self.endless;
+        let put = endless.put.iter_mut().flatten();
+        for at in put.chain([&mut endless.real, &mut endless.by]) {
+            *at = at.map(|x| x * by);
+        }
+        let all = self.events.iter_mut().map(|e| &mut e.1);
+        for at in all.chain([&mut self.mouse]).flatten() {
+            *at = at.map(|x| x * by);
+        }
+    }
+
     /// Whether the mouse goes on where the window ends. False in the end puts it back to where it really is.
     pub fn endless(&mut self, on: bool) {
         if self.endless.on && !on {
@@ -86,13 +99,15 @@ impl Hands {
     }
 
     /// Puts the mouse at the other side of the window when it has to go on. Where that can't be done it just stops.
-    pub fn go_round(&mut self, window: &winit::window::Window) {
+    pub fn go_round(&mut self, window: &winit::window::Window, scale: f32) {
         if devices::touches() {
             return;
         }
-        let size = window.inner_size().to_logical::<f32>(window.scale_factor());
-        if let Some([x, y]) = self.endless.put([size.width, size.height])
-            && window.set_cursor_position(LogicalPosition::new(x, y)).is_err()
+        let size: [u32; 2] = window.inner_size().into();
+        if let Some([x, y]) = self.endless.put(size.map(|s| s as f32 / scale))
+            && window
+                .set_cursor_position(PhysicalPosition::new(x * scale, y * scale))
+                .is_err()
         {
             self.endless.put = None;
         }
@@ -107,6 +122,7 @@ impl Hands {
                 ctrl: self.keys.control_key(),
                 shift: self.keys.shift_key(),
                 alt: self.keys.alt_key(),
+                again: false,
             })),
         }
     }
@@ -125,7 +141,11 @@ impl Hands {
     pub fn input(&mut self, size: [u32; 2], scale: f32, time: f64) -> Input {
         let (mut events, mut mouse, mut keys) = (vec![], self.mouse, self.keys);
         while let Some((event, _, _)) = self.events.front() {
-            if !events.is_empty() && matches!(event, Event::Press(..) | Event::Release(_) | Event::Key(_)) {
+            let alone = matches!(
+                event,
+                Event::Press(..) | Event::Release(_) | Event::Key(_) | Event::KeyUp
+            );
+            if !events.is_empty() && alone {
                 break;
             }
             let (event, at, held) = self.events.pop_front().expect("it is there");
@@ -190,6 +210,7 @@ impl Hands {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
                 let place = place(&event);
                 self.down.retain(|k| Some(k) != place.as_ref());
+                self.add(Event::KeyUp);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(place) = place(&event).filter(|p| !self.down.contains(p)) {
@@ -228,6 +249,7 @@ impl Hands {
             ctrl: self.keys.control_key(),
             shift: self.keys.shift_key(),
             alt: self.keys.alt_key(),
+            again: event.repeat,
         })
     }
 }

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orrastra_core::{Args, Edit, State, change, command};
-use orrastra_scene::{Name, Opened, Scene, Value};
+use orrastra_scene::{Action, Name, Opened, Scene, Value, node_at};
 
 struct Chance(u64);
 
@@ -29,8 +29,12 @@ fn scene(chance: &mut Chance) -> Edit {
     let (mut nodes, mut links) = (vec![], vec![]);
     for i in 0..many {
         let kind = ["field_sphere", "field_transform", "field_boolean", "field_boolean"][chance.below(4)];
+        let keys = match chance.below(3) {
+            0 => format!(r#", "anim": {{"radius": [[1, {i}, "linear"], [24, 9, "linear"]]}}"#),
+            _ => String::new(),
+        };
         nodes.push(format!(
-            r#""n{i}": {{"type": "{kind}", "pos": [{i}, 0], "params": {{"radius": {i}}}}}"#
+            r#""n{i}": {{"type": "{kind}", "pos": [{i}, 0], "params": {{"radius": {i}}}{keys}}}"#
         ));
         let inputs: &[&str] = match kind {
             "field_boolean" => &["a", "b", "b", "b"],
@@ -58,7 +62,7 @@ fn scene(chance: &mut Chance) -> Edit {
     })
 }
 
-/// A node, its settings and all before it, with every asset opened up.
+/// A node, its settings, their keys and all before it, with every asset opened up.
 fn told(scene: &Scene, id: &str, out: &str) -> String {
     let Some(node) = scene.nodes().get(id) else {
         return "nothing".into();
@@ -77,7 +81,10 @@ fn told(scene: &Scene, id: &str, out: &str) -> String {
             before.push(format!("{}: {}", input.id, told(scene, &wire.from, &wire.out)));
         }
     }
-    format!("{} {:?} ({})", node.kind, node.setting("radius"), before.join(", "))
+    let action = node.action().and_then(|a| scene.actions().get(a));
+    let keys = action.and_then(|a| a.channel("radius"));
+    let radius = node.setting("radius");
+    format!("{} {radius:?} {keys:?} ({})", node.kind, before.join(", "))
 }
 
 fn shapes(scene: &Scene) -> BTreeMap<Name, String> {
@@ -96,7 +103,19 @@ fn another(edit: &mut Edit, id: &str, asset: &Name, chance: &mut Chance) {
     let mut scene = edit.state.scene.clone();
     let node = scene.nodes().get(asset).unwrap().clone();
     let wires: Vec<_> = scene.wires_in(asset).cloned().collect();
-    scene.set_node(id, (*node).clone());
+    let mut node = (*node).clone();
+    // one that moves has its own keys from here
+    let shown = scene
+        .asset(&node)
+        .and_then(|a| Some(a.kind.settings.first()?.id.clone()));
+    if let Some(shown) = shown.filter(|_| chance.below(2) == 0) {
+        let mut action = Action::new(id);
+        let key = |frame: f64, to: f64| Value::List([frame.into(), to.into(), "linear".into()].into());
+        action.set_channel(&shown, Some(Value::List([key(1.0, 0.5), key(24.0, 7.0)].into())));
+        scene.set_action(id, Some(action));
+        node.set("action", id.into());
+    }
+    scene.set_node(id, node);
     for wire in wires.iter().filter(|_| chance.below(3) > 0) {
         scene.add_wire(wire.between(&wire.from, id));
     }
@@ -156,7 +175,7 @@ fn no_object_changes_its_shape() {
                 }
                 continue;
             }
-            let (id, given) = match chance.below(9) {
+            let (id, given) = match chance.below(10) {
                 0 | 1 => ("group_nodes", vec![("nodes", some)]),
                 2 => ("ungroup_nodes", vec![("nodes", group)]),
                 3 | 4 => {
@@ -166,6 +185,10 @@ fn no_object_changes_its_shape() {
                 5 => ("edit_asset", vec![("node", asset)]),
                 6 => ("finish_asset_edit", vec![("group", group), ("only", true.into())]),
                 7 => ("put_in_group", vec![("nodes", some), ("group", group)]),
+                8 => {
+                    let node = chance.of(&nodes).map_or("none".into(), Value::Text);
+                    ("promote_param", vec![("node", node), ("param", "radius".into())])
+                }
                 _ => ("separate_nodes", vec![("nodes", some)]),
             };
             log.push(format!("{id} {given:?}"));
@@ -176,7 +199,7 @@ fn no_object_changes_its_shape() {
             assert_eq!(shapes(&edit.state.scene), was, "scene {seed}: {log:#?}");
         }
     }
-    assert!(did.len() == 7 && did.values().all(|n| *n > 20), "{did:?}");
+    assert!(did.len() == 8 && did.values().all(|n| *n > 10), "{did:?}");
     assert!(
         refused.iter().any(|why| why.contains("show different nodes")),
         "{refused:?}"
@@ -231,6 +254,58 @@ fn what_an_object_shows_of_an_opened_asset_is_what_it_gives() {
     go(&mut without, "separate_nodes", &[("nodes", ids(&[&ball]))]).unwrap();
     go(&mut without, "finish_asset_edit", &[("group", Value::Text(group))]).unwrap();
     assert_eq!(shapes(&without.state.scene)["O"], was);
+}
+
+/// The keys are on a setting of an asset; what moves by them is the sphere inside, also when the asset is opened up.
+#[test]
+fn keys_on_an_asset_move_what_is_inside() {
+    let ball = r#""ball": {"type": "field_sphere", "params": {"radius": 1}, "pos": [0, 0]}"#;
+    let text = format!(
+        r#"{{"format": "orrun", "version": 69, "graph": {{"nodes": {{{ball}}}, "links": [], "objects": {{"O": {{"node": "ball"}}}}}}}}"#
+    );
+    let mut edit = Edit::new(State {
+        scene: Scene::read(&text).unwrap(),
+        ..State::default()
+    });
+    go(&mut edit, "group_nodes", &[("nodes", "ball".into())]).unwrap();
+    go(&mut edit, "create_asset", &[("name", "Part".into())]).unwrap();
+    let asset = edit.state.nodes[0].clone();
+    let setting = {
+        let scene = &edit.state.scene;
+        let kind = scene.kind(scene.nodes().get(&asset).unwrap()).unwrap();
+        kind.settings[0].id.clone()
+    };
+    for (frame, radius) in [(1.0, 1.0), (21.0, 3.0)] {
+        let key = [
+            ("node", Value::Text(asset.clone())),
+            ("param", Value::Text(setting.clone())),
+            ("frame", frame.into()),
+            ("value", radius.into()),
+        ];
+        go(&mut edit, "set_key", &key).unwrap();
+    }
+    let inside = |edit: &Edit| {
+        let mut opened = Opened::default();
+        opened.go_to(edit.state.scene.clone());
+        let all = opened.all();
+        let ball = all.nodes().iter().find(|(_, n)| &*n.kind == "field_sphere").unwrap().1;
+        let at = |frame| {
+            let now = node_at(all, ball, frame, &mut |_, _, _| None);
+            now.setting("radius").and_then(Value::number)
+        };
+        [1.0, 11.0, 21.0].map(at)
+    };
+    let moves = [1.0, 2.0, 3.0].map(Some);
+    assert_eq!(inside(&edit), moves);
+    let before = edit.state.clone();
+    go(&mut edit, "edit_asset", &[("node", Value::Text(asset.clone()))]).unwrap();
+    assert_eq!(inside(&edit), moves, "opened up");
+    go(&mut edit, "finish_asset_edit", &[]).unwrap();
+    assert_eq!(inside(&edit), moves, "saved again");
+    let mut edit = Edit::new(before);
+    go(&mut edit, "duplicate_nodes", &[("nodes", Value::Text(asset))]).unwrap();
+    let copy = edit.state.nodes[0].clone();
+    assert!(edit.state.scene.nodes().get(&copy).unwrap().action().is_some());
 }
 
 fn id_kind(scene: &Scene, id: &str) -> Name {
