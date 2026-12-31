@@ -23,4 +23,7 @@ if ! compgen -G "$folder/*.deb" > /dev/null; then
     sudo rm -rf "$folder/partial" "$folder/lock"
     sudo chown -R "$(id -u)" "$folder"
 fi
-sudo apt-get install -y -q --no-install-recommends "$folder"/*.deb
+# Without the servers' lists: apt would rather load a package anew than take the file at hand.
+nothing=$(mktemp -d)
+sudo apt-get install -y -q --no-install-recommends -o Dir::State::lists="$nothing" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= \
+    "$folder"/*.deb
