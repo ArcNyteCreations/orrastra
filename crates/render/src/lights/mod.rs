@@ -28,7 +28,7 @@ pub enum LampKind {
     Sun {
         /// The way to it.
         to: [f64; 3],
-        /// How wide it is in the sky. The real one is 0.53. Never less than a hundredth.
+        /// How wide it is in the sky. The real one is 0.53. From a hundredth up to 180.
         wide: f64,
     },
     /// A ball, bright alike all around.
@@ -67,6 +67,9 @@ const DISK: u32 = 4;
 
 /// The smallest a lamp gets on the card, in meters: too small to see in any shadow, and large enough for a card's numbers.
 const LEAST: f64 = 1e-4;
+
+/// In meters. Farther away, or larger, the squares of its lengths are too large for a card's numbers.
+const FARTHEST: f32 = 1e18;
 
 type V = [f64; 3];
 
@@ -113,7 +116,7 @@ impl Lamp {
         match self.kind {
             LampKind::Sun { to, wide } => {
                 let to = unit(to);
-                let half = wide.clamp(0.01, 360.0).to_radians() / 2.0;
+                let half = wide.clamp(0.01, 180.0).to_radians() / 2.0;
                 let less = 2.0 * (half / 2.0).sin().powi(2); // 1 - cos, without losing its digits
                 lamp.kind = SUN;
                 lamp.at = single(to);
@@ -176,14 +179,9 @@ impl Lamp {
                 shine = Shine::cone(around, way, half, strong);
             }
         }
-        let numbers = [
-            lamp.at,
-            lamp.x,
-            lamp.y,
-            lamp.light,
-            [lamp.half_x, lamp.half_y, lamp.soft],
-        ];
-        let fits = numbers.as_flattened().iter().all(|x| x.is_finite());
+        let lengths = [lamp.at, lamp.x, lamp.y, [lamp.half_x, lamp.half_y, 0.0]];
+        let fits = lengths.as_flattened().iter().all(|x| x.abs() < FARTHEST)
+            && lamp.light.iter().chain([&lamp.soft]).all(|x| x.is_finite());
         (fits && mean > 0.0 && lamp.light.iter().any(|x| *x > 0.0)).then_some((lamp, shine))
     }
 }

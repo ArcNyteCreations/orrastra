@@ -95,7 +95,8 @@ public float chance_of(Branch* tree, float3 at, float3 up, uint trail)
     {
         worked++;
         uint two = next & WHICH, second = (trail >> i) & 1;
-        float p = max(first_of(tree + two, at, up), 0.0);
+        float p = first_of(tree + two, at, up);
+        if (p < 0.0) { chance = 0.0; break; }
         chance *= second != 0 ? 1.0 - p : p;
         next = tree[two + second].next;
     }

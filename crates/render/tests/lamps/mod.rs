@@ -248,6 +248,7 @@ fn no_lamp_is_forgotten() {
             ([-3.0, f32::NAN, 0.0], at, 0.1),
             ([9.0; 3], [f64::NAN; 3], 0.1),
             ([9.0; 3], at, f64::INFINITY),
+            ([9.0; 3], [0.0, 0.0, 1e20], 0.1),
         ]
         .map(|(light, at, radius)| Lamp {
             light,
