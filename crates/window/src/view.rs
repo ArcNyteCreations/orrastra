@@ -3,16 +3,21 @@
 
 use orrastra_core::{Camera, Pointer, Shading};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Color, Id, Quad, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Ui, rect, theme as t};
 use orrastra_view::{Eye, Shown};
 
 use crate::Inside;
 
-/// The mouse as tools want it: up from -1 to 1, across by the same measure.
-pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
+/// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
+fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
     let ([mx, my], half) = (view.middle(), f64::from(view.h) / 2.0);
+    [f64::from(at[0] - mx) / half, f64::from(my - at[1]) / half]
+}
+
+/// The mouse as tools want it.
+pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
     Pointer {
-        at: [f64::from(at[0] - mx) / half, f64::from(my - at[1]) / half],
+        at: seen_at(view, at),
         steps: ui.input.ctrl,
         fine: ui.input.shift,
     }
@@ -34,6 +39,9 @@ impl Inside {
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
         self.settle_picks(ui);
         let parts = self.parts.get();
+        if self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right)) {
+            (self.hand.zooms, self.picking.start) = (false, None);
+        }
         let mut views = self.look.views_of(panel);
         let areas = split(whole, views.len());
         // the view the mouse is in, but for a hand that is busy in another
@@ -77,6 +85,7 @@ impl Inside {
                 if self.navigate(ui, *i, *area, &touch, &parts) {
                     return;
                 }
+                self.drops(ui, *area);
                 self.run_tool(ui, *area);
                 if !dragged {
                     self.pick(ui, *area, &touch, &parts);
@@ -139,6 +148,28 @@ impl Inside {
             let r = bar.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
         }
+    }
+
+    /// While a field waits for a click on an object: which one it would get.
+    fn drops(&mut self, ui: &mut Ui, view: Rect) {
+        let Some(dropper) = &self.dropper else { return };
+        if ui.key("Escape") || ui.pressed(Button::Right) {
+            self.dropper = None;
+            return;
+        }
+        let Some(mouse) = ui.mouse().filter(|m| view.has(*m)) else {
+            return;
+        };
+        ui.asks.cursor = Cursor::Hand;
+        let what = &dropper.name;
+        let text = match &self.picking.hover {
+            Some(object) => format!("{what}: {}", self.now.scene.label(object)),
+            None => format!("{what}: click an object. Escape leaves it as it is"),
+        };
+        let w = ui.width(&text, Face::Plain, t::BODY) + 16.0;
+        let r = rect(mouse[0] + 14.0, mouse[1] + 16.0, w, 24.0);
+        ui.framed(r, t::APP, t::AMBER, t::RADIUS);
+        ui.label(r.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, t::TEXT);
     }
 }
 

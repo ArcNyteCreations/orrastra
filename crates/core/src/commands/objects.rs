@@ -151,24 +151,6 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "object value property",
-            inputs: vec![
-                text("object", "Object", ""),
-                text("param", "Setting", ""),
-                text("value", "Value", ""),
-            ],
-            ..plain(
-                "set_object_param",
-                "Set a Setting...",
-                ("Object", 7),
-                "Change one setting of an object",
-                change(|e, a| {
-                    let value = a.0.get("value").cloned().unwrap_or(Value::Null);
-                    set(e, &a.text("object").into(), a.text("param"), value)
-                }),
-            )
-        },
-        Command {
             words: "axes null locator helper parent",
             inputs: vec![
                 one_of(
@@ -329,7 +311,8 @@ fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) ->
 
 /// What an object says that we know how to copy. The rest comes along as it is, and may still point at the original.
 fn is_known(what: &str) -> bool {
-    ["label", "node", "collections", "slant", "parent_inverse"].contains(&what) || object_setting(what).is_some()
+    ["label", "node", "collections", "slant", "parent_inverse", "locked"].contains(&what)
+        || object_setting(what).is_some()
 }
 
 fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
@@ -556,7 +539,26 @@ fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Result<()> {
+/// Writes the rotation of an object another way. It stands as it did.
+pub(super) fn set_mode(object: &mut Object, mode: Value) -> Result<()> {
+    if object.driven().iter().any(|d| d.starts_with("rotation")) {
+        bail!("It has keys on its rotation, so how it is written can't change");
+    }
+    let was = object.transform();
+    let (mut other, turn) = (object.clone(), was.rotation.turn());
+    other.set("rotation_mode", mode);
+    let mut to = was;
+    to.rotation = match other.transform().rotation {
+        Rotation::Euler(order, _) => Rotation::Euler(order, was.rotation.degrees().1).with(&turn),
+        Rotation::Quaternion(_) => Rotation::Quaternion([1.0, 0.0, 0.0, 0.0]).with(&turn),
+        Rotation::AxisAngle(_) => Rotation::AxisAngle([0.0, 0.0, 0.0, 1.0]).with(&turn),
+    };
+    object.set_transform(&to);
+    Ok(())
+}
+
+/// Gives a setting that others hang on another value: a parent, an origin, a name.
+pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Result<()> {
     if param == "label" {
         let args = [
             ("objects", Value::List([Value::Text(id.clone())].into())),
@@ -595,24 +597,7 @@ fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Result<()> {
                     .ok_or_else(|| anyhow!("The scale of its parent is zero"))?;
             }
         }
-        "rotation_mode" => {
-            if object.driven().iter().any(|d| d.starts_with("rotation")) {
-                bail!(
-                    "{} has keys on its rotation, so how it is written can't change",
-                    edit.label(id)
-                );
-            }
-            let (mut other, turn) = (object.clone(), was.rotation.turn());
-            other.set(param, value);
-            let mut to = was;
-            to.rotation = match other.transform().rotation {
-                Rotation::Euler(order, _) => Rotation::Euler(order, was.rotation.degrees().1).with(&turn),
-                Rotation::Quaternion(_) => Rotation::Quaternion([1.0, 0.0, 0.0, 0.0]).with(&turn),
-                Rotation::AxisAngle(_) => Rotation::AxisAngle([0.0, 0.0, 0.0, 1.0]).with(&turn),
-            };
-            object.set_transform(&to);
-        }
-        _ => object.set(param, value),
+        _ => bail!("{param} is set in the object alone"),
     }
     edit.put_object(id, object);
     Ok(())

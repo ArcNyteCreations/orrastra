@@ -57,6 +57,13 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Shift and a click has Blender's three cases** (stage 2): picked too, made the active one, or taken out. Ctrl and a click turns one around. Dragging with Ctrl draws a lasso; only a Ctrl pressed after that takes away.
 - **The middle button turns the view while a tool runs** (stage 2). In Blender it also chooses an axis there; X, Y and Z do that here.
 - **While typing, an axis without a number stays where it is** (stage 2), and one number sizes all three.
+- **A change in the settings goes to all picked objects** (stage 2); with Alt held only to the active one. Blender does it the other way round (Alt means all). Ours is what the
+  panel says it does: it names how many objects change together and shows "differs" where they do. For the owner to try.
+- **Typing sets the same for all, dragging keeps their distances** (stage 2). Lengths that can't be negative keep their proportions instead. `+=` and `*` work on each one's own value.
+- **Settings change picked objects that are hidden too** (stage 2), as the scene list does, and the panel says how many those are. Tools in the view leave them alone.
+- **Sums are rounded to 14 digits, angles to 12** (stage 2), where a tool writes a place or a size: that takes away the dust of adding (0.1 + 0.2) and keeps everything anyone can see, kilometers out too. Before, it was 12 for all.
+- **Values in a scene are always meters and degrees** (stage 2). The scene's units only say how they are shown and typed, so changing them moves nothing.
+- **Typing dimensions changes the scale** (stage 2), as in Blender, and never the sizes in a shape's own steps.
 
 ## Open
 
@@ -72,7 +79,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
-- **Programs for the card are made when the window opens**, by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
+- **Programs for the card are made when the window opens** (those of X-ray when it is first on), by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory

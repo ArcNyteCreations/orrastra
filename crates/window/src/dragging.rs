@@ -3,11 +3,12 @@
 //! in [`Drag`].
 
 use orrastra_core::{Camera, Drag, Hold, Lock, Tool};
-use orrastra_scene::{Name, Value};
-use orrastra_ui::{Button, Cursor, Face, Rect, Ui, reckon, rect, theme as t};
+use orrastra_scene::{Name, Units, Value};
+use orrastra_ui::{Button, Cursor, Entry, Face, Rect, Ui, Unit, reckon, rect, theme as t};
 
 use crate::Inside;
 use crate::overlays::{X, Y, Z, line_on_screen};
+use crate::side::shown_unit;
 use crate::view::pointer;
 
 const AXES: [&str; 3] = ["X", "Y", "Z"];
@@ -57,7 +58,7 @@ impl Number {
         }
     }
 
-    fn work_out(&mut self, unit: &str) {
+    fn work_out(&mut self, unit: &Unit) {
         if self.text.is_empty() {
             self.value = None;
         } else if let Some(x) = self.read(unit) {
@@ -65,8 +66,10 @@ impl Number {
         }
     }
 
-    fn read(&self, unit: &str) -> Option<f64> {
-        let x = reckon(&self.text, unit)?;
+    fn read(&self, unit: &Unit) -> Option<f64> {
+        let Ok(Entry::To(x)) = reckon(&self.text, unit) else {
+            return None;
+        };
         let x = if self.under { 1.0 / x } else { x };
         let x = if self.minus { -x } else { x };
         x.is_finite().then_some(x)
@@ -216,7 +219,7 @@ impl Inside {
                 }
             }
         }
-        changed |= type_into(ui, &mut run, &camera);
+        changed |= type_into(ui, &mut run, &camera, &self.units);
         if let Some(to) = here.filter(|_| run.inside) {
             changed |= run.drag.follow(&camera, to) && run.typing.is_empty();
         }
@@ -228,12 +231,12 @@ impl Inside {
             false => ui.pressed(Button::Left),
         };
         if kept || ui.key("Return") {
-            let unit = run.drag.tool.unit();
+            let unit = shown_unit(&self.units, run.drag.tool.unit());
             let nonsense = run
                 .typing
                 .all
                 .iter()
-                .find(|n| !n.text.is_empty() && n.read(unit).is_none());
+                .find(|n| !n.text.is_empty() && n.read(&unit).is_none());
             let Some(number) = nonsense.filter(|_| !run.pressed) else {
                 ui.again(0.0);
                 return;
@@ -296,12 +299,19 @@ impl Inside {
     /// "X 1.2 m   Y 0 m"
     fn tool_numbers(&self, run: &Running, camera: &Camera) -> String {
         let (drag, typing) = (&run.drag, &run.typing);
-        let (unit, numbers) = (drag.tool.unit(), drag.numbers(camera));
-        let decimals = match drag.tool {
-            Tool::Move => 4,
-            Tool::Rotate => 2,
-            Tool::Scale => 3,
+        // as the scene shows them: 0.0001 m and 0.1 mm say the same
+        let (as_shown, numbers) = (shown_unit(&self.units, drag.tool.unit()), drag.numbers(camera));
+        let unit = if as_shown.shown.is_empty() {
+            as_shown.kept
+        } else {
+            as_shown.shown
         };
+        let decimals = match drag.tool {
+            Tool::Move => 4.0,
+            Tool::Rotate => 2.0,
+            Tool::Scale => 3.0,
+        };
+        let decimals = (decimals - as_shown.out(1.0).log10()).ceil().clamp(0.0, 9.0) as usize;
         let slots = drag.slots(camera);
         let same = drag.tool == Tool::Scale && drag.lock == Lock::Free && typing.all[1..].iter().all(Number::is_empty);
         let shown = if same && typing.at == 0 {
@@ -313,8 +323,12 @@ impl Inside {
             let number = &typing.all[i];
             let caret = if i == typing.at && !typing.is_empty() { "|" } else { "" };
             let value = if number.is_empty() {
-                let long = format!("{:.decimals$}", numbers[*axis] + 0.0);
-                let short = long.trim_end_matches('0').trim_end_matches('.');
+                let long = format!("{:.decimals$}", as_shown.out(numbers[*axis]) + 0.0);
+                let short = if decimals > 0 {
+                    long.trim_end_matches('0').trim_end_matches('.')
+                } else {
+                    &long
+                };
                 format!("{}{caret} {unit}", if short == "-0" { "0" } else { short })
             } else {
                 format!("[{}{caret}] {unit}", number.shown())
@@ -355,7 +369,7 @@ impl Inside {
 }
 
 /// Takes the numbers that are typed. True when that changed something.
-fn type_into(ui: &mut Ui, run: &mut Running, camera: &Camera) -> bool {
+fn type_into(ui: &mut Ui, run: &mut Running, camera: &Camera, units: &Units) -> bool {
     let typing = &mut run.typing;
     let many = run.drag.slots(camera).len();
     typing.fit(many);
@@ -378,8 +392,8 @@ fn type_into(ui: &mut Ui, run: &mut Running, camera: &Camera) -> bool {
     if ui.key("Ctrl+Backspace") {
         *typing = Typing::default();
     }
-    let unit = run.drag.tool.unit();
-    typing.all.iter_mut().for_each(|n| n.work_out(unit));
+    let unit = shown_unit(units, run.drag.tool.unit());
+    typing.all.iter_mut().for_each(|n| n.work_out(&unit));
     let typed = [0, 1, 2].map(|i| typing.all[i].value);
     std::mem::replace(&mut run.drag.typed, typed) != typed
 }

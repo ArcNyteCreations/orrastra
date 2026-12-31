@@ -247,3 +247,66 @@ fn framing_all_leaves_out_what_is_far_away() {
     let camera = s.window.look().view().camera;
     assert!((camera.target[0] - 5000.0).abs() < 5.0, "the picked one is not in view");
 }
+
+/// Escape used to leave the zoom box waiting: the next box, drawn to pick, zoomed instead.
+#[test]
+fn escape_ends_the_zoom_box() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.picked.is_empty());
+    let (m, was) = (middle(&s), s.window.look().view().camera);
+    let corners = [[m[0] - 150.0, m[1] - 150.0], [m[0] + 150.0, m[1] + 150.0]];
+    s.go(m);
+    s.key("Shift+B");
+    s.key("Escape");
+    s.drag(corners[0], corners[1]);
+    s.until(|n| n.picked.len() == 1);
+    assert_eq!(s.window.look().view().camera, was);
+    s.key("Shift+B");
+    s.drag(corners[0], corners[1]);
+    rest(&mut s);
+    assert!(s.window.look().view().camera != was, "the box itself zooms");
+}
+
+/// Where pictures come slowly, all of a flick can fall between two of them: it did nothing.
+#[test]
+fn a_flick_between_two_pictures_turns_as_far_as_a_drag() {
+    let mut turns = vec![];
+    for (between, middle_button) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut s = Stage::new();
+        s.go([0.0; 2]);
+        let m = middle(&s);
+        let button = if middle_button { Button::Middle } else { Button::Left };
+        s.held[2] = button == Button::Left;
+        s.go(m);
+        s.step(vec![Event::Press(button, 1)]);
+        s.mouse[0] += 200.0;
+        if !between {
+            s.step(vec![]);
+        }
+        s.step(vec![Event::Release(button)]);
+        s.step(vec![]);
+        turns.push(s.window.look().view().camera.turn);
+    }
+    assert!(turns.iter().all(|t| (t - turns[0]).abs() < 1e-9), "{turns:?}");
+    assert!((turns[0] - orrastra_core::Camera::FIRST.turn).abs() > 0.1);
+}
+
+/// Every picture of a moving view was drawn two more times, so a big scene turned at 40 pictures a second instead of 100.
+#[test]
+fn a_view_that_moves_is_drawn_once() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let mut camera = Camera::new(&s);
+    let (picture, size) = (s.step(vec![]), s.size);
+    camera.whole(&picture, size); // its shapes are on the card
+    for _ in 0..3 {
+        s.window.look().view_mut().camera.distance *= 0.95;
+        camera.take(&mut s);
+        let again = camera.again.expect("nobody knows yet whether it is a rough one");
+        assert!(again.as_millis() > 50, "again after {again:?}");
+    }
+}

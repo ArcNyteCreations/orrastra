@@ -30,7 +30,7 @@ const LIST: &str = "under the pointer";
 #[derive(Default)]
 pub(crate) struct Picking {
     /// Where the button went down: the start of a click, a box or a lasso.
-    start: Option<[f32; 2]>,
+    pub start: Option<[f32; 2]>,
     /// The way of the mouse since then.
     line: Vec<[f32; 2]>,
     /// It began with Ctrl, which made it a lasso. Until it is let go of it means nothing more.
@@ -287,7 +287,7 @@ impl Inside {
         }
     }
 
-    fn pick_all(&self, found: &[Name], how: &str) {
+    fn pick_all(&mut self, found: &[Name], how: &str) {
         // nothing in a box adds nothing, takes nothing away, and picks nothing when nothing was
         let nothing = found.is_empty() && how != "both" && (how != "new" || self.now.picked.is_empty());
         if !nothing {

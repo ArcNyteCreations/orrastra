@@ -2,25 +2,12 @@
 //! Buttons, numbers, lists, menus. Each is one call that draws it, tells a screen reader about it and gives what the person
 //! did.
 
-use accesskit::{Action, ActionData, Role, Toggled};
+use accesskit::{Action, Role, Toggled};
 
 use crate::draw::{Quad, Rect, rect};
 use crate::theme as t;
-use crate::ui::{Button, Cursor, Id, Scrub, Ui};
-use crate::{Face, TextField, Typed, reckon};
-
-/// What a number may be, and how it is shown.
-#[derive(Clone, Copy, Debug)]
-pub struct Numeric<'a> {
-    pub low: f64,
-    pub high: f64,
-    /// Where it usually is: shown as a bar that fills up, and the way of a drag.
-    pub usual: Option<[f64; 2]>,
-    pub step: f64,
-    pub decimals: usize,
-    pub whole: bool,
-    pub unit: &'a str,
-}
+use crate::ui::{Button, Cursor, Id, Ui};
+use crate::{Face, TextField, Typed};
 
 /// One line of a menu.
 #[derive(Clone, Debug, Default)]
@@ -36,30 +23,8 @@ pub struct Item<'a> {
     pub line: bool,
 }
 
-impl Numeric<'_> {
-    pub fn show(&self, x: f64) -> String {
-        // more than three places only where they say something
-        let few = self.decimals.min(3);
-        let rough = (x * 1000.0).round() / 1000.0;
-        let places = if (x - rough).abs() < 1e-9 { few } else { self.decimals };
-        let mut text = format!("{x:.*}", if self.whole { 0 } else { places });
-        if !self.unit.is_empty() {
-            text += " ";
-            text += self.unit;
-        }
-        text
-    }
-
-    /// What a field begins with when it is opened to type in.
-    fn typed(&self, x: f64) -> String {
-        format!("{x:.*}", if self.whole { 0 } else { self.decimals })
-    }
-
-    fn fit(&self, x: f64) -> f64 {
-        let x = if self.whole { x.round() } else { x };
-        x.clamp(self.low, self.high)
-    }
-}
+/// A list longer than this one gets a field to find a line by typing.
+const LONG: usize = 12;
 
 impl Ui {
     /// The ground of anything that is pressed.
@@ -83,11 +48,11 @@ impl Ui {
 
     /// A small button that is on or off, with room for few letters. `label` is what a screen reader says.
     pub fn toggle(&mut self, id: Id, r: Rect, short: &str, label: &str, on: bool) -> bool {
-        let touch = self.press(id, r);
+        let (touch, turned) = self.turn(id, r, on);
         self.key_cap(r, touch, on);
         self.centered(r, short, Face::Plain, t::SMALL, t::TEXT);
         self.say_button(id, label, r, Some(on));
-        touch.clicked
+        turned
     }
 
     /// A button without a frame until the mouse is over it, with an icon. `off` says why it can't be used.
@@ -108,8 +73,9 @@ impl Ui {
         touch.clicked && off.is_none()
     }
 
+    /// On or off. Gives whether the person turned it.
     pub fn check(&mut self, id: Id, r: Rect, label: &str, on: bool) -> bool {
-        let touch = self.press(id, r);
+        let (touch, turned) = self.turn(id, r, on);
         let boxed = rect(r.x, r.middle()[1] - 9.0, 18.0, 18.0);
         let edge = if touch.hover { t::TEXT_FAINT } else { t::BUTTON_EDGE };
         self.framed(boxed, if on { t::FILL } else { t::INPUT }, edge, t::RADIUS);
@@ -121,134 +87,7 @@ impl Ui {
             n.add_action(Action::Focus);
             n.set_toggled(if on { Toggled::True } else { Toggled::False });
         });
-        touch.clicked
-    }
-
-    /// Drag it, click it and type, or step it with the arrow keys. While it is dragged, every change comes with the drag's
-    /// number.
-    pub fn number(&mut self, id: Id, r: Rect, label: &str, x: f64, how: &Numeric) -> Option<(f64, Option<u64>)> {
-        if self.typing(id) {
-            let field = TextField {
-                label,
-                face: Face::Mono,
-                lines: false,
-                framed: true,
-            };
-            return match self.text_field(id, r, "", field) {
-                // left as it was offered: the exact number behind the rounded one stays
-                Some(Typed::Done(text) | Typed::Enter(text)) if text == how.typed(x) => None,
-                Some(Typed::Done(text) | Typed::Enter(text)) => reckon(&text, how.unit).map(|x| (how.fit(x), None)),
-                _ => None,
-            }
-            .filter(|(new, _)| *new != x);
-        }
-        let touch = self.touch(id, r);
-        self.stop(id);
-        let mut new = None;
-        if touch.hover {
-            self.asks.cursor = Cursor::Wide;
-        }
-        if touch.pressed && self.held(Button::Left) {
-            self.focus = Some(id);
-            self.scrub = Some(Scrub {
-                id,
-                from: x,
-                sent: x,
-                by: 0.0,
-                went: false,
-            });
-        }
-        let moved = self.moved()[0];
-        let (way, fine, steps) = (
-            self.mouse().map_or(0.0, |m| m[0] - self.start[0]),
-            self.input.shift,
-            self.input.ctrl,
-        );
-        let mut scrub = self.scrub.take_if(|s| s.id == id);
-        if let Some(s) = &mut scrub
-            && !touch.pressed
-        {
-            s.went |= way.abs() > 3.0;
-            // The usual range is one width of the field; without one, a pixel is a step.
-            let pixel = how.usual.map_or(how.step, |[a, b]| (b - a) / f64::from(r.w));
-            s.by += f64::from(moved) * pixel * if fine { 0.1 } else { 1.0 };
-            if s.went {
-                let round = 10f64
-                    .powi(-(how.decimals as i32))
-                    .max(how.step * if steps { 10.0 } else { 1.0 });
-                let to = how.fit(((s.from + s.by) / round).round() * round);
-                let to = format!("{to:.*}", how.decimals).parse().unwrap_or(to);
-                // `x` can be a moment behind the hand.
-                new = (to != s.sent).then_some((to, Some(self.drag)));
-                s.sent = to;
-                self.asks.cursor = Cursor::Wide;
-            }
-        }
-        if touch.clicked && scrub.as_ref().is_none_or(|s| !s.went) || touch.focus && self.key("Return") {
-            self.begin_typing(id, &how.typed(x), true);
-            self.asks.again = Some(0.0);
-        } else if touch.down {
-            self.scrub = scrub;
-        }
-        if touch.focus {
-            let by = [("Up", 1.0), ("Right", 1.0), ("Down", -1.0), ("Left", -1.0)];
-            for (key, by) in by {
-                if self.key(key) {
-                    new = Some((how.fit(x + by * how.step.max(10f64.powi(-(how.decimals as i32)))), None));
-                }
-            }
-        }
-        for (action, by) in [(Action::Increment, 1.0), (Action::Decrement, -1.0)] {
-            if self.action(id, action).is_some() {
-                new = Some((how.fit(x + by * how.step), None));
-            }
-        }
-        match self.action(id, Action::SetValue).and_then(|a| a.data) {
-            Some(ActionData::NumericValue(to)) => new = Some((how.fit(to), None)),
-            Some(ActionData::Value(text)) => new = reckon(&text, how.unit).map(|x| (how.fit(x), None)),
-            _ => {}
-        }
-
-        let shown = new.map_or(x, |n| n.0);
-        let edge = if touch.hover || touch.focus {
-            t::BUTTON_EDGE
-        } else {
-            t::EDGE
-        };
-        self.framed(r, t::INPUT, edge, t::RADIUS);
-        if let Some([low, high]) = how.usual
-            && low >= how.low
-            && how.high.is_finite()
-        {
-            let part = ((shown - low) / (high - low)).clamp(0.0, 1.0) as f32;
-            let track = rect(r.x + 6.0, r.bottom() - 5.0, r.w - 12.0, 2.0);
-            self.fill(track, t::EDGE, 1.0);
-            self.fill(rect(track.x, track.y, track.w * part, 2.0), t::FILL, 1.0);
-        }
-        let (mut inner, mut text) = (r.shrink(6.0, 0.0), how.show(shown));
-        let mut w = self.width(&text, Face::Mono, t::SMALL);
-        if w > inner.w && !how.unit.is_empty() {
-            // the number says more than its unit
-            text = Numeric { unit: "", ..*how }.show(shown);
-            w = self.width(&text, Face::Mono, t::SMALL);
-        }
-        self.label(inner.cut_right(w), &text, Face::Mono, t::SMALL, t::VALUE);
-        self.say(id, Role::SpinButton, label, r, |n| {
-            n.set_numeric_value(shown);
-            n.set_min_numeric_value(how.low);
-            n.set_max_numeric_value(how.high);
-            n.set_numeric_value_step(how.step);
-            for a in [
-                Action::Focus,
-                Action::Click,
-                Action::SetValue,
-                Action::Increment,
-                Action::Decrement,
-            ] {
-                n.add_action(a);
-            }
-        });
-        new
+        turned
     }
 
     /// One of several, from a list that opens.
@@ -257,6 +96,11 @@ impl Ui {
         if touch.clicked {
             self.open(id, r);
         }
+        let wheel = if touch.hover && self.input.ctrl {
+            self.wheel_over(r)[1]
+        } else {
+            0.0
+        };
         self.key_cap(r, touch, false);
         let mut inner = r.shrink(8.0, 0.0);
         let arrow = inner.cut_right(16.0);
@@ -269,11 +113,39 @@ impl Ui {
             n.add_action(Action::Focus);
             n.set_expanded(touch.clicked);
         });
+        if wheel != 0.0 && !all.is_empty() {
+            let last = all.len() - 1;
+            let next = match () {
+                () if now > last => 0,
+                () if wheel > 0.0 => now.saturating_sub(1),
+                () => (now + 1).min(last),
+            };
+            return (next != now).then_some(next);
+        }
         self.menu(id, all)
     }
 
-    /// Shows a menu if it is open (see [`Ui::open`]), and gives the line that was chosen.
+    /// Shows a menu if it is open (see [`Ui::open`]), and gives the line that was chosen. In a long one, typing finds a line.
     pub fn menu(&mut self, id: Id, all: &[Item]) -> Option<usize> {
+        if !self.is_open(id) {
+            return None;
+        }
+        if all.len() <= LONG {
+            return self.lines(id, all, false);
+        }
+        let query = crate::half_width(self.query()).to_lowercase();
+        let fits = |i: &usize| all[*i].text.to_lowercase().contains(&query);
+        let some: Vec<usize> = (0..all.len()).filter(fits).collect();
+        let shown: Vec<Item> = some.iter().map(|i| all[*i].clone()).collect();
+        self.lines(id, &shown, true).map(|i| some[i])
+    }
+
+    /// The same for lines that were found by [`Ui::query`] already.
+    pub fn found(&mut self, id: Id, all: &[Item]) -> Option<usize> {
+        self.lines(id, all, true)
+    }
+
+    fn lines(&mut self, id: Id, all: &[Item], find: bool) -> Option<usize> {
         let popup = self.popup.as_ref().filter(|p| p.id == id)?;
         let (by, mut row) = (popup.by, popup.row);
         let width = |ui: &mut Ui, i: &Item| {
@@ -285,7 +157,8 @@ impl Ui {
         let before = if icons { 30.0 } else { 12.0 };
         let w = (widest + before + 16.0).max(by.w).max(120.0);
         let lines = all.iter().filter(|i| i.line).count() as f32;
-        let h = all.len() as f32 * t::ROW + lines * 9.0 + 8.0;
+        let head = if find { 36.0 } else { 0.0 };
+        let h = all.len().max(1) as f32 * t::ROW + lines * 9.0 + 8.0 + head;
         let [ww, wh] = self.input.size;
         let x = by.x.min(ww - w - 4.0).max(4.0);
         let y = if by.bottom() + h + 2.0 <= wh {
@@ -311,14 +184,23 @@ impl Ui {
             }
         }
         let mut lit_line = None;
-        let mut chosen = row.filter(|_| self.key("Return"));
+        let mut chosen = row
+            .or((find && !all.is_empty()).then_some(0))
+            .filter(|_| self.key("Return"));
         if self.moved() != [0.0; 2] {
             row = None;
         }
         self.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
+            let mut inner = area.inside(1.0);
+            if find {
+                ui.find_line(id.and("find"), inner.top(head).shrink(4.0, 4.0));
+            }
+            if all.is_empty() {
+                ui.centered(inner, "Nothing has this in its name", Face::Plain, t::BODY, t::TEXT_OFF);
+            }
             ui.group(id.and("menu"), Role::Menu, "", area, |ui| {
-                ui.scroll(id.and("menu"), area.inside(1.0), h - 2.0, |ui, top| {
+                ui.scroll(id.and("menu"), inner, h - 2.0 - head, |ui, top| {
                     let mut y = top + 3.0;
                     for (i, item) in all.iter().enumerate() {
                         if item.line {
@@ -374,6 +256,27 @@ impl Ui {
         chosen
     }
 
+    fn find_line(&mut self, id: Id, r: Rect) {
+        if !self.typing(id) {
+            let query = self.query().to_owned();
+            self.begin_typing(id, &query, true);
+        }
+        let how = TextField {
+            label: "Type to find",
+            face: Face::Plain,
+            lines: false,
+            framed: true,
+        };
+        match (self.text_field(id, r, "", how), &mut self.popup) {
+            (Some(Typed::Now(text)), Some(popup)) => {
+                (popup.query, popup.row) = (text, None);
+                self.again(0.0);
+            }
+            (Some(Typed::Back(_)), _) => self.shut(),
+            _ => {}
+        }
+    }
+
     /// A part whose inside is `height` high. `inside` gets where that starts, and draws only what [`Ui::clipped`] shows.
     pub fn scroll<R>(&mut self, id: Id, r: Rect, height: f32, inside: impl FnOnce(&mut Ui, f32) -> R) -> R {
         let most = (height - r.h).max(0.0);
@@ -392,8 +295,18 @@ impl Ui {
             by = by.clamp(0.0, most);
             lit = touch.hover || touch.down;
         }
+        self.scrollers.push((id, r));
         let did = self.within(r, |ui| inside(ui, r.y - by.round()));
+        self.scrollers.pop();
         if most > 0.0 {
+            // the middle button takes hold of the panel itself
+            if self.held(Button::Middle) && self.active.is_none_or(|a| a.0 == id) && r.has(self.start) {
+                if self.over(r) || self.active.is_some() {
+                    self.active = Some((id, Button::Middle));
+                }
+                by = (by - self.moved()[1]).clamp(0.0, most);
+                self.asks.cursor = Cursor::Grab;
+            }
             let wheel = self.wheel_over(r)[1];
             if wheel != 0.0 {
                 by = (by - wheel * 3.0 * t::ROW).clamp(0.0, most);

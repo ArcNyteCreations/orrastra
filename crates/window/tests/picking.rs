@@ -6,7 +6,7 @@ mod stage;
 use std::time::{Duration, Instant};
 
 use orrastra_core::State;
-use orrastra_scene::Scene;
+use orrastra_scene::{Name, Scene};
 use orrastra_ui::{Button, Event, Rect, rect};
 use stage::{Camera, Stage};
 
@@ -233,6 +233,43 @@ fn numbers_are_typed_while_dragging() {
     s.until(|_| true);
     let now = place(&s)[0].abs();
     assert!((now - 0.11).abs() < 1e-9, "{now}");
+    // a number without a unit is in what the scene shows
+    s.window.desk().run("set_units", [("length_unit", "cm".into())]);
+    s.until(|n| &*n.scene.units().length == "cm");
+    s.key("G");
+    s.key("Z");
+    s.write("25");
+    s.key("Return");
+    s.until(|_| true);
+    let now = place(&s)[2];
+    assert!((now - 0.25).abs() < 1e-9, "{now}");
+}
+
+/// A field that waits for an object gets the one that is clicked, and the pick stays as it is.
+#[test]
+fn a_field_takes_what_is_clicked() {
+    let mut s = Stage::new();
+    cubes(&mut s, &[[0.0, 0.0, 0.0], [0.0, 3.0, 0.0]]);
+    let now = s.now();
+    let ids: Vec<_> = now.scene.objects().iter().map(|(id, _)| id.clone()).collect();
+    let near = |id: &Name| now.scene.frame(id).unwrap().at[1] < 1.0;
+    let (parent, child) = if near(&ids[0]) {
+        (&ids[0], &ids[1])
+    } else {
+        (&ids[1], &ids[0])
+    };
+    s.window
+        .desk()
+        .run("select", [("objects", (&**child).into()), ("how", "new".into())]);
+    s.until(|n| *n.picked == [child.clone()]);
+    s.click_on("Filter settings");
+    s.write("parent");
+    s.until(|_| true);
+    s.click_on("Pick by Clicking");
+    let middle = view(&s).middle();
+    s.click(middle);
+    s.until(|n| n.scene.objects().get(child).unwrap().parent() == Some(parent));
+    assert_eq!(*s.now().picked, [child.clone()]);
 }
 
 #[test]

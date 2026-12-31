@@ -238,9 +238,9 @@ fn a_click_picks_what_is_seen() {
     let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
     let faces = scene(shape("box_mesh", "{}"), &PLACES);
     // seen without perspective, the middle of a big triangle must not come nearer than it is
-    let floor = {
-        let place = r#"{"location": [0, 0, -0.5], "scale": [100, 100, 1]}"#;
-        let mut floor = scene(shape("box_mesh", "{}"), &[place]);
+    let floor = |kind: &str, wide: f64| {
+        let place = format!(r#"{{"location": [0, 0, -0.5], "scale": [{wide}, {wide}, 1]}}"#);
+        let mut floor = scene(shape(kind, "{}"), &[&place]);
         floor.set_node("cube", shape("field_box", "{}"));
         for (i, [x, y]) in [[0.0, 0.0], [2.5, 1.0], [-2.0, 2.0], [1.0, -3.0]]
             .into_iter()
@@ -253,13 +253,17 @@ fn a_click_picks_what_is_seen() {
         floor
     };
     let hall = ([-10.0, 0.0, 1.5], [(26.0, false), (3.0, false), (26.0, true)]);
+    // and one that begins far behind the eye is there all the same
+    let close = ([0.0, 0.0, 0.3], [(2.0, true), (5.0, true), (12.0, true)]);
     let few = ([0.0, 0.0, 0.3], [(8.0, false), (4.0, false), (8.0, true)]);
     for (scene, many, (target, views)) in [
         (practice(), 2406, hall),
         (cut, 5, few),
         (cones, 5, few),
         (faces, 5, few),
-        (floor, 5, few),
+        (floor("box_mesh", 100.0), 5, few),
+        (floor("box_mesh", 1000.0), 5, close),
+        (floor("field_box", 1000.0), 5, close),
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
