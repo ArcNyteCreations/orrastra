@@ -364,6 +364,18 @@ impl Inside {
                     .choice(me, field, &s.name, &items, at)
                     .map(|i| Value::Text(all[i].clone()));
             }
+            Kind::Switches => {
+                let mut all = now.list().unwrap_or_default().to_vec();
+                let w = (field.w - 8.0) / 3.0;
+                for (i, name) in ["X", "Y", "Z"].into_iter().enumerate().take(all.len()) {
+                    let on = all[i] == Value::Bool(true);
+                    if ui.toggle(me.and(i), field.left(w), name, &format!("{} {name}", s.name), on) {
+                        all[i] = (!on).into();
+                        new = Some(Value::List(all.as_slice().into()));
+                    }
+                    field.left(4.0);
+                }
+            }
             _ if *s.id == *"graphics_card" => new = self.card_choice(ui, me, field, now.text().unwrap_or_default()),
             _ => {
                 let how = TextField {

@@ -696,6 +696,12 @@ impl Inside {
         }
         let here = self.here(ui).map(|h| h.1);
         let held = (ui.input.shift, ui.input.ctrl, ui.input.alt);
+        // where the middle button alone moves the view
+        let middle = |what: &str| match self.look.navigation.ways {
+            Ways::Blender => format!("   Middle: {what}"),
+            Ways::Max => "   Middle: move the view".into(),
+            _ => String::new(),
+        };
         match () {
             () if ui.menu_open() => {
                 "Click: take   Right: its key and help   Up, Down, Return: with the keys   Letters: find".into()
@@ -706,9 +712,14 @@ impl Inside {
                 format!("Click a key: change it   Right: menu   Escape: back to the scene{search}")
             }
             () if here == Some(Editor::View) => match held {
-                (true, ..) => "Left: add to the pick   Drag: add a box   Middle: move the view".into(),
-                (_, true, _) => "Left: pick or drop   Middle: zoom".into(),
-                (_, _, true) => "Left: turn the view".into(),
+                (_, ctrl, true) => match self.look.navigation.ways {
+                    Ways::Blender => "Left, Middle: turn   with Shift: move the view   with Ctrl: zoom".into(),
+                    Ways::Max if ctrl => "Middle: zoom".into(),
+                    Ways::Max => "Middle: turn   with Ctrl: zoom".into(),
+                    _ => "Left: turn   Middle: move the view   Right: zoom".into(),
+                },
+                (true, ..) => format!("Left: add to the pick   Drag: add a box{}", middle("move the view")),
+                (_, true, _) => format!("Left: pick or drop{}", middle("zoom")),
                 _ => {
                     let tools = with(&[
                         ("move", "move"),
@@ -717,7 +728,12 @@ impl Inside {
                         ("add", "add_menu"),
                         ("sides", "view_pie"),
                     ]);
-                    format!("Left: pick, drag a box   Middle: turn   Wheel: zoom   Right: menu{tools}")
+                    let turns = match self.look.navigation.ways {
+                        Ways::Blender => "Middle: turn",
+                        Ways::Max => "Middle: move   Alt+Middle: turn",
+                        Ways::Maya | Ways::Houdini => "Alt+Left: turn   Alt+Middle: move",
+                    };
+                    format!("Left: pick, drag a box   {turns}   Wheel: zoom   Right: menu{tools}")
                 }
             },
             () if here == Some(Editor::Nodes) => match held {

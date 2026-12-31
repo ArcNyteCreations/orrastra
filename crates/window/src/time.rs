@@ -76,7 +76,7 @@ impl Inside {
             };
             let look = self.now.scene.top("window").and_then(|w| w.map()?.map("look"));
             let frame = look.and_then(|l| l.get("frame")?.number()).filter(|f| f.abs() < 1e6);
-            (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("load_ui")), false);
+            (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("scene_views")), false);
         }
         let scene = &self.now.scene;
         let ([first, last], fps) = (scene.frames(), scene.fps().max(1e-3));

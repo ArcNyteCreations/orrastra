@@ -33,8 +33,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Ask, Command, Desk, Editor, Job, Look, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where,
-    command, commands, plain_name,
+    Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Reading, Run, Speeds, State, Tool, Urgency,
+    Ways, Where, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
@@ -395,6 +395,7 @@ impl Window {
             inside: Inside {
                 look: Look {
                     tools: layout.tools,
+                    navigation: Navigation::of(&desk.preferences()),
                     ..Look::default()
                 },
                 window: 0,
@@ -755,7 +756,11 @@ impl Inside {
     }
 
     fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
-        self.chosen = self.desk.preferences();
+        let chosen = self.desk.preferences();
+        if !Arc::ptr_eq(&chosen, &self.chosen) {
+            self.look.navigation = Navigation::of(&chosen);
+            self.chosen = chosen;
+        }
         ui.tips = self.chosen.is("tooltips");
         self.over = None;
         let now = self.desk.now();
@@ -974,7 +979,9 @@ impl Inside {
             (id, _) if self.go_script(id) => ui.again(0.0),
             (_, Run::Window(run)) if command.inputs.is_empty() => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
+                let before = self.look.navigation;
                 run(&mut self.look, &args);
+                self.desk.prefer(self.look.navigation.changes(&before));
                 ui.again(0.0);
             }
             ("adjust_last", _) => {
