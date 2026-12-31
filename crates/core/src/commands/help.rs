@@ -96,12 +96,12 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "bug crash error trace driver version",
+            words: "bug crash error trace driver version performance log slow cpu gpu",
             ..plain(
                 "copy_report",
                 "Copy Report",
                 ("Help", 2),
-                "Copies what someone who looks for a mistake needs: version, graphics card and the last messages. Nothing is sent",
+                "Copies what someone who looks for a mistake needs: version, graphics card, the last messages and how busy the PC was. Nothing is sent",
                 window(|l, _| l.opens = Some(Opens::Report)),
             )
         },

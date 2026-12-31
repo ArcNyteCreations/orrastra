@@ -89,6 +89,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Job>> {
 
 fn run(job: Job) -> Result<bool> {
     let desk = Desk::open_in(Folders::usual(), job.start, || {});
+    desk.log_performance(None);
     let said = desk.python().hear();
     let printer = std::thread::spawn(move || {
         for line in said {
