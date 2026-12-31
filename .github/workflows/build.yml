@@ -189,9 +189,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: shapes
-            crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
+          - part: shapes  # as the view draws them
+            crates: -p orrastra-view
             later: -- --skip the_picture_engine
+          - part: field
+            crates: -p orrastra-field -p orrastra-cutting
           - part: window
             crates: -p orrastra-window --lib --test 'w*'
           - part: panels  # every other file of the window's tests
