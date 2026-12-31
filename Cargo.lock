@@ -2985,6 +2985,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "orrastra-core",
+ "orrastra-cutting",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-gpu",
