@@ -22,8 +22,8 @@ pub struct Page {
     catches: Option<Catch>,
     /// Why the key that was pressed can't be one.
     why: String,
-    /// The command that gets a key, its place among the command's, the key, and who has it.
-    clash: Option<(&'static Command, usize, String, &'static Command)>,
+    /// The command that gets a key, its place among the command's, the key, and all that have it.
+    clash: Option<(&'static Command, usize, String, Vec<&'static Command>)>,
     resets: Option<Reset>,
 }
 
@@ -579,8 +579,8 @@ impl Inside {
                         self.desk.prefer([change]);
                         return ui.shut();
                     }
-                    Ok(Err(other)) => {
-                        self.page.clash = Some((command, place, key, other));
+                    Ok(Err(owners)) => {
+                        self.page.clash = Some((command, place, key, owners));
                         return ui.open(Id::of("key clash"), Rect::default());
                     }
                     Err(e) => self.page.why = e.to_string(),
@@ -628,23 +628,32 @@ impl Inside {
             self.page.clash = None;
             return;
         }
-        let Some((to, place, key, other)) = &self.page.clash else {
+        let Some((to, place, key, owners)) = &self.page.clash else {
             return;
         };
-        let (to, other) = (*to, *other);
+        let called = |all: &[&Command]| all.iter().map(|c| plain_name(c)).collect::<Vec<_>>().join(" and ");
         let old = self.chosen.keys(to).get(*place).cloned().unwrap_or_default();
-        let area = middle(whole, 500.0, 128.0);
+        let (gets, loses): (Vec<&Command>, Vec<&Command>) =
+            owners.iter().partition(|c| self.chosen.gets_old(c, to, &old));
+        let mut then = vec![format!("{} has it then", plain_name(to))];
+        if !gets.is_empty() {
+            let get = if gets.len() == 1 { "gets" } else { "get" };
+            then.push(format!("{} {get} {old}", called(&gets)));
+        }
+        if !loses.is_empty() {
+            let lose = if loses.len() == 1 { "loses" } else { "lose" };
+            then.push(format!("{} {lose} it", called(&loses)));
+        }
+        let does = if gets.is_empty() { "Take It" } else { "Swap" };
+        let title = format!("{key} is the key of {}", called(owners));
+        let lines = wrapped(ui, &(then.join(", ") + "."), 480.0);
+        let area = middle(whole, 500.0, 104.0 + 24.0 * lines.len() as f32);
         let mut swap = None;
         ui.above(area, |ui| {
-            let mut inner = head(ui, area, &format!("{key} is the key of {}", plain_name(other)));
-            let (text, does) = match &*old {
-                "" => (
-                    format!("{} has it then, and {} loses it.", plain_name(to), plain_name(other)),
-                    "Take It",
-                ),
-                old => (format!("Swapped, {} gets {old}.", plain_name(other)), "Swap"),
-            };
-            ui.label(inner.top(24.0), &text, Face::Plain, t::BODY, t::TEXT_FAINT);
+            let mut inner = head(ui, area, &title);
+            for line in &lines {
+                ui.label(inner.top(24.0), line, Face::Plain, t::BODY, t::TEXT_FAINT);
+            }
             let mut row = inner.cut_bottom(30.0);
             for (name, yes) in [(does, true), ("Cancel", false)] {
                 if ui.button(id.and(yes), row.cut_right(100.0), name, yes) {
@@ -654,7 +663,7 @@ impl Inside {
             }
         });
         if swap == Some(true) {
-            self.desk.prefer(self.chosen.swap(to, *place, key, other));
+            self.desk.prefer(self.chosen.swap(to, *place, key));
         }
         if swap.is_some() {
             ui.shut();

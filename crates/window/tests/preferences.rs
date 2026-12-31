@@ -281,7 +281,7 @@ fn all_of_it_is_drawn() {
     camera.save(&mut s, "keys");
     s.click_on("Ctrl+N");
     camera.save(&mut s, "press a key");
-    s.key("Ctrl+O");
+    s.key("X"); // two tools have it
     camera.save(&mut s, "clash");
     s.key("Escape");
     s.key("Escape");

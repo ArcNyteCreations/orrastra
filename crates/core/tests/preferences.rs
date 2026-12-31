@@ -51,7 +51,7 @@ fn bind(desk: &Desk, id: &str, key: &str) {
     let (now, command) = (desk.preferences(), command(id).unwrap());
     match now.bind(command, 0, key).unwrap() {
         Ok(change) => desk.prefer([change]),
-        Err(other) => desk.prefer(now.swap(command, 0, key, other)),
+        Err(_) => desk.prefer(now.swap(command, 0, key)),
     }
 }
 
@@ -163,11 +163,11 @@ fn one_key_never_means_two_things_in_one_place() {
     let desk = Desk::open(|| {});
     let (cube, hide) = (command("add_cube").unwrap(), command("frame_all").unwrap());
     let now = desk.preferences();
-    let Err(other) = now.bind(cube, 0, "Home").unwrap() else {
+    let Err(others) = now.bind(cube, 0, "Home").unwrap() else {
         panic!("it was given twice");
     };
-    assert_eq!(other.id, hide.id);
-    desk.prefer(now.swap(cube, 0, "Home", other));
+    assert_eq!(others.iter().map(|c| c.id).collect::<Vec<_>>(), [hide.id]);
+    desk.prefer(now.swap(cube, 0, "Home"));
     let now = desk.preferences();
     assert_eq!((now.key(cube), now.key(hide)), ("Home", ""));
     assert_eq!(now.with_key("Home").map(|c| c.id).collect::<Vec<_>>(), ["add_cube"]);
@@ -175,7 +175,7 @@ fn one_key_never_means_two_things_in_one_place() {
     let taken = Preferences::default().bind(cube, 0, "Ctrl+Shift+F12").unwrap();
     desk.prefer([
         PreferenceChange::All(Default::default()),
-        taken.unwrap_or_else(|c| panic!("{} has it", c.id)),
+        taken.unwrap_or_else(|c| panic!("{} has it", c[0].id)),
     ]);
     assert_eq!(desk.preferences().key(hide), "Home");
     for wrong in ["Escape", "Tab", "Return", "Shift+Shift", "Ctrl+", "Hyper+X"] {
@@ -188,6 +188,30 @@ fn one_key_never_means_two_things_in_one_place() {
             assert!(matches!(did, Ok(Ok(_))), "{key} of {}", c.id);
         }
     }
+}
+
+#[test]
+fn a_key_of_two_places_is_taken_from_both() {
+    let desk = Desk::open(|| {});
+    // the node editor's Delete is one the person changed, and still has X
+    let nodes = command("delete_nodes").unwrap();
+    desk.prefer([desk.preferences().bind(nodes, 2, "F6").unwrap().ok().unwrap()]);
+    let anywhere = command("preferences").unwrap();
+    let now = desk.preferences();
+    let had = now.key(anywhere).to_owned();
+    let owners = now.bind(anywhere, 0, "X").unwrap().unwrap_err();
+    assert_eq!(owners.len(), 2);
+    desk.prefer(now.swap(anywhere, 0, "X"));
+    let now = desk.preferences();
+    assert_eq!(now.with_key("X").map(|c| c.id).collect::<Vec<_>>(), ["preferences"]);
+    for c in owners {
+        assert_eq!(now.key(c), had, "both can have what it gave up");
+    }
+    // back into one place only: the other keeps the key that works everywhere there
+    desk.prefer(now.swap(command("delete").unwrap(), 0, "X"));
+    let now = desk.preferences();
+    assert_eq!((key(&now, "delete"), now.key(anywhere)), ("X", ""));
+    assert_eq!(key(&now, "delete_nodes"), had);
 }
 
 #[test]

@@ -271,12 +271,19 @@ impl Preferences {
     }
 
     /// What has to change so that this place among the command's keys holds this one: `""` takes a key away. Refuses in words
-    /// what can't be one, and gives the command that has the key already.
-    pub fn bind(&self, to: &Command, place: usize, key: &str) -> Result<Result<PreferenceChange, &'static Command>> {
+    /// what can't be one, and gives the commands that have the key already: two can, in
+    /// different places, when this one works in both.
+    pub fn bind(
+        &self,
+        to: &Command,
+        place: usize,
+        key: &str,
+    ) -> Result<Result<PreferenceChange, Vec<&'static Command>>> {
         if !key.is_empty() {
             can_be_key(key)?;
-            if let Some(other) = self.owner(key, to) {
-                return Ok(Err(other));
+            let owners: Vec<_> = self.owners(key, to).collect();
+            if !owners.is_empty() {
+                return Ok(Err(owners));
             }
         }
         let mut keys = self.keys(to).to_vec();
@@ -288,20 +295,26 @@ impl Preferences {
         Ok(Ok(self.with_keys(to, keys)))
     }
 
-    /// The same when another command has the key: that one gets what stood in this place before.
-    pub fn swap(&self, to: &Command, place: usize, key: &str, other: &Command) -> Vec<PreferenceChange> {
-        let old = self.keys(to).get(place).cloned().unwrap_or_default();
-        let keys = self.keys(other).iter().map(|k| match **k == *key {
-            true => old.clone(),
-            false => k.clone(),
-        });
-        let taken = self.with_keys(other, keys.collect());
+    /// The same when others have the key: each gets what stood in this place before, where nothing else has that.
+    pub fn swap(&self, to: &Command, place: usize, key: &str) -> Vec<PreferenceChange> {
         let mut mine = self.keys(to).to_vec();
         if mine.len() <= place {
             mine.resize(place + 1, "".into());
         }
-        mine[place] = key.into();
-        vec![taken, self.with_keys(to, mine)]
+        let old = std::mem::replace(&mut mine[place], key.into());
+        let mut changes = vec![];
+        for other in self.owners(key, to) {
+            let gets = if self.gets_old(other, to, &old) { &*old } else { "" };
+            let keys = self.keys(other).iter().map(|k| if **k == *key { gets } else { k });
+            changes.push(self.with_keys(other, keys.map(Name::from).collect()));
+        }
+        changes.push(self.with_keys(to, mine));
+        changes
+    }
+
+    /// Whether a command can have the key that another one gives up.
+    pub fn gets_old(&self, command: &Command, from: &Command, old: &str) -> bool {
+        !old.is_empty() && self.owners(old, command).all(|c| c.id == from.id)
     }
 
     fn with_keys(&self, of: &Command, mut keys: Vec<Name>) -> PreferenceChange {
@@ -313,11 +326,11 @@ impl Preferences {
         PreferenceChange::Set(Kept::Keys, of.id.into(), keys)
     }
 
-    /// The command that answers to this key where `but` does.
-    fn owner(&self, key: &str, but: &Command) -> Option<&'static Command> {
+    /// The other commands that answer to this key where this one does.
+    fn owners(&self, key: &str, but: &Command) -> impl Iterator<Item = &'static Command> {
         let there = |c: &&Command| c.id != but.id && meet(c.at, but.at);
-        let mut all = commands().iter().filter(there);
-        all.find(|c| self.keys(c).iter().any(|k| **k == *key))
+        let has = |c: &&Command| self.keys(c).iter().any(|k| **k == *key);
+        commands().iter().filter(move |c| there(c) && has(c))
     }
 
     /// What a person can call the commands with this key.
