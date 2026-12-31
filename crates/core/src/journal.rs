@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -505,8 +505,9 @@ impl Writer {
             number,
             file: Arc::new(
                 File::options()
-                    .append(true)
+                    .write(true) // Windows cuts no file off that is open for adding only
                     .create(true)
+                    .truncate(true) // there is one only when starting it failed before
                     .open(folder.join(format!("journal-{number}")))?,
             ),
             before: vec![],
@@ -597,7 +598,9 @@ impl Writer {
         let fresh = path.with_extension("part");
         fs::write(&fresh, &text)?;
         fs::rename(&fresh, &path)?;
-        let file = Arc::new(OpenOptions::new().append(true).open(&path)?);
+        let mut file = OpenOptions::new().write(true).open(&path)?;
+        file.seek(SeekFrom::End(0))?;
+        let file = Arc::new(file);
         let old = std::mem::replace(&mut open.file, file);
         open.before.push(old);
         (open.number, open.session.last) = (next, next);
@@ -739,12 +742,14 @@ impl Open {
 
     /// Adds a line, whole or not at all.
     fn put(&mut self, what: Map) -> io::Result<()> {
+        let mut file = &*self.file;
         if self.torn {
-            self.file.set_len(self.good)?;
+            file.set_len(self.good)?;
+            file.seek(SeekFrom::Start(self.good))?;
         }
         let text = line(what);
         self.torn = true;
-        self.file.write_all(text.as_bytes())?;
+        file.write_all(text.as_bytes())?;
         self.torn = false;
         self.good += text.len() as u64;
         self.written += text.len() as u64;

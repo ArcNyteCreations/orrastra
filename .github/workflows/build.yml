@@ -118,7 +118,7 @@ jobs:
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
-          cargo test --locked ${{ matrix.crates }}
+          cargo test --locked --no-fail-fast ${{ matrix.crates }}  # so one run says all that Windows does otherwise
 
   # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
   linux:

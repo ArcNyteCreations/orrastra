@@ -168,7 +168,8 @@ pub(crate) fn others(root: &Path, file: &Path, mine: Option<&Path>) -> bool {
 pub(crate) fn lock(folder: &Path) -> Option<File> {
     let file = OpenOptions::new()
         .create(true)
-        .append(true)
+        .truncate(false)
+        .write(true) // Windows locks no file that is open for adding only
         .open(folder.join("lock"))
         .ok()?;
     match file.try_lock() {
