@@ -39,7 +39,7 @@ pub fn way(a: &Turn, v: V3) -> V3 {
 }
 
 /// The way across two others.
-pub(crate) fn across(a: V3, b: V3) -> V3 {
+pub fn across(a: V3, b: V3) -> V3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -47,7 +47,7 @@ pub(crate) fn across(a: V3, b: V3) -> V3 {
     ]
 }
 
-pub(crate) fn dot(a: V3, b: V3) -> f64 {
+pub fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -55,6 +55,23 @@ pub(crate) fn dot(a: V3, b: V3) -> f64 {
 pub fn unit(a: V3) -> Option<V3> {
     let long = dot(a, a).sqrt();
     (long > 1e-12).then(|| a.map(|x| x / long))
+}
+
+/// The shortest turn from one way to another, both of length 1.
+pub fn onto(from: V3, to: V3) -> Turn {
+    let half = unit(plus(from, to)).unwrap_or_else(|| {
+        // half a turn, about any way across
+        let least = (0..3)
+            .min_by(|a, b| from[*a].abs().total_cmp(&from[*b].abs()))
+            .unwrap_or(0);
+        let one = std::array::from_fn(|i| f64::from(u8::from(i == least)));
+        unit(across(from, one)).unwrap_or(from)
+    });
+    // two mirrors make a turn: across the first way, then across the one halfway
+    let mirror = |n: V3| -> Turn {
+        std::array::from_fn(|r| std::array::from_fn(|c| f64::from(u8::from(r == c)) - 2.0 * n[r] * n[c]))
+    };
+    after(&mirror(half), &mirror(from))
 }
 
 pub fn flipped(a: &Turn) -> Turn {

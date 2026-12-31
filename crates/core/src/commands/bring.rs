@@ -232,10 +232,18 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
     if piece.ids().is_empty() {
         bail!("There is nothing in it");
     }
+    let had: std::collections::HashSet<Name> = edit.state.scene.materials().iter().map(|(id, _)| id.clone()).collect();
     let piece = edit.scene().take_in(piece);
     let ids = piece.ids();
     let new: HashMap<Name, Name> = ids.into_iter().map(|id| Ok((id, edit.id()?))).collect::<Result<_>>()?;
     let piece = piece.with_ids(&new);
+    let materials = edit.state.scene.materials().iter();
+    let came: Vec<_> = materials
+        .filter(|(id, _)| !had.contains(*id))
+        .map(|(id, m)| (id.clone(), m.with_nodes(&new)))
+        .collect();
+    came.into_iter()
+        .for_each(|(id, material)| edit.put_material(&id, material));
 
     for (id, action) in piece.actions().in_order() {
         edit.put_action(id, action.as_ref().clone());

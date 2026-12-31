@@ -1466,7 +1466,8 @@ fn things_go_to_the_engine_with_their_materials() {
     object.set("material", "gold".into());
     scene.set_object("mesh", object);
     let (parts, _) = made(&desk, &scene, &Parts::default());
-    let subject = parts.subject(&scene).unwrap();
+    let (subject, wrong) = parts.subject(&scene, &desk.engine().results("view")).unwrap();
+    assert_eq!(wrong, [""; 0]);
     let of = |object: &str| {
         let mut all: Vec<(f64, [f32; 3])> = vec![];
         for thing in &subject.things {
@@ -1490,4 +1491,105 @@ fn things_go_to_the_engine_with_their_materials() {
     }
     assert_eq!(of("lost"), tagged, "one that is gone counts as none");
     assert_eq!(subject.materials.len(), 3, "each once");
+}
+
+/// Nodes say how a material looks: numbers alone stay numbers, one surface needs no mixture, and what can't be drawn is told.
+#[test]
+fn nodes_say_how_a_material_looks() {
+    use orrastra_render::{Look, Slot};
+    use orrastra_scene::{DISPLACEMENT, Material, SURFACE, matter};
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    let mut add = |id: &str, kind: &str, settings: &[(&str, Value)]| {
+        let settings = settings.iter().map(|(n, v)| ((*n).into(), v.clone())).collect();
+        scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
+    };
+    add("box", "field_box", &[]);
+    add(
+        "red",
+        "look_surface",
+        &[("colour", [0.5, 0.0, 0.0].into()), ("metallic", 1.0.into())],
+    );
+    add("glass", "look_lobe", &[("kind", "glass".into())]);
+    add("half", "look_mix", &[("factor", 0.25.into())]);
+    add("place", "value_position", &[]);
+    add("later", "look_seen", &[]);
+    for (from, out, to, into) in [("red", "shader", "half", "a"), ("glass", "shader", "half", "b")] {
+        scene.add_wire(Wire::new(from, out, to, into));
+    }
+    let position = scene.kind_of("value_position").unwrap().outputs[0].id.clone();
+    let mut give = |id: &str, feeds: &[(&str, &str, &str)]| {
+        let mut material = Material::new(id, matter("gold").unwrap());
+        feeds
+            .iter()
+            .for_each(|(to, node, out)| material.feed(to, Some((node, out))));
+        scene.set_material(id, Some(material));
+        let mut object = Object::new(id, Some("box"));
+        object.set("material", id.into());
+        scene.set_object(id, object);
+    };
+    give("one", &[(SURFACE, "red", "shader")]);
+    give("two", &[(SURFACE, "half", "shader")]);
+    give(
+        "moved",
+        &[
+            (DISPLACEMENT, "place", &position),
+            ("principled.roughness", "place", &position),
+        ],
+    );
+    give("gone", &[(SURFACE, "nowhere", "shader")]);
+    give("not yet", &[(SURFACE, "later", "shader")]);
+    // the red one is inside of an asset
+    let mut edit = Edit::new(State {
+        scene,
+        ..State::default()
+    });
+    for (id, param, value) in [("group_nodes", "nodes", "red"), ("create_asset", "name", "Red")] {
+        let args: Args = [(param.into(), Value::from(value))].into_iter().collect();
+        change(&mut edit, id, &command(id).unwrap().ready(&args)).unwrap();
+    }
+    let scene = edit.state.scene;
+    assert!(scene.nodes().get("red").is_none());
+
+    let (parts, _) = made(&desk, &scene, &Parts::default());
+    let (engine, time) = (desk.engine(), Time::first(&scene));
+    engine.want("picture", 1, &scene, time, Urgency::View, move |scene| {
+        Parts::default().looks(scene, time)
+    });
+    let results = loop {
+        let results = engine.results("picture");
+        if results.done && results.version == 1 {
+            break results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let (subject, wrong) = parts.subject(&scene, &results).unwrap();
+    let of = |id: &str| {
+        let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
+        subject.materials[thing.unwrap().material as usize].clone()
+    };
+    let Look::Principled(red) = of("one").look else {
+        panic!()
+    };
+    assert_eq!(
+        (red.base_color, red.metallic, red.roughness),
+        ([0.5, 0.0, 0.0], 1.0, 0.5)
+    );
+    assert!(of("one").given.is_empty() && of("one").mixture.is_none());
+    let shares = of("two").mixture.unwrap().parts;
+    let shares: Vec<_> = shares.iter().map(|p| p.much.everywhere().unwrap()[0]).collect();
+    assert_eq!(shares, [0.75, 0.25 * 0.8], "the glass is a bit grey by itself");
+    let moved = of("moved");
+    assert_eq!(moved.given.len(), 4, "a number and a way");
+    assert!(
+        [Slot::ROUGHNESS, Slot::NORMAL]
+            .iter()
+            .all(|slot| moved.given.iter().any(|(s, _)| s == slot))
+    );
+    let Look::Principled(gold) = of("gone").look else {
+        panic!()
+    };
+    assert_eq!(gold.metallic, 1.0, "a node that is gone is as if nothing was wired");
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    assert!(wrong[0].starts_with("not yet: "), "{wrong:?}");
 }

@@ -20,6 +20,7 @@ mod picture;
 mod pieces;
 mod radial;
 pub mod random;
+mod reader;
 mod record;
 mod row_math;
 mod rows;
@@ -30,18 +31,19 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_jobs::Job;
-use orrastra_store::Store;
+use orrastra_store::{Block, Store};
 
 pub use bits::Bits;
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
-pub use evaluator::{Evaluator, Numbers};
-pub use formula::{Compare, Formula, Math, MathTwo, ValueKind, angles_of, from_angles, rows_of};
+pub use evaluator::{Evaluator, Line, Numbers, Source, What};
+pub use formula::{Compare, Formula, Math, MathTwo, Shared, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use held::{Edges, Held};
 pub use lines::{Between, Lines};
 pub use look::{First, Here, Loaded, Look};
 pub use one_copy::CopyChange;
 pub use picture::{Dots, Picture, Wrap, light};
+pub use reader::Reader;
 pub use record::MOST_LEVELS;
 pub use row_math::{BitMath, RowMath, Stretch, VoronoiPart};
 pub use rows::{Ids, Rows, mixed_id};
@@ -60,5 +62,14 @@ impl Bench {
     pub fn needs(&self, bytes: u64) -> Result<()> {
         self.job.needs(bytes)?;
         self.store.make_room()
+    }
+
+    /// Keeps a result for the next time, see [`Store::keep`], on all threads that are free: one alone can't keep up with the
+    /// others in a large scene. What was written stays when the job is stopped, so the next one goes on from there.
+    pub fn keep(&self, key: &[u8; 32], record: &[u8], blocks: Vec<Block>) -> Result<()> {
+        let (store, blocks) = (self.store.clone(), Arc::new(blocks));
+        let all = blocks.clone();
+        self.job.share(all.len(), move |i| store.write(&all[i]))?;
+        self.store.keep(key, record, blocks.iter())
     }
 }

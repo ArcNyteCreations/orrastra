@@ -3,9 +3,10 @@
 
 mod stage;
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Args, Desk, Preferences};
+use orrastra_core::{Args, Desk, Job, Preferences, Urgency};
 use orrastra_scene::Value;
 use orrastra_ui::{Button, Event};
 use orrastra_window::Window;
@@ -214,6 +215,43 @@ fn walking_goes_and_escape_comes_back() {
     assert_eq!(s.now().picked.len(), 1, "the click that ends it picks nothing");
     s.key("Shift+Home");
     assert_eq!(s.window.look().view().camera, was);
+}
+
+/// In a town the jump never came: what is ahead was only known a picture later.
+#[test]
+fn a_jump_while_walking_comes_also_when_the_way_is_found_late() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    s.key("Shift+`");
+    s.until(|_| true);
+    let was = s.window.look().view().camera.eye();
+    let (goes_on, waits) = std::sync::mpsc::channel::<()>();
+    let waits = Arc::new(Mutex::new(waits));
+    let jobs = s.window.desk().jobs().clone();
+    for _ in 0..jobs.threads() + 2 {
+        let waits = waits.clone();
+        let wait = move |_: &Arc<Job>| {
+            let _ = waits.lock().unwrap().recv();
+            Ok(())
+        };
+        jobs.start("", "Wait", Urgency::ALL[0], wait, |_| {});
+    }
+    s.key("Space");
+    let far = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
+    assert!(
+        far(s.window.look().view().camera.eye(), was) < 1e-9,
+        "nobody could look yet"
+    );
+    drop(goes_on);
+    s.until(|_| true);
+    let is = s.window.look().view().camera.eye();
+    let above = is[2] - 1.6; // where the feet are
+    assert!(
+        is.map(f64::abs)[..2].iter().all(|x| *x < 1.1) && above.abs() < 1.1,
+        "{is:?}"
+    );
 }
 
 /// Every view is drawn, with all that can lie over it. To look at with ORRASTRA_PICTURES.

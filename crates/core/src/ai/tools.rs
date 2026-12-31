@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::{Time, at, places};
-use orrastra_scene::{Map, Name, Node, Object, Places, Scene, Value, kinds};
+use orrastra_scene::{Map, Name, Node, Object, Places, Scene, Value, base64, kinds};
 
 use super::{Ai, Changes, Said, Shot};
 use crate::commands::{Does, commands, find_node, find_object, help, takes};
@@ -514,18 +514,4 @@ fn search_tools(args: &Map) -> Said {
         "{like}{}{more}\nSearch for an id alone to read what it takes.",
         lines.join("\n")
     ))
-}
-
-/// Bytes as text, the way pictures go through MCP.
-fn base64(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for three in bytes.chunks(3) {
-        let whole = (0..3).fold(0, |all, i| all << 8 | u32::from(three.get(i).copied().unwrap_or(0)));
-        for i in 0..4 {
-            let letter = LETTERS[(whole >> (18 - 6 * i) & 63) as usize] as char;
-            text.push(if i > three.len() { '=' } else { letter });
-        }
-    }
-    text
 }
