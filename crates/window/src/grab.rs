@@ -344,6 +344,7 @@ fn found_of(part: &Part, one: Reached) -> Found {
                 on: one.on,
                 rest: one.rest,
                 at: one.at,
+                axes: Some(one.axes),
             },
             radius: one.radius,
         })),
