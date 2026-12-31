@@ -46,7 +46,7 @@ impl<T> Twice<T> {
 /// Enough for a picture of one step from the eye.
 pub(crate) struct First {
     /// For the shapes, see [`crate::recipes::Recipes`].
-    pub sorting: Arc<[Compute; 2]>,
+    pub sorting: Arc<[Compute; 4]>,
     glance: Twice<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
@@ -62,17 +62,20 @@ pub(crate) struct Rest {
 impl First {
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
-        let [glance, take, cut, screen] = side_by_side(
+        let [take, cut, share, settle] = recipes::PROGRAMS;
+        let [glance, screen, take, cut, share, settle] = side_by_side(
             card,
             [
                 (by(card, own, false), "glance"),
-                (recipes::CODE, "take_blocks"),
-                (recipes::CODE, "cut_up"),
                 (SCREEN, "screen"),
+                take,
+                cut,
+                share,
+                settle,
             ],
         )?;
         Ok(First {
-            sorting: Arc::new([take, cut]),
+            sorting: Arc::new([take, cut, share, settle]),
             glance: Twice([glance.into(), OnceLock::new()]),
             screen: Arc::new(screen),
         })

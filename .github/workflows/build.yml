@@ -234,7 +234,7 @@ jobs:
           # two such cards. A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip triangles'
           - part: render formulas  # materials made with nodes have programs of their own, which are longer
             crates: -p orrastra-render --test pictures
             later: '-- no_material_stops the_same_picture_whatever'
@@ -245,6 +245,10 @@ jobs:
           - part: render checks
             crates: -p orrastra-render --test pictures
             later: '-- checks:: on_another_card'
+            pack: render
+          - part: render triangles
+            crates: -p orrastra-render --test pictures
+            later: triangles
             pack: render
           - part: render thread
             crates: -p orrastra-render --test pictures
@@ -258,14 +262,14 @@ jobs:
           # most. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip cuts_and --skip a_region --skip killed_again --skip pause_stop'
+            later: '-- --skip cuts_and --skip a_region_and --skip a_simulation_is --skip killed_again --skip pause_stop'
           - part: files cameras
             crates: -p orrastra-output --test finals
             later: cuts_and
             pack: files
           - part: files region
             crates: -p orrastra-output --test finals
-            later: a_region
+            later: '-- a_region_and a_simulation_is'
             pack: files
           - part: files killed
             crates: -p orrastra-output --test finals
