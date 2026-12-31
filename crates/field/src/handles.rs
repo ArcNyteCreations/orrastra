@@ -7,7 +7,7 @@
 
 mod net;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -113,6 +113,12 @@ pub struct Course {
 impl Course {
     pub fn is_straight(&self) -> bool {
         self.ends.is_some() && self.center.is_none() && self.line.len() == 2
+    }
+
+    /// Of a circle, or a part of one: two ways from its center to places on it, not along each other.
+    pub fn arms(&self) -> Option<[P3; 2]> {
+        let center = self.center?;
+        Some([0, self.line.len() / 3].map(|i| sub(self.line[i], center)))
     }
 }
 
@@ -639,6 +645,38 @@ impl Twin {
         let there = find.forth(&side.route, own)?;
         let at = find.meet(&[side], there, self.real.long())?;
         (self.real.probe().value(at) > -find.fine).then_some(at)
+    }
+
+    /// Of a round wall: the middle of what it goes round, as far as the wall is seen there, and the way that goes, of length 1. None
+    /// for anything else.
+    pub fn axis(&self, face: &Reached) -> Option<[P3; 2]> {
+        let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
+        let find = self.finder(1e-6 * self.real.long());
+        let ([low, high], line) = self.real.leaf(&side.route).axis(side.side, face.rest)?;
+        let there = |p: P3| find.forth(&side.route, p);
+        let (a, b) = (there(low)?, there(high)?);
+        let along = |[a, b]: [P3; 2], s: f64| add(a, scale(sub(b, a), s));
+        // a drill sticks out of what it cut, so go by what is left of its wall
+        let probe = RefCell::new(self.real.probe());
+        let seen = line.and_then(|[low, high]| {
+            let line = [there(low)?, there(high)?];
+            let whole = sub(line[1], line[0]);
+            let start = dot(sub(face.at, line[0]), whole) / dot(whole, whole);
+            let on = |s: f64| (0.0..=1.0).contains(&s) && probe.borrow_mut().value(along(line, s)).abs() <= find.fine;
+            let end = |way: f64| {
+                let (mut far, mut step) = (start, 1.0 / 256.0);
+                while step > 1e-9 {
+                    if on(far + way * step) {
+                        far += way * step
+                    } else {
+                        step *= 0.5
+                    }
+                }
+                far
+            };
+            on(start).then(|| 0.5 * (end(-1.0) + end(1.0)))
+        });
+        Some([along([a, b], seen.unwrap_or(0.5)), unit(sub(b, a))])
     }
 }
 

@@ -454,6 +454,117 @@ fn a_late_answer_changes_nothing_newer() {
     assert!(now.parts.is_empty() && now.picked.is_empty(), "the cube is gone");
 }
 
+/// The origin goes onto what is picked, with its axes along it: in the middle of a hole, although the drill sticks out, and under an
+/// object that is turned, mirrored and sized unevenly.
+#[test]
+fn an_origin_goes_to_what_is_picked() {
+    let desk = Desk::open(|| {});
+    let code = r#"
+app.add_cylinder()
+drill = next(iter(app.get_nodes()))
+app.set_node_param(node=drill, param="center", value=[0.25, 0, 0.3])
+app.set_node_param(node=drill, param="radius", value=0.1)
+app.set_node_param(node=drill, param="height", value=3)
+app.add_cube()
+app.select(objects="Cylinder,Cube")
+app.cut()
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    done(&desk);
+    assert_eq!(desk.now().scene.objects().len(), 1, "{:?}", desk.python().log());
+    let cube = desk.now().scene.objects().iter().next().unwrap().0.clone();
+    for (param, value) in [
+        ("location", [1.0, 2.0, 3.0]),
+        ("rotation", [20.0, 30.0, 40.0]),
+        ("scale", [2.0, -1.0, 0.5]),
+    ] {
+        desk.run(
+            "set_object_param",
+            [
+                ("object", Value::Text(cube.clone())),
+                ("param", param.into()),
+                ("value", value.into()),
+            ],
+        );
+    }
+    done(&desk);
+    shown(&desk);
+    let place = |frame: bool| {
+        let now = desk.now();
+        let mut places = orrastra_nodes::places(&now.scene, desk.time(&now.scene));
+        if frame {
+            places.frame(&cube)
+        } else {
+            places.world(&cube)
+        }
+        .unwrap()
+    };
+    let world = place(false);
+    let unit = |v| orrastra_scene::unit(v).unwrap();
+    let square = |v| {
+        unit(orrastra_scene::way(
+            &orrastra_scene::flipped(&world.back().unwrap().turn),
+            v,
+        ))
+    };
+    let mut parts: Vec<Anchor> = vec![];
+    for kind in ["FACE", "EDGE", "POINT"] {
+        desk.run("parts_all", [("kind", kind.into())]);
+        done(&desk);
+        parts.extend(desk.now().parts.iter().cloned());
+    }
+    // where the origin has to be in the space of the shape, and one axis of it in the world
+    let of = |kind: &str, names: &[&str]| {
+        let is = |p: &&Anchor| {
+            let of = &p.handle.of;
+            p.kind() == kind && of.len() == names.len() && names.iter().all(|n| of.iter().any(|f| *f.side == **n))
+        };
+        parts
+            .iter()
+            .find(is)
+            .unwrap_or_else(|| panic!("no {kind} {names:?} in {parts:#?}"))
+    };
+    let z = [0.0, 0.0, 1.0];
+    let cases = [
+        (of("face", &["wall"]), [0.25, 0.0, 0.0], 2, unit(world.way(z))),
+        (of("face", &["+x"]), [0.5, 0.0, 0.0], 2, square([1.0, 0.0, 0.0])),
+        (of("edge", &["+z", "wall"]), [0.25, 0.0, 0.5], 2, unit(world.way(z))),
+        (of("edge", &["+x", "+y"]), [0.5, 0.5, 0.0], 0, unit(world.way(z))),
+    ];
+    for (part, at, axis, way) in cases {
+        let parts = Value::List([part.write()].into());
+        desk.run("origin_to_picked", [("parts", parts)]);
+        done(&desk);
+        let stands = place(true);
+        let off = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
+        assert!(
+            off(stands.at, world.point(at)) < 1e-6,
+            "{at:?}: {:?}, {:?}",
+            world.back().unwrap().point(stands.at),
+            desk.notice()
+        );
+        let axis = stands.apart().unwrap().0.map(|row| row[axis]);
+        assert!(
+            off(axis, way).min(off(axis, way.map(|x| -x))) < 1e-6,
+            "{at:?}: {axis:?} is not {way:?}"
+        );
+        assert!(place(false).same(&world, 1.0), "the shape moved");
+    }
+    // the middle of several, with the axes as they were
+    let corners: Vec<Value> = parts
+        .iter()
+        .filter(|p| p.kind() == "point")
+        .map(Anchor::write)
+        .collect();
+    assert_eq!(corners.len(), 8);
+    let before = place(true);
+    desk.run("origin_to_picked", [("parts", Value::List(corners.into()))]);
+    done(&desk);
+    let stands = place(true);
+    let there = orrastra_scene::Matrix { at: world.at, ..before };
+    assert!(stands.same(&there, 1.0), "{stands:?} is not {there:?}");
+}
+
 /// What a newer build wrote about parts is still there after this one hid, showed and saved others.
 #[test]
 fn parts_of_a_newer_build_stay_in_the_file() {

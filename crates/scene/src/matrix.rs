@@ -39,7 +39,7 @@ pub fn way(a: &Turn, v: V3) -> V3 {
 }
 
 /// The way across two others.
-pub(crate) fn across(a: V3, b: V3) -> V3 {
+pub fn across(a: V3, b: V3) -> V3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -47,7 +47,7 @@ pub(crate) fn across(a: V3, b: V3) -> V3 {
     ]
 }
 
-pub(crate) fn dot(a: V3, b: V3) -> f64 {
+pub fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -55,6 +55,25 @@ pub(crate) fn dot(a: V3, b: V3) -> f64 {
 pub fn unit(a: V3) -> Option<V3> {
     let long = dot(a, a).sqrt();
     (long > 1e-12).then(|| a.map(|x| x / long))
+}
+
+/// Axes by columns that stand on something: Z is `z`, X as near to `x` as it can be, else to an axis of the world.
+pub fn standing(z: V3, x: Option<V3>) -> Option<Turn> {
+    let z = unit(z)?;
+    let flat = |v: V3| {
+        let off = dot(v, z);
+        unit(std::array::from_fn(|i| v[i] - z[i] * off)).filter(|_| off.abs() < 0.99)
+    };
+    let mut x = x
+        .and_then(unit)
+        .and_then(flat)
+        .or_else(|| STILL.into_iter().find_map(flat))?;
+    // the same way round however an edge was found: to the right rather than to the left
+    let most = (0..3).max_by(|a, b| x[*a].abs().total_cmp(&x[*b].abs()))?;
+    if x[most] < 0.0 {
+        x = x.map(|v| -v);
+    }
+    Some(flipped(&[x, across(z, x), z]))
 }
 
 pub fn flipped(a: &Turn) -> Turn {

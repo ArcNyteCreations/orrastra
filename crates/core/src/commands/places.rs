@@ -6,8 +6,8 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, Scene, Setting, Socket, Transform, Turn, V3, Value,
-    after, flipped, neat, plus, sized, stretch_of, turned, unit, way,
+    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, STILL, Scene, Setting, Socket, Transform, Turn, V3,
+    Value, after, flipped, neat, plus, sized, stretch_of, turned, unit, volume, way,
 };
 
 use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
@@ -15,13 +15,6 @@ use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
     let change = Run::Change;
-    let about = || {
-        let help = "The point it goes about; each one's own origin when left out";
-        maybe(Setting {
-            help: help.into(),
-            ..three("about", "About", "m", 10.0)
-        })
-    };
     let clear = |id, name, keys, help, run| Command {
         keys,
         at: Where::View,
@@ -250,6 +243,14 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
+pub(super) fn about() -> Setting {
+    let help = "The point it goes about; each one's own origin when left out";
+    maybe(Setting {
+        help: help.into(),
+        ..three("about", "About", "m", 10.0)
+    })
+}
+
 /// Along which axes the numbers of a tool go.
 pub(super) fn orientation(all: &[&str]) -> Setting {
     let help = "Global: along the world's axes. Local: each object along its own. Axes: along those given as axes. Gimbal: the \
@@ -280,7 +281,7 @@ pub(super) fn base() -> Setting {
 }
 
 /// The axes the numbers go along, the same ones for all objects. None: each its own.
-fn axes_of(args: &Args) -> Option<Turn> {
+pub(super) fn axes_of(args: &Args) -> Option<Turn> {
     match args.text("orientation") {
         "GLOBAL" => Some(Matrix::NONE.turn),
         "AXES" => Some(
@@ -314,7 +315,7 @@ fn factor(id: &str, name: &str) -> Setting {
 }
 
 /// Does it with each, or with none: then it says which ones are in the way.
-fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<()>) -> Result<()> {
+pub(super) fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<()>) -> Result<()> {
     let mut why: Vec<String> = vec![];
     for id in args.objects(&edit.state)? {
         if let Err(e) = run(edit, &id) {
@@ -416,7 +417,7 @@ pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<(
 }
 
 /// The shortest turn from one way to another, both of length 1.
-fn onto(from: V3, to: V3) -> Turn {
+pub(super) fn onto(from: V3, to: V3) -> Turn {
     let across =
         |a: V3, b: V3| std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
     let half = unit(plus(from, to)).unwrap_or_else(|| {
@@ -435,7 +436,7 @@ fn onto(from: V3, to: V3) -> Turn {
 }
 
 /// The axes an object's own numbers go along, in the world.
-fn own_axes(edit: &Edit, id: &Name) -> Turn {
+pub(super) fn own_axes(edit: &Edit, id: &Name) -> Turn {
     let apart = edit.frame_of(id).apart();
     apart.map_or(Matrix::NONE.turn, |a| a.0)
 }
@@ -664,14 +665,19 @@ pub(super) fn degrees(turn: &Turn, near: V3) -> V3 {
 
 /// The middle of the box around a shape, in the shape's own space.
 fn middle(edit: &Edit, id: &Name) -> Result<V3> {
+    let (low, high) = bounds(edit, id)?;
+    Ok(std::array::from_fn(|i| neat((low[i] + high[i]) / 2.0)))
+}
+
+/// The box around a shape, in the shape's own space.
+pub(super) fn bounds(edit: &Edit, id: &Name) -> Result<(V3, V3)> {
     let (label, object) = (edit.label(id), edit.object(id)?);
     let node = object.node().ok_or_else(|| anyhow!("{label} has no shape"))?;
-    let (low, high) = edit.state.scene.bounds(node).ok_or_else(|| {
+    edit.state.scene.bounds(node).ok_or_else(|| {
         anyhow!(
             "The box around {label} isn't known before its shape is worked out. Use Origin to Center of Mass (Volume)"
         )
-    })?;
-    Ok(std::array::from_fn(|i| neat((low[i] + high[i]) / 2.0)))
+    })
 }
 
 /// Puts the origin at this point of the shape, with its axes turned so. Nothing moves.
@@ -704,7 +710,7 @@ pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3, every
 }
 
 /// The same for a point and axes of the world.
-fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: bool) -> Result<()> {
+pub(super) fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: bool) -> Result<()> {
     let was = edit.object(id)?.transform();
     let world = edit.world(id);
     let back = world.back();
@@ -714,13 +720,7 @@ fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: boo
             edit.label(id)
         )
     })?;
-    let turn = axes.and_then(|axes| {
-        let seen = Matrix {
-            turn: after(&back.turn, axes),
-            at: [0.0; 3],
-        };
-        Some(degrees(&seen.apart()?.0, was.origin_rotation))
-    });
+    let turn = axes.and_then(|axes| seen_from(&world, axes, was.origin_rotation));
     set_origin(
         edit,
         id,
@@ -728,6 +728,34 @@ fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: boo
         turn.unwrap_or(was.origin_rotation),
         every,
     )
+}
+
+/// How the axes of an origin are turned in the space of a shape that stands so, for them to point along these in the world.
+/// None when the shape is flat.
+pub(super) fn seen_from(world: &Matrix, axes: &Turn, near: V3) -> Option<V3> {
+    let of = |turn: Turn| Matrix { turn, at: [0.0; 3] }.apart().map(|a| a.0);
+    let mut turn = of(after(&world.back()?.turn, axes))?;
+    let mirrored = volume(&world.turn) < 0.0;
+    let mut best = (f64::INFINITY, turn);
+    // uneven sizes bend a right angle, so what is seen isn't at once what was meant
+    for _ in 0..60 {
+        let mut off = after(&flipped(&of(after(&world.turn, &turn))?), axes);
+        let much = (0..9).map(|i| (off[i / 3][i % 3] - STILL[i / 3][i % 3]).abs()).sum();
+        if much < best.0 {
+            best = (much, turn);
+        }
+        if much < 1e-13 {
+            break;
+        }
+        if mirrored {
+            // the X axis is the one that shows it, see `Matrix::apart`
+            for (r, c) in [(0, 1), (0, 2), (1, 0), (2, 0)] {
+                off[r][c] = -off[r][c];
+            }
+        }
+        turn = of(after(&turn, &off))?;
+    }
+    Some(degrees(&best.1, near))
 }
 
 fn geometry_to_origin(edit: &mut Edit, args: &Args) -> Result<()> {
