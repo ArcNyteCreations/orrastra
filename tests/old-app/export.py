@@ -7,6 +7,7 @@ Run it with the old app's Python, from any folder:
     python export.py commands OUT               every command with its inputs
     python export.py scenes OUT SCENE.orrun...  what the old app reads from a scene, and every node's result in it
     python export.py picture OUT SCENE.orrun    the final render of a scene (Vulkan; works on Mesa's lavapipe)
+    python export.py grain OUT SCENE.orrun      the same with other random numbers: how far two of them are apart is grain
 
 README.md beside this file says how the answers were made and what they mean. Never point this at private scenes and
 commit the result: this repo is public.
@@ -241,9 +242,10 @@ def scene(out: Path, path: Path) -> None:
     write(out / f"{path.stem}.seconds.json", [{"open": round(opened, 4), "nodes": took}])
 
 
-def picture(out: Path, path: Path) -> None:
+def picture(out: Path, path: Path, seed: int = 0) -> None:
     e = Engine()
     e.load_scene(str(path))
+    e.scene.render.seed = seed
     out.mkdir(parents=True, exist_ok=True)
     shown = ""
     render = lambda: e.render_final(output=str(out.resolve() / f"{path.stem}.png"), width=320, height=180, spp=256)  # noqa: E731
@@ -275,3 +277,5 @@ if __name__ == "__main__":
         commands(Path(folder))
     for p in rest if what in ("scenes", "picture") else ():
         (scene if what == "scenes" else picture)(Path(folder), Path(p))
+    for p in rest if what == "grain" else ():
+        picture(Path(folder), Path(p), seed=1)

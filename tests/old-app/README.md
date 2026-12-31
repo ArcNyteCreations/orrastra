@@ -23,6 +23,7 @@ scenes, made by a script.
 | `answers/commands.jsonl` | All 749 commands with their inputs |
 | `coming.tsv` | Every old node type and command: which stage of the plan brings it, or `dropped`, and its group. Change a line when the plan changes; a test fails when one is missing |
 | `answers/pictures/NAME.png` | The final render of a scene at frame 0: 320 x 180, 256 samples a pixel, seed 0, not denoised |
+| `pictures.tsv` | How far a picture of ours may be from each of those and still count as the same (below) |
 | `answers/pictures.jsonl` | Which node was shown, for a scene saved with none shown |
 | `files` | A picture, a sound, a lamp and three texts for the nodes that read files, made by `cases.py` |
 | `speed.py` | Times the old app's Point Code over 10 million points; `crates/nodes/tests/speed.rs` does the same with ours |
@@ -82,6 +83,20 @@ switched on, also in renders) and `outputs` (Effect Output nodes, always drawn).
 
 Its own compiled core (`orrunfx-core`, built from `native` in its repo; `cases.py` stops without it), NumPy, SciPy, fontTools, manifold3d, the slangpy wheel
 that its repo patches, and on Linux `apt-get install libegl1` for the nodes that read pictures.
+
+## When a picture is the same
+
+`orrastra-judge old FOLDER` holds our pictures to the nine finals, by the limits in `pictures.tsv`: the mean of FLIP, its 99th of 100, and its worst
+tile of 16 x 16 pixels. Not pixel for pixel, because the engine is another one.
+
+- **Ours is rendered as the old one was:** 320 x 180, frame 0, no noise removal, the scene's own exposure and view, which is AgX in all nine, in the
+  form of the old app's `orrunrender/display.py`. With far more samples than its 256, so that the only grain is the old one's.
+- **A limit is the old picture's own grain, and a little room.** The grain is how far two renders of the old app are apart that differ only in their
+  random numbers (`export.py grain`), which is more than one of them is from a clean one. The room is 0.02 for the mean, 0.08 for the 99th of 100 and 0.04
+  for the worst tile. A picture that is a twentieth darker, or moved by one pixel, is already over it, but not in
+  `cottage_interior`: it has so much grain that a tenth darker goes through. That one wants a far longer render of the old app.
+- **What is meant to be better is written in the notes,** and only then is a limit raised, for that picture, in the same change.
+- `stage` is when the last kind of node comes that the scene needs. Until then the picture waits, and `orrastra-judge` says so.
 
 ## What these are good for
 
