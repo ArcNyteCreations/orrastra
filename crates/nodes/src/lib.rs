@@ -13,9 +13,13 @@ mod language;
 mod moves;
 mod plan;
 mod points;
+mod runs;
 mod shapes;
+mod simulations;
+mod stepper;
 mod upstream;
 mod values;
+mod world;
 mod zones;
 
 use orrastra_field::Shape;
@@ -32,7 +36,10 @@ pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
 pub use orrastra_scene::Time;
+pub use runs::{Bake, Frames as RunFrames, Runs};
+pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
+pub use world::{BAKED, Run, Step, Wish};
 pub use zones::Zone;
 
 /// What runs through a wire.
@@ -95,5 +102,6 @@ pub struct Attribute {
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     let all = points::CODES.iter().chain(values::CODES).copied();
-    all.chain([moves::CODES, shapes::CODES, zones::CODES]).flatten()
+    all.chain([moves::CODES, shapes::CODES, zones::CODES, simulations::CODES])
+        .flatten()
 }

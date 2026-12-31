@@ -194,7 +194,8 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    seen.insert("field_stretch".into()); // not in the old app: crates/view/tests/picture.rs looks at it
+    // crates/view/tests/picture.rs and simulations.rs look at these
+    seen.extend(["field_stretch", "particle_step", "push_apart"].map(String::from));
     here.iter()
         .for_each(|of| assert!(seen.contains(*of), "no case for {of}"));
 }
@@ -331,6 +332,10 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     let read_at = text(case, "read").filter(|_| text(case, "type").unwrap().ends_with("_begin"));
     let of = read_at.map_or("it", |read| read.split_once('.').unwrap().0);
     let it = want(of);
+    let ends = scene.nodes().iter().filter(|(_, node)| *node.kind == *"sim_end");
+    for (end, _) in ends {
+        let _ = works.simulate(&scene, end, frame as i64); // what is wrong with it is asked for next
+    }
     let results = works.ask_at(&scene, time, vec![it.clone()], Urgency::View);
     let outcome = &results.all[&it];
     let (result, made) = match (case.map("result"), &outcome.wrong) {

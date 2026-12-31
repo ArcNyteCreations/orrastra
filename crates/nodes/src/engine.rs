@@ -14,7 +14,8 @@ use orrastra_store::{Lost, NoRoom, Store, Sum, TooMuch};
 use crate::call::muted;
 use crate::kept::{self, LONG, blocks, geometries};
 use crate::plan::{Codes, How, Plan, Spec, Within};
-use crate::{Attribute, Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream};
+use crate::runs::Runs;
+use crate::{Attribute, Call, Data, Facts, Key, NodeCode, Run, Sort, Time, Upstream};
 
 /// While someone drags, what an older version asked for may go on for so long after it began, or a node that takes longer than
 /// the hand from one place to the next would never show anything.
@@ -48,6 +49,8 @@ pub enum Wrong {
     NotYet(Name),
     /// Something it needs is not there: this node has the reason.
     Waits(Name),
+    /// It is a frame of a simulation that is not made yet: which one, in words.
+    NotMade(Name),
 }
 
 /// How it stands with something that is wanted.
@@ -93,6 +96,7 @@ pub struct Engine(pub(crate) Arc<Shared>);
 pub(crate) struct Shared {
     pub jobs: Jobs,
     pub store: Store,
+    pub runs: Runs,
     codes: Codes,
     news: Box<dyn Fn() + Send + Sync>,
     number: AtomicU64,
@@ -273,6 +277,7 @@ impl Engine {
         let engine = Engine(Arc::new(Shared {
             jobs: jobs.clone(),
             store: store.clone(),
+            runs: Runs::default(),
             codes: Arc::new(crate::codes().chain(more).map(|c| (c.of, c)).collect()),
             news: Box::new(news),
             number: AtomicU64::new(0),
@@ -532,6 +537,26 @@ impl Engine {
         true
     }
 
+    /// Something outside is there now, such as a frame of a simulation: what waits for it is tried again.
+    pub fn try_again(&self) {
+        let mut state = self.state();
+        if state.try_again() {
+            self.go_on(&mut state);
+        }
+    }
+
+    /// The simulations before what `who` wants, as they are in the newest version.
+    pub fn runs_of(&self, who: &str) -> Vec<Run> {
+        let state = self.state();
+        let plan = state.whos.get(who).and_then(|who| who.plan.as_ref());
+        plan.map(Plan::runs).unwrap_or_default()
+    }
+
+    /// Where the frames of simulations are looked up.
+    pub fn runs(&self) -> &Runs {
+        &self.0.runs
+    }
+
     /// What came of something, if that is kept.
     pub(crate) fn known(&self, key: &Key) -> Option<Arc<[Data]>> {
         let mut state = self.state();
@@ -564,6 +589,7 @@ impl Engine {
             How::There(data) => Ok(data.clone()),
             How::Through => Ok(come.into_iter().map(|(_, data)| data).collect()),
             How::Cannot(why) => return Err(Broke::Here(why.clone())),
+            How::Kept(kept) => return self.0.runs.get(&self.0.store, kept),
             How::Facts => come.iter().map(|(_, data)| facts(data, bench)).collect(),
             How::Code {
                 code,
@@ -577,6 +603,7 @@ impl Engine {
                 camera,
                 names,
                 within,
+                step,
             } => {
                 let upstream = within.as_deref().map(|within| Upstream {
                     plan: Plan::new(self.codes(), within.clone()).into(),
@@ -598,6 +625,8 @@ impl Engine {
                     camera: camera.as_ref(),
                     names: names.as_deref(),
                     upstream,
+                    step: step.as_ref(),
+                    node: &spec.node,
                 };
                 let needs = match code.sort {
                     Sort::Whole(needs) if !is_muted => needs(&call).and_then(|bytes| bench.needs(bytes)),
@@ -648,6 +677,7 @@ impl std::fmt::Display for Wrong {
             Wrong::Failed(why) => f.write_str(why),
             Wrong::NotYet(name) => write!(f, "{name} is not here yet"),
             Wrong::Waits(node) => write!(f, "Waits for {node}"),
+            Wrong::NotMade(frame) => write!(f, "{frame} is not simulated yet"),
         }
     }
 }
@@ -778,16 +808,8 @@ impl State {
         true
     }
 
-    /// Puts a new version of what someone wants in place of the last one. Gives back what is to be dropped, and the jobs that
-    /// someone waits for now.
-    fn begin(
-        &mut self,
-        name: &Name,
-        version: u64,
-        urgency: Urgency,
-        wants: Vec<(Want, Arc<Spec>)>,
-        plan: Plan,
-    ) -> (Vec<Round>, Vec<Arc<Job>>) {
+    /// Works out once more what failed for a reason outside of it. Says whether there was anything.
+    fn try_again(&mut self) -> bool {
         let mut gone = HashSet::new();
         for key in std::mem::take(&mut self.outside) {
             if let Some(made) = self.made.remove(&key) {
@@ -801,6 +823,20 @@ impl State {
             let wanted = self.wanted().filter(nowhere).cloned().collect();
             self.wait_again(None, &gone, wanted);
         }
+        !gone.is_empty()
+    }
+
+    /// Puts a new version of what someone wants in place of the last one. Gives back what is to be dropped, and the jobs that
+    /// someone waits for now.
+    fn begin(
+        &mut self,
+        name: &Name,
+        version: u64,
+        urgency: Urgency,
+        wants: Vec<(Want, Arc<Spec>)>,
+        plan: Plan,
+    ) -> (Vec<Round>, Vec<Arc<Job>>) {
+        self.try_again();
         let number = self.next();
         let (needs, hurry) = self.need(wants.iter().map(|(_, s)| s.clone()).collect(), urgency);
         let who = self.whos.entry(name.clone()).or_default();

@@ -6,6 +6,7 @@
 mod budget;
 mod disk;
 mod pack_file;
+mod shelf;
 mod system;
 
 use std::collections::{HashMap, VecDeque};
@@ -18,6 +19,8 @@ use anyhow::{Context, Result};
 pub use budget::{Budget, NoRoom, Share, TooMuch};
 use disk::{Disk, Used};
 pub use pack_file::{PackFile, packs};
+use shelf::Kept;
+pub use shelf::Shelf;
 pub use system::{Drive, drive, memory};
 
 /// Stands for data: the same data has the same, other data another.
@@ -104,12 +107,38 @@ struct Inner {
 /// Where the bytes are. Nowhere, when they were lost on the disk.
 struct Held {
     memory: Option<Arc<Bytes>>,
-    disk: Option<Used>,
+    disk: Option<There>,
+}
+
+/// On which part of the disk.
+enum There {
+    /// The cache, where it goes at some time.
+    Cache(Used),
+    /// The shelf, where it stays.
+    Shelf(Shelf, Kept),
+}
+
+impl There {
+    /// Whether nobody else finds it any more, so it has to be written again to be kept.
+    fn gone(&self) -> bool {
+        matches!(self, There::Cache(used) if used.gone())
+    }
+
+    fn bad(&self) -> bool {
+        matches!(self, There::Cache(used) if used.bad())
+    }
+
+    fn read(&self, disk: &Disk, sum: &Sum, into: &mut [u8]) -> Result<()> {
+        match self {
+            There::Cache(used) => disk.read(sum, used, into),
+            There::Shelf(shelf, kept) => shelf.read(sum, kept, into),
+        }
+    }
 }
 
 impl Held {
     fn lost(&self) -> bool {
-        self.memory.is_none() && self.disk.as_ref().is_none_or(Used::bad)
+        self.memory.is_none() && self.disk.as_ref().is_none_or(There::bad)
     }
 }
 
@@ -121,6 +150,8 @@ struct Shared {
     budget: Budget,
     disk: Disk,
     clock: AtomicU64,
+    /// What the open scene has kept.
+    shelf: Mutex<Option<Shelf>>,
     known: Mutex<HashMap<Sum, Weak<Inner>>>,
     /// What is in memory, about from the longest not used to the newest, with the time it had when it was put here.
     line: Mutex<VecDeque<(u64, Weak<Inner>)>>,
@@ -136,6 +167,7 @@ impl Store {
             budget: budget.clone(),
             disk: Disk::new(folder, stays, disk, room),
             clock: AtomicU64::new(0),
+            shelf: Mutex::default(),
             known: Mutex::default(),
             line: Mutex::default(),
         }))
@@ -169,8 +201,39 @@ impl Store {
         if let Some(known) = lock(&self.0.known).get(&sum).and_then(Weak::upgrade) {
             return Some(Block(known));
         }
-        let there = self.0.disk.find(&sum)?;
+        let there = match self.0.disk.find(&sum) {
+            Some(used) => There::Cache(used),
+            None => {
+                let shelf = self.shelf()?;
+                let kept = shelf.find(&sum)?;
+                There::Shelf(shelf, kept)
+            }
+        };
         Some(Block(self.0.block(sum, usize::try_from(long).ok()?, Some(there))))
+    }
+
+    /// Where blocks are looked for as well from now on, and [`Store::shelve`] puts them.
+    pub fn use_shelf(&self, shelf: Option<Shelf>) {
+        *lock(&self.0.shelf) = shelf;
+    }
+
+    pub fn shelf(&self) -> Option<Shelf> {
+        lock(&self.0.shelf).clone()
+    }
+
+    /// Puts something on the shelf, for good: what is told about it in `record`, and the blocks that tells of.
+    pub fn shelve<'a>(&self, key: &[u8; 32], record: &[u8], blocks: impl Iterator<Item = &'a Block>) -> Result<()> {
+        let shelf = self.shelf().context("There is no place to keep it")?;
+        for block in blocks {
+            if shelf.find(&block.sum()).is_some() {
+                continue;
+            }
+            let bytes = block.read()?;
+            let kept = shelf.write(&block.sum(), &bytes)?;
+            // so it isn't written to the cache as well when memory gets short
+            lock(&block.0.held).disk.get_or_insert(There::Shelf(shelf.clone(), kept));
+        }
+        shelf.note(key, record)
     }
 
     /// Lets go of blocks until the rest fits. What someone is reading stays for as long as they do. To be called by whoever took
@@ -265,7 +328,7 @@ pub struct Use {
 
 impl Shared {
     /// The block for a sum: this one, or that of whoever was quicker.
-    fn block(self: &Arc<Self>, sum: Sum, long: usize, disk: Option<Used>) -> Arc<Inner> {
+    fn block(self: &Arc<Self>, sum: Sum, long: usize, disk: Option<There>) -> Arc<Inner> {
         let made = Arc::new(Inner {
             sum,
             long,
@@ -328,13 +391,13 @@ impl Inner {
             (Some(bytes), _) => bytes.clone(),
             (None, Some(there)) => {
                 let mut bytes = Bytes::new(self.long, &self.store.budget);
-                let read = self.store.disk.read(&self.sum, there, bytes.as_mut());
+                let read = there.read(&self.store.disk, &self.sum, bytes.as_mut());
                 read.map_err(|_| Lost(self.sum))?;
                 Arc::new(bytes)
             }
             (None, None) => return Err(Lost(self.sum).into()),
         };
-        *disk = Some(self.store.disk.write(&self.sum, &bytes)?);
+        *disk = Some(There::Cache(self.store.disk.write(&self.sum, &bytes)?));
         Ok(())
     }
 }
@@ -373,7 +436,7 @@ impl Block {
             }
             let mut bytes = Bytes::new(self.0.long, &store.budget);
             let there = held.disk.as_ref().ok_or(Lost(self.0.sum))?;
-            if store.disk.read(&self.0.sum, there, bytes.as_mut()).is_err() {
+            if there.read(&store.disk, &self.0.sum, bytes.as_mut()).is_err() {
                 held.disk = None;
                 return Err(Lost(self.0.sum).into());
             }
