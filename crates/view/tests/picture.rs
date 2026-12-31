@@ -1417,12 +1417,38 @@ fn things_go_to_the_engine_with_their_materials() {
     add("right", "field_box", &[("center", [5.0, 0.0, 0.0].into())]);
     add("steel", "field_material", &[("material", "steel".into())]);
     add("both", "field_boolean", &[("mode", "union".into())]);
+    // a cut or a bend of a steel box and what the engine has no steps for is one mesh, and the box is not there a second time
+    add("smooth", "field_nurbs_surface", &[]);
+    add("mixed", "field_boolean", &[("mode", "union".into())]);
+    add(
+        "cutter",
+        "field_box",
+        &[("center", [2.0, 1.0, 0.0].into()), ("size", [20.0, 0.3, 0.3].into())],
+    );
+    add("cut", "field_boolean", &[("mode", "subtract".into())]);
+    add("far", "field_box", &[("center", [15.0, 0.0, 0.0].into())]);
+    add("bend", "field_simple_deform", &[]);
+    for all in ["cut_all", "bent_all"] {
+        add(all, "field_boolean", &[("mode", "union".into())]);
+    }
     for (from, to, into) in [
         ("left", "steel", "field"),
         ("steel", "both", "a"),
         ("right", "both", "b"),
+        ("smooth", "mixed", "a"),
+        ("steel", "mixed", "b"),
+        ("mixed", "cut", "a"),
+        ("cutter", "cut", "b"),
+        ("cut", "cut_all", "a"),
+        ("far", "cut_all", "b"),
+        ("mixed", "bend", "field"),
+        ("bend", "bent_all", "a"),
+        ("far", "bent_all", "b"),
     ] {
         scene.add_wire(Wire::new(from, "field", to, into));
+    }
+    for all in ["cut_all", "bent_all"] {
+        scene.set_object(all, Object::new(all, Some(all)));
     }
     scene.set_material("gold", Some(Material::new("Gold", matter("gold").unwrap())));
     scene.set_material("oak", Some(Material::new("Oak", matter("oak").unwrap())));
@@ -1457,6 +1483,9 @@ fn things_go_to_the_engine_with_their_materials() {
     assert_eq!(of("plain"), tagged);
     assert_eq!(of("golden"), [color("gold"); 2]);
     assert_eq!(of("mesh"), [color("gold")]);
+    for all in ["cut_all", "bent_all"] {
+        assert_eq!(of(all), [color("oak"); 2], "{all}: the mesh, and the box beside it");
+    }
     assert_eq!(of("lost"), tagged, "one that is gone counts as none");
     assert_eq!(subject.materials.len(), 3, "each once");
 }
