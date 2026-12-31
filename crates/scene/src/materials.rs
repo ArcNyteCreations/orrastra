@@ -1,0 +1,699 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A material: what an object is made of, how that looks, and what lies on it. Objects name it, and one has no more than one. Its
+//! form in the file is told in docs/DESIGN.md, "Materials of objects".
+
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use crate::matter::{MATTER, Matter, matter};
+use crate::{Kind, Map, Name, Object, Range, Scene, Setting, Value};
+
+/// The two models a look can be in, as files and scripts call them.
+pub const MODELS: [&str; 2] = ["principled", "openpbr"];
+
+/// What the graph says about the material of objects that name none.
+const DEFAULT: &str = "default_material";
+
+/// What the file says about a material. What is not known here stays as it was.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Material {
+    all: Map,
+}
+
+impl Material {
+    /// One made of this, looking as that does when nothing was done to it.
+    pub fn new(label: &str, of: &Matter) -> Material {
+        let mut new = Material::default();
+        new.all.set("label", label.into());
+        new.make_of(of);
+        new.look_like(of);
+        new
+    }
+
+    /// The one objects have when neither they nor the scene say another: plastic, with the look Blender gives a new material.
+    pub fn usual() -> &'static Material {
+        static USUAL: LazyLock<Material> = LazyLock::new(|| {
+            let mut usual = Material::default();
+            usual.all.set("label", "Default".into());
+            usual.make_of(matter("plastic").expect("it is in the table"));
+            usual.set("look.model", MODELS[0].into());
+            usual
+        });
+        &USUAL
+    }
+
+    pub(crate) fn read(all: Map) -> Material {
+        Material { all }
+    }
+
+    /// What the file says about it, all of it.
+    pub fn all(&self) -> &Map {
+        &self.all
+    }
+
+    /// What people call it. Never what anything else goes by.
+    pub fn label(&self) -> Option<&Name> {
+        self.all.text("label")
+    }
+
+    /// Whether it stays when what is unused is removed.
+    pub fn keep(&self) -> bool {
+        self.all.get("keep") == Some(&Value::Bool(true))
+    }
+
+    /// In kg/m³.
+    pub fn density(&self) -> f64 {
+        let written = self.all.map("made_of").and_then(|m| m.get("density")?.number());
+        let written = written.filter(|d| d.is_finite() && *d >= 0.0);
+        written.or_else(|| Some(self.stuff()?.density)).unwrap_or(1000.0)
+    }
+
+    /// The row of our table, when it is one.
+    pub fn stuff(&self) -> Option<&'static Matter> {
+        matter(self.all.map("made_of")?.text("stuff")?)
+    }
+
+    /// The model of its look, as the file says it, which can be one that isn't known here.
+    pub fn model(&self) -> &str {
+        let model = self.all.map("look").and_then(|l| l.text("model"));
+        model.map_or(MODELS[0], |m| m)
+    }
+
+    /// The value of a setting by its path, `principled.base_color`: what the file says, or the default.
+    pub fn setting(&self, path: &str) -> Option<&Value> {
+        self.written(path).or_else(|| Some(&material_setting(path)?.default))
+    }
+
+    fn written(&self, path: &str) -> Option<&Value> {
+        match place(path) {
+            [None, None] => self.all.get(path),
+            [Some(group), None] => self.all.map(group)?.get(last(path)),
+            [_, Some(model)] => self.all.map("look")?.map(model)?.get(last(path)),
+        }
+    }
+
+    /// Sets a value. Of a look the file only says what is not as usual. The rest of what a thing is made of is always written.
+    pub fn set(&mut self, path: &str, value: Value) {
+        let always = path.starts_with("made_of.") || path == "look.model" || path == "label";
+        let usual = !always && material_setting(path).is_some_and(|s| s.default == value);
+        let value = if usual { Value::Null } else { value };
+        if self.written(path).unwrap_or(&Value::Null) == &value {
+            return;
+        }
+        fn into(all: &mut Map, groups: &[&str], name: &str, value: Value) {
+            let Some((group, rest)) = groups.split_first() else {
+                return all.put(name, value);
+            };
+            let mut inner = all.map(group).cloned().unwrap_or_default();
+            into(&mut inner, rest, name, value);
+            all.set(group, Value::Map(inner));
+        }
+        let groups: Vec<&str> = place(path).into_iter().flatten().collect();
+        into(&mut self.all, &groups, last(path), value);
+    }
+
+    /// Makes it of something else. How it looks stays.
+    pub fn make_of(&mut self, what: &Matter) {
+        self.set("made_of.stuff", what.id.into());
+        self.set("made_of.density", what.density.into());
+    }
+
+    /// Gives it the look of something, in the model it has. What that says nothing about goes back to the default.
+    pub fn look_like(&mut self, what: &Matter) {
+        let model = MODELS.into_iter().find(|m| *m == self.model()).unwrap_or(MODELS[0]);
+        self.set("look.model", model.into());
+        let mut look = self.all.map("look").cloned().unwrap_or_default();
+        look.take(model);
+        self.all.set("look", Value::Map(look));
+        let names = match model {
+            "openpbr" => [
+                "base_color",
+                "base_metalness",
+                "specular_roughness",
+                "specular_ior",
+                "transmission_weight",
+            ],
+            _ => ["base_color", "metallic", "roughness", "ior", "transmission_weight"],
+        };
+        let numbers = [what.metallic(), what.roughness, what.ior, what.clear].map(Value::from);
+        let values = [Value::from(what.color())].into_iter().chain(numbers);
+        for (name, value) in names.into_iter().zip(values) {
+            self.set(&format!("{model}.{name}"), value);
+        }
+    }
+
+    /// Whether its look is that of what it is made of, untouched.
+    pub fn looks_plain(&self) -> bool {
+        let Some(stuff) = self.stuff() else { return false };
+        let mut plain = self.clone();
+        plain.look_like(stuff);
+        plain == *self
+    }
+
+    /// The materials its layers are of.
+    pub fn layers(&self) -> impl Iterator<Item = &Name> {
+        let all = self.all.get("layers").and_then(Value::list).unwrap_or_default();
+        all.iter().filter_map(|layer| layer.map()?.text("material"))
+    }
+
+    /// The same without what lies on it of this material.
+    pub fn without_layer(&self, material: &str) -> Material {
+        let mut all = self.all.clone();
+        if let Some(layers) = all.get("layers").and_then(Value::list) {
+            let is = |l: &&Value| {
+                l.map()
+                    .and_then(|l| l.text("material"))
+                    .is_none_or(|m| **m != *material)
+            };
+            let left = layers.iter().filter(is).cloned().collect();
+            all.set("layers", Value::List(left));
+        }
+        Material { all }
+    }
+
+    /// The same with other ids of materials.
+    pub(crate) fn with_ids(&self, new: &HashMap<Name, Name>) -> Material {
+        let mut all = self.all.clone();
+        if let Some(layers) = all.get("layers").and_then(Value::list) {
+            let one = |layer: &Value| {
+                let mut layer = layer.clone();
+                if let Value::Map(l) = &mut layer
+                    && let Some(id) = l.text("material").and_then(|m| new.get(m))
+                {
+                    l.set("material", Value::Text(id.clone()));
+                }
+                layer
+            };
+            let layers = Value::List(layers.iter().map(one).collect());
+            all.set("layers", layers);
+        }
+        Material { all }
+    }
+}
+
+/// The groups of the file a setting is in.
+fn place(path: &str) -> [Option<&str>; 2] {
+    match path.split_once('.') {
+        Some((group @ ("look" | "made_of"), _)) => [Some(group), None],
+        Some((model, _)) => [Some("look"), Some(model)],
+        None => [None, None],
+    }
+}
+
+fn last(path: &str) -> &str {
+    path.split_once('.').map_or(path, |(_, last)| last)
+}
+
+impl Scene {
+    /// The material of an object: the one it names, else the scene's, else [`Material::usual`]. With its id, when the scene has it.
+    pub fn material_of(&self, object: &Object) -> (Option<&Name>, &Material) {
+        let own = object.material().and_then(|m| self.materials().full(m));
+        match own.or_else(|| self.default_material()) {
+            Some((id, material)) => (Some(id), material),
+            None => (None, Material::usual()),
+        }
+    }
+
+    /// Whether an object names a material that is there.
+    pub fn has_material(&self, object: &Object) -> bool {
+        object.material().is_some_and(|m| self.materials().get(m).is_some())
+    }
+
+    /// The material of all objects that name none.
+    pub fn default_material(&self) -> Option<(&Name, &Material)> {
+        self.materials().full(self.graph.text(DEFAULT)?)
+    }
+
+    pub fn set_default_material(&mut self, id: Option<&str>) {
+        self.set_graph(DEFAULT, id.map_or(Value::Null, Value::from));
+    }
+
+    /// A name that no material has yet: `Steel`, then `Steel.001`.
+    pub fn free_material_label(&self, like: &str) -> String {
+        let all: HashSet<&str> = self
+            .materials()
+            .iter()
+            .filter_map(|(_, m)| m.label().map(|l| &**l))
+            .collect();
+        if !all.contains(like) {
+            return like.to_owned();
+        }
+        let stem = crate::stem(like);
+        let mut names = (1u64..).map(|i| format!("{stem}.{i:03}"));
+        names.find(|n| !all.contains(&**n)).expect("numbers don't end")
+    }
+
+    /// What nothing uses: materials that no object names, nor the scene, nor a layer of one that is used. What is marked with
+    /// "keep" stays, with its layers.
+    pub fn unused_materials(&self) -> Vec<Name> {
+        let used = self.materials().iter().filter(|(id, material)| {
+            material.keep() || self.objects_made_of(id).next().is_some() || self.graph.text(DEFAULT) == Some(id)
+        });
+        let mut next: Vec<&Name> = used.map(|(id, _)| id).collect();
+        let mut used = HashSet::new();
+        while let Some(id) = next.pop() {
+            if let Some((id, material)) = self.materials().full(id)
+                && used.insert(id)
+            {
+                next.extend(material.layers());
+            }
+        }
+        let all = self.materials().in_order().into_iter();
+        all.map(|(id, _)| id).filter(|id| !used.contains(id)).cloned().collect()
+    }
+}
+
+/// The setting of a material with this path.
+pub fn material_setting(path: &str) -> Option<&'static Setting> {
+    static BY_ID: LazyLock<HashMap<&str, &Setting>> = LazyLock::new(|| {
+        let all = SETTINGS.iter().flat_map(|(_, _, all)| all);
+        all.map(|s| (&*s.id, s)).collect()
+    });
+    BY_ID.get(path).copied()
+}
+
+/// The settings to show for a look in this model, by the part of the panel they are in. Only those something reads.
+pub fn material_settings(model: &str) -> impl Iterator<Item = (&'static str, &'static [Setting])> {
+    let model = MODELS.into_iter().find(|m| *m == model);
+    let shown = SETTINGS.iter().filter(move |(of, ..)| of.is_none() || *of == model);
+    shown.map(|(_, name, all)| (*name, &**all))
+}
+
+type Part = (Option<&'static str>, &'static str, Vec<Setting>);
+
+static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
+    let setting = |id: &str, name: &str, help: &str, unit: &str, kind, default: Value| Setting {
+        id: id.into(),
+        name: name.into(),
+        help: help.into(),
+        unit: unit.into(),
+        kind,
+        default,
+    };
+    let range = |[min, max]: [f64; 2], usual, step, decimals| Range {
+        min,
+        max,
+        usual,
+        step,
+        decimals,
+        whole: false,
+    };
+    let switch = |id, name, help, on: bool| setting(id, name, help, "", Kind::Switch, on.into());
+    let part = |id, name, help, default: f64| {
+        let kind = Kind::Number(range([0.0, 1.0], Some([0.0, 1.0]), 0.01, 3));
+        setting(id, name, help, "", kind, default.into())
+    };
+    let color = |id, name, help, default: f64| {
+        let kind = Kind::Color(range([0.0, 1.0], Some([0.0, 1.0]), 0.01, 3));
+        setting(id, name, help, "", kind, [default; 3].into())
+    };
+    let number = |id, name, help, unit, ends, usual, default: f64| {
+        setting(
+            id,
+            name,
+            help,
+            unit,
+            Kind::Number(range(ends, Some(usual), 0.01, 3)),
+            default.into(),
+        )
+    };
+    let ior = |id, name, default| {
+        let help = "How strongly light bends on its way in: water 1.33, glass 1.5, diamond 2.42";
+        number(id, name, help, "", [1.0, 1000.0], [1.0, 2.5], default)
+    };
+    let choice =
+        |id, name, help, all: Vec<Name>, default: &str| setting(id, name, help, "", Kind::Choice(all), default.into());
+    let whole = Kind::Number(Range {
+        whole: true,
+        ..range([-1000.0, 1000.0], None, 1.0, 0)
+    });
+    let (blender, open) = (Some(MODELS[0]), Some(MODELS[1]));
+    vec![
+        (
+            None,
+            "Made Of",
+            vec![
+                choice(
+                    "made_of.stuff",
+                    "Made Of",
+                    "What it is through and through. It brings its density",
+                    MATTER.iter().map(|m| m.id.into()).collect(),
+                    "plastic",
+                ),
+                number(
+                    "made_of.density",
+                    "Density",
+                    "How much a cubic meter weighs. Water is 1000, wood about 600, steel 7850",
+                    "kg/m³",
+                    [0.0, 1e6],
+                    [0.0, 20000.0],
+                    1050.0,
+                ),
+            ],
+        ),
+        (
+            None,
+            "Look",
+            vec![choice(
+                "look.model",
+                "Model",
+                "Which numbers the look is told in: Blender's Principled or the OpenPBR standard. Each keeps its own",
+                MODELS.map(Name::from).into(),
+                MODELS[0],
+            )],
+        ),
+        (
+            blender,
+            "Surface",
+            vec![
+                color("principled.base_color", "Base Color", "", 0.8),
+                part(
+                    "principled.metallic",
+                    "Metallic",
+                    "1 is metal, 0 is everything else",
+                    0.0,
+                ),
+                part("principled.roughness", "Roughness", "0 is a mirror, 1 is dull", 0.5),
+                ior("principled.ior", "IOR", 1.5),
+                part("principled.alpha", "Alpha", "0 isn't there at all", 1.0),
+                switch(
+                    "principled.thin_wall",
+                    "Thin Wall",
+                    "A pane, a leaf or a bubble: light goes straight through, and there is no inside",
+                    false,
+                ),
+                part(
+                    "principled.diffuse_roughness",
+                    "Diffuse Roughness",
+                    "Chalk and clay: flatter shading",
+                    0.0,
+                ),
+            ],
+        ),
+        (
+            blender,
+            "Subsurface",
+            vec![
+                part(
+                    "principled.subsurface_weight",
+                    "Weight",
+                    "How much light goes under the surface. Drawn on thin walls only, by now",
+                    0.0,
+                ),
+                number(
+                    "principled.subsurface_anisotropy",
+                    "Anisotropy",
+                    "Of a thin wall: how much of that light goes on behind it, from none at -1 to all at 1",
+                    "",
+                    [-1.0, 1.0],
+                    [-1.0, 1.0],
+                    0.0,
+                ),
+            ],
+        ),
+        (
+            blender,
+            "Specular",
+            vec![
+                part(
+                    "principled.specular_ior_level",
+                    "IOR Level",
+                    "0.5 leaves the reflection as the IOR says, 0 takes it away",
+                    0.5,
+                ),
+                color("principled.specular_tint", "Tint", "", 1.0),
+                part(
+                    "principled.anisotropic",
+                    "Anisotropic",
+                    "Brushed metal: the shine stretches across the grain",
+                    0.0,
+                ),
+                part(
+                    "principled.anisotropic_rotation",
+                    "Anisotropic Rotation",
+                    "1 is a full turn",
+                    0.0,
+                ),
+            ],
+        ),
+        (
+            blender,
+            "Transmission",
+            vec![part("principled.transmission_weight", "Weight", "1 is glass", 0.0)],
+        ),
+        (
+            blender,
+            "Coat",
+            vec![
+                part("principled.coat_weight", "Weight", "A clear varnish over all else", 0.0),
+                part("principled.coat_roughness", "Roughness", "", 0.03),
+                ior("principled.coat_ior", "IOR", 1.5),
+                color("principled.coat_tint", "Tint", "", 1.0),
+            ],
+        ),
+        (
+            blender,
+            "Sheen",
+            vec![
+                part("principled.sheen_weight", "Weight", "Dust and velvet", 0.0),
+                part("principled.sheen_roughness", "Roughness", "", 0.5),
+                color("principled.sheen_tint", "Tint", "", 1.0),
+            ],
+        ),
+        (
+            blender,
+            "Emission",
+            vec![
+                color("principled.emission_color", "Color", "", 1.0),
+                number(
+                    "principled.emission_strength",
+                    "Strength",
+                    "How much it glows. 1 shows the color as it is",
+                    "",
+                    [0.0, 1e6],
+                    [0.0, 10.0],
+                    0.0,
+                ),
+            ],
+        ),
+        (
+            blender,
+            "Thin Film",
+            vec![
+                number(
+                    "principled.thin_film_thickness",
+                    "Thickness",
+                    "As on a soap bubble or on oil. 0: no film",
+                    "nm",
+                    [0.0, 1e5],
+                    [0.0, 1000.0],
+                    0.0,
+                ),
+                ior("principled.thin_film_ior", "IOR", 1.33),
+            ],
+        ),
+        (
+            open,
+            "Base",
+            vec![
+                part("openpbr.base_weight", "Weight", "", 1.0),
+                color("openpbr.base_color", "Color", "", 0.8),
+                part(
+                    "openpbr.base_metalness",
+                    "Metalness",
+                    "1 is metal, 0 is everything else",
+                    0.0,
+                ),
+                part("openpbr.base_diffuse_roughness", "Diffuse Roughness", "", 0.0),
+            ],
+        ),
+        (
+            open,
+            "Specular",
+            vec![
+                number(
+                    "openpbr.specular_weight",
+                    "Weight",
+                    "1 leaves the reflection as the IOR says, 0 takes it away",
+                    "",
+                    [0.0, 1000.0],
+                    [0.0, 1.0],
+                    1.0,
+                ),
+                color("openpbr.specular_color", "Color", "", 1.0),
+                part(
+                    "openpbr.specular_roughness",
+                    "Roughness",
+                    "0 is a mirror, 1 is dull",
+                    0.3,
+                ),
+                part("openpbr.specular_roughness_anisotropy", "Anisotropy", "", 0.0),
+                ior("openpbr.specular_ior", "IOR", 1.5),
+            ],
+        ),
+        (
+            open,
+            "Transmission",
+            vec![
+                part("openpbr.transmission_weight", "Weight", "1 is glass", 0.0),
+                color("openpbr.transmission_color", "Color", "", 1.0),
+            ],
+        ),
+        (
+            open,
+            "Subsurface",
+            vec![
+                part(
+                    "openpbr.subsurface_weight",
+                    "Weight",
+                    "How much light goes under the surface. Drawn on thin walls only, by now",
+                    0.0,
+                ),
+                color("openpbr.subsurface_color", "Color", "", 0.8),
+                number(
+                    "openpbr.subsurface_scatter_anisotropy",
+                    "Anisotropy",
+                    "Of a thin wall: how much of that light goes on behind it, from none at -1 to all at 1",
+                    "",
+                    [-1.0, 1.0],
+                    [-1.0, 1.0],
+                    0.0,
+                ),
+            ],
+        ),
+        (
+            open,
+            "Coat",
+            vec![
+                part("openpbr.coat_weight", "Weight", "A clear varnish over all else", 0.0),
+                color("openpbr.coat_color", "Color", "", 1.0),
+                part("openpbr.coat_roughness", "Roughness", "", 0.0),
+                part("openpbr.coat_roughness_anisotropy", "Anisotropy", "", 0.0),
+                ior("openpbr.coat_ior", "IOR", 1.6),
+                part(
+                    "openpbr.coat_darkening",
+                    "Darkening",
+                    "How much the varnish deepens the color below",
+                    1.0,
+                ),
+            ],
+        ),
+        (
+            open,
+            "Fuzz",
+            vec![
+                part("openpbr.fuzz_weight", "Weight", "Dust and velvet", 0.0),
+                color("openpbr.fuzz_color", "Color", "", 1.0),
+                part("openpbr.fuzz_roughness", "Roughness", "", 0.5),
+            ],
+        ),
+        (
+            open,
+            "Thin Film",
+            vec![
+                part(
+                    "openpbr.thin_film_weight",
+                    "Weight",
+                    "As on a soap bubble or on oil",
+                    0.0,
+                ),
+                number(
+                    "openpbr.thin_film_thickness",
+                    "Thickness",
+                    "",
+                    "µm",
+                    [0.0, 100.0],
+                    [0.0, 1.0],
+                    0.5,
+                ),
+                ior("openpbr.thin_film_ior", "IOR", 1.4),
+            ],
+        ),
+        (
+            open,
+            "Emission",
+            vec![
+                number(
+                    "openpbr.emission_luminance",
+                    "Luminance",
+                    "How much it glows",
+                    "nits",
+                    [0.0, 1e9],
+                    [0.0, 10000.0],
+                    0.0,
+                ),
+                color("openpbr.emission_color", "Color", "", 1.0),
+            ],
+        ),
+        (
+            open,
+            "Geometry",
+            vec![
+                part("openpbr.geometry_opacity", "Opacity", "0 isn't there at all", 1.0),
+                switch(
+                    "openpbr.geometry_thin_walled",
+                    "Thin Walled",
+                    "A pane, a leaf or a bubble: light goes straight through, and there is no inside",
+                    false,
+                ),
+            ],
+        ),
+        (
+            None,
+            "More",
+            vec![
+                switch(
+                    "transparent_shadow",
+                    "Transparent Shadows",
+                    "Light goes through its holes. Off: its shadow is that of a solid thing",
+                    true,
+                ),
+                switch(
+                    "backface_culling",
+                    "Hide Back",
+                    "The camera looks through it from behind (Blender's Backface Culling)",
+                    false,
+                ),
+                switch(
+                    "backface_culling_shadow",
+                    "Hide Back in Shadows",
+                    "Light goes through it from behind too",
+                    false,
+                ),
+                setting(
+                    "priority",
+                    "Priority",
+                    "Where two clear things reach into each other, the one with more counts, as a glass over the drink in it. Not drawn yet",
+                    "",
+                    whole,
+                    0.into(),
+                ),
+                switch("keep", "Keep", "Stays when unused things are cleaned up", false),
+                setting("note", "Note", "For whoever opens the scene", "", Kind::Text, "".into()),
+            ],
+        ),
+    ]
+});
+
+#[test]
+fn a_material_says_only_what_is_not_as_usual() {
+    let steel = matter("steel").unwrap();
+    let mut one = Material::new("Steel", steel);
+    assert!(one.looks_plain());
+    assert_eq!(one.density(), 7850.0);
+    let before = one.clone();
+    // the other model has its own numbers, and coming back loses nothing
+    one.set("look.model", "openpbr".into());
+    one.set("openpbr.coat_weight", 0.5.into());
+    one.set("principled.roughness", 0.5.into()); // the default: it goes
+    let look = one.all().map("look").unwrap();
+    assert!(look.map("principled").unwrap().get("roughness").is_none());
+    assert_eq!(one.setting("principled.roughness"), Some(&0.5.into()));
+    assert_eq!(one.setting("openpbr.coat_ior"), Some(&1.6.into()));
+    one.set("principled.roughness", 0.3.into());
+    one.set("look.model", "principled".into());
+    one.set("openpbr.coat_weight", 0.0.into());
+    for path in ["principled.base_color", "principled.metallic", "principled.roughness"] {
+        assert_eq!(one.setting(path), before.setting(path), "{path}");
+    }
+}

@@ -1437,3 +1437,56 @@ fn a_card_shows_what_is_bent_too() {
     }
     assert!(pictures[0] != pictures[1]);
 }
+
+/// The picture engine gets for each thing the material its object names, else what its shape says of that part, else the scene's.
+#[test]
+fn things_go_to_the_engine_with_their_materials() {
+    use orrastra_render::Look;
+    use orrastra_scene::{Material, matter};
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    let mut add = |id: &str, kind: &str, settings: &[(&str, Value)]| {
+        let settings = settings.iter().map(|(n, v)| ((*n).into(), v.clone())).collect();
+        scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
+    };
+    add("left", "field_box", &[]);
+    add("right", "field_box", &[("center", [5.0, 0.0, 0.0].into())]);
+    add("steel", "field_material", &[("material", "steel".into())]);
+    add("both", "field_boolean", &[("mode", "union".into())]);
+    for (from, to, into) in [
+        ("left", "steel", "field"),
+        ("steel", "both", "a"),
+        ("right", "both", "b"),
+    ] {
+        scene.add_wire(Wire::new(from, "field", to, into));
+    }
+    scene.set_material("gold", Some(Material::new("Gold", matter("gold").unwrap())));
+    scene.set_material("oak", Some(Material::new("Oak", matter("oak").unwrap())));
+    scene.set_default_material(Some("oak"));
+    for (id, material) in [("plain", None), ("golden", Some("gold")), ("lost", Some("gone"))] {
+        let mut object = Object::new(id, Some("both"));
+        object.set("material", material.map_or(Value::Null, Value::from));
+        scene.set_object(id, object);
+    }
+    let (parts, _) = made(&desk, &scene, &Parts::default());
+    let subject = parts.subject(&scene);
+    let of = |object: &str| {
+        let mut all: Vec<(f64, [f32; 3])> = vec![];
+        for thing in &subject.things {
+            if *parts.all[thing.id as usize].object == *object {
+                let Look::Principled(look) = subject.materials[thing.material as usize].look else {
+                    panic!()
+                };
+                all.push((thing.place[0][3], look.base_color));
+            }
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().map(|(_, color)| color).collect::<Vec<_>>()
+    };
+    let color = |id: &str| matter(id).unwrap().color().map(|x| x as f32);
+    let tagged = [color("steel"), color("oak")];
+    assert_eq!(of("plain"), tagged);
+    assert_eq!(of("golden"), [color("gold"); 2]);
+    assert_eq!(of("lost"), tagged, "one that is gone counts as none");
+    assert_eq!(subject.materials.len(), 3, "each once");
+}

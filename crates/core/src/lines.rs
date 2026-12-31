@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use orrastra_scene::{Map, Name, Scene, Value};
 
-use crate::commands::{COLLECTIONS, NODES, OBJECTS};
+use crate::commands::{COLLECTIONS, MATERIALS, NODES, OBJECTS};
 use crate::{Command, History, Last};
 
 /// The steps of the history as Python, the oldest first. `scene` is the one there is now: for what was there before the first
@@ -72,7 +72,12 @@ impl Names<'_> {
             };
             let text = match &*input.id {
                 "new" => continue,
-                id if [&OBJECTS[..], &NODES, &COLLECTIONS].iter().any(|all| all.contains(&id)) => self.ids(value),
+                id if [&OBJECTS[..], &NODES, &COLLECTIONS, &MATERIALS]
+                    .iter()
+                    .any(|all| all.contains(&id)) =>
+                {
+                    self.ids(value)
+                }
                 _ => python(value),
             };
             all.push(format!("{}={text}", input.id));
@@ -103,10 +108,13 @@ impl Names<'_> {
             .collect();
         let known = self.scene.collections();
         let collections: Vec<&Name> = did.made.iter().filter(|m| known.get(m).is_some()).collect();
+        let known = self.scene.materials();
+        let materials: Vec<&Name> = did.made.iter().filter(|m| known.get(m).is_some()).collect();
         let given = match () {
             () if !objects.is_empty() => &objects,
             () if !nodes.is_empty() => &nodes,
-            () => &collections,
+            () if !collections.is_empty() => &collections,
+            () => &materials,
         };
         if given.is_empty() {
             return line;

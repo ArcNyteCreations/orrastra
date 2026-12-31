@@ -345,6 +345,11 @@ impl Gauge {
         round_both(self.bounds(), self.seams)
     }
 
+    /// The same without the room: for whoever measures it, for a plain box then ends where the shape does.
+    pub fn tight(&self) -> Box3 {
+        round_both(self.size(), self.seams)
+    }
+
     /// A box that surely holds all of it. Of what is bent it can be far too large.
     pub fn hold(&self) -> Box3 {
         self.hold
@@ -981,6 +986,42 @@ impl<'a> Probe<'a> {
             far += self.far(at, v).max(1e-15 * far);
         }
         found(self, far)
+    }
+
+    /// Every place where a line goes through the surface, from outside to inside and back, as far as `most`. It starts outside.
+    /// Each is right to within `near`, and what is thinner than that along the line can be missed. A line that runs beside a surface for
+    /// long would take a step for each bit of the gap; it goes on in larger ones until it meets something.
+    pub fn crossings(&mut self, from: P3, way: P3, most: f64, near: f64) -> Vec<f64> {
+        let mut all = vec![];
+        let (mut far, mut before, mut steps) = (0.0, 0.0, 0);
+        while far <= most {
+            let at = add(from, scale(way, far));
+            let v = self.value(at);
+            if (v < 0.0) != (all.len() % 2 == 1) {
+                let (mut a, mut b) = (before, far);
+                while b - a > near * 0.1 {
+                    let middle = 0.5 * (a + b);
+                    if (self.value(add(from, scale(way, middle))) < 0.0) == (v < 0.0) {
+                        b = middle;
+                    } else {
+                        a = middle;
+                    }
+                }
+                all.push(0.5 * (a + b));
+                steps = 0;
+            }
+            before = far;
+            steps += 1;
+            let least = if steps < 200 { near } else { near.max(most / 500.0) };
+            far += self.far(at, v).abs().max(least);
+            if self.lost {
+                break;
+            }
+        }
+        if all.len() % 2 == 1 {
+            all.push(most);
+        }
+        all
     }
 
     /// Which way the surface faces, from four places this far away.

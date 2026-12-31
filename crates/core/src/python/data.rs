@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_geometry::{Column, ColumnKind, Domain, Geometry, Ids};
-use orrastra_nodes::{Data, Time, Want, Wrong, at, places};
+use orrastra_nodes::{Data, Measure, Time, Want, Wrong, at, places, weight};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Block;
 
 use super::Host;
 use super::shared::Shared;
 use crate::commands::Args;
-use crate::{Desk, Urgency};
+use crate::{Desk, Job, Urgency};
 
 /// Objects whose distances to each other are measured: every one to every other.
 const PAIRS: usize = 30;
@@ -236,6 +236,43 @@ pub(crate) fn measure(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> R
     ))
 }
 
+/// What objects weigh, in kg, and all of them together.
+pub(crate) fn weigh(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value> {
+    let time = time(scene, args);
+    let mut places = places(scene, time);
+    let (mut all, mut whole) = (vec![], 0.0);
+    for id in measured(args)? {
+        let label = scene.label(&id).clone();
+        let bare = scene.objects().get(&id);
+        let bare = bare.ok_or_else(|| anyhow!("There is no object {id}"))?;
+        let object = (at(time).object)(scene, &id, bare, time);
+        let turn = places.world(&id).map(|place| place.turn);
+        let weight = weight(scene, &object, || {
+            let (node, turn) = object.node().zip(turn).ok_or_else(|| anyhow!("It has no shape"))?;
+            let want = Want {
+                node: node.clone(),
+                facts: false,
+            };
+            let data = worked_out(desk, scene, time, want, &label, host)?;
+            let (key, engine) = (format!("weight for {}", host.who()), desk.engine().clone());
+            waited(desk, host, &key, "Weight", move |job| {
+                Ok(Arc::new(Measure::of(&data, &turn, &engine.bench(job))?))
+            })
+        });
+        let mut said = vec![("id", Value::Text(id.clone())), ("label", Value::Text(label))];
+        match weight {
+            Ok(kg) => {
+                whole += kg;
+                said.push(("kg", kg.into()));
+            }
+            Err(why) => said.push(("why", format!("{why:#}").as_str().into())),
+        }
+        all.push(Value::Map(said.into_iter().map(|(n, v)| (n.into(), v)).collect()));
+    }
+    let said = [("objects", Value::List(all.into())), ("kg", whole.into())];
+    Ok(Value::Map(said.into_iter().map(|(n, v)| (n.into(), v)).collect()))
+}
+
 /// The scene with the steps of a shape as they are at this moment, and its assets opened up.
 fn still(scene: &Scene, node: &Name, time: Time) -> Scene {
     let opened = scene.with_assets_opened();
@@ -348,19 +385,27 @@ fn share(desk: &Desk, host: &Host, long: u64, blocks: &[Block]) -> Result<Arc<Sh
         at += block.len() as u64;
     }
     let blocks = blocks.to_vec();
+    let key = format!("numbers for {}", host.who());
+    waited(desk, host, &key, "Numbers for a script", move |job| {
+        let shared = Arc::new(Shared::new(long).context("There is no room to hand over the numbers")?);
+        let all = shared.clone();
+        job.share(blocks.len(), move |i| all.write(&blocks[i].read()?, starts[i]))?;
+        Ok(shared)
+    })
+}
+
+/// Has a job do this and waits for it, as long as the script isn't stopped.
+fn waited<T: Send + 'static>(
+    desk: &Desk,
+    host: &Host,
+    key: &str,
+    name: &'static str,
+    work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
+) -> Result<T> {
     let (to, done) = channel();
-    let job = desk.jobs().start(
-        &format!("numbers for {}", host.who()),
-        "Numbers for a script",
-        Urgency::Hand,
-        move |job| {
-            let shared = Arc::new(Shared::new(long).context("There is no room to hand over the numbers")?);
-            let all = shared.clone();
-            job.share(blocks.len(), move |i| all.write(&blocks[i].read()?, starts[i]))?;
-            Ok(shared)
-        },
-        move |did| drop(to.send(did)),
-    );
+    let job = desk
+        .jobs()
+        .start(key, name, Urgency::Hand, work, move |did| drop(to.send(did)));
     loop {
         match done.recv_timeout(Duration::from_millis(5)) {
             Ok(did) => return did,

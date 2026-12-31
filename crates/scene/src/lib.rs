@@ -13,7 +13,9 @@ mod files;
 mod groups;
 mod ids;
 mod kinds;
+mod materials;
 mod matrix;
+mod matter;
 mod motion;
 mod movers;
 mod objects;
@@ -41,9 +43,11 @@ pub use files::{How, keep_theirs, next_name, older, open, save, write_whole};
 pub use groups::GROUP;
 pub use ids::{Ids, is_id, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};
+pub use materials::{MODELS, Material, material_setting, material_settings};
 pub use matrix::{
-    Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, stretch_of, stretched, turned,
+    Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, stretch_of, stretched, turned, volume,
 };
+pub use matter::{MATTER, Matter, matter};
 pub use motion::{curve_shape, held_frame, motion, still_frames};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};
 pub use piece::ON_CANVAS;

@@ -80,6 +80,8 @@ pub struct Placed {
     pub(crate) crowd: Option<Arc<Crowd>>,
     /// What it is a mesh of, and where that stands: a click goes to the shape itself.
     exact: Option<(Arc<Surface>, Spot)>,
+    /// What the shape says this is made of.
+    pub made_of: Option<Arc<str>>,
 }
 
 impl Placed {
@@ -647,7 +649,13 @@ impl Bodies {
                     for body in look.meshes.into_iter().filter_map(Body::mesh) {
                         let (body, crowd) = (known(body, bodies, stop)?, crowd.clone());
                         let exact = None;
-                        placed.push(Placed { at, body, crowd, exact });
+                        placed.push(Placed {
+                            at,
+                            body,
+                            crowd,
+                            exact,
+                            made_of: None,
+                        });
                     }
                 }
                 return Ok(Bodies {
@@ -668,6 +676,7 @@ impl Bodies {
         let (mut partly, mut placed) = (making.partly, vec![]);
         for group in groups {
             let at = group[0].at;
+            let made_of = group[0].tag.map(|tag| making.tags[tag as usize].clone());
             let mut made = vec![];
             match group[0].what {
                 What::Round(round) => made.push(Body::round(round)),
@@ -682,6 +691,7 @@ impl Bodies {
                             body: known(body, bodies, stop)?,
                             crowd: None,
                             exact: Some((surface.clone(), *spot)),
+                            made_of: made_of.clone(),
                         });
                     }
                 }
@@ -700,6 +710,7 @@ impl Bodies {
                     body: known(body, bodies, stop)?,
                     crowd: None,
                     exact: None,
+                    made_of: made_of.clone(),
                 });
             }
         }

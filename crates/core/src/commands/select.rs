@@ -171,7 +171,12 @@ pub(super) fn list() -> Vec<Command> {
                 "Linked...",
                 1,
                 "Pick everything that shares something with the active object",
-                vec![one_of("shares", "Shares", "What they share", &["SHAPE", "COLLECTION"])],
+                vec![one_of(
+                    "shares",
+                    "Shares",
+                    "What they share",
+                    &["SHAPE", "COLLECTION", "MATERIAL"],
+                )],
                 linked,
             )
         },
@@ -528,6 +533,14 @@ fn linked(edit: &mut Edit, args: &Args) -> Result<()> {
         ensure!(
             all.iter().any(|id| *id != active),
             "Nothing shares the shape of {label}"
+        );
+    } else if args.text("shares") == "MATERIAL" {
+        // also where neither names one: they share the usual one
+        let mine = scene.material_of(&object).0;
+        all.retain(|id| scene.objects().get(id).is_some_and(|o| scene.material_of(o).0 == mine));
+        ensure!(
+            all.iter().any(|id| *id != active),
+            "Nothing else has the material of {label}"
         );
     } else {
         let mine: HashSet<&str> = object.collections().collect();

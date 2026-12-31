@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::{Action, Collection, Map, Name, Node, Object, Scene, Value};
+use crate::{Action, Collection, Map, Material, Name, Node, Object, Scene, Value};
 
 /// Lists of the graph with what lies on the canvas beside the nodes: frames and notes.
 pub const ON_CANVAS: [&str; 2] = ["boxes", "notes"];
@@ -80,6 +80,25 @@ impl Scene {
         let acting: BTreeSet<Name> = acting.cloned().collect();
         for (id, action) in acting.iter().filter_map(|id| self.actions().full(id)) {
             piece.set_action(id, Some(Action::clone(action)));
+        }
+        // what they are made of, with what lies on that
+        let mut next: Vec<Name> = piece
+            .objects()
+            .iter()
+            .filter_map(|(_, o)| o.material().cloned())
+            .collect();
+        if let Some((id, _)) = self.default_material() {
+            next.push(id.clone());
+            piece.set_default_material(Some(id));
+        }
+        let mut made_of = BTreeSet::new();
+        while let Some(id) = next.pop() {
+            if let Some((id, material)) = self.materials().full(&id)
+                && made_of.insert(id.clone())
+            {
+                next.extend(material.layers().cloned());
+                piece.set_material(id, Some(material.clone()));
+            }
         }
         let nets = self.graph_part("nets").cloned().unwrap_or_default();
         let of = |node: &std::sync::Arc<Node>| node.all().text("net").cloned();
@@ -193,6 +212,12 @@ impl Scene {
         for (id, action) in self.actions().in_order() {
             scene.set_action(&of(id), Some(action.with_ids(new)));
         }
+        for (id, material) in self.materials().in_order() {
+            scene.set_material(id, Some(material.as_ref().clone()));
+        }
+        if let Some((id, _)) = self.default_material() {
+            scene.set_default_material(Some(id));
+        }
         for (id, node) in self.nodes().in_order() {
             scene.set_node(&of(id), Node::of(renamed(node.all(), new)));
         }
@@ -228,7 +253,7 @@ impl Scene {
         scene
     }
 
-    /// Takes in what a piece needs besides its objects and nodes: nodes made of nodes, and what is known of outside files. Gives
+    /// Takes in what a piece needs besides its objects and nodes: nodes made of nodes, materials, and what is known of outside files. Gives
     /// the piece as it fits now: where this scene has another thing of the same name, the one that comes gets a name of its own.
     pub fn take_in(&mut self, piece: &Scene) -> Scene {
         let mut piece = piece.clone();
@@ -266,6 +291,75 @@ impl Scene {
                 let mut all = node.all().clone();
                 all.set("type", Value::Text(kind.clone()));
                 piece.set_node(&id, Node::of(all));
+            }
+        }
+        // what names no material goes on being made of what it was
+        let usual = |scene: &Scene| scene.default_material().map(|(id, m)| (id.clone(), m.clone()));
+        let (ours, theirs) = (usual(self), usual(&piece));
+        let unnamed = |scene: &Scene| -> Vec<Name> {
+            let all = scene.objects().iter();
+            all.filter(|(_, o)| o.node().is_some() && !scene.has_material(o))
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let mut named = unnamed(&piece);
+        if ours == theirs {
+            named.clear();
+        }
+        if named.is_empty() {
+            if let Some((id, _)) = theirs
+                && piece.objects_made_of(&id).next().is_none()
+            {
+                piece.set_material(&id, None);
+            }
+        } else {
+            let (id, material) = theirs.unwrap_or_else(|| ("material_default".into(), Material::usual().clone()));
+            piece.set_material(&id, Some(material));
+            for one in named {
+                let mut object = piece.objects().get(&one).expect("it is there").as_ref().clone();
+                object.set("material", Value::Text(id.clone()));
+                piece.set_object(&one, object);
+            }
+        }
+        // One that is here already is that one, whatever it is called. A layer names another material, so what one says can change once
+        // that has a new id: then they are looked at again.
+        let but_label = |m: &Material| {
+            let mut all = m.all().clone();
+            all.take("label");
+            all
+        };
+        let mut other: HashMap<Name, Name> = HashMap::new();
+        for _ in 0..=piece.materials().len() {
+            let before = other.clone();
+            for (id, material) in piece.materials().iter() {
+                let is = but_label(&material.with_ids(&other));
+                let names = (2..).map(|n| Name::from(format!("{id}_{n}")));
+                let mut free = std::iter::once(id.clone())
+                    .chain(names)
+                    .filter(|n| match self.materials().get(n) {
+                        Some(ours) => but_label(ours) == is,
+                        None => n == id || piece.materials().get(n).is_none(),
+                    });
+                other.insert(id.clone(), free.next().expect("numbers don't end"));
+            }
+            if other == before {
+                break;
+            }
+        }
+        for (id, material) in piece.materials().in_order() {
+            let id = other.get(id).unwrap_or(id);
+            if self.materials().get(id).is_none() {
+                let mut material = material.with_ids(&other);
+                let label = self.free_material_label(material.label().map_or("Material", |l| l));
+                material.set("label", label.as_str().into());
+                self.set_material(id, Some(material));
+            }
+        }
+        for (id, object) in piece.clone().objects().iter() {
+            if let Some(new) = object.material().and_then(|m| other.get(m)) {
+                let mut object = object.as_ref().clone();
+                object.set("material", Value::Text(new.clone()));
+                piece.set_object(id, object);
             }
         }
         if let Some(Value::Map(files)) = piece.top("files") {
@@ -348,7 +442,8 @@ impl Scene {
 
     /// What this piece points at and doesn't hold: an object that is followed or an expression looks at.
     pub fn left_behind(&self) -> BTreeSet<Name> {
-        let ids = self.ids();
+        let mut ids = self.ids();
+        ids.extend(self.materials().iter().map(|(id, _)| id.clone()));
         let mut all = BTreeSet::new();
         let objects = self.objects().iter().map(|(_, o)| o.all());
         for one in objects.chain(self.nodes().iter().map(|(_, n)| n.all())) {

@@ -99,6 +99,11 @@ wrong way costs a reader more than no name at all.
 | look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
+| material, `scene::Material` | What an object is made of and how it looks, a record of the scene that objects share | The stuff alone; a tag of a shape |
+| matter, stuff, `scene::Matter` | A row of our table: steel, oak, with its density and usual look. A material is made of one | |
+| tag | What a shape says a part of it is made of, with the node *Physical Material* | |
+| measure, `nodes::Measure` | How much space and skin a shape has in the world, by what it is made of; one of those is a `Portion` | `view`'s size of things on screen |
+| weight, weigh | Kilograms, worked out from volume and density each time | How much a point follows a bone |
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |

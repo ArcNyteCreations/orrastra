@@ -2,7 +2,7 @@
 //! Origins that need the shape worked out first: a job measures it, and a command of its own then puts the origins there.
 
 use anyhow::{Result, anyhow, bail};
-use orrastra_nodes::{Center, Want};
+use orrastra_nodes::{Center, Want, balance};
 use orrastra_scene::{Name, V3, Value};
 
 use super::{Args, Command, PICKED, Run, objects, places, plain, text};
@@ -76,7 +76,7 @@ fn measure(desk: &Desk, state: &State, args: &Args, center: Center) -> Result<()
         all.push((id, label, data));
     }
     let bake = Value::Bool(args.is("bake_keys"));
-    let (to, engine) = (desk.clone(), desk.engine().clone());
+    let (to, engine, scene) = (desk.clone(), desk.engine().clone(), state.scene.clone());
     desk.jobs().start(
         "origins",
         "Center of Mass",
@@ -85,7 +85,10 @@ fn measure(desk: &Desk, state: &State, args: &Args, center: Center) -> Result<()
             let bench = engine.bench(job);
             let middles = all.into_iter().map(|(id, label, data)| -> Result<(Name, V3)> {
                 let data = data.first().ok_or_else(|| anyhow!("{label} has no shape"))?;
-                let middle = center.of(data, &bench);
+                // steel in it pulls more than wood
+                let object = scene.objects().get(&id).filter(|_| center == Center::Volume);
+                let heavy = object.map_or(Ok(None), |object| balance(&scene, object, data, &bench));
+                let middle = heavy.and_then(|heavy| heavy.map_or_else(|| center.of(data, &bench), Ok));
                 Ok((id, middle.map_err(|why| anyhow!("{label} has no such middle: {why}"))?))
             });
             middles.collect::<Result<Vec<_>>>()

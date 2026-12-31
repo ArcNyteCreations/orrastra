@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Where shapes balance, against what is known of them.
+//! Where shapes balance and what they weigh, against what is known of them.
 
 mod works;
 
-use orrastra_nodes::Center;
-use orrastra_scene::Scene;
+use orrastra_nodes::{Center, Measure};
+use orrastra_scene::{Material, Object, Scene, Value, matter};
 
 use works::{Works, node, want, wire};
 
@@ -55,4 +55,83 @@ fn shapes_balance_where_they_should() {
         let said = of(name, center).unwrap_err();
         assert!(said.contains(why), "{name}, {center:?}: {said}");
     }
+}
+
+/// Weights against what is known: a ball, a plate, a hollow box, one that is squeezed, one of two things, and what has no inside.
+#[test]
+fn things_weigh_what_they_should() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    node(&mut scene, "ball", "field_sphere", [("radius", 0.5.into())]);
+    node(&mut scene, "plate", "field_box", [("size", [2.0, 1.0, 0.0001].into())]);
+    node(&mut scene, "faces", "box_mesh", []);
+    node(&mut scene, "sheet", "grid", [("size", [2.0, 1.0, 0.0].into())]);
+    node(&mut scene, "endless", "field_half_space", []);
+    for (name, stuff, x) in [("steel", "steel", 0.0), ("oak", "oak", 1.0)] {
+        let cube = format!("{name}_cube");
+        node(
+            &mut scene,
+            &cube,
+            "field_box",
+            [("size", [1.0; 3].into()), ("center", [x, 0.0, 0.0].into())],
+        );
+        node(&mut scene, name, "field_material", [("material", stuff.into())]);
+        wire(&mut scene, &format!("{cube}.field"), &format!("{name}.field"));
+    }
+    node(&mut scene, "both", "field_boolean", [("mode", "union".into())]);
+    wire(&mut scene, "steel.field", "both.a");
+    wire(&mut scene, "oak.field", "both.b");
+    let shapes = ["ball", "plate", "faces", "sheet", "endless", "both"];
+    let results = works.work(&scene, shapes);
+    let bench = works.bench();
+    scene.set_material("m", Some(Material::new("Steel", matter("steel").unwrap())));
+    let weigh = |shape: &str, size: [f64; 3], settings: &[(&str, Value)]| {
+        let mut object = Object::new(shape, Some(shape));
+        settings
+            .iter()
+            .for_each(|(name, value)| object.set(name, value.clone()));
+        let turn = std::array::from_fn(|r| std::array::from_fn(|c| if r == c { size[r] } else { 0.0 }));
+        let measure = || {
+            let data = results.all[&want(shape)].data.clone().unwrap();
+            Ok(Measure::of(&data[0], &turn, &bench)?.into())
+        };
+        orrastra_nodes::weight(&scene, &object, measure).map_err(|e| e.to_string())
+    };
+    let steel = || ("material", Value::from("m"));
+    let hollow = |wall: f64| vec![steel(), ("weigh", "HOLLOW".into()), ("wall", wall.into())];
+    let ball = std::f64::consts::PI / 6.0;
+    for (shape, size, settings, is) in [
+        ("ball", [1.0; 3], vec![steel()], ball * 7850.0),
+        ("ball", [2.0, -0.5, 3.0], vec![steel()], ball * 3.0 * 7850.0),
+        ("ball", [1.0; 3], hollow(0.001), 6.0 * ball * 0.001 * 7850.0),
+        ("ball", [1.0; 3], hollow(9.0), ball * 7850.0), // no more than solid
+        ("ball", [1.0; 3], vec![], ball * 1050.0),      // the usual one: plastic
+        ("plate", [1.0; 3], vec![steel()], 1.57),       // thinner than anything a grid of cells would see
+        ("plate", [2.0, 1.0, 1.0], hollow(0.00001), 8.0 * 0.00001 * 7850.0),
+        ("faces", [1.0, 1.0, -2.0], vec![steel()], 15700.0),
+        ("sheet", [1.0, 3.0, 1.0], hollow(0.002), 6.0 * 0.002 * 7850.0),
+        (
+            "sheet",
+            [1.0; 3],
+            vec![("weigh", "TYPED".into()), ("weight", 12.5.into())],
+            12.5,
+        ),
+        ("both", [1.0; 3], vec![], 7850.0 + 750.0), // each part as the shape says
+        ("both", [1.0; 3], vec![steel()], 15700.0), // the object's own material counts for all of it
+    ] {
+        let kg = weigh(shape, size, &settings).unwrap();
+        assert!(
+            (kg / is - 1.0).abs() < 0.005,
+            "{shape} {size:?} {settings:?}: {kg} kg, not {is}"
+        );
+    }
+    assert!(weigh("sheet", [1.0; 3], &[]).unwrap_err().contains("Hollow"));
+    assert!(weigh("endless", [1.0; 3], &[]).unwrap_err().contains("without an end"));
+    // and it balances nearer to the steel
+    let data = results.all[&want("both")].data.clone().unwrap();
+    let object = Object::new("both", Some("both"));
+    let middle = orrastra_nodes::balance(&scene, &object, &data[0], &bench)
+        .unwrap()
+        .unwrap();
+    assert!((middle[0] - 750.0 / 8600.0).abs() < 0.002, "{middle:?}");
 }

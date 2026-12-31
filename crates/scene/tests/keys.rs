@@ -145,7 +145,7 @@ fn a_parent_can_change_over_time() {
 /// its place, next to what works already. By the lines of the checklists in docs/STAGE2.md.
 #[test]
 fn what_comes_later_has_a_place() {
-    let text = r#"{"format": {"name": "orrastra-scene", "version": 2},
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 3},
         "markers": {"m1": {"label": "Cut", "frame": -12.5, "camera": "cam"}, "m2": {"label": "Fight", "frame": 40, "end": 90.5}},
         "sounds": {"s1": {"label": "Hello", "start": 12.25, "phonemes": [{"at": 0.12, "says": "HH"}], "takes": [{"id": "t1"}]}},
         "key_sets": {"k1": {"label": "Hands", "paths": ["location", "constraints.c1.influence", "bones.b7.rotation"]}},
