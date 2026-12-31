@@ -1356,12 +1356,12 @@ impl Inside {
         {
             args.0.set("among", names(&among));
         }
-        if command.inputs.iter().any(|i| *i.id == *"eye") {
+        if command.inputs.iter().any(|i| *i.id == *"seen_from") {
             let camera = &self.look.view().camera;
             let (way, at) = if camera.flat {
-                ("look", camera.axes()[2].map(|x| -x))
+                ("seen_along", camera.axes()[2].map(|x| -x))
             } else {
-                ("eye", camera.eye())
+                ("seen_from", camera.eye())
             };
             args.0.set(way, at.into());
         }

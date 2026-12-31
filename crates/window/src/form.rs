@@ -111,7 +111,7 @@ impl Form {
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
             // a place on the canvas and where one looks from are for scripts and the hand
-            "new" | "among" | "at" | "eye" | "look" => false,
+            "new" | "among" | "at" | "seen_from" | "seen_along" => false,
             id if self.given.contains(&id) => false,
             "objects" | "nodes" => self.command.id != "rename",
             _ => true,

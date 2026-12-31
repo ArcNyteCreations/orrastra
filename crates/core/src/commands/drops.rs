@@ -40,11 +40,11 @@ pub(super) fn list() -> Vec<Command> {
         vec![
             maybe(Setting {
                 help: help("Where one looks from").into(),
-                ..three("eye", "Eye", "m", 10.0)
+                ..three("seen_from", "Seen From", "m", 10.0)
             }),
             maybe(Setting {
                 help: help("Which way a view without perspective looks").into(),
-                ..three("look", "Look", "", 1.0)
+                ..three("seen_along", "Seen Along", "", 1.0)
             }),
         ]
     };

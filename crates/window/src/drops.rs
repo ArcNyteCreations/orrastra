@@ -40,11 +40,11 @@ fn work_out(desk: &Desk, drop: &Falling, known: &Known) -> Result<Vec<Option<Mat
     let (toward, floor) = match inputs.text("toward").map(|t| &**t) {
         Some("PLANE") => (Toward::Way(up.map(|x| -x)), [zero, up]),
         Some("VIEW") => {
-            let way = three("look").map(|look| unit(look).ok_or_else(|| anyhow!("look has no length")));
-            let toward = match (way, three("eye")) {
+            let way = three("seen_along").map(|look| unit(look).ok_or_else(|| anyhow!("seen_along has no length")));
+            let toward = match (way, three("seen_from")) {
                 (Some(way), _) => Toward::Way(way?),
                 (_, Some(eye)) => Toward::Away(eye),
-                _ => return Err(anyhow!("From where does one look? Give it as eye=[x, y, z]")),
+                _ => return Err(anyhow!("From where does one look? Give it as seen_from=[x, y, z]")),
             };
             (toward, [zero, up])
         }
