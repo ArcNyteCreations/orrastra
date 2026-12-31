@@ -710,41 +710,58 @@ pub(super) fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>,
         )
     })?;
     let turn = axes.and_then(|axes| seen_from(&world, axes, was.origin_rotation));
-    set_origin(
-        edit,
-        id,
-        back.point(at).map(neat),
-        turn.unwrap_or(was.origin_rotation),
-        every,
-    )
+    let (turn, there) = turn.unwrap_or((was.origin_rotation, true));
+    set_origin(edit, id, back.point(at).map(neat), turn, every)?;
+    if !there {
+        let label = edit.label(id);
+        edit.say(only_nearly(&label));
+    }
+    Ok(())
 }
 
-/// How the axes of an origin are turned in the space of a shape that stands so, for them to point along these in the world.
-/// None when the shape is flat.
-pub(super) fn seen_from(world: &Matrix, axes: &Turn, near: V3) -> Option<V3> {
+/// How the axes of an origin are turned in the space of a shape that stands so, for them to point along these in the world, and whether they
+/// then do: where uneven sizes meet a turned parent, some ways can't be reached. None when the shape is flat.
+pub(super) fn seen_from(world: &Matrix, axes: &Turn, near: V3) -> Option<(V3, bool)> {
     let of = |turn: Turn| Matrix { turn, at: [0.0; 3] }.apart().map(|a| a.0);
-    let mut turn = of(after(&world.back()?.turn, axes))?;
     let mirrored = volume(&world.turn) < 0.0;
-    let mut best = (f64::INFINITY, turn);
-    // uneven sizes bend a right angle, so what is seen isn't at once what was meant
-    for _ in 0..60 {
-        let mut off = after(&flipped(&of(after(&world.turn, &turn))?), axes);
+    // from what is seen to what is meant, and how much that is
+    let off = |turn: &Turn| -> Option<(Turn, f64)> {
+        let mut off = after(&flipped(&of(after(&world.turn, turn))?), axes);
         let much = (0..9).map(|i| (off[i / 3][i % 3] - STILL[i / 3][i % 3]).abs()).sum();
-        if much < best.0 {
-            best = (much, turn);
-        }
-        if much < 1e-13 {
-            break;
-        }
         if mirrored {
             // the X axis is the one that shows it, see `Matrix::apart`
             for (r, c) in [(0, 1), (0, 2), (1, 0), (2, 0)] {
                 off[r][c] = -off[r][c];
             }
         }
-        turn = of(after(&turn, &off))?;
+        Some((off, much))
+    };
+    let mut turn = of(after(&world.back()?.turn, axes))?;
+    let (mut way, mut much) = off(&turn)?;
+    // Uneven sizes bend a right angle, so what is seen isn't at once what was meant. A whole step can go too far, then less is taken.
+    let mut step = 1.0;
+    for _ in 0..400 {
+        if much < 1e-13 || step < 1e-9 {
+            break;
+        }
+        let part = std::array::from_fn(|r| std::array::from_fn(|c| STILL[r][c] + step * (way[r][c] - STILL[r][c])));
+        let next = of(after(&turn, &part)).and_then(|next| Some((next, off(&next)?)));
+        match next.filter(|(_, (_, now))| *now < much) {
+            Some((next, now)) => {
+                (turn, (way, much)) = (next, now);
+                step = f64::min(1.0, 1.5 * step);
+            }
+            None => step /= 2.0,
+        }
     }
-    Some(degrees(&best.1, near))
+    Some((degrees(&turn, near), much < 1e-4))
+}
+
+/// For one whose axes stand only near to where they were wanted.
+pub(super) fn only_nearly(label: &str) -> String {
+    format!(
+        "The uneven sizes of {label} and its parents bend its axes, so they point only nearly there. Apply Scale first"
+    )
 }
 
 fn geometry_to_origin(edit: &mut Edit, args: &Args) -> Result<()> {

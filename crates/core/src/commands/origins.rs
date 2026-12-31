@@ -221,6 +221,11 @@ fn shown(desk: &Desk, state: &State, objects: Vec<Name>) -> Result<Vec<Shown>> {
     objects.into_iter().map(one).collect()
 }
 
+/// Whether an object was not deleted while something was worked out for it.
+fn is_there(desk: &Desk, id: &Name) -> bool {
+    desk.now().scene.objects().get(id).is_some()
+}
+
 /// Has the middles worked out beside the window, then asks for the origins.
 fn measure(desk: &Desk, state: &State, args: &Args, center: Center) -> Result<()> {
     let all = shown(desk, state, args.clone().by_id(state)?.objects(state)?)?;
@@ -244,8 +249,11 @@ fn measure(desk: &Desk, state: &State, args: &Args, center: Center) -> Result<()
         },
         move |made| match made {
             Ok(made) => {
-                let (ids, points): (Vec<_>, Vec<_>) =
-                    made.into_iter().map(|(id, p)| (Value::Text(id), p.into())).unzip();
+                let made = made.into_iter().filter(|(id, _)| is_there(&to, id));
+                let (ids, points): (Vec<_>, Vec<_>) = made.map(|(id, p)| (Value::Text(id), p.into())).unzip();
+                if ids.is_empty() {
+                    return;
+                }
                 let list = |all: Vec<Value>| Value::List(all.into());
                 to.ask(Ask {
                     id: "set_origins".into(),
@@ -383,12 +391,21 @@ fn to_picked(desk: &Desk, state: &State, args: &Args) -> Result<()> {
                 let (at, axes) = middle_of(&shape, &parts, &world)
                     .ok_or_else(|| anyhow!("What was picked on {label} is no longer there, so its origin stayed"))?;
                 let axes = axes.and_then(|axes| places::seen_from(&world, &axes, near));
-                Ok((id, at, axes.unwrap_or(near)))
+                let (axes, there) = axes.unwrap_or((near, true));
+                Ok((id, at, axes, there))
             };
             all.into_iter().map(one).collect::<Result<Vec<_>>>()
         },
         move |made| match made {
-            Ok(made) => {
+            Ok(mut made) => {
+                made.retain(|m| is_there(&to, &m.0));
+                if made.is_empty() {
+                    return;
+                }
+                let now = to.now();
+                for (id, ..) in made.iter().filter(|m| !m.3) {
+                    to.note(&places::only_nearly(now.scene.label(id)));
+                }
                 let list = |all: Vec<Value>| Value::List(all.into());
                 let args = [
                     ("objects", list(made.iter().map(|m| Value::Text(m.0.clone())).collect())),

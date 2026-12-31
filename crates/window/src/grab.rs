@@ -459,8 +459,9 @@ impl Inside {
         if chosen.keys(command).iter().any(|k| !k.is_empty() && ui.key(k)) {
             self.go(ui, command.id);
             if self.look.only_origins {
-                let key = ui.input.down.last().cloned().unwrap_or_default();
-                self.grab.origins = Some((Held::down(ui.input.time), key));
+                // none is when it was let go of before this picture: a tap, however long the next one takes
+                let key = ui.input.down.last().cloned();
+                self.grab.origins = key.map(|key| (Held::down(ui.input.time), key));
             }
         }
         if self.look.only_origins && self.look.aim.is_none() && !self.is_placing() && ui.key("Escape") {

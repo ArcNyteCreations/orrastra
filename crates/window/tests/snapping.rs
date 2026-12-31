@@ -525,6 +525,11 @@ fn an_origin_is_moved_by_hand() {
     s.down.clear();
     s.step(vec![]);
     assert!(!s.window.look().only_origins);
+    // a tap stays one, however long the next picture takes
+    s.key("D");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    s.step(vec![]);
+    assert!(s.window.look().only_origins);
 }
 
 /// One click: on a face its Z goes out of it, for what is picked or else for what is clicked.

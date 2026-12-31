@@ -772,6 +772,27 @@ fn same_place(a: &[V3], b: &[V3]) -> bool {
     a.iter().all(|p| b.iter().any(|q| far(*p, *q) < 1e-8))
 }
 
+/// Uneven sizes bend right angles. The axes of the origin still turn as far as the hand turned them, on a plank too.
+#[test]
+fn an_origin_turns_as_far_as_asked_on_a_plank() {
+    for size in [[4.0, 1.0, 0.1], [1.0, -0.2, 1.0]] {
+        for (x, z) in [(15.0, 0.0), (45.0, 45.0), (60.0, 105.0), (75.0, 165.0)] {
+            let mut edit = Edit::new(State::default());
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "scale", args([("by", size.into())]));
+            let id = edit.state.picked[0].clone();
+            let own = |edit: &Edit| edit.object(&id).unwrap().transform().frame().apart().unwrap().0;
+            let was = own(&edit);
+            go(&mut edit, "rotate_origin", args([("by", [x, 0.0, z].into())]));
+            let (now, to) = (own(&edit), orrastra_scene::after(&turned([x, 0.0, z]), &was));
+            let off = (0..9)
+                .map(|i| (now[i / 3][i % 3] - to[i / 3][i % 3]).abs())
+                .fold(0.0, f64::max);
+            assert!(off < 1e-9, "{size:?} by {x}, {z}: {off:e} off");
+        }
+    }
+}
+
 /// The promise of Set Origin, Apply and parents: nothing moves on screen. Under everything that makes it hard: turned axes, uneven
 /// and mirrored scales, deltas, slants from a stretched parent, and far from the middle of the world.
 #[test]
