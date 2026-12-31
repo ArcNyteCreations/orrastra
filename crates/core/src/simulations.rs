@@ -15,7 +15,7 @@ use orrastra_scene::{Map, Name, Node, Scene, Value, data};
 use orrastra_store::{Shelf, Sum};
 
 use crate::worker::{Request, Told, Worker};
-use crate::{Desk, lock, memory};
+use crate::{Desk, State, lock, memory};
 
 /// The folder of frames, in the data of a scene or in its session.
 pub(crate) const RUNS: &str = "runs";
@@ -72,7 +72,8 @@ enum Message {
         bake: bool,
     },
     Stop,
-    Delete,
+    /// The scenes that undo and the like can bring back.
+    Delete(Vec<Arc<State>>),
     Told(u64, Option<Told>),
     /// The frames are where the scene is now.
     Moved(u64, PathBuf),
@@ -113,7 +114,7 @@ struct Manager {
     passing: Option<PathBuf>,
     /// The frames are being moved or deleted.
     busy: bool,
-    delete: bool,
+    delete: Option<Vec<Arc<State>>>,
     rest: Vec<Sender<()>>,
 }
 
@@ -215,7 +216,7 @@ impl Simulations {
                 folder: None,
                 passing: None,
                 busy: false,
-                delete: false,
+                delete: None,
                 rest: vec![],
             };
             std::thread::Builder::new()
@@ -239,9 +240,9 @@ impl Simulations {
         let _ = self.to.send(Message::Stop);
     }
 
-    /// Deletes all frames that no bake of the scene holds.
-    pub fn delete(&self) {
-        let _ = self.to.send(Message::Delete);
+    /// Deletes all frames that no bake of the scene holds, nor one of these others.
+    pub fn delete(&self, others: Vec<Arc<State>>) {
+        let _ = self.to.send(Message::Delete(others));
     }
 
     /// Waits until nothing is simulated any more. False when `goes_on` says so first.
@@ -271,7 +272,7 @@ impl Manager {
             let long = match &self.at {
                 _ if self.folder.is_none() => Duration::from_millis(50), // the journal is about to begin
                 Some(_) => LOOK,
-                None if !self.wanted.is_empty() || self.delete => Duration::from_millis(20),
+                None if !self.wanted.is_empty() || self.delete.is_some() => Duration::from_millis(20),
                 None => Duration::from_secs(3600),
             };
             let first = match from.recv_timeout(long) {
@@ -297,7 +298,7 @@ impl Manager {
             }
             self.go_on();
             self.show();
-            let idle = self.at.is_none() && self.wanted.is_empty() && !self.busy && !self.delete;
+            let idle = self.at.is_none() && self.wanted.is_empty() && !self.busy && self.delete.is_none();
             if idle && self.folder.is_some() {
                 self.rest.drain(..).for_each(|done| done.send(()).unwrap_or(()));
             }
@@ -349,11 +350,11 @@ impl Manager {
                 self.wanted.clear();
                 self.stop();
             }
-            Message::Delete => {
+            Message::Delete(others) => {
                 self.stopped(true);
                 self.wanted.clear();
                 self.stop();
-                self.delete = true;
+                self.delete = Some(others);
             }
             Message::Told(number, told) => {
                 let Some(at) = self.at.as_mut().filter(|at| at.number == number) else {
@@ -517,7 +518,11 @@ impl Manager {
         let folder = match state.place() {
             Some(file) => Some(runs_of(file)),
             None if self.desk.journal().is_none() => {
-                Some(self.passing.get_or_insert_with(memory::passing_folder).clone())
+                let new = || {
+                    clear_left(&std::env::temp_dir(), Duration::from_secs(60));
+                    memory::passing_folder()
+                };
+                Some(self.passing.get_or_insert_with(new).clone())
             }
             None => self
                 .desk
@@ -616,13 +621,13 @@ impl Manager {
         if self.busy || self.folder.is_none() {
             return;
         }
-        if std::mem::take(&mut self.delete) {
+        if let Some(others) = self.delete.take() {
             self.busy = true;
             let (desk, to) = (self.desk.clone(), self.to.clone());
             let work = {
                 let desk = desk.clone();
                 move |_: &_| {
-                    let named = named_in(&desk)?;
+                    let named = named_in(&desk, &others)?;
                     desk.engine().runs().delete(desk.store(), |bake| named.contains(bake))
                 }
             };
@@ -749,8 +754,24 @@ impl Manager {
     }
 }
 
-/// The bakes that the scene has, or its file, or an older version of that.
-fn named_in(desk: &Desk) -> Result<BTreeSet<Sum>> {
+/// Deletes the folders of scenes without a file whose Orrastra was ended by force. Nobody holds those any more.
+fn clear_left(temp: &Path, young: Duration) {
+    let left = |entry: std::fs::DirEntry| {
+        let name = entry.file_name();
+        let number = name.to_str()?.strip_prefix("orrastra-")?;
+        let is_ours = number.len() == 16 && number.bytes().all(|b| b.is_ascii_hexdigit());
+        let about = entry.metadata().ok().filter(|about| is_ours && about.is_dir())?;
+        // a new one may not be held yet
+        let is_old = about.modified().ok()?.elapsed().ok()? >= young;
+        (is_old && Shelf::is_left(&entry.path())).then(|| entry.path())
+    };
+    for folder in std::fs::read_dir(temp).into_iter().flatten().flatten().filter_map(left) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
+/// The bakes that the scene has, or its file, or an older version of that, or one of these others.
+fn named_in(desk: &Desk, others: &[Arc<State>]) -> Result<BTreeSet<Sum>> {
     let state = desk.now();
     let mut all = state.place().map_or(Ok(vec![]), data::texts)?;
     all.push(state.scene.write());
@@ -758,5 +779,40 @@ fn named_in(desk: &Desk) -> Result<BTreeSet<Sum>> {
         let words = text.split('"').filter(|w| w.len() == 64);
         words.filter_map(Sum::read).collect::<Vec<_>>()
     };
-    Ok(all.iter().flat_map(sums).collect())
+    let mut all: BTreeSet<Sum> = all.iter().flat_map(sums).collect();
+    for state in others {
+        let baked = |(_, node): (&Name, &Arc<Node>)| Sum::read(node.all().get(BAKED)?.text()?);
+        all.extend(state.scene.nodes().iter().filter_map(baked));
+    }
+    Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Such a folder stays when Orrastra is ended by force, and nothing else looks after it.
+    #[test]
+    fn only_folders_that_nobody_holds_are_cleared() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let folder = temp.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let shelf = Shelf::new(&folder);
+            shelf.look().unwrap();
+            (folder, shelf)
+        };
+        let [left, open, other] = [
+            "orrastra-0123456789abcdef",
+            "orrastra-0123456789abcde0",
+            "orrastra-mine",
+        ]
+        .map(folder);
+        drop((left.1, other.1));
+        clear_left(temp.path(), Duration::from_secs(60));
+        assert!(left.0.exists(), "it is too new");
+        clear_left(temp.path(), Duration::ZERO);
+        assert_eq!([left.0, open.0, other.0].map(|f| f.exists()), [false, true, true]);
+        drop(open.1);
+    }
 }

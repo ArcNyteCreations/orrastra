@@ -198,18 +198,28 @@ impl Store {
 
     /// The block with this sum and length, if it is known here or was kept on the disk.
     pub fn find(&self, sum: Sum, long: u64) -> Option<Block> {
-        if let Some(known) = lock(&self.0.known).get(&sum).and_then(Weak::upgrade) {
+        let known = lock(&self.0.known).get(&sum).and_then(Weak::upgrade);
+        if let Some(known) = known {
+            let mut held = lock(&known.held);
+            if held.lost() {
+                held.disk = Some(self.there(&sum)?); // somebody wrote it anew
+            }
+            drop(held);
             return Some(Block(known));
         }
-        let there = match self.0.disk.find(&sum) {
-            Some(used) => There::Cache(used),
+        let there = self.there(&sum)?;
+        Some(Block(self.0.block(sum, usize::try_from(long).ok()?, Some(there))))
+    }
+
+    fn there(&self, sum: &Sum) -> Option<There> {
+        match self.0.disk.find(sum) {
+            Some(used) => Some(There::Cache(used)),
             None => {
                 let shelf = self.shelf()?;
-                let kept = shelf.find(&sum)?;
-                There::Shelf(shelf, kept)
+                let kept = shelf.find(sum)?;
+                Some(There::Shelf(shelf, kept))
             }
-        };
-        Some(Block(self.0.block(sum, usize::try_from(long).ok()?, Some(there))))
+        }
     }
 
     /// Where blocks are looked for as well from now on, and [`Store::shelve`] puts them.

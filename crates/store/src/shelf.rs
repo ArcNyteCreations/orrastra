@@ -65,6 +65,12 @@ pub(crate) struct Kept {
     place: Place,
 }
 
+impl Kept {
+    fn is(&self, other: &Kept) -> bool {
+        Arc::ptr_eq(&self.file, &other.file) && self.place.at == other.place.at
+    }
+}
+
 impl Shelf {
     /// Reads nothing yet: [`Shelf::look`] does.
     pub fn new(folder: &Path) -> Shelf {
@@ -86,6 +92,12 @@ impl Shelf {
         if held.is_none() && self.0.folder.is_dir() {
             *held = self.lock_file().ok().filter(|file| file.lock_shared().is_ok());
         }
+    }
+
+    /// Whether there is something kept in this folder, and nobody has it open.
+    pub fn is_left(folder: &Path) -> bool {
+        let held = OpenOptions::new().write(true).open(folder.join(HELD));
+        held.is_ok_and(|held| held.try_lock().is_ok())
     }
 
     fn lock_file(&self) -> io::Result<File> {
@@ -136,6 +148,18 @@ impl Shelf {
         lock(&self.0.index).places.contains_key(sum)
     }
 
+    /// Reads a block, and lets go of it when it is damaged.
+    pub fn check(&self, sum: &Sum) {
+        while let Some(at) = self.find(sum) {
+            let Ok(long) = usize::try_from(at.place.long) else {
+                return;
+            };
+            if self.read(sum, &at, &mut vec![0; long]).is_ok() {
+                return;
+            }
+        }
+    }
+
     pub(crate) fn find(&self, sum: &Sum) -> Option<Kept> {
         lock(&self.0.index).places.get(sum).cloned()
     }
@@ -144,19 +168,26 @@ impl Shelf {
     pub(crate) fn read(&self, sum: &Sum, at: &Kept, into: &mut [u8]) -> Result<()> {
         let did = at.place.read(&at.file, sum, into);
         if did.is_err() {
-            self.forget(*sum);
+            let mut index = lock(&self.0.index);
+            // only the copy that was read: somebody may have written it anew meanwhile
+            index.twice.retain(|(s, other)| s != sum || !other.is(at));
+            if index.places.get(sum).is_some_and(|there| there.is(at)) {
+                index.places.remove(sum);
+                if let Some(i) = index.twice.iter().position(|(s, _)| s == sum) {
+                    let (_, other) = index.twice.swap_remove(i);
+                    index.places.insert(*sum, other);
+                } else {
+                    index.bad.insert(*sum);
+                }
+            }
         }
         did
     }
 
-    /// This block is damaged. It is written anew when somebody has it again.
+    /// Somebody else found all there is of this block damaged. It is written anew when somebody has it again.
     pub fn forget(&self, sum: Sum) {
         let mut index = lock(&self.0.index);
-        if let Some(i) = index.twice.iter().position(|(s, _)| *s == sum) {
-            let (_, other) = index.twice.swap_remove(i);
-            index.places.insert(sum, other);
-            return;
-        }
+        index.twice.retain(|(s, _)| *s != sum);
         index.places.remove(&sum);
         index.bad.insert(sum);
     }
@@ -273,7 +304,8 @@ impl Shelf {
         let (logs, mut all): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|f| f.extension().is_some_and(|e| e == LOG));
         all.extend(logs); // last: what they name is there then
-        all.retain(|f| f.extension().is_some_and(|e| e != "part"));
+        // the other folder has a lock of its own
+        all.retain(|f| f.file_name() != Some(HELD.as_ref()) && f.extension().is_some_and(|e| e != "part"));
         if all.is_empty() {
             return Ok(());
         }
@@ -316,7 +348,9 @@ impl Shelf {
         if is_held {
             drop(alone);
             *held = self.lock_file().ok().filter(|file| file.try_lock_shared().is_ok());
-            bail!("Another Orrastra has this scene open. Close it there first");
+            bail!(
+                "Another Orrastra has this scene open, or is just ending. Close it there, or try again in half a minute"
+            );
         }
         let did = self.clear(keep);
         drop(alone);

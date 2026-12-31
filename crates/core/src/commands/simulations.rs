@@ -91,10 +91,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Delete Simulated Frames...",
                 menu(8),
                 "Delete from the disk all frames of this scene's simulations but the baked ones. That can't be undone",
-                outside(|d, _, _| {
-                    d.shared.simulations.delete();
-                    Ok(())
-                }),
+                outside(|_, _, _| Ok(())), // the scene's thread does it: it knows what undo can bring back
             )
         },
         Command {

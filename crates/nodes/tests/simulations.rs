@@ -365,6 +365,33 @@ fn a_lost_last_frame_is_made_anew() {
     assert_eq!(film(&works, &scene, "a end", 1..=8), right);
 }
 
+/// What a run goes on from leans on blocks that lie elsewhere. Wherever the damage is, it goes on from an earlier place.
+#[test]
+fn a_damaged_place_to_go_on_from_stops_no_run() {
+    let mut scene = Scene::new();
+    falling(&mut scene, "a", 0.0, 0, 2, true);
+    let right = {
+        let works = Works::new(2, 1 << 30, &[]);
+        works.simulate(&scene, "a end", 6).unwrap();
+        film(&works, &scene, "a end", 1..=6)
+    };
+    for part in 0..16 {
+        let folder = tempfile::tempdir().unwrap();
+        let open = || Works::in_folder(folder.path(), true, 2, 1 << 30, &[]);
+        open().simulate(&scene, "a end", 4).unwrap();
+        for pack in orrastra_store::packs(&folder.path().join("runs")).unwrap() {
+            let mut bytes = std::fs::read(&pack).unwrap();
+            let at = bytes.len() * (2 * part + 1) / 32;
+            bytes[at] ^= 1;
+            std::fs::write(pack, bytes).unwrap();
+        }
+        let works = open();
+        works.simulate(&scene, "a end", 6).unwrap();
+        works.engine.try_again();
+        assert_eq!(film(&works, &scene, "a end", 5..=6), right[4..], "{part}");
+    }
+}
+
 /// The files of a stranger's scene are read as soon as it opens.
 #[test]
 fn a_made_up_file_does_not_end_the_program() {
@@ -548,7 +575,9 @@ fn a_bake_stays_whatever_changes() {
     works.simulate(&scene, "a end", 20).unwrap();
     let right = ends(9.0, &works, &scene);
     let mut baked = scene.clone();
+    let mut bakes = vec![];
     for (end, id) in runs.bake_all(&works.store, &now, None).unwrap() {
+        bakes.push(id);
         let mut node = (**scene.nodes().get(&end).unwrap()).clone();
         node.keep("baked", Some(id.to_string().as_str().into()));
         baked.set_node(&end, node);
@@ -576,7 +605,7 @@ fn a_bake_stays_whatever_changes() {
     works.simulate(&scene, "a end", 3).unwrap();
     let shelf = works.store.shelf().unwrap();
     let before = shelf.bytes();
-    runs.delete(&works.store, |_| true).unwrap();
+    runs.delete(&works.store, |id| bakes.contains(id)).unwrap();
     assert!(shelf.bytes() < before);
     drop((works, shelf));
     let works = Works::in_folder(folder.path(), true, 4, 1 << 30, LATER);

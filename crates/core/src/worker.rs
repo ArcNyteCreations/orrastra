@@ -5,7 +5,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, ExitCode, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +16,7 @@ use orrastra_nodes::{Engine, simulate};
 use orrastra_scene::{Map, Name, Scene, Value, outside};
 use orrastra_store::{Budget, Share, Shelf, Store, Sum, drive};
 
-use crate::{family, lock};
+use crate::lock;
 
 /// The word a program is started with to simulate. Whoever has a `main` looks for it before anything else.
 pub const SIMULATE: &str = "--simulate";
@@ -56,7 +56,7 @@ pub(crate) enum Told {
 
 /// The process, from outside. It ends when this is dropped.
 pub(crate) struct Worker {
-    family: family::Whole,
+    child: Child,
     to: Arc<Mutex<Option<ChildStdin>>>,
     _share: Option<Share>,
 }
@@ -85,11 +85,10 @@ impl Worker {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
+        // It starts no others, and sees by its input when Orrastra is gone. So nothing ends it at once then, and it can save.
         let mut child = command.spawn().context("The process that simulates can't start")?;
         let (to, from) = (child.stdin.take(), child.stdout.take().expect("it is piped"));
         let to = Arc::new(Mutex::new(to));
-        // From the start on it has no other limit than its own count: a solver would rather go slower than end.
-        let family = family::Whole::of(child, 0, false).context("The process that simulates can't start")?;
         let (text, mine) = (request.write(), to.clone());
         std::thread::spawn(move || {
             if let Some(to) = lock(&mine).as_mut() {
@@ -104,7 +103,7 @@ impl Worker {
             told(None);
         });
         Ok(Worker {
-            family,
+            child,
             to,
             _share: share,
         })
@@ -117,7 +116,14 @@ impl Worker {
     }
 
     pub fn process(&self) -> u32 {
-        self.family.id()
+        self.child.id()
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

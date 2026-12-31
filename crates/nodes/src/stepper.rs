@@ -22,6 +22,8 @@ use crate::{Data, Engine, Key, Wrong};
 const EVERY: Duration = Duration::from_secs(4);
 /// What is left free on the drive, so that the person can still save.
 const LAST: u64 = 1 << 30;
+/// How often a frame is begun anew because the disk lost something it needs.
+const TRIES: usize = 3;
 /// Has the frames of a simulation made up to one, with those of all it takes something from. `each` hears of every frame that is
 /// there, by the name of its run. It ends when the job is stopped, and leaves states to go on from.
 pub fn simulate(
@@ -69,6 +71,8 @@ struct Stepper {
     saved: Instant,
     /// Something was done that no frame or state on the disk has.
     fresh: bool,
+    /// Something on the disk was damaged, and then more may be: frames that are there are read whole before they count.
+    careful: bool,
 }
 
 impl Stepper {
@@ -88,6 +92,7 @@ impl Stepper {
                 worlds.push(world);
             }
         }
+        let careful = engine.0.store.shelf().is_some_and(|shelf| !shelf.damaged().is_empty());
         let one = |world: World| {
             let plans = world
                 .parts
@@ -107,6 +112,7 @@ impl Stepper {
                 at: None,
                 saved: Instant::now(),
                 fresh: false,
+                careful,
             })
         };
         worlds.into_iter().map(one).collect()
@@ -122,13 +128,21 @@ impl Stepper {
         if self.at.is_none_or(|at| at.frame != frame - 1 || !self.is_whole(&at)) {
             self.find_start(bench, frame);
         }
+        let mut lost = 0;
         loop {
-            let done = self.pass(bench).with_context(|| {
-                let title = self.scene.title(self.chain.world.id());
-                format!("{title}, frame {}", self.at.map_or(frame, |at| at.frame))
-            })?;
-            if done == Some(frame) {
-                return Ok(true);
+            match self.pass(bench) {
+                Ok(done) if done == Some(frame) => return Ok(true),
+                Ok(_) => {}
+                // the disk lost something on the way: from the last place that is whole it is made again
+                Err(e) if lost < TRIES && self.engine.mend(&e) => {
+                    lost += 1;
+                    self.careful = true;
+                    self.find_start(bench, frame);
+                }
+                Err(e) => {
+                    let title = self.scene.title(self.chain.world.id());
+                    return Err(e.context(format!("{title}, frame {}", self.at.map_or(frame, |at| at.frame))));
+                }
             }
         }
     }
@@ -140,7 +154,13 @@ impl Stepper {
         }
         let run = &self.chain.run;
         let key = |part| run.frame_key(part, frame).expect("it has keys that far");
-        run.parts.iter().all(|part| shelf.has(key(part).bytes()))
+        // one that names a block that is gone has to be made again
+        let is_there = |part| {
+            let frame = Some(key(part)).filter(|key| shelf.has(key.bytes()));
+            let frame = frame.and_then(|key| runs::read_whole(&bench.store, &key));
+            frame.is_some_and(|frame| !self.careful || runs::is_sound(frame.data.iter()))
+        };
+        run.parts.iter().all(is_there)
     }
 
     /// The key after each pass of a frame.
@@ -203,6 +223,10 @@ impl Stepper {
             return false;
         };
         self.state.parts = parts;
+        if !self.state.is_sound() {
+            self.state.parts = vec![];
+            return false;
+        }
         self.at = Some(Place {
             frame,
             passes: self.keys(frame).len(),
@@ -344,6 +368,10 @@ impl Stepper {
                 data: is.data.to_vec(),
             };
             let record = frame.write();
+            if self.careful {
+                // what is there already is not written again
+                crate::kept::blocks(&frame.data).for_each(|block| shelf.check(&block.sum()));
+            }
             for run in [run, plain] {
                 let key = run.frame_key(part, at.frame).expect("it has keys that far");
                 bench

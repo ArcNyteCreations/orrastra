@@ -139,6 +139,12 @@ fn killed_at_any_moment_it_goes_on_with_the_same_bytes() {
     let mut killed: Vec<u32> = vec![];
     while killed.len() < 5 && !all_there(&desk) {
         std::thread::sleep(Duration::from_millis(5));
+        let said = || desk.notice().map(|n| n.text);
+        assert!(
+            began.elapsed() < Duration::from_secs(120),
+            "it stands still: {:?}",
+            said()
+        );
         let at_work = |now: &Going| now.frame.is_some() && !killed.contains(&now.process);
         if let Some(now) = desk.simulating().now.filter(at_work) {
             std::thread::sleep(wait() / 3);
@@ -161,6 +167,46 @@ fn killed_at_any_moment_it_goes_on_with_the_same_bytes() {
     // two simulations, and each frame also under the key that holds when the code gets better
     assert_eq!(calm.len(), 4 * LAST as usize);
     assert!(kept == calm, "{} frames against {}", kept.len(), calm.len());
+    a_script_has_damaged_frames_made_again(here.path(), &shot);
+}
+
+fn a_script_has_damaged_frames_made_again(home: &Path, shot: &Path) {
+    let script = format!(
+        "import zlib
+def look():
+    said, bad = [], 0
+    for frame in range(1, {LAST} + 1):
+        try:
+            said.append(zlib.crc32(app.get_data(node='a end', attribute='P', frame=frame)))
+        except Exception:
+            bad += 1
+    return bad, said
+bad, _ = look()
+app.simulate()
+app.simulated_frames(wait=True)
+print(bad, *look())"
+    );
+    let look = || {
+        let mut run = Command::new(RUN);
+        let run = run.env("ORRASTRA_HOME", home).arg(shot).args(["--code", &script]);
+        let did = run.output().unwrap();
+        let said = String::from_utf8_lossy(&did.stdout).trim().to_owned();
+        let words = said
+            .split_once(' ')
+            .map(|(bad, rest)| (bad.parse().ok(), rest.to_owned()));
+        words.unwrap_or_else(|| panic!("{said} {}", String::from_utf8_lossy(&did.stderr)))
+    };
+    let right = look();
+    assert_eq!(right.0, Some(0));
+    for pack in orrastra_store::packs(&shot.with_file_name("shot.orrastra.data").join("runs")).unwrap() {
+        let mut bytes = fs::read(&pack).unwrap();
+        let long = bytes.len();
+        (1..8).for_each(|i| bytes[long * i / 8] ^= 1);
+        fs::write(pack, bytes).unwrap();
+    }
+    let healed = look();
+    println!("{:?} frames were damaged", healed.0);
+    assert!(healed.0 > Some(0) && healed.1 == right.1, "{healed:?}");
 }
 
 fn all_there(desk: &Desk) -> bool {

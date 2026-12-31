@@ -1788,6 +1788,13 @@ impl Now {
                 "repeat_last" => return self.repeat(desk),
                 "restore_undone" => self.restore_undone(desk)?,
                 "hold" => self.hold(desk, args.text("mark")),
+                "delete_simulated_frames" => {
+                    let steps = self.undo.iter().chain(&self.redo);
+                    let steps = steps.chain(self.spare.iter().flat_map(|spare| &spare.steps));
+                    let marks = self.marks.iter().map(|(_, state)| state);
+                    let all = steps.map(|step| &step.before).chain(marks);
+                    desk.shared.simulations.delete(all.cloned().collect());
+                }
                 "fetch" => self.fetch(desk, args.text("mark"))?,
                 _ => run(desk, &self.state, &args)?,
             }

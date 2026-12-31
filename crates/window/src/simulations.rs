@@ -150,8 +150,9 @@ impl Inside {
         let going = self.desk.simulating();
         match going.now {
             Some(now) if now.since.elapsed() > Duration::from_millis(300) || now.frame.is_some() => {
-                self.busy_mark(ui, left, &said(&now), t::CYAN);
+                // before the text, which gets longer and shorter with every frame: a button that moves can't be clicked
                 self.tool_button(ui, left.left(28.0).center(26.0, 26.0), "stop_simulating", "cancel");
+                self.busy_mark(ui, left, &said(&now), t::CYAN);
             }
             None if going.stopped && self.told.get().waits_for_frames => {
                 ui.label(

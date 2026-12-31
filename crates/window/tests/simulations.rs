@@ -173,9 +173,13 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
         ];
         s.window.desk().run("set_node_param", args);
     };
-    let version = s.now().version;
-    gravity(&s, -1.0);
-    s.until(|now| now.version > version);
+    // waits until the scene has it, for until then all that is asked is about the way before
+    let to_gravity = |s: &mut Stage, by: f64| {
+        let version = s.now().version;
+        gravity(s, by);
+        wait(s, "the setting", |s| s.now().version > version);
+    };
+    to_gravity(&mut s, -1.0);
     wait(&mut s, "the other way", |s| last(s).is_some());
     let second_way = last(&s);
     assert_ne!(first_way, second_way);
@@ -183,12 +187,23 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
     wait(&mut s, "what was", |s| last(s) == first_way);
 
     // stopped in the middle nothing goes on by itself, and then it does where it was
-    gravity(&s, -2.0);
+    to_gravity(&mut s, -2.0);
     wait(&mut s, "some frames", |s| {
         frames(s).first().is_some_and(|[_, to]| *to > 3) && s.find("Stop Simulating").is_some()
     });
-    s.click_on("Stop Simulating");
-    wait(&mut s, "the stop", |s| s.window.desk().simulating().now.is_none());
+    // a hand holds the button for a moment, and the text beside it goes on meanwhile
+    let button = s.find("Stop Simulating").unwrap().1.middle();
+    let at = |s: &Stage| s.window.desk().simulating().now.and_then(|now| now.frame);
+    s.go(button);
+    s.press();
+    let pressed = at(&s);
+    wait(&mut s, "the next frame", |s| at(s) != pressed);
+    s.step(vec![]);
+    s.release();
+    wait(&mut s, "the stop", |s| {
+        let now = s.window.desk().simulating();
+        now.stopped && now.now.is_none()
+    });
     let there = frames(&s);
     let began = Instant::now();
     wait(&mut s, "a while", |_| began.elapsed() > Duration::from_millis(700));
@@ -205,7 +220,7 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
     s.until(|_| true);
     s.click_on("Bake Simulation");
     wait(&mut s, "the bake", |s| s.find("Free Bake").is_some());
-    gravity(&s, 3.0);
+    to_gravity(&mut s, 3.0);
     s.until(|_| true);
     wait(&mut s, "the bake", |s| last(s) == third_way);
     camera.save(&mut s, "simulation-baked");

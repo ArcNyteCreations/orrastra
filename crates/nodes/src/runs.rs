@@ -258,9 +258,8 @@ impl Runs {
         for id in shelf.keys().iter().filter(|id| stays(&Sum(**id))) {
             // only a bake is kept under its own sum
             let bake = shelf.record(id).filter(|r| Sum::of(r).0 == *id);
-            let Some(bake) = bake.and_then(|r| read_bake(&r)) else {
-                continue;
-            };
+            let bake = bake.and_then(|r| read_bake(&r));
+            let bake = bake.context("What was noted of a bake is damaged, so nothing was deleted")?;
             keep.push((*id, vec![]));
             for key in bake.keys.iter().filter(|key| seen.insert(**key)) {
                 let record = shelf.record(key.bytes());
@@ -356,6 +355,17 @@ pub(crate) fn read_whole(store: &Store, key: &Key) -> Option<Frame> {
         shelf.drop_key(key.bytes());
     }
     frame
+}
+
+/// Whether all of it can be read. What can't is known to be damaged from then on.
+pub(crate) fn is_sound<'a>(data: impl Iterator<Item = &'a Data>) -> bool {
+    let bad = data.filter(|data| {
+        blocks(std::slice::from_ref(*data))
+            .filter(|b| b.read().is_err())
+            .count()
+            > 0
+    });
+    bad.count() == 0
 }
 
 fn read_frame(store: &Store, key: &Key) -> Option<Vec<Data>> {
@@ -459,7 +469,15 @@ impl State {
                 carried: carried.collect::<Option<_>>()?,
             });
         }
-        Some(State { parts })
+        let state = State { parts };
+        state.is_sound().then_some(state)
+    }
+
+    /// Most of it lies on the shelf, and may be damaged there.
+    pub fn is_sound(&self) -> bool {
+        let carried = |part: &Part| part.carried.values().cloned().map(Data::Geometry).collect::<Vec<_>>();
+        let sound = |part: &Part| is_sound(part.data.iter()) & is_sound(carried(part).iter());
+        self.parts.iter().filter(|part| !sound(part)).count() == 0
     }
 }
 
