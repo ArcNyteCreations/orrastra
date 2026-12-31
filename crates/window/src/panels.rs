@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The panels on screen: their buttons, borders and corners, and what the hand does with them. Where each is, is in `layout.rs`.
 
-use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use orrastra_core::{Arrange, Colors, Editor, Preferences, Urgency, command};
-use orrastra_scene::{Name, Value};
+use orrastra_scene::{Name, Value, write_whole};
 use orrastra_ui::accesskit::{Action, HasPopup, Role};
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Item, Quad, Rect, Theme, Ui, rect, theme as t};
 
@@ -88,11 +87,12 @@ pub struct Inner {
 /// Remembers the layout from one sitting to the next.
 pub struct Keeper {
     file: Option<std::path::PathBuf>,
-    /// What is in the file, and what was seen last, since when.
+    /// What is in the file or on its way there, and what was seen last, since when.
     written: Layout,
     seen: Layout,
     since: Instant,
-    writes: Arc<()>,
+    /// A job holds this until it is over. True: what it was to write is old, so it leaves the file alone.
+    writes: Arc<Mutex<bool>>,
     /// How often it changed.
     pub changes: u64,
 }
@@ -135,13 +135,8 @@ impl Keeper {
 }
 
 fn write(file: &std::path::Path, text: &str) -> Result<()> {
-    let folder = file.parent().context("it has no folder")?;
-    std::fs::create_dir_all(folder)?;
-    let new = file.with_extension(format!("{}.new", std::process::id()));
-    let mut to = std::fs::File::create(&new)?;
-    to.write_all(text.as_bytes())?;
-    to.sync_all()?; // or a power cut can leave the new name on an empty file
-    Ok(std::fs::rename(&new, file)?)
+    std::fs::create_dir_all(file.parent().context("it has no folder")?)?;
+    write_whole(file, &mut text.as_bytes())
 }
 
 pub fn title(editor: Editor) -> &'static str {
@@ -957,9 +952,11 @@ impl Inside {
             "layout",
             "Layout",
             Urgency::Panel,
-            move |_| write(&file, &text),
+            move |_| {
+                let old = writes.lock().unwrap_or_else(PoisonError::into_inner);
+                if *old { Ok(()) } else { write(&file, &text) }
+            },
             move |did| {
-                drop(writes);
                 if let Err(e) = did {
                     desk.tell(&format!("The layout could not be saved: {e:#}"), true);
                 }
@@ -969,12 +966,13 @@ impl Inside {
 
     /// The same at once, for when the window is gone. What goes wrong then can't be told, and only the layout is lost.
     pub fn keep_now(&mut self) {
-        if let Some(file) = self
-            .keeper
-            .file
-            .as_deref()
-            .filter(|_| self.layout != self.keeper.written)
-        {
+        let keeper = &mut self.keeper;
+        let writes = std::mem::take(&mut keeper.writes);
+        let under_way = Arc::strong_count(&writes) > 1;
+        let Some(file) = &keeper.file else { return };
+        if self.layout != keeper.written || under_way {
+            let mut old = writes.lock().unwrap_or_else(PoisonError::into_inner);
+            *old = true;
             let _ = write(file, &self.layout.write());
         }
     }

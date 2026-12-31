@@ -136,7 +136,9 @@ fn a_panel_has_a_window_of_its_own_and_comes_back() {
     assert_eq!(s.window.look().time, Some(1.0));
     assert!(s.window.arranged() != arranged);
 
-    // the next sitting has it again
+    // the next sitting has it again, also when it is being written down just as the window goes
+    std::thread::sleep(std::time::Duration::from_millis(1010));
+    s.step(vec![]);
     s.window.keep();
     let mut s = stage(&file);
     assert_eq!(s.window.windows(), [(0, spot), (1, there)]);
