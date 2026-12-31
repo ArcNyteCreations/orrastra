@@ -179,7 +179,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [tests, window]
+        include:
+          - part: window
+          - part: view tests  # apart from the others: the software driver takes long for them, and twice as long on a slow machine
+            crates: -p orrastra-window -p orrastra-view
+          - part: tests
+            crates: --workspace --exclude orrastra-window --exclude orrastra-view
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
     steps:
@@ -204,9 +209,9 @@ jobs:
         if: matrix.part == 'window'
       - name: Build
         id: build
-        run: cargo ${{ matrix.part == 'tests' && 'test --workspace --no-run' || 'build' }} --locked
-      - run: cargo test --workspace --locked
-        if: matrix.part == 'tests'
+        run: cargo ${{ matrix.crates && format('test --no-run {0}', matrix.crates) || 'build' }} --locked
+      - run: cargo test --locked ${{ matrix.crates }}
+        if: matrix.crates
       - name: Resize, hide and close the window under Vulkan's checker
         if: matrix.part == 'window'
         run: |
