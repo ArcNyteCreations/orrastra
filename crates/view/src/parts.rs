@@ -292,8 +292,10 @@ impl Parts {
         let (mut behind, mut has) = (HashSet::new(), up_to);
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
         let mut stood = HashMap::new();
-        let mut stands_at = |id: &Name, place, origin| {
-            let before = old.stood.get(id).cloned().unwrap_or_default();
+        let mut stands_at = |id: &Name, shown: Option<&Arc<Part>>, place, origin| {
+            // It begins with where the object is shown: it may have moved in versions that nobody looked at.
+            let begins = || Stood(shown.map(|b| (old.has, b.place, b.origin)).into_iter().collect());
+            let before = old.stood.get(id).cloned().unwrap_or_else(begins);
             stood.insert(id.clone(), before.and((version, place, origin)));
         };
         let selectable = scene.all_shown("selectable");
@@ -362,7 +364,7 @@ impl Parts {
                 // none of the results are of this scene yet, so there is nothing to look up
                 settled = false;
                 if old.stood.contains_key(id) {
-                    stands_at(id, place, origin);
+                    stands_at(id, Some(before), place, origin);
                 }
                 less[0] += usize::from(before.shape.partly);
                 less[1] += usize::from(before.shape.wrong);
@@ -380,7 +382,7 @@ impl Parts {
             let moves = |before: &Arc<Part>| (before.place, before.origin) != (place, origin);
             let is_old = outcome.is_none_or(|o| o.old) || old.stood.contains_key(id);
             if comes && before.is_some_and(|before| is_old || moves(before)) {
-                stands_at(id, place, origin);
+                stands_at(id, before, place, origin);
             }
             waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
@@ -422,7 +424,7 @@ impl Parts {
             if shape.waits() && before.is_some() {
                 waits |= before.is_some_and(|before| before.place != place);
                 behind.insert(id.clone());
-                stands_at(id, place, origin);
+                stands_at(id, before, place, origin);
                 // while a hand goes on dragging, each value it was at is shown as soon as it is ready
                 let newer = before.filter(|before| before.node == *node).and_then(|before| {
                     let ready = surfaces.since(before.shape.number, node)?;

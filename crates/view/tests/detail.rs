@@ -445,9 +445,15 @@ fn top(picture: &[u8]) -> usize {
 /// versions late, was seen where the object stood before the drag.
 #[test]
 fn a_shape_that_comes_late_stands_where_its_object_was_then() {
+    rises(0);
+    rises(2);
+}
+
+/// The nodes are so many steps behind the hand.
+fn rises(late: u64) {
     let desk = Desk::open(|| {});
     let (mut shown, mut surfaces) = (Parts::default(), Arc::<Surfaces>::default());
-    for step in 1..=8 {
+    let leaner = |step: u64| {
         let high = 1.0 + 0.5 * step as f64;
         let mut scene = orrastra_scene::Scene::new();
         let node = |kind: &str, set: &str, to: [f64; 3]| {
@@ -460,14 +466,18 @@ fn a_shape_that_comes_late_stands_where_its_object_was_then() {
         let mut object = Object::new("leaner", Some("leans"));
         object.set("location", [0.0, 0.0, high / 2.0].into());
         scene.set_object("leaner", object);
+        scene
+    };
+    for step in std::iter::once(1).chain(late + 2..=late + 12) {
+        let (scene, of_nodes) = (leaner(step), if step == 1 { 1 } else { step - late });
         let time = Time::first(&scene);
         let engine = desk.engine();
-        engine.want("view", step, &scene, time, Urgency::View, move |s| {
+        engine.want("view", of_nodes, &leaner(of_nodes), time, Urgency::View, move |s| {
             Parts::wants(s, time)
         });
         let results = loop {
             let results = engine.results("view");
-            if results.done && results.version == step {
+            if results.done && results.version == of_nodes {
                 break results;
             }
             std::thread::sleep(Duration::from_millis(1));
