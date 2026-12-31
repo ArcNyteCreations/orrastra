@@ -14,6 +14,7 @@ path = "src/bin/judge.rs"
 anyhow.workspace = true
 bytemuck.workspace = true
 exr = { version = "1", default-features = false }
+orrastra-color = { path = "../color" }
 orrastra-field = { path = "../field" }
 orrastra-gpu = { path = "../gpu" }
 png = "0.18"

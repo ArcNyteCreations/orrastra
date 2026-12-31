@@ -11,6 +11,7 @@ fn main() {
             "shaders/by_rays.slang",
             "shaders/by_own.slang",
             "shaders/slow.slang",
+            "shaders/screen.slang",
             "shaders/surfaces.slang",
             "tests/there_and_back.slang",
         ],

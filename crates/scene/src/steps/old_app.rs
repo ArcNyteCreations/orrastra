@@ -20,6 +20,7 @@ use crate::{Map, Name, Object, Transform, Value, kind};
 const CHANNELS: [(&str, &str); 3] = [("translate", "location"), ("rotate", "rotation"), ("scale", "scale")];
 
 pub(crate) fn from_old_app(top: Map) -> Map {
+    let top = with_colors(top);
     let Some(graph) = top.map("graph").filter(|g| g.get("nodes").is_some()) else {
         return top;
     };
@@ -30,6 +31,30 @@ pub(crate) fn from_old_app(top: Map) -> Map {
             _ => (name.clone(), value.clone()),
         })
         .collect()
+}
+
+/// What the old app kept beside the size of the render is a setting of the scene here.
+fn with_colors(mut top: Map) -> Map {
+    let render = top.map("render").cloned().unwrap_or_default();
+    let options = render.map("options").cloned().unwrap_or_default();
+    let mut settings = top.map("settings").cloned().unwrap_or_default();
+    settings.set("view_transform", render.get("view").cloned().unwrap_or("AgX".into()));
+    if let Some(old) = options.text("look") {
+        let new = orrastra_color::looks()
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(old));
+        let gray = (**old == *"greyscale").then_some("Grayscale");
+        if let Some(name) = new.map(|l| l.name).or(gray) {
+            settings.set("look", name.into());
+        }
+    }
+    for id in ["gamma", "white_balance", "temperature", "tint"] {
+        if let Some(said) = options.get(id) {
+            settings.set(id, said.clone());
+        }
+    }
+    top.set("settings", Value::Map(settings));
+    top
 }
 
 fn entries(map: Option<&Map>) -> Vec<(Name, Map)> {

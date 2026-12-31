@@ -321,6 +321,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "set_units",
             args([("length_unit", "cm".into()), ("separate_units", true.into())]),
         ),
+        (
+            "set_colors",
+            args([("view_transform", "AgX".into()), ("exposure", 1.5.into())]),
+        ),
         ("move_nodes", args([("by", [10.0, 0.0, 0.0].into())])),
         (
             "add_node",

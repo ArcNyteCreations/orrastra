@@ -17,6 +17,7 @@
     "rigid_substeps": 0,
     "rigid_iterations": 0,
     "length_unit": "m",
+    "view_transform": "Orrastra",
     "frame_start": 0,
     "frame_end": 0
   },
@@ -61,7 +62,6 @@
     "camera": null,
     "motion_blur": false,
     "shutter": 0.5,
-    "view": "AgX",
     "display": "sRGB",
     "noise_threshold": 0.0,
     "min_samples": 0,

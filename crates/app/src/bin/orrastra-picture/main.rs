@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use orrastra_color::{Check, Colors, Grade, Output, View, view, views};
 use orrastra_core::{Desk, Folders, Job, Start, Urgency, hall};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Time;
@@ -26,10 +27,14 @@ Makes a picture of a scene, without a window. Without a scene it is a storage ha
   orrastra-picture [scene.orrastra] [options] picture.png
   orrastra-picture --measure report.txt     how fast this PC's card is
   orrastra-picture --materials --measure report.txt     what costly materials cost on it
-  orrastra-picture --window                 the picture in a window, getting cleaner. Drag to turn, wheel to go nearer
+  orrastra-picture --window                 the picture in a window, getting cleaner. Drag to turn, wheel to go nearer,
+                                            V: next view, E and D: brighter, darker, F: false color, C: clipping, H: HDR on or off, right click: what is there
   orrastra-picture --window --measure report.txt --minutes 60     and whether the window keeps its pace meanwhile
 
-  --size 1920x1080   --samples 64   --bounces 12   --seed 0   --bright 1
+  --size 1920x1080   --samples 64   --bounces 12   --seed 0
+  --view AgX  --exposure 1    how light becomes color, and how many stops brighter, whatever the scene says
+  --false-color  --clipping   how bright each place is, or what is too bright or too dark
+  --pixel 960,540             says what is there
   --from x,y,z --to x,y,z     where the eye is, and what it looks at, in meters
   --card NAME                 on this card, if the PC has several
   --own-walk                  without the card's ray hardware
@@ -42,7 +47,10 @@ struct Asked {
     measure: Option<PathBuf>,
     size: [u32; 2],
     quality: Quality,
-    bright: f32,
+    view: Option<&'static View>,
+    exposure: Option<f32>,
+    check: Check,
+    pixel: Option<[u32; 2]>,
     from: [f64; 3],
     to: [f64; 3],
     card: String,
@@ -86,7 +94,10 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
             samples: 64,
             ..Default::default()
         },
-        bright: 1.0,
+        view: None,
+        exposure: None,
+        check: Check::None,
+        pixel: None,
         from: [-28.0, 1.5, 2.6],
         to: [4.0, -1.5, 1.4],
         card: String::new(),
@@ -113,7 +124,11 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
             "--samples" => a.quality.samples = next()?.parse().with_context(wrong)?,
             "--bounces" => a.quality.bounces = next()?.parse().with_context(wrong)?,
             "--seed" => a.quality.seed = next()?.parse().with_context(wrong)?,
-            "--bright" => a.bright = next()?.parse().with_context(wrong)?,
+            "--view" => a.view = Some(color_view(&next()?)?),
+            "--exposure" => a.exposure = Some(next()?.parse().with_context(wrong)?),
+            "--false-color" => a.check = Check::FalseColor,
+            "--clipping" => a.check = Check::Clipping,
+            "--pixel" => a.pixel = Some(numbers(&next()?, ',').with_context(wrong)?),
             "--from" => a.from = numbers(&next()?, ',').with_context(wrong)?,
             "--to" => a.to = numbers(&next()?, ',').with_context(wrong)?,
             "--card" => a.card = next()?,
@@ -143,14 +158,32 @@ const SUN: Sun = Sun {
     wide: 0.53,
 };
 
-fn subject_of(scene: Option<&PathBuf>) -> Result<Subject> {
+fn color_view(name: &str) -> Result<&'static View> {
+    let all = || views().iter().map(|v| v.name).collect::<Vec<_>>().join(", ");
+    view(name).with_context(|| format!("There is no view {name}. There are {}", all()))
+}
+
+impl Asked {
+    /// How the scene wants its light shown, but for what was asked for.
+    fn colors(&self, grade: Grade, output: Output, before: Option<&Colors>) -> Colors {
+        let grade = Grade {
+            view: self.view.unwrap_or(grade.view),
+            exposure: self.exposure.unwrap_or(grade.exposure),
+            ..grade
+        };
+        Colors::new(&grade, output, self.check, before)
+    }
+}
+
+/// What the scene shows, and how it wants its light shown.
+fn subject_of(scene: Option<&PathBuf>) -> Result<(Subject, Grade)> {
     let desk = Desk::open_in(None::<Folders>, Start::default(), || {});
     let subject = subject_from(&desk, scene);
     desk.close();
     subject
 }
 
-fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<Subject> {
+fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)> {
     let scene = match scene {
         Some(path) => {
             let path = std::path::absolute(path)?;
@@ -161,6 +194,13 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<Subject> {
         }
         None => hall(),
     };
+    let grade = scene.grade();
+    if let Some(name) = scene.unknown_view() {
+        println!(
+            "This scene was made with the view {name}, which this Orrastra doesn't have. It is shown as {}",
+            grade.view.name
+        );
+    }
     let time = Time::first(&scene);
     let engine = desk.engine();
     engine.want("picture", 1, &scene, time, Urgency::View, move |scene| {
@@ -196,12 +236,12 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<Subject> {
         sky: [0.5, 0.6, 0.8],
         ..parts.subject()
     };
-    Ok(subject)
+    Ok((subject, grade))
 }
 
 fn picture(asked: &Asked) -> Result<()> {
     let out = asked.out.as_ref().expect("looked at in `read`");
-    let subject = subject_of(asked.scene.as_ref())?;
+    let (subject, grade) = subject_of(asked.scene.as_ref())?;
     let card = Arc::new(Card::open_named(None, &asked.card)?);
     watch(&card, asked);
     println!("{} things on {}", subject.things.len(), card.name());
@@ -224,8 +264,13 @@ fn picture(asked: &Asked) -> Result<()> {
         }
     }
     tracer.show()?;
+    let colors = asked.colors(grade, Output::Srgb, None);
+    if let Some(at) = asked.pixel {
+        let pixel = tracer.read(at, [1, 1])?[0];
+        println!("{}", window::said(at, &pixel, &colors, &subject));
+    }
     let image = Image::new(&card, asked.size, Format::Color)?;
-    tracer.to_screen(&image, asked.bright)?;
+    tracer.to_screen(&image, &colors)?;
     let pixels = image.read(&mut Turns::new(&card)?)?;
     save(out, asked.size, &pixels)?;
     println!(
