@@ -5,7 +5,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{Bearing, HandleKind, Reached, Standing, Twin};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Map, Matrix, Name, Scene, V3, Value, flipped, minus, plus, unit};
+use orrastra_scene::{Map, Matrix, Name, Scene, V3, Value, flipped, minus, unit};
 
 /// Where a scene keeps them, by their ids.
 const RULERS: &str = "rulers";
@@ -257,6 +257,18 @@ impl Tip {
     }
 }
 
+/// The middle of the circle through three places of a line, far apart. Whether the others are on it is another question.
+fn center_of(line: &[V3]) -> Option<V3> {
+    let many = line.len().checked_sub(1).filter(|many| *many > 2)?;
+    let [a, b, c] = [0, many / 3, 2 * many / 3].map(|i| line[i]);
+    let (u, v) = (minus(b, a), minus(c, a));
+    let out = cross(u, v);
+    let much = 2.0 * dot(out, out);
+    let (p, q) = (cross(out, u), cross(v, out));
+    let at = std::array::from_fn(|i| a[i] + (dot(v, v) * p[i] + dot(u, u) * q[i]) / much);
+    at.iter().all(|x: &f64| x.is_finite()).then_some(at)
+}
+
 impl Standpoint<'_> {
     /// A part of its shape as it is in the world: sized and slanted things have other ways out and other middles there.
     fn stood(&self, twin: &Twin, part: &Reached) -> Stood {
@@ -278,16 +290,16 @@ impl Standpoint<'_> {
             Bearing::Place => (Bearing::Place, None),
             Bearing::Plane(n) => (out(n).map_or(Bearing::Place, Bearing::Plane), None),
             Bearing::Line(way) => (line(way).map_or(Bearing::Place, Bearing::Line), None),
-            Bearing::Round(p, way) => {
-                // sized unevenly it is round no longer: then a quarter of a turn on it is another one
+            Bearing::Round(p, way, quarter) => {
+                // sized unevenly it is an oval, in the shape or in the world
                 let (center, axis) = (to(p), line(way));
-                let from = minus(part.at, p);
-                let quarter = to(plus(p, cross(way, from)));
-                let r = [at, quarter].map(|q| long(minus(q, center)));
-                let is_square = axis.is_some_and(|a| dot(a, minus(at, center)).abs() <= NEAR * r[0]);
+                let arms = [at, to(quarter)].map(|q| minus(q, center));
+                let r = arms.map(long);
+                let level = |v: V3, w: V3| dot(v, w).abs() <= NEAR * long(v) * long(w);
+                let is_square = level(arms[0], arms[1]) && axis.is_some_and(|a| arms.iter().all(|v| level(*v, a)));
                 let is_round = (r[0] - r[1]).abs() <= NEAR * r[0] && is_square;
                 match axis.filter(|_| is_round) {
-                    Some(axis) => (Bearing::Round(center, axis), Some(radius(center, at))),
+                    Some(axis) => (Bearing::Round(center, axis, to(quarter)), Some(radius(center, at))),
                     None => (Bearing::Place, None),
                 }
             }
@@ -299,7 +311,7 @@ impl Standpoint<'_> {
             let course = twin.course(part);
             let line: Vec<V3> = course.line.iter().map(|p| to(*p)).collect();
             let [first, last] = [*line.first()?, *line.last()?];
-            if let Some(center) = course.center.map(to) {
+            if let Some(center) = center_of(&line) {
                 let one = radius(center, at);
                 let is_round = |p: &V3| (long(minus(*p, center)) - one.value).abs() <= NEAR * one.value;
                 if line.iter().all(is_round) {
@@ -455,7 +467,7 @@ fn read(a: Stood, b: Option<Stood>, corner: Option<Stood>, straight: bool) -> Re
     use Bearing::{Line, Place, Plane, Round};
     // the middle of a round wall is a line, and a ruler goes to that
     let flat = |s: &Stood| match s.bearing {
-        Round(center, axis) => (center, Line(axis)),
+        Round(center, axis, _) => (center, Line(axis)),
         bearing => (s.at, bearing),
     };
     let ((p, one), (q, other)) = (flat(&a), flat(&b));

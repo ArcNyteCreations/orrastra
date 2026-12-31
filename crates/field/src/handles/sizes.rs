@@ -13,8 +13,9 @@ pub enum Bearing {
     Line(P3),
     /// Out of it.
     Plane(P3),
-    /// A place in the middle of a round wall, straight across from the one on it, and along that middle.
-    Round(P3, P3),
+    /// A place in the middle of a round wall, straight across from the one on it, along that middle, and the place on the wall a
+    /// quarter of a turn on. Sized unevenly it is an oval, and only in the world maybe round again.
+    Round(P3, P3, P3),
 }
 
 impl Twin {
@@ -73,9 +74,11 @@ impl Twin {
                 let middle = |z: f64| find.forth(&side.route, [0.0, 0.0, z]);
                 let is_round = of.radius.is_some() && find.of.is_straight(&side.route);
                 let (at, on) = (middle(of.rest[2]), middle(of.rest[2] + wide));
-                match at.zip(on).filter(|_| is_round) {
-                    Some((at, on)) => Bearing::Round(at, unit(sub(on, at))),
-                    None => Bearing::Place,
+                let [x, y, z] = of.rest;
+                let quarter = find.forth(&side.route, [-y, x, z]);
+                match (at, on, quarter) {
+                    (Some(at), Some(on), Some(quarter)) if is_round => Bearing::Round(at, unit(sub(on, at)), quarter),
+                    _ => Bearing::Place,
                 }
             }
             (HandleKind::Edge, [a, b]) => {

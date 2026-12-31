@@ -353,7 +353,7 @@ app.add_ruler(start=of("+z"), end=[0, 0, 7])
     );
     go(
         "sized",
-        "app.scale(by=[1, 1, 3])",
+        "app.scale(by=[2, 1, 3])",
         &["length 3.000000", "length 4.000000"],
     );
     let all = ["length 3.000000", "length 4.000000", "radius 0.125000"];
