@@ -48,8 +48,8 @@ pub use canvas::{
 };
 pub use clocks::{Clocks, Speeds, WindowMeter};
 pub use commands::{
-    Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help, link,
-    saved, unused, with_ids, with_labels,
+    Adding, Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, adding, command, commands, count_pattern,
+    custom_values, help, link, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, Start, State, Who, change};
@@ -65,7 +65,7 @@ pub use look::{
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::size;
-pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
+pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
 pub use performance::{Average, Load, PerformanceLog};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
@@ -73,7 +73,7 @@ pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script, wall_is_at};
 pub use recover::Conflict;
 pub use scripts::{Page, Scripts};
-pub use search::{Found, FoundKind, Search, search};
+pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};

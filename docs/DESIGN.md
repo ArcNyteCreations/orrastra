@@ -265,6 +265,7 @@ A simulation is a start, an end, and nodes between them that take what it was an
 - **A bake** is a list of frames under its own sum, and the end names it (`baked`). It plays whatever changes in the scene, until *Free Bake*. *Free Bake* and undo delete nothing.
 - **Rows have ids for life,** also those born in a step (`Step::ids_before`), so what hangs on a particle stays with it.
 - **Left on the drive** is 1 GB at least: then a simulation stops and says so.
+- **From the menus alone:** *Add > Zone > simulation* with an object picked puts both ends between the object and what it shows, and a step that works on a world (`Reads::Step`, `Reads::World`) then goes inside, before the end.
 
 ## The node editor
 
@@ -276,6 +277,8 @@ A simulation is a start, an end, and nodes between them that take what it was an
 - **One gesture is one step to undo.** Everything the hand does to the graph is a command with the number of its drag: the card dropped on a wire is `move_nodes`, replaced by `insert_node` when it is let go. Escape is `Desk::take_back`.
 - **Who takes a press first:** what is held, then the overview, then the fields on the cards, then the canvas.
 - **Each node editor has its own place, zoom and open group** (`window::Nodes`, kept per panel). What they share is in `window::Canvases`: the node on show, *Auto*, and what is asked of the engine, because it has one list "cards" for all of them.
+- **A tag over a card says which object shows it** (`window/nodes/shown.rs`), and "Not shown yet" stands over the end of a chain when the object shows a node before it: a click has the object show it (`show_node`). Tags are found once for each version, for the cards on screen.
+- **Screen readers hear a card's name and type.** Its id is only the author id, which tests find cards by.
 - **A lost input keeps its place:** where a copy's thing was deleted, its line says what is gone, and the next wire goes there.
 - **A preview belongs to the sitting.** The view gets a copy of the scene in which the objects that hang on the node show it instead. The scene itself, and so what is saved and rendered, stays as it is.
 - **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
@@ -306,6 +309,8 @@ As the old app's, for data and nodes. For pictures it is still open.
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
 - What a command asks of the panels and windows, it puts in `Look::arrange`; the window does it with the panel that was last under the mouse.
 - Old command names stay where they fit, so old scripts mostly read the same.
+
+- **What is added has a place to go** (`core::commands::steps`). `adding` says what a type of node is for what is picked: a *step* goes on the wire to the end of what the object shows, and the object shows it (`add_step`); what makes a shape from nothing becomes an object (`add_object`); the rest lies loose in the node editor, and a message says so. The search, the Add menu and assets go by it everywhere but in the node editor, where a node is just added. Objects that share the shape all show the step. Where the types don't fit, it is refused with the node to add first.
 
 ## Settings and numbers
 
@@ -346,7 +351,7 @@ Only one thing can be open over the window (`Ui::open`), so a menu that leads to
 
 **Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
 
-**What a person is told** goes through `Desk::tell`. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
+**What a person is told** goes through `Desk::tell`, with a green check mark for what was done, or `Desk::note` for what only is to be known. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
 mouse as a box, so whoever writes a good tooltip has written the help.
 
 ## Jobs

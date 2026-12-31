@@ -463,7 +463,7 @@ impl Plan {
         let scene = self.within.scene();
         let Some(start) = self.start_of(end) else {
             return failed(
-                "It has no start. Wire the zone of a Simulation into it, or add both together with Loops in the Add menu",
+                "It has no start. Wire the zone of a Simulation into it, or add both together: Add > Zone, Simulation",
             );
         };
         let node = scene.nodes().get(&start).expect("just found");

@@ -148,7 +148,7 @@ impl Inside {
                     .unwrap_or(was),
             };
             if to == was && matches!(go, Go::Key(_)) {
-                self.desk.tell("What is picked has no key further that way", false);
+                self.desk.note("What is picked has no key further that way");
             }
             self.show_frame(to);
         }

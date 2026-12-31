@@ -1034,16 +1034,27 @@ impl Inside {
     }
 
     /// The keys that mean something else here than in the list of tools, or need to know where the mouse is.
-    pub(super) fn keys_on_nodes(&mut self, ui: &mut Ui, canvas: &Arc<Canvas>) {
-        let over = ui.mouse().is_some_and(|m| self.nodes.area.has(m));
+    /// The bar over the canvas counts as well.
+    pub(super) fn keys_on_nodes(&mut self, ui: &mut Ui, whole: Rect, canvas: &Arc<Canvas>) {
+        let over = ui.mouse().is_some_and(|m| whole.has(m));
         let busy =
             ui.is_typing() || ui.something_open() || self.form.is_some() || self.look.search || self.drag.is_some();
         if !over || busy || self.nodes.grab.is_some() || ui.keys.is_empty() {
             return;
         }
-        let at = ui.mouse().map_or([0.0; 2], |m| self.nodes.on_canvas(m));
+        let area = self.nodes.area;
+        let at = ui.mouse().map_or([0.0; 2], |[x, y]| {
+            let on = [x.clamp(area.x, area.right()), y.clamp(area.y, area.bottom())];
+            self.nodes.on_canvas(on)
+        });
         let last = self.now.nodes.last().cloned();
-        if ui.key("Tab") {
+        // on the bar it goes from button to button, unless there is something to go into
+        let on_canvas = ui.mouse().is_some_and(|m| area.has(m));
+        let goes_in = |id: &Name| {
+            let scene = &self.now.scene;
+            scene.group(id).is_some() || scene.nodes().get(id).is_some_and(|n| scene.asset(n).is_some())
+        };
+        if (on_canvas || last.as_ref().is_some_and(goes_in)) && ui.key("Tab") {
             match &last {
                 Some(id) if self.open_inside(ui, id) => {}
                 None if self.nodes.group.is_some() => self.leave_group(ui),
@@ -1117,7 +1128,7 @@ impl Inside {
                     Some(id) => self.preview(&id),
                     None => {
                         let text = format!("No node has the number {n}. Ctrl+{n} gives it to the picked one");
-                        self.desk.tell(&text, false);
+                        self.desk.note(&text);
                     }
                 }
             }
