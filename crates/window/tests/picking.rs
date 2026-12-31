@@ -5,7 +5,7 @@ mod stage;
 
 use std::time::{Duration, Instant};
 
-use orrastra_core::State;
+use orrastra_core::{Editor, State};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Name, Scene};
 use orrastra_ui::{Button, Event, Rect, rect};
@@ -612,6 +612,24 @@ fn a_tool_goes_from_one_window_to_the_view_in_another() {
     s.key("Escape");
     s.until(|_| true);
     assert_eq!(x(&s), 1.5, "Escape gives it back");
+    s.key("G");
+    s.write("7");
+    s.until(|_| true);
+    s.window.show(Editor::Python, true);
+    s.step(vec![]);
+    let code = s.find("Python code").unwrap().1.middle();
+    s.go(code);
+    s.step(vec![Event::Press(Button::Right, 1)]);
+    s.step(vec![Event::Release(Button::Right)]);
+    s.until(|_| true);
+    assert_eq!(
+        s.window.doing(),
+        None,
+        "a script has the keys now, and the tool went on"
+    );
+    assert_eq!(x(&s), 1.5);
+    s.window.show(Editor::Python, false);
+    s.key("Escape");
 
     // begun there, done with the mouse in the view
     s.key("G");
@@ -626,4 +644,22 @@ fn a_tool_goes_from_one_window_to_the_view_in_another() {
     s.go([cube[0] - 100.0, cube[1]]);
     s.until(|_| true);
     assert_eq!(x(&s), kept, "the click kept it");
+}
+
+/// Another workspace comes while the hand is busy in the view of this one.
+#[test]
+fn nothing_goes_on_unseen_in_another_workspace() {
+    let mut s = Stage::new();
+    cubes(&mut s, &[[0.0, 0.0, 0.0]]);
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.picked.is_empty());
+    let v = view(&s);
+    s.go([v.x + 60.0, v.y + 60.0]);
+    s.press();
+    s.go([v.x + 160.0, v.y + 160.0]);
+    s.key("Ctrl+PageDown");
+    s.go([v.right() - 60.0, v.bottom() - 60.0]);
+    s.release();
+    s.until(|_| true);
+    assert_eq!(picked(&s), [""; 0], "the box went on in the other view");
 }

@@ -48,6 +48,7 @@ struct Second {
     threads: usize,
     ran: BTreeMap<&'static str, (u32, Duration)>,
     script: bool,
+    simulates: bool,
     /// What it took to find all this out.
     cost: Duration,
 }
@@ -145,6 +146,7 @@ fn keep(desk: &Desk, window: Option<&WindowMeter>) {
             threads: desk.jobs().threads(),
             ran: desk.ran(),
             script: desk.python().running().is_some(),
+            simulates: desk.simulating().now.is_some(),
             cost: asked.elapsed(),
         };
         let due = written.is_none_or(|w| w.elapsed() >= RESTING) || second.busy();
@@ -299,6 +301,7 @@ impl Second {
             || self.workers() > 0.02
             || !self.ran.is_empty()
             || self.script
+            || self.simulates
             || self.window.speeds.stop > SLOW
             || self.load.processor_ours * self.threads as f32 > 20.0 // a fifth of one processor
     }
@@ -340,6 +343,9 @@ impl Second {
         let mut all: Vec<String> = self.window.doing.iter().map(|d| d.to_string()).collect();
         if self.script {
             all.push("a script runs".into());
+        }
+        if self.simulates {
+            all.push("simulating, in a process of its own".into());
         }
         for (id, (times, longest)) in &self.ran {
             all.push(format!("{id} x{times} {:.1} ms", longest.as_secs_f64() * 1000.0));

@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Meshes of the shapes that the card can't draw as they are: rough ones at once, so a hand that drags sees something, and
-//! finer ones after them.
+//! finer ones after them. And levels of detail of the geometry that takes long to get ready.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Change, Gauge, Mesher, Shape, ShapeKind, Spot, add, dot, scale, sub, unit};
-use orrastra_jobs::Job;
+use orrastra_field::{Change, Gauge, Mesher, Shape, ShapeKind, Spot, add, dot, sub, unit};
+use orrastra_geometry::{Bench, Geometry};
+use orrastra_levels::{Levels, Maker, MeshPoint};
+use orrastra_scene::{Name, V3};
+use orrastra_store::Lost;
 
 use crate::Parts;
-use crate::body::Body;
-use crate::mesh::{Mesh, MeshPoint};
-use crate::parts::MM;
+use crate::parts::Source;
 
 /// How many cells of a mesh lie along the longest side of its shape, first and last.
 const ROUGH: u32 = 32;
@@ -30,11 +31,20 @@ const ROUND: f64 = 0.86;
 /// So long new meshes are made before the picture is told: one by one, hundreds of them would mean hundreds of rounds.
 const AT_ONCE: Duration = Duration::from_millis(100);
 
+/// Geometry with more corners, or points without faces, than this is made ready beside the picture, which goes on with what was
+/// there before.
+const QUICK: u64 = 50_000;
+
 /// All meshes that some [`Parts`] need. It never changes: the next one replaces it.
 #[derive(Default)]
 pub struct Surfaces {
     /// By where the shape lies in memory. Each keeps its shape, so no other one can come to lie there.
     all: HashMap<usize, Arc<Surface>>,
+    /// The same of geometry. `None`: it can't be read.
+    levels: HashMap<usize, (Source, Option<Arc<Levels>>)>,
+    /// By node: the last geometry of it that was made ready here.
+    last: HashMap<Name, Source>,
+    maker: Arc<Maker>,
     /// Counts up, so another number means there are new ones.
     pub number: u64,
 }
@@ -48,42 +58,114 @@ pub(crate) struct Surface {
     most: u32,
     /// Meters.
     pub cell: f64,
-    middle: [f64; 3],
-    /// Each with where it is from the middle, in meters, and which way the surface faces.
-    points: Vec<[[f32; 3]; 2]>,
-    triangles: Vec<[u32; 3]>,
+    /// In meters.
+    points: Vec<[f32; 3]>,
+    pub levels: Arc<Levels>,
     /// It can't be shown.
     pub partly: bool,
 }
 
 impl Surfaces {
-    /// Whether something in `parts` has no mesh yet, or could have a finer one.
+    /// None yet, for someone else who shows some of the same geometry.
+    pub(crate) fn anew(&self) -> Surfaces {
+        Surfaces {
+            maker: self.maker.clone(),
+            ..Surfaces::default()
+        }
+    }
+
+    /// Whether [`Surfaces::keep`] has something to do.
+    pub fn has_unkept(&self) -> bool {
+        self.maker.has_unkept()
+    }
+
+    /// Writes what took long to get ready to the disk, for the next time. For when nothing has changed for a while.
+    pub fn keep(&self, bench: &Bench) -> Result<()> {
+        self.maker.keep(bench)
+    }
+
+    /// Whether something in `parts` is not ready yet, or could have a finer mesh.
     pub fn lack(&self, parts: &Parts, finer: bool) -> bool {
-        let has = |shape| self.get(shape).is_some_and(|made| !finer || made.cells == made.most);
-        !parts.surfaces.iter().all(has)
+        let has = |need: &Source| match need {
+            Source::Shape(shape) => self.get(shape).is_some_and(|made| !finer || made.cells == made.most),
+            Source::Geometry(_) => self.levels(need).is_some(),
+        };
+        !parts.needs.iter().all(has)
     }
 
     /// These and more: what has no mesh gets a rough one, then each a finer one, as far as it gets in [`AT_ONCE`]. What `parts`
     /// don't need goes.
-    pub fn more(&self, parts: &Parts, job: &Arc<Job>) -> Result<Surfaces> {
+    pub fn more(&self, parts: &Parts, bench: &Bench) -> Result<Surfaces> {
         let began = Instant::now();
-        let shapes = parts.surfaces.iter();
-        let known = shapes.filter_map(|shape| Some((key(shape), self.get(shape)?.clone())));
+        let shapes = || {
+            parts.needs.iter().filter_map(|need| match need {
+                Source::Shape(shape) => Some(shape),
+                Source::Geometry(_) => None,
+            })
+        };
+        let known = shapes().filter_map(|shape| Some((key(shape), self.get(shape)?.clone())));
         let mut all: HashMap<_, Arc<Surface>> = known.collect();
-        let is_new = parts.surfaces.iter().any(|shape| !all.contains_key(&key(shape)));
-        for shape in parts.surfaces.iter() {
+        let known = parts.needs.iter().filter_map(|need| Some((need, self.levels(need)?)));
+        let known = known.map(|(need, made)| (need.key(), (need.clone(), made)));
+        let mut levels: HashMap<_, _> = known.collect();
+        let is_new = shapes().any(|shape| !all.contains_key(&key(shape)));
+        for shape in shapes() {
             let cells = match all.get(&key(shape)) {
                 None => ROUGH,
                 Some(made) if !is_new && made.cells < made.most => made.most.min(2 * made.cells),
                 Some(_) => continue,
             };
-            all.insert(key(shape), Surface::new(shape, cells, job)?);
+            all.insert(key(shape), Surface::new(shape, cells, bench)?);
             if began.elapsed() > AT_ONCE {
                 break;
             }
         }
-        let number = self.number + 1;
-        Ok(Surfaces { all, number })
+        for need in parts.needs.iter() {
+            if let Source::Geometry(geometry) = need
+                && began.elapsed() < AT_ONCE
+                && !levels.contains_key(&need.key())
+            {
+                levels.insert(need.key(), (need.clone(), self.make(geometry, bench)?));
+            }
+        }
+        let ready = parts.waiting().filter(|(_, need)| levels.contains_key(&need.key()));
+        Ok(Surfaces {
+            all,
+            last: ready.map(|(node, need)| (node.clone(), need.clone())).collect(),
+            levels,
+            maker: self.maker.clone(),
+            number: self.number + 1,
+        })
+    }
+
+    /// Whether a geometry is ready so soon that a picture can wait for it.
+    pub(crate) fn is_quick(&self, geometry: &Arc<Geometry>) -> bool {
+        fn many(geometry: &Geometry) -> u64 {
+            let things = geometry.things.iter().map(|thing| many(thing)).sum::<u64>();
+            geometry.corners.many().max(geometry.points.many()) + things
+        }
+        self.maker.has(geometry).is_some() || many(geometry) <= QUICK
+    }
+
+    /// Fails when it is to stop, and when something is lost that can be made again. `None`: it can't be read.
+    pub(crate) fn make(&self, geometry: &Arc<Geometry>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
+        match self.maker.make(bench, geometry) {
+            Ok(made) => Ok(Some(made)),
+            Err(e) if e.chain().any(|e| e.is::<Lost>()) => Err(e),
+            Err(_) => bench.job.check().map(|()| None),
+        }
+    }
+
+    /// The levels of a geometry that was made ready here. `Some(None)`: it can't be read.
+    pub(crate) fn levels(&self, of: &Source) -> Option<Option<Arc<Levels>>> {
+        let (from, made) = self.levels.get(&of.key())?;
+        let is_lost = made.as_ref().is_some_and(|made| made.is_lost());
+        (from.same(of) && !is_lost).then(|| made.clone())
+    }
+
+    /// The last geometry of a node that is ready, if that was not there yet at this number.
+    pub(crate) fn since(&self, number: u64, node: &Name) -> Option<&Source> {
+        self.last.get(node).filter(|_| self.number > number)
     }
 
     pub(crate) fn get(&self, shape: &Arc<Shape>) -> Option<&Arc<Surface>> {
@@ -97,9 +179,9 @@ fn key(shape: &Arc<Shape>) -> usize {
 
 impl Surface {
     /// Fails only when it is to stop.
-    fn new(shape: &Arc<Shape>, cells: u32, job: &Arc<Job>) -> Result<Arc<Surface>> {
-        let made = Surface::made(shape, cells, job).or_else(|_| {
-            job.check()?;
+    fn new(shape: &Arc<Shape>, cells: u32, bench: &Bench) -> Result<Arc<Surface>> {
+        let made = Surface::made(shape, cells, bench).or_else(|_| {
+            bench.job.check()?;
             Ok::<_, anyhow::Error>(Surface {
                 partly: true,
                 ..Surface::nothing(shape, cells)
@@ -115,14 +197,13 @@ impl Surface {
             cells,
             most: cells,
             cell: 0.0,
-            middle: [0.0; 3],
             points: vec![],
-            triangles: vec![],
+            levels: Arc::default(),
             partly: false,
         }
     }
 
-    fn made(shape: &Arc<Shape>, cells: u32, job: &Arc<Job>) -> Result<Surface> {
+    fn made(shape: &Arc<Shape>, cells: u32, bench: &Bench) -> Result<Surface> {
         let mut made = Surface::nothing(shape, cells);
         let gauge = made.gauge.clone();
         let [low, high] = gauge.whole();
@@ -142,7 +223,7 @@ impl Surface {
         let off = 0.37 * long / f64::from(made.cells);
         let mesher = Mesher::new([low.map(|x| x - 2.0 * off), high.map(|x| x + 2.5 * off)], made.cells)?;
         let of = gauge.clone();
-        let pieces = job.share(mesher.pieces(), move |i| {
+        let pieces = bench.job.share(mesher.pieces(), move |i| {
             let mut probe = of.probe();
             let piece = mesher.piece(i, &mut probe);
             probe.check()?;
@@ -150,7 +231,7 @@ impl Surface {
         })?;
         let meshed = mesher.join(pieces, true);
         made.cell = mesher.cell();
-        made.middle = scale(add(low, high), 0.5);
+        let mut points: Vec<[[f32; 3]; 2]> = vec![];
         // a point on an edge is there once for each side of it
         let mut around: Vec<(u32, u32)> = vec![];
         for (face, corners) in meshed.faces.iter().enumerate() {
@@ -159,38 +240,44 @@ impl Surface {
         around.sort_unstable();
         let mut own = vec![0; around.len()];
         for all in around.chunk_by(|a, b| a.0 == b.0) {
-            let at = sub(meshed.place[all[0].0 as usize], made.middle).map(|x| x as f32);
-            let first = made.points.len();
+            let at = meshed.place[all[0].0 as usize].map(|x| x as f32);
+            let first = points.len();
             for (_, corner) in all {
                 let facing = meshed.facing[*corner as usize / 4];
                 let beside = all.iter().map(|(_, other)| meshed.facing[*other as usize / 4]);
                 let normal = beside.filter(|other| dot(*other, facing) > ROUND).fold([0.0; 3], add);
                 let point = [at, unit(normal).map(|x| x as f32)];
-                let known = made.points[first..].iter().position(|known| *known == point);
-                own[*corner as usize] = (first + known.unwrap_or(made.points.len() - first)) as u32;
+                let known = points[first..].iter().position(|known| *known == point);
+                own[*corner as usize] = (first + known.unwrap_or(points.len() - first)) as u32;
                 if known.is_none() {
-                    made.points.push(point);
+                    points.push(point);
                 }
             }
         }
         let corner = |(face, k): (u32, u8)| own[4 * face as usize + usize::from(k)];
-        made.triangles = meshed.triangles().into_iter().map(|t| t.map(corner)).collect();
-        if made.triangles.len() > MANY / 4 {
+        let triangles: Vec<[u32; 3]> = meshed.triangles().into_iter().map(|t| t.map(corner)).collect();
+        if triangles.len() > MANY / 4 {
             made.most = made.cells;
         }
+        let lit: Vec<_> = points
+            .iter()
+            .map(|[at, normal]| MeshPoint::new(*at, Some(*normal)))
+            .collect();
+        made.levels = Arc::new(Maker::of_mesh(bench, &lit, &triangles)?);
+        made.points = points.into_iter().map(|[at, _]| at).collect();
         Ok(made)
     }
 
-    /// What is drawn when it stands there, and where its middle is then.
-    pub fn body(&self, spot: &Spot) -> Option<(Body, [f64; 3])> {
-        let size = spot.size * MM;
-        let points = self.points.iter().map(|[at, normal]| {
-            let at = scale(spot.turn(at.map(f64::from)), size);
-            let normal = spot.turn(normal.map(f64::from));
-            MeshPoint::new(at.map(|x| x as f32), Some(normal.map(|x| x as f32)))
-        });
-        let body = Body::mesh(Mesh::new(points.collect(), self.triangles.clone()))?;
-        Some((body, spot.outside(self.middle)))
+    /// The box around it when it stands there. None when there is nothing of it.
+    pub fn bounds(&self, spot: &Spot) -> Option<[V3; 2]> {
+        let all = self.points.iter().map(|at| spot.outside(at.map(f64::from)));
+        all.fold(None, |all, p| {
+            let [low, high] = all.unwrap_or([p, p]);
+            Some([
+                std::array::from_fn(|k| low[k].min(p[k])),
+                std::array::from_fn(|k| high[k].max(p[k])),
+            ])
+        })
     }
 }
 

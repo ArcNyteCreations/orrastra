@@ -138,6 +138,7 @@ impl Inside {
                 draw(ui);
             }
         }
+        self.tags(ui, id, cards, words);
     }
 
     fn wires(&self, ui: &mut Ui, canvas: &Canvas, area: [f32; 4], hit: &Option<Hit>) {
@@ -242,7 +243,15 @@ impl Inside {
     fn wrong_on(&self, canvas: &Canvas, card: &Arc<NodeCard>) -> Option<(Color, String)> {
         let (told, infos) = (self.told.get(), self.nodes.infos.get());
         let wrong = match card.kind {
-            CardKind::Node => told.wrong.get(&card.id).or_else(|| infos.wrong.get(&card.id)),
+            CardKind::Node => {
+                let own = told.wrong.get(&card.id).or_else(|| infos.wrong.get(&card.id));
+                // what waits for one output of an asset names the node in it
+                let is_in = |id: &str| id.strip_prefix(&*card.id).is_some_and(|rest| rest.starts_with('/'));
+                own.or_else(|| {
+                    let mut all = told.wrong.iter().chain(&infos.wrong);
+                    all.find(|(id, _)| is_in(id)).map(|(_, wrong)| wrong)
+                })
+            }
             // a problem inside shows outside too
             CardKind::Group | CardKind::Frame => {
                 let inside = told.wrong.iter().find(|(n, (w, _))| {
@@ -418,7 +427,7 @@ impl Inside {
         }
         if words && !card.comment.is_empty() {
             let lines = fitted(ui, &card.comment, r.w.max(200.0));
-            let top = r.y - 4.0 - lines.len() as f32 * 15.0;
+            let top = r.y - 24.0 - lines.len() as f32 * 15.0; // over the tag of the object that shows it
             for (i, line) in lines.iter().enumerate() {
                 let at = rect(r.x + 2.0, top + i as f32 * 15.0, r.w.max(200.0), 15.0);
                 ui.label(at, line, Face::Plain, 11.0, t::TEXT_FAINT);
@@ -473,8 +482,12 @@ impl Inside {
             }
         }
         if words {
-            let label = format!("{} {}", card.title, card.id);
+            let label = match *card.of == *card.title {
+                true => card.title.to_string(),
+                false => format!("{}, {}", card.title, card.of),
+            };
             ui.say(me, Role::ListItem, &label, r, |n| {
+                n.set_author_id(&*card.id);
                 n.set_selected(picked);
                 if let Some((_, why)) = wrong {
                     n.set_description(why.as_str());

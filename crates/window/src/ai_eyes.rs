@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use orrastra_core::ai::{Shot, Shown as AiPicture};
-use orrastra_core::{Desk, Jobs, Urgency};
+use orrastra_core::{CardMemory, Desk, Job, Jobs, Urgency};
+use orrastra_geometry::Bench;
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Engine, Wrong};
 use orrastra_scene::{Map, Name, Value};
@@ -33,16 +34,30 @@ const STRIPS: u32 = 8;
 
 /// Gives AI programs eyes. `card` is the name of the one the window draws on.
 pub fn open(desk: &Desk, card: &Arc<Mutex<String>>) {
-    let (engine, jobs) = (desk.engine().clone(), desk.jobs().clone());
+    let (engine, jobs, memory) = (desk.engine().clone(), desk.jobs().clone(), desk.card_memory().clone());
     let (card, one) = (card.clone(), Mutex::new(()));
     desk.ai().eyes(move |shot| {
         let _one = one.lock().unwrap_or_else(PoisonError::into_inner);
         let card = card.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        look(&engine, &jobs, &card, shot)
+        look(&engine, &jobs, (&card, &memory), shot)
     });
 }
 
-fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPicture> {
+/// Does something with shapes in a job, and waits for it.
+fn worked<T: Send + 'static>(
+    engine: &Engine,
+    jobs: &Jobs,
+    what: impl FnOnce(&Bench) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (send, made) = channel();
+    let after = move |made| drop(send.send(made));
+    let engine = engine.clone();
+    let work = move |job: &Arc<Job>| what(&engine.bench(job));
+    jobs.start("AI surfaces", "Drawing for an AI", Urgency::Panel, work, after);
+    made.recv()?
+}
+
+fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), shot: &Shot) -> Result<AiPicture> {
     static VERSION: AtomicU64 = AtomicU64::new(1);
     let (scene, time) = (&shot.state.scene, shot.time);
     let ask = |many: bool| {
@@ -64,7 +79,12 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
         std::thread::sleep(Duration::from_millis(2));
     };
     let mut surfaces = Arc::new(Surfaces::default());
-    let parts_of = |surfaces: &Surfaces| Parts::of(scene, version, time, &results, surfaces, &Parts::default(), None);
+    let parts_of = |surfaces: &Arc<Surfaces>| {
+        let (scene, results, surfaces) = (scene.clone(), results.clone(), surfaces.clone());
+        worked(engine, jobs, move |bench| {
+            Parts::of(&scene, version, time, &results, &surfaces, &Parts::default(), bench)
+        })
+    };
     let mut parts = parts_of(&surfaces);
     ask(false); // nobody needs to hold them any longer
     // some shapes are drawn as a mesh, which gets finer step by step. Out of time, a rough one will do
@@ -72,17 +92,8 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
         && surfaces.lack(rough, true)
         && began.elapsed() < PATIENCE
     {
-        let (send, more) = channel();
         let (old, of) = (surfaces.clone(), rough.clone());
-        let after = move |made| drop(send.send(made));
-        jobs.start(
-            "AI surfaces",
-            "Drawing for an AI",
-            Urgency::Panel,
-            move |job| old.more(&of, job),
-            after,
-        );
-        surfaces = Arc::new(more.recv()??);
+        surfaces = Arc::new(worked(engine, jobs, move |bench| old.more(&of, bench))?);
         parts = parts_of(&surfaces);
     }
     let parts = parts?;
@@ -237,11 +248,16 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
         hover: None,
     };
     let card = Arc::new(Card::open_named(None, card)?);
-    let (mut turns, mut viewer) = (Turns::new(&card)?, Viewer::new(&card)?);
-    for strip in 0..STRIPS {
+    let (mut turns, mut viewer) = (Turns::new(&card)?, Viewer::new(&card, jobs, memory.share())?);
+    let (began, mut strip) = (Instant::now(), 0);
+    while strip < STRIPS {
         let mut work = turns.begin(PATIENCE)?.context("The graphics card is too busy")?;
-        viewer.draw_part(&mut work, 0, &shown, size, strip, STRIPS)?;
+        viewer.draw_part(&mut work, 0, &shown, size, [strip, STRIPS], "part of the view")?;
         work.send()?;
+        // the first one is drawn again until all shapes are on the card
+        if strip > 0 || !viewer.waits() || began.elapsed() > PATIENCE {
+            strip += 1;
+        }
     }
     let pixels = viewer.picture(0).context("Nothing was drawn")?.read(&mut turns)?;
     let pixels: Vec<u8> = pixels

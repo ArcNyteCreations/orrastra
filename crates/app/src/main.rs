@@ -46,6 +46,7 @@ fn main() -> ExitCode {
         broke::note(&format!("{what}\n\n{trace}"));
         trouble::tell(&format!("Something in Orrastra broke.\n\n{what}"))
     }));
+    orrastra_gpu::go_first();
     if let Err(e) = run() {
         trouble::tell(&format!("{e:#}"));
         return ExitCode::FAILURE;

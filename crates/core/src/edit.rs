@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Collection, Ids, Kind, Map, Name, Node, Object, Scene, Setting, Value, Wire, kinds};
+use orrastra_scene::{Collection, Ids, Kind, Map, Name, Node, NodeKind, Object, Scene, Setting, Value, Wire, kinds};
 
-use crate::State;
 use crate::desk::OnDisk;
 use crate::near::meant;
+use crate::{Desk, State};
 
 /// A change being made by a command: a copy of the state, which takes its place when the command succeeds. It gives a
 /// command nothing but the state, so the same command on the same state always does the same.
@@ -20,11 +20,27 @@ pub struct Edit {
     /// Why something could not be written. The command fails with it.
     pub(crate) failed: Option<String>,
     /// Something the person would not see by themselves.
-    pub(crate) said: Option<String>,
+    pub(crate) said: Option<Said>,
     /// The ids that were given to new things.
     pub(crate) made: Vec<Name>,
     /// Where a script saved it.
     pub(crate) saved: Option<OnDisk>,
+}
+
+/// What a command has to say.
+pub(crate) struct Said {
+    what: String,
+    done: bool,
+}
+
+impl Said {
+    pub fn tell(&self, desk: &Desk) {
+        if self.done {
+            desk.tell(&self.what, false);
+        } else {
+            desk.note(&self.what);
+        }
+    }
 }
 
 impl Edit {
@@ -62,9 +78,14 @@ impl Edit {
         Ok(id)
     }
 
-    /// Tells the person something once it is done.
+    /// Tells the person something once it is over: what was left alone, or changed besides what they asked for.
     pub(crate) fn say(&mut self, what: String) {
-        self.said = Some(what);
+        self.said = Some(Said { what, done: false });
+    }
+
+    /// Tells the person that what they asked for is done.
+    pub(crate) fn say_done(&mut self, what: String) {
+        self.said = Some(Said { what, done: true });
     }
 
     /// The scene, to change it. Makes this an undo step, so only when something does change.
@@ -303,13 +324,8 @@ impl Edit {
             .and_then(|k| k.inputs.iter().find(|s| *s.id == *into));
         let end = end.ok_or_else(|| anyhow!("{} has no input {into}", scene.title(to)))?;
         if carries != end.carries {
-            // one node that makes the one from the other
-            let turns = |k: &&orrastra_scene::NodeKind| {
-                let (first, gives) = (k.inputs.first(), k.outputs.first());
-                first.is_some_and(|s| s.carries == carries) && gives.is_some_and(|s| s.carries == end.carries)
-            };
-            let between = kinds().iter().filter(|k| k.inputs.len() == 1).find(turns);
-            let between = between.map_or(String::new(), |k| format!(". Put a {} between them", k.name));
+            let between =
+                between(&carries, &end.carries).map_or(String::new(), |k| format!(". Put a {} between them", k.name));
             bail!("{out} gives {carries}, and {into} takes {}{between}", end.carries);
         }
         ensure!(!self.leads_to(to, from), "This wire would make a loop");
@@ -351,6 +367,21 @@ impl Edit {
         }
         false
     }
+}
+
+/// One node that makes the one from the other, of those that are here. None that makes a solid of points and faces: what does so
+/// takes only curves, which the sockets don't tell.
+pub(crate) fn between(from: &str, to: &str) -> Option<&'static NodeKind> {
+    if (from, to) == ("geometry", "field") {
+        return None;
+    }
+    let turns = |k: &&NodeKind| {
+        let (first, gives) = (k.inputs.first(), k.outputs.first());
+        // one that takes many of them makes something of its own
+        first.is_some_and(|s| *s.carries == *from && !s.many) && gives.is_some_and(|s| *s.carries == *to)
+    };
+    let here = |k: &&NodeKind| k.inputs.len() == 1 && orrastra_nodes::codes().any(|c| *c.of == *k.id);
+    kinds().iter().filter(here).find(turns)
 }
 
 /// The value as this setting is written, or why it can't be taken.

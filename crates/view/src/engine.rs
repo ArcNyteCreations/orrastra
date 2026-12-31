@@ -11,7 +11,7 @@ use crate::parts::{Bodies, Parts, Source};
 
 impl Parts {
     /// All shapes, as the engine knows them, by the light of an even sky. A thing's id is its place in [`Parts::all`]. What the engine has
-    /// no steps for, such as a smooth surface, is not in it yet, and neither are meshes and copies of them.
+    /// no steps for, such as a smooth surface, is not in it yet, and neither is geometry, which has levels.
     pub fn subject(&self) -> Subject {
         let (mut forms, mut things) = (vec![], vec![]);
         // objects of the same shape share its forms

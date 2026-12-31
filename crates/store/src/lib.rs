@@ -4,6 +4,7 @@
 //! out is kept there for the next time, and all Orrastras that run share it.
 
 mod budget;
+mod card;
 mod disk;
 mod pack_file;
 mod shelf;
@@ -17,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use anyhow::{Context, Result};
 
 pub use budget::{Budget, NoRoom, Share, TooMuch};
+pub use card::{CardMemory, CardShare, CardUse};
 use disk::{Disk, Used};
 pub use pack_file::{PackFile, packs};
 use shelf::Kept;
@@ -273,6 +275,7 @@ impl Store {
             most_memory: budget.most(),
             disk: self.0.disk.used(),
             most_disk: self.0.disk.most(),
+            shelf: self.shelf().map_or(0, |shelf| shelf.long()),
             short: self.0.disk.short(),
         }
     }
@@ -334,6 +337,8 @@ pub struct Use {
     pub most_memory: u64,
     pub disk: u64,
     pub most_disk: u64,
+    /// What lies on the shelf, simulated frames. No limit counts for that: it stays until a person deletes it.
+    pub shelf: u64,
     /// Nothing is kept for the next time as long as less than this is free on the drive.
     pub short: Option<u64>,
 }
@@ -414,7 +419,20 @@ impl Inner {
     }
 }
 
+/// Tells whether a block is still held by anyone, without holding it.
+pub struct Watch(Weak<Inner>);
+
+impl Watch {
+    pub fn is_gone(&self) -> bool {
+        self.0.strong_count() == 0
+    }
+}
+
 impl Block {
+    pub fn watch(&self) -> Watch {
+        Watch(Arc::downgrade(&self.0))
+    }
+
     pub fn sum(&self) -> Sum {
         self.0.sum
     }
@@ -434,6 +452,14 @@ impl Block {
     /// Whether it is gone from the disk, or was in a file there that turned out to be damaged.
     pub fn is_lost(&self) -> bool {
         lock(&self.0.held).lost()
+    }
+
+    /// What is in it, when that is in memory.
+    pub fn at_hand(&self) -> Option<Arc<Bytes>> {
+        let bytes = lock(&self.0.held).memory.clone()?;
+        let now = self.0.store.clock.fetch_add(1, Ordering::Relaxed) + 1;
+        self.0.used.store(now, Ordering::Relaxed);
+        Some(bytes)
     }
 
     /// What is in it, from the disk when it is not in memory. Fails with [`Lost`] when it is not there any more.
