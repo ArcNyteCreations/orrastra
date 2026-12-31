@@ -182,6 +182,41 @@ fn what_comes_later_has_a_place() {
     assert_eq!(scene.objects_acting("walk").count(), 1);
 }
 
+/// A Lag, a Spring and a Smooth ask what lies below them at many frames. Three lags on one channel took 14 seconds for one
+/// number, and each more a thousand times that. A file can also ask for a width or a depth that no one would wait for.
+#[test]
+fn many_modifiers_on_one_channel_answer_at_once() {
+    let channel = |modifiers: &str| {
+        let text = format!(r#"{{"keys": [[0, 0, "smooth"], [10, 1, "smooth"]], "modifiers": [{modifiers}]}}"#);
+        orrastra_scene::tidy(&Value::read(&text).unwrap()).unwrap()
+    };
+    let at =
+        |modifiers: &str, frame: f64| orrastra_scene::Channel::read(&channel(modifiers)).number(0, frame, 0.0, None);
+    let lag = r#"{"type": "lag", "frames": 1000}"#;
+    let began = std::time::Instant::now();
+    // the number it gave before, after those 14 seconds
+    let three = at(&[lag; 3].join(","), 240.0);
+    assert!((three - 0.00043154275246098467).abs() < 1e-15, "{three}");
+    let many = [lag; 4].into_iter().chain([
+        r#"{"type": "spring", "frames": 30}"#,
+        r#"{"type": "smooth"}"#,
+        r#"{"type": "smooth"}"#,
+    ]);
+    let many = at(&many.collect::<Vec<_>>().join(","), 240.0);
+    assert!(many > 0.0 && many < 1.0, "{many}");
+    for odd in [
+        r#"{"type": "smooth", "width": 1e12}"#,
+        r#"{"type": "noise", "depth": 1e12, "roughness": 1}"#,
+    ] {
+        assert!(at(odd, 5.0).is_finite());
+    }
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
 /// Apply Scale puts a Stretch Shape in the chain. With keys on it, what hangs on the object goes along as with a Transform.
 #[test]
 fn a_child_goes_along_with_a_shape_that_its_nodes_move() {
