@@ -74,7 +74,8 @@ fn screen(monitor: &MonitorHandle) -> (Rect, f32) {
 
 fn attributes(events: &ActiveEventLoop, number: u32, spot: Spot, trial: bool) -> WindowAttributes {
     let look = Window::default_attributes().with_title("Orrastra").with_visible(false); // a screen reader has to know it before it is seen
-    if trial {
+    // tests/killed.rs asks for the versions, and not for how fast it is
+    if trial && std::env::var_os("ORRASTRA_TELL_VERSIONS").is_none() {
         // the screen we aim at, also on a PC with a smaller one: Windows lets a window be that large when its most is
         return look.with_inner_size(TARGET).with_max_inner_size(TARGET);
     }
@@ -119,6 +120,10 @@ impl Open {
         let window = Arc::new(events.create_window(attributes(events, number, spot, trial))?);
         #[cfg(windows)]
         crate::devices::open(&window);
+        #[cfg(windows)]
+        if number == 0 {
+            crate::shutdown::watch(&window, all.inside.desk());
+        }
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, all.to.clone());
         if number == 0 {
             all.clipboard = Some(Clipboard::open(&window, all.to.clone()));

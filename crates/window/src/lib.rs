@@ -18,11 +18,13 @@ mod panels;
 mod pen;
 mod picking;
 mod preferences;
+mod recover;
 mod rules;
 mod same;
 mod script;
 mod search;
 mod side;
+mod thumbnail;
 mod time;
 mod view;
 mod view_pen;
@@ -82,6 +84,9 @@ pub struct Picture {
     frame: Arc<Frame>,
     /// The 3D views in it and their sizes, by the number the frame has them under.
     views: Vec<(Shown, [u32; 2])>,
+    /// What the frame shows at the places after the view's.
+    thumbnails: Vec<Arc<thumbnail::Thumbnail>>,
+    wanted: Option<Arc<thumbnail::Wanted>>,
 }
 
 impl Picture {
@@ -235,6 +240,7 @@ struct Inside {
     addon: Option<Name>,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
+    recover: recover::Recover,
     closed: bool,
     speeds: Speeds, // measured by whoever opened the window
 }
@@ -249,6 +255,8 @@ enum Then {
     Close,
     Do(&'static str),
     Open(std::path::PathBuf),
+    /// A session, by its folder.
+    Recover(std::path::PathBuf),
     Older(std::path::PathBuf),
 }
 
@@ -488,6 +496,7 @@ impl Window {
                 scripting: Default::default(),
                 addon: None,
                 leaving: None,
+                recover: Default::default(),
                 closed: false,
                 speeds: Speeds::default(),
                 now,
@@ -503,6 +512,11 @@ impl Window {
     /// What this window shows, for tests and for whoever opened it.
     pub fn look(&mut self) -> &mut Look {
         &mut self.inside.look
+    }
+
+    /// Offers the work that a crash left behind, if there is some.
+    pub fn offer_sessions(&mut self) {
+        self.inside.offer_sessions();
     }
 
     /// The person wants to close. Goes on in pictures until [`Window::closed`].
@@ -710,7 +724,7 @@ impl Window {
         }
     }
 
-    /// The view, the node editor and a number among the settings, for the hand of the speed trial. Empty when not shown.
+    /// The view, the node editor and a number of the picked node, for the hand of the speed trial. Empty when not shown.
     pub fn places(&self) -> [Rect; 3] {
         let all = &self.inside;
         let of = |editor| {
@@ -722,11 +736,12 @@ impl Window {
             r.top(38.0);
             r
         };
-        [
-            all.view_area,
-            of(Editor::Nodes).map(canvas).unwrap_or_default(),
-            all.number_area,
-        ]
+        // with nothing picked the numbers are the scene's, and gone as soon as something is
+        let number = match all.now.nodes.is_empty() {
+            true => Rect::default(),
+            false => all.number_area,
+        };
+        [all.view_area, of(Editor::Nodes).map(canvas).unwrap_or_default(), number]
     }
 
     /// Shows how the speed trial went.
@@ -762,10 +777,17 @@ impl Window {
         }
         inside.window = window;
         let views = inside.show(ui);
+        let (thumbnails, wanted) = inside.recover.thumbnails(!views.is_empty());
         let (frame, access) = ui.end(&inside.title(window));
         self.forget_windows();
         let frame = Arc::new(frame);
-        (Picture { frame, views }, access)
+        let picture = Picture {
+            frame,
+            views,
+            thumbnails,
+            wanted,
+        };
+        (picture, access)
     }
 }
 
@@ -879,6 +901,7 @@ impl Inside {
             self.begin_tool(ui, tool, None);
         }
 
+        self.keep_picture(ui);
         if self.window == self.front {
             self.arrange(ui);
         }
@@ -928,7 +951,9 @@ impl Inside {
         }
         if self.window == self.front {
             self.messages(ui, rest);
+            self.say_trouble(ui, rest);
             self.over_everything(ui, whole);
+            self.recover_box(ui, whole);
         }
         if !self.view_is_here() && !self.on_page() && ui.focus.is_none() && !ui.something_open() {
             self.run_tool(ui, None);
@@ -1172,6 +1197,12 @@ impl Inside {
         if std::mem::take(&mut self.look.quit) {
             self.leave_for(ui, Then::Close);
         }
+        match self.ask_about_conflict(ui, whole) {
+            Some(recover::Conflicted::Over) => self.desk.run("save", [("replace", true.into())]),
+            Some(recover::Conflicted::Elsewhere) => self.file = Some(File::Save),
+            Some(recover::Conflicted::Cancel) => self.leaving = None,
+            None => {}
+        }
         let Some(leaving) = &mut self.leaving else { return };
         match leaving.at {
             At::Looks if self.desk.behind() => ui.again(0.0),
@@ -1216,6 +1247,7 @@ impl Inside {
             }
             Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
             Some(Then::Open(path)) => self.with_file("load_scene", &path),
+            Some(Then::Recover(folder)) => self.desk.recover(&folder, self.desk.now().version),
             Some(Then::Older(path)) => self.with_file("open_older", &path),
             None => {}
         }

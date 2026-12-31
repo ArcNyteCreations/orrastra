@@ -158,6 +158,11 @@ impl ViewPen {
         Ok((0..views.len()).filter_map(|i| self.viewer.picture(i)).collect())
     }
 
+    /// A view as it was drawn last.
+    pub fn picture(&self, view: usize) -> Option<&Image> {
+        self.viewer.picture(view)
+    }
+
     /// When a view is only drawn roughly: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
         if self.viewer.waits() {

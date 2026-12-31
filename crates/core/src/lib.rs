@@ -13,6 +13,7 @@ mod events;
 mod family;
 mod folders;
 mod home;
+mod journal;
 mod keyed;
 mod lines;
 mod look;
@@ -26,10 +27,12 @@ mod preferences;
 mod pulse;
 mod python;
 mod reading;
+mod recover;
 mod remake;
 mod rights;
 mod scripts;
 mod search;
+mod sessions;
 mod tools;
 mod trial;
 
@@ -61,8 +64,10 @@ pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, p
 pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
+pub use recover::Conflict;
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, search};
+pub use sessions::Session;
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
 
