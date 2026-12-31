@@ -7,7 +7,9 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Matrix, Name, Object, Rotation, Scene, Value, object_setting};
 
-use super::{Args, Command, PICKED, Run, TWO, Where, maybe, new, objects, one_of, parents, places, plain, text};
+use super::{
+    Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
+};
 use crate::Edit;
 use crate::edit::checked;
 
@@ -106,6 +108,7 @@ pub(super) fn list() -> Vec<Command> {
             icon: Some("cut"),
             inputs: vec![objects(), new()],
             refuses: TWO,
+            unseen: Unseen::NotActive,
             ..plain(
                 "cut",
                 "Cut",
@@ -121,6 +124,7 @@ pub(super) fn list() -> Vec<Command> {
             icon: Some("join"),
             inputs: vec![objects(), new()],
             refuses: TWO,
+            unseen: Unseen::NotActive,
             ..plain(
                 "join",
                 "Join",

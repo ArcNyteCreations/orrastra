@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, ensure};
 use orrastra_scene::{Name, Value};
 
-use super::{Args, Command, Run, how, maybe, objects, plain, text};
+use super::{Args, Command, Run, Unseen, how, maybe, objects, plain, text};
 use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
@@ -65,6 +65,7 @@ pub(super) fn list() -> Vec<Command> {
                     "The one other tools go by; the last when left out",
                 )),
             ],
+            unseen: Unseen::Changed,
             ..plain(
                 "select",
                 "By Name...",

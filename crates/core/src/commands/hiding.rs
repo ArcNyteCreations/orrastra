@@ -8,7 +8,7 @@ use orrastra_scene::{Collection, Kind, Name, Object, Range, Setting, Value};
 
 use super::collections::{label_of, sub, tops};
 use super::objects::with_children;
-use super::{ALWAYS, Args, Command, PICKED, Run, Where, collections, objects, one_of, plain, switch, text};
+use super::{ALWAYS, Args, Command, PICKED, Run, Unseen, Where, collections, objects, one_of, plain, switch, text};
 use crate::{Edit, State};
 
 /// The switches of objects; collections have "include" too.
@@ -85,6 +85,7 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![objects()],
             refuses: PICKED,
             long: true,
+            unseen: Unseen::Changed,
             ..plain(
                 "toggle_view",
                 "Show in View",
@@ -98,6 +99,7 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![objects()],
             refuses: PICKED,
             long: true,
+            unseen: Unseen::Changed,
             ..plain(
                 "toggle_render",
                 "Show in Renders",
@@ -121,6 +123,7 @@ pub(super) fn list() -> Vec<Command> {
             ],
             refuses: |s| (s.picked.is_empty() && s.collections.is_empty()).then_some("Nothing is picked"),
             long: true,
+            unseen: Unseen::Changed,
             ..plain(
                 "set_switch",
                 "Set a Switch...",
@@ -326,7 +329,7 @@ fn isolate(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut one = edit.collection(&id)?;
     let all = others(edit, &id);
     let is_right = |(c, on): &&(Name, bool)| edit.collection(c).is_ok_and(|c| c.is(switch) == *on);
-    let wrong: Vec<Name> = all.iter().filter(|c| !is_right(c)).map(|(c, _)| c.clone()).collect();
+    let wrong: HashSet<Name> = all.iter().filter(|c| !is_right(c)).map(|(c, _)| c.clone()).collect();
     let note = format!("isolated_{switch}");
     let noted = one.all().get(&note).and_then(Value::list).unwrap_or_default();
     let noted: HashSet<Name> = noted.iter().filter_map(|c| Some(c.text()?.into())).collect();
