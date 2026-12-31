@@ -185,6 +185,26 @@ words, the text stays to be mended, and while a sum is typed its result shows be
 
 **Colors** (`ui/color.rs`) are kept linear and picked as they look on screen. One visit to the picker is one undo step.
 
+## Preferences and keys
+
+What belongs to the person and not to a scene (`core/preferences.rs`): how Orrastra behaves, their keys, their favorites, what search found last. Nothing in it changes what is in a scene.
+
+- **A new preference is one entry in `preferences()`**: a `scene::Setting`, its section and search words. The page, search, reset, export and the file need no more. Read it with `desk.preferences()`.
+- The file is `preferences.json` in the person's folder (`core::Folders`), and holds only what differs from what comes with Orrastra. What a newer version wrote stays. Changes count at once; a job writes only
+  them into the file as it is then, under a lock (`preferences.lock`, which stays), so two running copies keep each other's. A value that doesn't fit falls back alone; a file that can't be read is kept beside it. The person is told.
+- **Keys** are kept by the command's id, all keys of a changed command together. An empty one is a place that was taken away, so the third key stays the third. The person's keys win: a key that comes
+  with a newer version and is taken already is left out. Whatever shows a key asks `Preferences::key`, never `Command::keys`.
+- A chosen graphics card that is gone or can't draw never stops the start: the best one draws, and the person is told.
+- `ORRASTRA_HOME` puts all folders elsewhere. `--factory` starts without the person's preferences and writes none; the speed trial does that too.
+
+**The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
+Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
+
+**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
+
+**What a person is told** goes through `Desk::tell`. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
+mouse as a box, so whoever writes a good tooltip has written the help.
+
 ## Jobs
 
 A name, a stop flag and a key. Progress comes with the first job that can tell how far it is. Starting one with a key that is running stops the older one, which is how an edit cancels work it made

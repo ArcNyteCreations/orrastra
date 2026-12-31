@@ -17,6 +17,7 @@ use orrastra_store::Store;
 
 use crate::commands::{Args, Command, Run, command, switched};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
+use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::sessions::{self, Back, Then};
 use crate::{Conflict, Edit, Folders, Jobs, Python, Reading, Urgency, lock, reading};
 
@@ -27,6 +28,7 @@ pub(crate) const MOST_BYTES: usize = 1 << 30;
 /// Dropping as many undone steps is told.
 const WORTH_SAYING: usize = 4;
 const PICKS: usize = 100; // to go back to
+const MESSAGES: usize = 200; // to read again
 
 /// The scene and what goes with it, at one moment. It never changes: the next one replaces it.
 #[derive(Clone, Default)]
@@ -88,7 +90,9 @@ pub struct History {
 pub struct Notice {
     pub text: Name,
     pub bad: bool,
+    /// When it was said last, and how many times in a row.
     pub at: Instant,
+    pub times: usize,
 }
 
 impl State {
@@ -205,10 +209,14 @@ pub(crate) struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
     reads: Mutex<Reads>,
-    behind: AtomicU64, // what was asked for and is not done
+    behind: AtomicU64,                 // what was asked for and is not done
+    messages: Mutex<VecDeque<Notice>>, // the newest last
+    preferences: Mutex<Arc<Preferences>>,
+    drawer: Mutex<Option<Drawer>>,         // where those are on disk
+    changes: Mutex<Vec<PreferenceChange>>, // of those, on their way there
+    folders: Option<Folders>,
     /// What windows keep in the file outside undo, and the opened scene it belongs to.
     pub kept: Mutex<(u64, Map)>,
-    notice: Mutex<Option<Notice>>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
     jobs: Jobs,
@@ -217,7 +225,6 @@ pub(crate) struct Shared {
     saves: Mutex<Saves>,
     used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
     wake: Arc<dyn Fn() + Send + Sync>,
-    folders: Option<Folders>,
     journal: Option<Journal>,
     pub conflict: Mutex<Option<Conflict>>,
 }
@@ -228,9 +235,11 @@ impl Desk {
         Desk::open_in(None, wake)
     }
 
-    /// `wake` is called from other threads whenever there is something new to see. What is done goes into a session in the folders, so
-    /// a crash doesn't cost it.
+    /// The same with what belongs to the person. What is done goes into a session in the folders, so a crash doesn't cost it. Without
+    /// folders nothing is read or written there.
     pub fn open_in(folders: Option<Folders>, wake: impl Fn() + Send + Sync + 'static) -> Desk {
+        let drawer = folders.as_ref().map(Drawer::of);
+        let (preferences, wrong) = drawer.as_ref().map(Drawer::open).unwrap_or_default();
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let (to, from) = channel();
         let (used, drops) = channel::<Box<dyn Send>>();
@@ -257,8 +266,12 @@ impl Desk {
                 reading: Mutex::default(),
                 reads: Mutex::default(),
                 behind: AtomicU64::new(0),
+                messages: Mutex::default(),
+                preferences: Mutex::new(Arc::new(preferences)),
+                drawer: Mutex::new(drawer),
+                changes: Mutex::default(),
+                folders,
                 kept: Mutex::default(),
-                notice: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
                 jobs,
@@ -267,7 +280,6 @@ impl Desk {
                 saves: Mutex::default(),
                 used: Mutex::new(used),
                 wake,
-                folders,
                 journal,
                 conflict: Mutex::default(),
             }),
@@ -278,7 +290,65 @@ impl Desk {
             .name("scene".into())
             .spawn(move || run(&mine, &from))
             .expect("a thread can start");
+        wrong.iter().for_each(|w| desk.tell(w, true));
         desk
+    }
+
+    pub fn folders(&self) -> Option<&Folders> {
+        self.shared.folders.as_ref()
+    }
+
+    /// What the person chose, as it is now.
+    pub fn preferences(&self) -> Arc<Preferences> {
+        lock(&self.shared.preferences).clone()
+    }
+
+    /// Changes preferences. They count at once, and are written down by a job.
+    pub fn prefer(&self, changes: impl IntoIterator<Item = PreferenceChange>) {
+        let changes: Vec<PreferenceChange> = changes.into_iter().collect();
+        if changes.is_empty() {
+            return;
+        }
+        {
+            let mut now = lock(&self.shared.preferences);
+            *now = Arc::new(now.with(&changes));
+        }
+        self.wake();
+        let Some(drawer) = lock(&self.shared.drawer).clone() else {
+            return;
+        };
+        lock(&self.shared.changes).extend(changes);
+        let (desk, all) = (self.clone(), self.clone());
+        self.jobs().must(
+            "Saving preferences",
+            move |_| {
+                static ONE: Mutex<()> = Mutex::new(());
+                let _one = lock(&ONE);
+                let changes = std::mem::take(&mut *lock(&all.shared.changes));
+                if changes.is_empty() {
+                    return Ok(()); // the job before took them along
+                }
+                let did = drawer.save(&changes, &all.preferences());
+                if did.is_err() {
+                    lock(&all.shared.changes).splice(0..0, changes); // with the next ones
+                }
+                did
+            },
+            move |did| {
+                if let Err(e) = did {
+                    desk.tell(
+                        &format!("Your preferences could not be saved: {e:#}. They count until you close"),
+                        true,
+                    );
+                }
+            },
+        );
+    }
+
+    /// Everything as it comes with Orrastra, and nothing the person changes from here on is written down.
+    pub fn use_factory(&self) {
+        *lock(&self.shared.drawer) = None;
+        *lock(&self.shared.preferences) = Arc::default();
     }
 
     /// The newest state. Give one that you kept for a while to [`Desk::used`].
@@ -298,11 +368,6 @@ impl Desk {
     /// Works out nodes for whoever shows something.
     pub fn engine(&self) -> &Engine {
         &self.shared.engine
-    }
-
-    /// Where what belongs to the person is kept. None in tests that leave nothing behind.
-    pub fn folders(&self) -> Option<&Folders> {
-        self.shared.folders.as_ref()
     }
 
     pub(crate) fn journal(&self) -> Option<&Journal> {
@@ -378,17 +443,31 @@ impl Desk {
         lock(&self.shared.history).clone()
     }
 
+    /// What the person was told last.
     pub fn notice(&self) -> Option<Notice> {
-        lock(&self.shared.notice).clone()
+        lock(&self.shared.messages).back().cloned()
+    }
+
+    /// What the person was told, the newest last.
+    pub fn messages(&self) -> Vec<Notice> {
+        lock(&self.shared.messages).iter().cloned().collect()
     }
 
     /// Tells the person something.
     pub fn tell(&self, text: &str, bad: bool) {
-        *lock(&self.shared.notice) = Some(Notice {
-            text: text.into(),
-            bad,
-            at: Instant::now(),
-        });
+        {
+            let mut all = lock(&self.shared.messages);
+            let again = all.pop_back_if(|last| *last.text == *text && last.bad == bad);
+            all.push_back(Notice {
+                text: text.into(),
+                bad,
+                at: Instant::now(),
+                times: again.map_or(1, |last| last.times + 1),
+            });
+            if all.len() > MESSAGES {
+                all.pop_front();
+            }
+        }
         self.wake();
     }
 
@@ -1025,8 +1104,12 @@ impl Now {
                 did: did.clone(),
                 bytes: edit.bytes,
             });
-            while self.undo.len() > STEPS
-                || self.undo.len() > 1 && self.undo.iter().map(|s| s.bytes).sum::<usize>() > MOST_BYTES
+            // the newest can always be undone, however big it is
+            let limits = desk.preferences();
+            let steps = limits.number("undo_steps") as usize;
+            let most = (limits.number("undo_memory") * f64::from(1 << 30)) as usize;
+            while self.undo.len() > steps
+                || self.undo.len() > 1 && self.undo.iter().map(|s| s.bytes).sum::<usize>() > most
             {
                 desk.used(self.undo.pop_front().map(|s| s.before));
                 if !std::mem::replace(&mut self.dropped, true) {

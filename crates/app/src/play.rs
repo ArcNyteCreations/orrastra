@@ -63,7 +63,9 @@ impl Player {
             Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
             Part::Drag => {
                 let [x, y] = number.middle();
-                self.hold(hands, Button::Left, [x + (t * 4.0 * TAU).sin() * 60.0, y]);
+                // pressed in the middle: it may be three numbers in a row, with a gap beside the middle one
+                let by = self.held.map_or(0.0, |_| (t * 4.0 * TAU).sin() * 60.0);
+                self.hold(hands, Button::Left, [x + by, y]);
             }
             Part::Type => {
                 if !std::mem::replace(&mut self.asked, true) {

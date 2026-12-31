@@ -45,6 +45,8 @@ pub struct Card {
     life: Mutex<Life>,
     done: vk::Semaphore, // counts the works the card has finished
     name: String,
+    driver: String,
+    all: Vec<String>,                        // what else there is to choose from
     lost: AtomicBool, // the driver was reset, or the card is gone: nothing works any more, for good
     moved: Mutex<(u64, Awake)>, // how many works were done when it last finished one, and when that was
     asking: Mutex<HashMap<ThreadId, Awake>>, // who waits for the driver to answer, and since when
@@ -104,13 +106,19 @@ impl Card {
     /// Opens the best card. `display` is the window system a [`crate::Screen`] will be made on; `None` when only
     /// pictures are drawn.
     pub fn open(display: Option<RawDisplayHandle>) -> Result<Card> {
-        Card::open_after(display, Checker::default())
+        Card::open_named(display, "")
+    }
+
+    /// The same, but the card of this name when there is one that can do the work.
+    pub fn open_named(display: Option<RawDisplayHandle>, name: &str) -> Result<Card> {
+        Card::open_after(display, Checker::default(), name)
     }
 
     /// The same in place of one that was lost, and goes on counting its mistakes.
-    pub(crate) fn open_after(display: Option<RawDisplayHandle>, checker: Checker) -> Result<Card> {
+    pub(crate) fn open_after(display: Option<RawDisplayHandle>, checker: Checker, name: &str) -> Result<Card> {
         let vulkan = Vulkan::start(display, checker)?;
         let shows = display.is_some();
+        let (found, all) = best(&vulkan.instance, shows, name)?;
         let Some(Found {
             physical,
             family,
@@ -118,15 +126,12 @@ impl Card {
             lets_go,
             tells,
             ticks,
-        }) = best(&vulkan.instance, shows)?
+        }) = found
         else {
             bail!("Orrastra needs a graphics card with Vulkan 1.3. Install the newest driver for your graphics card");
         };
-        let name = is
-            .device_name_as_c_str()
-            .unwrap_or(c"unknown card")
-            .to_string_lossy()
-            .into_owned();
+        let name = name_of(&is);
+        let driver = driver_of(&vulkan.instance, physical);
         let lets_go = lets_go && vulkan.lets_go;
         let mut extensions = vec![];
         if shows {
@@ -206,6 +211,8 @@ impl Card {
             life: Mutex::default(),
             done,
             name,
+            driver,
+            all,
             lost: AtomicBool::new(false),
             moved: Mutex::new((0, Awake::now())),
             asking: Mutex::default(),
@@ -218,6 +225,16 @@ impl Card {
     /// The card's own name, for example "NVIDIA GeForce RTX 4090".
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Its driver and which version, for error reports.
+    pub fn driver(&self) -> &str {
+        &self.driver
+    }
+
+    /// The names of all cards in this PC that Orrastra can work with, the best first.
+    pub fn all(&self) -> &[String] {
+        &self.all
     }
 
     /// How many wrong uses of Vulkan its checker has seen (always 0 where the checker is not installed).
@@ -773,9 +790,24 @@ fn able(instance: &ash::Instance, card: vk::PhysicalDevice) -> bool {
     can.iter().all(|f| *f == vk::TRUE) && room.iter().all(|r| *r > PLACES)
 }
 
-/// The best card that can draw, and draw into windows when `shows`: a real one before a built-in one before a driver
-/// on the processor.
-fn best(instance: &ash::Instance, shows: bool) -> Result<Option<Found>> {
+fn name_of(is: &vk::PhysicalDeviceProperties) -> String {
+    let name = is.device_name_as_c_str().unwrap_or(c"unknown card");
+    name.to_string_lossy().into_owned()
+}
+
+fn driver_of(instance: &ash::Instance, card: vk::PhysicalDevice) -> String {
+    let mut driver = vk::PhysicalDeviceDriverProperties::default();
+    let mut all = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+    // SAFETY: only reads what the driver says about itself, which Vulkan 1.2 has.
+    unsafe { instance.get_physical_device_properties2(card, &mut all) };
+    let texts = [driver.driver_name_as_c_str(), driver.driver_info_as_c_str()];
+    let texts = texts.map(|t| t.unwrap_or_default().to_string_lossy().into_owned());
+    texts.join(" ").trim().to_owned()
+}
+
+/// The best card that can draw, and draw into windows when `shows`: the one called `wanted`, then a real one before a built-in
+/// one before a driver on the processor. And the names of all that can, the best first.
+fn best(instance: &ash::Instance, shows: bool, wanted: &str) -> Result<(Option<Found>, Vec<String>)> {
     let mut found = vec![];
     // SAFETY: only reads which cards there are and what they can do.
     unsafe {
@@ -810,12 +842,16 @@ fn best(instance: &ash::Instance, shows: bool) -> Result<Option<Found>> {
             });
         }
     }
-    Ok(found.into_iter().min_by_key(|f| match f.is.device_type {
+    found.sort_by_key(|f| match f.is.device_type {
         vk::PhysicalDeviceType::DISCRETE_GPU => 0,
         vk::PhysicalDeviceType::INTEGRATED_GPU => 1,
         vk::PhysicalDeviceType::CPU => 3,
         _ => 2,
-    }))
+    });
+    let mut names: Vec<String> = found.iter().map(|f| name_of(&f.is)).collect();
+    let at = names.iter().position(|n| n == wanted).unwrap_or(0);
+    names.dedup();
+    Ok((found.into_iter().nth(at), names))
 }
 
 /// Vulkan's checker found a wrong use: say it and count it, so tests can fail on it.

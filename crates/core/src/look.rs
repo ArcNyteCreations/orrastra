@@ -65,6 +65,27 @@ pub struct Look {
     /// Set to play the speed trial; the window does it and clears it.
     pub trial: bool,
     pub quit: bool,
+    /// The preferences are shown, in place of the scene.
+    pub preferences: bool,
+    /// Set to open one of these over the window; the window does it and clears it.
+    pub opens: Option<Opens>,
+}
+
+/// What a command opens over the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Messages,
+    Jobs,
+    Help,
+    About,
+    Favorites,
+    /// The Add menu, under the mouse.
+    Add,
+    ViewPie,
+    /// The first of the menus at the top, to go on with the arrow keys.
+    Menus,
+    /// Puts what a report of a mistake needs on the clipboard.
+    Report,
 }
 
 /// One 3D view: where it looks from and what it shows.
@@ -349,6 +370,8 @@ impl Default for Look {
             trial: false,
             meter: false,
             quit: false,
+            preferences: false,
+            opens: None,
         }
     }
 }

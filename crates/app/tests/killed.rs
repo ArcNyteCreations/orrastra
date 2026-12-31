@@ -70,7 +70,12 @@ fn kill_once(wait: Duration) {
             break;
         }
         let ended = child.try_wait().unwrap().is_some();
-        assert!(!ended, "it ended by itself; its journals: {}", journals(home.path()));
+        assert!(
+            !ended,
+            "it ended by itself; it said {:?}, its journals: {}",
+            said().last(),
+            journals(home.path())
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(drags(), "it never dragged");

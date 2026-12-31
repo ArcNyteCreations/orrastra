@@ -36,6 +36,8 @@ wrong way costs a reader more than no name at all.
 | ask, `core::Ask` | A command on its way to the scene's thread | A question to the person: that is a form |
 | setting, channel | One value of a node, an object or the scene, `scene::Setting`; one number or switch of it, as scripts call it: `location.x` | `param` is what commands call both |
 | unit | What a number is kept in, and what it is shown and typed in: `ui::Unit`. `scene::Units` is what one scene shows | |
+| preference | One thing the person chose for this PC, `core::Preference`. In code never "setting": that is of a scene | `scene::Setting` only describes its value |
+| person, local | The person's own folder, which they would take to another PC, and what belongs to this PC: `core::Folders` | |
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
@@ -84,6 +86,9 @@ wrong way costs a reader more than no name at all.
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
 | `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
+| `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
+| `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
+| `core::Opens` | What a command opens over the window |
 | `core::Look` | What belongs to the window and not to the scene: views, workspace, open panels. Not undone |
 | `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
@@ -111,6 +116,7 @@ wrong way costs a reader more than no name at all.
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
+| `window::Cards` | The graphics cards of this PC and the one that draws, for the page and for reports |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |
