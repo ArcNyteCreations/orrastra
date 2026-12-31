@@ -1178,7 +1178,7 @@ fn what_moves_never_stands_still() {
 
     // the first one of a small picture has a sample of each pixel and nothing of the picture before, though many paths fit beside each other
     let pixels = |shown: &Shown| shown.image.read(&mut Turns::new(&card).unwrap()).unwrap();
-    let mut first = |view, samples, follows| {
+    let first = |view, samples, follows| {
         let number = renderer.render(Order {
             subject: subject.clone(),
             view,
