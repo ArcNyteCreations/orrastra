@@ -35,9 +35,9 @@ fn wait(s: &mut Stage, what: &str, is: impl Fn(&Stage) -> bool) {
     let began = Instant::now();
     while !is(s) {
         let all = s.window.desk().finals();
-        // a slow PC without a card makes its programs for half a minute
+        // a slow PC without a card makes its programs for two minutes
         assert!(
-            began.elapsed() < Duration::from_secs(150),
+            began.elapsed() < Duration::from_secs(300),
             "{what} never came: {all:?} {:?}",
             s.window.desk().messages()
         );
@@ -101,7 +101,7 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     drop(s);
     let began = Instant::now();
     while !place.exists() {
-        assert!(began.elapsed() < Duration::from_secs(150), "the picture never came");
+        assert!(began.elapsed() < Duration::from_secs(300), "the picture never came");
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(orrastra_output::is_whole(&place));

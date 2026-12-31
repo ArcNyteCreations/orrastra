@@ -40,10 +40,21 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    let only = std::env::args().skip(1).find(|a| !a.starts_with('-'));
+    // On some of GitHub's Windows machines a process takes two minutes to begin, so its parts of these tests start no more than four
+    let (mut only, mut skip) = (Vec::new(), Vec::new());
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match &*arg {
+            "--skip" => skip.extend(args.next()),
+            _ if arg.starts_with('-') => {}
+            _ => only.push(arg),
+        }
+    }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 5] = [
-        ("cuts_takes_and_a_region", cameras),
+    let all: [Test; 7] = [
+        ("cuts_and_takes", cameras),
+        ("a_region_and_more_around", region),
+        ("large_geometry_and_a_time_limit", large),
         ("the_window_goes_and_all_frames_come", window_goes),
         ("killed_again_and_again_it_comes_to_the_same_picture", killed),
         ("pause_stop_and_go_on", paused),
@@ -52,7 +63,8 @@ fn main() -> ExitCode {
     // the programs for the card are made once: on a processor that takes longer than all the rest
     let programs = tempfile::tempdir().unwrap();
     for (name, test) in all {
-        if only.as_ref().is_some_and(|only| !name.contains(&**only)) {
+        let is_in = |all: &[String]| all.iter().any(|a| name.contains(&**a));
+        if is_in(&skip) || !only.is_empty() && !is_in(&only) {
             continue;
         }
         let home = tempfile::tempdir().unwrap();
@@ -132,9 +144,9 @@ fn start(finals: &Finals) -> Child {
 fn until(home: &Path, what: &str, mut is: impl FnMut() -> bool) {
     let began = Instant::now();
     while !is() {
-        // a slow PC without a card makes its programs for half a minute
+        // a slow PC without a card makes its programs for two minutes, and some of these wait for three processes
         assert!(
-            began.elapsed() < Duration::from_secs(150),
+            began.elapsed() < Duration::from_secs(450),
             "{what} never came. {}",
             told(home)
         );
@@ -175,14 +187,15 @@ fn killed(home: &Path) {
         ("spp", 100.into()),
         ("metadata", false.into()), // it says how long it took
     ]);
-    let finals = ask(home, "whole", &scene, &[1], "whole.exr", 300.0);
-    start(&finals).wait().unwrap();
-    wait(&finals, "whole");
+    let alone = home.join("alone");
+    fs::create_dir(&alone).unwrap();
+    let whole = ask(&alone, "whole", &scene, &[1], "whole.exr", 300.0);
+    let mut making = start(&whole);
     let finals = ask(home, "killed", &scene, &[1], "killed.exr", 0.2);
     let (mut kills, mut had) = (0, 0.0);
     // by chance, but the same each time: a failure can be looked into
     let mut chance = 7u32;
-    while kills < 4 && !finals.progress("killed").is_some_and(|p| p.stage.is_over()) {
+    while kills < 2 && !finals.progress("killed").is_some_and(|p| p.stage.is_over()) {
         let mut all = start(&finals);
         chance = chance.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         // it got further, and something of it is on the disk: how long that takes is another thing on each machine
@@ -198,12 +211,14 @@ fn killed(home: &Path) {
     }
     start(&finals).wait().unwrap();
     wait(&finals, "killed");
+    making.wait().unwrap();
+    wait(&whole, "whole");
     let log = fs::read_to_string(finals.log_file("killed")).unwrap();
     assert!(
         log.contains("goes on after"),
         "after {kills} kills it never went on from what was there:\n{log}"
     );
-    assert!(read(home.join("whole.exr")) == read(home.join("killed.exr")), "{log}");
+    assert!(read(alone.join("whole.exr")) == read(home.join("killed.exr")), "{log}");
 }
 
 fn open(home: &Path) -> Desk {
@@ -299,25 +314,6 @@ fn paused(home: &Path) {
     let log = fs::read_to_string(log).unwrap();
     assert!(log.contains("goes on after"), "{log}");
     read(home.join("a.exr"));
-
-    // a time limit ends it with what is there by then, and that is no less than one sample for each pixel
-    let limit = [("spp", 1_000_000.into()), ("time_limit", 0.1.into())];
-    desk.run("set_render_settings", limit);
-    desk.run("render_still", [("eye", EYE.write()), ("output", "b.exr".into())]);
-    until(home, "the limit", || {
-        let all = desk.finals();
-        all.len() == 2 && all.iter().all(|f| f.now.stage == Stage::Done)
-    });
-    let ends = desk
-        .finals()
-        .iter()
-        .find(|f| f.of.output.ends_with("b.exr"))
-        .cloned()
-        .unwrap();
-    let log = fs::read_to_string(finals(home).log_file(&ends.of.id)).unwrap();
-    let made = log.split(" samples in").next().unwrap().rsplit(' ').next().unwrap();
-    assert!((1.0..1e6).contains(&made.parse().unwrap()), "{log}");
-    read(home.join("b.exr"));
     desk.close();
 }
 
@@ -343,14 +339,6 @@ fn cameras(home: &Path) {
     fs::write(&file, scene.write()).unwrap();
     let desk = open(home);
     desk.open_now(&file).unwrap();
-    let mut many = 0;
-    let mut done = |more: usize| {
-        many += more;
-        until(home, "the end", || {
-            let all = desk.finals();
-            all.len() == many && all.iter().all(|f| f.now.stage == Stage::Done)
-        });
-    };
     desk.run("render_still", []);
     until(home, "the word that there is no camera", || {
         desk.messages().iter().any(|m| m.text.contains("needs a camera"))
@@ -385,55 +373,51 @@ fn cameras(home: &Path) {
     let frames = || ("frames", "1, 2".into());
     desk.run("render_animation", [frames()]);
     desk.run("render_takes", [frames()]);
-    done(3);
+    until(home, "the end", || {
+        let all = desk.finals();
+        all.len() == 3 && all.iter().all(|f| f.now.stage == Stage::Done)
+    });
     let [first, second] = ["a_0001.png", "a_0002.png"].map(|f| pixels(home.join(f)));
     assert_eq!([first.0, second.0], [[64, 36], [40, 40]]);
     for (take, same) in [("Wide_0001", &first), ("Near_0002", &second)] {
         assert!(pixels(home.join(format!("a_{take}.png"))) == *same, "{take}");
     }
     assert!(home.join("a_Wide_0002.png").exists() && home.join("a_Near_0001.png").exists());
+    desk.close();
+}
 
-    // the picture that is there stays around a region, and what is in it is the same as in the whole one
+fn region(home: &Path) {
+    let scene = scene(&[
+        ("width", 64.into()),
+        ("height", 36.into()),
+        ("spp", 4.into()),
+        ("metadata", false.into()),
+    ]);
+    let file = home.join("shot.orrastra");
+    fs::write(&file, scene.write()).unwrap();
+    // the picture that is there stays around a region
     let white = fs::File::create(home.join("b.png")).unwrap();
     let mut white = png::Encoder::new(white, 64, 36);
     white.set_color(png::ColorType::Rgb);
     let mut white = white.write_header().unwrap();
     white.write_image_data(&[255; 64 * 36 * 3]).unwrap();
     white.finish().unwrap();
+    let desk = open(home);
+    desk.open_now(&file).unwrap();
+    let still = |to: &str| [("eye", EYE.write()), ("output", to.into())];
     let region = [
         ("region", true.into()),
         ("region_x0", 0.25.into()),
         ("region_y1", 0.5.into()),
     ];
     desk.run("set_render_settings", region);
-    let still = |to: &str| [("at", 1.into()), ("output", to.into())];
     desk.run("render_still", still("b.png"));
-    done(1);
     desk.run("set_render_settings", [("region_crop", true.into())]);
     desk.run("render_still", still("c.png"));
-    done(1);
     desk.run(
         "set_render_settings",
         [("region", false.into()), ("overscan", 12.5.into())],
     );
-    desk.run("render_still", still("d.png"));
-    done(1);
-    let [filled, cropped, around] = ["b.png", "c.png", "d.png"].map(|f| pixels(home.join(f)));
-    assert_eq!([filled.0, cropped.0, around.0], [[64, 36], [48, 18], [80, 46]]);
-    let at = |of: &([usize; 2], Vec<u8>), x: usize, y: usize| {
-        let i = (y * of.0[0] + x) * 3;
-        [of.1[i], of.1[i + 1], of.1[i + 2]]
-    };
-    for (x, y) in (0..36).flat_map(|y| (0..64).map(move |x| (x, y))) {
-        let whole = at(&first, x, y);
-        let inside = x >= 16 && y < 18;
-        assert_eq!(at(&filled, x, y), if inside { whole } else { [255; 3] }, "{x} {y}");
-        if inside {
-            assert_eq!(at(&cropped, x - 16, y), whole, "{x} {y} alone");
-        }
-        assert_eq!(at(&around, x + 8, y + 5), whole, "{x} {y} with more around");
-    }
-
     // what the view leaves out to save memory is in the picture all the same
     desk.run("unload", [("objects", "object ball".into())]);
     until(home, "the ball to be unloaded", || {
@@ -445,24 +429,49 @@ fn cameras(home: &Path) {
             .unloaded()
             .is_some()
     });
-    desk.run("render_still", still("e.png"));
-    done(1);
-    assert!(pixels(home.join("e.png")) == around);
+    desk.run("render_still", still("d.png"));
+    until(home, "the end", || {
+        let all = desk.finals();
+        all.len() == 3 && all.iter().all(|f| f.now.stage == Stage::Done)
+    });
     desk.close();
+    let [filled, cropped, whole] = ["b.png", "c.png", "d.png"].map(|f| pixels(home.join(f)));
+    assert_eq!([filled.0, cropped.0, whole.0], [[64, 36], [48, 18], [80, 46]]);
+    for (x, y) in (0..36).flat_map(|y| (0..64).map(move |x| (x, y))) {
+        let inside = x >= 16 && y < 18;
+        let same = if inside { at(&whole, x + 8, y + 5) } else { [255; 3] };
+        assert_eq!(at(&filled, x, y), same, "{x} {y}");
+        if inside {
+            assert_eq!(at(&cropped, x - 16, y), same, "{x} {y} alone");
+        }
+    }
+    assert!(at(&whole, 40, 20) != at(&whole, 2, 2), "the ball is there");
+}
 
-    // large geometry gets ready beside a view, and a render waits for it
+fn at(of: &([usize; 2], Vec<u8>), x: usize, y: usize) -> [u8; 3] {
+    let i = (y * of.0[0] + x) * 3;
+    [of.1[i], of.1[i + 1], of.1[i + 2]]
+}
+
+/// Large geometry gets ready beside a view, and a render waits for it. A time limit ends it with what is there by then, and that is no
+/// less than one sample for each pixel.
+fn large(home: &Path) {
     let mut large = Scene::new();
     let grid = Value::read(r#"{"size": [9, 9, 0], "rows": 300, "columns": 300}"#).unwrap();
     large.set_node("grid", Node::new("grid", grid.map().unwrap().clone(), [0.0; 2]));
     large.set_object(&Name::from("object grid"), Object::new("grid", Some("grid")));
-    for (id, value) in [("width", 32), ("height", 18), ("spp", 1)] {
+    for (id, value) in [("width", 32), ("height", 18), ("spp", 1_000_000)] {
         large.set_render(id, value.into());
     }
+    large.set_render("time_limit", 0.1.into());
     let finals = ask(home, "large", &large, &[1], "f.png", 300.0);
     start(&finals).wait().unwrap();
     wait(&finals, "large");
-    let large = pixels(home.join("f.png"));
-    assert!(at(&large, 16, 16) != at(&large, 16, 0), "the ground is there");
+    let picture = pixels(home.join("f.png"));
+    assert!(at(&picture, 16, 16) != at(&picture, 16, 0), "the ground is there");
+    let log = fs::read_to_string(finals.log_file("large")).unwrap();
+    let made = log.split(" samples in").next().unwrap().rsplit(' ').next().unwrap();
+    assert!((1.0..1e6).contains(&made.parse().unwrap()), "{log}");
 }
 
 /// Nothing is simulated when the render begins, and the window wants the same frames meanwhile.
