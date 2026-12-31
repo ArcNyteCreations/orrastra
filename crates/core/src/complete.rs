@@ -58,14 +58,14 @@ pub fn complete(before: &str, scene: &Scene) -> (usize, Vec<Offered>) {
             }
             _ => vec![],
         };
-        return (typed.len(), fitting(all, typed));
+        return (typed.len(), fitting(by_name(all), typed));
     }
     let word = start_of_word(before);
     let typed = &before[word..];
     if before[..word].ends_with("app.") {
         let mut all: Vec<Offered> = commands().iter().map(|c| one(format!("{}(", c.id), c.help)).collect();
         all.push(one("progress(".into(), "Say how much is done, out of how much"));
-        return (typed.len(), fitting(all, typed));
+        return (typed.len(), fitting(by_name(all), typed));
     }
     let mut all = vec![];
     if let Some((id, from)) = call
@@ -82,6 +82,7 @@ pub fn complete(before: &str, scene: &Scene) -> (usize, Vec<Offered>) {
     if !before[..word].ends_with('.') {
         all.push(one("app.".into(), "All tools"));
     }
+    // in the order the command has them, which puts first what is given most
     (typed.len(), fitting(all, typed))
 }
 
@@ -90,11 +91,16 @@ fn start_of_word(text: &str) -> usize {
     end.len()
 }
 
+fn by_name(mut all: Vec<Offered>) -> Vec<Offered> {
+    all.sort_by(|a, b| a.text.cmp(&b.text));
+    all.dedup();
+    all
+}
+
 fn fitting(mut all: Vec<Offered>, typed: &str) -> Vec<Offered> {
     let low = typed.to_lowercase();
     all.retain(|o| o.text.to_lowercase().contains(&low));
-    all.sort_by_cached_key(|o| (!o.text.to_lowercase().starts_with(&low), o.text.clone()));
-    all.dedup();
+    all.sort_by_cached_key(|o| !o.text.to_lowercase().starts_with(&low));
     all.truncate(MOST);
     all
 }

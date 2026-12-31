@@ -45,10 +45,16 @@ fn turn() -> MutexGuard<'static, Option<Stage>> {
 fn stage(turn: &mut Option<Stage>) -> &Stage {
     turn.get_or_insert_with(|| {
         let card = card();
-        let made = [false, true].map(|own_walk| {
+        let one = &|own_walk| {
             let mut tracer = Tracer::new(&card, Limits { own_walk, ..SMALL }).unwrap();
             tracer.ready().unwrap();
             tracer
+        };
+        // side by side: the longest program of each keeps one core busy, for over a minute on a slow machine
+        let made = std::thread::scope(|s| {
+            [false, true]
+                .map(|own_walk| s.spawn(move || one(own_walk)))
+                .map(|made| made.join().unwrap())
         });
         Stage { card, made }
     })

@@ -2,7 +2,7 @@
 //! Preferences, help, and what helps to find things.
 
 use super::{Command, Run, Where, plain};
-use crate::look::{Look, Opens};
+use crate::look::{Look, Opens, Pie};
 
 pub(super) fn list() -> Vec<Command> {
     let window = Run::Window;
@@ -62,7 +62,7 @@ pub(super) fn list() -> Vec<Command> {
                 "View Pie",
                 ("View", 1),
                 "Hold the key, flick the mouse and let go to look from a side; or press it and pick one",
-                window(|l, _| l.opens = Some(Opens::ViewPie)),
+                window(|l, _| l.opens = Some(Opens::Pie(Pie::View))),
             )
         },
         Command {

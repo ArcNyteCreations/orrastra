@@ -553,6 +553,12 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
                 ),
                 switch("render", "In Renders", "Seen in final renders", true),
                 switch("selectable", "Selectable", "Can be picked in the 3D view", true),
+                switch(
+                    "snaps",
+                    "Snap To",
+                    "Other things can land on it. Off: tools and the 3D cursor go past it",
+                    true,
+                ),
                 switch("keep", "Keep", "Stays when unused things are cleaned up", false),
                 text("note", "Note", "For whoever opens the scene"),
             ],

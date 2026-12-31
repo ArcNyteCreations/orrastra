@@ -2961,6 +2961,7 @@ name = "orrastra-tools"
 version = "0.0.1"
 dependencies = [
  "orrastra-core",
+ "orrastra-field",
  "orrastra-nodes",
  "orrastra-scene",
 ]

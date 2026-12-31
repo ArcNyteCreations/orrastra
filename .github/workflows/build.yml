@@ -52,6 +52,30 @@ jobs:
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
+  # The licences of everything inside. They take the whole processor for a minute and a half and change only with these files, so
+  # they are gathered beside the build and wait in GitHub's cache for the job "windows".
+  licences:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: licences
+        with:
+          path: licences
+          key: licences-0.9.3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'about.toml', 'ci/licences.*', 'rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.licences.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-0.9.3
+      - name: Gather the licences of everything inside
+        if: steps.licences.outputs.cache-hit != 'true'
+        shell: bash
+        run: ci/licences.sh
+
   # The program people download, built, looked at and tried out. Making our own code fast takes most of the build, so a pull
   # request does without (ci/quick.toml): its program is not for measuring speed. To get one that is, run this by hand
   # ("Run workflow") for the branch.
@@ -74,17 +98,6 @@ jobs:
             target
           key: deps-windows-app-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
-      # The licences of everything inside take over a minute to gather, and change only with these files.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: licences
-        with:
-          path: licences
-          key: licences-0.9.3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'about.toml', 'ci/licences.hbs', 'rust-toolchain.toml') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: steps.licences.outputs.cache-hit != 'true'
-        with:
-          path: ~/.cargo/bin/cargo-about.exe
-          key: cargo-about-0.9.3
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
@@ -92,15 +105,16 @@ jobs:
         run: cargo build --release --locked ${{ github.event_name == 'pull_request' && '--config ci/quick.toml' || '' }}
       - name: Open the window and look at it
         run: ci/see-window.ps1 target/release/orrastra.exe pictures
+      # The job "licences" was done with them long before the build ended. If it was not, they are gathered here.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: licences
+        with:
+          path: licences
+          key: licences-0.9.3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'about.toml', 'ci/licences.*', 'rust-toolchain.toml') }}
       - name: Gather the licences of everything inside
         if: steps.licences.outputs.cache-hit != 'true'
         shell: bash
-        run: |
-          cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
-          mkdir -p licences
-          for part in app mcp cutting; do
-            cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/$part/Cargo.toml ci/licences.hbs -o licences/$part.txt
-          done
+        run: ci/licences.sh
       - name: Pack
         shell: bash
         run: |
@@ -189,10 +203,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: shapes  # as the view draws them
-            crates: -p orrastra-view --lib --test '[!l]*'
+          - part: shapes  # as the view draws them: every file of its tests that is not in the next three parts
+            crates: -p orrastra-view --lib --test '[!dpl]*'
+          - part: shapes in detail
+            crates: -p orrastra-view --test 'd*'
+            pack: shapes
+          - part: shapes seen  # whole pictures of them
+            crates: -p orrastra-view --test 'p*'
+            pack: shapes
           - part: render materials  # the one file of the view's tests that makes the picture engine's programs
             crates: -p orrastra-view --test like_cycles
+            pack: shapes
           - part: field
             crates: -p orrastra-field -p orrastra-cutting
           - part: window
@@ -200,15 +221,33 @@ jobs:
           - part: panels  # every other file of the window's tests
             crates: -p orrastra-window --test '[!w]*'
           - part: program  # started, used from outside, and killed
-            crates: -p orrastra -p orrastra-mcp
+            crates: -p orrastra
+          - part: AI link
+            crates: -p orrastra-mcp
+          # Every card a test opens makes the engine's programs anew, close to two minutes on a slow machine: so no part has more than
+          # two such cards. A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: -- --skip the_thread
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever'
+          - part: render formulas  # materials made with nodes have programs of their own, which are longer
+            crates: -p orrastra-render --test pictures
+            later: '-- no_material_stops the_same_picture_whatever'
+            pack: render
           - part: render parts  # everything but the pictures; a new file of tests has to fit one of these names
             crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
-          - part: render thread  # each of these makes the engine's programs anew, over a minute on a slow machine
+            pack: render
+          - part: render checks
             crates: -p orrastra-render --test pictures
-            later: the_thread
+            later: '-- checks:: on_another_card'
+            pack: render
+          - part: render thread
+            crates: -p orrastra-render --test pictures
+            later: -- the_thread --skip card_is_lost
+            pack: render
+          - part: render lost card
+            crates: -p orrastra-render --test pictures
+            later: card_is_lost
+            pack: render
           - part: rest
             crates: --workspace --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
     env:
@@ -227,8 +266,8 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: deps-2-windows-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.part) || '' }}
+          key: deps-2-windows-${{ matrix.pack || matrix.part }}-${{ steps.outside.outputs.sum }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.pack || matrix.part) || '' }}
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
@@ -270,11 +309,13 @@ jobs:
             crates: -p orrastra-view --test like_cycles
           - part: window tests
             crates: -p orrastra-window
+          - part: render
+            crates: -p orrastra-render
           - part: tests
-            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
+            crates: --workspace --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ (matrix.part == 'tests' || matrix.part == 'materials') && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ (matrix.part == 'render' || matrix.part == 'materials') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
