@@ -16,7 +16,9 @@ import values;
 
 [[vk::push_constant]] Told told;
 
-static const uint BOXES = 512, SOLIDS = 8 * MARCH_SOLIDS;    // of one ray in one work
+// Of one ray in one work. Little, as a work is over only when its longest ray is, and all others wait for that: with eight times as much a
+// real card followed a quarter fewer paths in closed rooms, and half as many along a wall.
+static const uint BOXES = 64, SOLIDS = MARCH_SOLIDS;
 
 [shader("compute")] [numthreads(64, 1, 1)]
 void slow(uint i : SV_DispatchThreadID)
