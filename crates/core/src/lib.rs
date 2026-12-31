@@ -76,11 +76,6 @@ pub use sessions::Session;
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
 
-/// For every program that uses this crate. Results are large and come and go many times a second: the allocator of Windows gives each
-/// back to the system and asks for it anew, and all workers wait for each other there. This one keeps some for the next.
-#[global_allocator]
-static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.
 pub(crate) fn lock<T>(what: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     what.lock().unwrap_or_else(std::sync::PoisonError::into_inner)

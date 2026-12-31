@@ -19,6 +19,9 @@ pub enum Memory {
     Card,
     /// Written here, read by the card.
     Write,
+    /// Written here, and only copied from by the card. Much of it is written faster than into [`Memory::Write`], which may lie on
+    /// the card.
+    Bring,
     /// Written by the card, read here.
     Read,
 }
@@ -45,7 +48,7 @@ impl Buffer {
         let location = match memory {
             Memory::Card => MemoryLocation::GpuOnly,
             Memory::Write => MemoryLocation::CpuToGpu,
-            Memory::Read => MemoryLocation::GpuToCpu,
+            Memory::Bring | Memory::Read => MemoryLocation::GpuToCpu,
         };
         // SAFETY: plain use of the card; the buffer is destroyed here when a later step fails.
         unsafe {
@@ -97,7 +100,7 @@ impl Buffer {
     /// Writes from byte `at` on. The card may be reading: write only where no work on its way looks.
     ///
     /// # Panics
-    /// When it doesn't fit, or the buffer is not [`Memory::Write`].
+    /// When it doesn't fit, or the buffer is not [`Memory::Write`] or [`Memory::Bring`].
     pub fn write<T: Pod>(&mut self, at: u64, what: &[T]) {
         let bytes = bytemuck::cast_slice(what);
         let all = self.held.as_mut().and_then(|h| h.mapped_slice_mut());
