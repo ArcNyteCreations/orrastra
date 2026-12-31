@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Whole pictures, on whatever card there is: Mesa's software driver will do.
 
+mod checks;
 mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -115,11 +116,7 @@ fn from_half(h: u16) -> f32 {
 
 fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
     finish(tracer);
-    tracer.show().unwrap();
-    let bytes = tracer.picture().unwrap().read(&mut Turns::new(tracer.card()).unwrap());
-    let half = |b: &[u8]| from_half(u16::from_le_bytes([b[0], b[1]]));
-    let pixel = |p: &[u8]| [half(&p[0..]), half(&p[2..]), half(&p[4..])];
-    bytes.unwrap().chunks(8).map(pixel).collect()
+    tracer.light().unwrap().pixels().to_vec()
 }
 
 /// Leaves of half a millimeter, 30 m from the point the card counts from. There its numbers are coarse against their size.

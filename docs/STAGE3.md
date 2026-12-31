@@ -423,9 +423,9 @@ How it is built is in [DESIGN.md](DESIGN.md), *The picture engine*. Shapes are a
 
 *A person can* make a very long reference render with one command, compare two pictures with numbers that see what eyes see, and get blind pairs to show.
 
-FLIP for stills (mean, the 99th of 100 and the worst tile, because a lost scratch hardly moves a mean), error in light with the worst pixels named apart, a flicker measure for clips run by hand, the picture checks of the automatic build, and the tool for *Samples for the owner*. It also settles how "the same" is judged against the old app's pictures (open in DECISIONS.md): the nine finals in `tests/old-app/answers/pictures` are not held bit for bit, since the engine is another one; each has a limit by these measures after the same step to the screen, with the list of known differences beside it. A picture whose scene needs a kind of node that does not work out yet waits, and is named. Before piece 4 takes stage 2's drawing away, this piece stores stage 2's pictures of the cutting trial's cases, moving and at rest, for piece 4's check.
+Built. How it works is in [DESIGN.md](DESIGN.md), *Judging pictures*: the measures, the reference, the picture checks of the automatic build, what a shortcut may differ by, and stage 2's pictures of the cutting trial, which wait for piece 4.
 
-*Passes if* two long renders of the same scene with different seeds differ less than any shortcut is allowed to; a picture with one scratch removed fails the check; a set of pairs can be made, answered and opened without the maker seeing the key before.
+*Still to be done by others:* a clip is judged by the flicker measure once piece 23 renders clips; a scene's own camera in the command for a reference comes with piece 27.
 
 ### 3. Recipes in full
 
