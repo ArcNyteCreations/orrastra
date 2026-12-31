@@ -2398,6 +2398,7 @@ impl Now {
 
     /// The point to turn or size about when `last` is done again with these inputs. It was the middle of what was picked then, or the
     /// place of the active object: now it is that of what is picked now. None for a point of its own, such as the 3D cursor.
+    /// A step doesn't say which of them it was, so a cursor that stood in that very middle counts as the middle.
     fn same_middle(&self, last: &Arc<Last>, args: &Args) -> Result<Option<V3>> {
         let Some(about) = last.args.0.get("about").and_then(Value::numbers::<3>) else {
             return Ok(None);

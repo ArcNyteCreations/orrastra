@@ -131,7 +131,8 @@ pub(crate) trait Recipes {
             let (low, high) = self.bounds(self.first(node)?, deep + 1, left)?;
             return Some(round(&self.moved(node), low, high));
         }
-        // it rounds edges, and leaves the faces where they are
+        // It rounds edges, and leaves the faces where they are. Where an edge is the outermost thing, as on a cube that a step before
+        // turned by 45 degrees, this is a little too large.
         if kind == "field_edge_bevel" {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
