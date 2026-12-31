@@ -129,17 +129,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     drop(tracer);
 
     let shut = closed(&open)?;
-    let ways: Vec<(String, Limits)> = [1, 2, 4, 63]
-        .map(|at_once| {
-            (
-                format!("{at_once} bounces a work"),
-                Limits {
-                    at_once,
-                    ..asked.limits
-                },
-            )
-        })
-        .into_iter()
+    let ways: Vec<(String, Limits)> = std::iter::once(("as it is".into(), asked.limits))
         .chain((!own).then(|| {
             (
                 "our own walk".into(),
@@ -192,7 +182,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     tracer.ready()?;
     tracer.begin(&open, false, &view, sizes[1], quality, None)?;
     let row = run(&mut tracer, warm, long)?;
-    say(&row.text("open hall, 2560 x 1440"))?;
+    say(&row.text(&format!("open hall, {} x {}", sizes[1][0], sizes[1][1])))?;
 
     let rest = Duration::from_secs(if asked.quick { 1 } else { 10 });
     std::thread::sleep(rest);

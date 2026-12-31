@@ -13,11 +13,11 @@ public struct Path
     public uint sample_state;    // the sample in the low 18 bits, then 6 of the bounce, then the flags below
     public float3 from;          // in meters around the subject's middle
     public float2 way;           // see `pack_way`
-    public float near, far;      // asked from here to there. `far` is where the hit is, once there is one
+    public float near, far;      // asked from here to there. A path that goes straight on through a surface keeps `from`, and `near` grows. `far` is where the hit is, once there is one
     public uint wide;            // how wide it is where it starts, and how much wider it gets with each meter: see `pack_wide`
     public uint time_wave;       // when in the shutter, 16 bits; its wavelength, 0 for none
     public float3 through;       // what it still lets through
-    public float chance;         // of the way it took at the last bounce
+    public float chance;         // of the way it took at the last bounce, for each unit of angle; ONLY_WAY when it was the only one
     public uint left;            // which way the surface faces that it left
     public uint page, thing, box, step; // the hit: thing NONE is nothing. box: of the thing's boxes, or the triangle. step: who owns it
     public uint2 inside;         // what it is in: four materials with their ranks
@@ -25,7 +25,7 @@ public struct Path
     public uint sum_links;       // which sum its light goes to; the links of the surface it left
     public uint swatch;          // the one it waits for
     public uint record;          // of learned directions
-    public uint spare;
+    public uint passed;          // how many surfaces it went straight through
 };
 
 // Flags of a path, in the top 8 bits of `sample_state`.

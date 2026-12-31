@@ -3,6 +3,7 @@
 module engine;
 import paths;
 import random;
+import shapes;
 import subject;
 import camera;
 
@@ -27,7 +28,7 @@ public struct Counts
     public uint slowed, slowed_shadows;          // rays that one go was not enough for
     public uint goes;                            // works those took, one ray each
     public uint bad, capped;                     // light that was no number, or more than a sum takes at once
-    public uint spent, slow_spent, spare;         // what the bounces and the slow rays of this work cost: `spent` in forms.slang
+    public uint spent, slow_spent, spare;         // what the bounces and the slow rays of this work cost: `spent` in cost.slang
 };
 
 public struct Engine
@@ -53,7 +54,7 @@ public struct Told
     public uint64_t until;           // no sample begins from this number on
     public uint2 rows;               // `glance`: from here on, so many
     public uint spent_most;          // once its bounces cost so much, the paths left wait for the next work; and the slow rays too
-    public uint at_once;             // bounces of one path in one work
+    public uint spare;
 };
 
 public uint in_ring(Engine* e, uint at) { return at & (2 * e.paths_most - 1); }
@@ -75,6 +76,7 @@ public uint turn_of(uint2 size, uint2 pixel)
     return square.y * 8 * size.x + square.x * 8 * min(8, size.y - 8 * square.y) + in_.y * min(8, size.x - 8 * square.x) + in_.x;
 }
 
+// What 1 of light is stands at the top of src/subject.rs.
 static const float ONE = 1048576.0;          // 1 of light in a sum
 static const float MOST = 16777216.0;        // of light, from one path at once: 256 thousand samples of it still fit
 

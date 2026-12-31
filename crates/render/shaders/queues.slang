@@ -4,6 +4,8 @@ import table;
 import field;
 import random;
 import paths;
+import shapes;
+import material;
 import subject;
 import camera;
 import engine;
@@ -67,7 +69,7 @@ void make(uint i : SV_DispatchThreadID)
     }
     Chance chance = chance_of(pixel, sample, e.seed);
     float time = chance.two(0, IN_SHUTTER).x;
-    Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), time);
+    Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time);
     Path p = {};
     p.pixel = pixel.x | (pixel.y << 16);
     p.sample_state = sample;
@@ -78,6 +80,7 @@ void make(uint i : SV_DispatchThreadID)
     p.wide = pack_wide(float2(a.wide, a.grows));
     p.time_wave = uint(time * 65535.0);
     p.through = 1.0;
+    p.chance = ONLY_WAY;
     p.thing = NONE;
     uint path = e.free[in_ring(e, c.make_from + i)];
     e.paths[path] = p;
@@ -103,5 +106,5 @@ void show(uint2 at : SV_DispatchThreadID)
         Sum* s = e.pixels.sums[k] + i;
         light += float3(number(s.all[0]), number(s.all[1]), number(s.all[2]));
     }
-    pictures[e.picture][at] = float4(light / float(many), 1.0);
+    pictures[e.picture][at] = float4(min(light / float(many), 65000.0), 1.0); // more does not fit its halves
 }
