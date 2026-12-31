@@ -5,6 +5,7 @@
 mod bring;
 mod collections;
 mod files;
+mod help;
 mod hiding;
 mod history;
 mod nodes;
@@ -23,7 +24,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use anyhow::{Result, anyhow, bail};
-use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, kinds, new_id};
+use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, new_id};
 
 pub(crate) use settings::set_name;
 pub use settings::{STEPS, WhichStep};
@@ -315,58 +316,6 @@ pub fn commands() -> &'static [Command] {
     &ALL
 }
 
-/// Something search found: a command, with what to give it.
-pub struct Found {
-    pub command: &'static Command,
-    pub name: Name,
-    pub args: Args,
-}
-
-/// Commands and node types whose name or other words fit, the best first.
-pub fn search(query: &str) -> Vec<Found> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    // Every word has to be somewhere. Better: at the start of the name, then at the start of a word, then anywhere.
-    let rate = |name: &str, more: &str| -> Option<usize> {
-        let (name, more) = (name.to_lowercase(), more.to_lowercase());
-        let each = words.iter().map(|w| {
-            let starts = |t: &str| t.split_whitespace().any(|x| x.starts_with(w.as_str()));
-            match () {
-                () if name.starts_with(w.as_str()) => Some(0),
-                () if starts(&name) => Some(1),
-                () if starts(&more) => Some(2),
-                () if name.contains(w.as_str()) => Some(3),
-                () if more.contains(w.as_str()) => Some(4),
-                () => None,
-            }
-        });
-        Some(each.sum::<Option<usize>>()? * 100 + name.len())
-    };
-    let shown = commands().iter().filter(|c| c.menu.is_some());
-    let mut all: Vec<(usize, Found)> = shown
-        .filter_map(|c| {
-            let found = Found {
-                command: c,
-                name: c.name.into(),
-                args: Args::default(),
-            };
-            Some((rate(c.name, &format!("{} {}", c.words, c.help))?, found))
-        })
-        .collect();
-    if !words.is_empty() {
-        let add = command("add_node").expect("it is in the list");
-        all.extend(kinds().iter().filter_map(|k| {
-            let found = Found {
-                command: add,
-                name: format!("Add {}", k.name).into(),
-                args: [("type".into(), Value::Text(k.id.clone()))].into_iter().collect(),
-            };
-            Some((rate(&k.name, &format!("add node {} {}", k.group, k.id))? + 50, found))
-        }));
-    }
-    all.sort_by_key(|(rate, _)| *rate);
-    all.into_iter().map(|(_, f)| f).collect()
-}
-
 fn text(id: &str, name: &str, help: &str) -> Setting {
     Setting {
         id: id.into(),
@@ -492,6 +441,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         nodes::list(),
         settings::list(),
         scripts::list(),
+        help::list(),
     ]
     .into_iter()
     .flatten()

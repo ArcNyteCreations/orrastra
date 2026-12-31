@@ -5,7 +5,7 @@ mod stage;
 
 use std::path::PathBuf;
 
-use orrastra_core::{Folders, Home, Panel};
+use orrastra_core::{Folders, Panel};
 use orrastra_scene::{How, Scene, Value};
 use orrastra_window::File;
 
@@ -34,12 +34,10 @@ impl Drop for Folder {
 }
 
 fn at_home(folder: &Folder) -> Stage {
-    let s = Stage::new();
-    s.window.desk().live_in(Home::new(Folders {
+    Stage::of(Some(Folders {
         person: folder.file("person"),
         local: folder.file("local"),
-    }));
-    s
+    }))
 }
 
 /// Saves a picture to look at when somebody wants to.
@@ -134,7 +132,7 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
 
     // One that is broken says so, and offers what is left.
     std::fs::write(&shot, "").unwrap();
-    s.window.chosen(File::Dropped, Some(&shot));
+    s.window.dropped(&shot);
     s.step(vec![]);
     s.step(vec![]);
     s.click_on("Open");

@@ -26,7 +26,7 @@ pub struct Recent {
 }
 
 /// The person's own folders.
-pub struct Home(Folders);
+pub struct Home(pub(crate) Folders);
 
 /// One change at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -50,10 +50,6 @@ fn set_aside(path: &Path) -> Option<PathBuf> {
 }
 
 impl Home {
-    pub fn new(folders: Folders) -> Home {
-        Home(folders)
-    }
-
     /// The scene that New starts with, once the person saved one.
     pub(crate) fn startup(&self) -> PathBuf {
         self.0.person.join("startup.orrastra")

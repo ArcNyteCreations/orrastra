@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{
-    Args, Ask, Camera, Desk, Drag, Edit, Pointer, Run, State, Tool, Where, change, command, commands, search,
+    Args, Ask, Camera, Desk, Drag, Edit, Pointer, Preferences, Run, State, Tool, Where, change, command, commands,
+    search,
 };
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
@@ -1037,6 +1038,7 @@ fn panels_keep_up_with_a_drag() {
 /// One list feeds menus, search and keys, so nothing can be hidden, and no key does two things.
 #[test]
 fn every_tool_can_be_found_on_screen() {
+    let none = Preferences::default();
     let mut keys: Vec<(&str, Where, &str)> = vec![];
     for c in commands() {
         assert_eq!(
@@ -1047,7 +1049,7 @@ fn every_tool_can_be_found_on_screen() {
         );
         assert!(!c.help.is_empty() && commands().iter().filter(|d| d.id == c.id).count() == 1);
         if c.menu.is_some() {
-            let first: Vec<Name> = search(c.name).iter().take(3).map(|f| f.name.clone()).collect();
+            let first: Vec<Name> = search(c.name, &none).iter().take(3).map(|f| f.1.name.clone()).collect();
             assert!(
                 first.iter().any(|n| **n == *c.name),
                 "searching {} finds {first:?}",
@@ -1062,8 +1064,8 @@ fn every_tool_can_be_found_on_screen() {
             keys.push((key, c.at, c.id));
         }
     }
-    assert_eq!(&*search("cyl")[0].name, "Cylinder");
-    assert!(search("boolean").iter().any(|f| &*f.name == "Add Boolean"));
+    assert_eq!(&*search("cyl", &none)[0].1.name, "Cylinder");
+    assert!(search("boolean", &none).iter().any(|f| &*f.1.name == "Add Boolean"));
     let _ = Ask {
         id: "undo".into(),
         args: Args::default(),

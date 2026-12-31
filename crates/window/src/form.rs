@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What floats over the window: search, the inputs of a tool, and the question before a scene goes. The inputs come from the list
+//! What floats over the window: the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
-use orrastra_core::{Args, Ask, Command, State, Who, search};
+use orrastra_core::{Ask, Command, State, Who};
 use orrastra_scene::{Kind, Map, Setting, Value, unit_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
@@ -96,120 +96,13 @@ impl Inside {
         self.collection_box(ui, whole);
         self.files_box(ui, whole);
         self.report_box(ui, whole);
-    }
-
-    fn search_box(&mut self, ui: &mut Ui, whole: Rect) {
-        let (id, field) = (Id::of("search"), Id::of("search field"));
-        if !self.look.search {
-            self.searching = false;
-            if ui.is_open(id) {
-                ui.shut();
-            }
-            return;
-        }
-        if !ui.is_open(id) {
-            if std::mem::take(&mut self.searching) {
-                self.look.search = false; // a click beside it
-                return;
-            }
-            self.searching = true;
-            self.search.clear();
-            self.found = 0;
-            ui.open(id, whole);
-            ui.begin_typing(field, "", true);
-        }
-        let found = search(&self.search);
-        let area = middle(whole, 560.0, 60.0 + 12.0 * t::ROW);
-        let rows = found.len();
-        for (key, by) in [("Down", 1), ("Up", rows.saturating_sub(1))] {
-            if rows > 0 && ui.key(key) {
-                self.found = (self.found + by) % rows;
-                let at = self.found as f32 * t::ROW;
-                ui.scroll_to(id, rect(0.0, 0.0, 0.0, 12.0 * t::ROW), at, at + t::ROW);
-            }
-        }
-        let mut chosen = None;
-        ui.above(area, |ui| {
-            ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
-            let mut inner = area.inside(8.0);
-            let how = TextField {
-                label: "Search every tool",
-                face: Face::Plain,
-                lines: false,
-                framed: true,
-            };
-            let typed = ui.text_field(field, inner.top(34.0), &self.search, how);
-            inner.top(6.0);
-            match typed {
-                Some(Typed::Now(text)) => {
-                    self.search = text;
-                    self.found = 0;
-                    ui.scroll_to(id, inner, 0.0, 0.0);
-                    ui.again(0.0);
-                }
-                Some(Typed::Enter(_)) => {
-                    chosen = found.get(self.found).map(|_| self.found);
-                    self.look.search = false;
-                }
-                Some(Typed::Back(_)) => self.look.search = false,
-                // a click on a line, or beside it all
-                Some(Typed::Done(_)) | None => {}
-            }
-            ui.scroll(id, inner, rows as f32 * t::ROW, |ui, top| {
-                for (i, f) in found.iter().enumerate() {
-                    let r = rect(inner.x, top + i as f32 * t::ROW, inner.w - 8.0, t::ROW);
-                    if r.bottom() < inner.y || r.y > inner.bottom() {
-                        continue;
-                    }
-                    let me = id.and((f.command.id, &f.name));
-                    let touch = ui.touch(me, r);
-                    if i == self.found || touch.hover {
-                        ui.fill(r, t::ROW_PICKED, t::RADIUS);
-                    }
-                    let off = (f.command.refuses)(&self.now);
-                    let color = if off.is_some() { t::TEXT_OFF } else { t::TEXT };
-                    let mut line = r.shrink(8.0, 0.0);
-                    let menu = f.command.menu.map_or("", |m| m.0);
-                    let keys = f.command.keys.first().copied().unwrap_or_default();
-                    let w = ui.width(keys, Face::Plain, t::SMALL);
-                    ui.label(line.cut_right(w), keys, Face::Plain, t::SMALL, t::TEXT_FAINT);
-                    line.cut_right(12.0);
-                    let w = ui.label(line, &f.name, Face::Plain, t::BODY, color);
-                    line.left(w + 10.0);
-                    let more = off.map_or(format!("{menu}  {}", f.command.help), str::to_owned);
-                    ui.label(line, &more, Face::Plain, t::SMALL, t::TEXT_OFF);
-                    ui.say(me, Role::MenuItem, &f.name, r, |_| {});
-                    if touch.clicked {
-                        chosen = Some(i);
-                    }
-                }
-            });
-        });
-        if let Some(i) = chosen {
-            let f = &found[i];
-            self.look.search = false;
-            match (f.command.refuses)(&self.now) {
-                Some(why) => self.desk.tell(why, true),
-                None if f.args == Args::default() => self.go(ui, f.command.id),
-                None => {
-                    let mut args = f.args.clone();
-                    let Ok(objects) = self.not_hidden(f.command) else {
-                        return;
-                    };
-                    if let Some(objects) = objects {
-                        args.0.set("objects", objects);
-                    }
-                    self.desk.ask(Ask {
-                        id: f.command.id.into(),
-                        args,
-                        drag: None,
-                    });
-                }
-            }
-        }
-        if !self.look.search && ui.is_open(id) {
-            ui.shut();
-        }
+        self.messages_box(ui, whole);
+        self.jobs_box(ui, whole);
+        self.help_box(ui, whole);
+        self.about_box(ui, whole);
+        self.broke_box(ui, whole);
+        self.page_boxes(ui, whole);
+        self.menus_at_mouse(ui);
     }
 
     fn form_box(&mut self, ui: &mut Ui, whole: Rect) {
@@ -508,7 +401,7 @@ impl Inside {
 }
 
 /// What a number of a form is after the person did something to it. A form has nothing to take back but the number itself.
-fn after(x: f64, default: f64, change: Change) -> f64 {
+pub fn after(x: f64, default: f64, change: Change) -> f64 {
     match change.what {
         What::To(to) | What::Slide { to, .. } => to,
         What::Add(by) => x + by,

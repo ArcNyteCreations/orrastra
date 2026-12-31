@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
-use orrastra_core::{Desk, State};
+use orrastra_core::{Desk, Folders, State};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_ui::accesskit::{Node, TreeUpdate};
 use orrastra_ui::{Button, Event, Input, Rect, Stroke, rect};
@@ -36,7 +36,12 @@ impl TreeChangeHandler for Quiet {
 
 impl Stage {
     pub fn new() -> Stage {
-        let mut window = Window::new(Desk::open(|| {}));
+        Stage::of(None)
+    }
+
+    /// The same for a person with folders of their own.
+    pub fn of(folders: Option<Folders>) -> Stage {
+        let mut window = Window::new(Desk::open_in(folders, || {}));
         window.ui.access_on = true;
         Stage {
             window,

@@ -55,7 +55,9 @@ impl Inside {
             };
             let axis = drag.axis.map_or("", |a| [" along X", " along Y", " along Z"][a]);
             lines.push(format!("{:.3}  {:.3}  {:.3} {unit}{axis}", by[0], by[1], by[2]));
-            lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
+            if !self.chosen.is("mouse_hints") {
+                lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
+            }
         }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
         let [old, none] = self.told.get().objects;

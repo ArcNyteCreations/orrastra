@@ -234,6 +234,11 @@ impl Engine {
         self.0.number.load(Ordering::Acquire)
     }
 
+    /// How many bytes of results are in memory.
+    pub fn held(&self) -> u64 {
+        self.0.store.held()[0]
+    }
+
     /// The newest there is for someone. Goes through all they want, so for jobs.
     pub fn results(&self, who: &str) -> Arc<Results> {
         self.state().results(who)
