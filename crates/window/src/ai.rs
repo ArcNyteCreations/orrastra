@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! AI programs and the person: whether they can connect, how much each may do, what they did, and the way back.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -49,7 +51,7 @@ impl Page {
 
 /// One line of the list.
 enum Row {
-    /// All an AI did for one request of the person: its first script.
+    /// All an AI did for one request of the person: its last script.
     Turn(Arc<Call>),
     One(Arc<Call>),
 }
@@ -289,14 +291,19 @@ impl Inside {
         let inner = area.inside(3.0);
         let history = self.desk.history();
         let steps: Vec<u64> = history.done.iter().filter_map(|(_, who)| who.call()).collect();
+        // the request stands above its scripts, also when another AI worked between two of them
+        let last: HashMap<u64, u64> = calls.iter().map(|c| (c.turn, c.number)).collect();
+        let mut sorted: Vec<&Arc<Call>> = calls.iter().collect();
+        sorted.sort_by_key(|c| Reverse((last[&c.turn], c.number)));
         let mut rows = vec![];
-        for (i, call) in calls.iter().enumerate().rev() {
-            // the request stands above its scripts
-            if calls.get(i + 1).is_none_or(|next| next.turn != call.turn) {
-                rows.push(Row::Turn(call.clone()));
+        for (i, call) in sorted.iter().enumerate() {
+            if i == 0 || sorted[i - 1].turn != call.turn {
+                rows.push(Row::Turn(Arc::clone(call)));
             }
-            rows.push(Row::One(call.clone()));
+            rows.push(Row::One(Arc::clone(call)));
         }
+        // what came after goes along, so the button says how many steps that is
+        let goes = |from: u64| steps.iter().filter(|n| **n >= from).count();
         let mut back = None;
         ui.scroll(Id::of("ai did"), inner, rows.len() as f32 * t::ROW, |ui, top| {
             let seen = ui.clipped();
@@ -312,7 +319,13 @@ impl Inside {
                         let of: Vec<u64> = calls.iter().filter(ours).map(|c| c.number).collect();
                         if of.len() > 1 {
                             let me = Id::of(("undo turn", call.turn));
-                            if ui.button(me, line.cut_right(72.0).shrink(0.0, 2.0), "Undo All", false) {
+                            let all = goes(of[0]);
+                            let name = if all == of.len() {
+                                "Undo All".into()
+                            } else {
+                                format!("Undo {all}")
+                            };
+                            if ui.button(me, line.cut_right(72.0).shrink(0.0, 2.0), &name, false) {
                                 back = Some(of[0]);
                             }
                             line.cut_right(8.0);
@@ -329,7 +342,8 @@ impl Inside {
                     }
                     Row::One(call) => {
                         let now = call.now.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                        if self.ai_row(ui, r, call, &now, steps.contains(&call.number)) {
+                        let step = steps.contains(&call.number).then(|| goes(call.number));
+                        if self.ai_row(ui, r, call, &now, step) {
                             back = Some(call.number);
                         }
                     }
@@ -341,8 +355,8 @@ impl Inside {
         }
     }
 
-    /// One script. True: it is to be taken back.
-    fn ai_row(&mut self, ui: &mut Ui, r: Rect, call: &Arc<Call>, now: &CallNow, is_step: bool) -> bool {
+    /// One script; `step`: how many steps go when it is taken back, if it can be. True: it is to be taken back.
+    fn ai_row(&mut self, ui: &mut Ui, r: Rect, call: &Arc<Call>, now: &CallNow, step: Option<usize>) -> bool {
         let id = Id::of(("ai call", call.number));
         let mut line = r.shrink(6.0, 0.0);
         line.left(10.0);
@@ -351,7 +365,14 @@ impl Inside {
             ui.fill(r, t::ROW_PICKED, t::RADIUS);
         }
         let mut buttons = line.cut_right(118.0).shrink(0.0, 2.0);
-        let undo = is_step && ui.button(id.and("undo"), buttons.cut_right(56.0), "Undo", false);
+        let undo = step.is_some_and(|goes| {
+            let name = if goes > 1 {
+                format!("Undo {goes}")
+            } else {
+                "Undo".into()
+            };
+            ui.button(id.and("undo"), buttons.cut_right(56.0), &name, false)
+        });
         buttons.cut_right(4.0);
         let changes = &now.changes;
         let there = |id: &&Name| self.now.scene.objects().get(id).is_some();
@@ -369,7 +390,7 @@ impl Inside {
             () if now.wrong.is_some() => (t::ERROR, "failed, nothing changed".into()),
             () if now.dry => (t::TEXT_OFF, "only tried out".into()),
             () if changes.is_empty() => (t::TEXT_OFF, "changed nothing".into()),
-            () if !is_step => (t::TEXT_OFF, "taken back".into()),
+            () if step.is_none() => (t::TEXT_OFF, "taken back".into()),
             () => (t::GOOD, changes.line()),
         };
         ui.fill(line.left(8.0).center(8.0, 8.0), color, 4.0);

@@ -14,12 +14,23 @@ use orrastra_scene::{Map, Value};
 use stage::{Camera, Stage};
 
 /// An AI program asks for something while the window goes on; `meanwhile` is what the person does.
-fn ask(s: &mut Stage, window: &Window, tool: &str, args: &str, mut meanwhile: impl FnMut(&mut Stage)) -> Map {
+fn ask(s: &mut Stage, window: &Window, tool: &str, args: &str, meanwhile: impl FnMut(&mut Stage)) -> Map {
+    ask_as(s, window, "Claude Code", tool, args, meanwhile)
+}
+
+fn ask_as(
+    s: &mut Stage,
+    window: &Window,
+    agent: &str,
+    tool: &str,
+    args: &str,
+    mut meanwhile: impl FnMut(&mut Stage),
+) -> Map {
     let Value::Map(args) = Value::read(args).unwrap() else {
         panic!("{args}")
     };
     std::thread::scope(|all| {
-        let asks = all.spawn(|| ask_window(window, "Claude Code", tool, args, &mut |_| true).unwrap());
+        let asks = all.spawn(|| ask_window(window, agent, tool, args, &mut |_| true).unwrap());
         let began = Instant::now();
         while !asks.is_finished() {
             s.step(vec![]);
@@ -80,6 +91,12 @@ fn the_person_sees_allows_and_takes_back_what_an_ai_does() {
     ask(&mut s, &window, "run_script", code, |_| {});
     let code = r#"{"code": "b = app.add_sphere()\napp.move(objects=b, by=[0, 0, 1])", "label": "The ball", "request": "A row of cubes, and a ball on top"}"#;
     ask(&mut s, &window, "run_script", code, |_| {});
+    // It happened: another AI between two scripts of one request, and with a screen reader Orrastra ended.
+    let other = r#"{"code": "print('hello')", "label": "Hello", "request": "Say hello"}"#;
+    ask_as(&mut s, &window, "Other AI", "run_script", other, |_| {});
+    let code = r#"{"code": "print(len(app.get_objects()))", "label": "Counted", "request": "A row of cubes, and a ball on top"}"#;
+    ask(&mut s, &window, "run_script", code, |_| {});
+    s.step(vec![]);
     let objects = |s: &Stage| s.now().scene.objects().len();
     assert_eq!(objects(&s), 4);
 

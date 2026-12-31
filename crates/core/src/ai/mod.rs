@@ -105,6 +105,14 @@ pub struct Call {
     once: Name,
 }
 
+impl Call {
+    /// Whether the same once more would do it twice. One that failed or was only tried out did nothing.
+    fn counts(&self) -> bool {
+        let now = lock(&self.now);
+        !now.done || (now.wrong.is_none() && !now.dry)
+    }
+}
+
 /// How a call goes, or went.
 #[derive(Clone, Debug, Default)]
 pub struct CallNow {
@@ -317,6 +325,20 @@ impl Ai {
         self.0.host.stop();
     }
 
+    /// Ends this one, and never the next. False: it is over already.
+    fn stop_call(&self, call: &Arc<Call>) -> bool {
+        let busy = lock(&self.0.busy); // while this is held, no other can begin
+        let runs = busy.as_ref().is_some_and(|c| Arc::ptr_eq(c, call));
+        if runs {
+            self.stop();
+        }
+        runs
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.0.host.stopped()
+    }
+
     pub fn question(&self) -> Option<Question> {
         lock(&self.0.question).as_ref().map(|q| q.0.clone())
     }
@@ -447,8 +469,8 @@ impl Ai {
                 Err(RecvTimeoutError::Timeout) => {}
             }
         };
+        lock(&call.now).waited += began.elapsed(); // before the question goes: the clock of the script looks at both
         lock(&self.0.question).take();
-        lock(&call.now).waited += began.elapsed();
         desk.wake();
         match yes {
             Some(true) => Ok(()),
@@ -468,10 +490,10 @@ impl Ai {
         ensure!(code.len() <= 200_000, "A script may have 200,000 letters at most");
         if let Some(did) = lock(&self.0.calls)
             .iter()
-            .find(|c| !once.is_empty() && c.once == once && c.agent == agent.name)
+            .find(|c| !once.is_empty() && c.once == once && c.agent == agent.name && c.counts())
         {
             let mut said = self.tell(desk, did);
-            said.text = format!("This was done already, so it was not done again.\n{}", said.text);
+            said.text = format!("You sent this already, so it is not done twice.\n{}", said.text);
             return Ok(said);
         }
         let planned = match args.text("planned_on").filter(|v| !v.is_empty()) {
@@ -506,8 +528,13 @@ impl Ai {
         let (ai, its, mine) = (self.clone(), desk.clone(), call.clone());
         let work = std::thread::spawn(move || {
             let _free = Free(&ai, &its);
+            let clock = ai.clone().limit(mine.clone());
             let did = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ai.work(&its, &mine, planned)));
             let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
+            let did = match clock.over() {
+                true if did.is_err() => Err(anyhow!("It took longer than the 10 minutes an AI's script may take")),
+                _ => did,
+            };
             let mut now = lock(&mine.now);
             now.took = mine.began.elapsed();
             now.wrong = did.err().map(|e| Name::from(format!("{e:#}")));
@@ -520,9 +547,8 @@ impl Ai {
             } else {
                 100
             }));
-            let waited = lock(&call.now).waited;
-            if !beat(&self.progress()) || call.began.elapsed() > WHOLE + waited + QUESTION {
-                self.stop();
+            if !beat(&self.progress()) {
+                self.stop_call(&call);
                 let _ = work.join();
                 break;
             }
@@ -542,6 +568,21 @@ impl Ai {
             });
         }
         Ok(self.tell(desk, &call))
+    }
+
+    /// Ends this script when it has run for `WHOLE`, whether the AI still waits for it or not.
+    fn limit(self, call: Arc<Call>) -> Limit {
+        let (stays, over) = channel::<()>();
+        let watch = std::thread::spawn(move || {
+            while over.recv_timeout(Duration::from_millis(500)) == Err(RecvTimeoutError::Timeout) {
+                let asks = self.question().is_some();
+                if !asks && call.began.elapsed() > WHOLE + lock(&call.now).waited {
+                    return self.stop_call(&call);
+                }
+            }
+            false
+        });
+        Limit(stays, watch)
     }
 
     fn progress(&self) -> Map {
@@ -684,10 +725,10 @@ impl Ai {
             let running = self
                 .running()
                 .filter(|c| c.agent == agent.name && c.number as f64 == number);
-            running.ok_or_else(|| {
-                anyhow!("Number {number} does not run any more. Without call it takes back your last step")
-            })?;
-            self.stop();
+            ensure!(
+                running.is_some_and(|c| self.stop_call(&c)),
+                "Number {number} does not run any more. Without call it takes back your last step"
+            );
             return Ok(Said {
                 text: format!("Number {number} ends now, and leaves the scene as it was."),
                 ..Said::default()
@@ -729,6 +770,17 @@ impl Ai {
             )),
             ..Said::default()
         })
+    }
+}
+
+/// The clock beside a script of an AI.
+struct Limit(Sender<()>, std::thread::JoinHandle<bool>);
+
+impl Limit {
+    /// The script is over. True: the clock ended it.
+    fn over(self) -> bool {
+        drop(self.0);
+        self.1.join().unwrap_or(false)
     }
 }
 

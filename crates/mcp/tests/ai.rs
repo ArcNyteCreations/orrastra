@@ -106,8 +106,12 @@ fn an_ai_works_beside_the_person() {
     let twice = r#"{"code": "app.add_cone()", "request": "cubes", "once": "a"}"#;
     home.ask("run_script", twice);
     let (_, said) = home.ask("run_script", twice);
-    assert!(said.contains("done already"), "{said}");
+    assert!(said.contains("not done twice"), "{said}");
     assert_eq!(desk.now().scene.objects().len(), 5);
+    // one that failed was not done, so it may come again with the same word
+    home.ask("run_script", r#"{"code": "app.nothing_like_it()", "once": "b"}"#);
+    let (good, said) = home.ask("run_script", r#"{"code": "print('right now')", "once": "b"}"#);
+    assert!(good && said.contains("right now"), "{said}");
     let steps = desk.history().done.len();
     let (good, said) = home.ask("run_script", r#"{"code": "app.add_cone()", "dry_run": true}"#);
     assert!(good && said.contains("it would have"), "{said}");
@@ -326,6 +330,19 @@ fn a_stop_ends_a_script_and_the_window_goes_on() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(home.script("app.add_cube()").0);
+    assert_eq!(home.desk.now().scene.objects().len(), 1);
+
+    // one that is through and only waits for the person to let go of something
+    home.desk.hold(true);
+    std::thread::scope(|all| {
+        let asks = all.spawn(|| home.script("app.add_cube()"));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(home.desk.ai().running().is_some());
+        home.desk.ai().stop();
+        let (good, said) = asks.join().unwrap();
+        assert!(!good && said.contains("stopped"), "{said}");
+    });
+    home.desk.hold(false);
     assert_eq!(home.desk.now().scene.objects().len(), 1);
 }
 

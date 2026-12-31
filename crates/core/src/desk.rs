@@ -845,6 +845,7 @@ impl Desk {
                     began.elapsed() < Duration::from_secs(60),
                     "The person has something in hand and does not let go. Try again later"
                 );
+                ensure!(!self.ai().stopped(), "It was stopped");
                 std::thread::sleep(Duration::from_millis(10));
             }
             let (answer, put) = channel();
