@@ -181,3 +181,27 @@ fn pieces_that_hold_much_stay_within_the_budget() {
         assert_eq!(budget.shares(), 0);
     }
 }
+
+/// A job that needs all of the budget would wait for as long as others take some for their pieces.
+#[test]
+fn pieces_take_no_room_that_a_big_job_waits_for() {
+    let budget = Budget::new(1000);
+    let jobs = Jobs::new(4, &budget);
+    let (tell, told) = channel();
+    let (go_on, may) = channel();
+    let (big, all) = (tell.clone(), budget.clone());
+    jobs.start_asking(100, "Pieces", Urgency::View, move |job| {
+        for _ in 0..2 {
+            may.recv()?;
+            let all = all.clone();
+            tell.send(job.share_holding(50, 8, move |_| Ok(all.shares()))?)?;
+        }
+        Ok(())
+    });
+    go_on.send(()).unwrap();
+    assert_eq!(told.recv().unwrap(), [300; 8], "all four threads, 50 for each");
+    jobs.start_asking(1000, "Big", Urgency::View, move |_| Ok(big.send(vec![])?));
+    go_on.send(()).unwrap();
+    assert_eq!(told.recv().unwrap(), [100; 8], "nothing more than before");
+    assert!(told.recv_timeout(Duration::from_secs(10)).unwrap().is_empty());
+}

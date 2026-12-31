@@ -267,12 +267,8 @@ impl Job {
     pub fn needs(&self, bytes: u64) -> Result<()> {
         let budget = &self.workers.0.budget;
         budget.may(bytes)?;
-        if bytes > 0 && lock(&self.share).is_none() {
-            let todo = lock(&self.workers.0.todo);
-            let mut before = todo.waiting[..=self.urgency() as usize].iter();
-            if before.any(|line| line.waits_for_room(budget)) {
-                return Err(NoRoom(bytes).into());
-            }
+        if bytes > 0 && lock(&self.share).is_none() && self.others_wait_for_room() {
+            return Err(NoRoom(bytes).into());
         }
         let mut share = lock(&self.share);
         match &mut *share {
@@ -280,6 +276,13 @@ impl Job {
             None => *share = Some(budget.take(bytes)?),
         }
         Ok(())
+    }
+
+    /// Whether one that is as urgent waits for memory.
+    fn others_wait_for_room(&self) -> bool {
+        let todo = lock(&self.workers.0.todo);
+        let mut before = todo.waiting[..=self.urgency() as usize].iter();
+        before.any(|line| line.waits_for_room(&self.workers.0.budget))
     }
 
     /// Does `count` pieces of this job on all threads that are free, and gives what came of them in their order. This thread
@@ -294,7 +297,8 @@ impl Job {
     }
 
     /// The same for pieces that hold about so many bytes `each` while they are done. A share of the budget is taken for those that
-    /// are done at once, a quarter of all at most. Where there is less room, fewer threads do them, and one always does.
+    /// are done at once, a quarter of all at most. Where there is less room, fewer threads do them, and one always does. It is
+    /// one too while a job that is as urgent waits for room, or that would wait for as long as such pieces come.
     pub fn share_holding<T: Send + 'static>(
         self: &Arc<Self>,
         each: u64,
@@ -304,6 +308,9 @@ impl Job {
         let budget = self.workers.budget();
         let most = usize::try_from(budget.most() / 4 / each.max(1)).unwrap_or(usize::MAX);
         let mut threads = most.min(self.workers.0.threads).min(count);
+        if threads > 1 && self.others_wait_for_room() {
+            threads = 1;
+        }
         let mut share = None;
         while threads > 1 && share.is_none() {
             share = budget.take(threads as u64 * each).ok();
