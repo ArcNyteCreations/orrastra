@@ -21,8 +21,8 @@ env:
 # All of it together takes 10 minutes at most. When a job nears that, split it into two side by side.
 # What outside code builds to is saved once for each set of it, without our own crates, which every run builds anew. Saving
 # everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing when the outside
-# code changes. A pull request takes the nearest there is, and saves only when it brings outside code of its own: GitHub keeps
-# 10 GB in all and then throws out what was used longest ago.
+# code changes. A pull request takes the nearest there is, and saves only when it brings outside code of its own, also when
+# a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
 jobs:
   # The program people download, built, looked at and tried out.
   windows:
@@ -49,6 +49,7 @@ jobs:
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
+        id: build
         run: cargo build --release --locked
       - name: Open the window and look at it
         run: ci/see-window.ps1 target/release/orrastra.exe pictures
@@ -80,6 +81,7 @@ jobs:
           $null = $app.Handle
           if (-not $app.WaitForExit(240000)) { $app.Kill(); throw "the trial did not end" }
           Get-Content pictures/trial.txt
+          Copy-Item "$env:LOCALAPPDATA/Orrastra/performance/*.csv" pictures
           dist/orrastra-run.exe --code "print(app.add_cube(), app.version())"
           if ($LASTEXITCODE -ne 0) { throw "a script does not run without a window" }
           if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
@@ -106,11 +108,11 @@ jobs:
           if-no-files-found: ignore
       - name: Leave only the outside code to save
         id: tidy
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         run: cargo clean --workspace --release
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: steps.tidy.outcome == 'success'
+        if: ${{ !cancelled() && steps.tidy.outcome == 'success' }}
         with:
           path: |
             ~/.cargo/registry
@@ -149,17 +151,20 @@ jobs:
           restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-windows-{0}-', matrix.part) || '' }}
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
+      - name: Build
+        id: build
+        run: cargo test --locked --no-run ${{ matrix.crates }}
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
           cargo test --locked --no-fail-fast ${{ matrix.crates }}  # so one run says all that Windows does otherwise
       - name: Leave only the outside code to save
         id: tidy
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: steps.tidy.outcome == 'success'
+        if: ${{ !cancelled() && steps.tidy.outcome == 'success' }}
         with:
           path: |
             ~/.cargo/registry
@@ -191,15 +196,17 @@ jobs:
             target
           key: deps-linux-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-linux-{0}-', matrix.part) || '' }}
-      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libfontconfig-dev
+      # without what is only recommended: Ubuntu's servers can be slow, and once took 15 minutes over it
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers vulkan-validationlayers libfontconfig-dev ${{ matrix.part == 'window' && 'xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1' || '' }}
       - run: cargo fmt --check
         if: matrix.part == 'window'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
         if: matrix.part == 'window'
+      - name: Build
+        id: build
+        run: cargo ${{ matrix.part == 'tests' && 'test --workspace --no-run' || 'build' }} --locked
       - run: cargo test --workspace --locked
         if: matrix.part == 'tests'
-      - run: cargo build --locked
-        if: matrix.part == 'window'
       - name: Resize, hide and close the window under Vulkan's checker
         if: matrix.part == 'window'
         run: |
@@ -216,11 +223,11 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
       - name: Leave only the outside code to save
         id: tidy
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: steps.tidy.outcome == 'success'
+        if: ${{ !cancelled() && steps.tidy.outcome == 'success' }}
         with:
           path: |
             ~/.cargo/registry

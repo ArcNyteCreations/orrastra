@@ -96,6 +96,7 @@ fn run(job: Job) -> Result<bool> {
         },
         || {},
     );
+    desk.log_performance(None);
     let said = desk.python().hear();
     let printer = std::thread::spawn(move || {
         for line in said {

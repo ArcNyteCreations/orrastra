@@ -109,6 +109,13 @@ fn kill_once(wait: Duration) {
     let one = all.iter().find(|s| s.crashed);
     let one = one.or_else(|| all.iter().find(|s| s.folder.join("closed").exists()));
     let Some(one) = one else {
+        // the drag swings: killed just when it was back at its start, the scene is the same as its file and there is nothing to offer
+        if journals(home.path()).contains(&format!("\"saved\": {kept},")) {
+            desk.open_now(&shot).unwrap();
+            assert_eq!(desk.now().scene.objects().len(), 2);
+            desk.close();
+            return;
+        }
         panic!("it is not there, see {:?}: {all:?}", home.keep());
     };
     desk.recover(&one.folder, desk.now().version);

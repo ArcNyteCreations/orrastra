@@ -178,6 +178,9 @@ impl App {
         let mut inside = orrastra_window::Window::open(self.desk.clone(), self.layout.take());
         inside.system(outside::system(events));
         if let Some(how) = broke::last_time().filter(|_| self.trial.is_none()) {
+            if let Some(process) = broke::process(&how) {
+                self.desk.performance().broke_in(process);
+            }
             inside.broke(how);
         }
         if self.trial.is_none() {
@@ -185,15 +188,17 @@ impl App {
         }
         let to = self.to.clone();
         let now = Instant::now();
+        let clocks = Clocks::start(move || {
+            let _ = to.send_event(What::Beat);
+        });
+        self.desk.log_performance(Some(clocks.meter().clone()));
         self.all = Some(Shared {
             to: self.to.clone(),
             inside,
             checker: Checker::default(),
             clipboard: None,
             pastes: 0,
-            clocks: Clocks::start(move || {
-                let _ = to.send_event(What::Beat);
-            }),
+            clocks,
             measured: now,
             began: now,
             asks_file: false,
@@ -341,6 +346,7 @@ impl ApplicationHandler<What> for App {
             }
             What::Painter(_, News::Shown(_)) => {}
             What::Painter(number, News::Lost) => {
+                all.inside.desk().performance().fact("The graphics card was lost");
                 if let Some(open) = self.open.get_mut(&number) {
                     open.loses();
                 }

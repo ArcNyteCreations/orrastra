@@ -13,7 +13,8 @@ pub struct Pulse(Arc<(Mutex<Beat>, Condvar)>);
 
 struct Beat {
     asked: Option<Instant>,
-    longest: Duration,
+    /// For the clocks, and for the performance log: each asks when it wants to.
+    longest: [Duration; 2],
     over: bool,
 }
 
@@ -23,7 +24,7 @@ impl Pulse {
         let pulse = Pulse(Arc::new((
             Mutex::new(Beat {
                 asked: None,
-                longest: Duration::ZERO,
+                longest: [Duration::ZERO; 2],
                 over: false,
             }),
             Condvar::new(),
@@ -51,20 +52,32 @@ impl Pulse {
     pub fn beat(&self) {
         let mut beat = lock(&self.0.0);
         if let Some(asked) = beat.asked.take() {
-            beat.longest = beat.longest.max(asked.elapsed());
+            let took = asked.elapsed();
+            beat.longest = beat.longest.map(|l| l.max(took));
         }
         self.0.1.notify_one();
     }
 
     /// The longest stop since the last call, one that still lasts included.
     pub fn longest(&self) -> Duration {
+        self.longest_for(0)
+    }
+
+    /// The same, counted apart for the performance log.
+    pub(crate) fn longest_logged(&self) -> Duration {
+        self.longest_for(1)
+    }
+
+    fn longest_for(&self, who: usize) -> Duration {
         let mut beat = lock(&self.0.0);
         let now = beat.asked.map_or(Duration::ZERO, |a| a.elapsed());
-        std::mem::take(&mut beat.longest).max(now)
+        std::mem::take(&mut beat.longest[who]).max(now)
     }
 
     pub fn stop(&self) {
-        lock(&self.0.0).over = true;
+        let mut beat = lock(&self.0.0);
+        (beat.over, beat.asked) = (true, None);
+        drop(beat);
         self.0.1.notify_one();
     }
 }

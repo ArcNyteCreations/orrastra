@@ -75,7 +75,7 @@ pub(super) fn list() -> Vec<Command> {
                 "toggle_meter",
                 "Speed",
                 ("Window", 6),
-                "Show how fast the window is",
+                "Show how fast the window is, and how busy the PC",
                 window(|l, _| l.meter = !l.meter),
             )
         },

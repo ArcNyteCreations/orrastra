@@ -104,6 +104,7 @@ fn an_addon_comes_works_and_goes_without_a_trace() {
     let zip = home.0.join("tiles.zip");
     pack(&zip, &about("1.0", ""), CODE);
     let desk = home.open(Start::default());
+    desk.log_performance(None);
     install(&desk, &zip);
     until(&desk, "it is on", |d| d.addons().all().iter().any(|a| a.on));
     let addon = desk.addons().all()[0].clone();
@@ -180,6 +181,11 @@ fn an_addon_comes_works_and_goes_without_a_trace() {
     desk.run("save_scene", [("path", (&*scene.to_string_lossy()).into())]);
     until(&desk, "saved", |d| !d.now().changed());
     desk.close();
+    let log = desk.performance().text();
+    assert!(
+        log.contains("add-on tool x") && !log.to_lowercase().contains("tiles"),
+        "{log}"
+    );
     let desk = home.open(Start::default());
     desk.run("load_scene", [("path", (&*scene.to_string_lossy()).into())]);
     until(&desk, "open", |d| d.now().scene.objects().len() == 6);

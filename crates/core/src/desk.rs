@@ -11,18 +11,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use orrastra_jobs::JobName;
 use orrastra_nodes::Engine;
 use orrastra_scene::{Map, Name, Scene, Stamp, Touched, Value, one_file};
 use orrastra_store::Store;
 
-use crate::commands::{Args, Command, Run, command, switched, unknown};
+use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
 use crate::{
-    Addons, Conflict, Edit, Folders, Home, Job, Jobs, Python, Reading, Scripts, Urgency, home, lock, python, reading,
+    Addons, Conflict, Edit, Folders, Home, Job, Jobs, PerformanceLog, Python, Reading, Scripts, Urgency, home, lock,
+    python, reading,
 };
 
 /// Dropping as many undone steps is told.
@@ -413,6 +415,9 @@ pub(crate) struct Shared {
     several: Mutex<BTreeMap<Name, Vec<Name>>>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
+    /// The commands since the performance log asked last: how often each ran, and its longest time.
+    ran: Mutex<BTreeMap<&'static str, (u32, Duration)>>,
+    performance: PerformanceLog,
     store: Store,
     jobs: Jobs,
     engine: Engine,
@@ -488,6 +493,8 @@ impl Desk {
                 several: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
+                ran: Mutex::default(),
+                performance: PerformanceLog::default(),
                 store,
                 jobs,
                 engine,
@@ -817,6 +824,25 @@ impl Desk {
         lock(&self.shared.slowest).clone()
     }
 
+    /// How busy the PC and this program were, second by second, once [`Desk::log_performance`] began it.
+    pub fn performance(&self) -> &PerformanceLog {
+        &self.shared.performance
+    }
+
+    /// Counts a command for the performance log. A tool of an add-on goes by a name that someone else gave it, so it has none there.
+    pub(crate) fn has_run(&self, id: &str, took: Duration) {
+        let own = own_commands().iter().find(|c| c.id == id);
+        let id = own.map_or("add-on tool", |c| c.id);
+        let mut ran = lock(&self.shared.ran);
+        let (times, longest) = ran.entry(id).or_default();
+        (*times, *longest) = (*times + 1, took.max(*longest));
+    }
+
+    /// What ran since this was asked last, by hand or by a script: each command, how often, and its longest time.
+    pub(crate) fn ran(&self) -> BTreeMap<&'static str, (u32, Duration)> {
+        std::mem::take(&mut *lock(&self.shared.ran))
+    }
+
     /// Ends jobs and scripts, when the person is done. Waits until what is being saved is on disk, so not for the window's thread.
     pub fn close(&self) {
         self.finish(true);
@@ -841,6 +867,7 @@ impl Desk {
         }
         self.scripts().flush();
         self.shared.rights.flush();
+        self.performance().end(); // after the last work, so that it is in there
         self.store().close();
         kept
     }
@@ -928,7 +955,7 @@ impl Desk {
             then();
         };
         self.jobs()
-            .start("open", &format!("Opening {name}"), Urgency::Hand, work, after);
+            .start("open", ("Opening", &*name), Urgency::Hand, work, after);
     }
 
     /// The file that could not be opened just now. Whoever asks shows it.
@@ -1013,13 +1040,14 @@ impl Desk {
         let turn = going.1;
         let objects = scene.objects().len();
         let work = move || {
+            let going = going; // all of it: the number alone would end the turn before the save begins
             let to = to();
             let own = (how != Save::Copy).then_some(opened);
             let wrote = all.write(&scene, &to, from.as_deref(), own, going.1, how == Save::Over)?;
             Ok((to, wrote))
         };
         let name = state.name();
-        self.alone(&format!("Saving {name}"), work, move |did| match did {
+        self.alone(("Saving", &*name), work, move |did| match did {
             Ok((path, wrote)) => {
                 let name = file_name(&path);
                 if how == Save::Copy {
@@ -1094,7 +1122,7 @@ impl Desk {
     /// Writes scene files, one job after the other: two at the same file would get in each other's way.
     pub(crate) fn alone<T: 'static>(
         &self,
-        name: &str,
+        name: impl Into<JobName>,
         work: impl FnOnce() -> Result<T> + Send + 'static,
         after: impl FnOnce(Result<T>) + Send + 'static,
     ) {
@@ -1636,6 +1664,9 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             desk.tell(&format!("{e:#}"), true);
         }
         let took = began.elapsed();
+        if asked {
+            desk.has_run(&id, took);
+        }
         {
             let mut slowest = lock(&desk.shared.slowest);
             if took > slowest.0 {
@@ -2214,5 +2245,35 @@ fn named(command: &Command, args: &Args, before: &State) -> Name {
         },
         all if all.len() > 1 => format!("{name} {} objects", all.len()).into(),
         _ => name.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Else it could read the file as it was before, and the save would then change it under the opened scene.
+    #[test]
+    fn opening_waits_for_a_save_under_way() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.orrastra");
+        std::fs::write(&file, Scene::default().write()).unwrap();
+        let desk = Desk::open(|| {});
+        desk.run("add_cube", []);
+        let writes = lock(&WRITES);
+        desk.run("save_scene", [("path", (&*file.to_string_lossy()).into())]);
+        while desk.behind() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let opens = std::thread::spawn({
+            let (desk, file) = (desk.clone(), file.clone());
+            move || desk.open_now(&file)
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!opens.is_finished(), "the save has not even begun to write");
+        drop(writes);
+        opens.join().unwrap().unwrap();
+        assert_eq!(desk.now().scene.objects().len(), 1);
+        desk.close();
     }
 }

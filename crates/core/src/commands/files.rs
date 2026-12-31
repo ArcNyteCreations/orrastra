@@ -221,7 +221,7 @@ pub(super) fn list() -> Vec<Command> {
                     let (from, desk) = (path.clone(), d.clone());
                     d.jobs().start(
                         "bring in",
-                        &format!("Bringing in from {}", crate::desk::file_name(&path)),
+                        ("Bringing in from", &*crate::desk::file_name(&path)),
                         Urgency::Hand,
                         move |job| {
                             let (scene, _) = one_file::open_any(&from, |p| job.is_at(p))?;
@@ -359,7 +359,7 @@ pub(super) fn list() -> Vec<Command> {
                     let name = crate::desk::file_name(&to);
                     d.jobs().start(
                         "pack",
-                        &format!("Packing {name}"),
+                        ("Packing", &*crate::desk::file_name(&to)),
                         Urgency::Hand,
                         move |job| one_file::pack(&scene, from.as_deref(), &to, may.as_deref(), |p| job.is_at(p)),
                         move |did| match did {

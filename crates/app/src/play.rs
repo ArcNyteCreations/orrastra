@@ -42,9 +42,9 @@ impl Player {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
             println!("at {} version {}", now.as_millis(), window.desk().now().version);
         }
-        let Some((part, t)) = self.trial.now(clocks) else {
+        let Some((part, t)) = self.trial.now(clocks, window.desk().performance()) else {
             self.let_go(hands); // no Escape here: it would close the report
-            return Some(self.trial.report().to_owned());
+            return Some(self.trial.report());
         };
         if self.part != Some(part) {
             self.begin(part, window, hands);

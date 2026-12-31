@@ -133,7 +133,12 @@ impl Open {
         let letters = all.inside.ui_of(number).text.letters();
         let mut losses = (number == 0).then(lost::losses).into_iter().flatten();
         let programs = Folders::usual().map(|f| f.local.join("programs"));
+        let (meter, desk) = (all.clocks.meter().clone(), all.inside.desk().clone());
         let prepare = move |card: &Arc<Card>| {
+            if number == 0 {
+                let log = desk.performance();
+                log.draws_on(card.name(), card.driver(), card.number());
+            }
             if let Some(after) = losses.next() {
                 lost::lose(card, after);
             }
@@ -141,7 +146,11 @@ impl Open {
                 card.keep_programs(folder);
             }
             let mut pen = Pen::new(card, letters.clone())?;
-            Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
+            let meter = meter.clone();
+            Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| {
+                meter.card_took(work.times());
+                pen.draw(work, canvas, picture)
+            })
         };
         let desk = all.inside.desk().clone();
         std::thread::Builder::new().name("opens a card".into()).spawn(move || {
@@ -219,6 +228,9 @@ impl Open {
         let tells = std::mem::take(&mut self.acts)
             || all.inside.arranged() != arranged
             || all.inside.carries() == Some(self.number);
+        if let Some(what) = all.inside.doing() {
+            all.clocks.meter().doing(what);
+        }
         if main {
             all.clocks.sent();
             if all.player.is_some() {
