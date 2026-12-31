@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From shapes to what is drawn.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,13 +11,13 @@ use orrastra_field::{
     Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, turned,
 };
 use orrastra_geometry::Geometry;
-use orrastra_nodes::{Data, Outcome, Results, Want};
-use orrastra_scene::{Matrix, Name, Object, Places, Scene, V3, Value};
+use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
+use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::{Body, Round, RoundKind};
 use crate::mesh::Mesh;
 
-const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
+pub(crate) const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
 /// One object as it is drawn.
 #[derive(Clone)]
@@ -97,35 +98,42 @@ pub const HOLD: Duration = Duration::from_millis(100);
 
 impl Parts {
     /// What has to be worked out to draw a scene.
-    pub fn wants(scene: &Scene) -> Vec<Want> {
-        let nodes: HashSet<&Name> = seen(scene).filter_map(|(_, object)| object.node()).collect();
+    pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
+        let nodes: HashSet<&Name> = seen(scene, time).filter_map(|(_, object)| object.node()).collect();
         nodes.into_iter().map(want).collect()
     }
 
-    /// What a scene looks like, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
+    /// What a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
     /// for up to [`HOLD`] all of it, see [`Parts::waits`]. `stop` is asked now and then.
-    pub fn of(scene: &Scene, results: &Results, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
+    pub fn of(
+        scene: &Scene,
+        time: Time,
+        results: &Results,
+        old: &Parts,
+        stop: impl Fn() -> Result<()>,
+    ) -> Result<Parts> {
         let known = old.shapes.values().flat_map(|s| &s.bodies);
         let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
         let mut all = Vec::with_capacity(old.all.len());
         let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
-        let mut stand = Places::new(scene);
-        let of_now = scene.differs(&results.scene).is_empty();
+        let mut stand = places(scene, time);
+        let of_now = results.time == time && scene.differs(&results.scene).is_empty();
         let mut waits = false;
         let selectable = scene.all_shown("selectable");
-        for (i, (id, object)) in seen(scene).enumerate() {
+        for (i, (id, object)) in seen(scene, time).enumerate() {
             if i % 256 == 0 {
                 stop()?;
             }
             let Some(node) = object.node() else {
+                let object = stand.object(id).unwrap_or(Cow::Borrowed(object));
                 let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
                 let display = object.setting("display_type").and_then(Value::text);
                 empties.push(Empty {
                     object: id.clone(),
-                    frame: stand.frame(id, object),
+                    frame: stand.frame(id).unwrap_or(Matrix::NONE),
                     display: display.unwrap_or_default().into(),
                     size: number(object.setting("display_size")),
-                    selectable: selectable(object),
+                    selectable: selectable(&object),
                 });
                 continue;
             };
@@ -135,7 +143,7 @@ impl Parts {
                 Some(outcome) => outcome.wrong.is_none() && (!of_now || outcome.old || outcome.data.is_none()),
                 None => true,
             };
-            let place = stand.world(id, object);
+            let place = stand.world(id).unwrap_or(Matrix::NONE);
             waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
                 Some(shape) => shape.clone(),
@@ -202,42 +210,20 @@ impl Parts {
 
     /// The same among all that `counts`.
     pub fn hit_of(&self, from: V3, way: V3, counts: impl Fn(&Part) -> bool) -> Option<(f64, &Arc<Part>)> {
-        // where the ray comes into the box of each body: how far that is, the ray from there, and how long one of its units is
-        type Near<'a> = (f64, &'a Arc<Part>, &'a Placed, [f32; 3], [f32; 3], f64);
-        let mut near: Vec<Near> = vec![];
-        for part in self.all.iter().filter(|p| counts(p)) {
-            // followed in the shape's own space, where an uneven scale changes nothing
-            let (from, way) = (part.back.point(from), part.back.way(way));
-            let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let way = way.map(|x| x / long);
-            for p in &part.shape.bodies {
-                let unit = f64::from(p.body.unit);
-                let from: V3 = std::array::from_fn(|i| (from[i] - p.at[i]) * MM / unit);
-                let (mut enter, mut leave) = (0f64, f64::MAX);
-                for i in 0..3 {
-                    let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
-                    let [a, b] = [p.body.low, p.body.high].map(|end| (f64::from(end[i]) - from[i]) / step);
-                    (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
-                }
-                if enter <= leave {
-                    let meters = unit / MM / long;
-                    // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
-                    let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
-                    let from = std::array::from_fn(|i| (from[i] + way[i] * enter) as f32);
-                    near.push((enter * meters, part, p, from, way.map(|x| x as f32), meters));
-                }
-            }
-        }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut near: Vec<_> = self
+            .all
+            .iter()
+            .filter(|p| counts(p))
+            .flat_map(|p| p.near(from, way))
+            .collect();
+        near.sort_by(|a, b| a.enter.total_cmp(&b.enter));
         let mut best: Option<(f64, &Arc<Part>)> = None;
-        for (enter, part, placed, from, way, meters) in near {
-            if best.is_some_and(|b| b.0 < enter) {
+        for one in near {
+            if best.is_some_and(|b| b.0 < one.enter) {
                 break;
             }
-            if let Some(far) = placed.body.hit(from, way).map(|f| enter + f64::from(f) * meters)
-                && best.is_none_or(|b| far < b.0)
-            {
-                best = Some((far, part));
+            if let Some(far) = one.hit().filter(|far| best.is_none_or(|b| *far < b.0)) {
+                best = Some((far, one.part));
             }
         }
         best
@@ -263,10 +249,63 @@ impl Parts {
     }
 }
 
-/// The objects that are not hidden. By id, which is always the same order.
-fn seen(scene: &Scene) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+/// Where a ray comes into the box of a body.
+pub(crate) struct Near<'a> {
+    /// How far that is, in meters.
+    enter: f64,
+    part: &'a Arc<Part>,
+    body: &'a Body,
+    /// The ray from there, in the body's units, and how many meters one of them is.
+    from: [f32; 3],
+    way: [f32; 3],
+    meters: f64,
+}
+
+impl Near<'_> {
+    /// Where the ray meets the body, in meters from where it starts.
+    pub fn hit(&self) -> Option<f64> {
+        let far = self.body.hit(self.from, self.way)?;
+        Some(self.enter + f64::from(far) * self.meters)
+    }
+}
+
+impl Part {
+    /// The bodies whose boxes a ray goes through, from a point in meters.
+    pub(crate) fn near(self: &Arc<Part>, from: V3, way: V3) -> impl Iterator<Item = Near<'_>> {
+        // followed in the shape's own space, where an uneven scale changes nothing
+        let (from, way) = (self.back.point(from), self.back.way(way));
+        let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let way = way.map(|x| x / long);
+        self.shape.bodies.iter().filter_map(move |p| {
+            let unit = f64::from(p.body.unit);
+            let from: V3 = std::array::from_fn(|i| (from[i] - p.at[i]) * MM / unit);
+            let (mut enter, mut leave) = (0f64, f64::MAX);
+            for i in 0..3 {
+                let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
+                let [a, b] = [p.body.low, p.body.high].map(|end| (f64::from(end[i]) - from[i]) / step);
+                (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+            }
+            let meters = unit / MM / long;
+            let met = enter <= leave;
+            // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
+            let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
+            met.then(|| Near {
+                enter: enter * meters,
+                part: self,
+                body: &p.body,
+                from: std::array::from_fn(|i| (from[i] + way[i] * enter) as f32),
+                way: way.map(|x| x as f32),
+                meters,
+            })
+        })
+    }
+}
+
+/// The objects that are not hidden then. By id, which is always the same order.
+fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
     let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
-    all.filter(move |(_, object)| shown(object))
+    let now = at(time).object;
+    all.filter(move |(id, object)| shown(&now(scene, id, object, time)))
 }
 
 fn want(node: &Name) -> Want {

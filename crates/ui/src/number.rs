@@ -772,7 +772,7 @@ impl Ui {
         };
         self.framed(r, if how.off.is_some() { t::PANEL } else { t::INPUT }, edge, t::RADIUS);
         if focus {
-            self.ring(r);
+            self.ring(id, r);
         }
         let mine = dragged_by(self, id);
         let mixed = how.mixed && !mine;

@@ -14,6 +14,7 @@ use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, 
 use raw_window_handle::RawDisplayHandle;
 
 use crate::awake::Awake;
+use crate::kept::Kept;
 use crate::table::{PLACES, Table};
 
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -41,6 +42,7 @@ pub struct Card {
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
+    pub(crate) kept: Kept,
     fresh: Mutex<Vec<Fresh>>, // beside the queue, so images come and go while someone else holds that
     life: Mutex<Life>,
     done: vk::Semaphore, // counts the works the card has finished
@@ -106,15 +108,10 @@ impl Card {
     /// Opens the best card. `display` is the window system a [`crate::Screen`] will be made on; `None` when only
     /// pictures are drawn.
     pub fn open(display: Option<RawDisplayHandle>) -> Result<Card> {
-        Card::open_named(display, "")
+        Card::open_after(display, Checker::default(), "")
     }
 
-    /// The same, but the card of this name when there is one that can do the work.
-    pub fn open_named(display: Option<RawDisplayHandle>, name: &str) -> Result<Card> {
-        Card::open_after(display, Checker::default(), name)
-    }
-
-    /// The same in place of one that was lost, and goes on counting its mistakes.
+    /// The same, but the card of this name when there is one that can do the work, and with a checker that goes on counting.
     pub(crate) fn open_after(display: Option<RawDisplayHandle>, checker: Checker, name: &str) -> Result<Card> {
         let vulkan = Vulkan::start(display, checker)?;
         let shows = display.is_some();
@@ -207,6 +204,7 @@ impl Card {
             tick: ticks.then_some(is.limits.timestamp_period),
             memory: Mutex::new(Some(memory)),
             table,
+            kept: Kept::default(),
             fresh: Mutex::default(),
             life: Mutex::default(),
             done,
@@ -595,6 +593,7 @@ impl Drop for Card {
         // SAFETY: whatever is made with the card shares it, so it is all gone by now, and the card is done.
         unsafe {
             self.table.destroy(&self.device);
+            self.kept.destroy(&self.device);
             self.device.destroy_semaphore(self.done, None);
             self.device.destroy_device(None);
         }

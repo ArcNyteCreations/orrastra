@@ -24,7 +24,16 @@ wrong way costs a reader more than no name at all.
 | origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
-| world, `Scene::world` | From the shape's own space to the scene | |
+| world, `Places::world` | From the shape's own space to the scene | |
+| key, `scene::Key` | The value a setting has at a frame, and how it goes on from there | `nodes::Key`, which stands for a result |
+| `scene::Channel` | The keys of one channel (see setting), with what changes the curve they make | A socket; a color of a picture |
+| action, `scene::Action` | The channels of what moves together, as a record of its own. Objects and nodes say which one they use | `accesskit::Action`, what a screen reader asks for |
+| in-between | How a curve goes from one key to the next: smooth, linear, constant and so on | |
+| constraint, `scene::Constraint` | A rule that moves an object from where its parent and its own numbers put it | |
+| target | What a constraint goes by | |
+| driven | Changes by itself over time: has keys or an expression | |
+| bare | Of an object or node: as the scene has it, without what its keys make of it at a frame | |
+| time, `scene::Time` | A frame, whole or not, and how many go by in a second | Time on the clock |
 | picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |
 | collection, `scene::Collection` | A group of objects and other collections. Moves nothing | A parent: what an object goes along with |
 | active collection | The one new objects go into. None is the scene itself | |
@@ -40,6 +49,11 @@ wrong way costs a reader more than no name at all.
 | person, local | The person's own folder, which they would take to another PC, and what belongs to this PC: `core::Folders` | |
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
+| tool, `core::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `core::Drag` | A command, which people also find among the tools |
+| hold, `core::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
+| hover | What a click would pick now | |
+| region, `view::Region` | A part of the view: what is in a box or a lasso | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
@@ -48,6 +62,10 @@ wrong way costs a reader more than no name at all.
 | given, `nodes::Given` | What takes the place of a node when a graph is worked out in part | |
 | block, `store::Block` | Data that never changes, known by its sum | |
 | pack | A file of blocks, one after the other | |
+| budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | A budget for the card, which comes with piece 21 |
+| lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
+| keep, kept | On the disk for the next time | Data beside a scene that is never deleted by itself, which comes with piece 6 |
+| record | A result in a few bytes, with sums in place of its blocks | |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
@@ -55,6 +73,11 @@ wrong way costs a reader more than no name at all.
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
+| panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python | The panel itself |
+| area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
+| workspace, `layout::Workspace` | Panels of the main window under a name | |
+| layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
 | picture | One finished image of the whole window | A frame of an animation |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
 | view, `core::View` | One 3D view: its camera and what it shows. `Look::views` are those of all panels | `scene::Object`'s setting "view": whether it is seen there |
@@ -66,7 +89,8 @@ wrong way costs a reader more than no name at all.
 
 | Name | Is |
 | --- | --- |
-| `scene::Places` | Where many objects stand, each parent worked out once |
+| `scene::Places` | Where many objects stand at a moment, each parent and target worked out once |
+| `scene::Moment` | A time, and how objects and nodes are worked out for it |
 | `scene::Recipes` | What the settings of a shape's nodes mean, whichever format they are in: its box, for origins |
 | `scene::Ids` | Hands out ids that follow from a first one |
 | `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
@@ -75,10 +99,11 @@ wrong way costs a reader more than no name at all.
 | `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
+| `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
 | `core::Opens` | What a command opens over the window |
-| `core::Look` | What belongs to the window and not to the scene: views, workspace, open panels. Not undone |
+| `core::Look` | What belongs to the window and not to the scene: views, what commands ask of the panels. Not undone |
 | `core::Camera`, `Navigation`, `Puck` | Where a view looks from; how the person wants the mouse, the keys and a 3D mouse to move it; the part for the 3D mouse |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
@@ -86,6 +111,7 @@ wrong way costs a reader more than no name at all.
 | `core::hall()` | The made-up test scene, the Storage Hall |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
 | `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
+| `store::Use` | How much memory and disk is used now, and how much may be |
 | `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
 | `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
@@ -103,10 +129,13 @@ wrong way costs a reader more than no name at all.
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
+| `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
+| `window::Spot`, `Inner` | Where a window is on the desktop; where its inside is, to carry panels from one to another |
+| `app::Open` | One window on the desktop |
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
 | `window::Cards` | The graphics cards of this PC and the one that draws, for the page and for reports |
-| `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |
 | `app::Puck` | What a 3D mouse says |

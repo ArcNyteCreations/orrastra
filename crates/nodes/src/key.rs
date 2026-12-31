@@ -6,6 +6,10 @@ use std::fmt;
 pub struct Key([u8; 32]);
 
 impl Key {
+    pub(crate) fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// Of something that belongs to a result, such as its box.
     pub fn beside(&self, what: &str) -> Key {
         let mut key = KeyMaker::new("beside");

@@ -129,7 +129,7 @@ impl Inside {
             self.objects_for = (self.objects_for.0 + 1, wanted);
             self.objects_found = Default::default();
             self.objects_found
-                .keep_up(&self.desk, "Search", (self.objects_for.0, 0), move |_, job| {
+                .keep_up(&self.desk, "Search", (self.objects_for.0, 0, 0), move |_, job| {
                     Named::find(&scene, query, job)
                 });
         }
@@ -231,8 +231,8 @@ impl Inside {
                 self.select(std::slice::from_ref(object), "new");
             }
             FoundKind::Setting(name) => {
-                (self.look.preferences, self.look.sidebar) = (false, true);
-                (self.settings_filter, self.changed_only) = (name.to_string(), false);
+                self.look.preferences = false;
+                self.find_setting(name);
             }
         }
         ui.again(0.0);

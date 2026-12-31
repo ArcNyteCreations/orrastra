@@ -1,25 +1,69 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What lies over the picture of the 3D view: words, the origins, the empties and the 3D cursor.
 
-use orrastra_core::{Camera, Tool};
-use orrastra_scene::{Name, Places, V3};
-use orrastra_ui::{Color, Face, Quad, Rect, Ui, rect, theme as t};
+use orrastra_core::Camera;
+use orrastra_nodes::places;
+use orrastra_scene::{Name, V3};
+use orrastra_ui::{Button, Color, Face, Quad, Rect, Ui, rect, theme as t};
 use orrastra_view::{Empty, Parts};
 
 use crate::Inside;
-use crate::view::pointer;
 
 pub(crate) const X: Color = Color::hex(0xff3352);
 pub(crate) const Y: Color = Color::hex(0x8bdc00);
 pub(crate) const Z: Color = Color::hex(0x2890ff);
 
+/// Around what a click would pick, as the picture has it.
+const HOVER: Color = Color::hex(0x73bfff);
+
 impl Inside {
+    /// The keys and buttons that are down, for who watches. Not while text is typed.
+    pub(crate) fn pressed_keys(&mut self, ui: &mut Ui, area: Rect) {
+        const STAYS: f64 = 0.8;
+        if !self.look.keys {
+            return;
+        }
+        let mut all: Vec<&str> = vec![];
+        let held = [
+            (ui.input.ctrl, "Ctrl"),
+            (ui.input.shift, "Shift"),
+            (ui.input.alt, "Alt"),
+        ];
+        all.extend(held.iter().filter(|h| h.0).map(|h| h.1));
+        if ui.focus.is_none() {
+            let names = ["Control", "Shift", "Alt", "Super", "Meta"];
+            let keys = ui.input.down.iter().filter(|k| !names.iter().any(|n| k.starts_with(n)));
+            all.extend(keys.map(|k| k.strip_prefix("Digit").unwrap_or(k)));
+        }
+        let buttons = [
+            (Button::Left, "Left mouse"),
+            (Button::Middle, "Middle mouse"),
+            (Button::Right, "Right mouse"),
+        ];
+        all.extend(buttons.iter().filter(|b| ui.held(b.0)).map(|b| b.1));
+        let now = ui.input.time;
+        if !all.is_empty() {
+            self.pressed = (all.join(" + "), now);
+        }
+        // a tap is over before anyone can read it
+        let left = self.pressed.1 + STAYS - now;
+        if self.pressed.0.is_empty() || left <= 0.0 {
+            return;
+        }
+        ui.again(left);
+        let text = self.pressed.0.clone();
+        let w = ui.width(&text, Face::Strong, 20.0) + 28.0;
+        let r = rect(area.x + 18.0, area.bottom() - 64.0, w, 44.0);
+        ui.framed(r, t::APP.thin(0.85), t::TEXT_FAINT, t::PANEL_RADIUS);
+        ui.centered(r, &text, Face::Strong, 20.0, t::VALUE);
+    }
+
     /// Where the origins of what is picked stand, and whether it is the active object's. No more than `most`.
     pub(crate) fn origins(&self, most: usize, which: impl Fn(&Name) -> bool) -> Vec<(V3, bool)> {
         let (scene, active) = (&self.now.scene, self.now.active.as_ref());
-        let mut places = Places::new(scene);
+        let mut places = places(scene, self.time());
         let picked = self.now.picked.iter().filter(|id| which(id)).take(most);
-        let one = |id: &Name| Some((places.frame(id, scene.objects().get(id)?).at, active == Some(id)));
+        let one = |id: &Name| Some((places.frame(id)?.at, active == Some(id)));
         picked.filter_map(one).collect()
     }
 
@@ -43,21 +87,10 @@ impl Inside {
             lines.push(format!("Objects {} / {}", self.now.picked.len(), scene.objects().len()));
             lines.push(format!("Nodes {} / {}", self.now.nodes.len(), scene.nodes().len()));
         }
-        if let Some((drag, _)) = self.drag.as_ref().filter(|_| i == self.look.at) {
-            let by = ui
-                .mouse()
-                .map(|m| drag.by(camera, pointer(ui, area, m)))
-                .unwrap_or_default();
-            let unit = match drag.tool {
-                Tool::Move => "m",
-                Tool::Rotate => "°",
-                Tool::Scale => "times",
-            };
-            let axis = drag.axis.map_or("", |a| [" along X", " along Y", " along Z"][a]);
-            lines.push(format!("{:.3}  {:.3}  {:.3} {unit}{axis}", by[0], by[1], by[2]));
-            if !self.chosen.is("mouse_hints") {
-                lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
-            }
+        // the bar at the bottom says it too, but in the main window only
+        if i == self.look.at && self.window != 0 && self.chosen.is("mouse_hints") {
+            let keys = self.tool_says().map(|[_, keys]| keys);
+            lines.extend(keys.or(self.picking_says().map(str::to_owned)));
         }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
         let [old, none] = self.told.get().objects;
@@ -125,6 +158,7 @@ impl Inside {
                     t::VALUE
                 }
                 () if self.is_picked.contains(&empty.object) => t::AMBER,
+                () if self.picking.hover.as_ref() == Some(&empty.object) => HOVER,
                 () => t::TEXT_FAINT,
             };
             for ends in lines_of(empty) {
@@ -153,12 +187,12 @@ impl Inside {
                 && (y > 340.0 || side > 170.0)
         };
         if look.origins {
-            let mut places = Places::new(scene);
+            let mut places = places(scene, self.time());
             for (id, object) in scene.objects().iter().filter(|(id, _)| shows(id)).take(MOST) {
-                let at = places.frame(id, object).at;
-                let parent = object
-                    .parent()
-                    .and_then(|p| Some(places.frame(p, scene.objects().get(p)?).at));
+                let Some(at) = places.frame(id).map(|f| f.at) else {
+                    continue;
+                };
+                let parent = places.parent(object).and_then(|p| Some(places.frame(&p)?.at));
                 if let Some(parent) = parent {
                     line(ui, [at, parent], 1.0, t::TEXT_FAINT.thin(0.6));
                 }

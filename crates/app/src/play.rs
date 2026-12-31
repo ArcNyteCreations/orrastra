@@ -3,7 +3,7 @@
 
 use std::f32::consts::TAU;
 
-use orrastra_core::{Clocks, Panel, Part, Seen, Trial};
+use orrastra_core::{Clocks, Editor, Part, Seen, Trial};
 use orrastra_ui::{Button, Event, Rect, Stroke};
 use orrastra_window::Window;
 
@@ -82,8 +82,8 @@ impl Player {
     fn begin(&mut self, part: Part, window: &mut Window, hands: &mut Hands) {
         self.release(hands);
         let desk = window.desk().clone();
+        window.show(Editor::Nodes, part == Part::PanNodes);
         let look = window.look();
-        look.panel = (part == Part::PanNodes).then_some(Panel::Nodes);
         match part {
             Part::Open | Part::Type => match &self.scene {
                 Some(file) => desk.run("load_scene", [("path", file.as_str().into())]),

@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail};
 use orrastra_scene::{Map, Matrix, Value, lengths};
 
 use super::{Args, Command, Run, Where, maybe, plain, text};
-use crate::look::{Look, Panel, Seen, Shading, Task, Ways, Workspace};
+use crate::look::{Look, Seen, Shading, Task, Ways};
 use crate::{Camera, Edit, SIDES};
 
 pub(super) fn list() -> Vec<Command> {
@@ -59,17 +59,6 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["N"],
-            words: "properties panel outliner",
-            ..plain(
-                "toggle_sidebar",
-                "Sidebar",
-                ("Window", 0),
-                "Show or hide the object list and settings",
-                window(|l, _| l.sidebar = !l.sidebar),
-            )
-        },
-        Command {
             keys: &["T"],
             words: "tools column",
             ..plain(
@@ -81,33 +70,11 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["Shift+F3"],
-            words: "graph network",
-            ..plain(
-                "toggle_nodes",
-                "Node Editor",
-                ("Window", 1),
-                "Show or hide the nodes",
-                window(|l, _| l.toggle(Panel::Nodes)),
-            )
-        },
-        Command {
-            keys: &["Shift+F4"],
-            words: "script console",
-            ..plain(
-                "toggle_python",
-                "Python",
-                ("Window", 1),
-                "Show or hide the place to write scripts",
-                window(|l, _| l.toggle(Panel::Python)),
-            )
-        },
-        Command {
             words: "speed fps measure stop",
             ..plain(
                 "toggle_meter",
                 "Speed",
-                ("Window", 2),
+                ("Window", 6),
                 "Show how fast the window is",
                 window(|l, _| l.meter = !l.meter),
             )
@@ -117,7 +84,7 @@ pub(super) fn list() -> Vec<Command> {
             ..plain(
                 "run_trial",
                 "Speed Trial",
-                ("Window", 2),
+                ("Window", 6),
                 "Play half a minute of work in the storage hall and show how fast the window was",
                 window(|l, _| l.trial = true),
             )
@@ -128,21 +95,6 @@ pub(super) fn list() -> Vec<Command> {
     all.extend(shown());
     all.push(align_to_view());
     all.extend(saved());
-    for (id, name, to) in [
-        ("go_layout", "Layout", |l: &mut Look, _: &Args| l.go(Workspace::Layout)),
-        ("go_modeling", "Modeling", |l: &mut Look, _: &Args| {
-            l.go(Workspace::Modeling)
-        }),
-        ("go_shading", "Shading", |l: &mut Look, _: &Args| {
-            l.go(Workspace::Shading)
-        }),
-    ] as [(_, _, fn(&mut Look, &Args)); 3]
-    {
-        all.push(Command {
-            words: "workspace tab",
-            ..plain(id, name, ("Window", 3), "Go to this workspace", window(to))
-        });
-    }
     all
 }
 
@@ -192,7 +144,7 @@ fn sides() -> Vec<Command> {
 }
 
 /// Id, name, keys, other words, place in the menu, help and what it does, of a command of the view under the mouse.
-type Row = (
+pub(super) type Row = (
     &'static str,
     &'static str,
     &'static [&'static str],
@@ -202,7 +154,7 @@ type Row = (
     fn(&mut Look, &Args),
 );
 
-fn rows(menu: &'static str, all: Vec<Row>) -> impl Iterator<Item = Command> {
+pub(super) fn rows(menu: &'static str, all: Vec<Row>) -> impl Iterator<Item = Command> {
     all.into_iter()
         .map(move |(id, name, keys, words, group, help, run)| Command {
             at: Where::View,
@@ -809,12 +761,12 @@ fn align_to_view() -> Command {
                 super::places::free(e, &id)?;
                 let mut object = e.object(&id)?;
                 let was = object.transform();
-                let size = lengths(&e.state.scene.frame(&id).unwrap_or(Matrix::NONE).turn);
+                let size = lengths(&e.frame_of(&id).turn);
                 let to = Matrix {
                     turn: std::array::from_fn(|r| std::array::from_fn(|c| view[c * 3 + r] * size[c])),
                     at: [view[9], view[10], view[11]],
                 };
-                let held = e.state.scene.held(&id).back();
+                let held = e.carried(&id).back();
                 let place = held.and_then(|h| was.at(&h.of(&to)));
                 let place = place.ok_or_else(|| anyhow!("{} or its parent has a scale of zero", e.label(&id)))?;
                 object.set_transform(&object.unlocked(&was, place));

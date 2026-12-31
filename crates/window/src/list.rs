@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use orrastra_core::{Ask, Filter, Outliner, Row, RowKind, Sort, command, hidden_by};
+use orrastra_core::{Ask, Editor, Filter, Outliner, Row, RowKind, Sort, command, hidden_by};
 use orrastra_scene::{COLORS, Map, Name, Value};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
@@ -151,10 +151,15 @@ pub struct List {
     /// What the menu was opened for.
     menu: Option<Spot>,
     menu_at: Rect,
-    /// A collection is being chosen: to link to it, or to move there.
+}
+
+/// The collection that is being chosen: to link to it, or to move there.
+#[derive(Default)]
+pub struct Destination {
     links: bool,
     search: String,
     found: usize,
+    at: Rect,
 }
 
 impl Default for List {
@@ -183,17 +188,50 @@ impl Default for List {
             over: None,
             menu: None,
             menu_at: Rect::default(),
-            links: false,
-            search: String::new(),
-            found: 0,
         }
     }
 }
 
+const SORTS: [(&str, Sort); 3] = [("name", Sort::Name), ("kind", Sort::Kind), ("hand", Sort::ByHand)];
+
+impl List {
+    /// A new list that is sorted and has the switches as [`List::look`] said.
+    pub fn like(look: &Map) -> List {
+        let mut list = List::default();
+        let sort = look.get("sort").and_then(Value::text);
+        if let Some((_, sort)) = SORTS.into_iter().find(|(name, _)| Some(*name) == sort) {
+            list.filter.sort = sort;
+        }
+        if let Some(on) = look.get("switches").and_then(Value::list) {
+            list.marks = MARKS.map(|(switch, ..)| on.iter().any(|v| v.text() == Some(switch)));
+        }
+        list.follows = look.get("follows") != Some(&Value::Bool(false));
+        list
+    }
+
+    fn look(&self) -> Map {
+        let sort = SORTS.into_iter().find(|(_, sort)| *sort == self.filter.sort);
+        let on = MARKS.iter().zip(self.marks).filter(|(_, on)| *on);
+        let on: Vec<Value> = on.map(|((switch, ..), _)| (*switch).into()).collect();
+        [
+            ("sort".into(), sort.map_or("name", |s| s.0).into()),
+            ("switches".into(), Value::List(on.into())),
+            ("follows".into(), self.follows.into()),
+        ]
+        .into_iter()
+        .collect()
+    }
+}
+
 impl Inside {
-    /// Something was picked: its row is shown, unless it was picked there.
+    /// Something was picked elsewhere: node editors go there, and its row is shown in every list it was not picked in.
     pub fn show_picked(&mut self, ui: &mut Ui) {
-        self.nodes.follow = !self.frames_nodes(ui);
+        let over = self.here(ui).map(|h| h.0);
+        self.follow_picked(over);
+        self.in_each(ui, Editor::Objects, |all, _, _| all.show_active());
+    }
+
+    fn show_active(&mut self) {
         let Some(active) = self.now.active.clone() else { return };
         if self.list.at.as_ref().is_some_and(|at| at.id == active) {
             return;
@@ -292,31 +330,41 @@ impl Inside {
         let active = self.now.collections.last().cloned();
         match (id, active) {
             // the form asks when the list is not there
-            ("rename", _) if self.look.sidebar && !self.now.picked.is_empty() => {
+            ("rename", _) if !self.now.picked.is_empty() => {
                 let Some(active) = self.now.active.clone() else {
                     return false;
                 };
-                self.reveal(active, Then::Rename);
                 ui.again(0.0);
+                return self.in_a_list(ui, |all, _| {
+                    all.reveal(active, Then::Rename);
+                    true
+                });
             }
-            ("rename_collection", Some(active)) if self.look.sidebar => {
-                let mut rows = self.list.shown.rows.iter();
-                let row = rows.find(|r| r.kind == RowKind::Collection && r.id == active);
-                let Some(spot) = row.map(Spot::of) else { return false };
-                self.begin_renaming(ui, spot);
+            ("rename_collection", Some(active)) => {
+                return self.in_a_list(ui, |all, ui| {
+                    let mut rows = all.list.shown.rows.iter();
+                    let row = rows.find(|r| r.kind == RowKind::Collection && r.id == active);
+                    let Some(spot) = row.map(Spot::of) else { return false };
+                    all.begin_renaming(ui, spot);
+                    true
+                });
             }
             ("color_collections", Some(_)) => {
-                self.list.menu_at = mouse_at(ui);
-                ui.open(Id::of("collection color"), self.list.menu_at);
+                let at = mouse_at(ui);
+                ui.ids_of(0, |ui| ui.open(Id::of("collection color"), at));
             }
             ("isolate_collection", Some(active)) => self.isolate(&active, "view"),
             ("move_to_collection" | "link_to_collection", _) => {
-                self.list.links = id == "link_to_collection";
-                self.list.search.clear();
-                self.list.found = 0;
-                self.list.menu_at = mouse_at(ui);
-                ui.open(Id::of("to collection"), self.list.menu_at);
-                ui.begin_typing(Id::of("to collection field"), "", true);
+                self.to = Destination {
+                    links: id == "link_to_collection",
+                    at: mouse_at(ui),
+                    ..Destination::default()
+                };
+                // it lies over the window, whichever panel asked for it
+                ui.ids_of(0, |ui| {
+                    ui.open(Id::of("to collection"), self.to.at);
+                    ui.begin_typing(Id::of("to collection field"), "", true);
+                });
             }
             _ => return false,
         }
@@ -366,7 +414,7 @@ impl Inside {
         }
         rest.cut_bottom(4.0);
         self.list.area = rest;
-        self.list_keys(ui, list);
+        self.list_keys(ui);
         self.keep_list_up(ui);
         let label = format!("Objects, {}", self.reading.objects);
         ui.group(Id::of("list group"), Role::Tree, &label, rest, |ui| self.rows(ui, rest));
@@ -375,7 +423,7 @@ impl Inside {
 
     /// The search, what else is let through, and what can be done with collections.
     fn list_head(&mut self, ui: &mut Ui, mut head: Rect) {
-        head.left(2.0);
+        head.left(crate::panels::LEAD - 6.0);
         for (id, icon, tip) in [
             (
                 "collection menu",
@@ -434,10 +482,10 @@ impl Inside {
         let (state, filter) = (self.now.clone(), self.list.filter.clone());
         self.list
             .worked
-            .keep_up(&self.desk, "Scene list", (self.list.number, 0), move |old, job| {
+            .keep_up(&self.desk, "Scene list", (self.list.number, 0, 0), move |old, job| {
                 Outliner::of(&state, old, &filter, job)
             });
-        let done = self.list.worked.is_done((self.list.number, 0)); // before it is taken
+        let done = self.list.worked.is_done((self.list.number, 0, 0)); // before it is taken
         let shown = self.list.worked.get();
         if !Arc::ptr_eq(&shown, &self.list.shown) {
             self.desk.used(std::mem::replace(&mut self.list.shown, shown));
@@ -476,9 +524,10 @@ impl Inside {
         ui.scroll_to(Id::of(LIST), self.list.area, y, y + t::ROW);
     }
 
-    /// Keys mean the list while the mouse is over it, and nobody types or drags.
-    fn list_keys(&mut self, ui: &mut Ui, whole: Rect) {
-        if ui.focus.is_some() || ui.something_open() || self.drag.is_some() || !ui.over(whole) || self.look.search {
+    /// Keys mean the list while the mouse is over it or F6 went to it, and nobody types or drags.
+    fn list_keys(&mut self, ui: &mut Ui) {
+        let here = self.here(ui).map(|h| h.0) == self.panel;
+        if ui.focus.is_some() || ui.something_open() || self.drag.is_some() || !here || self.look.search {
             return;
         }
         if self.list.carry.is_some() && ui.key("Escape") {
@@ -693,7 +742,7 @@ impl Inside {
             ui.fill(rect(r.x, r.y, 3.0, r.h), if active { t::VALUE } else { t::AMBER }, 1.0);
         }
         let shows = match (object, collection) {
-            (Some(o), _) => now.scene.shows(o, "view"),
+            (Some(o), _) => now.scene.shows(&self.object_now(&row.id, o), "view"),
             (_, Some(_)) => now.scene.collection_line(&row.id).all(|(_, c)| c.lets("view")),
             _ => true,
         };
@@ -739,19 +788,25 @@ impl Inside {
             }
             n.add_action(Action::Click);
         });
+        let here = row.kind != RowKind::Object || self.shows(self.look.at)(&row.id);
+        let left_out = (!here).then_some("The view shows only some objects, and not this one: / shows all again");
         if touch.hover && !shows {
-            let mut why: Vec<String> = hidden_by(&now.scene, &row.id).iter().map(|h| h.to_string()).collect();
+            let mut why: Vec<String> = hidden_by(&now.scene, self.time(), &row.id)
+                .iter()
+                .map(|h| h.to_string())
+                .collect();
             if collection.is_some() {
                 let mut line = now.scene.collection_line(&row.id).filter(|(_, c)| !c.lets("view"));
                 let by = line.next().map(|(by, c)| c.label().unwrap_or(by));
                 why = vec![format!("Not seen: {} is off", by.map_or("it", |by| by))];
             }
+            why.extend(left_out.map(str::to_owned));
             ui.tip(id, r, true, &format!("{label}\n{}", why.join("\n")));
         } else if touch.hover && row.kind == RowKind::Object {
             let told = self.told.get();
             let wrong = object.and_then(|o| told.wrong.get(o.node()?));
-            let why = hidden_by(&now.scene, &row.id);
-            let why = why.first().map(|h| h.to_string());
+            let why = hidden_by(&now.scene, self.time(), &row.id);
+            let why = why.first().map(|h| h.to_string()).or(left_out.map(str::to_owned));
             let why = why.or_else(|| wrong.map(|(_, why)| why.clone()));
             if let Some(why) = why {
                 ui.tip(id, r, true, &format!("{label}\n{why}"));
@@ -906,6 +961,8 @@ impl Inside {
             if switch == "include" && object.is_some() {
                 continue;
             }
+            let object = object.map(|o| self.object_now(&row.id, o));
+            let object = object.as_ref();
             let on = match (object, collection) {
                 (Some(o), _) => o.is(switch),
                 (_, Some(c)) => c.is(switch),
@@ -1283,7 +1340,6 @@ impl Inside {
 
     fn list_menus(&mut self, ui: &mut Ui) {
         self.row_menu(ui);
-        self.color_menu(ui);
         self.filter_menu(ui);
         let id = Id::of("collection menu");
         if ui.is_open(id) {
@@ -1362,7 +1418,7 @@ impl Inside {
                     ("rename", "Rename"),
                     ("duplicate", "Duplicate"),
                     ("frame_picked", "Show Where It Is"),
-                    ("select_children", "Select Children"),
+                    ("select_all_children", "Select Children"),
                     LINE,
                     ("group", "New Collection from Selected"),
                     ("move_to_collection", "Move to Collection..."),
@@ -1387,7 +1443,7 @@ impl Inside {
         self.menu_from(ui, id, all, inside.or(Some("".into())));
     }
 
-    fn color_menu(&mut self, ui: &mut Ui) {
+    pub fn color_menu(&mut self, ui: &mut Ui) {
         let id = Id::of("collection color");
         if !ui.is_open(id) {
             return;
@@ -1518,6 +1574,7 @@ impl Inside {
             .collect();
         if let Some(i) = ui.menu(id, &items) {
             (all[i].3)(list);
+            self.layout.list = list.look();
             list.looks += 1;
             ui.open(id, list.menu_at); // there may be more to choose
         }
@@ -1530,7 +1587,7 @@ impl Inside {
             return;
         }
         let scene = self.now.scene.clone();
-        let query = self.list.search.to_lowercase();
+        let query = self.to.search.to_lowercase();
         // each with the names of all it is in, to tell two of one name apart
         let path = |id: &Name| {
             let line = scene
@@ -1542,10 +1599,10 @@ impl Inside {
         };
         let known = scene.collections().in_order().into_iter();
         let known = known.map(|(id, _)| (Some(id.clone()), path(id)));
-        let itself = (!self.list.links).then(|| (Some("".into()), "Scene, in no collection".to_owned()));
+        let itself = (!self.to.links).then(|| (Some("".into()), "Scene, in no collection".to_owned()));
         let all = itself.into_iter().chain(known);
         let mut all: Vec<(Option<Name>, String)> = all.filter(|(_, p)| p.to_lowercase().contains(&query)).collect();
-        let new = match self.list.search.trim() {
+        let new = match self.to.search.trim() {
             "" => "New Collection".to_owned(),
             name => format!("New Collection: {name}"),
         };
@@ -1554,7 +1611,7 @@ impl Inside {
         all.insert(place, (None, new));
 
         let high = 58.0 + all.len().min(12) as f32 * t::ROW;
-        let [x, y] = [self.list.menu_at.x, self.list.menu_at.y];
+        let [x, y] = [self.to.at.x, self.to.at.y];
         let area = rect(
             x.min(whole.right() - 328.0).max(8.0),
             y.min(whole.bottom() - high - 8.0).max(8.0),
@@ -1563,19 +1620,19 @@ impl Inside {
         );
         for (key, by) in [("Down", 1), ("Up", all.len() - 1)] {
             if ui.key(key) {
-                self.list.found = (self.list.found + by) % all.len();
-                let at = self.list.found as f32 * t::ROW;
+                self.to.found = (self.to.found + by) % all.len();
+                let at = self.to.found as f32 * t::ROW;
                 ui.scroll_to(id, rect(0.0, 0.0, 0.0, 12.0 * t::ROW), at, at + t::ROW);
             }
         }
-        self.list.found = self.list.found.min(all.len() - 1);
+        self.to.found = self.to.found.min(all.len() - 1);
         let mut chosen = None;
         let mut over = false;
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(8.0);
             let how = TextField {
-                label: if self.list.links {
+                label: if self.to.links {
                     "Link to Collection"
                 } else {
                     "Move to Collection"
@@ -1584,15 +1641,15 @@ impl Inside {
                 lines: false,
                 framed: true,
             };
-            let typed = ui.text_field(Id::of("to collection field"), inner.top(34.0), &self.list.search, how);
+            let typed = ui.text_field(Id::of("to collection field"), inner.top(34.0), &self.to.search, how);
             inner.top(6.0);
             match typed {
                 Some(Typed::Now(text)) => {
-                    self.list.search = text;
-                    self.list.found = 0;
+                    self.to.search = text;
+                    self.to.found = 0;
                     ui.again(0.0);
                 }
-                Some(Typed::Enter(_)) => chosen = Some(self.list.found),
+                Some(Typed::Enter(_)) => chosen = Some(self.to.found),
                 Some(Typed::Back(_)) => over = true,
                 Some(Typed::Done(_)) | None => {}
             }
@@ -1604,7 +1661,7 @@ impl Inside {
                     }
                     let me = id.and(to);
                     let touch = ui.touch(me, r);
-                    if i == self.list.found || touch.hover {
+                    if i == self.to.found || touch.hover {
                         ui.fill(r, t::ROW_PICKED, t::RADIUS);
                     }
                     let mut line = r.shrink(6.0, 0.0);
@@ -1631,7 +1688,7 @@ impl Inside {
             return;
         };
         ui.shut();
-        let command = if self.list.links {
+        let command = if self.to.links {
             "link_to_collection"
         } else {
             "move_to_collection"
@@ -1639,7 +1696,7 @@ impl Inside {
         match &all[i].0 {
             Some(to) => self.put_all(command, ("collection", Value::Text(to.clone()))),
             None => {
-                let name = match self.list.search.trim() {
+                let name = match self.to.search.trim() {
                     "" => "Collection",
                     name => name,
                 };

@@ -14,6 +14,7 @@
 
 mod awake;
 mod card;
+mod kept;
 mod painter;
 mod program;
 mod screen;
@@ -24,6 +25,6 @@ mod work;
 pub use card::{Card, Checker};
 pub use painter::{News, Painter};
 pub use program::{Code, Compute, How, Paint};
-pub use screen::Screen;
+pub use screen::{Place, Screen};
 pub use things::{Buffer, Format, Image, Memory};
 pub use work::{Painting, Turns, Work};

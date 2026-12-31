@@ -95,7 +95,7 @@ impl Inside {
         self.page.catches = Some(what);
         self.page.why.clear();
         ui.focus = None;
-        ui.open(Id::of("catch key"), Rect::default());
+        ui.ids_of(0, |ui| ui.open(Id::of("catch key"), Rect::default()));
     }
 
     pub fn preferences_page(&mut self, ui: &mut Ui, mut area: Rect) {
@@ -761,7 +761,7 @@ impl Inside {
 pub fn blender_key(key: &str) -> Option<&'static str> {
     Some(match key {
         "Tab" => "Edit Mode is not here yet. It comes with editing points and faces",
-        "E" | "I" | "K" | "Ctrl+B" | "Ctrl+R" => "Editing faces and edges is not here yet",
+        "E" | "K" | "Ctrl+B" | "Ctrl+R" => "Editing faces and edges is not here yet",
         "Z" => "The shading is in the Overlays menu, and at the right above the view",
         "P" => "There is no separating yet",
         "Shift+S" => "The 3D cursor is in the View menu: Set 3D Cursor",
