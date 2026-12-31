@@ -613,10 +613,8 @@ impl Desk {
                     }
                     keep_theirs(&to)?;
                 }
-                if to.exists()
-                    && let Some(journal) = all.journal()
-                {
-                    journal.whole(); // it may still start from the file that goes now
+                if let Some(journal) = all.journal() {
+                    journal.whole(); // it may still start from the file as it was opened, and this is about to be another
                 }
                 orrastra_scene::save(&scene, &to, from.as_deref())?;
                 let stamp = Stamp::of(&to).ok();

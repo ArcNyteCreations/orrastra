@@ -232,7 +232,7 @@ impl Journal {
         told.recv_timeout(longest).unwrap_or(false)
     }
 
-    /// Waits until the file the scene was opened from can go: until there is a whole copy the journal starts from. No longer than
+    /// Waits until the scene can be saved: until there is a whole copy the journal starts from. No longer than
     /// for the end.
     pub fn whole(&self) {
         let (done, told) = std::sync::mpsc::channel();
@@ -603,9 +603,9 @@ impl Writer {
         let (number, state, line) = (open.session.last, open.state.clone(), self.line.clone());
         let (folder, version) = (open.session.folder.clone(), open.own(state.version));
         std::thread::spawn(move || {
-            if cfg!(test) {
-                std::thread::sleep(Duration::from_millis(50)); // as on a slow disk
-            }
+            // tests ask for a slow disk
+            let slow = std::env::var("ORRASTRA_SLOW_COPY").ok().and_then(|ms| ms.parse().ok());
+            std::thread::sleep(Duration::from_millis(slow.unwrap_or(if cfg!(test) { 50 } else { 0 })));
             let write = || {
                 let text = copy_text(&state.scene, version, &state.whole_pick());
                 write_whole(&folder.join(format!("copy-{number}")), text.as_bytes())?;

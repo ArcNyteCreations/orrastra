@@ -173,6 +173,8 @@ fn start(home: &Path, seed: u64) -> std::process::Child {
         .args(["worker", "--exact", "--nocapture"])
         .env("ORRASTRA_KILLED", home)
         .env("ORRASTRA_SEED", seed.to_string())
+        // for half of them the first whole copy takes long, as that of a big scene does
+        .env("ORRASTRA_SLOW_COPY", (seed % 2 * 400).to_string())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

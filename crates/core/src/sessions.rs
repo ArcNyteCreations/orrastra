@@ -578,9 +578,11 @@ pub(crate) fn bring_back(folder: &Path, [steps, most]: [usize; 2]) -> Result<Bac
     if start.is_none()
         && let (Some(file), Some(stamp)) = (&found.file, &found.stamp)
         && stamp.still(file).unwrap_or(false)
-        && found.way(found.saved, found.at).is_some()
+        && found.saved == found.first
+        && found.way(found.first, found.at).is_some()
     {
-        // it ended before its first copy was whole; the person's file is one of its versions
+        // It ended before its first copy was whole; the file it was opened from is the same thing. One saved since would not do:
+        // read again, it has other numbers for its order than those the changes name.
         start = Some((orrastra_scene::open(file)?, found.saved, WholePick::default()));
     }
     let start = match (start, newest) {

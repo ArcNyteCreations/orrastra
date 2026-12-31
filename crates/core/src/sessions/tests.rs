@@ -271,7 +271,13 @@ fn a_session_can_be_read_from_its_first_moment() {
             std::thread::sleep(Duration::from_micros(100));
         }
         go(&desk, "add_cube", []);
-        desk.run("save", []);
+        match round % 2 {
+            0 => desk.run("save", []),
+            _ => {
+                let other = home.path().join(format!("other-{round}.orrastra"));
+                desk.run("save_scene", [("path", other.to_str().unwrap().into())]);
+            }
+        }
         while desk.behind() || desk.now().changed() {
             std::thread::sleep(Duration::from_micros(100));
         }
