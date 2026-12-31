@@ -176,6 +176,11 @@ pub struct Parts {
     pub of: (u64, Time),
     /// The objects that can be elsewhere at another frame, once another one was asked for.
     movers: Option<Arc<HashSet<Name>>>,
+    /// All that is seen has every change up to this version of the scene, though it may still be older than `of`. A node on show in
+    /// the place of others doesn't change the number, as it does there.
+    pub has: u64,
+    /// The same once there is a mesh of each shape that needs one.
+    pub(crate) comes: u64,
     /// Which results and which meshes it was made from.
     from: [u64; 2],
     /// It waits for none of them.
@@ -253,7 +258,7 @@ impl Parts {
         };
         let (mut waits, mut settled, mut unmeshed) = (false, true, false);
         let mut less = [0; 2];
-        let mut behind = HashSet::new();
+        let (mut behind, mut has) = (HashSet::new(), results.has);
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
@@ -371,7 +376,8 @@ impl Parts {
                 behind.insert(id.clone());
                 // while a hand goes on dragging, each value it was at is shown as soon as it is ready
                 let newer = before.and_then(|before| Some((before, surfaces.since(before.shape.number, node)?)));
-                if let Some((before, from)) = newer.filter(|(before, _)| before.node == *node) {
+                if let Some((before, (from, of))) = newer.filter(|(before, _)| before.node == *node) {
+                    has = has.min(*of);
                     let shape = match newer_shapes.get(node) {
                         Some(shape) => Arc::clone(shape),
                         None => Arc::new(Bodies::of(from, &mut HashSet::new(), surfaces, bench)?),
@@ -382,6 +388,7 @@ impl Parts {
                         ..Part::clone(before)
                     }));
                 } else {
+                    has = has.min(old.has);
                     all.extend(before.cloned());
                 }
                 continue;
@@ -458,6 +465,8 @@ impl Parts {
                 Some(movers) => movers.clone(),
                 None => old.movers.clone().filter(|_| goes_on),
             },
+            has: has.max(old.has), // nothing goes back
+            comes: results.has,
             from,
             settled,
             behind: behind.into(),
@@ -520,10 +529,9 @@ impl Parts {
         self.of == (version, time) && !self.unmeshed
     }
 
-    /// The nodes whose geometry is not ready, and that geometry.
-    pub(crate) fn waiting(&self) -> impl Iterator<Item = (&Name, &Source)> {
-        let all = self.shapes.iter().filter(|(_, shape)| shape.later && shape.waits());
-        all.map(|(node, shape)| (node, &shape.from))
+    /// The nodes of which something is not ready, and what they make.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = (&Name, &Arc<Bodies>)> {
+        self.shapes.iter().filter(|(_, shape)| shape.waits())
     }
 
     fn empty(&self, id: &Name) -> Option<&Empty> {
@@ -810,6 +818,10 @@ impl Bodies {
             Source::Shape(shape) => Some(shape),
             Source::Geometry(_) => None,
         }
+    }
+
+    pub(crate) fn source(&self) -> &Source {
+        &self.from
     }
 
     /// What [`Surfaces`] has to get ready for it.

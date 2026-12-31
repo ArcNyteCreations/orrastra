@@ -42,8 +42,8 @@ pub struct Surfaces {
     all: HashMap<usize, Arc<Surface>>,
     /// The same of geometry. `None`: it can't be read.
     levels: HashMap<usize, (Source, Option<Arc<Levels>>)>,
-    /// By node: the last geometry of it that was made ready here.
-    last: HashMap<Name, Source>,
+    /// By node: what was last made ready here for it, and which version of the scene that has in it.
+    last: HashMap<Name, (Source, u64)>,
     maker: Arc<Maker>,
     /// Counts up, so another number means there are new ones.
     pub number: u64,
@@ -109,16 +109,29 @@ impl Surfaces {
         let known = known.map(|(need, made)| (need.key(), (need.clone(), made)));
         let mut levels: HashMap<_, _> = known.collect();
         let is_new = shapes().any(|shape| !all.contains_key(&key(shape)));
+        // a node that is begun gets all it lacks: under a moving hand the next round is for another shape, and has to begin anew
+        for (_, bodies) in parts.waiting() {
+            if began.elapsed() > AT_ONCE {
+                break;
+            }
+            for need in bodies.needs() {
+                if let Source::Shape(shape) = &need
+                    && !all.contains_key(&key(shape))
+                {
+                    all.insert(key(shape), Surface::new(shape, ROUGH, bench)?);
+                }
+            }
+        }
         for shape in shapes() {
+            if began.elapsed() > AT_ONCE {
+                break;
+            }
             let cells = match all.get(&key(shape)) {
                 None => ROUGH,
                 Some(made) if !is_new && made.cells < made.most => made.most.min(2 * made.cells),
                 Some(_) => continue,
             };
             all.insert(key(shape), Surface::new(shape, cells, bench)?);
-            if began.elapsed() > AT_ONCE {
-                break;
-            }
         }
         for need in parts.needs.iter() {
             if let Source::Geometry(geometry) = need
@@ -128,10 +141,16 @@ impl Surfaces {
                 levels.insert(need.key(), (need.clone(), self.make(geometry, bench)?));
             }
         }
-        let ready = parts.waiting().filter(|(_, need)| levels.contains_key(&need.key()));
+        let is_ready = |need: Source| match &need {
+            Source::Shape(shape) => all.contains_key(&key(shape)),
+            Source::Geometry(_) => levels.contains_key(&need.key()),
+        };
+        let ready = parts.waiting().filter(|(_, bodies)| bodies.needs().all(is_ready));
+        let last = ready.map(|(node, bodies)| (node.clone(), (bodies.source().clone(), parts.comes)));
+        let last = last.collect();
         Ok(Surfaces {
             all,
-            last: ready.map(|(node, need)| (node.clone(), need.clone())).collect(),
+            last,
             levels,
             maker: self.maker.clone(),
             number: self.number + 1,
@@ -163,8 +182,8 @@ impl Surfaces {
         (from.same(of) && !is_lost).then(|| made.clone())
     }
 
-    /// The last geometry of a node that is ready, if that was not there yet at this number.
-    pub(crate) fn since(&self, number: u64, node: &Name) -> Option<&Source> {
+    /// What was last made ready for a node, if that was not there yet at this number, and which version of the scene it has in it.
+    pub(crate) fn since(&self, number: u64, node: &Name) -> Option<&(Source, u64)> {
         self.last.get(node).filter(|_| self.number > number)
     }
 
