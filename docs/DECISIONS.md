@@ -105,6 +105,10 @@ What is settled in the code and why, newest last, and what is still open. Change
   Not pixel for pixel, for the engine is another one. Each of the nine finals has its own limits, from its own grain (`tests/old-app/README.md`).
 - **FLIP is written here, in Rust** (stage 3), and a test holds it to the numbers of NVIDIA's own program. The bindings to that program need a C++
   compiler, and the flicker measure needs what lies inside.
+- **The name of a view never changes its meaning** (stage 3). A better one gets a new name ("Orrastra 2"), so an old scene keeps its look.
+- **A scene that says nothing about its colors means *Standard*** (stage 3), until the owner has picked from samples. After that new scenes name their view, and those from before still mean *Standard*.
+- **Views come as tables made here, without the OpenColorIO library** (stage 3). ACES 2.0 is a file made with it once. A studio's own config would need the library, and is not built.
+- **AgX and ACES 2.0 stay at ordinary white on an HDR screen** (stage 3). There are other forms of them for bright screens, but those look different, and a scene would change with the screen it is on.
 - **A person's keys win over those of a new version** (stage 2). A key that a new tool brings and the person has given away is left out, and the tool has no key until they choose one.
 - **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
 - **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.

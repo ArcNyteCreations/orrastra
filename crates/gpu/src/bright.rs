@@ -165,13 +165,15 @@ mod system {
 
     use super::Bright;
 
-    pub type Monitor = ();
+    pub type Monitor = isize;
 
-    pub fn window(_: RawWindowHandle) -> Option<()> {
+    pub fn window(_: RawWindowHandle) -> Option<isize> {
         None
     }
 
-    pub fn monitor(_: ()) -> Monitor {}
+    pub fn monitor(_: isize) -> Monitor {
+        0
+    }
 
     pub fn ask(_: Monitor) -> Option<Bright> {
         None
@@ -188,15 +190,17 @@ pub(crate) mod system {
     use super::Bright;
     use crate::card::lock;
 
-    pub type Monitor = ();
+    pub type Monitor = isize;
 
     pub static SAYS: Mutex<Option<Bright>> = Mutex::new(None);
 
-    pub fn window(_: RawWindowHandle) -> Option<()> {
-        Some(())
+    pub fn window(_: RawWindowHandle) -> Option<isize> {
+        Some(0)
     }
 
-    pub fn monitor(_: ()) -> Monitor {}
+    pub fn monitor(_: isize) -> Monitor {
+        0
+    }
 
     pub fn ask(_: Monitor) -> Option<Bright> {
         *lock(&SAYS)

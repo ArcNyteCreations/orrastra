@@ -9,6 +9,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `slang` | Build scripts turn Slang files into programs for the card | everything else |
 | `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
+| `color` | From light to the colors of a screen: views, exposure, tables | the card, scenes, windows |
 | `jobs` | The workers: long work beside the window, by urgency and by the memory there is, a big job shared out | everything but `store` |
 | `store` | Data in blocks that never change, in memory or on disk; the one budget for memory | what the data is |
 | `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
@@ -488,6 +489,21 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   `newest` hands out the last one that is done, which it never writes into while someone holds it; nobody waits for anybody. At a lost card the painter drops its hold and lends the next card, and the engine goes on from the sums it last brought down, which it does about every 10 seconds.
 - **At the start** the three small programs of a first look come first, and the ones that follow paths are made meanwhile on another thread. So there is a picture before the last program is there.
 - **In the performance log** a render has columns of its own (`PerformanceLog::rendered`): paths and rays a second, its time on the card, the longest work, how long it waited for the card to take the next, and what was in line. A second in which it had the card for less than half of the time says so.
+
+## From light to screen
+
+`crates/color`. The engine keeps light in linear numbers with the red, green and blue of sRGB (Rec.709), where 1 is white in the view *Standard* without exposure. What is done to them before a person sees them is the last step, and it never touches the light itself.
+
+- **A `Grade` is what the scene says:** the view, the look, exposure, gamma, white balance, grain. It is data in the scene (*Scene > Color Management*), so undo, scripts and AI programs have it too. A scene of the old app keeps what it said (`scene/src/colors.rs`).
+- **The name of a view never changes its meaning.** An improved one goes in beside it with a new name, and the scene goes on naming the old one. Tests hold each view to written-down numbers. A scene that names a view we don't have keeps the name and shows *Standard*, and says so.
+- **One table for all.** A view is worked out once, on the processor, as a table of 65 x 65 x 65 colors over the logarithm of the light. The card and the processor read the same table in the same way (`screen.slang`, `Colors::of`), so the screen, a saved picture and the value read at a pixel agree. *Standard* and *Raw* need no table.
+- **Colors change without a new render.** `Renderer::colors` shows the sums that are there anew; the picture goes on where it was. `Renderer::read` gives the light at a pixel as it was before this step.
+- **Grain hides the steps of 8 bits** (Dither in *Color Management*, one step strong unless changed). It depends on the pixel alone, so it lies still. Pure black and pure white get none.
+- **An HDR screen** takes numbers past 1. A window that wants that says so (`Screen::may_be_bright`); then the painter asks which screen the window is on a few times a second, on a thread of its own because Windows can be slow to answer, and changes the window's form when the answer changes (`News::Bright`). The window is drawn into an image with more bits,
+  in the same numbers as ever, and one last step (`bright.slang`) turns them into plain light, with white as bright as the person has set it in Windows. Only *Standard*, *Raw* and our own view go past white. *AgX*, *ACES 2.0* and *Khronos PBR Neutral* were made for ordinary screens and stay below it.
+- **False color and clipping** are checks for the eye. They belong to the viewer, not to the scene, and no saved picture has them unless asked.
+
+So far `orrastra-picture` alone uses this step, and only its window goes to an HDR screen. The main window follows with piece 4.
 
 ## Looking around
 

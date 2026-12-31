@@ -31,6 +31,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/app` | The program, `orrastra.exe` |
 | `crates/gpu` | The graphics card: one Vulkan device for the window and the 3D view. Knows no window toolkit |
 | `crates/scene` | A scene and its files. Nothing in a file is ever lost |
+| `crates/color` | From light to the colors of a screen: views, exposure, HDR. Knows no card and no scene |
 | `crates/jobs` | The workers: long work beside the window |
 | `crates/store` | Data in blocks, in memory or on disk |
 | `crates/geometry` | Points, faces and curves as columns, and formulas over them |
