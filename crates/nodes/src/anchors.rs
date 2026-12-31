@@ -73,6 +73,10 @@ impl Anchor {
         let on = all.get("on").and_then(Value::number).unwrap_or_default() as usize;
         let on = of.get(on).context("The on of a part is one of its sides")?.clone();
         of.sort();
+        ensure!(
+            of.windows(2).all(|s| s[0] != s[1]),
+            "The sides of a part are different ones"
+        );
         let place = |id: &str| match all.get(id) {
             None => Ok([0.0; 3]),
             Some(value) => value
@@ -132,7 +136,10 @@ fn read_face(value: &Value) -> Result<Face> {
     };
     let copies = copies.unwrap_or_default().iter().map(one).collect::<Option<_>>();
     let solid = all.and_then(|all| all.get("solid"));
-    let solid = solid.map_or(Some(0), |s| u32::try_from(s.number()? as i64).ok());
+    let solid = solid.map_or(Some(0), |s| match s {
+        Value::Int(i) => u32::try_from(*i).ok(),
+        _ => None,
+    });
     Ok(Face {
         by: by.clone(),
         solid: solid.context("The solid of a side is a number from 0")?,

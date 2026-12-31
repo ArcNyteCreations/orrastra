@@ -342,7 +342,7 @@ impl State {
         to.set("active", self.active.clone().map_or(Value::Null, Value::Text));
         to.set("nodes", list(&self.nodes));
         to.set("collections", list(&self.collections));
-        to.set("parts", Value::List(self.parts.iter().map(Anchor::write).collect()));
+        to.set("parts", sessions::write_parts(&self.parts));
     }
 
     /// Picks what the scene's file says, as far as it is there.
@@ -362,8 +362,7 @@ impl State {
         (edit.state.picked, edit.state.nodes, edit.state.collections) =
             (list("picked"), list("nodes"), list("collections"));
         edit.state.active = window.text("active").cloned();
-        let parts = window.get("parts").and_then(Value::list).unwrap_or_default();
-        edit.state.parts = parts.iter().filter_map(|p| Anchor::read(p).ok()).collect();
+        edit.state.parts = window.get("parts").map(sessions::read_parts).unwrap_or_default();
         edit.pick_what_is_left();
         *self = edit.state;
     }

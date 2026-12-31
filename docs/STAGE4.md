@@ -507,7 +507,7 @@ impl Twin {
 
 - Parts are only ever of picked objects: picking a part picks its object, and an object that is left out takes its parts along. A plain pick of objects leaves no parts.
 - As with objects, no undo step, but part of *Previous Selection*, the journal, a session's copies and the scene's file (an older build ignores it).
-- **The list is how `State` holds it, not a promise for the file.** Piece 9 can pick thousands at once, and gets a shorter form for the journal and the file: a rule like *all edges of this face* with what is left out.
+- **The list is how `State` holds it, not a promise for the file.** Piece 9 can pick thousands at once, and gets a shorter form for the file (the journal names them only when they are others): a rule like *all edges of this face* with what is left out.
 - A part whose place is gone stays picked, grayed, and counts as gone in the panel; tools say so. Undo brings it back, because the name never left.
 - `select_parts(parts, how)` is the command, for the hand, scripts and AI alike, and `get_parts()` says what is picked. The same name is the same part, so a click on the other half of a split edge lets go of both. With the first tool that works on parts, a setting can be of the new kind *parts*: a command that has one takes what is picked, or what a script names.
 
@@ -565,6 +565,7 @@ impl Ahead {
 - **Measured** in the cloud (one slow thread, the first of all cuts moved): 50 steps 0.015 ms, 500 steps 0.17 ms, 0.29 in 99 of 100. Getting ready 1.6 and 7.3 ms. The engine took 4.8 ms for 500, 9.3 in 99 of 100 (test 1a). So the side of a plate with 500 cuts can go the short way too; test 1b times that drag by name, with cuts that hang on it.
 - When piece 4 keeps sizes along edges, `ahead` and the engine get them from one function.
 - A test drags hundreds of steps of chance parts and compares every one with what the engine makes of the changed scene.
+- An `Ahead` doesn't know which scene it was made of. Whoever holds it lets go of it when the scene changes under the drag, as when a script runs.
 
 **The third clock.** A picture says which version of the scene its shapes are of, or which `ahead`. The clock starts at the input that made it and ends with the first picture that has it.
 

@@ -750,10 +750,12 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
             None => active(edit)?,
         };
         part.object = Some(object);
-        if !parts.iter().any(|p| p.name() == part.name()) {
-            parts.push(part);
-        }
+        parts.push(part);
     }
+    let mut seen = HashSet::new();
+    let first: Vec<bool> = parts.iter().map(|p| seen.insert(p.name())).collect();
+    let mut first = first.into_iter();
+    parts.retain(|_| first.next() == Some(true)); // each once
     let how = args.text("how");
     let before = edit.state.parts.clone();
     // as with objects: one that is picked becomes the active one, and the active one is taken out

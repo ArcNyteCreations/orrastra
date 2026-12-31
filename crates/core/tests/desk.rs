@@ -1704,6 +1704,10 @@ fn points_edges_and_faces_are_picked_with_their_object() {
             "has 2 sides, not 1",
         ),
         (r#"{"kind": "face", "of": [{"face": "+x"}]}"#, "id of its shape"),
+        (
+            r#"{"kind": "edge", "of": [{"shape": "a", "face": "wall"}, {"shape": "a", "face": "wall"}]}"#,
+            "different ones",
+        ),
     ] {
         let parts = Value::List([Value::read(wrong).unwrap()].into());
         let why = refused(&mut edit, "select_parts", args([("parts", parts)]));

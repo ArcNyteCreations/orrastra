@@ -319,6 +319,8 @@ pub(crate) struct Found {
     pub view: Option<Value>,
     pub marks: Vec<(Name, u64)>,
     picks: HashMap<u64, WholePick>,
+    /// The picked points, edges and faces as they were last written: a line names them only when they are others.
+    parts: Arc<[Anchor]>,
     pub when: u64,
     objects: usize,
     undo: usize,
@@ -428,7 +430,11 @@ impl Found {
         if let Some(at) = number(&entry, "at") {
             (self.at, self.tip) = (at, number(&entry, "tip").unwrap_or(at));
         }
-        if let Some(picked) = entry.get("picked").and_then(read_picked) {
+        if let Some(parts) = entry.get("parts") {
+            self.parts = read_parts(parts);
+        }
+        if let Some(mut picked) = entry.get("picked").and_then(read_picked) {
+            picked.0.parts = self.parts.clone();
             self.picks.insert(self.at, picked);
         }
         if let Some(view) = entry.get("view") {
@@ -531,12 +537,21 @@ pub(crate) fn way(from: u64, to: u64, after: impl Fn(u64) -> Option<u64>) -> Opt
     Some((down_to(from), up))
 }
 
+/// All but the points, edges and faces, which can be thousands: they are written beside it, by [`write_parts`].
 pub(crate) fn write_picked((picked, collections): &WholePick) -> Value {
     let names = |all: &[Name]| Value::List(all.iter().map(|n| Value::Text(n.clone())).collect());
     let active = picked.active.clone().map_or(Value::Null, Value::Text);
-    let parts = Value::List(picked.parts.iter().map(Anchor::write).collect());
-    let (objects, nodes) = (names(&picked.objects), names(&picked.nodes));
-    Value::List([objects, active, nodes, names(collections), parts].into())
+    Value::List([names(&picked.objects), active, names(&picked.nodes), names(collections)].into())
+}
+
+pub(crate) fn write_parts(parts: &[Anchor]) -> Value {
+    Value::List(parts.iter().map(Anchor::write).collect())
+}
+
+/// Leaves out what a later build wrote in a way this one can't read: only the pick is less for it, not the scene.
+pub(crate) fn read_parts(value: &Value) -> Arc<[Anchor]> {
+    let all = value.list().unwrap_or_default();
+    all.iter().filter_map(|p| Anchor::read(p).ok()).collect()
 }
 
 fn read_picked(value: &Value) -> Option<WholePick> {
@@ -544,16 +559,15 @@ fn read_picked(value: &Value) -> Option<WholePick> {
         Value::Text(name) => Some(name.clone()),
         _ => None,
     };
-    let [objects, active, nodes, collections, parts @ ..] = value.list()? else {
+    let [objects, active, nodes, collections] = value.list()? else {
         return None;
     };
-    let parts = parts.first().and_then(Value::list).unwrap_or_default(); // older sessions have none
     let names = |v: &Value| v.list()?.iter().map(name).collect::<Option<Arc<[Name]>>>();
     let picked = Picked {
         objects: names(objects)?,
         active: name(active),
         nodes: names(nodes)?,
-        parts: parts.iter().filter_map(|p| Anchor::read(p).ok()).collect(),
+        ..Picked::default()
     };
     Some((picked, names(collections)?))
 }
@@ -564,6 +578,7 @@ pub(crate) fn copy_text(scene: &Scene, version: u64, picked: &WholePick) -> Stri
         ("version", Value::Int(version as i64)),
         ("numbers", scene.numbers()),
         ("picked", write_picked(picked)),
+        ("parts", write_parts(&picked.0.parts)),
     ];
     let about = Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect()).write_short();
     let text = format!("{about}\n{}", scene.write());
@@ -583,11 +598,9 @@ fn read_copy(path: &Path) -> Result<Whole> {
     };
     let version = number(&about, "version").ok_or_else(|| anyhow!("it has no version"))?;
     let scene = Scene::read_as_it_is(scene)?.with_numbers(about.get("numbers").unwrap_or(&Value::Null))?;
-    Ok((
-        scene,
-        version,
-        about.get("picked").and_then(read_picked).unwrap_or_default(),
-    ))
+    let mut picked = about.get("picked").and_then(read_picked).unwrap_or_default();
+    picked.0.parts = about.get("parts").map(read_parts).unwrap_or_default();
+    Ok((scene, version, picked))
 }
 
 /// The version a copy has, from its first line alone.
