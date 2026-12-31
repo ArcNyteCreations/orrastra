@@ -172,6 +172,10 @@ fn another_scene_takes_no_unsaved_work_away() {
 
     // What is still being typed is part of the work, for saving and for closing.
     s.click_on("Radius");
+    // a real keyboard tells of Ctrl and Shift going down before the A
+    s.key("Ctrl+Control");
+    s.key("Ctrl+Shift+Shift");
+    s.key("Ctrl+CapsLock");
     s.key("Ctrl+A");
     s.write("0.3");
     s.key("Ctrl+S");

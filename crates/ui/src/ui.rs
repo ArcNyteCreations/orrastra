@@ -61,6 +61,11 @@ pub struct Stroke {
 }
 
 impl Stroke {
+    /// A key that only changes what others mean, going down by itself: Ctrl before the A of Ctrl+A.
+    pub fn is_held(&self) -> bool {
+        ["Control", "Shift", "Alt", "AltGraph", "Super", "Meta"].contains(&&*self.key)
+    }
+
     /// "Ctrl+Shift+Z"
     pub fn name(&self) -> String {
         let held = [(self.ctrl, "Ctrl+"), (self.shift, "Shift+"), (self.alt, "Alt+")];
