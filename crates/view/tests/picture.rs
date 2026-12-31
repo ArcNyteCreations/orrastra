@@ -325,13 +325,18 @@ fn a_box_takes_what_rays_find_in_it() {
     cut.add_wire(Wire::new("hole", "field", "shape", "b"));
     let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
     let faces = scene(shape("box_mesh", "{}"), &PLACES);
+    let leaves = [
+        r#"{"rotation": [209, 197, 13], "scale": [2.57, 6.46, 0.18]}"#,
+        r#"{"rotation": [21, 138, 58], "scale": [0.45, 1.11, 2.42]}"#,
+    ];
+    let leaves = scene(shape("field_sphere", "{}"), &leaves);
     const SPOTS: usize = 24;
     let spots = |low: [f64; 2], high: [f64; 2]| {
         let on = move |i: usize, k: usize| low[i] + (high[i] - low[i]) * k as f64 / SPOTS as f64;
         (0..=SPOTS).flat_map(move |x| (0..=SPOTS).map(move |y| [on(0, x), on(1, y)]))
     };
     let (mut taken, mut left) = (0, 0);
-    for scene in [cut, cones, faces] {
+    for scene in [cut, cones, faces, leaves] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         for (distance, flat) in [(8.0, false), (3.0, false), (8.0, true)] {
             let camera = Camera {
@@ -344,7 +349,8 @@ fn a_box_takes_what_rays_find_in_it() {
             for i in 0..60 {
                 let [x, y, w, h] = [0.618, 0.755, 0.57, 0.819].map(|by| (f64::from(i + 1) * by).fract());
                 let low = [x * 3.0 - 1.5, y * 2.0 - 1.0];
-                let high = [low[0] + w * 0.3 + 0.01, low[1] + h * 0.3 + 0.01];
+                let long = if i % 3 == 0 { 1.0 } else { 0.3 };
+                let high = [low[0] + w * long + 0.01, low[1] + h * 0.3 + 0.01];
                 let region = Region::square(low, high);
                 for part in parts.all.iter() {
                     let mut alone = parts.clone();

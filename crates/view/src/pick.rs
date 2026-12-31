@@ -7,6 +7,7 @@ use std::sync::Arc;
 use orrastra_scene::V3;
 
 use crate::Eye;
+use crate::body::{Beam, Seen};
 use crate::parts::{MM, Part, Parts};
 
 fn dot(a: V3, b: V3) -> f64 {
@@ -28,6 +29,20 @@ impl Eye {
         let to: V3 = std::array::from_fn(|i| off[i] - back[i]);
         let long = dot(to, to).sqrt();
         [self.at, to.map(|x| x / long)]
+    }
+
+    /// How wide the ray through `at` has to be, and how much wider each meter, to hold all of the view up to `half` away
+    /// from it. None when no ray is so wide.
+    fn around_ray(&self, at: [f64; 2], half: [f64; 2]) -> Option<[f64; 2]> {
+        let wide = half[0].hypot(half[1]) * self.half;
+        if self.flat {
+            return Some([wide, 0.0]);
+        }
+        // a picture one meter ahead: the ray meets it `long` away, `off` from its middle
+        let off = at[0].hypot(at[1]) * self.half;
+        let long = off.hypot(1.0);
+        let ahead = long - wide * off / long;
+        (ahead > 0.0).then(|| [0.0, wide / ahead])
     }
 
     /// To the right, up and ahead of the eye, in meters.
@@ -234,6 +249,15 @@ impl Region {
             None => true,
             Some(whole) => whole != wholly,
         };
+        // in the region only, unless it is about what lies outside of it
+        let (low, high) = if wholly {
+            (low, high)
+        } else {
+            (
+                [0, 1].map(|i| low[i].max(self.low[i])),
+                [0, 1].map(|i| high[i].min(self.high[i])),
+            )
+        };
         // no farther than the picture, where there is nothing to see
         let half = [0, 1].map(|i| ((high[i] - low[i]) / 2.0).min(20.0));
         let mut next = vec![([0, 1].map(|i| ((low[i] + high[i]) / 2.0).clamp(-20.0, 20.0)), half)];
@@ -242,9 +266,10 @@ impl Region {
                 continue;
             }
             let [from, way] = eye.ray(at);
-            let wide = half[0].hypot(half[1]) * eye.half;
-            let wide = if eye.flat { [wide, 0.0] } else { [0.0, wide] };
-            if !part.is_near(from, way, wide) {
+            if eye
+                .around_ray(at, half)
+                .is_some_and(|wide| !part.is_near(from, way, wide))
+            {
                 continue;
             }
             let small = half[0].max(half[1]) <= finest;
@@ -271,40 +296,47 @@ impl Region {
 impl Part {
     /// Whether something of it may be in a ray that is this wide where it starts, and gets wider by so much a meter.
     fn is_near(&self, from: V3, way: V3, [wide, grows]: [f64; 2]) -> bool {
-        let (from, way) = (self.back.point(from), self.back.way(way));
-        let long = dot(way, way).sqrt();
-        let way = way.map(|x| x / long);
-        // how much longer a length can be in the shape's own space
-        let turn = &self.back.turn;
-        let much = (0..3).map(|c| turn.iter().map(|r| r[c] * r[c]).sum::<f64>().sqrt());
-        let much = much.fold(0.0, f64::max);
+        let (own, own_way) = (self.back.point(from), self.back.way(way));
+        let long = dot(own_way, own_way).sqrt();
+        let own_way = own_way.map(|x| x / long);
+        // how much longer a length can be in the shape's own space, whichever way it lies there
+        let turn = self.back.turn;
+        let much = turn.map(|a| turn.iter().map(|b| dot(a, *b).abs()).sum::<f64>());
+        let much = much.into_iter().fold(0.0, f64::max).sqrt();
         self.shape.bodies.iter().any(|p| {
-            let unit = f64::from(p.body.unit);
-            let size = MM / unit;
-            let from: V3 = std::array::from_fn(|i| (from[i] - p.at[i]) * size);
-            let ball = (0..3).map(|i| f64::from(p.body.low[i].abs().max(p.body.high[i].abs())).powi(2));
-            let ball = ball.sum::<f64>().sqrt();
-            let grows = grows * much / long;
-            let middle = -dot(from, way);
-            // the widest it gets on its way through
-            let most = wide * much * size + grows * (middle + ball).max(0.0);
-            let (mut enter, mut leave) = (0f64, f64::MAX);
+            let unit = f64::from(p.body.unit) / MM;
+            let (low, high) = (p.body.low.map(f64::from), p.body.high.map(f64::from));
+            // from where to where along the ray it lies, in meters
+            let ends = (0..8).map(|k: usize| {
+                let end = |i: usize| p.at[i] + if k >> i & 1 == 0 { low[i] } else { high[i] } * unit;
+                let at = self.place.point(std::array::from_fn(end));
+                dot(std::array::from_fn(|i| at[i] - from[i]), way)
+            });
+            let (first, last) = ends.fold((f64::MAX, 0f64), |(a, b), x| (a.min(x), b.max(x)));
+            // the same in its own space, where the width of the ray can lie askew and is longer one way than another
+            let (mut enter, mut leave) = (first.max(0.0) * long / unit, last * long / unit);
+            let most = (wide + grows * last) * much / unit;
+            let own: V3 = std::array::from_fn(|i| (own[i] - p.at[i]) / unit);
             for i in 0..3 {
-                let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
-                let (a, b) = (
-                    (f64::from(p.body.low[i]) - most - from[i]) / step,
-                    (f64::from(p.body.high[i]) + most - from[i]) / step,
-                );
+                let step = if own_way[i].abs() < 1e-9 { 1e-9 } else { own_way[i] };
+                let (a, b) = ((low[i] - most - own[i]) / step, (high[i] + most - own[i]) / step);
                 (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
             }
             if enter > leave {
                 return false;
             }
-            let start = std::array::from_fn(|i| (from[i] + way[i] * enter) as f32);
-            let wide = wide * much * size + grows * enter;
-            let far = (leave - enter) as f32;
-            p.body
-                .is_near(start, way.map(|x| x as f32), far, [wide as f32, grows as f32])
+            let wide = wide + grows * enter * unit / long;
+            p.body.is_near(&Beam {
+                from: std::array::from_fn(|i| (own[i] + own_way[i] * enter) as f32),
+                way: own_way.map(|x| x as f32),
+                far: (leave - enter) as f32,
+                wide: [wide * much / unit, grows * much / long].map(|x| x as f32),
+                seen: Seen {
+                    turn: self.place.turn.map(|r| r.map(|x| (x * unit) as f32)),
+                    way: way.map(|x| x as f32),
+                    wide: [wide, grows].map(|x| x as f32),
+                },
+            })
         })
     }
 
