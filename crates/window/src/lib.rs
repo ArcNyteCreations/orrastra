@@ -246,8 +246,8 @@ struct Inside {
     leaving: Option<Leaving>,
     recover: recover::Recover,
     sight: sight::Sight,
-    /// The 3D views this window has drawn in this picture, and where.
-    seen: Vec<(usize, Rect)>,
+    /// The 3D views this window has drawn in this picture: from where, and in which part of it.
+    seen: Vec<(orrastra_core::Camera, Rect)>,
     /// This version of the scene may go: the person said so before choosing what to open instead.
     given_up: Option<u64>,
     closed: bool,

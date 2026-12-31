@@ -474,6 +474,10 @@ impl Inside {
             return Some(Answer::Cancel);
         }
         let changed = self.now.changed();
+        if !changed && running.is_empty() {
+            ui.shut();
+            return Some(Answer::DontSave); // it was saved meanwhile
+        }
         let stops = match running {
             [] => None,
             [one] => Some(format!("{one} is still running, and stops.")),

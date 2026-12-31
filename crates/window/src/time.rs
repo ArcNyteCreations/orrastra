@@ -431,8 +431,9 @@ impl Inside {
         }
         ui.tip(me, r, touch.hover, &tip);
         ui.say(me, Role::Button, &label, r, |n| n.add_action(Does::Click));
+        let keys = over && !ui.is_typing();
         let mut hit = |all: &[Name]| all.iter().any(|k| !k.is_empty() && ui.key(k));
-        let (set, unset) = (over && hit(sets), over && hit(takes));
+        let (set, unset) = (keys && hit(sets), keys && hit(takes));
         match () {
             () if touch.clicked && here || unset => self.key(of, s, n, false),
             () if touch.clicked || set => self.key(of, s, n, true),

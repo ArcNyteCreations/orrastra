@@ -165,4 +165,11 @@ mod tests {
             assert!(!is_near(typed, "cylinder"), "{typed}");
         }
     }
+
+    #[test]
+    fn what_is_built_is_not_said_to_come_later() {
+        let built = |name: &str| crate::commands().iter().any(|c| c.name.trim_end_matches("...") == name);
+        let all: Vec<_> = super::LATER.iter().map(|l| l.0).filter(|name| built(name)).collect();
+        assert!(all.is_empty(), "take {all:?} out of LATER");
+    }
 }

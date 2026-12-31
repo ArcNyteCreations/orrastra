@@ -105,8 +105,7 @@ impl Inside {
                 (0..8).map(|k| empty.frame.point(end(k))).collect()
             }
         };
-        Some(self.seen.iter().any(|(view, area)| {
-            let camera = &self.look.views[*view].camera;
+        Some(self.seen.iter().any(|(camera, area)| {
             let ends: Vec<_> = corners.iter().filter_map(|c| on_screen(camera, *area, *c)).collect();
             // partly behind the person: it may well reach into the view
             let part = !ends.is_empty() && ends.len() < corners.len();

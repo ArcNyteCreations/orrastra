@@ -1180,6 +1180,23 @@ fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
     }
 }
 
+/// The mouse stays on the number while it is typed in: a letter that is a shortcut there is a letter all the same.
+#[test]
+fn letters_go_to_the_field_that_is_typed_in() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.click_on("Location Y");
+    s.key("Ctrl+A");
+    s.write("=s");
+    s.key("I");
+    s.write("n(1)");
+    assert_eq!(shown(&s, "Location Y"), "=sin(1)");
+    s.until(|_| true);
+    assert_eq!(s.now().scene.actions().iter().count(), 0, "no key was set");
+}
+
 /// A key from the menu of a setting, and the line of a script that gives it the same again.
 #[test]
 fn the_menu_of_a_setting_sets_a_key_and_gives_a_script() {

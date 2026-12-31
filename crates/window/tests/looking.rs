@@ -460,3 +460,29 @@ fn what_happens_out_of_sight_is_told() {
     s.until(|n| n.scene.objects().len() == 2);
     assert_eq!(said(&s), "Cone is outside the view. Num . goes there");
 }
+
+/// Four views become one while a shape that never comes is still looked for.
+#[test]
+fn views_can_go_while_something_is_looked_for() {
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"a": {"type": "bevel"}, "b": {"type": "field_box"}},
+        "objects": {"Far": {"node": "b", "location": [900, 700, 500]}, "Thing": {"node": "a"}}}}"#;
+    let path = std::env::temp_dir().join(format!("orrastra-sight-{}.orrastra", std::process::id()));
+    orrastra_scene::save(&orrastra_scene::Scene::read(text).unwrap(), &path, Default::default()).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    s.until(|n| n.scene.objects().len() == 2);
+    s.key("Ctrl+Alt+Q");
+    for view in &mut s.window.look().views {
+        view.camera.target = [-9000.0, 0.0, 0.0];
+    }
+    let args = [("objects", "Far,Thing".into()), ("by", [1.0, 0.0, 0.0].into())];
+    s.window.desk().run("move", args);
+    s.until(|n| n.undo.is_some());
+    s.key("Ctrl+Z");
+    s.until(|n| n.redo.is_some());
+    s.click_on("View");
+    s.click_on("One View");
+    assert_eq!(s.window.look().views.len(), 1);
+}

@@ -533,14 +533,15 @@ impl Ui {
     }
 
     /// Whether this key was pressed, "Ctrl+Z". The first to ask gets it, and the letter that came with it is typed nowhere: the A
-    /// of Shift+A is not for the field that opens.
+    /// of Shift+A is not for the field that opens. While a field is typed in, all letters are for that one.
     pub fn key(&mut self, name: &str) -> bool {
         let Some(at) = self.keys.iter().position(|k| k.name() == name) else {
             return false;
         };
         let key = self.keys.remove(at);
         let mut typed = self.typed.iter();
-        if let Some(at) = typed.position(|e| matches!(e, Event::Key(k) if *k == key))
+        if !self.is_typing()
+            && let Some(at) = typed.position(|e| matches!(e, Event::Key(k) if *k == key))
             && let Some(Event::Text(_)) = typed.next()
         {
             self.typed.remove(at + 1);
