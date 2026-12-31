@@ -426,6 +426,9 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **A view is never slower than it may be.** All pixels of a view that moves are drawn when the card can do that in 12 ms, all moving views together, else one of 4 or of
   9; whole again, in strips, once it rests. What a picture costs can jump twentyfold from one to the next, and its time comes two pictures
   later. So the card draws each one roughly first, reads its own clock, and leaves out the rest when that would take more than 24 ms (`Viewer::draw_quickly`).
+- **At rest edges get smooth** (`Viewer::soften_part`). Once the window has shown nothing new for 0.15 s, no move and no letter, the same picture is taken 16 times, each a part of a pixel beside the others, and
+  the mean of their light is shown: of faces, seams and the lines around what is picked. It goes on in strips and stops with the first move or key, so neither waits for it. It is
+  as many on a slow card, so a view at rest looks the same each time. What a click would pick has its own share in that mean, so going over things with the mouse starts nothing anew. The grid's lines are smooth by themselves.
 
 ## Picking and tools
 

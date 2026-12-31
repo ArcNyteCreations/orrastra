@@ -163,8 +163,9 @@ impl Inside {
                 axes: look.axes && look.overlays,
                 xray: look.xray.then_some(look.clear as f32),
             };
+            let on_screen = ui.px(*area); // a pixel more or less, and all of it would be blurred
             self.drawn
-                .push((shown, [area.w, area.h].map(|s| (ui.at(s).round() as u32).max(1))));
+                .push((shown, [on_screen.w, on_screen.h].map(|s| (s as u32).max(1))));
         }
     }
 
