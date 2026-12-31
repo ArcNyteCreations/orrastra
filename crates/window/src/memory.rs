@@ -5,7 +5,7 @@ use orrastra_core::{Job, Limits, size};
 use orrastra_nodes::Engine;
 use orrastra_scene::{Name, Scene};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Face, Id, Numeric, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Button, Face, Id, Numeric, Rect, Ui, Unit, What, rect, theme as t};
 
 use crate::form::middle;
 use crate::side::title;
@@ -121,18 +121,22 @@ impl Inside {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
             ui.label(inner.top(28.0), "Memory and Disk", Face::Strong, t::TITLE, t::TEXT);
-            let most = Limits::most();
+            let (least, most, usual) = (Limits::LEAST, Limits::most(), Limits::usual());
             let lines = [
                 (
                     "Memory",
                     used.memory,
                     &mut draft.memory,
-                    Limits::LEAST.memory,
-                    most.memory,
+                    [least.memory, most.memory, usual.memory, limits.memory],
                 ),
-                ("Disk", used.disk, &mut draft.disk, Limits::LEAST.disk, most.disk),
+                (
+                    "Disk",
+                    used.disk,
+                    &mut draft.disk,
+                    [least.disk, most.disk, usual.disk, limits.disk],
+                ),
             ];
-            for (name, used, limit, low, high) in lines {
+            for (name, used, limit, [low, high, usual, set]) in lines {
                 let mut row = inner.top(30.0);
                 inner.top(6.0);
                 let how = Numeric {
@@ -142,12 +146,32 @@ impl Inside {
                     step: 1.0,
                     decimals: 2,
                     whole: false,
-                    unit: "GB",
+                    stops: false,
+                    unit: Unit {
+                        kept: "GB",
+                        shown: "GB",
+                        scale: 1.0,
+                        split: false,
+                    },
+                    mixed: false,
+                    off: None,
+                    name: None,
+                    along: &[],
+                    group: None,
                 };
                 let label = format!("{name} limit");
                 let field = row.cut_right(130.0);
-                if let Some((gb, _)) = ui.number(id.and(name), field, &label, *limit as f64 / GB, &how) {
-                    *limit = (gb * GB) as u64;
+                let gb = *limit as f64 / GB;
+                if let Some(change) = ui.number(id.and(name), field, &label, gb, &how) {
+                    *limit = match change.what {
+                        What::To(gb) | What::Slide { to: gb, .. } => (gb * GB) as u64,
+                        What::Add(more) => ((gb + more) * GB) as u64,
+                        What::Times(by) => (gb * by * GB) as u64,
+                        What::Row(all) => all.first().map_or(*limit, |gb| (gb * GB) as u64),
+                        What::Default => usual,
+                        What::Back => set,
+                    }
+                    .clamp(low, high);
                 }
                 ui.label(row.cut_right(66.0), "may be", Face::Plain, t::SMALL, t::TEXT_FAINT);
                 level(ui, row, name, used, *limit);

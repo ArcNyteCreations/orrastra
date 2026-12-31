@@ -39,7 +39,7 @@ impl Limits {
     }
 
     /// Half the memory, and 100 GB of the disk.
-    fn usual() -> Limits {
+    pub fn usual() -> Limits {
         Limits {
             memory: memory() / 2,
             disk: 100 * GB,

@@ -37,7 +37,7 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     s.until(|n| n.scene.objects().len() == 2);
 
     s.click_on("Memory and Disk");
-    for (field, gb) in [("Memory limit", "0.75"), ("Disk limit", "20")] {
+    for (field, gb) in [("Memory limit", "0.75"), ("Disk limit", "10 GB*2")] {
         s.click_on(field);
         s.key("Ctrl+A");
         s.write(gb);
