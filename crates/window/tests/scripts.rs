@@ -26,7 +26,7 @@ impl Home {
             person: self.0.join("person"),
             local: self.0.join("local"),
         };
-        Stage::on(Desk::open_in(Some(folders), Start::default(), || {}))
+        Stage::of(Desk::open_in(Some(folders), Start::default(), || {}))
     }
 }
 

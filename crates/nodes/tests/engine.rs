@@ -147,7 +147,7 @@ fn a_column_may_be_bigger_than_the_memory() {
     }
     assert_eq!(last, [1.1, 1.2, 0.3]);
     // what the threads work on at a time comes on top
-    let most = works.store.held()[1];
+    let most = works.store.budget().peak();
     assert!(most < HOLD + (6 << 20), "held {most} bytes");
 }
 
@@ -290,13 +290,17 @@ fn stopping_is_quick() {
     let mut scene = Scene::new();
     node(&mut scene, "slow", "attribute_create", []);
     works.want(&scene, vec![works::want("slow")], Urgency::View);
+    // a busy machine takes a while to begin it
     let asked = Instant::now();
     let jobs = loop {
         let jobs = works.jobs.now();
-        if jobs.iter().any(|j| j.progress().is_some_and(|p| p < 1.0)) {
+        if jobs.iter().any(|j| j.progress().is_some_and(|p| p > 0.0 && p < 1.0)) {
             break jobs;
         }
-        assert!(asked.elapsed().as_secs() < 10, "it doesn't say how far it is");
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "it doesn't say how far it is"
+        );
         std::thread::sleep(Duration::from_millis(1));
     };
     let began = Instant::now();
