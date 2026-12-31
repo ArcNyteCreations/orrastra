@@ -5,7 +5,9 @@ module bounce;
 import table;
 import field;
 import random;
+import cost;
 import paths;
+import shapes;
 import subject;
 import forms;
 import walk;
@@ -41,83 +43,121 @@ public bool find<W : IWalk>(Engine* e, inout Path p)
 
 public static const uint GOES_ON = 0, ENDS = 1, STOPS = 2;   // STOPS: it is in the queue for slow rays
 
+Spot spot_of(Shapes* s, Asked a, Met met, bool seen)
+{
+    Touched t = touched(s, a, met);
+    Spot spot;
+    spot.at = t.at;
+    spot.own = t.own;
+    spot.inside = dot(t.up, a.way) > 0.0;
+    spot.up = spot.inside ? -t.up : t.up;
+    spot.eye = -a.way;
+    spot.wide = a.wide + a.grows * met.far;
+    spot.off = t.off;
+    spot.time = a.time;
+    spot.seen = seen;
+    spot.met = met;
+    spot.material = material_of(s, met);
+    return spot;
+}
+
+// A shadow ray met something that lets light through: what is left of it goes on from there. False: nothing is.
+public bool goes_through(Subject* s, inout Asked a, Met met, inout float3 light)
+{
+    Spot spot = spot_of(&s.shapes, a, met, false);
+    light *= lets_through(&s.shapes, s.materials, spot);
+    a.from = start_of(spot, a.way);
+    a.far -= met.far;
+    a.wide = spot.wide;
+    return any(light > 0.0);
+}
+
+static const uint PANES = 4;         // that a shadow ray goes through at once. For more it gets in line with the slow ones
+static const uint PASSES_MOST = 1000; // surfaces that a path goes straight through
+
 // What a path does with what it met. When it goes on, it is the path to the next surface.
 public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
 {
-    Subject* s = &e.subject;
+    Shapes* s = &e.subject.shapes;
+    Lights* lights = e.subject.lights;
     uint sample = sample_of(p.sample_state), bounce = bounce_of(p.sample_state);
     uint2 pixel = pixel_of(p.pixel);
     Chance chance = chance_of(pixel, sample, e.seed);
     Asked a = asked(p);
     Given* given = e.pixels.given + place_of(e, p.pixel);
-    bool gives_out = sample == 0 && bounce == 0;
+    bool gives_out = sample == 0 && bounce == 0 && p.passed == 0;
+    uint turn = turn_at(bounce, p.passed);
     if (p.thing == NONE)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
-        give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * from_sky(s, a.way));
+        float3 lamps = from_lamps(lights, a.way) * weigh(p.chance, lamp_chance(lights, p.from, unpack_way16(p.left), a.way));
+        give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
         return ENDS;
     }
     InterlockedAdd(e.counts.bounces, 1);
-    Touched t = touched(s, a, { p.far, p.page, p.thing, p.box, p.step });
-    Spot spot;
-    spot.at = t.at;
-    spot.own = t.own;
-    spot.up = dot(t.up, a.way) > 0.0 ? -t.up : t.up;
-    spot.eye = -a.way;
-    spot.wide = a.wide + a.grows * p.far;
-    spot.material = s.things[p.thing].material;
-    Surface surface = surface_at(s, spot);
+    Spot spot = spot_of(s, a, { p.far, p.page, p.thing, p.box, p.step }, bounce == 0);
+    Surface surface = surface_at(s, e.subject.materials, spot);
     if (gives_out)
     {
-        given.depth = dot(t.at - e.view.at, -e.view.back);
+        Looks looks_ = given_of(surface, spot);
+        given.depth = on_picture(e.view, e.pixels.size, spot.at).z;
         given.facing = pack_way16(spot.up);
-        given.color = pack_color(surface.color);
-        given.shine = 0;
+        given.color = pack_color(looks_.color);
+        given.shine = pack_color(looks_.shine);
         uint2 shift = uint2(chance.two(0, IN_PIXEL) * 255.0 + 0.5);
-        given.rough_shift = uint(surface.rough * 255.0) | (shift.x << 16) | (shift.y << 24);
+        given.rough_shift = uint(looks_.rough * 255.0) | (shift.x << 16) | (shift.y << 24);
         given.moved = 0;
         given.thing = s.things[p.thing].id;
         given.material = spot.material;
     }
-    // where rays start from here, clear of the surface
-    float3 from = t.at + spot.up * t.off;
-    uint wide = pack_wide(float2(spot.wide, a.grows));
+    uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
 
     ShadowRay shadow = {};
-    bool asks = false, stops = false;
-    Asks lamp = ask_lamp(s, spot, chance.two(bounce, WHICH_LAMP).x, chance.two(bounce, ON_LAMP));
-    float3 light = p.through * gives(surface, spot, lamp.to) * lamp.light;
+    Met in_way = nothing(ENDLESS);
+    bool stops = false;
+    Asks lamp = ask_lamp(lights, spot.at, spot.up, chance.two(turn, WHICH_LAMP).x, chance.two(turn, ON_LAMP));
+    Light given_on = gives(surface, spot, lamp.to);
+    float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
+    float3 glow = p.through * glows(surface, spot);
+    if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
     if (any(light > 0.0))
     {
-        asks = true;
         InterlockedAdd(e.counts.shadows, 1);
-        uint sum = bounce == 0 ? DIRECT : BOUNCED;
-        Met met;
         Stand stand;
-        Asked b = { from, lamp.to, 0.0, lamp.far, spot.wide, a.grows, a.time, true };
-        if (!W.meet(s, b, met, stand))
+        Asked b = { start_of(spot, lamp.to), lamp.to, 0.0, lamp.far, spot.wide, a.grows, a.time, true };
+        bool known = false;
+        for (uint i = 0; i < PANES; i++)
+        {
+            known = W.meet(&e.subject, b, in_way, stand);
+            if (!known || in_way.thing == NONE) break;
+            if (!goes_through(&e.subject, b, in_way, light)) { light = 0.0; break; }
+            known = false;
+            in_way = nothing(b.far);
+            stand = START;
+        }
+        if (!known && any(light > 0.0))
         {
             stops = true;
             shadow.pixel = p.pixel;
             shadow.sample_sum = sample | (bounce << 18) | (sum << 24);
-            shadow.from = from;
-            shadow.way = pack_way(lamp.to);
-            shadow.far = lamp.far;
+            shadow.from = b.from;
+            shadow.way = pack_way(b.way);
+            shadow.far = b.far;
             shadow.light = light;
             shadow.lamp = lamp.lamp;
-            shadow.wide = wide;
+            shadow.wide = pack_wide(float2(b.wide, b.grows));
             shadow.time_wave = p.time_wave;
             shadow.at = stand.at;
             shadow.reached = stand.reached;
         }
-        else if (met.thing == NONE) give(e, p.pixel, sample, bounce, sum, light);
+        else give(e, p.pixel, sample, bounce, sum, light);
     }
 
-    float2 layer = chance.two(bounce, WHICH_LAYER);
-    Way way = goes_on(surface, spot, chance.two(bounce, WHICH_WAY), layer.x);
+    float2 layer = chance.two(turn, WHICH_LAYER);
+    Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
     p.through *= way.share;
     float most = max(p.through.x, max(p.through.y, p.through.z));
-    bool ends = bounce + 1 >= e.bounces_most || !(most > 0.0);
+    bool ends = (way.straight ? p.passed + 1 >= PASSES_MOST : bounce + 1 >= e.bounces_most) || !(most > 0.0);
     if (!ends && bounce >= 2)
     {
         // a path that carries little ends early, and those that go on make up for it
@@ -125,22 +165,33 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
         ends = layer.y >= stays;
         p.through /= stays;
     }
-    p.sample_state = sample | ((bounce + 1) << 18);
-    p.from = from;
-    p.way = pack_way(way.to);
-    p.near = 0.0;
-    p.far = ENDLESS;
-    p.wide = wide;
-    p.chance = way.chance;
-    p.left = pack_way16(spot.up);
-    p.thing = NONE;
+    if (way.straight)
+    {
+        // the same ray, from behind the surface on. What it left and with which chance stays true for the lamps it may run into
+        p.near = p.far + spot.off / max(abs(dot(spot.up, spot.eye)), 0.1);
+        p.passed++;
+        p.sample_state = sample | (bounce << 18);
+    }
+    else
+    {
+        p.sample_state = sample | ((bounce + 1) << 18);
+        p.from = start_of(spot, way.to);
+        p.way = pack_way(way.to);
+        p.near = 0.0;
+        p.wide = wide;
+        p.chance = way.chance;
+        p.left = pack_way16(spot.up);
+    }
+    found(p, nothing(ENDLESS));
     if (!stops) return ends ? ENDS : GOES_ON;
+    // the hit's columns are free until the path itself is asked again: they keep what the shadow ray found so far
+    found(p, in_way);
     e.shadows[path] = shadow;
     p.sample_state |= SHADOW | (ends ? LAST : 0);
     return STOPS;
 }
 
-// Brings one path to its next surface, or the next few.
+// Brings one path to its next surface.
 public void one_bounce<W : IWalk>(Told told, uint i)
 {
     Engine* e = told.engine;
@@ -148,18 +199,13 @@ public void one_bounce<W : IWalk>(Told told, uint i)
     uint path = e.ready[in_ring(e, e.counts.bounce_from + i)];
     if (e.counts.spent > told.spent_most) { put_ready(e, path); return; }
     Path p = e.paths[path];
-    uint next = GOES_ON;
-    for (uint k = 0; k < told.at_once && next == GOES_ON && spent() < 8 * MARCH_SOLIDS; k++)
+    uint next = STOPS;
+    if ((p.sample_state & FOUND) != 0 || find<W>(e, p))
     {
-        if ((p.sample_state & FOUND) == 0 && !find<W>(e, p))
-        {
-            InterlockedAdd(e.counts.slowed, 1);
-            next = STOPS;
-            break;
-        }
         next = shade<W>(e, path, p);
         if (next == STOPS) InterlockedAdd(e.counts.slowed_shadows, 1);
     }
+    else InterlockedAdd(e.counts.slowed, 1);
     InterlockedAdd(e.counts.spent, spent());
     if (next == ENDS) { end(e, path, p.pixel); return; }
     e.paths[path] = p;
@@ -174,18 +220,19 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     at.y += told.rows.x;
     if (any(at >= e.pixels.size)) return;
     Subject* s = &e.subject;
-    Asked a = camera_ray(e.view, e.pixels.size, at, 0.5, 0.0);
+    Asked a = camera_ray(e.view, e.pixels.size, at, 0.5, 0.5, 0.0);
     Met met;
     Stand stand;
     W.meet(s, a, met, stand);
-    float3 light = from_sky(s, a.way);
+    Lights* lights = e.subject.lights;
+    float3 light = from_sky(lights, a.way);
     if (met.thing != NONE)
     {
-        Touched t = touched(s, a, met);
-        float3 up = dot(t.up, a.way) > 0.0 ? -t.up : t.up;
-        Spot spot = { t.at, t.own, up, -a.way, a.wide + a.grows * met.far, s.things[met.thing].material };
-        Surface surface = surface_at(s, spot);
-        light = surface.color * light * (0.4 + 0.2 * up.z) + gives(surface, spot, s.sun) * s.sunlight;
+        Spot spot = spot_of(&s.shapes, a, met, true);
+        Surface surface = surface_at(&s.shapes, e.subject.materials, spot);
+        Looks looks_ = given_of(surface, spot);
+        light = glows(surface, spot) + (looks_.color + looks_.shine) * light * (0.4 + 0.2 * spot.up.z)
+            + gives(surface, spot, lights.sun).light * lights.sunlight;
     }
     pictures[e.picture][at] = float4(light, 1.0);
 }

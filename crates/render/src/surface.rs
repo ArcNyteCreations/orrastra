@@ -69,7 +69,7 @@ pub struct Spot {
     /// The eye looks at it from inside the thing.
     pub inside: bool,
     /// It is the camera that looks, and not light on its way.
-    pub first: bool,
+    pub seen: bool,
 }
 
 /// Shine by the small facets of a surface (GGX, Smith), in a frame of its own.
@@ -84,7 +84,7 @@ struct Facets {
 /// Below this no lamp can be found by chance: it is a mirror.
 pub(crate) const SHARP: f64 = 3.0e-4;
 /// The chance of a way that no lamp could have asked for.
-pub const EXACT: f64 = 1.0e30;
+pub const ONLY_WAY: f64 = 1.0e30;
 
 impl Facets {
     fn new(z: P, tangent: P, alpha: [f64; 2]) -> Facets {
@@ -461,7 +461,7 @@ pub struct Way {
     pub to: P,
     /// Of the light from there, what goes on to the eye, divided by the chance of the way.
     pub share: P,
-    /// [`EXACT`] when no lamp could have found it.
+    /// [`ONLY_WAY`] when no lamp could have found it.
     pub chance: f64,
     /// It is not a new way: the path goes on as if nothing was there.
     pub straight: bool,
@@ -524,7 +524,7 @@ impl Surface {
 
         // the top layers. `left` is the light that gets below them
         let holes = share(Slot::ALPHA);
-        let hidden = m.flags & flags::HIDDEN_BACK != 0 && spot.inside && spot.first;
+        let hidden = m.flags & flags::HIDDEN_BACK != 0 && spot.inside && spot.seen;
         let mut left = if hidden { [0.0; 3] } else { [holes; 3] };
         o.open = each(left, |l| 1.0 - l);
 
@@ -855,7 +855,7 @@ impl Surface {
             Some(Way {
                 to,
                 share: scaled(share, 1.0 / p),
-                chance: EXACT,
+                chance: ONLY_WAY,
                 straight: false,
             })
         };
@@ -1371,7 +1371,7 @@ mod tests {
                     eye: [(1.0 - cos * cos as f64).sqrt(), 0.0, cos],
                     wide: 0.0,
                     inside,
-                    first: true,
+                    seen: true,
                 };
                 let (surface, mut dice, many) = (m.at(&spot), Dice(3), 60000);
                 let light = (0..many)
@@ -1605,7 +1605,7 @@ mod tests {
                 eye,
                 wide: 0.03 * some.number().powi(3),
                 inside: some.number() < 0.4,
-                first: true,
+                seen: true,
             };
             let single = |v: P| v.map(|x| x as f32);
             let question = Question {
@@ -1645,11 +1645,16 @@ mod tests {
                 near([chance; 3], [a.chance; 3], 0.01),
                 format!("{chance} {}", a.chance),
             );
-            wrong(
-                2,
-                near(surface.open, a.open, 0.001),
-                format!("{:?} {:?}", surface.open, a.open),
-            );
+            // what a shadow ray is told
+            let flags = m.packed().flags;
+            let open = if m.hidden_back_shadows && spot.inside {
+                [1.0; 3]
+            } else if flags & flags::OPEN_SHADOWS == 0 {
+                [0.0; 3]
+            } else {
+                m.at(&Spot { seen: false, ..*spot }).open
+            };
+            wrong(2, near(open, a.open, 0.001), format!("{open:?} {:?}", a.open));
             wrong(
                 3,
                 near(surface.glow, a.glow, 0.001),

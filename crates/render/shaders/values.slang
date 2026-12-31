@@ -2,7 +2,16 @@
 // The numbers of a material at a place: those somebody typed, and those its instructions work out. The other halves are src/material.rs and
 // `worked_out` in src/surface.rs. However wrong a material is, this ends: at most INSTRUCTIONS_MOST instructions of OCTAVES_MOST octaves.
 module values;
-import subject;
+
+// What a material is on the card.
+public struct Material
+{
+    public float* values;
+    public uint2* instructions;
+    public uint2* open;          // only those that say how open it is
+    public uint values_many, instructions_many, open_many;
+    public uint flags;
+};
 
 static const uint SLOTS = 256, INSTRUCTIONS_MOST = 256, OCTAVES_MOST = 8;
 

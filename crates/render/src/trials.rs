@@ -214,7 +214,10 @@ pub fn plates(materials: Vec<Material>) -> Result<(Subject, View)> {
     let plate = recipe(&[(plate, Join::Add)]);
     let mut things = vec![(0, upright([0.0, 0.0, -0.26], 0.001))];
     for i in 0..many {
-        things.push((1, upright([(i as f64 - (many as f64 - 1.0) / 2.0) * 0.54, 0.0, 0.0], 0.001)));
+        things.push((
+            1,
+            upright([(i as f64 - (many as f64 - 1.0) / 2.0) * 0.54, 0.0, 0.0], 0.001),
+        ));
     }
     let mut subject = subject(&[table, plate], things, NOON)?;
     subject.materials = vec![Material::plain([0.35, 0.33, 0.3])];
@@ -222,7 +225,10 @@ pub fn plates(materials: Vec<Material>) -> Result<(Subject, View)> {
     for (i, thing) in subject.things.iter_mut().enumerate() {
         thing.material = i as u32;
     }
-    Ok((subject, look([0.25, -1.6, 0.35], [0.0, 0.0, -0.03], 0.24 * many as f64 / 1.6)))
+    Ok((
+        subject,
+        look([0.25, -1.6, 0.35], [0.0, 0.0, -0.03], 0.24 * many as f64 / 1.6),
+    ))
 }
 
 /// A room with no way out, lit by its ceiling, and shelves of blocks in it.
@@ -236,7 +242,11 @@ pub fn closed_room(materials: Vec<Material>, blocks: u32) -> Result<(Subject, Vi
     let mut things = vec![(0, upright([0.0; 3], 0.001)), (2, upright([0.0, 0.0, 1.45], 0.001))];
     for i in 0..blocks {
         let (x, y, z) = (i % 14, i / 14 % 6, i / 84);
-        let at = [f64::from(x) * 0.27 - 1.75, f64::from(y) * 0.45 - 0.6, f64::from(z) * 0.3 - 1.3];
+        let at = [
+            f64::from(x) * 0.27 - 1.75,
+            f64::from(y) * 0.45 - 0.6,
+            f64::from(z) * 0.3 - 1.3,
+        ];
         things.push((1, upright(at, 0.001)));
     }
     let mut subject = subject(&[shell, brick, lamp], things, NOON)?;

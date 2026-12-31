@@ -6,8 +6,11 @@
 //!   as many of them to their next surface as fit its time.
 //! - A [`Renderer`] keeps a thread that gives a [`Tracer`] all it needs, for whoever draws a window on the same card.
 //!
+//! [`judge`] compares pictures.
+//!
 //! The programs are in `shaders`: `bounce.slang` is what happens at a surface, `rays.slang` and `walk.slang` find it.
 
+pub mod judge;
 mod material;
 mod pace;
 mod paths;
@@ -25,5 +28,5 @@ pub use material::{Instructions, Look, Material, NITS, Noise, OpenPbr, Principle
 pub use programs::Lay;
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
 pub use subject::{Form, Kind, Rows, Subject, Sun, Thing, View};
-pub use surface::{EXACT, Spot, Surface, Way};
+pub use surface::{ONLY_WAY, Spot, Surface, Way};
 pub use tracer::{Done, Given, Limits, Load, Quality, Saved, Tracer};

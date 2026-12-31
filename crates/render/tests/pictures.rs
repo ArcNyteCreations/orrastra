@@ -17,7 +17,6 @@ const SMALL: Limits = Limits {
     paths: 1 << 14,
     in_line: 3,
     work: 4.0,
-    at_once: 1,
     fixed: Some([6000, 6000]),
     page: 1 << 20,
     own_walk: false,
@@ -111,7 +110,6 @@ fn the_same_picture_whatever_the_works_are_like() {
                     ..SMALL
                 },
             ),
-            ("three bounces at once", Limits { at_once: 3, ..SMALL }),
             ("pages of seven things", Limits { page: 7, ..SMALL }),
             (
                 "our own walk",
@@ -226,7 +224,10 @@ fn light_is_neither_lost_nor_made() {
     let (mut subject, view) = trials::yard().unwrap();
     subject.sun = None;
     subject.sky = [1.0; 3];
-    subject.materials.iter_mut().for_each(|m| m.color = [1.0; 3]);
+    subject
+        .materials
+        .iter_mut()
+        .for_each(|m| *m = Material::plain([1.0; 3]));
     let mut tracer = Tracer::new(&card, SMALL).unwrap();
     tracer.ready().unwrap();
     let many = Quality {
@@ -239,7 +240,7 @@ fn light_is_neither_lost_nor_made() {
     assert!((mean - 1.0).abs() < 0.003, "{mean}");
 
     let floor = recipe(&[(block([500.0, 500.0, 5.0]), orrastra_field::Join::Add)]);
-    let subject = Subject {
+    let mut subject = Subject {
         forms: vec![Arc::new(Form::recipe(&floor, 4).unwrap().unwrap())],
         things: vec![Thing {
             form: 0,
@@ -247,9 +248,7 @@ fn light_is_neither_lost_nor_made() {
             material: 0,
             id: 7,
         }],
-        materials: vec![Material {
-            color: [0.5, 0.25, 0.0],
-        }],
+        materials: vec![Material::plain([0.5, 0.25, 0.0])],
         sun: Some(Sun {
             to: [0.6, 0.0, 0.8],
             light: [2.0; 3],
@@ -274,6 +273,25 @@ fn light_is_neither_lost_nor_made() {
             .iter()
             .all(|g| g.thing == 7 && (g.depth - 4.5).abs() < 0.1)
     );
+
+    // A sun so wide that many paths run into it by themselves: both ways to find it together give its light once, whether a floor is asked
+    // or the camera looks into it.
+    let sun = subject.sun.as_mut().unwrap();
+    sun.wide = 60.0;
+    let to = [sun.to[0] * 10.0, 0.0, 5.0 + sun.to[2] * 10.0];
+    let mean_of = |tracer: &mut Tracer, view: &View| {
+        tracer
+            .begin(&subject, false, view, [32, 32], quality(64), None)
+            .unwrap();
+        let all = light(tracer);
+        all.iter().map(|p| p[0]).sum::<f32>() / all.len() as f32
+    };
+    let mean = mean_of(&mut tracer, &view);
+    let wants = 0.5 * (2.0 * 0.8 / std::f32::consts::PI + 0.3);
+    assert!((mean - wants).abs() < 0.003, "{mean}, not {wants}");
+    let mean = mean_of(&mut tracer, &look([0.0, 0.0, 5.0], to, 0.2));
+    let wants = 2.0 / (std::f32::consts::PI * 0.25) + 0.3;
+    assert!((mean - wants).abs() < 0.003, "{mean}, not {wants}");
     assert_eq!(card.mistakes(), 0);
 }
 
@@ -323,7 +341,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     material: 0,
                     id: 0,
                 }],
-                materials: vec![Material { color: [0.8; 3] }],
+                materials: vec![Material::plain([0.8; 3])],
                 sun: Some(Sun {
                     to: [0.3, -sin + 0.2 * cos, cos + 0.2 * sin],
                     light: [1.0; 3],
@@ -389,6 +407,12 @@ fn the_thread_goes_on_when_the_card_is_lost() {
     let whole = pixels(&wait(renderer.render(order(8))), &first);
     let few = pixels(&wait(renderer.render(order(1))), &first);
     assert!(few != whole);
+
+    // out of time long before all its samples are in, it ends with whole ones
+    let mut short = order(1 << 17);
+    short.quality.time = Some(std::time::Duration::from_millis(300));
+    let stopped = wait(renderer.render(short)).samples;
+    assert!(stopped > 0.0 && stopped < 1e5, "{stopped}");
 
     // lost in the middle of it
     let number = renderer.render(order(8));

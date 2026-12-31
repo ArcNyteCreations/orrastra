@@ -166,7 +166,10 @@ pub fn wood(offset: f32) -> Material {
     let i = &mut m.instructions;
     let place = i.place();
     let wave = i.noise(place, &noise([0.8, 4.0, 4.0], 3, offset));
-    let (y, z) = (i.times(place.part(1), place.part(1)), i.times(place.part(2), place.part(2)));
+    let (y, z) = (
+        i.times(place.part(1), place.part(1)),
+        i.times(place.part(2), place.part(2)),
+    );
     let (far, half, much) = (i.plus(y, z), i.number(0.5), i.number(0.03));
     let far = i.power(far, half);
     let wave = i.times(wave, much);

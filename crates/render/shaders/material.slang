@@ -4,28 +4,47 @@
 // src/surface.rs does the same on the processor, says which layers there are and where the formulas come from, and a test holds the two to
 // each other. Whoever changes one changes both. The formulas are those of Blender's Cycles (Apache-2.0, Blender Foundation).
 module material;
-import subject;
+import shapes;
 import values;
 
 public static const float PI = 3.14159265;
+
+// What all materials share.
+public struct Materials
+{
+    public Material* all;
+    public float* tables;        // src/tables.rs
+};
 
 // The place on a surface that is asked.
 public struct Spot
 {
     public float3 at;            // in the world
     public float3 own;           // in the form's own space
-    public float3 up;            // off the surface, on the side the path came from
-    public float3 eye;           // back to where the path came from
-    public float wide;           // how much of the surface the path sees
+    public float3 up;            // off the surface, on the side the ray came from
+    public bool inside;          // that side is the inside: what the shape itself faces is then -up
+    public float3 eye;           // back to where the ray came from
+    public float wide;           // how much of the surface the ray sees
+    public float off;            // how far from it a ray has to start, not to meet the same place again
+    public float time;           // in the shutter, 0 to 1
+    public bool seen;            // by the camera itself, not by way of another surface
+    public Met met;              // which thing, box or triangle, and step it is
     public uint material;
-    public uint thing;
-    public float time;
-    public bool inside;          // the path came from inside the thing
-    public bool first;           // it is the camera's own ray
 };
 
-// The chance of a way that no lamp could have asked for: a mirror's.
-public static const float EXACT = 1.0e30;
+// The one place that knows whose material a hit has.
+public uint material_of(Shapes* s, Met met) { return s.things[met.thing].material; }
+
+// Where a ray starts that leaves this way: on the side it leaves on.
+public float3 start_of(Spot spot, float3 to) { return spot.at + spot.up * (dot(spot.up, to) >= 0.0 ? spot.off : -spot.off); }
+
+// The chance of a way that is the only one, as in a mirror or through clear glass, or toward a lamp without size. `gives` answers nothing
+// for a way that only `goes_on` can find: no lamp that is asked shines along it, and what the path meets there counts whole.
+public static const float ONLY_WAY = 1.0e30;
+
+// Two ways to find the same light, one that took it with this chance and another that would have with that: the part that is counted here.
+public float weigh(float chance, float other) { return chance >= ONLY_WAY ? 1.0 : chance / max(chance + other, 1.0e-30); }
+
 static const float SHARP = 3.0e-4;
 static const float MOST_LIGHT = 1.0e12;
 
@@ -314,7 +333,7 @@ public struct Surface
     public float* tables;
     public float3 n;
     public float3 open, glow;
-    public float3 color; public float rough;  // for whoever wants to know what it looks like
+    public float3 color, shining; public float rough;   // for `given_of`
     public float3 sheen; public Facets sheen_frame; public float2 sheen_bend;
     public float3 coat; public Facets coat_facets; public float coat_ior;
     public Facets facets;
@@ -381,13 +400,13 @@ float3 bumped(Spot spot, float3 slope)
     return lifted(spot.up, spot.eye, spot.inside ? -n : n);
 }
 
-public Surface surface_at(Subject* s, Spot spot)
+public Surface surface_at(Shapes* s, Materials* all, Spot spot)
 {
-    Material* m = s.materials + spot.material;
-    Axes axes = axes_of(thing_at(s, spot.thing, spot.time));
+    Material* m = all.all + spot.material;
+    Axes axes = axes_of(thing_at(s, spot.met.thing, spot.time));
     Here here = here_of(axes, spot);
     work_out(m, here, false);
-    float* t = m.tables;
+    float* t = all.tables;
     bool open_pbr = (m.flags & OPEN_PBR) != 0, thin = (m.flags & THIN) != 0;
     Surface o = {};
     o.tables = t;
@@ -404,7 +423,7 @@ public Surface surface_at(Subject* s, Spot spot)
     tangent = tangent * cos(turned) + cross(o.n, tangent) * sin(turned);
 
     // the top layers. `left` is the light that gets below them
-    float3 left = (m.flags & HIDDEN_BACK) != 0 && spot.inside && spot.first ? 0.0 : share(m, ALPHA);
+    float3 left = (m.flags & HIDDEN_BACK) != 0 && spot.inside && spot.seen ? 0.0 : share(m, ALPHA);
     o.open = 1.0 - left;
     float coat = share(m, COAT), fuzz = share(m, SHEEN);
     if (fuzz > 0.0)
@@ -478,7 +497,6 @@ public Surface surface_at(Subject* s, Spot spot)
     o.facets = frame_of(o.n, tangent, alpha);
     float c = clamp(dot(o.n, eye), 1.0e-4, 1.0);
     o.film = { share(m, THIN_FILM), number(m, THIN_FILM_THICKNESS, 0.0, 1.0e5), number(m, THIN_FILM_IOR, 1.0e-3, 100.0) };
-    o.color = lerp(base, under_color, under * (1.0 - metallic) * (1.0 - through));
 
     if (metallic > 0.0)
     {
@@ -538,15 +556,19 @@ public Surface surface_at(Subject* s, Spot spot)
     // how often a path goes each way: by how much light it is likely to bring
     float3 f = clear(t, o.glass_film, c, or_one(o.glass_ior), o.glass_f0), f_on = 1.0 - f;
     if (!o.facets.sharp()) { f = clamp(f, 0.1, 0.9); f_on = clamp(f_on, 0.1, 0.9); }
-    o.parts[SHEEN_PART] = mean(o.sheen);
-    o.parts[COAT_PART] = mean(o.coat) * dielectric(coat_cos, or_one(o.coat_ior)).x;
-    o.parts[SHINE_PART] = mean(o.metal * metals(t, o.film, c, o.metal_f0, o.metal_bend)) + mean(o.glass_off * f) + mean(o.pane)
-        + mean(o.shine * clear(t, o.film, c, or_one(o.shine_ior), o.shine_f0));
-    o.parts[GLASS_PART] = mean(o.glass_through * f_on);
+    float3 fuzzy = o.sheen, coated = o.coat * dielectric(coat_cos, or_one(o.coat_ior)).x, glassy = o.glass_through * f_on;
+    float3 shining = o.metal * metals(t, o.film, c, o.metal_f0, o.metal_bend) + o.glass_off * f + o.pane
+        + o.shine * clear(t, o.film, c, or_one(o.shine_ior), o.shine_f0);
+    o.parts[SHEEN_PART] = mean(fuzzy);
+    o.parts[COAT_PART] = mean(coated);
+    o.parts[SHINE_PART] = mean(shining);
+    o.parts[GLASS_PART] = mean(glassy);
     o.parts[PANE_PART] = mean(o.behind);
     o.parts[FLAT_PART] = mean(o.flat_);
     o.parts[FLAT_BEHIND_PART] = mean(o.flat_behind);
     o.parts[OPEN_PART] = mean(o.open);
+    o.color = fuzzy + o.flat_ + o.flat_behind;
+    o.shining = coated + shining + glassy + o.behind + o.open;
     float sum = 0.0;
     for (uint k = 0; k < PARTS; k++) sum += o.parts[k];
     for (uint k = 0; k < PARTS; k++) o.parts[k] = sum > 0.0 ? o.parts[k] / sum : 0.0;
@@ -667,18 +689,21 @@ public Light gives(Surface m, Spot spot, float3 to)
     return { sum, chance };
 }
 
-// Its own light.
-public float3 glows(Surface m) { return m.glow; }
+// The light it gives by itself toward the eye.
+public float3 glows(Surface m, Spot spot) { return m.glow; }
 
-// What it looks like, for whoever clears a picture of grain: its color and its roughness.
-public float4 looks_like(Surface m) { return { m.color, m.rough }; }
+// What is given out for the pixel: of white light, what comes back by scattering and as in a mirror or through it, and how rough it is, 0
+// to 1.
+public struct Looks { public float3 color, shine; public float rough; };
+
+public Looks given_of(Surface m, Spot spot) { return { m.color, m.shining, m.rough }; }
 
 // A way for the path to go on.
 public struct Way
 {
     public float3 to;
     public float3 share;         // of the light from there that goes on to the eye, divided by the chance of the way. 0: there is none
-    public float chance;         // as above. EXACT when no lamp could have found it
+    public float chance;         // as above. ONLY_WAY when no lamp could have found it
     public bool straight;        // it is not a new way: the path goes on as if nothing was there
 };
 
@@ -688,7 +713,7 @@ float3 evenly(float2 u) { float r = sqrt(u.x), around = 2.0 * PI * u.y; return {
 // `which` chooses among the parts of a material.
 public Way goes_on(Surface m, Spot spot, float2 u, float which)
 {
-    Way none = { spot.up, 0.0, EXACT, false };
+    Way none = { spot.up, 0.0, ONLY_WAY, false };
     uint part = PARTS;
     for (uint k = 0; k < PARTS; k++)
     {
@@ -699,7 +724,7 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     }
     if (part == PARTS) return none;
     float p = m.parts[part];
-    if (part == OPEN_PART) return { -spot.eye, m.open / p, EXACT, true };
+    if (part == OPEN_PART) return { -spot.eye, m.open / p, ONLY_WAY, true };
     bool behind = part == GLASS_PART || part == PANE_PART || part == FLAT_BEHIND_PART;
     bool sharp = false;
     float3 to, share = 0.0;
@@ -739,20 +764,24 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     }
     // a facet can send light to the wrong side, where another part would answer for it
     if (behind != (dot(spot.up, to) < 0.0)) return none;
-    if (sharp) return { to, share / p, EXACT, false };
+    if (sharp) return { to, share / p, ONLY_WAY, false };
     Light g = gives(m, spot, to);
     if (g.chance <= 0.0) return none;
     return { to, g.light / g.chance, g.chance, false };
 }
 
-// How much of light goes straight through it, as if it was not there. 0: it is solid.
-public float3 lets_through(Subject* s, Spot spot, bool shadow)
+// Shadows go through what is cut out or thin and clear, and take on its color. A walk asks the first of these at each thing in a shadow's
+// way, so it must cost no more than a look at the material. When it says no, `lets_through` is asked at one surface after the other: what
+// part of the light goes on.
+public bool is_solid(Materials* all, uint material) { return (all.all[material].flags & (OPEN_SHADOWS | HIDDEN_BACK_SHADOWS)) == 0; }
+
+public float3 lets_through(Shapes* s, Materials* all, Spot spot)
 {
-    Material* m = s.materials + spot.material;
-    if ((m.flags & (shadow ? HIDDEN_BACK_SHADOWS : HIDDEN_BACK)) != 0 && spot.inside && (shadow || spot.first)) return 1.0;
-    if ((m.flags & (shadow ? OPEN_SHADOWS : OPEN)) == 0) return 0.0;
-    // clear thin glass has layers above it that take of the light
-    if ((m.flags & THIN) != 0 && (m.instructions_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at(s, spot).open;
-    work_out(m, here_of(axes_of(thing_at(s, spot.thing, spot.time)), spot), true);
+    Material* m = all.all + spot.material;
+    if ((m.flags & HIDDEN_BACK_SHADOWS) != 0 && spot.inside) return 1.0;
+    if ((m.flags & OPEN_SHADOWS) == 0) return 0.0;
+    // clear thin glass has layers above it that take of the light. For all else only the few instructions that say how open it is count
+    if ((m.flags & THIN) != 0 && (m.instructions_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at(s, all, spot).open;
+    work_out(m, here_of(axes_of(thing_at(s, spot.met.thing, spot.time)), spot), true);
     return 1.0 - alpha_of(m);
 }

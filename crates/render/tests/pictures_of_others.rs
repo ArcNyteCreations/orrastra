@@ -133,7 +133,7 @@ fn spot(pixel: usize, front: bool) -> Spot {
         eye: way.map(|w| -w),
         wide: 1.0e-4,
         inside: !front,
-        first: true,
+        seen: true,
     }
 }
 

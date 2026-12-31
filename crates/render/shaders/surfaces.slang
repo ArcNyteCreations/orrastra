@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the surfaces answer on the card, for tests: src/surface.rs has to answer the same.
+import shapes;
 import subject;
 import material;
 
@@ -28,9 +29,18 @@ void ask(uint i : SV_DispatchThreadID)
 {
     if (i >= asks.many) return;
     Question q = asks.questions[i];
-    Spot spot = { 0.0, q.own, q.up, q.eye, q.wide, q.material, 0, 0.0, q.inside != 0, true };
-    Surface m = surface_at(asks.subject, spot);
+    Subject* s = asks.subject;
+    Spot spot = {};
+    spot.own = q.own;
+    spot.up = q.up;
+    spot.inside = q.inside != 0;
+    spot.eye = q.eye;
+    spot.wide = q.wide;
+    spot.seen = true;
+    spot.material = q.material;
+    Surface m = surface_at(&s.shapes, s.materials, spot);
     Light light = gives(m, spot, q.to);
     Way way = goes_on(m, spot, q.u, q.which);
-    asks.answers[i] = { light.light, light.chance, way.to, way.chance, way.share, uint(way.straight), lets_through(asks.subject, spot, false), glows(m) };
+    spot.seen = false;
+    asks.answers[i] = { light.light, light.chance, way.to, way.chance, way.share, uint(way.straight), lets_through(&s.shapes, s.materials, spot), glows(m, spot) };
 }
