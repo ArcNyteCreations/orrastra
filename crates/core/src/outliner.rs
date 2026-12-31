@@ -299,7 +299,7 @@ fn of_collections(scene: &Scene) -> Vec<(Name, Arc<Collection>)> {
     all.into_iter().map(|(id, c)| (id.clone(), c.clone())).collect()
 }
 
-fn of_lights(scene: &Scene) -> Vec<Name> {
+pub fn of_lights(scene: &Scene) -> Vec<Name> {
     let lights = scene.top("lighting").and_then(|l| match l {
         Value::Map(l) => l.get("lights")?.list(),
         _ => None,

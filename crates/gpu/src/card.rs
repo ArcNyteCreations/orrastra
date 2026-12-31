@@ -42,6 +42,7 @@ pub struct Card {
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
     pub(crate) rays: Option<khr::acceleration_structure::Device>, // where it has ray hardware
     pub(crate) rays_even: u64, // what the room beside a tree that is being built is lined up to
+    says_room: bool,          // its driver tells how much memory is free
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
     pub(crate) kept: Kept,
@@ -132,6 +133,7 @@ impl Card {
             tells,
             ticks,
             asks,
+            says_room,
         }) = found
         else {
             bail!("Orrastra needs a graphics card with Vulkan 1.3. Install the newest driver for your graphics card");
@@ -152,6 +154,9 @@ impl Card {
         }
         if asks {
             extensions.extend(ASKS.map(CStr::as_ptr));
+        }
+        if says_room {
+            extensions.push(ext::memory_budget::NAME.as_ptr());
         }
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
@@ -229,6 +234,7 @@ impl Card {
             tick: ticks.then_some(is.limits.timestamp_period),
             rays,
             rays_even,
+            says_room,
             memory: Mutex::new(Some(memory)),
             table,
             kept: Kept::default(),
@@ -423,6 +429,28 @@ impl Card {
         self.clear();
         let memory = lock(&self.memory);
         memory.as_ref().map_or(0, |m| m.generate_report().total_allocated_bytes)
+    }
+
+    /// Bytes that still fit on the card, as its driver sees it: it knows what other programs hold. Without such a driver, what is
+    /// left when nobody else has any.
+    pub fn memory_free(&self) -> u64 {
+        let mut now = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+        let mut all = vk::PhysicalDeviceMemoryProperties2::default();
+        if self.says_room {
+            all = all.push_next(&mut now);
+        }
+        // SAFETY: only asks; the driver has the extension when `now` is asked for.
+        unsafe { (self.vulkan.instance).get_physical_device_memory_properties2(self.physical, &mut all) };
+        let heaps = all.memory_properties.memory_heaps_as_slice().to_vec();
+        let own = heaps.iter().enumerate();
+        let own = own.filter(|(_, heap)| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL));
+        let Some((i, heap)) = own.max_by_key(|(_, heap)| heap.size) else {
+            return 0;
+        };
+        match self.says_room {
+            true => now.heap_budget[i].min(heap.size).saturating_sub(now.heap_usage[i]),
+            false => heap.size.saturating_sub(self.memory_used()),
+        }
     }
 
     /// An image that was just made, to be brought into its layout before the next work starts.
@@ -787,6 +815,7 @@ struct Found {
     tells: bool,
     ticks: bool,
     asks: bool,
+    says_room: bool,
 }
 
 type Features = (
@@ -926,6 +955,7 @@ fn best(instance: &ash::Instance, shows: bool, wanted: &str) -> Result<(Option<F
                 tells: known && numbers.present_id == vk::TRUE && waits.present_wait == vk::TRUE,
                 ticks: families[family].timestamp_valid_bits > 0,
                 asks: asks && trees.acceleration_structure == vk::TRUE && queries.ray_query == vk::TRUE,
+                says_room: has(ext::memory_budget::NAME),
             });
         }
     }

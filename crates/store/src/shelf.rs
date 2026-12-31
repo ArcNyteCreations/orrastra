@@ -7,8 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 
@@ -31,6 +32,8 @@ struct Inner {
     writer: Mutex<Writer>,
     index: Mutex<Index>,
     held: Mutex<Option<File>>,
+    /// What it takes on the disk, as far as it was seen.
+    long: AtomicU64,
 }
 
 #[derive(Default)]
@@ -79,6 +82,7 @@ impl Shelf {
             writer: Mutex::default(),
             index: Mutex::default(),
             held: Mutex::default(),
+            long: AtomicU64::new(0),
         }))
     }
 
@@ -94,10 +98,16 @@ impl Shelf {
         }
     }
 
-    /// Whether there is something kept in this folder, and nobody has it open.
-    pub fn is_left(folder: &Path) -> bool {
+    /// Whether there is something kept in this folder, and nobody has it open, nor had `young` ago: whoever clears a folder lets
+    /// go of it for a moment, see [`Shelf::clear_but`].
+    pub fn is_left(folder: &Path, young: Duration) -> bool {
         let held = OpenOptions::new().write(true).open(folder.join(HELD));
-        held.is_ok_and(|held| held.try_lock().is_ok())
+        let is_old = |held: &File| {
+            let touched = held.metadata().and_then(|about| about.modified());
+            touched.is_ok_and(|at| at.elapsed().is_ok_and(|ago| ago >= young))
+        };
+        // the lock first: who clears sets the time and then lets go, so an old time read before could no longer hold
+        held.is_ok_and(|held| held.try_lock().is_ok() && is_old(&held))
     }
 
     fn lock_file(&self) -> io::Result<File> {
@@ -117,6 +127,8 @@ impl Shelf {
             Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
             Err(e) => return Err(e.into()),
         };
+        let long = all.iter().filter_map(|path| Some(fs::metadata(path).ok()?.len())).sum();
+        self.0.long.store(long, Ordering::Relaxed);
         let own = lock(&self.0.writer).name.clone();
         let is_own =
             |path: &Path| !own.is_empty() && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&own));
@@ -246,6 +258,7 @@ impl Shelf {
         }
         let (file, end) = writer.now.as_mut().expect("just begun");
         let place = pack_file::write_block(file, *end, sum, bytes.len() as u64, &stored)?;
+        self.0.long.fetch_add(place.end() - *end, Ordering::Relaxed);
         *end = place.end();
         let kept = Kept {
             file: file.clone(),
@@ -285,6 +298,11 @@ impl Shelf {
         OpenOptions::new().append(true).create(true).open(log)?.sync_all()?;
         writer.fresh = false;
         Ok(())
+    }
+
+    /// What it took on the disk when it was looked at last. Takes no time.
+    pub fn long(&self) -> u64 {
+        self.0.long.load(Ordering::Relaxed)
     }
 
     /// What it takes on the disk.
@@ -333,8 +351,10 @@ impl Shelf {
         if !self.0.folder.is_dir() {
             return Ok(());
         }
-        drop(held.take());
+        // from here to the end nobody may hold it for moments: the time on the file says that somebody is there
         let alone = self.lock_file()?;
+        let _ = alone.set_modified(SystemTime::now());
+        drop(held.take());
         // a process that simulated for us may need a moment to end
         let until = Instant::now() + Duration::from_secs(1);
         let is_held = loop {
@@ -353,6 +373,7 @@ impl Shelf {
             );
         }
         let did = self.clear(keep);
+        let _ = alone.set_modified(SystemTime::now());
         drop(alone);
         *held = self.lock_file().ok().filter(|file| file.lock_shared().is_ok());
         did
@@ -394,6 +415,7 @@ impl Shelf {
         let new = std::mem::take(&mut *lock(&new.0.index));
         *lock(&self.0.index) = new;
         *lock(&self.0.writer) = Writer::default();
+        self.0.long.store(self.bytes(), Ordering::Relaxed);
         Ok(())
     }
 }
@@ -532,6 +554,9 @@ mod tests {
         pack_file::write_at(&OpenOptions::new().write(true).open(pack).unwrap(), &[9, 9, 9], at).unwrap();
         let other = Shelf::new(&there);
         other.look().unwrap();
+        let long = |path: &PathBuf| fs::metadata(path).unwrap().len();
+        let on_disk: u64 = pack_file::packs(&there).unwrap().iter().map(long).sum();
+        assert!(other.long() >= on_disk, "a person is told what they take");
         for (i, (_, sum, bytes)) in all.iter().enumerate() {
             assert_eq!(read(&other, sum).as_ref() == Some(bytes), i != 2);
         }
@@ -555,5 +580,49 @@ mod tests {
         );
         reader.look().unwrap();
         assert!(read(&reader, &all[0].1).is_some(), "the other folder has its own");
+    }
+    /// Clearing lets go of the folder for a moment. Another Orrastra that looks for folders left behind right then would delete it.
+    #[test]
+    fn a_folder_that_was_just_cleared_is_not_left_behind() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("frames");
+        fs::create_dir(&folder).unwrap();
+        let shelf = Shelf::new(&folder);
+        shelf.look().unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(3600);
+        shelf.lock_file().unwrap().set_modified(long_ago).unwrap();
+        shelf.clear_but(&[]).unwrap();
+        drop(shelf);
+        assert!(!Shelf::is_left(&folder, Duration::from_secs(60)));
+        assert!(Shelf::is_left(&folder, Duration::ZERO));
+    }
+
+    #[test]
+    fn a_folder_is_never_left_behind_while_it_is_being_cleared() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("frames");
+        fs::create_dir(&folder).unwrap();
+        let shelf = Shelf::new(&folder);
+        shelf.look().unwrap();
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let another = scope.spawn(|| {
+                let mut taken = 0;
+                while !done.load(Ordering::Acquire) {
+                    taken += usize::from(Shelf::is_left(&folder, Duration::from_secs(60)));
+                    std::thread::yield_now();
+                }
+                taken
+            });
+            let until = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < until {
+                let long_ago = SystemTime::now() - Duration::from_secs(90_000);
+                shelf.lock_file().unwrap().set_modified(long_ago).unwrap();
+                shelf.clear_but(&[]).unwrap();
+            }
+            done.store(true, Ordering::Release);
+            assert_eq!(another.join().unwrap(), 0);
+        });
     }
 }

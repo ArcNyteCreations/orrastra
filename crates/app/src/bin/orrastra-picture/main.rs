@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_color::{Check, Colors, Grade, Output, View, view, views};
-use orrastra_core::{Desk, Folders, Start, Urgency, hall};
+use orrastra_core::{Desk, Folders, Job, Start, Urgency, hall};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Time;
 use orrastra_render::trials::look;
@@ -188,6 +188,13 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
         }
         None => hall(),
     };
+    let grade = scene.grade();
+    if let Some(name) = scene.unknown_view() {
+        println!(
+            "This scene was made with the view {name}, which this Orrastra doesn't have. It is shown as {}",
+            grade.view.name
+        );
+    }
     let time = Time::first(&scene);
     let engine = desk.engine();
     engine.want("picture", 1, &scene, time, Urgency::View, move |scene| {
@@ -200,19 +207,30 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
         }
         std::thread::sleep(Duration::from_millis(2));
     };
-    let parts = Parts::of(&scene, 1, time, &results, &Surfaces::default(), &Parts::default(), None)?;
+    let (send, made) = std::sync::mpsc::channel();
+    let engine = engine.clone();
+    let work = move |job: &Arc<Job>| {
+        let bench = engine.bench(job);
+        Parts::of(
+            &scene,
+            1,
+            time,
+            &results,
+            &Surfaces::default(),
+            &Parts::default(),
+            &bench,
+        )
+    };
+    let after = move |made| drop(send.send(made));
+    desk.jobs()
+        .start("picture", "Making a picture", Urgency::View, work, after);
+    let parts = made.recv()??;
     let subject = Subject {
         sun: Some(SUN),
         sky: [0.5, 0.6, 0.8],
         ..parts.subject()
     };
-    if let Some(name) = scene.unknown_view() {
-        println!(
-            "This scene was made with the view {name}, which this Orrastra doesn't have. It is shown as {}",
-            scene.grade().view.name
-        );
-    }
-    Ok((subject, scene.grade()))
+    Ok((subject, grade))
 }
 
 fn picture(asked: &Asked) -> Result<()> {

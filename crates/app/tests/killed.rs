@@ -65,7 +65,8 @@ fn kill_once(wait: Duration) {
     };
     // a slow machine can get no picture of the drag, so ask for what it did, not for how far the trial is
     let drags = || !said().is_empty() && journals(home.path()).contains("\"step\": ");
-    for _ in 0..1200 {
+    // GitHub's slow machines once took over a minute to get there, three programs side by side
+    for _ in 0..4800 {
         if drags() {
             break;
         }

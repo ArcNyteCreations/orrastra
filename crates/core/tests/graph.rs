@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The commands of the node editor: a graph changes as a person expects, and gives what it gave.
 
-use orrastra_core::{Args, Canvas, CardKind, Edit, Jobs, State, Urgency, change, command};
+use orrastra_core::{Adding, Args, Canvas, CardKind, Edit, Jobs, State, Urgency, adding, change, command};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Budget;
 
@@ -344,4 +344,126 @@ fn a_canvas_that_goes_on_from_the_last_is_the_same() {
         }
     }
     assert!(quick >= 10, "{quick} times only what changed was looked at");
+}
+
+#[test]
+fn a_bake_is_kept_for_what_is_left_and_freed_by_either_end() {
+    let text = r#"{"format": "orrun", "version": 69, "graph": {"nodes": {
+        "start": {"type": "sim_begin"}, "step": {"type": "particle_step"}, "end": {"type": "sim_end"}},
+        "links": [{"from": "step", "out": "geometry", "to": "end", "in": "geometry"},
+        {"from": "start", "out": "zone", "to": "end", "in": "zone"}]}}"#;
+    let mut edit = Edit::new(State {
+        scene: Scene::read(text).unwrap(),
+        ..State::default()
+    });
+    let bakes = |ends: &[&str]| Value::Map(ends.iter().map(|end| ((*end).into(), "ab".into())).collect());
+    let baked = |edit: &Edit| {
+        edit.state
+            .scene
+            .nodes()
+            .get("end")
+            .unwrap()
+            .all()
+            .get("baked")
+            .is_some()
+    };
+    refused(&edit, "keep_bakes", args([("bakes", bakes(&["gone"]))]));
+    for by in ["start", "end"] {
+        go(&mut edit, "keep_bakes", args([("bakes", bakes(&["gone", "end"]))]));
+        assert!(baked(&edit));
+        refused(&edit, "free_bake", args([("nodes", "step".into())]));
+        go(&mut edit, "free_bake", args([("nodes", by.into())]));
+        assert!(!baked(&edit), "{by}");
+    }
+}
+
+/// Its wires would go in a circle, and what it shows would be gone.
+#[test]
+fn an_asset_is_not_made_around_a_node_that_stays_outside() {
+    let mut edit = scene();
+    go(&mut edit, "group_nodes", args([("nodes", "join,last".into())]));
+    let name = || args([("name", "Around".into())]);
+    let why = refused(&edit, "create_asset", name());
+    assert!(why.contains(edit.state.scene.title("mesh").as_str()), "{why}");
+    let group = Value::Text(edit.state.nodes[0].clone());
+    go(&mut edit, "ungroup_nodes", args([("nodes", group)]));
+    go(&mut edit, "group_nodes", args([("nodes", "join,mesh,last".into())]));
+    go(&mut edit, "create_asset", name());
+}
+
+/// "Add Bevel Edges" made a node that nothing was wired into, and the picked cube stayed as it was.
+#[test]
+fn a_step_goes_between_an_object_and_its_shape() {
+    let mut edit = Edit::new(State::default());
+    let kind = |edit: &Edit| {
+        let object = edit
+            .state
+            .scene
+            .objects()
+            .get(edit.state.active.as_ref().unwrap())
+            .unwrap();
+        let node = object.node().unwrap();
+        edit.state.scene.nodes().get(node).unwrap().kind.to_string()
+    };
+    let of = |kind: &str| args([("type", kind.into())]);
+    assert_eq!(adding(&edit.state, "field_edge_bevel"), Adding::Loose);
+    go(&mut edit, "add_cube", args([]));
+    let label = edit.state.scene.title(&edit.state.nodes[0]);
+    assert_eq!(adding(&edit.state, "field_edge_bevel"), Adding::Step);
+    go(&mut edit, "add_step", of("field_edge_bevel"));
+    assert_eq!(kind(&edit), "field_edge_bevel");
+    assert_eq!(wires(&edit), [format!("{label}.field Bevel Edges.field")]);
+    // points can't be made of a solid just so: it says what is missing
+    let why = refused(&edit, "add_step", of("scatter"));
+    assert!(
+        why.ends_with("is a solid, and Distribute Points on Faces takes points and faces. Add Shape to Mesh first"),
+        "{why}"
+    );
+    let why = refused(&edit, "add_step", of("particle_step"));
+    assert!(why.contains("inside a simulation"), "{why}");
+    // one that shares the shape shows the step too
+    go(&mut edit, "duplicate_linked", args([]));
+    go(&mut edit, "add_step", of("field_transform"));
+    let shown: Vec<_> = edit
+        .state
+        .scene
+        .objects()
+        .iter()
+        .map(|(_, o)| o.node().cloned())
+        .collect();
+    assert!(shown.len() == 2 && shown[0] == shown[1]);
+
+    // a simulation, from nothing and without the node editor
+    assert_eq!(adding(&edit.state, "grid"), Adding::Object);
+    go(&mut edit, "add_object", of("grid"));
+    let object = edit.state.active.clone().unwrap();
+    let zone = [("kind", "simulation".into()), ("object", Value::Text(object))];
+    go(&mut edit, "create_zone", args(zone));
+    assert_eq!(kind(&edit), "sim_end");
+    go(&mut edit, "add_step", of("particle_step"));
+    assert_eq!(kind(&edit), "sim_end");
+    let all = wires(&edit);
+    for wire in [
+        "Grid.geometry Simulation.geometry",
+        "Simulation.geometry Step Particles.geometry",
+        "Step Particles.geometry Simulation End.geometry",
+        "Simulation.zone Simulation End.zone",
+    ] {
+        assert!(all.iter().any(|w| w == wire), "{wire} is not in {all:?}");
+    }
+
+    // of a zone an object shows points and faces, so objects would be gone without a word
+    go(&mut edit, "add_object", of("grid"));
+    let object = Value::Text(edit.state.active.clone().unwrap());
+    let why = refused(&edit, "add_step", of("field_edge_bevel"));
+    assert!(
+        why.ends_with("is points and faces, and Bevel Edges takes a solid"),
+        "{why}"
+    );
+    go(&mut edit, "add_step", of("copy_to_points"));
+    for zone in ["each", "repeat", "simulation"] {
+        let args = args([("kind", zone.into()), ("object", object.clone())]);
+        let why = refused(&edit, "create_zone", args);
+        assert!(why.contains("is objects, and what an object shows of"), "{why}");
+    }
 }

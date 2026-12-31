@@ -193,9 +193,13 @@ impl Camera {
     /// place in the view.
     pub fn zoom(&mut self, held: V3, steps: f64) {
         let was = self.distance;
-        let now = (was * 0.87f64.powf(steps)).clamp(1e-5, 1e8);
-        self.distance = now;
-        self.target = std::array::from_fn(|i| held[i] + (self.target[i] - held[i]) * now / was);
+        self.come(0.87f64.powf(steps));
+        self.target = std::array::from_fn(|i| held[i] + (self.target[i] - held[i]) * self.distance / was);
+    }
+
+    /// Has its target so many times as far away, as near and as far as a view can look.
+    pub fn come(&mut self, times: f64) {
+        self.distance = (self.distance * times).clamp(1e-5, 1e8);
     }
 
     /// Goes ahead without turning, the point it turns about too, in meters along this way.

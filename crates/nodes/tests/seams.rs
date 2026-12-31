@@ -44,13 +44,19 @@ fn what_is_stretched_or_bent_and_then_thicker_has_no_hole() {
     let works = Works::new(4, 1 << 30, &[]);
     let mut scene = Scene::new();
     node(&mut scene, "box", "field_box", [("rotation", [35.0, 0.0, 0.0].into())]);
+    let all = ["stretched", "bent", "twisted", "tapered", "along"];
     let scale = ("scale", [0.4, 1.0, 1.9].into());
     node(&mut scene, "stretched", "field_stretch", [scale]);
     for (bent, mode) in [("bent", "bend"), ("twisted", "twist"), ("tapered", "taper")] {
         let settings = [("mode", mode.into()), ("angle", 110.0.into()), ("factor", 0.5.into())];
         node(&mut scene, bent, "field_simple_deform", settings);
     }
-    for made in ["stretched", "bent", "twisted", "tapered"] {
+    let points = "[[0, 0, 0], [0.2, 0, 0], [0.7, 0.7, 0.1], [1.4, 0.5, 0.3]]";
+    let settings = [("points", points.into()), ("type", "poly".into())];
+    node(&mut scene, "curve", "field_spline", settings);
+    node(&mut scene, "along", "field_curve_deform", []);
+    wire(&mut scene, "curve.field", "along.curve");
+    for made in all {
         let (thick, mesh) = (format!("{made} thick"), format!("{made} mesh"));
         node(&mut scene, &thick, "field_offset", [("amount", 0.1.into())]);
         node(&mut scene, &mesh, "field_to_mesh", [("resolution", 48.0.into())]);
@@ -58,7 +64,7 @@ fn what_is_stretched_or_bent_and_then_thicker_has_no_hole() {
         wire(&mut scene, &format!("{made}.field"), &format!("{thick}.field"));
         wire(&mut scene, &format!("{thick}.field"), &format!("{mesh}.field"));
     }
-    for made in ["stretched", "bent", "twisted", "tapered"] {
+    for made in all {
         no_hole(&works, &scene, &format!("{made} mesh"));
     }
 }

@@ -52,12 +52,14 @@ jobs:
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
-  # The program people download, built, looked at and tried out.
+  # The program people download, built, looked at and tried out. Making our own code fast takes most of the build, so a pull
+  # request does without (ci/quick.toml): its program is not for measuring speed. To get one that is, run this by hand
+  # ("Run workflow") for the branch.
   windows:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30  # main builds all of it when the outside code changes, up to 20 minutes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
@@ -87,7 +89,7 @@ jobs:
         run: ci/software-vulkan.ps1
       - name: Build
         id: build
-        run: cargo build --release --locked
+        run: cargo build --release --locked ${{ github.event_name == 'pull_request' && '--config ci/quick.toml' || '' }}
       - name: Open the window and look at it
         run: ci/see-window.ps1 target/release/orrastra.exe pictures
       - name: Gather the licences of everything inside
@@ -138,7 +140,7 @@ jobs:
           if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: orrastra-windows
+          name: orrastra-windows${{ github.event_name == 'pull_request' && '-not-for-speed' || '' }}
           path: dist
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

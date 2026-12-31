@@ -229,6 +229,21 @@ pub(crate) fn lengths_of([low, high]: [[f64; 3]; 2], unit: &Unit) -> String {
     format!("{x} × {y} × {z}")
 }
 
+/// What people know a choice as, where a file calls it otherwise.
+fn choice_name<'a>(all: &[Name], choice: &'a str) -> &'a str {
+    let joins = |c: &&str| all.iter().any(|a| **a == **c);
+    match choice {
+        // of shapes; layers of colors are subtracted
+        "subtract" if ["union", "intersect"].iter().all(joins) => "difference",
+        _ => choice,
+    }
+}
+
+/// 1 object, 2 objects
+pub(crate) fn counted(n: usize, what: &str) -> String {
+    format!("{} {what}{}", grouped(n as u64), if n == 1 { "" } else { "s" })
+}
+
 /// 1,234,567
 pub(crate) fn grouped(x: u64) -> String {
     let digits = x.to_string();
@@ -807,7 +822,7 @@ impl Inside {
             () => {
                 self.set(of, &ids, Value::List(values.into()), "set", None, true);
                 if locked > 0 {
-                    self.desk.tell(&format!("{locked} of these are locked and stay"), false);
+                    self.desk.note(&format!("{locked} of these are locked and stay"));
                 }
             }
         }
@@ -1447,7 +1462,7 @@ impl Inside {
                 let items: Vec<Item> = names
                     .iter()
                     .map(|c| Item {
-                        text: c,
+                        text: choice_name(names, c),
                         ..Item::default()
                     })
                     .collect();

@@ -558,8 +558,14 @@ impl Constraint {
         self.0.text("part").is_none_or(|p| p.is_empty()).then_some(target)
     }
 
+    /// A Lag or a Spring.
+    pub(crate) fn can_trail(&self) -> bool {
+        self.0.text("type").is_some_and(|t| matches!(&**t, "lag" | "spring"))
+    }
+
+    /// One that has time to.
     pub(crate) fn trails(&self) -> bool {
-        self.0.text("type").is_some_and(|t| matches!(&**t, "lag" | "spring")) && self.number("frames") > 1e-6
+        self.can_trail() && self.number("frames") > 1e-6
     }
 
     pub(crate) fn curve(&self) -> bool {

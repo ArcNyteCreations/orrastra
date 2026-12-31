@@ -491,13 +491,15 @@ impl Inside {
 
     fn broken_box(&mut self, ui: &mut Ui, whole: Rect, id: Id, broken: &Broken) {
         let older = &self.files.listed.get().older;
-        let text = wrapped(ui, &broken.why, WIDE - 28.0);
+        let title = format!("{} can't be opened", outside::file_name(&broken.path.to_string_lossy()));
+        // the reason begins with the same words
+        let why = broken.why.strip_prefix(&title).and_then(|rest| rest.strip_prefix(": "));
+        let text = wrapped(ui, why.unwrap_or(&broken.why), WIDE - 28.0);
         let tall = 124.0 + text.len() as f32 * 20.0 + lines(older.len()) * LINE;
         let area = middle(whole, WIDE, tall);
         let mut did = None;
         ui.above(area, |ui| {
-            let name = outside::file_name(&broken.path.to_string_lossy()).to_owned();
-            let mut inner = head(ui, area, &format!("{name} can't be opened"));
+            let mut inner = head(ui, area, &title);
             for line in &text {
                 ui.label(inner.top(20.0), line, Face::Plain, t::BODY, t::TEXT_SOFT);
             }

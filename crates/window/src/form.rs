@@ -111,7 +111,8 @@ impl Form {
     /// done stays done to the same things.
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
-            "new" | "among" => false,
+            // a place on the canvas is for scripts and the hand
+            "new" | "among" | "at" => false,
             id if self.given.contains(&id) => false,
             "objects" | "nodes" => !self.done && self.command.id != "rename",
             "object" | "to" | "node" | "source" | "target" | "collections" | "collection" | "inside" | "from"

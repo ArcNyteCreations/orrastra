@@ -267,6 +267,16 @@ impl Drag {
         self.last.at = to.at;
     }
 
+    /// The view looks from somewhere else than it `was`, and the pointer has come here. The tool goes on from how far it had come,
+    /// by `was` up to here; a turn keeps its axis. In a view that is not in the `same_place` of the window, the way the pointer came
+    /// says nothing. True when it went further.
+    pub fn view_jumped(&mut self, was: &Camera, to: Pointer, same_place: bool) -> bool {
+        let further = same_place && self.follow(was, to);
+        self.go_on(was, to.at);
+        self.last.at = to.at;
+        further
+    }
+
     /// Counts anew from this place of the pointer.
     fn go_on(&mut self, camera: &Camera, start: [f64; 2]) {
         self.before = self.total(camera);

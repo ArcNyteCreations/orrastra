@@ -74,6 +74,8 @@ wrong way costs a reader more than no name at all.
 | bake, `nodes::Bake` | Frames of a simulation that stay whatever changes | |
 | shelf, `store::Shelf` | A folder where data stays until a person deletes it | `store::Disk`, the cache |
 | worker process, `core::worker::Worker` | The process that simulates | A worker thread of `jobs` |
+| step (on an object), `core::Adding::Step` | A node that goes between an object and what it shows | A step of a recipe; a step to undo |
+| tag | What stands over a node card: the object that shows it, or that none does yet | |
 | preview | A node that the view shows for now, without a change to the scene | |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
@@ -86,7 +88,7 @@ wrong way costs a reader more than no name at all.
 | outside file, `scene::outside` | A file that a scene uses and doesn't hold. Its print (`Print`) is what it is known again by: size, date, sum | |
 | piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
 | older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
-| budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | A budget for the card, which comes with piece 21 |
+| budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | The limit of the graphics card: `store::CardMemory`, shared as `CardShare` |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
 | keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
@@ -116,7 +118,9 @@ wrong way costs a reader more than no name at all.
 | thing, `Geometry::things` | What copies are copies of | An object of the scene |
 | real | Of copies: as points and faces of their own (Blender's Realize) | |
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
-| crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
+| levels, `levels::Levels` | A geometry in many degrees of detail, as a tree of patches | |
+| patch, `levels::Patch` | One branch of that tree: a box, a mesh, and how far it is from the real surface | A part of a shape: that is a face |
+| hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
@@ -175,7 +179,8 @@ wrong way costs a reader more than no name at all.
 | `core::WindowMeter` | Where the performance log hears what the window did |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
 | `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
-| `store::Use` | How much memory and disk is used now, and how much may be |
+| `store::Use`, `CardUse` | How much memory and disk is used now, and how much may be; the same of the graphics card, and how much plainer the view got for it |
+| `levels::Maker` | Makes levels, from a geometry or a mesh |
 | `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
 | `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |

@@ -469,7 +469,7 @@ impl Inside {
             .collect();
         let i = ui.choice(id, r, "Graphics Card", &items, at).filter(|i| *i != at)?;
         self.desk
-            .tell("The graphics card changes when Orrastra is started again", false);
+            .note("The graphics card changes when Orrastra is started again");
         Some(if i == 0 {
             "".into()
         } else {
@@ -560,7 +560,7 @@ impl Inside {
             let mut others = now.with_key(key).map(plain_name);
             if let Some(other) = others.next() {
                 let text = format!("{key} stays with {other}, as you gave it that key");
-                self.desk.tell(&text, false);
+                self.desk.note(&text);
             }
         }
     }
@@ -715,11 +715,15 @@ impl Inside {
                 "This section is as it comes with Orrastra then.",
             ),
         };
-        let area = middle(whole, 560.0, 128.0);
+        const WIDE: f32 = 560.0;
+        let lines = wrapped(ui, text, WIDE.min(whole.w - 20.0) - 28.0);
+        let area = middle(whole, WIDE, 104.0 + 24.0 * lines.len() as f32);
         let mut answer = None;
         ui.above(area, |ui| {
             let mut inner = head(ui, area, &title);
-            ui.label(inner.top(24.0), text, Face::Plain, t::BODY, t::TEXT_FAINT);
+            for line in &lines {
+                ui.label(inner.top(24.0), line, Face::Plain, t::BODY, t::TEXT_FAINT);
+            }
             let mut row = inner.cut_bottom(30.0);
             for (name, yes) in [("Reset", true), ("Cancel", false)] {
                 if ui.button(id.and(yes), row.cut_right(100.0), name, false) {
