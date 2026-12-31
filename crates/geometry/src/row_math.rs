@@ -98,6 +98,13 @@ impl RowMath {
         RowMath::Picture(Shared(picture), wrap, smooth)
     }
 
+    /// What [`RowMath::Heat`] reads: red, green and blue one after the other, each at even steps of 1 / kelvin from 800 to 20,000.
+    pub fn heat_steps() -> &'static [f32] {
+        static ALL: LazyLock<Vec<f32>> =
+            LazyLock::new(|| (0..3).flat_map(|k| HEAT.iter().map(move |c| c[k])).collect());
+        &ALL
+    }
+
     /// Those that a step doesn't give are 0.
     pub(crate) fn run(&self, x: &[f32]) -> [f32; 4] {
         match self {

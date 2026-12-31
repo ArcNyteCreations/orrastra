@@ -8,7 +8,7 @@
 mod bevels;
 mod net;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -116,6 +116,12 @@ pub struct Course {
 impl Course {
     pub fn is_straight(&self) -> bool {
         self.ends.is_some() && self.center.is_none() && self.line.len() == 2
+    }
+
+    /// Of a circle, or a part of one: two ways from its center to places on it, not along each other.
+    pub fn arms(&self) -> Option<[P3; 2]> {
+        let center = self.center?;
+        Some([0, self.line.len() / 3].map(|i| sub(self.line[i], center)))
     }
 }
 
@@ -641,6 +647,41 @@ impl Twin {
         }
     }
 
+    /// Where an edge goes through a plane, exactly. `course` is where the edge goes. None of an edge that lies in it.
+    pub fn crossings(&self, edge: &Reached, course: &Course, [at, out]: [P3; 2]) -> Vec<P3> {
+        let [a, b] = &edge.sides[..] else { return vec![] };
+        let find = self.finder(1e-6 * self.real.long());
+        let off = |p: P3| dot(sub(p, at), out);
+        // at a mirror an edge ends, and that is known less exactly than this
+        let near = 1e-5 * self.real.long();
+        let mut all: Vec<P3> = vec![];
+        for two in course.line.windows(2) {
+            let [from, to] = [off(two[0]), off(two[1])];
+            let beside = from.abs().min(to.abs()) > near;
+            if from.abs().max(to.abs()) <= near || beside && (from < 0.0) == (to < 0.0) {
+                continue;
+            }
+            let share = (from / (from - to)).clamp(0.0, 1.0);
+            let mut p = add(two[0], scale(sub(two[1], two[0]), share));
+            for _ in 0..8 {
+                let [(v, g), (w, h)] = [a, b].map(|side| find.slope(side, p));
+                let Some(by) = meet([(g, v), (h, w), (out, off(p))]) else {
+                    break;
+                };
+                p = sub(p, by);
+                if long(by) <= 1e-15 * long(p) {
+                    break;
+                }
+            }
+            let is_near = |q: P3| long(sub(p, q)) <= near;
+            let between = two.iter().any(|q| long(sub(p, *q)) <= long(sub(two[1], two[0])) + near);
+            if between && off(p).abs() <= near && !all.iter().any(|q| is_near(*q)) {
+                all.push(p);
+            }
+        }
+        all
+    }
+
     /// The middle of a flat side of a solid, as the solid has it: what is cut out of the side doesn't move it. None when the side
     /// is round, or something was joined on there.
     pub fn middle(&self, face: &Reached) -> Option<P3> {
@@ -656,6 +697,38 @@ impl Twin {
         let there = find.forth(&side.route, own)?;
         let at = find.meet(&[side], there, self.real.long())?;
         (self.real.probe().value(at) > -find.fine).then_some(at)
+    }
+
+    /// Of a round wall: the middle of what it goes round, as far as the wall is seen there, and the way that goes, of length 1. None
+    /// for anything else.
+    pub fn axis(&self, face: &Reached) -> Option<[P3; 2]> {
+        let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
+        let find = self.finder(1e-6 * self.real.long());
+        let ([low, high], line) = self.real.leaf(&side.route).axis(side.side, face.rest)?;
+        let there = |p: P3| find.forth(&side.route, p);
+        let (a, b) = (there(low)?, there(high)?);
+        let along = |[a, b]: [P3; 2], s: f64| add(a, scale(sub(b, a), s));
+        // a drill sticks out of what it cut, so go by what is left of its wall
+        let probe = RefCell::new(self.real.probe());
+        let seen = line.and_then(|[low, high]| {
+            let line = [there(low)?, there(high)?];
+            let whole = sub(line[1], line[0]);
+            let start = dot(sub(face.at, line[0]), whole) / dot(whole, whole);
+            let on = |s: f64| (0.0..=1.0).contains(&s) && probe.borrow_mut().value(along(line, s)).abs() <= find.fine;
+            let end = |way: f64| {
+                let (mut far, mut step) = (start, 1.0 / 256.0);
+                while step > 1e-9 {
+                    if on(far + way * step) {
+                        far += way * step
+                    } else {
+                        step *= 0.5
+                    }
+                }
+                far
+            };
+            on(start).then(|| 0.5 * (end(-1.0) + end(1.0)))
+        });
+        Some([along([a, b], seen.unwrap_or(0.5)), unit(sub(b, a))])
     }
 }
 

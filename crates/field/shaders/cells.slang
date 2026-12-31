@@ -10,27 +10,30 @@ static const float SPILL = 0.1, SPILLS = 0.05;
 static const uint FEW = 4;                  // a cell with no more steps is not cut up
 static const uint LEVELS = 3;
 
-// 64 cells beside each other that wait to be worked out from one list.
+// 64 cells beside each other that wait to be worked out from one list. Cells are kept in the order the blocks wait in.
 public struct Block
 {
     public Recipe* recipe;
-    public uint block, level;               // which of the recipe's blocks
+    public uint level;
     public uint first, many;                // the list
     public float3 low; public float size;   // its corner, and the side of one cell
     public float3 middle; public float around; // what the list holds in: a ball
     public uint notes;                      // where its cells can write
     public uint cost;                       // of the recipe's hardest step
+    public uint2 wants;                     // which of its cells want to be cut up, a bit each
+    public uint gets, next;                 // so many of them are, the first ones, into blocks from here on
+    public uint needs, lists;               // so many numbers its cells' own lists have, 0 when there is no room; and from where on they go
+    public uint spare;
 };
 
-// Everything that waits, one after the other. `made` may pass `most`: then those have been left out.
+// Everything that waits, one after the other. There is room for all that `share` lets in.
 public struct Waiting
 {
     public Block* blocks;
     public uint* notes;                     // room to write lists while they are made
-    public uint cells_most, lists_most;     // so many blocks of cells and numbers in lists fit
-    public uint cells, lists;               // and so many are taken
-    public uint most, notes_most;
-    public uint made, taken;                // so many were put in, so many taken out
+    public uint notes_most;
+    public uint lists;                      // so many numbers in lists are taken
+    public uint made, taken;                // so many blocks were put in, so many taken out
     public uint from, many;                 // those that this work does
     public uint groups[3];
     public uint spare;
@@ -42,7 +45,7 @@ public static const uint WORK_BLOCKS = 4096;
 // Takes the next blocks, as many as one work may do.
 public void take(Waiting* w, uint work)
 {
-    uint made = min(w.made, w.most), from = min(w.taken, made), many = 0, notes = 0;
+    uint made = w.made, from = w.taken, many = 0, notes = 0;
     uint64_t cost = 0;
     while (many < WORK_BLOCKS && from + many < made)
     {
@@ -56,7 +59,7 @@ public void take(Waiting* w, uint work)
         notes += room;
         many++;
     }
-    w.from = from;
+    w.from = many > 0 ? from : 0;           // always a block that is there: see `share`
     w.many = many;
     w.taken = from + many;
     w.groups = { many, 1, 1 };
@@ -245,17 +248,23 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
     return { now, n };
 }
 
-// Works out one of the 64 cells of a block.
+float3 middle_of(Block b, uint cell) { return b.low + b.size * (float3(cell % 4, cell / 4 % 4, cell / 16) + 0.5); }
+
+// The ball around a cell's middle that what it says holds in.
+float reach_of(Block b) { return (0.8660255 + SPILL) * b.size + SPILLS; }
+
+// Works out one of the 64 cells of a block, and says what room it needs. Until `settle` a cell with a surface in it holds whether its list
+// is another than the block's, and how long it is.
 public void refine(Waiting* waiting, uint job, uint cell)
 {
     if (job >= waiting.many) return;
-    Block b = waiting.blocks[waiting.from + job];
+    Block* there = waiting.blocks + waiting.from + job;
+    Block b = *there;
     Recipe* r = b.recipe;
-    Cell* into = r.cells + 64 * b.block + cell;
-    float3 middle = b.low + b.size * (float3(cell % 4, cell / 4 % 4, cell / 16) + 0.5);
-    float d = (0.8660255 + SPILL) * b.size + SPILLS;
+    Cell* into = r.cells + 64 * (waiting.from + job) + cell;
+    float3 middle = middle_of(b, cell);
     uint* notes = waiting.notes + b.notes + cell * b.many;
-    Kept k = keep(r, b.first, b.many, middle, d, notes);
+    Kept k = keep(r, b.first, b.many, middle, reach_of(b), notes);
     if (k.all_.low > 0.0 || k.all_.high < 0.0)
     {
         // the list holds only in a ball, and so does what it says of how far nothing is
@@ -263,21 +272,82 @@ public void refine(Waiting* waiting, uint job, uint cell)
         *into = { 0, 0, k.all_.high < 0.0 ? min(-clear, -1.0e-3) : max(clear, 0.0) };
         return;
     }
-    uint first = b.first, many = b.many;
-    bool same = k.many == many;
-    for (uint i = 0; same && i < many; i++) same = notes[i] == r.lists[first + i];
-    if (!same)
+    bool same = k.many == b.many;
+    for (uint i = 0; same && i < b.many; i++) same = notes[i] == r.lists[b.first + i];
+    *into = { same ? 0 : 1, k.many, 0.0 };
+    if (!same) InterlockedAdd(there.needs, k.many);
+    if (k.many > FEW && b.level + 1 < LEVELS) InterlockedOr(there.wants[cell / 32], 1u << (cell % 32));
+}
+
+// Shares out the room, block by block in their order. Never let the cells take it themselves: they run side by side, so chance would say
+// who gets the last of it, and the same shape would be another one each time. Each recipe has room of its own for the same reason: what it
+// becomes must not depend on what is made ready beside it.
+public void share(Waiting* w)
+{
+    // Kept here while it goes on: each time that a number written a moment ago is read back, the card waits for its memory
+    uint many = w.many, from = w.from, made = w.made, lists = w.lists;
+    Recipe* r = w.blocks[from].recipe;
+    uint blocks_left = r.blocks_left, lists_left = r.lists_left;
+    for (uint i = 0; i < many; i++)
     {
-        // once it is full nobody counts on: what is left over can be so much that the counter would begin anew
-        uint at = waiting.lists;
-        if (at < waiting.lists_most) InterlockedAdd(waiting.lists, k.many, at);
-        if (at < waiting.lists_most && k.many <= waiting.lists_most - at)
+        // Mesa's software driver goes through a loop once more than it should, writes nothing then, but reads: so this is always a block
+        // that is there, or it would follow a pointer to nowhere
+        Block* there = w.blocks + from + min(i, max(many, 1) - 1);
+        Block b = *there;
+        if (b.recipe != r)
         {
-            for (uint i = 0; i < k.many; i++) r.lists[at + i] = notes[i];
-            first = at;
-            many = k.many;
+            r.blocks_left = blocks_left;
+            r.lists_left = lists_left;
+            r = b.recipe;
+            blocks_left = r.blocks_left;
+            lists_left = r.lists_left;
         }
-        // else the list it had is as right, only longer
+        uint needs = b.needs <= lists_left ? b.needs : 0;
+        uint gets = min(countbits(b.wants.x) + countbits(b.wants.y), blocks_left);
+        there.needs = needs;
+        there.lists = lists;
+        there.gets = gets;
+        there.next = made;
+        lists += needs;
+        lists_left -= needs;
+        made += gets;
+        blocks_left -= gets;
+    }
+    r.blocks_left = blocks_left;
+    r.lists_left = lists_left;
+    w.made = made;
+    w.lists = lists;
+}
+
+// Writes what a cell is, now that its block has its room, and puts it in line when it is cut up.
+public void settle(Waiting* waiting, uint job, uint cell)
+{
+    if (job >= waiting.many) return;
+    Block* there = waiting.blocks + waiting.from + job;
+    Block b = *there;
+    Recipe* r = b.recipe;
+    Cell* into = r.cells + 64 * (waiting.from + job) + cell;
+    Cell found = *into;
+    if (found.many == 0) return;
+    // without room the list it had is as right, only longer
+    uint first = b.first, many = b.many;
+    if (found.first != 0 && b.needs > 0)
+    {
+        many = found.many;
+        // where in the block's room it lies changes nothing
+        InterlockedAdd(there.lists, many, first);
+        uint* notes = waiting.notes + b.notes + cell * b.many;
+        for (uint i = 0; i < many; i++) r.lists[first + i] = notes[i];
+    }
+    uint bit = 1u << (cell % 32), before = countbits(b.wants[cell / 32] & (bit - 1)) + (cell < 32 ? 0 : countbits(b.wants.x));
+    if ((b.wants[cell / 32] & bit) != 0 && before < b.gets)
+    {
+        // its cells are read by nobody before they are worked out
+        uint block = b.next + before;
+        float3 middle = middle_of(b, cell);
+        waiting.blocks[block] = { r, b.level + 1, first, many, middle - 0.5 * b.size, 0.25 * b.size, middle, reach_of(b), 0, b.cost, 0, 0, 0, 0, 0, 0 };
+        *into = { block, CUT_UP, 0.0 };
+        return;
     }
     bool simple = true;
     for (uint i = 0; simple && i < many; i++)
@@ -289,13 +359,4 @@ public void refine(Waiting* waiting, uint job, uint cell)
         simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && kind_of(s) != BEVEL && begins == (i == 0);
     }
     *into = { first, simple ? many | SIMPLE : many, 0.0 };
-    if (many <= FEW || b.level + 1 >= LEVELS || waiting.cells >= waiting.cells_most) return;
-    uint block, place;
-    InterlockedAdd(waiting.cells, 1, block);
-    if (block >= waiting.cells_most) return;
-    InterlockedAdd(waiting.made, 1, place);
-    if (place >= waiting.most) return;
-    // its cells are read by nobody before they are worked out
-    waiting.blocks[place] = { r, block, b.level + 1, first, many, middle - 0.5 * b.size, 0.25 * b.size, middle, d, 0, b.cost };
-    *into = { block, CUT_UP, 0.0 };
 }

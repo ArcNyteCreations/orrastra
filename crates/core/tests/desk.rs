@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, State, Where, change, command, commands, search};
+use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, Script, State, Where, change, command, commands, search};
 use orrastra_nodes::{Anchor, Time, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
@@ -121,10 +121,16 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("set_default_material", args([("material", "Oak".into())])),
         ("give_material", args([])),
+        ("use_material_nodes", args([("material", "Oak".into())])),
         ("copy_material", args([])),
+        (
+            "feed_material",
+            args([("material", "Oak".into()), ("param", "surface".into())]),
+        ),
         ("give_material", args([("material", "Oak".into())])),
         ("remove_material", args([("material", "Oak".into())])),
         ("origin_to_geometry", args([])),
+        ("origin_to_side", args([("x", "HIGH".into())])),
         ("set_cursor", args([("location", [0.2, 0.0, 1.0].into())])),
         ("cursor_to_selected", args([])),
         ("cursor_to_active", args([])),
@@ -208,6 +214,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_constraints", args([])),
         ("clear_keys", args([])),
         ("set_origins", args([("points", "0.1, 0, -0.2".into())])),
+        ("move_origin", by([0.0, 0.2, 0.0].into())),
+        ("rotate_origin", by([0.0, 30.0, 0.0].into())),
+        ("reset_origin", args([])),
+        ("origin_to_pivot", args([("pivot", [0.0, 0.0, 1.0].into())])),
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
@@ -341,6 +351,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("delete", args([])),
         ("delete_hierarchy", objects("Capsule")),
         ("set_unloaded", objects("Sphere")),
+        (
+            "put_down",
+            args([
+                ("objects", "Sphere".into()),
+                ("moves", Value::List([[0.0, 0.0, -1.0].into()].into())),
+            ]),
+        ),
         ("load", objects("Sphere")),
         ("link_scene", args([("path", "/tmp/district.orrastra".into())])),
         (
@@ -533,6 +550,25 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("create_zone", args([])),
         ("add_object", args([("type", "field_box".into())])),
         ("add_step", args([("type", "field_transform".into())])),
+        // the box is given two steps, which change places, are done again and for another, and go
+        ("add_object", args([("type", "field_box".into())])),
+        ("rename", args([("label", "Other Plate".into())])),
+        (
+            "add_object",
+            args([("type", "field_box".into()), ("new", PLATE.into())]),
+        ),
+        (
+            "add_step",
+            args([("type", "field_transform".into()), ("new", LIFT.into())]),
+        ),
+        (
+            "add_step",
+            args([("type", "field_transform".into()), ("new", LEAN.into())]),
+        ),
+        ("move_steps", with(nodes(&[LEAN]), &[("after", PLATE.into())])),
+        ("duplicate_steps", nodes(&[LEAN])),
+        ("copy_steps", with(nodes(&[LEAN]), &[("objects", "Other Plate".into())])),
+        ("delete_steps", nodes(&[LIFT])),
         ("duplicate_nodes", nodes(&[BOTH])),
         ("dissolve_nodes", nodes(&[TURN])),
     ]
@@ -557,6 +593,10 @@ const NOTE: &str = "~00000000000000000000060000";
 const GROUP: &str = "~00000000000000000000070000";
 const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
+
+const PLATE: &str = "~000000000000000000000b0000";
+const LIFT: &str = "~000000000000000000000c0000";
+const LEAN: &str = "~000000000000000000000d0000";
 
 const END: &str = "~000000000000000000000a0000";
 
@@ -670,6 +710,59 @@ fn every_change_can_be_written_down_and_taken_back() {
     );
 }
 
+/// An origin that is moved by hand goes where the hand went and turns as far as it turned, also in an object that is turned, sized
+/// unevenly and mirrored.
+#[test]
+fn an_origin_goes_where_the_hand_puts_it() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    for (param, value) in [
+        ("location", [1.0, 2.0, 3.0]),
+        ("rotation", [20.0, 30.0, 40.0]),
+        ("scale", [2.0, -1.0, 0.5]),
+        ("origin_rotation", [0.0, 25.0, 10.0]),
+    ] {
+        let args = args([
+            ("object", "Cube".into()),
+            ("param", param.into()),
+            ("value", value.into()),
+        ]);
+        go(&mut edit, "set_object_param", args);
+    }
+    let cube = id(&edit.state, "Cube");
+    let stands = |edit: &Edit| {
+        let frame = places(&edit.state.scene, Time::first(&edit.state.scene))
+            .frame(&cube)
+            .unwrap();
+        (frame.at, frame.apart().unwrap().0)
+    };
+    let same = |a: (V3, orrastra_scene::Turn), b: (V3, orrastra_scene::Turn)| {
+        let turns = (0..3).all(|r| far(a.1[r], b.1[r]) < 1e-7);
+        assert!(far(a.0, b.0) < 1e-9 && turns, "{a:?} is not {b:?}");
+    };
+    let shape = corners(&edit.state, "Cube");
+    let (at, turn) = stands(&edit);
+    go(&mut edit, "move_origin", args([("by", [0.5, -1.0, 2.0].into())]));
+    let at = orrastra_scene::plus(at, [0.5, -1.0, 2.0]);
+    same(stands(&edit), (at, turn));
+    let by = turned([0.0, 0.0, 70.0]);
+    go(&mut edit, "rotate_origin", args([("by", [0.0, 0.0, 70.0].into())]));
+    let turn = orrastra_scene::after(&by, &turn);
+    same(stands(&edit), (at, turn));
+    // along its own axes, and turned to face a way with the point that lands held
+    let own = [("orientation", "LOCAL".into()), ("by", [0.0, 0.0, 1.0].into())];
+    go(&mut edit, "move_origin", args(own));
+    let at = orrastra_scene::plus(at, turn.map(|row| row[2]));
+    same(stands(&edit), (at, turn));
+    go(&mut edit, "move_origin", args([("facing", [0.0, -1.0, 0.0].into())]));
+    assert!(far(stands(&edit).1.map(|row| row[2]), [0.0, -1.0, 0.0]) < 1e-7);
+    assert!(same_place(&corners(&edit.state, "Cube"), &shape));
+    // the side is one of the shape's own, wherever that points now
+    let side = [("x", "HIGH".into()), ("y", "LOW".into()), ("z", "HIGH".into())];
+    go(&mut edit, "origin_to_side", args(side));
+    assert!(shape.iter().any(|corner| far(stands(&edit).0, *corner) < 1e-9));
+}
+
 /// The corners of a cube in the world, whatever steps its shape has.
 fn corners(state: &State, object: &str) -> Vec<V3> {
     let scene = &state.scene;
@@ -707,6 +800,27 @@ fn far(a: V3, b: V3) -> f64 {
 /// Whether both cubes fill the same space. A mirrored one may have its corners in another order.
 fn same_place(a: &[V3], b: &[V3]) -> bool {
     a.iter().all(|p| b.iter().any(|q| far(*p, *q) < 1e-8))
+}
+
+/// Uneven sizes bend right angles. The axes of the origin still turn as far as the hand turned them, on a plank too.
+#[test]
+fn an_origin_turns_as_far_as_asked_on_a_plank() {
+    for size in [[4.0, 1.0, 0.1], [1.0, -0.2, 1.0]] {
+        for (x, z) in [(15.0, 0.0), (45.0, 45.0), (60.0, 105.0), (75.0, 165.0)] {
+            let mut edit = Edit::new(State::default());
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "scale", args([("by", size.into())]));
+            let id = edit.state.picked[0].clone();
+            let own = |edit: &Edit| edit.object(&id).unwrap().transform().frame().apart().unwrap().0;
+            let was = own(&edit);
+            go(&mut edit, "rotate_origin", args([("by", [x, 0.0, z].into())]));
+            let (now, to) = (own(&edit), orrastra_scene::after(&turned([x, 0.0, z]), &was));
+            let off = (0..9)
+                .map(|i| (now[i / 3][i % 3] - to[i / 3][i % 3]).abs())
+                .fold(0.0, f64::max);
+            assert!(off < 1e-9, "{size:?} by {x}, {z}: {off:e} off");
+        }
+    }
 }
 
 /// The promise of Set Origin, Apply and parents: nothing moves on screen. Under everything that makes it hard: turned axes, uneven
@@ -761,12 +875,18 @@ fn origins_apply_and_parents_move_nothing() {
         ])
     };
     let at = |object: &str| args([("objects", object.into()), ("at", [1.0, 2.0, 3.0].into())]);
+    let by = |object: &str, by: V3| args([("objects", object.into()), ("by", by.into())]);
     let steps = [
         ("parent", under("Middle", "Top")),
         ("parent", under("Leaf", "Middle")),
         ("set_origin", at("Middle")),
         ("set_object_param", axes("Middle")), // under an uneven parent
         ("set_object_param", axes("Leaf")),
+        ("move_origin", by("Middle", [0.5, -1.0, 2.0])),
+        ("rotate_origin", by("Middle", [30.0, 0.0, -70.0])),
+        ("move_origin", by("Leaf", [0.0, 0.0, 1.0])),
+        ("origin_to_side", on("Middle,Leaf")),
+        ("reset_origin", on("Leaf")),
         ("to_deltas", on("Leaf")),
         ("origin_to_geometry", on("Middle")),
         ("apply_location", on("Middle")),
@@ -1570,13 +1690,14 @@ fn every_tool_can_be_found_on_screen() {
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
-            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes. Scripts of
+            // Unload does once it knows the boxes, and a drop once it knows where things land; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
                     "select_parts",
                     "set_unloaded",
+                    "put_down",
                     "add_step",
                     "add_object",
                     "render_final"
@@ -1988,4 +2109,64 @@ fn a_copy_of_a_beveled_object_of_the_old_app_has_its_own_bevel() {
         own.dedup();
         assert_eq!(own.len(), 2, "each has a shape of its own: {own:?}");
     }
+}
+
+/// Drops that take a while, as in a heavy scene. The keys count for what was picked when they were pressed, undo takes back what still falls
+/// and nothing else, and a script that drops things can be stopped.
+#[test]
+fn quick_hands_and_slow_drops() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let desk = Desk::open(|| {});
+    let long = Arc::new(std::sync::atomic::AtomicU64::new(150));
+    let takes = long.clone();
+    desk.drops(move |_, falling| {
+        let began = Instant::now();
+        while began.elapsed().as_millis() < u128::from(takes.load(Relaxed)) && !(falling.given_up)() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let down = Matrix {
+            at: [0.0, 0.0, -1.0],
+            ..Matrix::NONE
+        };
+        Ok(vec![Some(down); falling.groups.len()])
+    });
+    desk.run("add_cube", []);
+    desk.run("add_sphere", []);
+    until(&desk, |s| s.scene.objects().len() == 2);
+    let high = |s: &State, label: &str| world(&s.scene, s.scene.called(label).next().unwrap()).at[2];
+    let start = ["Cube", "Sphere"].map(|label| high(&desk.now(), label));
+    let fell = |s: &State| [0, 1].map(|i| start[i] - high(s, ["Cube", "Sphere"][i]));
+    let pick = |label: &str| desk.run("select", [("objects", label.into()), ("how", "new".into())]);
+
+    pick("Cube");
+    desk.run("drop_onto_below", []);
+    pick("Sphere");
+    desk.run("drop_onto_below", []);
+    pick("Cube");
+    until(&desk, |s| fell(s) == [1.0, 1.0]);
+
+    // the second is taken back, then the first
+    desk.run("drop_onto_below", []);
+    desk.run("drop_to_floor", []);
+    desk.run("undo", []);
+    desk.run("undo", []);
+    desk.run("undo", []); // and now the step before them
+    until(&desk, |s| fell(s) == [1.0, 0.0]);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(fell(&desk.now()), [1.0, 0.0]);
+    assert!(!desk.messages().iter().any(|m| m.bad));
+
+    long.store(60_000, Relaxed);
+    let to = desk.clone();
+    let code = "app.drop_to_floor(objects='Cube')".into();
+    let script = Script {
+        code,
+        ..Script::default()
+    };
+    let runs = std::thread::spawn(move || to.python().wait(&to, script));
+    std::thread::sleep(Duration::from_millis(500));
+    desk.run("stop_script", []);
+    let began = Instant::now();
+    runs.join().unwrap();
+    assert!(began.elapsed().as_secs() < 20 && fell(&desk.now()) == [1.0, 0.0]);
 }

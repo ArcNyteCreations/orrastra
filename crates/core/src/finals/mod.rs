@@ -4,6 +4,7 @@
 
 mod names;
 mod record;
+mod video;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -24,6 +25,7 @@ use crate::{Desk, State, lock, memory};
 
 pub use names::{Format, file_of, frames_in};
 pub use record::{Eye, Final, Finals, Progress, Stage, Wanted, is_full};
+pub use video::{Codec, encoder, sound as sound_of_video, step};
 
 /// The word a program is started with to render. Whoever has a `main` looks for it before anything else.
 pub const RENDER: &str = "--render";
@@ -55,6 +57,17 @@ pub struct Wish {
     pub anyway: bool,
     /// Nothing but what is picked is seen.
     pub picked: bool,
+    /// Renders nothing, and makes a video of pictures that are there.
+    pub video_of: Option<VideoOf>,
+}
+
+/// Which pictures a video is made of.
+#[derive(Clone, Debug)]
+pub enum VideoOf {
+    /// As the setting *Render File* names them, or one of them by its name. Empty: what that setting says.
+    Named(Name),
+    /// Their files, with `#` for the frame.
+    Files(PathBuf),
 }
 
 impl Wish {
@@ -187,6 +200,12 @@ impl Desk {
         }
         let said = |id| scene.render_setting(id).text().unwrap_or_default().to_owned();
         let is = |id| *scene.render_setting(id) == true.into();
+        if is("burn_in") {
+            video::known_words(&said("burn_what"))?;
+        }
+        if let Some(of) = &wish.video_of {
+            return Ok((self.video_of(state, &scene, of, wish.anyway)?, scene));
+        }
         let frames = match wish.still {
             true => vec![wish.frame.or(self.frame()).unwrap_or(scene.frames()[0]).round() as i64],
             false => frames_of(&scene, wish.frames.as_deref().unwrap_or(&said("frame_list")))?,
@@ -215,8 +234,28 @@ impl Desk {
         let files = frames.iter().map(|f| file_of(&output, *f));
         may_write(&output)?;
         if !is("overwrite") && files.clone().all(|f| f.exists()) {
-            bail!("Every file is there already. Turn on Overwrite to render over them");
+            bail!("Every file is there already. Turn on Overwrite to render over them, or take Render > Make Video");
         }
+        let video = match is("video") && !wish.still {
+            true => {
+                let text = match wish.take {
+                    Some(_) if !said("video_file").trim().is_empty() => names::of_takes(&said("video_file")),
+                    _ => said("video_file"),
+                };
+                let place = names::of_video(&text, &output, scene.home(), &words, Codec::of(&scene))?;
+                video::may_be_made(&scene, size_of(&scene, seen))?;
+                video::may_replace(&place)?;
+                if !is("overwrite") && place.exists() {
+                    bail!(
+                        "{} is there already. Give the video another name under Video File, or turn off Make a Video and take Render > Make Video later",
+                        place.display()
+                    );
+                }
+                may_write(&place)?;
+                Some(place)
+            }
+            false => None,
+        };
         if !wish.anyway
             && let Some((need, free)) = too_much(&scene, seen, &output, frames.len())?
         {
@@ -240,32 +279,86 @@ impl Desk {
                 some.join(", ")
             );
         }
-        let [memory, disk] = memory::limits(&self.preferences());
         let one = Final {
-            id: Finals::new_id(),
             title: match &wish.take {
                 Some(take) => format!("{}, {take}", words.scene).as_str().into(),
                 None => words.scene.as_str().into(),
             },
-            home: scene.home().map(Into::into),
-            beside: state.place().map(Into::into),
             eye: wish.eye,
             camera: wish.camera.as_ref().and(camera),
-            frames: frames.into(),
             still: wish.still,
+            video,
+            scripts: self.scripts_with_render(&scene).into(),
+            ..self.plain_final(state, frames, output)
+        };
+        Ok((one, scene))
+    }
+
+    /// A final that says nothing but which files, and what is the same for all of this PC.
+    fn plain_final(&self, state: &State, frames: Vec<i64>, output: PathBuf) -> Final {
+        let [memory, disk] = memory::limits(&self.preferences());
+        Final {
+            id: Finals::new_id(),
+            title: "".into(),
+            home: state.scene.home().map(Into::into),
+            beside: state.place().map(Into::into),
+            eye: None,
+            camera: None,
+            frames: frames.into(),
+            still: false,
             output,
+            renders: true,
+            video: None,
             card: self.preferences().text("graphics_card"),
             limits: [(memory / 2).max(1 << 30), disk],
             every: self.preferences().number("render_saves") * 60.0,
-            scripts: self.scripts_with_render(&scene).into(),
+            scripts: [].into(),
             servers: self
                 .preferences()
                 .text("servers")
                 .split(',')
                 .map(|s| s.trim().into())
                 .collect(),
+        }
+    }
+
+    /// Of pictures that are there, however they came there.
+    fn video_of(&self, state: &State, scene: &Scene, of: &VideoOf, anyway: bool) -> Result<Final> {
+        let said = |id| scene.render_setting(id).text().unwrap_or_default();
+        let used = camera::in_use(scene, scene.frames()[0].round());
+        let known = camera::cameras(scene);
+        let camera = known.iter().find(|c| Some(c.id) == used.as_ref()).map(|c| &**c.name);
+        let words = words(state.place(), camera);
+        let (output, frames) = match of {
+            VideoOf::Named(text) if text.trim().is_empty() => {
+                names::pictures_there(said("output"), scene.home(), &words)?
+            }
+            VideoOf::Named(text) => names::pictures_there(text, scene.home(), &words)?,
+            VideoOf::Files(files) => (files.clone(), names::frames_there(files)?),
         };
-        Ok((one, scene))
+        let missing = video::missing(&frames);
+        if !missing.is_empty() && !anyway {
+            let some: Vec<String> = missing.iter().take(8).map(i64::to_string).collect();
+            let more = if missing.len() > 8 { " and more" } else { "" };
+            bail!(
+                "These frames are missing in {}: {}{more}. Render them first, or turn on Make It Anyway: then the picture before stays until the next",
+                output.display(),
+                some.join(", ")
+            );
+        }
+        let place = names::of_video(said("video_file"), &output, scene.home(), &words, Codec::of(scene))?;
+        video::may_be_made(scene, [u32::MAX; 2])?; // how large they are is seen when they are read
+        video::may_replace(&place)?;
+        if place.exists() && *scene.render_setting("overwrite") != true.into() {
+            bail!("{} is there already. Turn on Overwrite to replace it", place.display());
+        }
+        may_write(&place)?;
+        Ok(Final {
+            title: words.scene.as_str().into(),
+            renders: false,
+            video: Some(place),
+            ..self.plain_final(state, frames, output)
+        })
     }
 
     /// Whether none is at work or waits its turn, nor was just asked for.
@@ -297,15 +390,21 @@ pub fn output_now(state: &State, frame: f64) -> Result<String> {
 
 /// What stands for the words in the name of a file. Without a camera it is the view.
 fn words(file: Option<&Path>, camera: Option<&str>) -> names::Words {
-    let [year, month, day, ..] = crate::performance::clock();
+    let [date, _] = now_in_words();
     names::Words {
         scene: match file {
             Some(file) => file.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
             None => "untitled".into(),
         },
         camera: camera.unwrap_or("view").into(),
-        date: format!("{year}-{month:02}-{day:02}"),
+        date,
     }
+}
+
+/// This moment on the person's clock: the date, and the time.
+pub fn now_in_words() -> [String; 2] {
+    let [year, month, day, hour, minute, _] = crate::performance::clock();
+    [format!("{year}-{month:02}-{day:02}"), format!("{hour:02}:{minute:02}")]
 }
 
 /// The frames of an animation: those written down, or all of the scene.
@@ -330,13 +429,18 @@ fn may_write(output: &Path) -> Result<()> {
     did.with_context(|| format!("Nothing can be written into {name}"))
 }
 
+/// How large the pictures of this camera get.
+fn size_of(scene: &Scene, camera: Option<&Camera>) -> [u32; 2] {
+    let own = |id| camera.and_then(|c| c.node.setting(id)).unwrap_or(&Value::Null);
+    let share = scene.render_setting("percent").number().unwrap_or(100.0) / 100.0;
+    camera::size(scene, own("width"), own("height")).map(|s| (f64::from(s) * share).round().max(1.0) as u32)
+}
+
 /// How much the pictures need and how much is free, when that is surely not enough.
 fn too_much(scene: &Scene, camera: Option<&Camera>, output: &Path, frames: usize) -> Result<Option<(u64, u64)>> {
-    let number = |id| scene.render_setting(id).number().unwrap_or_default();
     let is = |id| *scene.render_setting(id) == true.into();
-    let own = |id| camera.and_then(|c| c.node.setting(id)).unwrap_or(&Value::Null);
-    let [width, height] = camera::size(scene, own("width"), own("height")).map(f64::from);
-    let pixels = width * height * (number("percent") / 100.0).powi(2);
+    let [width, height] = size_of(scene, camera).map(f64::from);
+    let pixels = width * height;
     // packed, as measured with some grain in the picture; a clean one is smaller
     let each = match Format::of(output)? {
         Format::Exr if is("exr_half") => 4.0,
@@ -616,13 +720,15 @@ impl FinalNow {
     /// What there is to say at its end.
     pub fn ended(&self) -> String {
         let (one, now) = (&self.of, &self.now);
-        let place = match one.frames.len() {
-            1 => one.file(one.frames[0]),
+        let place = match (&one.video, one.frames.len()) {
+            (Some(video), _) if !one.renders => video.clone(),
+            (_, 1) => one.file(one.frames[0]),
             _ => one.output.clone(),
         };
         let name = file_name(&place);
         let took = long(now.spent);
         match now.stage {
+            Stage::Failed if !one.renders => format!("{name} could not be made: {}", now.why),
             Stage::Failed if now.failed.is_empty() => format!("{name} could not be rendered: {}", now.why),
             Stage::Failed => {
                 let some: Vec<String> = now.failed.iter().take(8).map(|(f, _)| f.to_string()).collect();
@@ -633,20 +739,31 @@ impl FinalNow {
                     some.join(", ")
                 )
             }
+            Stage::Stopped if !one.renders => format!("Making {name} was stopped"),
             Stage::Stopped => format!("Rendering {name} was stopped"),
+            _ if !one.renders => format!("{name} is made of {} pictures, in {took}", one.frames.len()),
             _ if one.frames.len() == 1 => format!("{name} is rendered, in {took}"),
-            _ if now.skipped > 0 => {
-                format!(
-                    "{name}: {} pictures are rendered in {took}, and {} were there already",
-                    now.done, now.skipped
-                )
+            _ => {
+                let there = match now.skipped {
+                    0 => String::new(),
+                    many => format!(", and {many} were there already"),
+                };
+                let video = one.video.as_ref().filter(|v| now.file.as_ref() == Some(v));
+                let video = video.map_or(String::new(), |v| format!(". The video is {}", file_name(v)));
+                format!("{name}: {} pictures are rendered, in {took}{there}{video}", now.done)
             }
-            _ => format!("{name}: {} pictures are rendered, in {took}", now.done),
         }
     }
 
     /// The whole of it, from 0 to 1.
     pub fn part(&self) -> f64 {
+        if !self.of.renders {
+            return if self.now.stage == Stage::Done {
+                1.0
+            } else {
+                self.now.part
+            };
+        }
         let all = self.of.frames.len().max(1) as f64;
         let over = self.now.done + self.now.skipped + self.now.failed.len();
         ((over as f64 + self.now.part) / all).min(1.0)
@@ -703,6 +820,13 @@ pub(crate) fn to_value(one: &FinalNow) -> Value {
         ("id", one.of.id.as_ref().into()),
         ("scene", one.of.title.as_ref().into()),
         ("output", (&*one.of.output.to_string_lossy()).into()),
+        (
+            "video",
+            one.of
+                .video
+                .as_ref()
+                .map_or(Value::Null, |v| (&*v.to_string_lossy()).into()),
+        ),
         ("state", now.stage.word().into()),
         ("frames", (one.of.frames.len() as i64).into()),
         ("done", (now.done as i64).into()),

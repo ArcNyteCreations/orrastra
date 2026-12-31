@@ -61,7 +61,11 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "pivot_individual" => pivot(Pivot::Individual),
         "pivot_bounds" => pivot(Pivot::Bounds),
         "pivot_here" => look.aim == Some(Aim::Pivot) || look.pivot_at.is_some(),
+        "pin_pivot" => look.pivot_pinned,
+        "toggle_only_origins" => look.only_origins,
+        "origin_here" => look.aim == Some(Aim::Origin),
         "work_plane_to_face" => look.aim == Some(Aim::Plane),
+        "work_plane_facing" => look.aim == Some(Aim::PlaneFacing),
         "toggle_local" => look.handling.axes == Axes::Local,
         "axes_global" => look.handling.axes == Axes::Global,
         "axes_normal" => look.handling.axes == Axes::Normal,
@@ -79,6 +83,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "snap_with_active" => look.handling.snapping.base == Base::Active,
         "snap_turns_along" => look.handling.snapping.align,
         "snap_stays_flat" => look.handling.snapping.flat,
+        "snap_onto_plane" => look.handling.snapping.laid,
         "snap_on_grid" => look.handling.snapping.grid,
         _ if let Some((target, _)) = Target::ALL
             .iter()
@@ -201,7 +206,14 @@ const PIES: [(Pie, [&str; 8]); 4] = [
 const ON_OBJECT: &[&[&str]] = &[
     &["duplicate", "duplicate_linked", "rename", "delete"],
     &["join", "cut"],
-    &["set_origin", "apply_all", "parent", "clear_parent"],
+    &[
+        "origin_here",
+        "toggle_only_origins",
+        "set_origin",
+        "apply_all",
+        "parent",
+        "clear_parent",
+    ],
     &["hide", "frame_picked", "add_menu"],
 ];
 const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
@@ -688,6 +700,7 @@ impl Inside {
         ui.fill(bar, t::HEADER, t::PANEL_RADIUS);
         let mut left = bar.shrink(6.0, 0.0);
         for (id, icon) in [
+            ("toggle_steps", "collapsemenu"),
             ("toggle_nodes", "nodetree"),
             ("toggle_python", "console"),
             ("toggle_meter", "time"),
@@ -901,6 +914,9 @@ impl Inside {
                     with(&[("delete", "delete_nodes")])
                 ),
             },
+            () if here == Some(Editor::Steps) => {
+                "Left: pick, drag to change the order   Double-click: name   Right: menu".into()
+            }
             () if matches!(here, Some(Editor::Objects | Editor::Settings)) => {
                 "Left: click to type, drag to change   Ctrl+Wheel: step   Right: menu   Shift: fine".into()
             }

@@ -6,8 +6,8 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, Scene, Setting, Socket, Transform, Turn, V3, Value,
-    after, flipped, neat, plus, sized, stretch_of, turned, unit, way,
+    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, STILL, Scene, Setting, Socket, Transform, Turn, V3,
+    Value, after, flipped, neat, onto, plus, sized, stretch_of, turned, unit, volume, way,
 };
 
 use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
@@ -15,13 +15,6 @@ use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
     let change = Run::Change;
-    let about = || {
-        let help = "The point it goes about; each one's own origin when left out";
-        maybe(Setting {
-            help: help.into(),
-            ..three("about", "About", "m", 10.0)
-        })
-    };
     let clear = |id, name, keys, help, run| Command {
         keys,
         at: Where::View,
@@ -250,6 +243,14 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
+pub(super) fn about() -> Setting {
+    let help = "The point it goes about; each one's own origin when left out";
+    maybe(Setting {
+        help: help.into(),
+        ..three("about", "About", "m", 10.0)
+    })
+}
+
 /// Along which axes the numbers of a tool go.
 pub(super) fn orientation(all: &[&str]) -> Setting {
     let help = "Global: along the world's axes. Local: each object along its own. Axes: along those given as axes. Gimbal: the \
@@ -280,7 +281,7 @@ pub(super) fn base() -> Setting {
 }
 
 /// The axes the numbers go along, the same ones for all objects. None: each its own.
-fn axes_of(args: &Args) -> Option<Turn> {
+pub(super) fn axes_of(args: &Args) -> Option<Turn> {
     match args.text("orientation") {
         "GLOBAL" => Some(Matrix::NONE.turn),
         "AXES" => Some(
@@ -314,7 +315,7 @@ fn factor(id: &str, name: &str) -> Setting {
 }
 
 /// Does it with each, or with none: then it says which ones are in the way.
-fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<()>) -> Result<()> {
+pub(super) fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<()>) -> Result<()> {
     let mut why: Vec<String> = vec![];
     for id in args.objects(&edit.state)? {
         if let Err(e) = run(edit, &id) {
@@ -409,33 +410,14 @@ pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<(
         let turn = onto(own.map(|row| row[2]), facing);
         let from = base.map_or([0.0; 3], |base| less(at, base));
         let turned = less(way(&turn, from), from);
-        held += usize::from(turn_by(edit, &id, &turn, Numbers::Any, plus(by, turned))?);
+        held += usize::from(turn_and_shift(edit, &id, &turn, plus(by, turned))?);
     }
     say_held(edit, held);
     Ok(())
 }
 
-/// The shortest turn from one way to another, both of length 1.
-fn onto(from: V3, to: V3) -> Turn {
-    let across =
-        |a: V3, b: V3| std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
-    let half = unit(plus(from, to)).unwrap_or_else(|| {
-        // half a turn, about any way across
-        let least = (0..3)
-            .min_by(|a, b| from[*a].abs().total_cmp(&from[*b].abs()))
-            .unwrap_or(0);
-        let one = std::array::from_fn(|i| f64::from(u8::from(i == least)));
-        unit(across(from, one)).unwrap_or(from)
-    });
-    // two mirrors make a turn: across the first way, then across the one halfway
-    let mirror = |n: V3| -> Turn {
-        std::array::from_fn(|r| std::array::from_fn(|c| f64::from(u8::from(r == c)) - 2.0 * n[r] * n[c]))
-    };
-    after(&mirror(half), &mirror(from))
-}
-
 /// The axes an object's own numbers go along, in the world.
-fn own_axes(edit: &Edit, id: &Name) -> Turn {
+pub(super) fn own_axes(edit: &Edit, id: &Name) -> Turn {
     let apart = edit.frame_of(id).apart();
     apart.map_or(Matrix::NONE.turn, |a| a.0)
 }
@@ -523,6 +505,14 @@ enum Numbers {
     /// With these degrees about the world's axes added, as they were typed where that can be.
     On(V3),
     These(Rotation),
+}
+
+/// Turns an object about its origin and moves it, both in the world, its numbers as they come. True when a lock held it back.
+pub(super) fn turn_and_shift(edit: &mut Edit, id: &Name, turn: &Turn, by: V3) -> Result<bool> {
+    if *turn == STILL {
+        return shift(edit, id, by, |t| t);
+    }
+    turn_by(edit, id, turn, Numbers::Any, by)
 }
 
 /// Turns an object about its origin and moves it, both in the world. True when a lock held it back.
@@ -664,14 +654,19 @@ pub(super) fn degrees(turn: &Turn, near: V3) -> V3 {
 
 /// The middle of the box around a shape, in the shape's own space.
 fn middle(edit: &Edit, id: &Name) -> Result<V3> {
+    let (low, high) = bounds(edit, id)?;
+    Ok(std::array::from_fn(|i| neat((low[i] + high[i]) / 2.0)))
+}
+
+/// The box around a shape, in the shape's own space.
+pub(super) fn bounds(edit: &Edit, id: &Name) -> Result<(V3, V3)> {
     let (label, object) = (edit.label(id), edit.object(id)?);
     let node = object.node().ok_or_else(|| anyhow!("{label} has no shape"))?;
-    let (low, high) = edit.state.scene.bounds(node).ok_or_else(|| {
+    edit.state.scene.bounds(node).ok_or_else(|| {
         anyhow!(
             "The box around {label} isn't known before its shape is worked out. Use Origin to Center of Mass (Volume)"
         )
-    })?;
-    Ok(std::array::from_fn(|i| neat((low[i] + high[i]) / 2.0)))
+    })
 }
 
 /// Puts the origin at this point of the shape, with its axes turned so. Nothing moves.
@@ -704,7 +699,7 @@ pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3, every
 }
 
 /// The same for a point and axes of the world.
-fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: bool) -> Result<()> {
+pub(super) fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: bool) -> Result<()> {
     let was = edit.object(id)?.transform();
     let world = edit.world(id);
     let back = world.back();
@@ -714,19 +709,58 @@ fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: boo
             edit.label(id)
         )
     })?;
-    let turn = axes.and_then(|axes| {
-        let seen = Matrix {
-            turn: after(&back.turn, axes),
-            at: [0.0; 3],
-        };
-        Some(degrees(&seen.apart()?.0, was.origin_rotation))
-    });
-    set_origin(
-        edit,
-        id,
-        back.point(at).map(neat),
-        turn.unwrap_or(was.origin_rotation),
-        every,
+    let turn = axes.and_then(|axes| seen_from(&world, axes, was.origin_rotation));
+    let (turn, there) = turn.unwrap_or((was.origin_rotation, true));
+    set_origin(edit, id, back.point(at).map(neat), turn, every)?;
+    if !there {
+        let label = edit.label(id);
+        edit.say(only_nearly(&label));
+    }
+    Ok(())
+}
+
+/// How the axes of an origin are turned in the space of a shape that stands so, for them to point along these in the world, and whether they
+/// then do: where uneven sizes meet a turned parent, some ways can't be reached. None when the shape is flat.
+pub(super) fn seen_from(world: &Matrix, axes: &Turn, near: V3) -> Option<(V3, bool)> {
+    let of = |turn: Turn| Matrix { turn, at: [0.0; 3] }.apart().map(|a| a.0);
+    let mirrored = volume(&world.turn) < 0.0;
+    // from what is seen to what is meant, and how much that is
+    let off = |turn: &Turn| -> Option<(Turn, f64)> {
+        let mut off = after(&flipped(&of(after(&world.turn, turn))?), axes);
+        let much = (0..9).map(|i| (off[i / 3][i % 3] - STILL[i / 3][i % 3]).abs()).sum();
+        if mirrored {
+            // the X axis is the one that shows it, see `Matrix::apart`
+            for (r, c) in [(0, 1), (0, 2), (1, 0), (2, 0)] {
+                off[r][c] = -off[r][c];
+            }
+        }
+        Some((off, much))
+    };
+    let mut turn = of(after(&world.back()?.turn, axes))?;
+    let (mut way, mut much) = off(&turn)?;
+    // Uneven sizes bend a right angle, so what is seen isn't at once what was meant. A whole step can go too far, then less is taken.
+    let mut step = 1.0;
+    for _ in 0..400 {
+        if much < 1e-13 || step < 1e-9 {
+            break;
+        }
+        let part = std::array::from_fn(|r| std::array::from_fn(|c| STILL[r][c] + step * (way[r][c] - STILL[r][c])));
+        let next = of(after(&turn, &part)).and_then(|next| Some((next, off(&next)?)));
+        match next.filter(|(_, (_, now))| *now < much) {
+            Some((next, now)) => {
+                (turn, (way, much)) = (next, now);
+                step = f64::min(1.0, 1.5 * step);
+            }
+            None => step /= 2.0,
+        }
+    }
+    Some((degrees(&turn, near), much < 1e-4))
+}
+
+/// For one whose axes stand only near to where they were wanted.
+pub(super) fn only_nearly(label: &str) -> String {
+    format!(
+        "The uneven sizes of {label} and its parents bend its axes, so they point only nearly there. Apply Scale first"
     )
 }
 

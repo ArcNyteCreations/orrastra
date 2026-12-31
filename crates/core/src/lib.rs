@@ -38,6 +38,7 @@ mod scripts;
 mod search;
 mod sessions;
 mod simulations;
+mod steps;
 mod tools;
 mod town;
 mod trial;
@@ -51,6 +52,7 @@ pub use canvas::{
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
+pub use commands::drops::{Falling, GivenUp};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of, beveled_by,
     command, commands, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over, kept_planes,
@@ -61,8 +63,8 @@ pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, PickPa
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
-    Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, Wanted, Wish, apart, file_of, frames_in,
-    is_full, long, output_now,
+    Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
+    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
@@ -73,7 +75,7 @@ pub use look::{
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
-pub use orrastra_store::{CardMemory, size};
+pub use orrastra_store::{CardMemory, Short, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
 pub use picks::{Among, Body, Item, Known, Nets, On};
@@ -86,6 +88,7 @@ pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
+pub use steps::{StepRow, Steps};
 pub use tools::{Axes, Base, CURSOR, Handling, Pivot, Pointer, SHAPE, Snapping, Target, Targets, round_to};
 pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};

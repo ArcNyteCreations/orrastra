@@ -78,6 +78,10 @@ pub struct Final {
     pub still: bool,
     /// Where they go. A row of `#` stands for the frame.
     pub output: PathBuf,
+    /// Not when the pictures were there before, and only the video is made.
+    pub renders: bool,
+    /// What a video of them goes into.
+    pub video: Option<PathBuf>,
     /// Only on this graphics card, when the person chose one.
     pub card: Name,
     /// How many bytes results may take in the memory of its process and on the disk.
@@ -284,6 +288,8 @@ impl Finals {
             ("frames", Value::List(one.frames.iter().map(|f| (*f).into()).collect())),
             ("still", one.still.into()),
             ("output", text(&one.output)),
+            ("renders", one.renders.into()),
+            ("video", path(&one.video)),
             ("card", one.card.as_ref().into()),
             (
                 "limits",
@@ -323,6 +329,8 @@ impl Finals {
                 .collect(),
             still: all.get("still") == Some(&true.into()),
             output: path("output")?,
+            renders: all.get("renders") != Some(&false.into()),
+            video: path("video"),
             card: all.text("card")?.clone(),
             limits: all.get("limits")?.numbers::<2>()?.map(|b| b as u64),
             every: all.get("every")?.number()?,
@@ -529,6 +537,8 @@ mod tests {
             frames: [-1, 3, 7].into(),
             still: false,
             output: "/films/ü/a_####.exr".into(),
+            renders: false,
+            video: Some("/films/ü/a.mov".into()),
             card: "".into(),
             limits: [5 << 30, 6 << 30],
             servers: ["nas".into()].into(),

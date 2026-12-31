@@ -8,6 +8,7 @@ pub(crate) mod cameras;
 mod collections;
 mod constraints;
 mod custom;
+pub(crate) mod drops;
 mod expressions;
 mod files;
 mod frames;
@@ -31,6 +32,7 @@ mod scripts;
 mod select;
 mod settings;
 pub(crate) mod simulations;
+mod step_list;
 mod steps;
 mod tools;
 mod view;
@@ -47,6 +49,8 @@ pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
+pub(crate) use step_list::moved;
+pub(crate) use steps::is_shape;
 pub use steps::{Adding, adding};
 
 use std::collections::HashSet;
@@ -155,7 +159,7 @@ impl FromIterator<(Name, Value)> for Args {
 
 /// The inputs that name objects, nodes, collections and materials. A person writes names, everything inside goes by ids.
 pub(crate) const OBJECTS: [&str; 5] = ["objects", "among", "object", "to", "before"];
-pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+pub(crate) const NODES: [&str; 5] = ["nodes", "node", "source", "target", "after"];
 pub(crate) const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
 pub(crate) const MATERIALS: [&str; 1] = ["material"];
 
@@ -283,6 +287,8 @@ impl Command {
             Run::Change(_) | Run::Picks(_) => Does::Changes,
             Run::Window(_) => Does::Shows,
             Run::Addon(_) => Does::Addon,
+            // it is worked out beside the scene, and then it changes that as any other
+            Run::Outside(_) if drops::drops(self.id) => Does::Changes,
             Run::Outside(_) => Does::Beyond,
         }
     }
@@ -633,6 +639,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         planes::list(),
         loading::list(),
         origins::list(),
+        drops::list(),
         parents::list(),
         constraints::list(),
         keys::list(),
@@ -641,6 +648,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         collections::list(),
         hiding::list(),
         nodes::list(),
+        step_list::list(),
         steps::list(),
         frames::list(),
         groups::list(),

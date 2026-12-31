@@ -137,6 +137,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 
 - **Placing the 3D cursor or the work plane is an undo step** (stage 4, piece 2), one for each press however far it is dragged, as both are in the scene. The pivot of the moment is not in the scene and no step: it goes when something else is picked or another pivot is chosen, and doesn't come back.
 - **A size goes along an object's own axes** (stage 4, piece 2) unless other axes are chosen by name. Along those an object that is turned gets a slant, which it can hold. **The places** of several objects sized about one point go along the chosen axes: with *Global* the world's, with *Local* each object's own.
+- **Videos are made by FFmpeg 9.1 with x264, in five codecs** (stage 3, piece 23). *H.264* is the small file, as it plays everywhere, on phones and in browsers too. *ProRes 422 HQ* and *DNxHR HQX* are for an edit: DaVinci Resolve reads both on Windows and Linux. *ProRes 4444* keeps what is see-through, and *FFV1* every bit.
+  - **Licences:** FFmpeg is LGPL or GPL, x264 is GPL-2.0-or-later; built together they are GPL-3.0-or-later as we are, and cost nothing. Both go beside the program with their licences and the address of their source.
+  - **Patents:** for H.264 [Via LA](https://via-la.com/wp-content/uploads/2025/09/avcweb.pdf) asks nothing for the first 100,000 programs a year; above that somebody has to look at it again. The format of ProRes is public (SMPTE RDD 36), but Apple lists the programs it has authorized, and ours is not among them. DNxHR is SMPTE's VC-3.
+  - **Left out:** H.265, for its patents. AV1, because its best free encoder (SVT-AV1) has a licence that `about.toml` doesn't name (BSD-3-Clause-Clear), which is the owner's to add. Encoders written in Rust are young, and none has all of these. An old scene that asks for H.265, AV1 or VP9 gets H.264.
 
 ## Open
 

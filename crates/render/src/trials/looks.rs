@@ -2,23 +2,46 @@
 //! Made-up materials: two looks as the owner picked them, and costly ones to measure a card with.
 
 use orrastra_field::V3;
+use orrastra_geometry::{Formula, Fractal, Math, MathTwo, RowMath, ValueKind};
 
-use crate::material::{Instructions, Look, Material, Noise, Principled, Slot};
+use crate::material::{Look, Material, Principled, Relief, Slot};
 
-fn noise(scale: V3, octaves: u32, offset: f32) -> Noise {
-    Noise {
+fn place() -> Formula {
+    Formula::attribute("sh_own", ValueKind::Vector, [0.0; 3])
+}
+
+fn color(c: V3) -> Formula {
+    Formula::fixed(&c.map(f64::from), ValueKind::Color)
+}
+
+/// About -1 to 1, with so many waves in a meter.
+fn noise(place: &Formula, scale: V3, octaves: u32, offset: f32) -> Formula {
+    let at = place * Formula::vector(scale.map(f64::from)) + f64::from(offset);
+    let layers = [f64::from(octaves) - 1.0, 0.5, 2.0, 0.0, 0.0, 0.0].map(Formula::number);
+    let from: Vec<&Formula> = layers.iter().chain([&at]).collect();
+    Formula::rows(RowMath::Noise(Fractal::Fbm, false), &from, ValueKind::Number)
+}
+
+fn relief(scale: V3, octaves: u32, offset: f32, high: f32) -> Relief {
+    Relief {
+        place: place(),
         scale,
         offset: [offset; 3],
         octaves,
         roughness: 0.5,
+        high,
     }
 }
 
-fn colored(i: &mut Instructions, a: V3, b: V3, share: Slot) -> [Slot; 3] {
-    std::array::from_fn(|k| {
-        let (a, b) = (i.number(a[k]), i.number(b[k]));
-        i.mix(a, b, share)
-    })
+/// From 0 at `from` to 1 at `to`, gently.
+fn smooth(x: &Formula, from: f64, to: f64) -> Formula {
+    let t = ((x - from) / (to - from)).max(0.0).min(1.0);
+    &t * &t * (3.0 - &t * 2.0)
+}
+
+fn mix(a: impl Into<Formula>, b: impl Into<Formula>, share: &Formula) -> Formula {
+    let a = a.into();
+    &a + (b.into() - &a) * share
 }
 
 /// Steel brushed along x: its lines are a real relief, and only what is finer than the eye can part is a stretched shine.
@@ -30,130 +53,78 @@ pub fn brushed_steel() -> Material {
         anisotropic: 0.6,
         ..Default::default()
     }));
-    let i = &mut m.instructions;
-    let along = [1.0, 0.0, 0.0].map(|x| i.number(x));
-    i.set_three(Slot::TANGENT, along);
-    let place = i.place();
+    m.set(Slot::TANGENT, Formula::vector([1.0, 0.0, 0.0]));
     for (offset, across, high) in [(1.0, 4600.0, 1.05e-5), (5.0, 1900.0, 1.4e-5), (9.0, 9000.0, 0.7e-5)] {
-        i.relief(place, &noise([across * 0.012, across, across], 1, offset), high);
+        m.reliefs
+            .push(relief([across * 0.012, across, across], 1, offset, high));
     }
     m
 }
 
 /// A window with paint sprayed on it: where the paint is thin more light comes through. The spray thins out away from the middle.
-pub fn painted_window(color: V3) -> Material {
+pub fn painted_window(paint: V3) -> Material {
     let mut m = Material::new(Look::Principled(Principled {
         thin_wall: true,
-        base_color: color,
+        base_color: paint,
         roughness: 0.35,
         subsurface_weight: 1.0,
         ..Default::default()
     }));
-    let i = &mut m.instructions;
-    let place = i.place();
-    let around = {
-        let (x, z) = (place.part(0), place.part(2));
-        let (x, z) = (i.times(x, x), i.times(z, z));
-        let (r2, half) = (i.plus(x, z), i.number(0.5));
-        i.power(r2, half)
-    };
-    let cloud = i.noise(place, &noise([12.0; 3], 4, 3.0));
-    let (strength, one) = (i.number(0.06), i.number(1.0));
-    let cloud = i.times(cloud, strength);
-    let edge = i.plus(around, cloud);
+    let place = place();
+    let [x, _, z] = place.picks();
+    let around = (&x * &x + &z * &z).math(Math::Root);
+    let edge = around + noise(&place, [12.0; 3], 4, 3.0) * 0.06;
     // 1 where it is thick, 0 where there is none
-    let thick = i.smooth(edge, 0.21, 0.04);
-    let drops = i.noise(place, &noise([260.0; 3], 2, 8.0));
-    let drops = i.smooth(drops, 0.05, 0.3);
-    let some = i.smooth(edge, 0.27, 0.13);
-    let drops = i.times(drops, some);
-    let thick = i.most(thick, drops);
-    // through it comes what is left after so much paint, color by color
-    let coats = i.number(1.6);
-    let deep = i.times(thick, coats);
-    let mut share = one;
-    let through: [Slot; 3] = std::array::from_fn(|k| {
-        let less = i.number(-(0.35 + 2.6 * (1.0 - color[k])));
-        let x = i.times(deep, less);
-        i.exp(x)
-    });
-    let back = {
-        let minus = i.number(-1.0);
-        let x = i.times(through[0], minus);
-        i.plus(one, x)
-    };
-    share = i.times(share, back);
-    let share = i.least(share, one);
+    let drops = smooth(&noise(&place, [260.0; 3], 2, 8.0), 0.05, 0.3) * smooth(&edge, 0.27, 0.13);
+    let thick = smooth(&edge, 0.21, 0.04).max(drops);
+    // through it comes what is left of red after so much paint
+    let through = (&thick * (-1.6 * (0.35 + 2.6 * (1.0 - f64::from(paint[0]))))).math(Math::Exponent);
     // paint sends on half of what goes into it, and gives back the other half; the clear part is glass
-    let clear = i.smooth(thick, 0.06, 0.0);
-    i.set(Slot::TRANSMISSION, clear);
-    let sent = i.mix(one, share, one);
-    let two = i.number(-1.4);
-    let x = i.times(sent, two);
-    let onward = i.plus(one, x);
-    i.set(Slot::SUBSURFACE_ANISOTROPY, onward);
-    let far = [0.96, 0.97, 0.96].map(|x| i.number(x));
-    let tinted: [Slot; 3] = std::array::from_fn(|k| {
-        let paint = i.number(color[k].max(0.02));
-        i.mix(paint, far[k], clear)
-    });
-    i.set_three(Slot::BASE_COLOR, tinted);
-    let smooth = i.number(0.0);
-    let rough = i.number(0.35);
-    let rough = i.mix(rough, smooth, clear);
-    i.set(Slot::ROUGHNESS, rough);
+    let clear = smooth(&thick, 0.06, 0.0);
+    m.set(Slot::SUBSURFACE_ANISOTROPY, 1.0 - (1.0 - through) * 1.4);
+    m.set(
+        Slot::BASE_COLOR,
+        mix(color(paint.map(|c| c.max(0.02))), color([0.96, 0.97, 0.96]), &clear),
+    );
+    m.set(Slot::ROUGHNESS, mix(0.35, 0.0, &clear));
+    m.set(Slot::TRANSMISSION, clear);
     m
 }
 
-/// Paint that rust breaks through: about as many instructions as a graph of 60 nodes.
+/// Paint that rust breaks through: about as much as a graph of 60 nodes.
 pub fn rust(offset: f32) -> Material {
     let mut m = Material::new(Look::Principled(Principled::default()));
-    let i = &mut m.instructions;
-    let place = i.place();
-    let patches = i.noise(place, &noise([3.0; 3], 6, offset));
-    let fine = i.noise(place, &noise([41.0; 3], 4, offset + 2.0));
-    let grain = i.noise(place, &noise([370.0; 3], 3, offset + 4.0));
-    let bend = i.number(0.25);
-    let bent = i.times(fine, bend);
-    let where_ = i.plus(patches, bent);
-    let rusty = i.smooth(where_, 0.0, 0.12);
-    let border = i.smooth(where_, -0.06, 0.02);
-    let paint = colored(i, [0.05, 0.16, 0.22], [0.08, 0.22, 0.28], fine);
-    let deep = i.smooth(grain, -0.3, 0.4);
-    let rust = colored(i, [0.16, 0.05, 0.015], [0.42, 0.16, 0.05], deep);
-    let bare = colored(i, [0.35, 0.33, 0.3], [0.5, 0.48, 0.45], grain);
-    let color: [Slot; 3] = std::array::from_fn(|k| {
-        let x = i.mix(paint[k], bare[k], border);
-        i.mix(x, rust[k], rusty)
-    });
+    let place = place();
+    let fine = noise(&place, [41.0; 3], 4, offset + 2.0);
+    let grain = noise(&place, [370.0; 3], 3, offset + 4.0);
+    let where_ = noise(&place, [3.0; 3], 6, offset) + &fine * 0.25;
+    let rusty = smooth(&where_, 0.0, 0.12);
+    let border = smooth(&where_, -0.06, 0.02);
+    let paint = mix(color([0.05, 0.16, 0.22]), color([0.08, 0.22, 0.28]), &fine);
+    let rust = mix(
+        color([0.16, 0.05, 0.015]),
+        color([0.42, 0.16, 0.05]),
+        &smooth(&grain, -0.3, 0.4),
+    );
+    let bare = mix(color([0.35, 0.33, 0.3]), color([0.5, 0.48, 0.45]), &grain);
+    let looks = mix(mix(paint, bare, &border), rust, &rusty);
     // water ran down it and left lines, and dust lies in what is deep
-    let runs = i.noise(place, &noise([24.0, 24.0, 1.1], 4, offset + 8.0));
-    let runs = i.smooth(runs, 0.1, 0.4);
-    let (near, some) = (i.smooth(where_, -0.3, 0.0), i.number(0.6));
-    let runs = i.times(runs, near);
-    let runs = i.times(runs, some);
-    let dust = i.noise(place, &noise([9.0; 3], 5, offset + 10.0));
-    let dust = i.smooth(dust, 0.1, 0.6);
-    let dust = i.times(dust, some);
-    let color: [Slot; 3] = std::array::from_fn(|k| {
-        let (stain, gray) = (i.number([0.2, 0.09, 0.04][k]), i.number([0.32, 0.29, 0.25][k]));
-        let x = i.mix(color[k], stain, runs);
-        i.mix(x, gray, dust)
-    });
-    i.set_three(Slot::BASE_COLOR, color);
-    let (smooth, rough) = (i.number(0.25), i.number(0.95));
-    let r = i.mix(smooth, rough, rusty);
-    let r = i.mix(r, rough, dust);
-    let r = i.mix(r, rough, runs);
-    i.set(Slot::ROUGHNESS, r);
-    let (one, minus) = (i.number(1.0), i.number(-1.0));
-    let not = i.times(rusty, minus);
-    let clean = i.plus(one, not);
-    let metal = i.times(border, clean);
-    i.set(Slot::METALLIC, metal);
-    let paint = i.smooth(where_, 0.02, -0.06);
-    i.set(Slot::COAT, paint);
-    i.relief(place, &noise([160.0; 3], 4, offset + 6.0), 0.0004);
+    let runs = smooth(&noise(&place, [24.0, 24.0, 1.1], 4, offset + 8.0), 0.1, 0.4);
+    let runs = runs * smooth(&where_, -0.3, 0.0) * 0.6;
+    let dust = smooth(&noise(&place, [9.0; 3], 5, offset + 10.0), 0.1, 0.6) * 0.6;
+    let looks = mix(
+        mix(looks, color([0.2, 0.09, 0.04]), &runs),
+        color([0.32, 0.29, 0.25]),
+        &dust,
+    );
+    m.set(Slot::BASE_COLOR, looks);
+    m.set(
+        Slot::ROUGHNESS,
+        mix(mix(mix(0.25, 0.95, &rusty), 0.95, &dust), 0.95, &runs),
+    );
+    m.set(Slot::METALLIC, border * (1.0 - rusty));
+    m.set(Slot::COAT, smooth(&where_, 0.02, -0.06));
+    m.reliefs.push(relief([160.0; 3], 4, offset + 6.0, 0.0004));
     m
 }
 
@@ -163,32 +134,23 @@ pub fn wood(offset: f32) -> Material {
         roughness: 0.45,
         ..Default::default()
     }));
-    let i = &mut m.instructions;
-    let place = i.place();
-    let wave = i.noise(place, &noise([0.8, 4.0, 4.0], 3, offset));
-    let (y, z) = (
-        i.times(place.part(1), place.part(1)),
-        i.times(place.part(2), place.part(2)),
+    let place = place();
+    let [x, y, z] = place.picks();
+    let ring = (&y * &y + &z * &z).with(MathTwo::Power, 0.5) + noise(&place, [0.8, 4.0, 4.0], 3, offset) * 0.03;
+    let rings = noise(
+        &Formula::join([x, ring, 0.0.into()]),
+        [0.3, 120.0, 0.0],
+        2,
+        offset + 1.0,
     );
-    let (far, half, much) = (i.plus(y, z), i.number(0.5), i.number(0.03));
-    let far = i.power(far, half);
-    let wave = i.times(wave, much);
-    let ring = i.plus(far, wave);
-    let at = i.place();
-    i.set(at.part(1), ring);
-    let nothing = i.number(0.0);
-    i.set(at.part(2), nothing);
-    let rings = i.noise(at, &noise([0.3, 120.0, 0.0], 2, offset + 1.0));
-    let dark = i.smooth(rings, -0.2, 0.35);
-    let pores = i.noise(place, &noise([30.0, 1100.0, 1100.0], 2, offset + 3.0));
-    let pores = i.smooth(pores, 0.15, 0.5);
-    let color = colored(i, [0.50, 0.29, 0.13], [0.23, 0.11, 0.04], dark);
-    let color: [Slot; 3] = std::array::from_fn(|k| {
-        let less = i.number([0.12, 0.05, 0.02][k]);
-        i.mix(color[k], less, pores)
-    });
-    i.set_three(Slot::BASE_COLOR, color);
-    i.relief(place, &noise([25.0, 900.0, 900.0], 3, offset), 0.00003);
+    let pores = smooth(&noise(&place, [30.0, 1100.0, 1100.0], 2, offset + 3.0), 0.15, 0.5);
+    let looks = mix(
+        color([0.50, 0.29, 0.13]),
+        color([0.23, 0.11, 0.04]),
+        &smooth(&rings, -0.2, 0.35),
+    );
+    m.set(Slot::BASE_COLOR, mix(looks, color([0.12, 0.05, 0.02]), &pores));
+    m.reliefs.push(relief([25.0, 900.0, 900.0], 3, offset, 0.00003));
     m
 }
 
@@ -217,13 +179,10 @@ pub fn clear_and_shiny() -> Vec<Material> {
     ]
 }
 
-/// As much as a material can hold: 255 reliefs, each the finest there is.
+/// As much as a material may cost at one place: reliefs, each the finest there is.
 pub fn heaviest() -> Material {
     let mut m = Material::plain([0.5; 3]);
-    let place = m.instructions.place();
-    for _ in 0..255 {
-        m.instructions.relief(place, &noise([3.0; 3], 8, 1.0), 1.0e-6);
-    }
+    m.reliefs = vec![relief([3.0; 3], 8, 1.0, 1.0e-6); 980];
     m
 }
 

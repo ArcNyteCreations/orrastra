@@ -12,7 +12,7 @@ use orrastra_store::{Block, Store, Sum};
 
 use crate::{Levels, Patch};
 
-const FORM: u64 = 5;
+const FORM: u64 = 6;
 
 /// What the levels of a geometry are found by.
 pub(crate) fn key(geometry: &Geometry, deep: usize) -> [u8; 32] {
@@ -94,6 +94,7 @@ pub(crate) fn read(mut from: &[u8], store: &Store) -> Option<Arc<Levels>> {
             lost: vec![],
             partly: partly == 1,
             far: Default::default(),
+            moved: false,
         };
         for _ in 0..patches {
             let patch: Patch = bytemuck::pod_read_unaligned(from.split_off(..size_of::<Patch>())?);

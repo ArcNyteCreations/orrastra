@@ -20,6 +20,18 @@ function Get-Part($name, $url, $sha256, $keep) {
 # Mesa (MIT), built by github.com/pal1000/mesa-dist-win
 Get-Part "mesa.7z" "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z" `
     "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1" @("x64\vulkan_lvp.dll", "x64\lvp_icd.x86_64.json")
+# Mesa tells its compiler the processor's name, and for AMD's (GitHub has many EPYC 7763) the compiler then takes masked reads apart one by
+# one, although the processor has them. Each time it begins again at the start of the program: the picture engine's took two minutes instead
+# of 15 seconds. So AMD's names in the driver become one that does the same things and is known to read quickly.
+$driver = "$to\vulkan_lvp.dll"
+$latin = [Text.Encoding]::GetEncoding("iso-8859-1")  # one character for each byte
+$bytes = [IO.File]::ReadAllBytes($driver)
+$names = "znver3`0`0znver4`0`0"
+$at = $latin.GetString($bytes).IndexOf($names, [StringComparison]::Ordinal)
+if ($at -lt 0) { throw "this driver names processors in another way: look whether an EPYC 7763 still makes programs slowly without this" }
+$latin.GetBytes("skylake`0skylake`0").CopyTo($bytes, $at)
+[IO.File]::WriteAllBytes($driver, $bytes)
+
 # Khronos' Vulkan loader (Apache-2.0), as Silk.NET builds it: Khronos has no ready-made file, and only card drivers bring one
 Get-Part "loader.zip" "https://api.nuget.org/v3-flatcontainer/silk.net.vulkan.loader.native/2025.9.12/silk.net.vulkan.loader.native.2025.9.12.nupkg" `
     "33811c05ab0bcba632ad38abba459b0d72d6e58859342e0782d011863dde07d1" @("runtimes\win-x64\native\vulkan-1.dll")

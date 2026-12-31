@@ -549,6 +549,7 @@ pub(super) fn delete_unused(edit: &mut Edit, node: Name) {
         if scene.nodes().get(&node).is_none()
             || scene.objects_of(&node).next().is_some()
             || scene.wires_out(&node).next().is_some()
+            || scene.materials_fed_by(&node).next().is_some()
         {
             continue;
         }

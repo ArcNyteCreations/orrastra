@@ -34,7 +34,7 @@ public struct Recipe
     public uint3 count; public uint many;   // coarsest cells each way, and steps
     public uint block;                      // the first of theirs
     public uint first;                      // where the list of all steps begins
-    public uint2 spare;
+    public uint blocks_left, lists_left;    // while its cells are made: so much room it has left for them, in blocks and in numbers
 };
 
 // The kinds of step: `Kind` in src/written.rs.

@@ -22,6 +22,18 @@ const LETTERS: [&str; 3] = ["X", "Y", "Z"];
 /// What works on whole objects, and can go on with one another.
 const OF_OBJECTS: [&str; 3] = ["move", "rotate", "scale"];
 
+/// The same for their origins alone, in the same order. An origin has no size.
+const OF_ORIGINS: [Option<&str>; 3] = [Some("move_origin"), Some("rotate_origin"), None];
+
+/// What this tool is for whole objects, when it is one of theirs or of their origins.
+fn for_objects(id: &str) -> Option<&'static str> {
+    let at = OF_OBJECTS
+        .iter()
+        .zip(OF_ORIGINS)
+        .position(|(a, b)| *a == id || b == Some(id));
+    at.map(|i| OF_OBJECTS[i])
+}
+
 /// A tool that runs.
 pub(crate) struct Running {
     pub drag: Drag,
@@ -190,6 +202,17 @@ impl Inside {
     }
 
     fn begin(&mut self, ui: &mut Ui, id: &str, pressed: Option<[f32; 2]>, lock: Option<Lock>) {
+        let mut id = id;
+        if self.look.only_origins
+            && let Some(i) = OF_OBJECTS.iter().position(|of| *of == id)
+        {
+            let Some(of_origins) = OF_ORIGINS[i] else {
+                self.desk
+                    .tell("An origin has no size. Leave Only Origins to scale", true);
+                return;
+            };
+            id = of_origins;
+        }
         let Some(tool) = tool(id) else { return };
         let (hold, objects, kept) = if tool.command.id == "bevel" {
             match self.hold_of_edges(&self.parts.get()) {
@@ -254,6 +277,12 @@ impl Inside {
             ..Around::default()
         };
         let (now, time, tool, handling) = (self.now.clone(), self.time(), tool.clone(), self.look.handling);
+        // an origin lands by itself, not by a corner of its shape
+        let most = if OF_ORIGINS.contains(&Some(tool.command.id)) {
+            0
+        } else {
+            CORNERS
+        };
         move || {
             let mine = || {
                 let place = |id| parts.all.get(*parts.places.get(id)? as usize);
@@ -261,7 +290,7 @@ impl Inside {
             };
             let around = Around {
                 bounds: Parts::bounds(mine()).map(|(low, high)| [low, high]),
-                corners: mine().take(CORNERS).flat_map(|p| p.corners()).collect(),
+                corners: mine().take(most).flat_map(|p| p.corners()).collect(),
                 ..around
             };
             Hold::of_objects(&now, time, &objects, &tool, handling, around)
@@ -285,14 +314,20 @@ impl Inside {
                 to,
                 from: Some(from),
                 held: run.held.clone(),
-                among: Among::Others,
+                among: match OF_ORIGINS.contains(&Some(run.drag.tool().command.id)) {
+                    true => Among::Shapes,
+                    false => Among::Others,
+                },
             },
             (None, None) => {
                 self.told(run, Input::Snap(None), &camera);
                 return true;
             }
         };
-        let (landing, fresh) = self.seek(self.spot(ui, view, mouse, parts), seeks);
+        let (mut landing, fresh) = self.seek(self.spot(ui, view, mouse, parts), seeks);
+        if run.chooses.is_none() {
+            landing = landing.map(|landing| self.onto_work_plane(landing));
+        }
         self.told(run, Input::Snap(landing), &camera);
         fresh
     }
@@ -506,7 +541,8 @@ impl Inside {
             return;
         }
         let camera = self.look.view().camera;
-        let of_objects = OF_OBJECTS.contains(&run.drag.tool().command.id) || run.drag.tool().leaves;
+        let id = run.drag.tool().command.id;
+        let of_objects = for_objects(id).is_some() || run.drag.tool().leaves;
         let turns = run
             .drag
             .tool()
@@ -514,7 +550,7 @@ impl Inside {
             .iter()
             .any(|n| matches!(n.follows, Follows::Turn | Follows::Times));
         for (key, chooses, can) in [
-            ("B", Chooses::Base, of_objects),
+            ("B", Chooses::Base, of_objects && !OF_ORIGINS.contains(&Some(id))),
             ("V", Chooses::Pivot, of_objects && turns),
         ] {
             if can && ui.key(key) {
@@ -540,7 +576,7 @@ impl Inside {
                 self.told(run, Input::Add, &camera);
             }
             let again = command("rotate").map_or("", |c| self.chosen.key(c));
-            if run.drag.tool().command.id == "rotate" && !again.is_empty() && ui.key(again) {
+            if for_objects(id) == Some("rotate") && !again.is_empty() && ui.key(again) {
                 self.told(run, Input::Ball, &camera);
             }
         }
@@ -675,11 +711,18 @@ impl Inside {
     /// The keys that go on with another tool, and which.
     fn other_tools(&self, drag: &Drag) -> Vec<(Name, &'static str)> {
         let now = drag.tool();
-        let id = if now.leaves { "move" } else { now.command.id };
-        if !OF_OBJECTS.contains(&id) {
-            return vec![];
-        }
-        let others = OF_OBJECTS.into_iter().filter(|other| *other != id);
+        let id = if now.leaves {
+            Some("move")
+        } else {
+            for_objects(now.command.id)
+        };
+        let Some(id) = id else { return vec![] };
+        let origins = OF_ORIGINS.contains(&Some(now.command.id));
+        let can = OF_OBJECTS
+            .into_iter()
+            .zip(OF_ORIGINS)
+            .filter(|(_, of)| !origins || of.is_some());
+        let others = can.map(|(other, _)| other).filter(|other| *other != id);
         let all = others.map(|other| (command(other).map_or("", |c| self.chosen.key(c)).into(), other));
         all.filter(|(key, _): &(Name, _)| !key.is_empty()).collect()
     }
@@ -693,6 +736,7 @@ impl Inside {
         let others = self.other_tools(&run.drag).into_iter();
         let other: String = others.map(|(key, tool)| format!("   {key}: {tool}")).collect();
         let snap = match self.look.handling.snapping.on {
+            true if OF_ORIGINS.contains(&Some(run.drag.tool().command.id)) => "Ctrl: don't snap   A: land between",
             true => "Ctrl: don't snap   B: what lands   A: land between",
             false => "Ctrl: snap, steps",
         };
@@ -716,7 +760,7 @@ impl Inside {
                 .into()
         };
         let on = run.drag.guides().into_iter().find_map(|guide| match guide {
-            Guide::Landing(landing) => Some(format!("   {}", name_of(landing.target))),
+            Guide::Landing(landing) => Some(format!("   {}", name_of(&landing))),
             _ => None,
         });
         Some([format!("{name}   {numbers}{}", on.unwrap_or_default()), keys])
@@ -724,7 +768,7 @@ impl Inside {
 }
 
 /// A dotted line.
-fn dots(ui: &mut Ui, a: [f32; 2], b: [f32; 2], color: Color) {
+pub(crate) fn dots(ui: &mut Ui, a: [f32; 2], b: [f32; 2], color: Color) {
     const APART: f32 = 7.0;
     let (x, y) = (b[0] - a[0], b[1] - a[1]);
     let long = x.hypot(y);

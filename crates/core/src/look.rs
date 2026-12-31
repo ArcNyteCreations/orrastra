@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use orrastra_field::HandleKind;
-use orrastra_scene::{Map, Name, Value};
+use orrastra_scene::{Map, Name, Turn, V3, Value, flipped};
 
 use crate::{Camera, Handling, PreferenceChange, Preferences};
 
@@ -16,6 +16,7 @@ pub enum Editor {
     View,
     Objects,
     Settings,
+    Steps,
     Nodes,
     Python,
     Addons,
@@ -126,8 +127,11 @@ pub struct Look {
     pub handling: Handling,
     /// The next click says where this is.
     pub aim: Option<Aim>,
-    /// The point a click gave to turn about. Another pivot or another selection ends it.
+    /// The point a click gave to turn about. Another pivot ends it, and another selection, unless it is pinned.
     pub pivot_at: Option<orrastra_scene::V3>,
+    pub pivot_pinned: bool,
+    /// Move and Rotate, and their arrows, take the origins of what is picked and leave the shapes.
+    pub only_origins: bool,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -205,6 +209,10 @@ pub enum Aim {
     Pivot,
     /// The work plane.
     Plane,
+    /// The origins of what is picked, or of what is clicked.
+    Origin,
+    /// The work plane, which then faces the view.
+    PlaneFacing,
 }
 
 /// What a command opens over the window.
@@ -302,6 +310,12 @@ pub enum Task {
     Without,
     Through,
     Follow,
+    /// Looks straight onto the work plane.
+    OntoPlane,
+    /// Lays the work plane by the points, edges and faces that are picked, and may look onto it then.
+    PlaneToPicks {
+        looks: bool,
+    },
 }
 
 /// What the mouse does in a view. The same in all of them.
@@ -494,6 +508,18 @@ impl View {
         self.side(turn, tilt);
     }
 
+    /// Looks straight onto a plane, its X to the right, and at `at`, as near as before.
+    pub fn onto_plane(&mut self, at: V3, turn: &Turn) {
+        self.through = None;
+        let mut to = self.camera;
+        to.look(flipped(turn));
+        to.target = at;
+        // as from a side: turning it brings the perspective back
+        to.side = to.side || !to.flat;
+        to.flat = true;
+        self.jump(to);
+    }
+
     /// Looks from the other end of the line of sight.
     pub fn turn_round(&mut self) {
         let mut to = self.camera;
@@ -573,6 +599,8 @@ impl Default for Look {
             handling: Handling::default(),
             aim: None,
             pivot_at: None,
+            pivot_pinned: false,
+            only_origins: false,
             outline: None,
             wholly: false,
             see_through: false,

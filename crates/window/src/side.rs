@@ -11,8 +11,8 @@ use orrastra_core::{
 use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
-    Constraint, DIMENSIONS, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User,
-    Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings, unit_settings,
+    Constraint, DIMENSIONS, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene, Setting,
+    Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -23,7 +23,7 @@ use orrastra_ui::{
 use crate::Inside;
 use crate::cameras::camera_of;
 use crate::form::numeric;
-use crate::material::{is_offered, shown_choice};
+use crate::material::{NONE_PICKED, is_offered, shown_choice};
 use crate::messages::Help;
 use crate::names;
 use crate::nodes::shade;
@@ -175,6 +175,8 @@ pub(crate) enum Line<'a> {
     Wrong(String, Color),
     /// Which material an object has.
     Material(&'a Name, &'a Arc<Object>),
+    /// Which node gives a material its surface or its displacement.
+    Fed(&'a Name, &'a Material, &'static str),
     Gap,
 }
 
@@ -182,7 +184,7 @@ impl Line<'_> {
     fn height(&self) -> f32 {
         match self {
             Line::Head { .. } | Line::Rule(..) => 34.0,
-            Line::Set(..) | Line::More(..) | Line::Material(..) => 28.0,
+            Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Fed(..) => 28.0,
             Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
@@ -325,7 +327,8 @@ impl Inside {
             .as_ref()
             .map_or(self.now.active.as_ref(), |p| p.object.as_ref());
         let object = object.and_then(|a| scene.objects().full(a));
-        let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
+        let is_step = self.pin.is_none() && self.is_at_step();
+        let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref() || is_step);
         let object = object.map(|(id, _)| id.clone());
         (object.is_some() || node.is_some()).then_some((object, node))
     }
@@ -379,6 +382,9 @@ impl Inside {
         let many = object.is_some() && self.many();
         let more = match object {
             _ if pin.is_some() => String::new(),
+            Some((_, o)) if !many && node.is_some() && o.node() != node.as_ref() => {
+                node.as_ref().map_or(String::new(), |n| scene.title(n))
+            }
             Some(_) if many => {
                 let same = self.same.get();
                 let hidden = match same.hidden {
@@ -502,7 +508,15 @@ impl Inside {
             let text = "Right-click a setting inside this group to show it here and on its card";
             lines.all.push(Line::Note(text.into()));
         }
-        let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
+        // a step of it that is picked comes first of all, whatever comes after it
+        let last = object.filter(|_| node.is_some()).and_then(|(_, o)| o.node().cloned());
+        let step = node.clone().filter(|n| last.as_ref().is_some_and(|last| last != n));
+        let mut steps = last.or(node).map_or(vec![], |n| scene.steps(&n, STEPS));
+        let has_more = steps.len() == STEPS;
+        if let Some(step) = &step {
+            steps.retain(|s| s != step);
+            steps.insert(0, step.clone());
+        }
         let title = |step: &Name| {
             let copy = scene.nodes().get(step).filter(|n| *n.kind == *CHANGE_COPY);
             let copy = copy
@@ -515,6 +529,13 @@ impl Inside {
             .iter()
             .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
         let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
+        // the node that says how its material looks, with its settings under those of the material
+        let material = object.and_then(|(_, o)| scene.materials().get(o.material()?));
+        let shader = material.and_then(|m| {
+            let node = m.fed(SURFACE)?.0;
+            scene.nodes().name(node).zip(scene.nodes().get(node))
+        });
+        let shader = shader.map(|(id, node)| (id, self.node_now(id, node), scene.title(id)));
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
@@ -573,14 +594,18 @@ impl Inside {
             if lines.all.len() > before {
                 lines.all.push(Line::Gap);
             }
+            if i == 0 && step.is_some() {
+                let own = lines.all.split_off(before);
+                lines.all.splice(0..0, own);
+            }
         }
-        if steps.len() == STEPS {
+        if has_more {
             lines
                 .all
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
-            self.material_part(ui, &mut lines, id, o, &scene, side.w - 36.0);
+            self.material_part(ui, &mut lines, (id, o), &scene, shader.as_ref(), side.w - 36.0);
             self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
@@ -719,6 +744,7 @@ impl Inside {
                         ui.say(Id::of(("line", i)), Role::Label, text, r, |_| {});
                     }
                     Line::Material(id, object) => self.material_row(ui, r, id, object.material()),
+                    Line::Fed(id, material, what) => self.fed_row(ui, r, id, material, what),
                     Line::Gap => {}
                 }
             }
@@ -1150,8 +1176,14 @@ impl Inside {
 
     /// Whether a wire brings what this setting would give.
     fn wired(&self, of: Of, s: &Setting) -> bool {
-        let Of::Node(id, ..) = of else { return false };
-        self.now.scene.wires_in(id).any(|w| w.into == s.id && !w.muted())
+        match of {
+            Of::Node(id, ..) => self.now.scene.wires_in(id).any(|w| w.into == s.id && !w.muted()),
+            Of::Material(_, material) => {
+                let node = material.fed(&s.id);
+                node.is_some_and(|(node, _)| self.now.scene.nodes().get(node).is_some())
+            }
+            _ => false,
+        }
     }
 
     /// How a setting with this unit is shown and typed.
@@ -1986,6 +2018,25 @@ impl Inside {
                 true,
             );
         }
+        if let Of::Material(_, material) = of
+            && matches!(s.kind, Kind::Number(_) | Kind::Color(_))
+            && !s.id.starts_with("made_of.")
+        {
+            let fed = material.fed(&s.id).is_some();
+            let none = self.now.nodes.is_empty().then_some(NONE_PICKED);
+            let help = "What that node gives counts instead of this value";
+            add(Do::Feed, "Take It from Picked Node", help, "", none, true);
+            if fed {
+                add(
+                    Do::Unfed,
+                    "Take the Node Away",
+                    "This value counts again",
+                    "",
+                    None,
+                    false,
+                );
+            }
+        }
         let numbers = range(s).is_some() && of.can_have_expressions() && s.id != DIMENSIONS.id;
         if numbers {
             if part.is_some() || s.wide() == 1 {
@@ -2074,6 +2125,8 @@ impl Inside {
                     self.set_expression(of, &params, "", Value::Null, all);
                 }
             }
+            Do::Feed => self.feed(of.id(), &s.id, self.now.nodes.last()),
+            Do::Unfed => self.feed(of.id(), &s.id, None),
             Do::Key(part, on) => self.key(of, s, part, on),
             Do::Line => ui.asks.copy = script_of(of, s, now),
             Do::Help => {
@@ -2122,6 +2175,9 @@ enum Do {
     Link(usize),
     /// Has no expression from then on.
     Free(Option<usize>),
+    /// A node gives a setting of a material, or none does any more.
+    Feed,
+    Unfed,
     /// Sets a key at this frame, or takes it away.
     Key(Option<usize>, bool),
     /// The command that gives it its value.
@@ -2268,7 +2324,7 @@ pub fn shown_unit<'a>(units: &'a Units, unit: &'a str) -> Unit<'a> {
 }
 
 /// A number, or several, with every digit and the unit.
-fn exact(value: &Value, unit: Unit) -> String {
+pub(crate) fn exact(value: &Value, unit: Unit) -> String {
     let whole = Range {
         min: f64::NEG_INFINITY,
         max: f64::INFINITY,
