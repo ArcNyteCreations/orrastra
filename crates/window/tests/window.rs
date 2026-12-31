@@ -445,12 +445,12 @@ fn everything_is_drawn_also_in_a_tiny_window() {
 #[test]
 fn a_view_that_rests_is_sharp() {
     let mut s = Stage::new();
-    s.size = [960.0, 540.0]; // small, as it is drawn many times
+    s.size = [800.0, 450.0]; // small, as it is drawn many times
     let mut camera = Camera::new(&s);
     s.hall();
     let middle = |pixels: Vec<u8>| -> Vec<u8> {
-        let row = |y: usize| pixels[(y * 960 + 200) * 4..][..300 * 4].to_vec();
-        (200..400).flat_map(row).collect()
+        let row = |y: usize| pixels[(y * 800 + 100) * 4..][..300 * 4].to_vec();
+        (150..300).flat_map(row).collect()
     };
     let mut rough = vec![];
     for _ in 0..4 {
@@ -470,6 +470,7 @@ fn a_view_that_rests_is_sharp() {
 #[test]
 fn the_picture_is_the_same_on_a_new_card() {
     let mut s = Stage::new();
+    s.size = [800.0, 700.0];
     s.hall();
     s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|_| true);

@@ -215,9 +215,9 @@ fn views_side_by_side_are_drawn() {
         };
         run(s.window.look(), &Args::default());
     }
-    let picture = s.step(vec![]);
     let size = s.size;
-    let all = camera.whole(&picture, size);
+    // all shapes are there by then; smooth edges would take four views long
+    let all = (0..40).map(|_| camera.take(&mut s)).last().unwrap();
     // no quarter is empty
     let [w, h] = size.map(|s| s as usize);
     for (x, y) in [(300, 250), (800, 250), (300, 600), (800, 540)] {
