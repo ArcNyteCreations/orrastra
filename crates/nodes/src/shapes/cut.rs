@@ -16,10 +16,11 @@ use crate::{Anchor, Call, Data};
 
 type P2 = [f64; 2];
 
-/// What is added holds on to a face by this much of its size.
+/// A cut that starts right on a face leaves it standing here and there. It starts this much off it, of its size, and what is added
+/// holds on by as much.
 const OFF: f64 = 0.02;
-/// A cut that starts right on a face leaves it standing here and there. It starts this much off it, of its size: from afar a ray of
-/// the view takes half a pixel for the surface, and small cuts would look filled.
+/// The same where nothing of the shape is above the face: from afar a ray of the view takes half a pixel for the surface, and small
+/// cuts would look filled.
 const OVER: f64 = 0.1;
 
 pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
@@ -48,7 +49,8 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         corners.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)])
     };
     let wide = solid.wide;
-    let mut off = (if adds { OFF } else { OVER } * wide).max(2.0 * call.number("bevel"));
+    let room = if !adds && ends()[1] < OFF * wide { OVER } else { OFF };
+    let mut off = (room * wide).max(2.0 * call.number("bevel"));
     match face.as_ref().map(|(_, now)| now) {
         _ if how == Operation::Intersect => off += ends()[1].max(0.0),
         Some(Stand { radius: Some(r), .. }) => off += r - (r * r - wide * wide).max(0.0).sqrt(),

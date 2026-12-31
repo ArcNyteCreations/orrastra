@@ -75,6 +75,18 @@ fn a_cut_is_as_its_settings_say() {
     // its mouth is well open, also for the ray of a pixel that is a tenth as wide as it
     assert!(Gauge::new(&pocket).probe().value([0.1, 0.0, 0.04]) > 0.003);
 
+    // but in the floor of a slot a large pocket leaves the slot's roof as it is
+    let slot = r#"{"size": [1, 0.005], "center": [0, -0.13, 0.0025], "rotation": [90, 0, 0], "until": "through"}"#;
+    let pocket = r#"{"on": [], "center": [0, 0, 0], "size": [0.3, 0.2], "depth": 0.01}"#;
+    holds(
+        &cut(&[("slot", "cut", with(slot))], pocket),
+        &[
+            ([0.0, 0.0, 0.0055], true),
+            ([0.0, 0.0, 0.004], false),
+            ([0.0, 0.0, -0.009], false),
+        ],
+    );
+
     // through, however thick the part gets
     let thick = [("plate", "field_box", with(r#"{"size": [0.4, 0.26, 2.0]}"#))];
     holds(
@@ -173,7 +185,6 @@ fn a_cut_goes_along_with_its_face() {
     );
 }
 
-/// On a round wall a hole reaches all that lies in it, and what is added stands on all of it.
 /// What is put on a thin part is not seen from behind, however large it and its bevel are.
 #[test]
 fn a_boss_does_not_come_out_behind() {
@@ -244,6 +255,7 @@ fn a_boss_does_not_come_out_behind() {
     );
 }
 
+/// On a round wall a hole reaches all that lies in it, and what is added stands on all of it.
 #[test]
 fn on_a_round_wall_nothing_is_left_standing() {
     let bar = [("plate", "field_cylinder", with(r#"{"radius": 0.05, "height": 0.4}"#))];
