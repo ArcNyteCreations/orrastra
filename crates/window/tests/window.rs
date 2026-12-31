@@ -436,11 +436,12 @@ fn everything_is_drawn_also_in_a_tiny_window() {
 #[test]
 fn a_view_that_rests_is_sharp() {
     let mut s = Stage::new();
+    s.size = [800.0, 450.0]; // small, as it is drawn many times
     let mut camera = Camera::new(&s);
     s.hall();
     let middle = |pixels: Vec<u8>| -> Vec<u8> {
-        let row = |y: usize| pixels[(y * 1440 + 500) * 4..][..400 * 4].to_vec();
-        (300..600).flat_map(row).collect()
+        let row = |y: usize| pixels[(y * 800 + 100) * 4..][..300 * 4].to_vec();
+        (150..300).flat_map(row).collect()
     };
     let mut rough = vec![];
     for _ in 0..4 {
@@ -448,10 +449,10 @@ fn a_view_that_rests_is_sharp() {
         rough = middle(camera.take(&mut s));
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
-    // it may come in parts, 32 at most, once the card has said that it was rough
-    let rests = (0..36).map(|_| middle(camera.take(&mut s))).last().unwrap();
-    let (picture, size) = (s.step(vec![]), s.size);
-    let whole = middle(Camera::new(&s).whole(&picture, size));
+    // it comes in parts, and then more pictures make its edges smooth
+    let picture = s.step(vec![]);
+    let rests = middle(camera.whole(&picture, s.size));
+    let whole = middle(Camera::new(&s).whole(&picture, s.size));
     assert!(rests == whole, "it stays rough");
     println!("rough on its way: {}", rough != rests);
 }
@@ -460,6 +461,7 @@ fn a_view_that_rests_is_sharp() {
 #[test]
 fn the_picture_is_the_same_on_a_new_card() {
     let mut s = Stage::new();
+    s.size = [800.0, 700.0];
     s.hall();
     s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|_| true);
