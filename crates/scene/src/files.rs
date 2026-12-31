@@ -224,7 +224,7 @@ pub(crate) fn in_words(e: io::Error, what: &str) -> anyhow::Error {
 
 /// Fails when the disk clearly has no room for this many bytes. Better said before than halfway.
 pub(crate) fn room(path: &Path, needed: u64) -> Result<()> {
-    let free = fs4::available_space(folder_of(path)).unwrap_or(u64::MAX); // some shares don't say
+    let free = orrastra_store::drive(Path::new(&folder_of(path))).map_or(u64::MAX, |d| d.free); // some shares don't say
     let mb = |bytes: u64| bytes.div_ceil(1 << 20);
     ensure!(
         needed <= free,

@@ -343,8 +343,8 @@ pub(super) fn list() -> Vec<Command> {
                 maybe(text(
                     "files",
                     "Files",
-                    "The paths of those from outside the scene's folder that may come along. Any other stays out, and is named \
-                     after",
+                    "The paths of those that may come along; any other stays out, and is named after. When left out, those in the \
+                     scene's folder that a picture, a shape or a sound is read from",
                 )),
             ],
             ..plain(
@@ -354,7 +354,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Write the scene with everything it uses into one file, to send it or put it away",
                 outside(|d, s, a| {
                     let (to, desk) = (elsewhere(s, a)?, d.clone());
-                    let may = a.given("files")?.unwrap_or_default();
+                    let may = a.given("files")?;
                     let (scene, from) = (s.scene.clone(), s.source().map(Path::to_owned));
                     let (gone, others) = (scene.unfilled(), made_of_scenes(&scene));
                     let name = crate::desk::file_name(&to);
@@ -362,7 +362,7 @@ pub(super) fn list() -> Vec<Command> {
                         "pack",
                         &format!("Packing {name}"),
                         Urgency::Hand,
-                        move |job| one_file::pack(&scene, from.as_deref(), &to, &may, |p| job.is_at(p)),
+                        move |job| one_file::pack(&scene, from.as_deref(), &to, may.as_deref(), |p| job.is_at(p)),
                         move |did| match did {
                             Ok(Without { missing, left }) => {
                                 let mut without = vec![];

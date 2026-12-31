@@ -77,6 +77,20 @@ impl Along {
     }
 }
 
+/// Whether what lies at this path is really in this folder, and is what its name says: a link can lead anywhere.
+fn leads(path: &Path, home: Option<&Path>) -> (bool, bool) {
+    let Ok(there) = path.canonicalize() else {
+        return (false, false);
+    };
+    let beside = home.is_some_and(|h| there.starts_with(h));
+    (beside, can_be_read(&there.to_string_lossy()))
+}
+
+fn can_be_read(path: &str) -> bool {
+    let ending = file_name(path).rsplit('.').next().unwrap_or_default().to_lowercase();
+    READ.contains(&&*ending)
+}
+
 /// The outside files that are there now. `from` is the scene's own file.
 pub fn along(scene: &Scene, from: Option<&Path>) -> Vec<Along> {
     let home = from.map(folder_of);
@@ -88,23 +102,22 @@ pub fn along(scene: &Scene, from: Option<&Path>) -> Vec<Along> {
             let its = READS.iter().filter(move |(k, _)| **kind == **k);
             its.filter_map(|(_, setting)| node.all().map("params")?.text(setting).map(|t| &**t))
         })
-        .filter(|path| {
-            let ending = file_name(path).rsplit('.').next().unwrap_or_default().to_lowercase();
-            READ.contains(&&*ending)
-        })
+        .filter(|path| can_be_read(path))
         .collect();
     let beside = |path: &str| {
         let steps_out = path.split(['/', '\\']).any(|part| part == "..");
         !steps_out && home.as_ref().is_some_and(|h| Path::new(path).starts_with(h))
     };
+    let real = home.as_ref().and_then(|h| Path::new(h).canonicalize().ok());
     let mut looker = Looker::default();
     let one = |path: Name| {
         let found = files_of(&mut looker, &path);
+        let leads: Vec<_> = found.iter().map(|p| leads(p, real.as_deref())).collect();
         let size = found.iter().map(|p| long(p)).sum();
         (!found.is_empty()).then(|| Along {
             size,
-            beside: beside(&path),
-            read: read.contains(&*path),
+            beside: beside(&path) && leads.iter().all(|l| l.0),
+            read: read.contains(&*path) && leads.iter().all(|l| l.1),
             path,
         })
     };
@@ -132,14 +145,14 @@ pub struct Without {
     pub left: Vec<Name>,
 }
 
-/// Writes the scene with all it uses into one file. Of the outside files only those come along that [are sure](Along::is_sure) or
-/// that the person `may`. `from` is the scene's own file, with sculpted shapes beside it. `goes_on` hears how far it is, and may end
+/// Writes the scene with all it uses into one file. Of the outside files only those come along that are in `may`, and when nobody
+/// was asked those that [are sure](Along::is_sure). `from` is the scene's own file, with sculpted shapes beside it. `goes_on` hears how far it is, and may end
 /// it.
 pub fn pack(
     scene: &Scene,
     from: Option<&Path>,
     to: &Path,
-    may: &[Name],
+    may: Option<&[Name]>,
     goes_on: impl FnMut(f32) -> Result<()>,
 ) -> Result<Without> {
     let there = may_write(to)?;
@@ -175,7 +188,7 @@ fn write(
     from: Option<&Path>,
     fresh: &Path,
     big: &Path,
-    may: &[Name],
+    may: Option<&[Name]>,
     mut goes_on: impl FnMut(f32) -> Result<()>,
 ) -> Result<Without> {
     // the folder and the scene in it are called like the scene, and nothing says where they were
@@ -185,7 +198,7 @@ fn write(
     let mut parts = Parts::new();
     let not = along(scene, from)
         .into_iter()
-        .filter(|a| !a.is_sure() && !may.contains(&a.path));
+        .filter(|a| !may.map_or(a.is_sure(), |m| m.contains(&a.path)));
     let mut without = Without {
         missing: vec![],
         left: not.map(|a| a.path).collect(),

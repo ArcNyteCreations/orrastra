@@ -5,7 +5,7 @@ mod stage;
 
 use std::path::PathBuf;
 
-use orrastra_core::{Folders, Panel};
+use orrastra_core::{Desk, Folders, Panel};
 use orrastra_scene::{How, Scene, Value};
 use orrastra_window::File;
 
@@ -34,10 +34,11 @@ impl Drop for Folder {
 }
 
 fn at_home(folder: &Folder) -> Stage {
-    Stage::of(Some(Folders {
+    let folders = Folders {
         person: folder.file("person"),
         local: folder.file("local"),
-    }))
+    };
+    Stage::of(Desk::open_in(Some(folders), || {}))
 }
 
 /// Saves a picture to look at when somebody wants to.

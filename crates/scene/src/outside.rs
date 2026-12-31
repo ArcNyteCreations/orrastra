@@ -20,7 +20,7 @@ use crate::{Map, Name, Scene, User, Value};
 const NO_PATHS: [&str; 9] = [
     "format", "files", "window", "label", "note", "title", "help", "expr", "output",
 ];
-const WHOLE: u64 = 64 << 20; // files up to this size are read whole to know them again
+const WHOLE: u64 = 3 << 20; // files up to this size are read whole to know them again: a save looks at every new one
 const PIECE: u64 = 1 << 20; // of bigger ones the beginning, the middle and the end
 
 /// Whether a text says where something is, without a folder to start from. Both kinds, whatever system this runs on.

@@ -1005,16 +1005,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
-name = "fs4"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ef21c1191fc66f6f0b6d38ce4b22d589e42980abb4e27bb6c94e4ff4076d5a"
-dependencies = [
- "rustix 1.1.7",
- "windows-sys 0.101.0",
-]
-
-[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2010,6 +2000,7 @@ name = "orrastra-jobs"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "orrastra-store",
 ]
 
 [[package]]
@@ -2032,7 +2023,6 @@ name = "orrastra-scene"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "fs4",
  "immutable-chunkmap",
  "orrastra-store",
  "tempfile",
@@ -2053,7 +2043,10 @@ dependencies = [
  "anyhow",
  "blake3",
  "bytemuck",
+ "getrandom",
+ "libc",
  "tempfile",
+ "windows-sys 0.61.2",
  "zstd",
 ]
 
@@ -2099,6 +2092,7 @@ dependencies = [
  "orrastra-ui",
  "orrastra-view",
  "png",
+ "tempfile",
 ]
 
 [[package]]

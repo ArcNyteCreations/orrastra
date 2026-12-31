@@ -58,7 +58,7 @@ struct Listed {
     /// Kept files: when each was written, and how big it is.
     older: Vec<(PathBuf, i64, u64)>,
     outside: Vec<Outside>,
-    /// Outside files that only come along when the person says so.
+    /// Outside files that can come along.
     along: Vec<Along>,
     /// Pieces of the scene's own data that are not in the folder beside it.
     data: usize,
@@ -372,7 +372,8 @@ impl Inside {
                 Boxed::Along(go) => {
                     listed.along = one_file::along(&now.scene, now.source());
                     let packs = *go == "pack_scene";
-                    listed.along.retain(|a| if packs { !a.is_sure() } else { !a.beside });
+                    listed.along.retain(|a| packs || !a.beside);
+                    listed.along.sort_by_key(|a| a.is_sure()); // the others first
                 }
                 Boxed::Bring(from) => match one_file::open_any(from, |part| job.is_at(part)) {
                     Ok((scene, there)) => {

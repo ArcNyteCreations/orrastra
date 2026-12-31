@@ -551,9 +551,15 @@ fn files_that_a_scene_only_names_stay_here() {
             is("wood.png", false, true),
         ]
     );
-    let without = one_file::pack(&scene, Some(&from), &one, &[at("wood.png").as_str().into()], |_| Ok(()));
+    let without = one_file::pack(&scene, Some(&from), &one, None, |_| Ok(()));
+    assert_eq!(without.unwrap().left.len(), 4, "nobody was asked");
+    let may = ["film/oak.png", "wood.png"].map(|n| at(n).as_str().into());
+    let without = one_file::pack(&scene, Some(&from), &one, Some(&may), |_| Ok(()));
     assert_eq!(without.unwrap().left.len(), 3);
-    let (packed, _) = one_file::open_any(&one, |_| Ok(())).unwrap();
+    let (packed, there) = one_file::open_any(&one, |_| Ok(())).unwrap();
+    let text = fs::read_to_string(there).unwrap();
+    let home = folder.path().file_name().unwrap().to_string_lossy();
+    assert!(!text.contains(&*home), "nothing says where they were: {text}");
     let mut looker = outside::Looker::default();
     let mut came = vec![];
     for path in packed.outside().into_keys() {
@@ -569,6 +575,25 @@ fn files_that_a_scene_only_names_stay_here() {
     }
     came.sort();
     assert_eq!(came, ["oak.png", "wood.png"]);
+}
+
+#[cfg(unix)] // on Windows making a link takes special rights
+#[test]
+fn a_link_is_what_it_leads_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    fs::create_dir(at("film")).unwrap();
+    let mut scene = Scene::new();
+    for (link, to) in [("a.png", "passwords.txt"), ("b.png", "oak.png")] {
+        fs::write(at(to), "what is in it").unwrap();
+        let path = at("film").join(link);
+        std::os::unix::fs::symlink(at(to), &path).unwrap();
+        let settings = [("image".into(), path.to_string_lossy().as_ref().into())];
+        scene.set_node(link, Node::new("tex_image", settings.into_iter().collect(), [0.0; 2]));
+    }
+    let along = one_file::along(&scene, Some(&at("film/a.orrastra")));
+    let is: Vec<_> = along.iter().map(|a| (a.beside, a.read)).collect();
+    assert_eq!(is, [(false, false), (false, true)]);
 }
 
 /// Looking at a server signs in to it, on Windows without a question.
@@ -627,15 +652,15 @@ fn a_scene_sent_as_one_file_opens_with_everything() {
     fs::write(bricks.join("1"), "brick").unwrap();
     let (from, one) = (home.join("shots/a.orrastra"), folder.path().join("a-packed.orrastra"));
     save(&scene, &from, None).unwrap();
-    let lost = one_file::pack(&scene, Some(&from), &one, &ticked(&scene), |_| Ok(())).unwrap();
+    let lost = one_file::pack(&scene, Some(&from), &one, Some(&ticked(&scene)), |_| Ok(())).unwrap();
     assert_eq!((lost.missing, lost.left), (vec![files[1].clone()], vec![]));
     // a scene is not packed over; what was packed before is
     let plain = folder.path().join("other.orrastra");
     save(&Scene::new(), &plain, None).unwrap();
-    assert!(one_file::pack(&scene, Some(&from), &plain, &ticked(&scene), |_| Ok(())).is_err());
+    assert!(one_file::pack(&scene, Some(&from), &plain, Some(&ticked(&scene)), |_| Ok(())).is_err());
     assert_eq!(open(&plain).unwrap().write(), Scene::new().write());
     fs::remove_file(&plain).unwrap();
-    one_file::pack(&scene, Some(&from), &one, &ticked(&scene), |_| Ok(())).unwrap();
+    one_file::pack(&scene, Some(&from), &one, Some(&ticked(&scene)), |_| Ok(())).unwrap();
     fs::remove_dir_all(&home).unwrap();
 
     assert!(one_file::is_packed(&one));
@@ -689,7 +714,7 @@ fn files_that_differ_in_capitals_are_kept_apart_for_windows() {
         scene.set_node(name, Node::new("x", settings.into_iter().collect(), [0.0; 2]));
     }
     let one = folder.path().join("one.orrastra");
-    one_file::pack(&scene, None, &one, &ticked(&scene), |_| Ok(())).unwrap();
+    one_file::pack(&scene, None, &one, Some(&ticked(&scene)), |_| Ok(())).unwrap();
     let (scene, _) = one_file::open_any(&one, |_| Ok(())).unwrap();
     let all: Vec<_> = scene.outside().into_keys().map(|p| p.to_lowercase()).collect();
     assert!(all.len() == 2 && all[0] != all[1], "{all:?}");

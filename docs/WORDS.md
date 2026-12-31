@@ -52,6 +52,10 @@ wrong way costs a reader more than no name at all.
 | outside file, `scene::outside` | A file that a scene uses and doesn't hold. Its print (`Print`) is what it is known again by: size, date, sum | |
 | piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
 | older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
+| budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | A budget for the card, which comes with piece 21 |
+| lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
+| keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
+| record | A result in a few bytes, with sums in place of its blocks | |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
@@ -97,6 +101,7 @@ wrong way costs a reader more than no name at all.
 | `core::hall()` | The made-up test scene, the Storage Hall |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
 | `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
+| `store::Use` | How much memory and disk is used now, and how much may be |
 | `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
 | `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |

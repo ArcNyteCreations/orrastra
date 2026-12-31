@@ -157,7 +157,7 @@ fn a_column_may_be_bigger_than_the_memory() {
     }
     assert_eq!(last, [1.1, 1.2, 0.3]);
     // what the threads work on at a time comes on top
-    let most = works.store.held()[1];
+    let most = works.store.budget().peak();
     assert!(most < HOLD + (6 << 20), "held {most} bytes");
 }
 
@@ -300,13 +300,20 @@ fn stopping_is_quick() {
     let mut scene = Scene::new();
     node(&mut scene, "slow", "attribute_create", []);
     works.want(&scene, vec![works::want("slow")], Urgency::View);
-    std::thread::sleep(Duration::from_millis(50));
+    // a busy machine takes a while to begin it
+    let asked = Instant::now();
+    let jobs = loop {
+        let jobs = works.jobs.now();
+        if jobs.iter().any(|j| j.progress().is_some_and(|p| p > 0.0 && p < 1.0)) {
+            break jobs;
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "it doesn't say how far it is"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
     let began = Instant::now();
-    let jobs = works.jobs.now();
-    assert!(
-        jobs.iter().any(|j| j.progress().is_some_and(|p| p < 1.0)),
-        "it doesn't say how far it is"
-    );
     jobs.iter().for_each(|j| j.stop());
     let results = works.wait();
     assert_eq!(results.wrong["slow"], Wrong::Failed("It was stopped".into()));
@@ -492,4 +499,12 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
     assert_eq!(ask("b.####.txt", 2.0), Ok(6.0));
     let gone = ask("b.####.txt", 3.0).unwrap_err();
     assert!(gone.contains("b.0003.txt is missing"), "{gone}");
+    if cfg!(target_os = "linux") {
+        // here a path like a server's leads to an own folder, so it would be read
+        let there = format!("/{}", path("a.txt"));
+        let waits = ask(&there, 0.0).unwrap_err();
+        assert!(waits.contains("not looked at yet"), "{waits}");
+        outside::trust(&there);
+        assert_eq!(ask(&there, 0.0), Ok(5.0), "worked out again once it may be");
+    }
 }

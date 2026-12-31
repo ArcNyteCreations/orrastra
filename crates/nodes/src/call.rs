@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{Shape, ShapeKind};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
 use orrastra_scene::{NodeKind, Scene, Value, outside};
@@ -181,6 +181,9 @@ impl Call<'_> {
 fn there(path: &str) -> Result<PathBuf> {
     ensure!(!path.is_empty(), "No file is chosen");
     ensure!(outside::is_full(path), "Where is {path}? Give the whole path");
+    if let Some(server) = outside::waits(path) {
+        bail!("{path} is on the server {server}, which is not looked at yet. File, Outside Files asks about it");
+    }
     ensure!(Path::new(path).is_file(), "The file {path} is missing");
     Ok(path.into())
 }

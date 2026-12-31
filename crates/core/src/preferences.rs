@@ -15,6 +15,7 @@ use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, write_whole};
 
 use crate::Folders;
 use crate::commands::{Command, Where, command, commands};
+use crate::memory::usual_memory;
 
 /// Counts the changes that make an older file say something else.
 const FORMAT: i64 = 1;
@@ -183,6 +184,50 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
                     "Trusted Servers",
                     "Names of servers, with commas between, where Orrastra looks for the files of a scene by itself. Looking \
                      signs in there, and a scene from someone else can name any server",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "System",
+            words: "ram cache results budget gigabytes",
+            setting: Setting {
+                unit: "GB".into(),
+                kind: Kind::Number(Range {
+                    min: 0.5,
+                    max: 100_000.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: usual_memory().into(),
+                ..switch(
+                    "memory_limit",
+                    "Memory Limit",
+                    "How much memory results may take. What is more goes to the disk. Usually half of what the PC has",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "System",
+            words: "cache results drive space gigabytes",
+            setting: Setting {
+                unit: "GB".into(),
+                kind: Kind::Number(Range {
+                    min: 1.0,
+                    max: 100_000.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 100.0.into(),
+                ..switch(
+                    "disk_limit",
+                    "Disk Limit",
+                    "How much of the disk results may take. What was not used for longest goes first",
                     true,
                 )
             },
@@ -568,11 +613,14 @@ fn read(text: &str) -> Result<Map> {
     }
 }
 
-/// Preferences someone else wrote down, or this person on another PC. With what in them can't be used here.
-pub fn import(path: &Path) -> Result<(PreferenceChange, Vec<String>)> {
+/// Preferences someone else wrote down, or this person on another PC. With what in them can't be used here. Which servers are
+/// trusted stays as it is in `own`: nobody else can say that.
+pub fn import(path: &Path, own: &Preferences) -> Result<(PreferenceChange, Vec<String>)> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let all = there(path).and_then(|text| read(&text.ok_or_else(|| anyhow!("it is not there"))?));
-    let all = all.with_context(|| format!("{name} can't be used"))?;
+    let mut all = all.with_context(|| format!("{name} can't be used"))?;
+    let servers = Preferences::set("servers", own.get("servers"));
+    apply(&mut all, &servers);
     let (_, wrong) = Preferences::of(all.clone());
     Ok((PreferenceChange::All(all), wrong))
 }

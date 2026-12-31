@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
+use orrastra_store::{Budget, NoRoom, Share};
 
 /// How much someone waits for a job. The first goes before all others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,17 +37,79 @@ struct Shared {
     first: [Condvar; 2],
     ended: Condvar,
     threads: usize,
+    budget: Budget,
 }
 
 #[derive(Default)]
 struct Todo {
-    waiting: [VecDeque<(Arc<Job>, Work)>; 5], // by urgency
-    all: BTreeMap<u64, Arc<Job>>,             // waiting or running
+    waiting: [Line; 5],           // by urgency
+    all: BTreeMap<u64, Arc<Job>>, // waiting or running
     next: u64,
     over: bool,
 }
 
 type Work = Box<dyn FnOnce(&Arc<Job>) + Send>;
+type Waiting = (Arc<Job>, Work);
+
+/// What waits at one urgency. Those that need no memory of their own never wait behind one that has to wait for it.
+#[derive(Default)]
+struct Line {
+    free: VecDeque<(i64, Waiting)>,
+    /// Those that ask for a share of the memory first.
+    asking: VecDeque<(i64, Waiting)>,
+    /// The places at the front and at the back that were given last.
+    ends: [i64; 2],
+}
+
+impl Line {
+    fn push_back(&mut self, one: Waiting) {
+        self.ends[1] += 1;
+        let at = self.ends[1];
+        let line = if one.0.asks > 0 {
+            &mut self.asking
+        } else {
+            &mut self.free
+        };
+        line.push_back((at, one));
+    }
+
+    /// For what needs no share, or has it already.
+    fn push_front(&mut self, one: Waiting) {
+        self.ends[0] -= 1;
+        self.free.push_front((self.ends[0], one));
+    }
+
+    /// The first that can begin. Once one was refused its share (`refused`), no later one gets any before it, or a big one
+    /// would wait for as long as small ones come.
+    fn take(&mut self, budget: &Budget, refused: &mut bool) -> Option<Waiting> {
+        let free = self.free.front().map(|(at, _)| *at);
+        let asks = self
+            .asking
+            .front()
+            .filter(|(at, _)| !*refused && free.is_none_or(|free| *at < free));
+        if let Some((_, (job, _))) = asks {
+            // One that asks for more than there ever is begins when nobody else has any, and is told by `needs`.
+            match budget.take(job.asks.min(budget.most())) {
+                Ok(share) => {
+                    *lock(&job.share) = Some(share);
+                    return self.asking.pop_front().map(|(_, one)| one);
+                }
+                Err(NoRoom(_)) => *refused = true,
+            }
+        }
+        self.free.pop_front().map(|(_, one)| one)
+    }
+
+    /// Whether one of them could begin now.
+    fn ready(&self, budget: &Budget) -> bool {
+        !self.free.is_empty() || (!self.asking.is_empty() && !self.waits_for_room(budget))
+    }
+
+    fn waits_for_room(&self, budget: &Budget) -> bool {
+        let first = self.asking.front();
+        first.is_some_and(|(_, (job, _))| budget.shares() + job.asks.min(budget.most()) > budget.most())
+    }
+}
 
 /// One piece of long work, as its worker and the window see it.
 pub struct Job {
@@ -61,6 +124,9 @@ pub struct Job {
     /// Of the pieces that were shared out last: how many are done, and how many there are.
     did: AtomicUsize,
     of: AtomicUsize,
+    /// The memory it said it will hold, and what it was given.
+    asks: u64,
+    share: Mutex<Option<Share>>,
     workers: Jobs,
 }
 
@@ -120,6 +186,28 @@ impl Job {
     pub fn progress(&self) -> Option<f32> {
         let of = self.of.load(Ordering::Relaxed);
         (of > 1).then(|| (self.did.load(Ordering::Relaxed) as f32 / of as f32).min(1.0))
+    }
+
+    /// To be asked before the job holds this many bytes at once, when that is more than it asked for at the start. It never
+    /// waits: when there is no room now, the error is a [`NoRoom`], and the job has to end and ask for that much at the start.
+    /// More than there ever is is refused in words. There is none either for a job that asked for nothing, while one that is as
+    /// urgent waits for room: that would wait for as long as such jobs come.
+    pub fn needs(&self, bytes: u64) -> Result<()> {
+        let budget = &self.workers.0.budget;
+        budget.may(bytes)?;
+        if bytes > 0 && lock(&self.share).is_none() {
+            let todo = lock(&self.workers.0.todo);
+            let mut before = todo.waiting[..=self.urgency() as usize].iter();
+            if before.any(|line| line.waits_for_room(budget)) {
+                return Err(NoRoom(bytes).into());
+            }
+        }
+        let mut share = lock(&self.share);
+        match &mut *share {
+            Some(share) => share.grow(bytes)?,
+            None => *share = Some(budget.take(bytes)?),
+        }
+        Ok(())
     }
 
     /// Does `count` pieces of this job on all threads that are free, and gives what came of them in their order. This thread
@@ -246,7 +334,7 @@ fn broke(name: &str) -> anyhow::Error {
 impl Jobs {
     /// This many workers for everything, one more that only takes what is under the hand or for the window, and one for the
     /// window alone. So neither waits for something less urgent to end.
-    pub fn new(threads: usize) -> Jobs {
+    pub fn new(threads: usize, budget: &Budget) -> Jobs {
         let threads = threads.max(1);
         let jobs = Jobs(Arc::new(Shared {
             todo: Mutex::default(),
@@ -254,6 +342,7 @@ impl Jobs {
             first: Default::default(),
             ended: Condvar::new(),
             threads,
+            budget: budget.clone(),
         }));
         let only = [Urgency::Window, Urgency::Hand];
         for least in only.into_iter().chain((0..threads).map(|_| Urgency::Ahead)) {
@@ -270,7 +359,7 @@ impl Jobs {
         work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
         after: impl FnOnce(Result<T>) + Send + 'static,
     ) {
-        self.add("", name, Urgency::Hand, true, work, after);
+        self.add("", name, Urgency::Hand, true, 0, work, after);
     }
 
     /// Does `work` when a thread is free, then calls `after` with what came of it, unless the job was stopped. A job of the
@@ -283,15 +372,34 @@ impl Jobs {
         work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
         after: impl FnOnce(Result<T>) + Send + 'static,
     ) -> Arc<Job> {
-        self.add(key, name, urgency, false, work, after)
+        self.add(key, name, urgency, false, 0, work, after)
     }
 
+    /// The same for a job that will hold `asks` bytes at once. It doesn't begin before there is room for them. What it puts in
+    /// blocks doesn't count.
+    pub fn start_asking<T: 'static>(
+        &self,
+        asks: u64,
+        name: &str,
+        urgency: Urgency,
+        work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
+    ) -> Arc<Job> {
+        self.add("", name, urgency, false, asks, work, |_| {})
+    }
+
+    /// The memory jobs get their shares from. Call [`Jobs::look_again`] when it was made bigger.
+    pub fn budget(&self) -> &Budget {
+        &self.0.budget
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn add<T: 'static>(
         &self,
         key: &str,
         name: &str,
         urgency: Urgency,
         must: bool,
+        asks: u64,
         work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
         after: impl FnOnce(Result<T>) + Send + 'static,
     ) -> Arc<Job> {
@@ -305,6 +413,8 @@ impl Jobs {
             until: OnceLock::new(),
             did: AtomicUsize::new(0),
             of: AtomicUsize::new(0),
+            asks,
+            share: Mutex::new(None),
             workers: self.clone(),
         });
         let mut todo = lock(&self.0.todo);
@@ -320,7 +430,7 @@ impl Jobs {
                     let _ = catch_unwind(AssertUnwindSafe(|| after(did)));
                 }
             }
-            workers.ended(number);
+            workers.ended(number, job);
         });
         if todo.over {
             drop(todo);
@@ -344,11 +454,28 @@ impl Jobs {
         job
     }
 
-    fn ended(&self, number: u64) {
+    fn ended(&self, number: u64, job: &Job) {
+        let share = lock(&job.share).take();
         let mut todo = lock(&self.0.todo);
         todo.all.remove(&number);
+        if share.is_some() {
+            drop(share);
+            self.look_for_room(&todo);
+        }
         if todo.over {
             self.0.ended.notify_all();
+        }
+    }
+
+    /// Has the workers see whether one that waits for memory can begin now.
+    pub fn look_again(&self) {
+        self.look_for_room(&lock(&self.0.todo));
+    }
+
+    fn look_for_room(&self, todo: &Todo) {
+        if todo.waiting.iter().any(|line| !line.asking.is_empty()) {
+            self.0.more.notify_all();
+            self.0.first.iter().for_each(Condvar::notify_all);
         }
     }
 
@@ -360,22 +487,25 @@ impl Jobs {
         if these.is_empty() {
             return;
         }
-        let mut its = VecDeque::new();
+        let mut its = vec![];
         for line in &mut todo.waiting[urgency as usize + 1..] {
-            for one in std::mem::take(line) {
-                let to = if these.contains(&Arc::as_ptr(&one.0)) {
-                    &mut its
-                } else {
-                    &mut *line
-                };
-                to.push_back(one);
+            let mut here = vec![];
+            for some in [&mut line.free, &mut line.asking] {
+                let (go, stay) = std::mem::take(some)
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|(_, (job, _))| these.contains(&Arc::as_ptr(job)));
+                *some = stay.into();
+                here.extend(go);
             }
+            here.sort_unstable_by_key(|(at, _)| *at);
+            its.extend(here.into_iter().map(|(_, one)| one));
         }
         jobs.iter().for_each(|job| {
             job.urgency.fetch_min(urgency as u8, Ordering::Relaxed);
         });
         let many = its.len();
-        todo.waiting[urgency as usize].append(&mut its);
+        its.into_iter()
+            .for_each(|one| todo.waiting[urgency as usize].push_back(one));
         drop(todo);
         (0..many).for_each(|_| self.0.call(urgency));
     }
@@ -394,7 +524,9 @@ impl Jobs {
 
     fn more_urgent(&self, than: Urgency) -> bool {
         let todo = lock(&self.0.todo);
-        todo.waiting[..than as usize].iter().any(|line| !line.is_empty())
+        todo.waiting[..than as usize]
+            .iter()
+            .any(|line| line.ready(&self.0.budget))
     }
 
     /// How many work on everything.
@@ -437,7 +569,9 @@ fn work(shared: &Shared, least: Urgency) {
     loop {
         let mut todo = lock(&shared.todo);
         let (job, work) = loop {
-            if let Some(next) = todo.waiting[..=least as usize].iter_mut().find_map(VecDeque::pop_front) {
+            let mut refused = false;
+            let mut lines = todo.waiting[..=least as usize].iter_mut();
+            if let Some(next) = lines.find_map(|line| line.take(&shared.budget, &mut refused)) {
                 break next;
             }
             if todo.over {
