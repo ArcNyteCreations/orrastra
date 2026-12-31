@@ -2,11 +2,11 @@
 //! What of a scene is drawn for one camera: of everything in the picture as much detail as its pixels can show. A page whose mesh
 //! is nearer to the real surface than a pixel is drawn as it is; else the pages it stands for are, once the card has them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use orrastra_levels::{Group, Levels, MeshKind, Page, Spot};
-use orrastra_scene::{Matrix, V3};
+use orrastra_scene::{Matrix, Turn, V3};
 use orrastra_store::Sum;
 
 use crate::body::Body;
@@ -43,7 +43,15 @@ pub(crate) struct Seen {
     pub ahead: f64,
     pub up: f64,
     pub reach: f64,
-    pub far: f64,
+    /// Nothing of it is nearer to the eye than this.
+    pub near: f64,
+}
+
+impl Seen {
+    /// How much it counts that it is there: how large it is in the picture.
+    fn first(&self) -> f64 {
+        self.reach / self.near.max(1e-3)
+    }
 }
 
 impl Sight {
@@ -62,7 +70,8 @@ impl Sight {
         }
     }
 
-    pub fn from_eye(&self, p: V3) -> V3 {
+    /// From the eye to a place.
+    pub fn way_to(&self, p: V3) -> V3 {
         std::array::from_fn(|k| p[k] - self.at[k])
     }
 
@@ -83,8 +92,8 @@ impl Sight {
         if out(dot(self.right), self.half[0]) || out(up, self.half[1]) {
             return None;
         }
-        let far = dot(at).sqrt();
-        Some(Seen { ahead, up, reach, far })
+        let near = (dot(at).sqrt() - reach).max(0.0);
+        Some(Seen { ahead, up, reach, near })
     }
 
     /// So many pixels a meter is at least at this distance, or anywhere nearer.
@@ -104,7 +113,7 @@ pub(crate) struct Drawn {
     /// Which of [`Shown::parts`] it belongs to.
     pub part: u32,
     pub what: Drawing,
-    /// Which of [`Cut::places`] it stands at, and how far from the eye, in millimeters.
+    /// Which of [`Chosen::places`] it stands at, and how far from the eye, in millimeters.
     pub place: u32,
     pub at: [f32; 3],
     pub seen: Seen,
@@ -126,14 +135,33 @@ pub(crate) struct MeshDrawn {
     /// Where its points stand before a copy is turned and moved, in millimeters.
     pub off: [f32; 3],
     /// Where the places of its copies are, and how many.
-    pub spots: Option<(u64, u32)>,
+    pub spots: Option<(Spots, u32)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Spots {
+    /// On the card, in the page that lists them.
+    There(u64),
+    /// From here on in [`Chosen::spots`].
+    New(u32),
+}
+
+/// What is to be drawn.
+pub(crate) struct Chosen {
+    pub draws: Vec<Drawn>,
+    pub places: Vec<Turn>,
+    /// Places of copies that are drawn differently than others beside them.
+    pub spots: Vec<Spot>,
 }
 
 /// Where the space of a thing is: from there to the world, and how much longer a length can get on the way.
 struct Place {
     own: Matrix,
     much: f64,
-    /// Which of [`Cut::places`].
+    /// Where the eye is there, and how much shorter a length can get at most on the way.
+    eye: V3,
+    least: f64,
+    /// Which of [`Chosen::places`].
     number: u32,
 }
 
@@ -150,7 +178,10 @@ fn ball(page: &Page) -> (V3, f64) {
         std::array::from_fn(|k| f(f64::from(page.low[k]), f64::from(page.high[k])) / 2.0)
     };
     let half = ends(|low, high| high - low);
-    (ends(|low, high| low + high), half.iter().map(|x| x * x).sum::<f64>().sqrt())
+    (
+        ends(|low, high| low + high),
+        half.iter().map(|x| x * x).sum::<f64>().sqrt(),
+    )
 }
 
 pub(crate) struct Cut<'a> {
@@ -164,8 +195,7 @@ pub(crate) struct Cut<'a> {
     corners: u64,
     /// It is too much. What was gathered means nothing then.
     pub over: bool,
-    pub draws: Vec<Drawn>,
-    pub places: Vec<[V3; 3]>,
+    chosen: Chosen,
     wanted: HashMap<Sum, Wanted, std::hash::BuildHasherDefault<AsItIs>>,
     recipes: HashMap<Arc<Body>, f32>,
     part: u32,
@@ -183,13 +213,20 @@ impl<'a> Cut<'a> {
         Cut {
             pool,
             sight,
-            off: FINE * Self::STEP.powi(coarse as i32),
+            off: if coarse < COARSEST {
+                FINE * Self::STEP.powi(coarse as i32)
+            } else {
+                f64::INFINITY
+            },
             room,
             bytes: 0,
             corners: 0,
             over: false,
-            draws: vec![],
-            places: vec![],
+            chosen: Chosen {
+                draws: vec![],
+                places: vec![],
+                spots: vec![],
+            },
             wanted: HashMap::default(),
             recipes: HashMap::new(),
             part: 0,
@@ -197,11 +234,11 @@ impl<'a> Cut<'a> {
         }
     }
 
-    /// What it needs that the card doesn't have.
-    pub fn wants(self) -> (Vec<Drawn>, Vec<[V3; 3]>, Vec<Wanted>) {
+    /// What to draw, and what it needs that the card doesn't have.
+    pub fn done(self) -> (Chosen, Vec<Wanted>) {
         let recipes = self.recipes.into_iter();
         let recipes = recipes.map(|(body, first)| Wanted::Recipe { body, first });
-        (self.draws, self.places, self.wanted.into_values().chain(recipes).collect())
+        (self.chosen, self.wanted.into_values().chain(recipes).collect())
     }
 
     /// All of what is shown, or only the parts that `counts` says.
@@ -230,10 +267,10 @@ impl<'a> Cut<'a> {
         let unit = f64::from(body.unit) / MM;
         let long = (0..3).map(|k| f64::from(body.low[k].abs().max(body.high[k].abs())).powi(2));
         let reach = long.sum::<f64>().sqrt() * unit * stretch(&place.turn);
-        let at = self.sight.from_eye(place.point(at));
+        let at = self.sight.way_to(place.point(at));
         let Some(seen) = self.sight.sees(at, reach) else { return };
         let Some(field) = self.pool.recipe(body, &mut self.bytes) else {
-            let first = (reach / (seen.far - reach).max(1e-3)) as f32 * 1000.0;
+            let first = seen.first() as f32;
             let known = self.recipes.entry(body.clone()).or_insert_with(|| {
                 self.bytes += Wanted::Recipe {
                     body: body.clone(),
@@ -246,8 +283,13 @@ impl<'a> Cut<'a> {
             self.check();
             return;
         };
-        self.places.push(place.turn);
-        self.push(Drawing::Recipe(body.clone(), field), self.places.len() as u32 - 1, at, seen);
+        self.chosen.places.push(place.turn);
+        self.push(
+            Drawing::Recipe(body.clone(), field),
+            self.chosen.places.len() as u32 - 1,
+            at,
+            seen,
+        );
         self.check();
     }
 
@@ -255,14 +297,26 @@ impl<'a> Cut<'a> {
         if levels.pages.is_empty() {
             return;
         }
-        let much = stretch(&own.turn);
-        self.places.push(own.turn);
-        let number = self.places.len() as u32 - 1;
-        self.page(levels, 0, &Place { own, much, number }, true);
+        if let Some(place) = self.place(own) {
+            self.page(levels, 0, &place, true);
+        }
+    }
+
+    /// None for one that is flat: there is nothing to see.
+    fn place(&mut self, own: Matrix) -> Option<Place> {
+        let back = own.back()?;
+        self.chosen.places.push(own.turn);
+        Some(Place {
+            much: stretch(&own.turn),
+            eye: back.point(self.sight.at),
+            least: 1.0 / stretch(&back.turn),
+            number: self.chosen.places.len() as u32 - 1,
+            own,
+        })
     }
 
     fn push(&mut self, what: Drawing, place: u32, at: V3, seen: Seen) {
-        self.draws.push(Drawn {
+        self.chosen.draws.push(Drawn {
             part: self.part,
             what,
             place,
@@ -272,8 +326,13 @@ impl<'a> Cut<'a> {
     }
 
     fn check(&mut self) {
-        let over = |room| self.bytes > room || self.corners > CORNERS || self.draws.len() > DRAWS;
+        let over = |room| self.bytes > room || self.corners > CORNERS || self.chosen.draws.len() > DRAWS;
         self.over |= self.room.is_some_and(over);
+    }
+
+    /// Whether nobody sees that the mesh of a page is not the real surface, where a meter is so many pixels.
+    fn is_fine(&self, page: &Page, pixels: f64) -> bool {
+        page.is_all() || f64::from(page.error) * pixels <= self.off
     }
 
     /// Where a page lies on the card. When it isn't there it will be. `first` says how much that matters.
@@ -310,9 +369,19 @@ impl<'a> Cut<'a> {
 
     fn seen(&self, page: &Page, place: &Place) -> Option<(Seen, V3)> {
         let (middle, reach) = ball(page);
-        let at = self.sight.from_eye(place.own.point(page.middle));
+        let at = self.sight.way_to(place.own.point(page.middle));
         let to = place.own.way(middle);
-        let seen = self.sight.sees(std::array::from_fn(|k| at[k] + to[k]), reach * place.much)?;
+        let mut seen = self
+            .sight
+            .sees(std::array::from_fn(|k| at[k] + to[k]), reach * place.much)?;
+        // the eye may well be in the ball around a wide ground, and still far from the ground
+        let beside = (0..3).map(|k| {
+            let eye = place.eye[k] - page.middle[k];
+            (eye - f64::from(page.high[k]))
+                .max(f64::from(page.low[k]) - eye)
+                .max(0.0)
+        });
+        seen.near = seen.near.max(beside.map(|x| x * x).sum::<f64>().sqrt() * place.least);
         Some((seen, at))
     }
 
@@ -322,14 +391,15 @@ impl<'a> Cut<'a> {
             return;
         }
         let page = &levels.pages[i];
-        let Some((seen, at)) = self.seen(page, place) else { return };
-        let pixels = place.much * self.sight.pixels(seen.far - seen.reach);
-        // so many pixels its mesh is off
-        let off = f64::from(page.error) * pixels;
-        let first = seen.reach / (seen.far - seen.reach).max(1e-3) * 1000.0;
+        let Some((seen, at)) = self.seen(page, place) else {
+            return;
+        };
+        let pixels = place.much * self.sight.pixels(seen.near);
+        let is_fine = self.is_fine(page, pixels);
+        let first = seen.first();
         let Some(there) = self.there(levels, i, first) else {
             self.check();
-            if page.error > 0.0 && off > self.off {
+            if !is_fine {
                 for finer in page.finer() {
                     self.page(levels, finer, place, false);
                 }
@@ -337,7 +407,7 @@ impl<'a> Cut<'a> {
             return;
         };
         self.check();
-        if page.error == 0.0 || off <= self.off {
+        if is_fine {
             if draw {
                 self.draw(page, there, None, [0.0; 3], place.number, at, seen);
             }
@@ -350,7 +420,7 @@ impl<'a> Cut<'a> {
         let mut all = true;
         for finer in page.finer() {
             if let Some((seen, _)) = self.seen(&levels.pages[finer], place) {
-                let first = seen.reach / (seen.far - seen.reach).max(1e-3) * 1000.0;
+                let first = seen.first();
                 all &= self.there(levels, finer, first).is_some();
             }
         }
@@ -363,7 +433,7 @@ impl<'a> Cut<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw(&mut self, page: &Page, there: u64, spots: Option<(u64, u32)>, off: V3, place: u32, at: V3, seen: Seen) {
+    fn draw(&mut self, page: &Page, there: u64, spots: Option<(Spots, u32)>, off: V3, place: u32, at: V3, seen: Seen) {
         for mesh in page.meshes() {
             let many = match mesh.kind {
                 MeshKind::Triangles if self.thin => mesh.many_corners - page.hem,
@@ -388,7 +458,7 @@ impl<'a> Cut<'a> {
         let page = &levels.pages[i];
         let groups = self.pool.groups(&levels.block(i).sum());
         let mut all = true;
-        let first = seen.reach / (seen.far - seen.reach).max(1e-3) * 1000.0;
+        let first = seen.first();
         for group in &groups {
             let thing = &levels.things[group.thing as usize];
             all &= thing.pages.is_empty() || self.there(thing, 0, first).is_some();
@@ -405,15 +475,14 @@ impl<'a> Cut<'a> {
             if thing.pages.is_empty() {
                 continue;
             }
-            let near = seen.far - seen.reach;
             let much = place.much * f64::from(group.stretch);
-            let pixels = much * self.sight.pixels(near);
-            let is_fine = f64::from(thing.pages[0].error) * pixels <= self.off;
+            let pixels = much * self.sight.pixels(seen.near);
+            let is_fine = self.is_fine(&thing.pages[0], pixels);
             // all of them are about as far away, so one choice fits all
-            let alike = self.sight.flat || seen.far + seen.reach <= 2.0 * near;
+            let alike = self.sight.flat || 2.0 * seen.reach <= seen.near;
             if is_fine || alike && self.is_plain(thing, 0, pixels) {
                 let spots = there + page.spots() + u64::from(group.first) * size_of::<Spot>() as u64;
-                let spots = (spots, group.many);
+                let spots = (Spots::There(spots), group.many);
                 self.alike(thing, 0, pixels, spots, place.number, (seen, at), draw);
             } else {
                 self.each(levels, i, there, group, place, (seen, at), draw);
@@ -424,8 +493,7 @@ impl<'a> Cut<'a> {
     /// Whether a thing can be drawn as finely as needed without looking at the copies in it.
     fn is_plain(&self, thing: &Levels, i: usize, pixels: f64) -> bool {
         let page = &thing.pages[i];
-        f64::from(page.error) * pixels <= self.off
-            || page.copies == 0 && page.finer().all(|finer| self.is_plain(thing, finer, pixels))
+        self.is_fine(page, pixels) || page.copies == 0 && page.finer().all(|finer| self.is_plain(thing, finer, pixels))
     }
 
     /// The same pages of a thing for many copies at once.
@@ -435,26 +503,26 @@ impl<'a> Cut<'a> {
         thing: &Levels,
         i: usize,
         pixels: f64,
-        spots: (u64, u32),
+        spots: (Spots, u32),
         place: u32,
         (seen, at): (Seen, V3),
         draw: bool,
     ) {
         let page = &thing.pages[i];
-        let off = f64::from(page.error) * pixels;
-        let there = self.there(thing, i, seen.reach / (seen.far - seen.reach).max(1e-3) * 1000.0);
+        let is_fine = self.is_fine(page, pixels);
+        let there = self.there(thing, i, seen.first());
         self.check();
         if self.over {
             return;
         }
-        let is_fine = off <= self.off;
         let mut all = true;
         if !is_fine {
             for finer in page.finer() {
-                all &= self.there(thing, finer, off).is_some();
+                all &= self.there(thing, finer, seen.first()).is_some();
             }
         }
-        if draw && (is_fine || !all)
+        if draw
+            && (is_fine || !all)
             && let Some(there) = there
         {
             let root = &thing.pages[0].middle;
@@ -468,7 +536,7 @@ impl<'a> Cut<'a> {
         }
     }
 
-    /// Copies one by one: those that need no more than the first page of their thing are drawn together, the others get their own.
+    /// Copies one by one, as each is another way off. Those that need the same page of their thing are drawn together.
     #[allow(clippy::too_many_arguments)]
     fn each(
         &mut self,
@@ -483,55 +551,85 @@ impl<'a> Cut<'a> {
         let page = &levels.pages[i];
         let thing = &*levels.things[group.thing as usize];
         let root = &thing.pages[0];
-        let address = |first: u32| there + page.spots() + u64::from(first) * size_of::<Spot>() as u64;
-        let Some(root_there) = self.there(thing, 0, 1.0) else { return };
+        let Some(root_there) = self.there(thing, 0, 1.0) else {
+            return;
+        };
         let Some(spots) = self.pool.spots(&levels.block(i).sum()) else {
             self.want(levels, i, 1e6, true);
             if draw {
-                let all = Some((address(group.first), group.many));
+                let first = there + page.spots() + u64::from(group.first) * size_of::<Spot>() as u64;
+                let all = Some((Spots::There(first), group.many));
                 self.draw(root, root_there, all, [0.0; 3], place.number, at, seen);
             }
             return;
         };
         let much = place.much * f64::from(group.stretch);
         let (middle, reach) = ball(root);
-        let mut begins = None; // from where on copies are drawn together, and whether one of them is seen
-        for j in group.first..group.first + group.many {
-            let spot = spots[j as usize].map(|row| row.map(f64::from));
-            let own: V3 = std::array::from_fn(|r| {
-                (0..3).map(|k| spot[r][k] * middle[k]).sum::<f64>() + spot[r][3] / MM
-            });
-            let to = place.own.way(own);
-            let sees = self.sight.sees(std::array::from_fn(|k| at[k] + to[k]), reach * much);
-            let is_fine = |seen: &Seen| {
-                f64::from(root.error) * much * self.sight.pixels(seen.far - seen.reach) <= self.off
-            };
-            if sees.as_ref().is_none_or(is_fine) {
-                let (_, any) = begins.get_or_insert((j, false));
-                *any |= sees.is_some();
+        // by page of the thing
+        let mut together: BTreeMap<usize, Vec<Spot>> = BTreeMap::new();
+        for spot in &spots[group.first as usize..][..group.many as usize] {
+            let row = |r: usize| (0..3).map(|k| f64::from(spot[r][k]) * middle[k]).sum::<f64>();
+            let to = place
+                .own
+                .way(std::array::from_fn(|r| row(r) + f64::from(spot[r][3]) / MM));
+            let Some(seen) = self.sight.sees(std::array::from_fn(|k| at[k] + to[k]), reach * much) else {
                 continue;
+            };
+            let pixels = much * self.sight.pixels(seen.near);
+            // with the eye close by, the box of one says more than the ball around it
+            if seen.near > 0.0 && self.is_plain(thing, 0, pixels) {
+                self.gather(thing, 0, pixels, seen, draw.then_some(spot), &mut together);
+            } else {
+                let own = place.own.of(&copy_place(page, spot, thing));
+                if let Some(place) = self.place(own) {
+                    self.page(thing, 0, &place, draw);
+                }
             }
-            if let Some((first, true)) = begins.take()
-                && draw
-            {
-                let some = Some((address(first), j - first));
-                self.draw(root, root_there, some, [0.0; 3], place.number, at, seen);
-            }
-            let inner = copy_place(page, &spots[j as usize], thing);
-            let own = place.own.of(&inner);
-            self.places.push(own.turn);
-            let number = self.places.len() as u32 - 1;
-            let much = stretch(&own.turn);
-            self.page(thing, 0, &Place { own, much, number }, draw);
             if self.over {
                 return;
             }
         }
-        if let Some((first, true)) = begins
-            && draw
+        for (i, spots) in together {
+            let there = self.there(thing, i, 1.0).expect("it was just there");
+            let some = (Spots::New(self.chosen.spots.len() as u32), spots.len() as u32);
+            self.chosen.spots.extend(spots);
+            let from_root = std::array::from_fn(|k| thing.pages[i].middle[k] - root.middle[k]);
+            self.draw(&thing.pages[i], there, Some(some), from_root, place.number, at, seen);
+        }
+        self.check();
+    }
+
+    /// Adds a copy to the pages of its thing that it is drawn with.
+    fn gather(
+        &mut self,
+        thing: &Levels,
+        i: usize,
+        pixels: f64,
+        seen: Seen,
+        spot: Option<&Spot>,
+        together: &mut BTreeMap<usize, Vec<Spot>>,
+    ) {
+        let page = &thing.pages[i];
+        let is_fine = self.is_fine(page, pixels);
+        let first = seen.first();
+        let is_there = self.there(thing, i, first).is_some();
+        let mut all = true;
+        if !is_fine {
+            for finer in page.finer() {
+                all &= self.there(thing, finer, first).is_some();
+            }
+        }
+        self.check();
+        if is_there
+            && (is_fine || !all)
+            && let Some(spot) = spot
         {
-            let some = Some((address(first), group.first + group.many - first));
-            self.draw(root, root_there, some, [0.0; 3], place.number, at, seen);
+            together.entry(i).or_default().push(*spot);
+        }
+        if !is_fine {
+            for finer in page.finer() {
+                self.gather(thing, finer, pixels, seen, spot.filter(|_| all), together);
+            }
         }
     }
 }

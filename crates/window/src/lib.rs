@@ -854,7 +854,15 @@ impl Inside {
         let news = (version.1 + surfaces.number) * 2 + u64::from(held == Some(Duration::ZERO));
         self.parts
             .keep_up(&self.desk, "View", (number, news, version.2), move |old, job| {
-                Parts::of(&scene, number, time, &engine.results("view"), &surfaces, old, &engine.bench(job))
+                Parts::of(
+                    &scene,
+                    number,
+                    time,
+                    &engine.results("view"),
+                    &surfaces,
+                    old,
+                    &engine.bench(job),
+                )
             });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();

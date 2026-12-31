@@ -108,9 +108,8 @@ impl Placed {
     }
 
     fn recipe(body: Arc<Body>, at: V3) -> Placed {
-        let bounds = [body.low, body.high].map(|end| -> V3 {
-            std::array::from_fn(|k| at[k] + f64::from(end[k] * body.unit) / MM)
-        });
+        let bounds = [body.low, body.high]
+            .map(|end| -> V3 { std::array::from_fn(|k| at[k] + f64::from(end[k] * body.unit) / MM) });
         Placed {
             look: Look::Recipe(body, at),
             bounds,
@@ -684,12 +683,7 @@ impl Bodies {
         })
     }
 
-    fn of(
-        from: &Source,
-        bodies: &mut HashSet<Arc<Body>>,
-        surfaces: &Surfaces,
-        bench: &Bench,
-    ) -> Result<Bodies> {
+    fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>, surfaces: &Surfaces, bench: &Bench) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
             Source::Geometry(geometry) => return Bodies::of_geometry(from, geometry, surfaces, bench),

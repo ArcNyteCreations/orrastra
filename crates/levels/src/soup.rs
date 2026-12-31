@@ -347,7 +347,8 @@ impl Soup {
             if !(up_long > 0.0 && out_long > 0.0) {
                 continue;
             }
-            let off: V3 = std::array::from_fn(|k| wide * (out[k] / out_long - 0.5 * up[k] / up_long));
+            // the other side can be off as much, along the surface and across it
+            let off: V3 = std::array::from_fn(|k| wide * (1.1 * out[k] / out_long - 2.2 * up[k] / up_long));
             let flat = up.map(|x| x / up_long);
             // lit as the surface is
             let lit = |p: MeshPoint, at: V3| MeshPoint::new(at, p.normal().or(Some(flat)));

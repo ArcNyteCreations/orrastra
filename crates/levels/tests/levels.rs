@@ -72,6 +72,15 @@ fn triangles(levels: &Levels, page: usize) -> Vec<[[f64; 3]; 3]> {
     own.iter().map(|t| t.map(place)).collect()
 }
 
+/// The first page that stands for several others. Those above it are coarser ones of all of it.
+fn split(levels: &Levels) -> usize {
+    let mut i = 0;
+    while levels.pages[i].finer().len() == 1 {
+        i = levels.pages[i].finer().start;
+    }
+    i
+}
+
 #[test]
 fn a_page_is_as_near_as_it_says() {
     const ALONG: u64 = 700; // about a million triangles, 15 heaps
@@ -100,7 +109,7 @@ fn a_page_is_as_near_as_it_says() {
             area += ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0;
         }
         // and there is no hole in it
-        if i == 0 {
+        if i == split(&levels) {
             assert!((area - 100.0).abs() < 1.0 + 40.0 * f64::from(page.error), "{area}");
         }
         for finer in page.finer() {
@@ -146,7 +155,8 @@ fn copies_are_a_tree() {
         ids.sort_unstable();
         assert!(ids.iter().copied().eq(0..MANY as i64), "{} copies", ids.len());
         let house = &levels.things[0];
-        assert_eq!((house.pages[0].copies, house.things.len()), (40, 1));
+        let root = split(house);
+        assert_eq!((house.pages[root].copies, house.things.len()), (40, 1));
         assert_eq!(triangles(&house.things[0], 0).len(), 18);
         assert!(levels.bytes() < 200 * MANY, "{} bytes", levels.bytes());
     }
@@ -185,6 +195,6 @@ fn lines_and_dots_grow_fewer() {
         }
     }
     assert_eq!(ends, [MANY, MANY - 1]);
-    let root = levels.pages[0];
+    let root = levels.pages[split(&levels)];
     assert!(root.meshes().count() == 2 && root.error < 1.0, "{}", root.error);
 }

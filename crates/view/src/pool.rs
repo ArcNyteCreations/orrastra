@@ -23,7 +23,7 @@ const SLAB: u64 = 16 << 20;
 /// Whatever lies in one begins at a multiple of this.
 const GRAIN: u64 = 1024;
 /// So much is brought to the card for one picture. Copying more would hold the window up.
-const AT_ONCE: u64 = 32 << 20;
+const AT_ONCE: u64 = 16 << 20;
 /// A job reads so much from the disk, and so many of them do so side by side.
 const LOAD: u64 = 4 << 20;
 const LOADS: usize = 4;
@@ -82,7 +82,11 @@ struct Slab {
 
 impl Slab {
     fn take(&mut self, long: u64) -> Option<u64> {
-        let (at, room) = self.free.iter().find(|(_, room)| **room >= long).map(|(a, r)| (*a, *r))?;
+        let (at, room) = self
+            .free
+            .iter()
+            .find(|(_, room)| **room >= long)
+            .map(|(a, r)| (*a, *r))?;
         self.free.remove(&at);
         if room > long {
             self.free.insert(at + long, room - long);
@@ -165,6 +169,8 @@ pub(crate) struct Pool {
     loads: Arc<()>,
     from_disk: Receiver<(Sum, Option<Arc<Bytes>>)>,
     to_here: Sender<(Sum, Option<Arc<Bytes>>)>,
+    /// So many bytes were brought to the card for this picture.
+    pub brought: u64,
     /// Another number means that something came.
     pub news: u64,
     /// Counts the cuts.
@@ -189,6 +195,7 @@ impl Pool {
             loads: Arc::new(()),
             from_disk,
             to_here,
+            brought: 0,
             news: 0,
             cut: 0,
         }
@@ -212,7 +219,9 @@ impl Pool {
         if self.asked.is_none_or(|asked| asked.elapsed() > ASKS) {
             self.asked = Some(Instant::now());
             let free = self.card.memory_free() + self.taken();
-            let limit = ((free as f64 * SHARE) as u64).max(LEAST).min(self.most.unwrap_or(u64::MAX));
+            let limit = ((free as f64 * SHARE) as u64)
+                .max(LEAST)
+                .min(self.most.unwrap_or(u64::MAX));
             // others come and go: a little more room is no reason to draw everything anew
             if limit < self.limit || limit > self.limit + self.limit / 4 {
                 self.limit = limit;
@@ -225,7 +234,9 @@ impl Pool {
     /// Gives slabs back until all fit in the limit.
     fn shrink(&mut self) {
         while self.taken() > self.limit.max(SLAB) {
-            let Some(last) = self.slabs.iter().rposition(Option::is_some) else { return };
+            let Some(last) = self.slabs.iter().rposition(Option::is_some) else {
+                return;
+            };
             self.slabs[last] = None;
             self.pages.retain(|_, p| p.there.slab != last);
             self.recipes.retain(|_, (there, _)| there.slab != last);
@@ -279,14 +290,20 @@ impl Pool {
     /// Brings to the card what is wanted, as far as it is in memory and one picture can wait for it, and has the rest loaded.
     /// Nothing that a cut from number `now` on looked at goes for it. Says whether anything came, and whether all that is in
     /// memory found room.
-    pub fn fill(&mut self, work: &mut Work, mut wanted: Vec<Wanted>, now: u64, sort: &orrastra_gpu::Compute) -> Result<(bool, bool)> {
+    pub fn fill(
+        &mut self,
+        work: &mut Work,
+        mut wanted: Vec<Wanted>,
+        now: u64,
+        sort: &orrastra_gpu::Compute,
+    ) -> Result<(bool, bool)> {
         wanted.sort_by(|a, b| b.first().total_cmp(&a.first()));
         let (mut data, mut copies) = (vec![], vec![]);
         let (mut sorts, mut looks) = (vec![], 0);
         let (mut to_load, mut keep) = (vec![], HashMap::default());
         let (mut came, mut fits) = (false, true);
         for want in wanted {
-            if data.len() as u64 > AT_ONCE {
+            if self.brought + data.len() as u64 > AT_ONCE {
                 if let Wanted::Page { block, .. } = &want
                     && let Some(bytes) = self.arrived.remove(&block.sum())
                 {
@@ -358,6 +375,7 @@ impl Pool {
         }
         self.arrived = keep;
         self.load(to_load);
+        self.brought += data.len() as u64;
         if !data.is_empty() {
             let from = Buffer::of(&self.card, &data)?;
             for (start, slab, at, long) in copies {
@@ -413,7 +431,10 @@ impl Pool {
             }
             let old = old.get_or_insert_with(|| {
                 let pages = self.pages.iter().map(|(sum, p)| (p.there.used, Old::Page(*sum)));
-                let recipes = self.recipes.iter().map(|(body, (t, _))| (t.used, Old::Recipe(body.clone())));
+                let recipes = self
+                    .recipes
+                    .iter()
+                    .map(|(body, (t, _))| (t.used, Old::Recipe(body.clone())));
                 let mut all: Vec<_> = pages.chain(recipes).filter(|(used, _)| *used < now).collect();
                 all.sort_unstable_by_key(|(used, _)| std::cmp::Reverse(*used));
                 all

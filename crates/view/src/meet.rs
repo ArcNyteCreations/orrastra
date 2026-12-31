@@ -32,7 +32,10 @@ fn corners(held: &Held, with: &mut dyn FnMut(MeshKind, [[f32; 3]; 3])) {
     for mesh in held.page.meshes() {
         let (points, many) = (held.points(&mesh), mesh.kind as usize);
         for one in held.surface(&mesh).chunks_exact(many) {
-            with(mesh.kind, std::array::from_fn(|k| points[one[k.min(many - 1)] as usize].at));
+            with(
+                mesh.kind,
+                std::array::from_fn(|k| points[one[k.min(many - 1)] as usize].at),
+            );
         }
     }
 }
@@ -79,7 +82,9 @@ pub(crate) fn hit(levels: &Levels, from: V3, way: V3, slack: [f64; 2]) -> Option
             let thing = &*levels.things[group.thing as usize];
             let Some(whole) = thing.bounds() else { continue };
             for spot in &held.spots()[group.first as usize..][..group.many as usize] {
-                let Some(back) = copy_place(page, spot, thing).back() else { continue };
+                let Some(back) = copy_place(page, spot, thing).back() else {
+                    continue;
+                };
                 let (own, own_way) = (back.point(from), back.way(way));
                 let long = dot(own_way, own_way).sqrt();
                 let own_way = own_way.map(|x| x / long);
@@ -143,7 +148,10 @@ pub(crate) fn is_near(levels: &Levels, place: &Matrix, from: V3, ray: &Wide) -> 
             let is_solid = kind == MeshKind::Triangles;
             let sides = [[a, b], [b, c], [c, a]];
             found = is_solid && thin.through(a, b, c).is_some()
-                || sides.into_iter().take(if is_solid { 3 } else { 1 }).any(|ends| ray.reaches(ends));
+                || sides
+                    .into_iter()
+                    .take(if is_solid { 3 } else { 1 })
+                    .any(|ends| ray.reaches(ends));
         });
         for group in held.groups() {
             let thing = &*levels.things[group.thing as usize];

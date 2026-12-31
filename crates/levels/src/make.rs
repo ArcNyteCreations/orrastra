@@ -175,6 +175,8 @@ impl Maker {
             0 | 1 => roots.pop(),
             _ => Some(above(&bench.store, roots, MESH, false)?),
         };
+        let quick = !things.is_empty();
+        let root = root.map(|root| coarser(&bench.store, root, quick)).transpose()?;
         let levels = Levels::laid_out(root, things, partly);
         if let Some(name) = geometry.whole.get(LOST).filter(|c| c.kind == ColumnKind::Text) {
             let at = levels.pages.first().map_or([0.0; 3], |page| page.middle);
@@ -206,6 +208,7 @@ impl Maker {
                 false => Some(grown(&bench.store, all, false, &|| bench.job.check())?),
             }
         };
+        let root = root.map(|root| coarser(&bench.store, root, false)).transpose()?;
         Ok(Levels::laid_out(root, vec![], false))
     }
 }
@@ -494,7 +497,7 @@ impl Branch {
         for p in drawn.parts.iter_mut().flat_map(|part| &mut part.points) {
             p.at = std::array::from_fn(|k| (f64::from(p.at[k]) - middle[k]) as f32);
         }
-        let hem = drawn.hem(1.5 * error);
+        let hem = drawn.hem(error);
         let mut page = Page {
             middle,
             low: own(low, false),
@@ -564,6 +567,31 @@ fn above(store: &Store, finer: Vec<Branch>, most: usize, quick: bool) -> Result<
         ..More::default()
     };
     Branch::new(store, soup, bounds, error, more)
+}
+
+/// With ever coarser ones above it, for where it is only a few pixels wide.
+fn coarser(store: &Store, mut root: Branch, quick: bool) -> Result<Branch> {
+    loop {
+        let page = &root.node.page;
+        let size = (0..3).map(|k| (page.high[k] - page.low[k]).powi(2)).sum::<f32>().sqrt();
+        let many = root.soup.many();
+        if many <= FAR || page.error > size / 8.0 {
+            return Ok(root);
+        }
+        let mut soup = root.soup.clone();
+        let error = page.error + soup.fewer((many / WIDE).max(FAR), quick);
+        let kinds = |soup: &Soup| soup.parts.each_ref().map(|part| part.corners.is_empty());
+        if 4 * soup.many() > 3 * many || kinds(&soup) != kinds(&root.soup) {
+            return Ok(root); // it doesn't get any simpler
+        }
+        let end = |end: V3| -> [f64; 3] { std::array::from_fn(|k| page.middle[k] + f64::from(end[k])) };
+        let bounds = [end(page.low), end(page.high)];
+        let more = More {
+            finer: vec![root.node],
+            ..More::default()
+        };
+        root = Branch::new(store, soup, bounds, error, more)?;
+    }
 }
 
 /// How things in order are cut into branches.
@@ -733,11 +761,15 @@ fn is_flat(turn: &Turn) -> bool {
 fn spread(bench: &Bench, geometry: &Arc<Geometry>, things: &[Arc<Levels>], bounds: [V3; 2]) -> Result<Option<Branch>> {
     let mut far = vec![];
     for thing in things {
-        let whole = match thing.pages.first() {
-            Some(page) if page.is_all() && page.counts.iter().map(|c| c[1]).sum::<u32>() < 3 * STAND as u32 => {
-                Some(thing.read(0)?.soup())
-            }
-            _ => None,
+        // the page that is all of it, if there is one
+        let mut i = 0;
+        while thing.pages.get(i).is_some_and(|page| page.many == 1) {
+            i = thing.pages[i].first as usize;
+        }
+        let small = |page: &&Page| page.counts.iter().map(|c| c[1]).sum::<u32>() < 3 * STAND as u32;
+        let whole = match thing.pages.get(i).filter(|page| page.is_all()).filter(small) {
+            Some(_) => Some(thing.read(i)?.soup()),
+            None => None,
         };
         thing.far()?;
         far.push(whole);

@@ -1,107 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the view shows, and what a click picks, are the same thing at the same place.
 
-use std::cell::RefCell;
+mod stage;
+
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::Result;
 use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
 use orrastra_field::Gauge;
-use orrastra_geometry::Bench;
 use orrastra_gpu::{Card, Turns};
-use orrastra_nodes::{Data, Results, Time, Wrong};
+use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, HOLD, Parts, Region, Shown, Surfaces, Viewer};
-
-/// What a scene looks like once all of it is worked out, and how many nodes that took.
-fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
-    made_at(desk, scene, Time::first(scene), old, true)
-}
-
-/// At a moment, and with the first, rough meshes of its surfaces if not `finer`.
-fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool) -> (Parts, usize) {
-    static VERSION: AtomicU64 = AtomicU64::new(1);
-    let version = VERSION.fetch_add(1, Ordering::Relaxed);
-    let engine = desk.engine();
-    engine.want("view", version, scene, time, Urgency::View, move |scene| {
-        Parts::wants(scene, time)
-    });
-    loop {
-        let results = engine.results("view");
-        if results.done && results.version == version {
-            let parts = meshed(desk, finer, |surfaces| {
-                of(desk, scene, version, time, &results, surfaces, old)
-            });
-            return (parts, results.worked);
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// What a job makes.
-fn in_a_job<T: Send + 'static>(desk: &Desk, work: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> T {
-    let (send, made) = std::sync::mpsc::channel();
-    let engine = desk.engine().clone();
-    let work = move |job: &_| work(&engine.bench(job));
-    let after = move |made: Result<T>| send.send(made).unwrap();
-    desk.jobs().start("", "Test", Urgency::View, work, after);
-    made.recv().unwrap().unwrap()
-}
-
-/// [`Parts::of`] in a job.
-#[allow(clippy::too_many_arguments)]
-fn of(
-    desk: &Desk,
-    scene: &Scene,
-    version: u64,
-    time: Time,
-    results: &Arc<Results>,
-    surfaces: &Arc<Surfaces>,
-    old: &Parts,
-) -> Parts {
-    let (scene, results, surfaces, old) = (scene.clone(), results.clone(), surfaces.clone(), old.clone());
-    in_a_job(desk, move |bench| Parts::of(&scene, version, time, &results, &surfaces, &old, bench))
-}
-
-/// The parts once their surfaces have meshes.
-fn meshed(desk: &Desk, finer: bool, parts: impl Fn(&Arc<Surfaces>) -> Parts) -> Parts {
-    thread_local!(static LAST: RefCell<Arc<Surfaces>> = RefCell::default());
-    let mut surfaces = LAST.with_borrow(Arc::clone);
-    loop {
-        let parts = parts(&surfaces);
-        if !surfaces.lack(&parts, finer) {
-            return parts;
-        }
-        surfaces = Arc::new(in_a_job(desk, move |bench| surfaces.more(&parts, bench)));
-        LAST.set(surfaces.clone());
-    }
-}
-
-/// A scene as a camera sees it.
-fn seen(parts: &Parts, camera: &Camera) -> Shown {
-    Shown {
-        parts: parts.clone(),
-        picked: [].into(),
-        active: None,
-        hover: None,
-        eye: Eye {
-            at: camera.eye(),
-            axes: camera.axes(),
-            half: if camera.flat { camera.half() } else { camera.spread },
-            flat: camera.flat,
-            before: camera.before(),
-            side: false,
-        },
-        colors: true,
-        grid: false,
-        axes: false,
-        xray: None,
-        hidden: Arc::default(),
-    }
-}
+use orrastra_view::{HOLD, Parts, Region, Shown, Surfaces, Viewer};
+use stage::{made, made_at, meshed, of, pixels, seen, shape, wired};
 
 /// Draws a scene and gives the pixels.
 fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
@@ -119,26 +31,6 @@ fn in_strips(
     pixels(strips, turns, viewer, &seen(parts, camera), size)
 }
 
-fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown, size: [u32; 2]) -> Vec<u8> {
-    for strip in 0..strips {
-        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        viewer.draw_part(&mut work, 0, shown, size, strip, strips).unwrap();
-        work.send().unwrap();
-        assert!(strips == 1 || !viewer.waits());
-    }
-    // until all of it is on the card
-    for _ in 0..1000 {
-        if !viewer.waits() {
-            break;
-        }
-        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        viewer.draw(&mut work, 0, shown, size).unwrap();
-        work.send().unwrap();
-    }
-    assert!(!viewer.waits());
-    viewer.picture(0).unwrap().read(turns).unwrap()
-}
-
 /// Coming close to things the card needs long for used to hold the window up, for a tenth of a second and more: the card has
 /// to notice by itself, before it draws all of them.
 #[test]
@@ -151,7 +43,13 @@ fn a_picture_that_would_take_too_long_stays_rough() {
         let mut camera = Camera::FIRST;
         camera.distance = 12.0;
         let size = [480, 270];
-        let whole = drawn(&mut turns, &mut Viewer::new(&card, desk.jobs()).unwrap(), &parts, &camera, size);
+        let whole = drawn(
+            &mut turns,
+            &mut Viewer::new(&card, desk.jobs()).unwrap(),
+            &parts,
+            &camera,
+            size,
+        );
         for (most, all) in [(1e-3, false), (60_000.0, true)] {
             let mut viewer = Viewer::new(&card, desk.jobs()).unwrap();
             let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
@@ -274,28 +172,6 @@ fn scene(shape: Node, objects: &[&str]) -> Scene {
         all.iter().for_each(|(name, value)| object.set(name, value.clone()));
         scene.set_object(&format!("thing{i}"), object);
     }
-    scene
-}
-
-fn shape(kind: &str, settings: &str) -> Node {
-    let Value::Map(settings) = Value::read(settings).unwrap() else {
-        panic!("no settings")
-    };
-    Node::new(kind, settings, [0.0; 2])
-}
-
-/// A scene of one object that shows the last of these nodes. The wires as "from.output to.input".
-fn wired(nodes: &[(&str, &str, &str)], wires: &[&str]) -> Scene {
-    let mut scene = Scene::new();
-    for (id, kind, settings) in nodes {
-        scene.set_node(id, shape(kind, settings));
-    }
-    for wire in wires {
-        let (from, to) = wire.split_once(' ').unwrap();
-        let ((from, output), (to, input)) = (from.split_once('.').unwrap(), to.split_once('.').unwrap());
-        scene.add_wire(Wire::new(from, output, to, input));
-    }
-    scene.set_object("all", Object::new("all", nodes.last().map(|node| node.0)));
     scene
 }
 
@@ -863,7 +739,15 @@ fn only_a_shape_that_changes_with_time_is_waited_for() {
         let first = made_at(&desk, &scene, at(0.0), &Parts::default(), false).0;
         // the results are still those of frame 0
         let results = desk.engine().results("view");
-        let next = of(&desk, &scene, results.version, at(1.0), &results, &Arc::default(), &first);
+        let next = of(
+            &desk,
+            &scene,
+            results.version,
+            at(1.0),
+            &results,
+            &Arc::default(),
+            &first,
+        );
         assert_eq!(next.waits.is_some(), waits);
         let keyed = |parts: &Parts| parts.all[parts.places["keyed"] as usize].place;
         assert_eq!(keyed(&next) == keyed(&first), waits, "all of it waits, or nothing");
@@ -1329,7 +1213,9 @@ fn what_is_lost_keeps_its_places() {
         let mut many = vec![0; levels.things.len()];
         for i in 0..levels.pages.len() {
             let held = levels.read(i).unwrap();
-            held.groups().iter().for_each(|g| many[g.thing as usize] += g.many as usize);
+            held.groups()
+                .iter()
+                .for_each(|g| many[g.thing as usize] += g.many as usize);
         }
         many
     };

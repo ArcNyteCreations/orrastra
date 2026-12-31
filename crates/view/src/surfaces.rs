@@ -232,7 +232,10 @@ impl Surface {
         if triangles.len() > MANY / 4 {
             made.most = made.cells;
         }
-        let lit: Vec<_> = points.iter().map(|[at, normal]| MeshPoint::new(*at, Some(*normal))).collect();
+        let lit: Vec<_> = points
+            .iter()
+            .map(|[at, normal]| MeshPoint::new(*at, Some(*normal)))
+            .collect();
         made.levels = Arc::new(Maker::of_mesh(bench, &lit, &triangles)?);
         made.points = points.into_iter().map(|[at, _]| at).collect();
         Ok(made)

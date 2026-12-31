@@ -8,11 +8,11 @@ use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Painting, Work};
 use orrastra_jobs::Jobs;
-use orrastra_levels::MeshKind;
+use orrastra_levels::{MeshKind, Spot};
 use orrastra_scene::Name;
 use orrastra_scene::{Turn, back};
 
-use crate::cut::{COARSEST, Cut, Drawing, Drawn, MeshDrawn, Sight};
+use crate::cut::{COARSEST, Chosen, Cut, Drawing, Drawn, MeshDrawn, Sight, Spots};
 use crate::parts::{Part, Parts};
 use crate::pool::Pool;
 
@@ -279,6 +279,8 @@ const CLOCKS: usize = 16;
 /// What of a scene is in a picture, for the card, in the order it is drawn.
 struct Listed {
     things: u64,
+    /// Those of [`Chosen::spots`].
+    spots: u64,
     runs: Vec<Run>,
 }
 
@@ -299,7 +301,11 @@ impl Listed {
                     (paint, many, spots)
                 }
             };
-            let (steps, times) = spots.unwrap_or((0, run.many));
+            let (steps, times) = match spots {
+                Some((Spots::There(at), many)) => (at, many),
+                Some((Spots::New(first), many)) => (self.spots + u64::from(first) * size_of::<Spot>() as u64, many),
+                None => (0, run.many),
+            };
             let field = Field { steps, ..told.field };
             p.draw(paint, &Told { things, field, ..*told }, corners, times);
         }
@@ -566,7 +572,7 @@ impl Viewer {
     }
 
     /// What to draw for a camera, after the card got of it what was at hand.
-    fn choose(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2]) -> Result<(Vec<Drawn>, Vec<Turn>)> {
+    fn choose(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2]) -> Result<Chosen> {
         const ROUNDS: usize = 3;
         let sight = Sight::new(&shown.eye, size);
         let room = self.pool.room() / self.images.len().max(1) as u64;
@@ -583,12 +589,14 @@ impl Viewer {
             self.settles.resize_with(view + 1, new);
         }
         let settles = &mut self.settles[view];
-        let rests = (settles.eye, settles.size) == (shown.eye, size) && Arc::ptr_eq(&settles.parts.all, &shown.parts.all);
+        let rests =
+            (settles.eye, settles.size) == (shown.eye, size) && Arc::ptr_eq(&settles.parts.all, &shown.parts.all);
         if !rests {
             (settles.eye, settles.size, settles.parts) = (shown.eye, size, shown.parts.clone());
             settles.least = 0;
         }
         let (mut round, mut filled) = (0, false);
+        self.pool.brought = 0;
         loop {
             let is_last = settles.coarse >= COARSEST;
             let mut cut = Cut::new(&mut self.pool, &sight, settles.coarse, (!is_last).then_some(room));
@@ -599,7 +607,7 @@ impl Viewer {
                 settles.least = settles.coarse;
                 continue;
             }
-            let (draws, places, wanted) = cut.wants();
+            let (chosen, wanted) = cut.done();
             // once it stands still, something finer may fit
             if rests && settles.coarse > settles.least {
                 let mut finer = Cut::new(&mut self.pool, &sight, settles.coarse - 1, Some(room));
@@ -614,7 +622,7 @@ impl Viewer {
             settles.waits = settles.coarse > settles.least || filled && !wanted.is_empty();
             settles.left_out = 0;
             if wanted.is_empty() || round == ROUNDS {
-                return Ok((draws, places));
+                return Ok(chosen);
             }
             let (many, now) = (wanted.len(), self.pool.cut);
             let (came, fits) = self.pool.fill(work, wanted, now, &self.sort)?;
@@ -626,7 +634,7 @@ impl Viewer {
             settles.left_out = if fits { 0 } else { many };
             settles.waits |= fits;
             if !came {
-                return Ok((draws, places));
+                return Ok(chosen);
             }
             (round, filled) = (round + 1, true);
         }
@@ -642,9 +650,9 @@ impl Viewer {
         size: [u32; 2],
         rows_now: Range<u32>,
     ) -> Result<Listed> {
-        let (draws, places) = self.choose(work, view, shown, size)?;
+        let chosen = self.choose(work, view, shown, size)?;
         held.coarse = self.settles[view].coarse;
-        Self::listed(work, shown, size, false, rows_now, draws, &places)
+        Self::listed(work, shown, size, false, rows_now, chosen)
     }
 
     /// What gets a line around it.
@@ -653,12 +661,11 @@ impl Viewer {
         let picked: HashSet<&Name> = shown.picked.iter().collect();
         let sight = Sight::new(&shown.eye, size);
         let mut cut = Cut::new(&mut self.pool, &sight, held.coarse, None);
-        let marks = |p: &Part| {
-            shown.hover.as_ref() == Some(&p.object) || shown.xray.is_none() && picked.contains(&p.object)
-        };
+        let marks =
+            |p: &Part| shown.hover.as_ref() == Some(&p.object) || shown.xray.is_none() && picked.contains(&p.object);
         cut.all(shown, marks);
-        let (draws, places, _) = cut.wants();
-        Self::listed(work, shown, size, true, 0..size[1], draws, &places)
+        let (chosen, _) = cut.done();
+        Self::listed(work, shown, size, true, 0..size[1], chosen)
     }
 
     fn listed(
@@ -667,19 +674,28 @@ impl Viewer {
         size: [u32; 2],
         marks: bool,
         rows_now: Range<u32>,
-        draws: Vec<Drawn>,
-        places: &[Turn],
+        Chosen { draws, places, spots }: Chosen,
     ) -> Result<Listed> {
         let eye = &shown.eye;
+        let new = if spots.is_empty() { 0 } else { work.put(&spots)? };
         let picked: HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
         // in the order they come, or two in the same plane would flicker
         let (mut meshes, mut known) = (Vec::<(What, Vec<Thing>)>::new(), HashMap::new());
-        for Drawn { part, what, place, at, seen } in draws {
+        for Drawn {
+            part,
+            what,
+            place,
+            at,
+            seen,
+        } in draws
+        {
             let part = &shown.parts.all[part as usize];
             let own = &places[place as usize];
             let rows = |m: &Turn| m.map(|r| [r[0] as f32, r[1] as f32, r[2] as f32, 0.0]);
-            let Some(there) = back(own).map(|turn| rows(&turn)) else { continue };
+            let Some(there) = back(own).map(|turn| rows(&turn)) else {
+                continue;
+            };
             let mut turn = rows(own);
             let long: [f32; 3] = std::array::from_fn(|i| turn.iter().map(|r| r[i] * r[i]).sum::<f32>().sqrt());
             turn[0][3] = 1.0 / long.iter().fold(0f32, |a, b| a.max(*b));
@@ -703,7 +719,11 @@ impl Viewer {
                 Drawing::Recipe(body, field) => (body, field),
                 Drawing::Mesh(drawn) => {
                     // a mesh with many corners isn't gone through for a strip that it doesn't reach
-                    let deep = if eye.flat { [1.0; 2] } else { [seen.ahead - seen.reach, seen.ahead + seen.reach] };
+                    let deep = if eye.flat {
+                        [1.0; 2]
+                    } else {
+                        [seen.ahead - seen.reach, seen.ahead + seen.reach]
+                    };
                     let ends = [seen.up - seen.reach, seen.up + seen.reach]
                         .map(|high| deep.map(|d| (1.0 - high / (d * eye.half)) * 0.5 * f64::from(size[1])));
                     let ends = ends.as_flattened();
@@ -774,6 +794,7 @@ impl Viewer {
         }
         Ok(Listed {
             things: work.put(&list)?,
+            spots: new,
             runs,
         })
     }
