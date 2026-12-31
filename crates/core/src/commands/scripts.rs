@@ -505,6 +505,7 @@ pub(crate) fn takes(input: &Setting) -> String {
         // only what goes along three axes has no usual value
         Kind::Numbers(_) => format!("{} numbers", input.default.list().map_or(3, <[_]>::len)),
         Kind::Color(_) => "red, green and blue, where 1 is white".into(),
+        Kind::Parts => "points, edges and faces, as app.get_parts() gives them".into(),
         Kind::Object => "an object, by its id or its name".into(),
         Kind::Switch => "True or False".into(),
         Kind::Switches => "3 times True or False".into(),

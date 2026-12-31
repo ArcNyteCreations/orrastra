@@ -1561,6 +1561,21 @@ impl Inside {
                 }
             }
             Kind::Object => self.object_field(ui, id, row, of, s, now, label, differs(0)),
+            Kind::Parts => {
+                let none = row.cut_right(24.0);
+                let any = now.list().is_some_and(|l| !l.is_empty());
+                if any && ui.tool(id.and("none"), none, "cancel", "Clear\nNo part", false, None) {
+                    self.set(of, mine, Value::List([].into()), "set", None, all);
+                }
+                ui.framed(row, t::PANEL, t::EDGE, t::RADIUS);
+                let (text, color) = match any {
+                    _ if differs(0) => ("differs".into(), t::TEXT_OFF),
+                    true => (self.words_for(s, now), t::VALUE),
+                    false => ("None".into(), t::TEXT_OFF),
+                };
+                ui.label(row.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, color);
+                ui.say(id, Role::Label, label, row, |n| n.set_value(text));
+            }
             _ => {
                 // Text, and what has no field of its own yet: as it is written in the file.
                 let written = if differs(0) {
@@ -1602,6 +1617,17 @@ impl Inside {
     /// A value as text, to read and to copy.
     fn words_for(&self, s: &Setting, now: &Value) -> String {
         match now {
+            Value::List(all) if matches!(s.kind, Kind::Parts) => {
+                // "1 face", "2 points, 3 edges"
+                let kind = |v: &Value| v.map().and_then(|m| m.text("kind")).map_or("part", |k| &**k).to_owned();
+                let kinds: Vec<String> = all.iter().map(kind).collect();
+                let many = |what: &str| kinds.iter().filter(|k| *k == what).count();
+                let each = ["point", "edge", "face", "part"].map(|what| (many(what), what));
+                let each = each.into_iter().filter(|(many, _)| *many > 0);
+                each.map(|(many, what)| counted(many, what))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
             Value::Text(object) if matches!(s.kind, Kind::Object) => self.now.scene.label(object).to_string(),
             Value::Text(text) => text.to_string(),
             Value::Bool(on) => if *on { "On" } else { "Off" }.into(),
