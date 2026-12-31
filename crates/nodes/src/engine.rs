@@ -20,7 +20,7 @@ use crate::{Attribute, Call, Data, Facts, Key, NodeCode, Run, Sort, Time, Upstre
 /// While someone drags, what an older version asked for may go on for so long after it began, or a node that takes longer than
 /// the hand from one place to the next would never show anything.
 const GRACE: Duration = Duration::from_millis(300);
-/// Quick nodes one thread does at a time.
+/// Quick nodes one thread does before it lets others have it.
 const BATCH: usize = 64;
 /// Results that are kept though nobody wants them now, for undo and for going back and forth.
 const SPARE: usize = 20_000;
@@ -130,15 +130,30 @@ pub(crate) struct State {
     blocks: HashMap<Sum, (usize, u64)>,
     /// All of them together, each counted once, and what the results take beside them.
     bytes: u64,
+    /// All results, the oldest first, each with its `Made::place`. Going through `made` for the oldest would hold up a drag.
+    by_age: VecDeque<(u64, Key)>,
+    clearing: Option<Clearing>,
     /// Not before the count is here, results are thrown away again.
     swept: u64,
     spent: Vec<Round>,
+}
+
+/// Old results are being thrown away, a few at a time.
+struct Clearing {
+    /// The count when it began. What has a later place is not old.
+    began: u64,
+    /// What somebody wanted or needed then. Whatever is wanted later is used by that.
+    stay: HashSet<Key>,
+    /// It goes on until all take no more bytes than this.
+    goal: u64,
 }
 
 /// A result that is kept.
 pub(crate) struct Made {
     pub data: Did,
     used: u64,
+    /// Its number in `State::by_age`. An entry there with another number is left from an earlier one.
+    place: u64,
     /// How long it took, without what it is made from. Nothing when it was read from the disk.
     pub took: Duration,
     /// It is on the disk for the next time, or was looked at for that.
@@ -429,20 +444,28 @@ impl Engine {
             state.helpers += 1;
             let helper = Helper(self.clone());
             let work = move |job: &Arc<Job>| {
-                helper.0.quick(job);
+                // What one makes ready is next. A job of its own for each node of a chain would wake a thread for each.
+                let mut left = BATCH;
+                while left > 0 {
+                    let did = helper.0.quick(job, left);
+                    if did == 0 {
+                        break;
+                    }
+                    left -= did;
+                }
                 Ok(())
             };
             self.0.jobs.start("", "Nodes", urgency, work, |_| {});
         }
     }
 
-    /// Does some of the quick nodes, then lets others have the thread.
-    fn quick(&self, job: &Arc<Job>) {
+    /// Does those of the quick nodes that can be done now, but no more than `most`. Says how many.
+    fn quick(&self, job: &Arc<Job>, most: usize) -> usize {
         let bench = self.bench(job);
         let mut batch = vec![];
         {
             let mut state = self.state();
-            while batch.len() < BATCH {
+            while batch.len() < most {
                 let Some(key) = state.quick.iter_mut().find_map(VecDeque::pop_front) else {
                     break;
                 };
@@ -462,7 +485,11 @@ impl Engine {
                 (key, number, Some(did), began.elapsed())
             })
             .collect();
-        self.done(batch, Duration::ZERO);
+        let did = batch.len();
+        if did > 0 {
+            self.done(batch, Duration::ZERO);
+        }
+        did
     }
 
     fn start(&self, state: &mut State, key: Key) {
@@ -511,12 +538,13 @@ impl Engine {
     fn done(&self, all: Vec<(Key, u64, Option<Did>, Duration)>, long: Duration) {
         let mut state = self.state();
         let mut whos = HashSet::new();
+        let new = all.len();
         for (key, number, did, took) in all {
             whos.extend(state.done(key, number, did, took));
         }
         self.go_on(&mut state);
         let news = state.news(whos);
-        let gone = state.sweep(self.0.store.budget().most());
+        let gone = state.sweep(self.0.store.budget().most(), new);
         drop(state);
         drop(gone);
         if long > Duration::ZERO {
@@ -579,7 +607,7 @@ impl Engine {
     pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>, took: Duration) {
         let mut state = self.state();
         state.keep(key, Ok(data.clone()), took);
-        let gone = state.sweep(self.0.store.budget().most()); // a zone makes many before its own job ends
+        let gone = state.sweep(self.0.store.budget().most(), 1); // a zone makes many before its own job ends
         drop(state);
         drop(gone);
     }
@@ -778,6 +806,8 @@ impl State {
             count: 0,
             blocks: HashMap::new(),
             bytes: 0,
+            by_age: VecDeque::new(),
+            clearing: None,
             swept: 0,
             spent: vec![],
         }
@@ -1236,10 +1266,12 @@ impl State {
         let made = Made {
             data,
             used,
+            place: used,
             took,
             kept: false,
             bytes,
         };
+        self.by_age.push_back((used, key));
         if let Some(old) = self.made.insert(key, made) {
             self.uncount(&old.data);
         }
@@ -1257,15 +1289,51 @@ impl State {
         }
     }
 
-    /// Lets go of the results that were not used for longest, when there are far more than anybody wants. Gives them back, to
-    /// drop them without the lock.
-    fn sweep(&mut self, hold: u64) -> Vec<Made> {
+    /// Lets go of old results that were not used lately, when there are far more than anybody wants. A few for each of the `new`
+    /// ones, for thousands at once would hold up a drag. Only when they take far too much memory, all go at once. Gives them
+    /// back, to drop them without the lock.
+    fn sweep(&mut self, hold: u64, new: usize) -> Vec<Made> {
         let wanted: usize = self.whos.values().map(|w| w.plan.as_ref().map_or(0, Plan::nodes)).sum();
         let many = 2 * wanted + SPARE;
-        if self.made.len() <= many && self.bytes <= 4 * hold || self.count < self.swept {
-            return vec![];
+        let full = self.bytes > 4 * hold;
+        if self.clearing.is_none() && (self.by_age.len() > many || full) && self.count >= self.swept {
+            self.swept = self.count + self.made.len() as u64; // it may go through all, so not after each
+            self.clearing = Some(self.clear(hold));
         }
-        self.swept = self.count + self.made.len() as u64; // it goes through all, so not after each
+        let mut gone = vec![];
+        let Some(clearing) = self.clearing.take() else {
+            return gone;
+        };
+        let mut left = if full { usize::MAX } else { 4 * new };
+        while self.by_age.len() > many / 2 || self.bytes > clearing.goal {
+            if left == 0 {
+                self.clearing = Some(clearing);
+                break;
+            }
+            left -= 1;
+            let Some((place, key)) = self.by_age.pop_front_if(|(place, _)| *place <= clearing.began) else {
+                break;
+            };
+            let Some(used) = self.made.get(&key).filter(|m| m.place == place).map(|m| m.used) else {
+                continue;
+            };
+            let again = match clearing.stay.contains(&key) {
+                true => self.next(),
+                false => used,
+            };
+            if again > place {
+                self.made.get_mut(&key).expect("just seen").place = again;
+                self.by_age.push_back((again, key));
+            } else if let Some(made) = self.made.remove(&key) {
+                self.uncount(&made.data);
+                self.outside.remove(&key);
+                gone.push(made);
+            }
+        }
+        gone
+    }
+
+    fn clear(&self, hold: u64) -> Clearing {
         let inputs = self.tasks.values().flat_map(|t| &t.spec.inputs).map(|(_, s, _)| s.key);
         let rounds = self.whos.values().flat_map(|w| &w.rounds);
         let stay: HashSet<Key> = rounds
@@ -1275,23 +1343,11 @@ impl State {
             .collect();
         // what has to stay may be more than all we want to hold: the others are not to pay for it
         let kept = stay.iter().filter_map(|key| self.made.get(key)).map(|made| made.bytes);
-        let goal = 2 * hold + kept.sum::<u64>();
-        let mut all: Vec<(u64, Key)> = self.made.iter().map(|(key, made)| (made.used, *key)).collect();
-        all.sort_unstable_by_key(|(used, _)| *used);
-        let mut gone = vec![];
-        for (_, key) in all {
-            if self.made.len() <= many / 2 && self.bytes <= goal {
-                break;
-            }
-            if !stay.contains(&key)
-                && let Some(made) = self.made.remove(&key)
-            {
-                self.uncount(&made.data);
-                self.outside.remove(&key);
-                gone.push(made);
-            }
+        Clearing {
+            began: self.count,
+            goal: 2 * hold + kept.sum::<u64>(),
+            stay,
         }
-        gone
     }
 
     /// Counts that there is something new for these. Whether anybody has to be told: not when they were and did not look yet.
