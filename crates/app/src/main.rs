@@ -442,7 +442,7 @@ impl ApplicationHandler<What> for App {
                 open.stale = true;
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                open.moved(all);
+                open.moves = true;
                 open.screen();
             }
             _ => {}
@@ -491,6 +491,13 @@ impl ApplicationHandler<What> for App {
         for open in self.open.values_mut() {
             if open.again.take_if(|a| *a <= now).is_some() {
                 open.stale = true;
+            }
+            // Only now: Windows says first where a window goes, and that it is maximized a moment later. Between the two it would
+            // pass for a window that somebody made as big as the screen.
+            if std::mem::take(&mut open.moves)
+                && let Some(all) = &mut self.all
+            {
+                open.moved(all);
             }
         }
         self.pictures();

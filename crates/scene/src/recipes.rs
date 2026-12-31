@@ -197,7 +197,8 @@ impl Recipes for Scene {
     }
 
     fn wires_to<'a>(&'a self, node: &str) -> impl Iterator<Item = (&'a Name, &'a Name)> {
-        self.wires_in(node).map(|w| (&w.from, &w.into))
+        self.wires_in(node)
+            .map(|w| (self.giver(&w.from, Some(&w.out)), &w.into))
     }
 
     fn general(&self) -> Option<&Map> {
@@ -211,7 +212,13 @@ impl Recipes for Scene {
 impl Scene {
     /// The box around what a node makes, in the shape's own space, from its settings alone. None where that takes working the
     /// shape out.
-    pub fn bounds(&self, node: &str) -> Option<(V3, V3)> {
-        Recipes::bounds(self, node, 0, &Cell::new(LOOKS))
+    pub fn bounds(&self, node: &Name) -> Option<(V3, V3)> {
+        self.bounds_here(node)
+            .or_else(|| self.with_assets_opened()?.bounds_here(node))
+    }
+
+    /// The same for a scene that has its assets opened up already.
+    pub fn bounds_here(&self, node: &Name) -> Option<(V3, V3)> {
+        Recipes::bounds(self, self.giver(node, None), 0, &Cell::new(LOOKS))
     }
 }
