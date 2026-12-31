@@ -211,7 +211,7 @@ pub struct Ui {
     pub(crate) scrub: Option<Scrub>,
     pub(crate) nudge: Option<Nudge>,
     /// The number whose digits are stepped while it is typed in, and the gesture that makes.
-    pub(crate) rolls: Option<(Id, u64)>,
+    pub(crate) rolls: Option<(Id, u64, f64)>,
     /// Numbers beside the one that is typed in, which get the same.
     pub(crate) along: Vec<Id>,
     /// The number that waits for what is on the clipboard.
@@ -358,7 +358,10 @@ impl Ui {
                     self.pressed[b as usize] = times;
                     self.held[b as usize] = true;
                     self.start = input.mouse.unwrap_or_default();
-                    self.focus_shown = false;
+                    // the hand goes on elsewhere than at the button that Tab went to
+                    if std::mem::take(&mut self.focus_shown) && !self.is_typing() {
+                        self.focus = None;
+                    }
                     self.drag += 1;
                     self.nudge = None;
                     self.remark = None;
@@ -532,10 +535,21 @@ impl Ui {
         self.held[b as usize]
     }
 
-    /// Whether this key was pressed, "Ctrl+Z". The first to ask gets it.
+    /// Whether this key was pressed, "Ctrl+Z". The first to ask gets it, and the letter that came with it is typed nowhere: the A
+    /// of Shift+A is not for the field that opens. While a field is typed in, all letters are for that one.
     pub fn key(&mut self, name: &str) -> bool {
-        let at = self.keys.iter().position(|k| k.name() == name);
-        at.map(|i| self.keys.remove(i)).is_some()
+        let Some(at) = self.keys.iter().position(|k| k.name() == name) else {
+            return false;
+        };
+        let key = self.keys.remove(at);
+        let mut typed = self.typed.iter();
+        if !self.is_typing()
+            && let Some(at) = typed.position(|e| matches!(e, Event::Key(k) if *k == key))
+            && let Some(Event::Text(_)) = typed.next()
+        {
+            self.typed.remove(at + 1);
+        }
+        true
     }
 
     /// The letters that were typed, when no field takes them.

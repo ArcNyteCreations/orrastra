@@ -136,7 +136,7 @@ impl Inside {
                 let field = row.cut_right(130.0);
                 if let Some(change) = ui.number(Id::of("memory").and(id), field, &setting.name, gb, &how) {
                     draft = match change.what {
-                        What::Back => None,
+                        What::Back(_) => None,
                         _ => Some((id, after(gb, setting.default.number().unwrap_or(gb), change))),
                     };
                 }

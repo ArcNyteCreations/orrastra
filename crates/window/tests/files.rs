@@ -342,3 +342,22 @@ fn a_scene_with_an_endless_time_and_an_object_listed_twice_can_be_shown() {
         .run("load_scene", [("path", shot.to_str().unwrap().into())]);
     s.until(|n| n.scene.objects().len() == 1);
 }
+
+/// What is not saved is asked about before the person looks for a file, and only once.
+#[test]
+fn open_asks_before_a_file_is_chosen() {
+    let folder = Folder::new("asks");
+    let mut s = at_home(&folder);
+    let other = folder.file("other.orrastra");
+    orrastra_scene::save(&s.now().scene, &other, How::default()).unwrap();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.key("Ctrl+O");
+    s.step(vec![]);
+    assert_eq!(s.window.wants_file(), None);
+    s.click_on("Don't Save");
+    assert_eq!(s.window.wants_file(), Some(File::Open));
+    s.window.chosen(File::Open, Some(&other));
+    s.until(|n| n.file.as_ref() == Some(&other));
+    assert!(s.now().scene.objects().is_empty());
+}

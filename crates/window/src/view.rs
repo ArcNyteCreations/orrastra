@@ -61,6 +61,8 @@ impl Inside {
             views = self.look.views_of(panel);
         }
         let views: Vec<(usize, Rect)> = views.into_iter().zip(areas).collect();
+        let seen = views.iter().map(|(i, area)| (self.look.views[*i].camera, *area));
+        self.seen.extend(seen);
         for (n, (_, area)) in views.iter().enumerate() {
             ui.picture(*area, (self.drawn.len() + n) as u32);
         }

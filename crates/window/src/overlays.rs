@@ -87,6 +87,7 @@ impl Inside {
             let scene = &self.now.scene;
             lines.push(format!("Objects {} / {}", self.now.picked.len(), scene.objects().len()));
             lines.push(format!("Nodes {} / {}", self.now.nodes.len(), scene.nodes().len()));
+            lines.push(format!("Frame {}", self.time().frame));
         }
         if let Some(node) = self.canvases.previewed() {
             lines.push(format!("Preview: {}", self.now.scene.title(node)));
