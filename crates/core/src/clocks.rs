@@ -33,6 +33,8 @@ pub(crate) struct WindowSecond {
     pub doing: Vec<&'static str>,
     /// What the card worked for pictures, in milliseconds for each part of them.
     pub card: Vec<(&'static str, f32)>,
+    /// How often the window's thread made each part of a picture, how long in all, and at most.
+    pub parts: Vec<(&'static str, u32, Duration, Duration)>,
 }
 
 /// Where the performance log hears of the window, from any thread. Copies are the same.
@@ -58,6 +60,17 @@ impl WindowMeter {
             match now.card.iter_mut().find(|p| p.0 == *part) {
                 Some(p) => p.1 += took,
                 None => now.card.push((part, *took)),
+            }
+        }
+    }
+
+    /// What the window's thread took to make the parts of a picture.
+    pub fn window_took(&self, parts: &[(&'static str, Duration)]) {
+        let mut now = lock(&self.now);
+        for (part, took) in parts {
+            match now.parts.iter_mut().find(|p| p.0 == *part) {
+                Some((_, times, all, most)) => (*times, *all, *most) = (*times + 1, *all + *took, *took.max(most)),
+                None => now.parts.push((part, 1, *took, *took)),
             }
         }
     }

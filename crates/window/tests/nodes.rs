@@ -3,6 +3,7 @@
 
 mod stage;
 
+use orrastra_core::Ask;
 use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Event};
@@ -44,6 +45,12 @@ fn told(s: &Stage, place: usize) -> String {
     let card = canvas.card(&id(s, place)).expect("it is on this canvas").clone();
     let (node, _) = s.find(&format!("{} {}", card.title, card.id)).expect("it is on screen");
     node.description().unwrap_or_default().to_owned()
+}
+
+fn run(s: &Stage, command: &str, args: Vec<(&str, Value)>) {
+    let args = args.into_iter().map(|(name, value)| (name.into(), value)).collect();
+    let id = command.into();
+    s.window.desk().ask(Ask { id, args, drag: None });
 }
 
 fn steps(s: &Stage) -> usize {
@@ -121,9 +128,11 @@ fn a_node_is_added_from_the_keys() {
     let before = steps(&s);
     let area = s.window.places()[1];
     let empty = [area.right() - 60.0, area.bottom() - 60.0];
-    for keeps in [false, true] {
+    for (keeps, opens) in [(false, "Space"), (true, "Shift+A")] {
         s.go(empty);
-        s.key("Shift+A");
+        s.key(opens);
+        let typed = s.find("Add a node").unwrap().0.value();
+        assert_eq!(typed, Some(""), "{opens} is typed into the search as well");
         s.write("sphere");
         s.key("Return");
         s.until(|n| n.scene.nodes().len() == 2);
@@ -534,4 +543,162 @@ fn cards_are_drawn_at_every_zoom() {
         s.until(|_| true);
         camera.save(&mut s, name);
     }
+}
+
+/// Cards that didn't change are drawn as they were kept, so that a drag leaves the window time for its picture. What is kept must
+/// never be old. For a screen reader every card is drawn anew, which tells how they should look.
+#[test]
+fn cards_that_are_kept_look_like_new_ones() {
+    let kinds = [
+        ("field_box", [0.0, 0.0]),
+        ("field_sphere", [0.0, 80.0]),
+        ("field_boolean", [150.0, 10.0]),
+        ("field_transform", [300.0, 10.0]),
+        ("box_mesh", [0.0, 160.0]),
+        ("value_position", [150.0, 160.0]),
+        ("value_position_set", [300.0, 160.0]),
+    ];
+    let mut s = with(&kinds, &[[0, 2], [1, 2], [2, 3], [4, 6], [5, 6]]);
+    let ids: Vec<Value> = (0..kinds.len()).map(|i| Value::Text(id(&s, i))).collect();
+    let empty = s.mouse;
+    let cards = [s.head(0), s.head(2)];
+    let same = |s: &mut Stage, what: &str| {
+        s.until(|_| true);
+        let quads = |p: orrastra_window::Picture| format!("{:?}", p.frame().quads);
+        let kept = quads(s.step(vec![]));
+        s.listens = true;
+        let new = quads(s.step(vec![]));
+        s.listens = false;
+        assert!(kept == new, "after {what}");
+        s.step(vec![]); // keeps them all again
+    };
+    run(&s, "select_nodes", vec![("nodes", ids[3].clone())]);
+    s.until(|n| n.nodes.len() == 1);
+    let numbers = ["Radius", "Corner Radius"].map(|name| s.place(name));
+    s.listens = false;
+    let node = |i: usize| ("node", ids[i].clone());
+    let nodes = |all: &[usize]| ("nodes", Value::List(all.iter().map(|i| ids[*i].clone()).collect()));
+    let param = |name: &str| ("param", Value::from(name));
+    let set = |i, name, value| ("set_node_param", vec![node(i), param(name), ("value", value)]);
+    let steps = [
+        set(1, "radius", 0.25.into()),
+        set(2, "mode", "subtract".into()),
+        ("set_units", vec![("length_unit", "cm".into())]),
+        ("select_nodes", vec![nodes(&[1, 3])]),
+        ("select_nodes", vec![nodes(&[3, 1])]),
+        ("lock_node_param", vec![node(1), param("radius"), ("on", true.into())]),
+        ("set_key", vec![node(0), param("corner_radius")]),
+        ("Shift+Right", vec![]),
+        ("set_key", vec![node(0), param("corner_radius"), ("value", 0.1.into())]),
+        ("Left", vec![]),
+        (
+            "set_expression",
+            vec![node(3), param("translate.x"), ("text", "F / 10".into())],
+        ),
+        ("Shift+Left", vec![]),
+        ("mute_nodes", vec![nodes(&[2])]),
+        ("rename_nodes", vec![nodes(&[4]), ("label", "Plinth".into())]),
+        ("comment_nodes", vec![nodes(&[4]), ("comment", "Stands below".into())]),
+        ("number_node", vec![node(4), ("number", 2.0.into())]),
+        ("move_nodes", vec![nodes(&[4]), ("by", [0.0, 20.0, 0.0].into())]),
+        ("fold_nodes", vec![nodes(&[5])]),
+        ("group_nodes", vec![nodes(&[1, 2])]),
+        ("promote_param", vec![node(1), param("radius")]),
+        ("detach_nodes", vec![nodes(&[1])]),
+        ("undo", vec![]),
+        ("undo", vec![]),
+        ("undo", vec![]),
+        ("delete_nodes", vec![nodes(&[0])]),
+        ("undo", vec![]),
+    ];
+    same(&mut s, "opening");
+    for [x, y] in numbers {
+        s.drag([x, y], [x + 40.0, y]);
+        s.go(empty);
+        same(&mut s, "a number was dragged");
+    }
+    for _ in 0..3 {
+        s.key("Tab");
+        same(&mut s, "Tab");
+    }
+    for (what, args) in steps {
+        let (before, by_key) = (s.now().version, args.is_empty() && what != "undo");
+        match by_key {
+            true => s.key(what),
+            false => run(&s, what, args),
+        }
+        s.until(|n| n.version != before || by_key || what == "select_nodes");
+        let notice = s.window.desk().notice();
+        assert!(!notice.as_ref().is_some_and(|n| n.bad), "{what}: {notice:?}");
+        same(&mut s, what);
+    }
+    for card in cards {
+        s.go(card);
+        s.go(empty);
+        same(&mut s, "the mouse was on a card");
+        s.click(card);
+        s.go(empty);
+        same(&mut s, "a card was clicked");
+    }
+    s.step(vec![Event::Wheel([0.0, -2.0])]);
+    same(&mut s, "a turn of the wheel");
+}
+
+/// A group went on showing the setting of a node that had left it. The same field was then twice on the canvas, which ended the
+/// program when a screen reader listened.
+#[test]
+fn a_group_shows_no_setting_of_a_node_that_left() {
+    let mut s = with(&[("field_box", [0.0, 0.0]), ("field_sphere", [0.0, 80.0])], &[]);
+    let [cube, ball] = [0, 1].map(|i| Value::Text(id(&s, i)));
+    let shown = |s: &Stage| {
+        let canvas = s.window.canvas();
+        let group = canvas.cards.iter().find(|c| c.kind == orrastra_core::CardKind::Group);
+        group.expect("a card for the group").rows.len()
+    };
+    run(
+        &s,
+        "group_nodes",
+        vec![("nodes", Value::List([cube.clone(), ball].into()))],
+    );
+    run(
+        &s,
+        "promote_param",
+        vec![("node", cube.clone()), ("param", "corner_radius".into())],
+    );
+    s.until(|n| n.scene.groups().count() == 1);
+    s.until(|_| true);
+    assert_eq!(shown(&s), 1);
+    run(&s, "separate_nodes", vec![("nodes", cube)]);
+    s.until(|_| true);
+    assert_eq!(shown(&s), 0);
+    run(&s, "undo", vec![]);
+    s.until(|_| true);
+    assert_eq!(shown(&s), 1, "it is back");
+}
+
+/// Hundreds of cards of an old scene can lie in one heap. Its parts that nobody sees cost nothing, and come back with the space.
+#[test]
+fn what_lies_under_another_card_is_not_drawn() {
+    let two = |by: f64| {
+        let mut s = with(&[("field_box", [0.0, 0.0]), ("field_box", [by, 0.0])], &[]);
+        run(&s, "select_none", vec![]);
+        s.until(|n| n.nodes.is_empty());
+        s
+    };
+    let drawn = |s: &mut Stage| {
+        s.until(|_| true);
+        s.step(vec![]).frame().quads.len()
+    };
+    let (mut apart, mut half, mut heap) = (two(200.0), two(60.0), two(0.0));
+    let [all, some, one] = [&mut apart, &mut half, &mut heap].map(drawn);
+    assert!(one < some && some < all, "{all} {some} {one}");
+    let above = Value::Text(id(&heap, 1));
+    run(
+        &heap,
+        "move_nodes",
+        vec![("nodes", above), ("by", [200.0, 0.0, 0.0].into())],
+    );
+    heap.until(|_| true);
+    heap.click_on("Frame All");
+    assert_eq!(drawn(&mut heap), all, "it is back");
 }

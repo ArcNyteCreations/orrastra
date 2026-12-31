@@ -265,7 +265,9 @@ impl Inside {
         }
         self.hold(ui, area, &placed, &borders);
         for (panel, r) in &placed {
+            let began = std::time::Instant::now();
             self.inside_of(ui, panel.id, |all, ui| all.panel(ui, panel, *r));
+            self.took.push((title(panel.editor), began.elapsed()));
         }
         for border in &borders {
             self.border_menu(ui, border, &placed);

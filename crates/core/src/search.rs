@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Finds things by name: tools, node types, preferences, and what the window adds from the scene.
 
+use std::collections::HashSet;
+
+use orrastra_nodes::codes;
 use orrastra_scene::{Name, NodeKind, kinds};
 
 use crate::commands::{Command, commands};
@@ -15,14 +18,37 @@ pub struct Found {
 #[derive(Clone)]
 pub enum FoundKind {
     Command(&'static Command),
-    /// Adds a node of this type.
-    Node(&'static NodeKind),
+    /// Adds a node of this type, if Orrastra can work it out already.
+    Node {
+        kind: &'static NodeKind,
+        ready: bool,
+    },
+    /// A tool people know from elsewhere that is not here yet, and what to know about that.
+    Later(&'static str),
     Preference(&'static Preference),
     /// An object, by its id.
     Object(Name),
     /// A setting of what is picked, by its name.
     Setting(Name),
 }
+
+/// What people look for that is not here yet: its name, other words for it, and what it comes with. A tool that is built goes out
+/// of here.
+const LATER: [(&str, &str, &str); 8] = [
+    ("Edit Mode", "vertex edge face points polygon", EDITING),
+    ("Extrude", "push pull face region", EDITING),
+    ("Inset Faces", "border", EDITING),
+    ("Loop Cut", "edge ring subdivide", EDITING),
+    ("Knife", "cut face draw", EDITING),
+    ("Separate", "split loose parts", EDITING),
+    ("Sculpt Mode", "brush clay smooth grab", "It comes with sculpting"),
+    (
+        "Render Image",
+        "picture camera final f12",
+        "It comes with the picture engine",
+    ),
+];
+const EDITING: &str = "It comes with editing points and faces";
 
 /// How well something fits what was typed.
 pub struct Search {
@@ -96,13 +122,23 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
     let mut all: Vec<(usize, Found)> = shown
         .filter_map(|c| Some((search.rate(c.name, &format!("{} {}", c.words, c.help))?, of_command(c))))
         .collect();
-    all.extend(kinds().iter().filter_map(|k| {
+    all.extend(LATER.iter().filter_map(|(name, words, why)| {
         let found = Found {
-            what: FoundKind::Node(k),
+            what: FoundKind::Later(why),
+            name: (*name).into(),
+        };
+        Some((search.rate(name, words)? + 150, found))
+    }));
+    let ready: HashSet<&str> = codes().map(|c| c.of).collect();
+    all.extend(kinds().iter().filter_map(|k| {
+        let ready = ready.contains(&*k.id);
+        let found = Found {
+            what: FoundKind::Node { kind: k, ready },
             name: format!("Add {}", k.name).into(),
         };
         let more = format!("add node {} {}", k.group, k.id);
-        Some((search.rate(&k.name, &more)? + 50, found))
+        // what can't be used yet comes after all that can
+        Some((search.rate(&k.name, &more)? + if ready { 50 } else { 10_000 }, found))
     }));
     all.extend(preferences().iter().filter_map(|p| {
         let found = Found {
@@ -128,5 +164,12 @@ mod tests {
         for typed in ["cyl", "cone", "sphere", "clyidner"] {
             assert!(!is_near(typed, "cylinder"), "{typed}");
         }
+    }
+
+    #[test]
+    fn what_is_built_is_not_said_to_come_later() {
+        let built = |name: &str| crate::commands().iter().any(|c| c.name.trim_end_matches("...") == name);
+        let all: Vec<_> = super::LATER.iter().map(|l| l.0).filter(|name| built(name)).collect();
+        assert!(all.is_empty(), "take {all:?} out of LATER");
     }
 }
