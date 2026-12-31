@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What a rule picks on a chance part is what lies there when all its parts are gone through.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use orrastra_core::{Among, Args, Body, Desk, Item, Known, LineKind, Run, command};
+use orrastra_field::{Bend, Contour, Ends, HandleKind, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
+use orrastra_scene::{Matrix, Value};
+
+/// The top of the plate, and how far its cells lie apart.
+const TOP: f64 = 0.1;
+const CELL: f64 = 0.1;
+
+struct Dice(u64);
+
+impl Dice {
+    fn of(&mut self, many: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % many
+    }
+}
+
+/// One solid that is cut out of the plate, or put on it, in a cell of its own.
+struct Tool {
+    middle: [f64; 2],
+    cuts: bool,
+    /// 4 or 6; 0 is round.
+    sides: usize,
+    half: [f64; 2],
+    tall: f64,
+}
+
+impl Tool {
+    fn many(&self) -> usize {
+        self.sides.max(1)
+    }
+
+    /// How high its other end is.
+    fn end(&self) -> f64 {
+        TOP + if self.cuts { -self.tall } else { self.tall }
+    }
+
+    fn holds(&self, p: [f64; 3]) -> bool {
+        (0..2).all(|i| (p[i] - self.middle[i]).abs() < 0.5 * CELL)
+    }
+
+    fn area(&self) -> f64 {
+        let [a, b] = self.half;
+        match self.sides {
+            0 => std::f64::consts::PI * a * a,
+            4 => 4.0 * a * b,
+            _ => 1.5 * 3f64.sqrt() * a * a,
+        }
+    }
+}
+
+fn part(seed: u64) -> (Arc<Shape>, Vec<Tool>) {
+    let mut dice = Dice(seed);
+    let pulled = |outline, at, turn, half, tall| {
+        let none = Bend::default();
+        ShapeKind::Pulled(Pulled {
+            at,
+            degrees: [0.0, 0.0, turn],
+            outline,
+            half,
+            tall,
+            corner: none,
+            low: none,
+            high: none,
+            turn: 0.0,
+            ends: Ends::Edged,
+            wall: 0.0,
+            names: vec![],
+            points: vec![],
+        })
+    };
+    let plate = pulled(Contour::Box, [0.0; 3], 0.0, [3.0 * CELL, 2.0 * CELL], TOP);
+    let mut all = Shape::new(plate, &"plate".into());
+    let mut tools = vec![];
+    for i in 0..24 {
+        let middle = [(f64::from(i % 6) - 2.5) * CELL, (f64::from(i / 6) - 1.5) * CELL];
+        let sides = [0, 4, 6][dice.of(3)];
+        let half = match sides {
+            4 => [[0.02, 0.028], [0.025, 0.025]][dice.of(2)],
+            _ => [[0.02; 2], [0.03; 2]][dice.of(2)],
+        };
+        let tool = Tool {
+            middle,
+            cuts: dice.of(3) > 0,
+            sides,
+            half,
+            tall: [0.013, 0.037][dice.of(2)],
+        };
+        let outline = match sides {
+            0 => Contour::Circle,
+            4 => Contour::Box,
+            sides => Contour::Sides(sides as u32),
+        };
+        let solid = pulled(
+            outline,
+            [middle[0], middle[1], TOP],
+            dice.of(80) as f64,
+            half,
+            tool.tall,
+        );
+        let how = if tool.cuts {
+            Operation::Subtract
+        } else {
+            Operation::Union
+        };
+        let b = vec![Shape::new(solid, &format!("tool{i}").as_str().into())];
+        let joined = ShapeKind::Joined {
+            a: all,
+            b,
+            how,
+            seam: Seam::SHARP,
+        };
+        all = Shape::new(joined, &format!("join{i}").as_str().into());
+        tools.push(tool);
+    }
+    (all, tools)
+}
+
+fn among(shape: &Arc<Shape>) -> Among {
+    let twin = Arc::new(Twin::new(shape));
+    let maker = NetMaker::new(&twin);
+    let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+    let body = Body {
+        object: "Part".into(),
+        label: "Part".into(),
+        known: Arc::new(Known { twin, net }),
+        // twice as big in the world, and turned
+        place: Matrix {
+            turn: [[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]],
+            at: [5.0, 0.0, 0.0],
+        },
+        sorts: HashMap::new(),
+    };
+    Among::new(vec![body], &[])
+}
+
+/// Picks these, then does a rule. Sorted.
+fn rule<const N: usize>(a: &mut Among, picked: &[Item], id: &str, args: [(&str, Value); N]) -> Vec<Item> {
+    a.picked = picked.to_vec();
+    let command = command(id).unwrap();
+    let args: Args = args.into_iter().map(|(n, v)| (n.into(), v)).collect();
+    let Run::Picks(rule) = command.run else { panic!("{id}") };
+    let made = rule(a, &command.fill(&args).unwrap()).unwrap_or_else(|why| panic!("{id}: {why:#}"));
+    sorted(made.parts)
+}
+
+fn sorted(mut all: Vec<Item>) -> Vec<Item> {
+    all.sort_by_key(|i| (i.body, i.kind, i.i));
+    all
+}
+
+#[test]
+fn a_rule_picks_what_is_there_on_a_chance_part() {
+    for seed in 1..=6 {
+        let (shape, tools) = part(seed);
+        let mut a = among(&shape);
+        let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+        let edge = |i: &Item, a: &Among| a.bodies[0].known.net.edges[i.i as usize].line.clone();
+        // all of a kind whose whole line, or place, says yes
+        let edges = |a: &Among, yes: &dyn Fn([f64; 3]) -> bool| -> Vec<Item> {
+            a.all(HandleKind::Edge)
+                .filter(|i| edge(i, a).iter().all(|p| yes(*p)))
+                .collect()
+        };
+        let faces = |a: &Among, yes: &dyn Fn([f64; 3], [f64; 3]) -> bool| -> Vec<Item> {
+            a.all(HandleKind::Face)
+                .filter(|i| yes(a.is(*i).at, a.is(*i).out[0]))
+                .collect()
+        };
+        let sum = |of: &dyn Fn(&Tool) -> usize| tools.iter().map(of).sum::<usize>();
+        let corners = sum(&|t| 2 * t.sides);
+        assert_eq!(a.all(HandleKind::Point).count(), 8 + corners, "part {seed}");
+        let top = faces(&a, &|p, out| near(p[2], TOP) && out[2] > 0.9);
+        assert_eq!(top.len(), 1);
+        for (n, t) in tools.iter().enumerate() {
+            let what = format!("part {seed}, tool {n} with {} sides", t.sides);
+            let rim = edges(&a, &|p| t.holds(p) && near(p[2], TOP));
+            let end = edges(&a, &|p| t.holds(p) && near(p[2], t.end()));
+            let floor = faces(&a, &|p, _| t.holds(p) && near(p[2], t.end()));
+            let walls = faces(&a, &|p, out| t.holds(p) && out[2].abs() < 0.01);
+            let upright: Vec<Item> = edges(&a, &|p| t.holds(p));
+            let upright: Vec<Item> = upright
+                .into_iter()
+                .filter(|i| !rim.contains(i) && !end.contains(i))
+                .collect();
+            assert_eq!([rim.len(), end.len(), walls.len()], [t.many(); 3], "{what}");
+            assert_eq!([upright.len(), floor.len()], [t.sides, 1], "{what}");
+
+            assert_eq!(rule(&mut a, &rim[..1], "parts_loop", []), rim, "{what}: the seam");
+            let side = a.anchor(floor[0]).write();
+            assert_eq!(
+                rule(&mut a, &end[..1], "parts_loop", [("side", side)]),
+                end,
+                "{what}: around the floor"
+            );
+            assert_eq!(rule(&mut a, &floor, "parts_loop", []), end, "{what}: the border");
+            if t.sides == 0 {
+                let both = sorted([rim.clone(), end.clone()].concat());
+                assert_eq!(rule(&mut a, &rim, "parts_ring", []), both, "{what}");
+            } else {
+                assert_eq!(rule(&mut a, &upright[..1], "parts_ring", []), upright, "{what}");
+            }
+            let own = sorted([floor.clone(), walls.clone()].concat());
+            assert_eq!(
+                rule(&mut a, &walls[..1], "parts_linked", [("by", "STEP".into())]),
+                own,
+                "{what}"
+            );
+            assert_eq!(rule(&mut a, &floor, "parts_linked", []), floor, "{what}: flat");
+            assert_eq!(rule(&mut a, &floor, "parts_grow", []), own, "{what}");
+            assert_eq!(rule(&mut a, &own, "parts_shrink", []), floor, "{what}");
+
+            assert_eq!(
+                rule(&mut a, &floor, "parts_convert", [("kind", "EDGE".into())]),
+                end,
+                "{what}"
+            );
+            assert_eq!(
+                rule(&mut a, &end, "parts_convert", [("kind", "FACE".into())]),
+                floor,
+                "{what}"
+            );
+
+            let same = |o: &&Tool| near(o.area(), t.area());
+            let found = rule(&mut a, &floor, "parts_similar", [("by", "AREA".into())]);
+            assert_eq!(found.len(), tools.iter().filter(same).count(), "{what}: areas");
+            if t.sides == 0 {
+                let found = rule(&mut a, &walls, "parts_similar", []);
+                let same = tools.iter().filter(|o| o.sides == 0 && near(o.half[0], t.half[0]));
+                assert_eq!(found.len(), same.count(), "{what}: radius");
+            } else {
+                let found = rule(&mut a, &upright[..1], "parts_similar", []);
+                let same = tools.iter().filter(|o| near(o.tall, t.tall)).map(|o| o.sides);
+                assert_eq!(found.len(), same.sum::<usize>(), "{what}: lengths");
+                // half way around, along the shorter side first or last
+                let points = rule(&mut a, &end, "parts_convert", [("kind", "POINT".into())]);
+                assert_eq!(points.len(), t.sides);
+                let far = |i: &Item| {
+                    let (p, q) = (a.is(points[0]).at, a.is(*i).at);
+                    (p[0] - q[0]).hypot(p[1] - q[1])
+                };
+                let across = *points.iter().max_by(|p, q| far(p).total_cmp(&far(q))).unwrap();
+                let way = rule(&mut a, &[points[0], across], "parts_path", []);
+                assert_eq!(way.len(), t.sides / 2 + 1, "{what}: the way");
+                assert!(
+                    way.iter().all(|p| points.contains(p)),
+                    "{what}: the way stays on the floor"
+                );
+                let half = rule(&mut a, &end, "parts_every", []);
+                assert_eq!(half.len(), t.sides / 2, "{what}: every second");
+                assert_eq!(
+                    rule(&mut a, &half, "parts_every", []).len(),
+                    half.len(),
+                    "{what}: they don't touch"
+                );
+            }
+        }
+        let up = rule(&mut a, &top, "parts_similar", [("by", "DIRECTION".into())]);
+        assert_eq!(up.len(), 1 + tools.len(), "part {seed}: all that faces up");
+        let all: Vec<Item> = a.all(HandleKind::Face).collect();
+        assert_eq!(rule(&mut a, &top, "parts_linked", [("by", "PIECE".into())]), all);
+        assert_eq!(rule(&mut a, &all, "parts_invert", []), []);
+        let has = |a: &mut Among, what: &str| rule(a, &[], "parts_by_trait", [("has", what.into())]).len();
+        assert_eq!(has(&mut a, "ROUND"), sum(&|t| usize::from(t.sides == 0)));
+        let inner = sum(&|t| if t.cuts { t.many() + t.sides } else { t.many() });
+        assert_eq!(has(&mut a, "INNER_EDGE"), inner, "part {seed}");
+    }
+}
+
+/// A script gets the same picks, and by hand the settings of a rule can be changed afterwards.
+#[test]
+fn a_rule_works_for_scripts_and_can_be_adjusted() {
+    let desk = Desk::open(|| {});
+    let done = |desk: &Desk| {
+        let began = std::time::Instant::now();
+        while desk.behind() || desk.python().running().is_some() {
+            assert!(began.elapsed().as_secs() < 30, "it does not end");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    let code = r#"
+app.add_cube()
+app.parts_all(kind="EDGE")
+print(len(app.get_parts()))
+top = [p for p in app.get_parts() if any(s["face"] == "+z" for s in p["of"])]
+app.select_parts(parts=top[:1])
+app.parts_loop(way="FACE", side={"object": app.get_active(), "kind": "face", "of": [{"shape": top[0]["of"][0]["shape"], "face": "+z"}]})
+print(len(app.get_parts()))
+app.parts_similar(by="LENGTH")
+print(len(app.get_parts()))
+app.parts_linked(by="FLAT", angle=90)
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    done(&desk);
+    let (log, _) = desk.python().log();
+    let said: Vec<&str> = log
+        .iter()
+        .filter(|l| l.kind == LineKind::Printed)
+        .map(|l| &*l.text)
+        .collect();
+    assert_eq!(said, ["12", "4", "12"], "{log:?}");
+    assert!(desk.now().last.is_none(), "what a script did has nothing to adjust");
+
+    // by hand, as the window asks for it: once the shape is there
+    let scene = desk.now().scene.clone();
+    let node = scene.objects().iter().next().unwrap().1.node().unwrap().clone();
+    let want = orrastra_nodes::Want { node, facts: false };
+    let time = desk.time(&scene);
+    let wants = vec![want.clone()];
+    desk.engine()
+        .want("view", 1, &scene, time, orrastra_core::Urgency::Hand, move |_| wants);
+    let until = |what: &dyn Fn() -> bool| {
+        let began = std::time::Instant::now();
+        while !what() {
+            assert!(began.elapsed().as_secs() < 20, "it never came: {:?}", desk.notice());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    until(&|| {
+        desk.engine()
+            .results("view")
+            .all
+            .get(&want)
+            .is_some_and(|r| r.data.is_some())
+    });
+    desk.run("parts_all", [("kind", "FACE".into())]);
+    until(&|| desk.now().parts.len() == 6);
+    desk.run("parts_random", [("percent", 100.0.into())]);
+    until(&|| desk.now().last.as_ref().is_some_and(|l| l.command.id == "parts_random"));
+    let steps = desk.now().version;
+    let inputs = Value::read(r#"{"percent": 50, "seed": 3}"#).unwrap();
+    desk.run("adjust_last", [("inputs", inputs)]);
+    until(&|| (1..6).contains(&desk.now().parts.len()));
+    // it begins again at the six faces, not at what it left
+    desk.run("adjust_last", [("inputs", Value::read(r#"{"percent": 100}"#).unwrap())]);
+    until(&|| desk.now().parts.len() == 6);
+    assert_eq!(desk.now().version, steps, "picking is no step to undo");
+}

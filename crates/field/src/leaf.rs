@@ -224,6 +224,16 @@ impl Leaf {
         }
     }
 
+    /// Whether two sides of it can meet at an edge. A few that can't may be said to.
+    pub fn touch(&self, a: u32, b: u32) -> bool {
+        let (Leaf::Pulled(o), true) = (self, a.min(b) >= WALL) else {
+            return a != b;
+        };
+        let (i, k, n) = ((a - WALL) / 2, (b - WALL) / 2, o.around());
+        let next = (i + 1) % n == k || (k + 1) % n == i;
+        (a + b).is_multiple_of(2) && (next || matches!(o.outline, Outline::Box))
+    }
+
     pub fn is_flat(&self, side: u32) -> bool {
         match self {
             Leaf::Pulled(o) => side < WALL || !matches!(o.outline, Outline::Circle),

@@ -116,6 +116,11 @@ pub(super) fn list() -> Vec<Command> {
                     )
                 },
                 how(),
+                maybe(text(
+                    "rule",
+                    "Rule",
+                    "Which rule found them, so that its settings can be changed",
+                )),
             ],
             unseen: Unseen::Changed,
             ..plain(
@@ -753,7 +758,9 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
         parts.push(part);
     }
     let mut seen = HashSet::new();
-    let first: Vec<bool> = parts.iter().map(|p| seen.insert(p.name())).collect();
+    // the halves of an edge that was cut apart have one name
+    let place = |p: &Anchor| p.rest.map(f64::to_bits);
+    let first: Vec<bool> = parts.iter().map(|p| seen.insert((p.name(), place(p)))).collect();
     let mut first = first.into_iter();
     parts.retain(|_| first.next() == Some(true)); // each once
     let how = args.text("how");
@@ -764,6 +771,7 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
         ("click", _) => "more",
         _ => how,
     };
+    let ruled = args.0.get("rule").is_some_and(|r| *r != Value::Null);
     let all = picked(&before, &parts, how, Anchor::name);
     if !["less", "both"].contains(&how) {
         let mut seen = HashSet::new();
@@ -771,7 +779,12 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
         // an object comes where its last part is, so the last part is on the active object
         let mut on: Vec<Name> = on.into_iter().rev().filter(|o| seen.insert(o.clone())).collect();
         on.reverse();
-        let how = if how == "new" && !on.is_empty() { "new" } else { "more" };
+        // a rule goes over several objects, and all of them stay picked
+        let how = if how == "new" && !on.is_empty() && !ruled {
+            "new"
+        } else {
+            "more"
+        };
         let objects = picked(&edit.state.picked, &on, how, |n| n);
         if !on.is_empty() {
             edit.pick(objects);
@@ -789,9 +802,19 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
                 one.kind()
             )
         }
-        many => format!("{} points, edges and faces are picked", many.len()),
+        many => {
+            let kinds: HashSet<&str> = many.iter().map(Anchor::kind).collect();
+            let what = match kinds.iter().next() {
+                Some(kind) if kinds.len() == 1 => format!("{kind}s"),
+                _ => "points, edges and faces".into(),
+            };
+            format!("{} {what} are picked", many.len())
+        }
     };
-    edit.say(said);
+    edit.say(match super::parts::note_of(args) {
+        Some(note) => format!("{said}. {note}"),
+        None => said,
+    });
     Ok(())
 }
 

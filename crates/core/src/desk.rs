@@ -17,7 +17,7 @@ use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
-use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
+use crate::commands::{Args, Command, Run, command, own_commands, pick_by, rule_of, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
@@ -25,7 +25,8 @@ use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
 use crate::simulations::Simulations;
 use crate::{
-    Addons, Conflict, Edit, Folders, Home, Job, Jobs, PerformanceLog, Python, Scripts, Urgency, home, lock, python,
+    Addons, Conflict, Edit, Folders, Home, Job, Jobs, Nets, PerformanceLog, Python, Scripts, Urgency, home, lock,
+    python,
 };
 
 /// Dropping as many undone steps is told.
@@ -83,6 +84,8 @@ pub struct Last {
     pub collections: Arc<[Name]>,
     /// The ids of what it made.
     pub made: Vec<Name>,
+    /// The points, edges and faces that were picked before a rule picked others.
+    pub began: Option<Arc<[Anchor]>>,
 }
 
 impl Last {
@@ -93,6 +96,7 @@ impl Last {
             picked: before.picked.clone(),
             collections: before.collections.clone(),
             made: edit.made.clone(),
+            began: None,
         }
     }
 }
@@ -498,6 +502,7 @@ pub(crate) struct Shared {
     card_memory: Arc<CardMemory>,
     jobs: Jobs,
     engine: Engine,
+    nets: Arc<Nets>,
     /// The person has something in hand, and nobody else may change the scene under it.
     held: AtomicBool,
     ai: Ai,
@@ -581,6 +586,7 @@ impl Desk {
                 store,
                 jobs,
                 engine,
+                nets: Arc::default(),
                 held: AtomicBool::new(false),
                 ai: Ai::new(folders.as_ref().map(|f| f.local.join("ai")), rights.clone()),
                 python: Python::new(of_gb(rights.memory())),
@@ -704,6 +710,11 @@ impl Desk {
     /// Works out nodes for whoever shows something.
     pub fn engine(&self) -> &Engine {
         &self.shared.engine
+    }
+
+    /// All points, edges and faces of the shapes that were asked last.
+    pub fn nets(&self) -> &Arc<Nets> {
+        &self.shared.nets
     }
 
     pub(crate) fn journal(&self) -> Option<&Journal> {
@@ -1931,6 +1942,10 @@ impl Now {
             }
             return Ok(());
         }
+        if let Run::Picks(_) = command.run {
+            let args = command.inputs(&self.state, &ask.args)?;
+            return pick_by(desk, &self.state, command, args, self.state.parts.clone());
+        }
         if let Run::Addon(addon) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
             return desk.addons().start(desk, addon, command, args);
@@ -1999,8 +2014,21 @@ impl Now {
             said.tell(desk);
         }
         let name = named(command, &args, &self.state);
+        let rule = rule_of(&args).filter(|_| command.id == "select_parts");
         let did = Last::new(command, args, &self.state, &edit);
         self.take(desk, edit, name, Who::Person, Some(did));
+        if let Some((command, args, began)) = rule.filter(|r| !r.0.inputs.is_empty()) {
+            let state = Arc::make_mut(&mut self.state);
+            // no step to undo, but its settings can be changed as long as nothing else is picked or done
+            state.last = Some(Arc::new(Last {
+                command,
+                args,
+                picked: state.picked.clone(),
+                collections: state.collections.clone(),
+                made: vec![],
+                began: Some(began),
+            }));
+        }
         Ok(())
     }
 
@@ -2273,6 +2301,10 @@ impl Now {
         let mut args = last.args.clone();
         for (name, value) in given.iter() {
             args.0.set(name, value.clone());
+        }
+        if let Some(began) = &last.began {
+            let args = last.command.inputs(&self.state, &args)?;
+            return pick_by(desk, &self.state, last.command, args, began.clone());
         }
         let step = self.undo.back().ok_or_else(|| anyhow!("There is nothing to adjust"))?;
         let before = step.before.clone();

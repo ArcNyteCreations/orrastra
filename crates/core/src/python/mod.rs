@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Scripts: what runs them, and what they said.
 
-mod data;
+pub(crate) mod data;
 mod host;
 mod log;
 mod shared;

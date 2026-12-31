@@ -20,6 +20,7 @@ mod objects;
 mod origins;
 mod panels;
 mod parents;
+mod parts;
 mod places;
 mod scripts;
 mod select;
@@ -33,6 +34,7 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
+pub(crate) use parts::{now as pick_now, rule_of, start as pick_by};
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub use select::{count_pattern, saved};
@@ -107,6 +109,8 @@ pub enum Run {
     Answer(fn(&State, &Args) -> Result<Value>),
     /// The same, for what has to be worked out first. A script waits for it.
     Data(fn(&Desk, &Scene, &Args, &Host) -> Result<Value>),
+    /// Finds points, edges and faces by a rule, and has them picked.
+    Picks(crate::picks::Rule),
     /// Does something outside the scene: files, scripts, jobs, undo. Never done again by itself.
     Outside(fn(&Desk, &State, &Args) -> Result<()>),
     /// Has the add-on of this id do it.
@@ -169,6 +173,10 @@ impl Args {
             self.0.set("frame", frame.into());
         }
         self
+    }
+
+    pub(crate) fn number(&self, name: &str) -> f64 {
+        self.0.get(name).and_then(Value::number).unwrap_or_default()
     }
 
     pub(crate) fn is(&self, name: &str) -> bool {
@@ -261,7 +269,7 @@ impl Command {
             Run::Answer(_) | Run::Data(_) => Does::Reads,
             // a script in the scene is written by one and run by another
             Run::Change(_) if ["keep_script", "remove_script"].contains(&self.id) => Does::Beyond,
-            Run::Change(_) => Does::Changes,
+            Run::Change(_) | Run::Picks(_) => Does::Changes,
             Run::Window(_) => Does::Shows,
             Run::Addon(_) => Does::Addon,
             Run::Outside(_) => Does::Beyond,
@@ -587,6 +595,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cameras::list(),
         history::list(),
         select::list(),
+        parts::list(),
         tools::list(),
         view::list(),
         panels::list(),
