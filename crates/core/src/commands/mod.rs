@@ -21,6 +21,7 @@ mod settings;
 mod view;
 
 pub use expressions::{link, with_ids, with_labels};
+pub use files::unused;
 pub(crate) use hiding::switched;
 
 use std::collections::HashSet;

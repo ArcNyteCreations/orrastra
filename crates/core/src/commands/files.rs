@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_scene::{Map, Name, Scene, Value, data, one_file, outside};
+use orrastra_scene::one_file::{self, Without};
+use orrastra_scene::{Map, Name, Scene, Value, data, outside};
 
 use super::{Args, Command, Run, Where, bring, maybe, plain, switch, text};
 use crate::desk::Put;
@@ -34,11 +35,15 @@ pub(super) fn list() -> Vec<Command> {
                         Urgency::Hand,
                         {
                             let desk = d.clone();
-                            move |_| Ok(desk.home().map_or_else(|| (Scene::new(), None), |h| h.first()))
+                            move |_| {
+                                Ok(desk
+                                    .home()
+                                    .map_or_else(|| (Put::new(Scene::new()), None), |h| h.first()))
+                            }
                         },
                         move |first| match first {
-                            Ok((scene, said)) => {
-                                desk.put(Put::new(scene), over);
+                            Ok((put, said)) => {
+                                desk.put(put, over);
                                 if let Some(said) = said {
                                     desk.tell(&said, true);
                                 }
@@ -172,7 +177,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 2),
                 "Save a copy elsewhere, and go on with this file",
                 outside(|d, s, a| {
-                    d.save_file(s, named(path(a)?), true);
+                    d.save_file(s, elsewhere(s, a)?, true);
                     Ok(())
                 }),
             )
@@ -198,8 +203,13 @@ pub(super) fn list() -> Vec<Command> {
                 file("The scene file to take something from"),
                 maybe(text(
                     "things",
-                    "Things",
-                    "Their names or ids with commas between; all when left out",
+                    "Objects",
+                    "Names or ids of its objects, with commas between",
+                )),
+                maybe(text(
+                    "groups",
+                    "Collections",
+                    "Names or ids of its collections; all of the scene when both are left out",
                 )),
             ],
             ..plain(
@@ -208,15 +218,15 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 3),
                 "Copy objects and collections of another scene into this one",
                 outside(|d, _, a| {
-                    let (path, things) = (path(a)?, a.given("things")?);
+                    let (path, things, groups) = (path(a)?, a.given("things")?, a.given("groups")?);
                     let (from, desk) = (path.clone(), d.clone());
                     d.jobs().start(
                         "bring in",
                         &format!("Bringing in from {}", crate::desk::file_name(&path)),
                         Urgency::Hand,
                         move |job| {
-                            let scene = orrastra_scene::open(&from, |p| job.is_at(p))?;
-                            Ok(from_scene(&scene, things)?.write())
+                            let (scene, _) = one_file::open_any(&from, |p| job.is_at(p))?;
+                            Ok(from_scene(&scene, things, groups)?.write())
                         },
                         move |piece| match piece {
                             Ok(piece) => desk.run("paste", [("piece", piece.as_str().into())]),
@@ -280,23 +290,44 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             words: "gather project consolidate copy textures pack",
             refuses: HAS_FILE,
+            inputs: vec![maybe(text(
+                "files",
+                "Files",
+                "The paths of those to copy; the others stay where they are",
+            ))],
             ..plain(
                 "collect_files",
-                "Collect Files",
+                "Collect Files...",
                 ("File", 4),
-                "Copy all outside files into a folder beside the scene, and use those",
-                outside(|d, s, _| {
+                "Copy outside files into a folder beside the scene, and use those",
+                outside(|d, s, a| {
+                    let may = a.given("files")?.unwrap_or_default();
                     let (scene, path, desk) = (s.scene.clone(), s.file.clone().context("It has no file")?, d.clone());
+                    let others = made_of_scenes(&scene);
                     d.jobs().start(
                         "collect",
                         "Collecting files",
                         Urgency::Hand,
-                        move |job| one_file::collect(&scene, &path, |p| job.is_at(p)),
+                        move |job| one_file::collect(&scene, &path, &may, |p| job.is_at(p)),
                         move |new| match new {
-                            Ok(new) if new.is_empty() => desk.tell("All files are beside the scene already", false),
-                            Ok(new) => {
-                                desk.tell(&format!("{} copied beside the scene", files(new.len())), false);
-                                change_paths(&desk, new);
+                            Ok((new, left)) => {
+                                let mut said = match new.len() {
+                                    0 if left.is_empty() => {
+                                        "All files that are there are beside the scene already".to_owned()
+                                    }
+                                    0 => "Nothing was copied".to_owned(),
+                                    many => format!("{} copied beside the scene", files(many)),
+                                };
+                                if !left.is_empty() {
+                                    said += &format!(". Not chosen: {}", some_of(&left));
+                                }
+                                if others {
+                                    said += ", but not what the scenes it is made of use";
+                                }
+                                desk.tell(&said, others);
+                                if !new.is_empty() {
+                                    change_paths(&desk, new);
+                                }
                             }
                             Err(e) => desk.tell(&format!("{e:#}"), true),
                         },
@@ -307,31 +338,52 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "send zip archive project share another computer",
-            inputs: vec![file("Where to write it")],
+            inputs: vec![
+                file("Where to write it"),
+                maybe(text(
+                    "files",
+                    "Files",
+                    "The paths of those that may come along; any other stays out, and is named after. When left out, those in the \
+                     scene's folder that a picture, a shape or a sound is read from",
+                )),
+            ],
             ..plain(
                 "pack_scene",
                 "Pack into One File...",
                 ("File", 4),
                 "Write the scene with everything it uses into one file, to send it or put it away",
                 outside(|d, s, a| {
-                    let (to, desk) = (named(path(a)?), d.clone());
-                    let (scene, from) = (s.scene.clone(), s.file.clone().or_else(|| s.beside.clone()));
+                    let (to, desk) = (elsewhere(s, a)?, d.clone());
+                    let may = a.given("files")?;
+                    let (scene, from) = (s.scene.clone(), s.source().map(Path::to_owned));
+                    let (gone, others) = (scene.unfilled(), made_of_scenes(&scene));
                     let name = crate::desk::file_name(&to);
                     d.jobs().start(
                         "pack",
                         &format!("Packing {name}"),
                         Urgency::Hand,
-                        move |job| one_file::pack(&scene, from.as_deref(), &to, |p| job.is_at(p)),
-                        move |missing| match missing {
-                            Ok(missing) if missing.is_empty() => desk.tell(&format!("Everything is in {name}"), false),
-                            Ok(missing) => {
-                                let names: Vec<_> = missing.iter().take(3).map(|p| outside::file_name(p)).collect();
-                                let more = if missing.len() > 3 { " and others" } else { "" };
-                                let text = format!(
-                                    "{name} is written, but without what is missing: {}{more}",
-                                    names.join(", ")
-                                );
-                                desk.tell(&text, true);
+                        move |job| one_file::pack(&scene, from.as_deref(), &to, may.as_deref(), |p| job.is_at(p)),
+                        move |did| match did {
+                            Ok(Without { missing, left }) => {
+                                let mut without = vec![];
+                                if !missing.is_empty() {
+                                    without.push(format!("missing files ({})", some_of(&missing)));
+                                }
+                                if !left.is_empty() {
+                                    without.push(format!("files that were not chosen ({})", some_of(&left)));
+                                }
+                                if gone > 0 {
+                                    without.push("data of the scene itself that is missing".to_owned());
+                                }
+                                if others {
+                                    without.push("the files that the scenes it is made of use".to_owned());
+                                }
+                                if without.is_empty() {
+                                    desk.tell(&format!("Everything is in {name}"), false);
+                                } else {
+                                    let text = format!("{name} is written, but without {}", without.join(", and "));
+                                    desk.tell(&text, true);
+                                }
                             }
                             Err(e) => desk.tell(&format!("{e:#}"), true),
                         },
@@ -459,7 +511,13 @@ pub(super) fn list() -> Vec<Command> {
                 "Let New start with the scene as it is now",
                 outside(|d, s, _| {
                     let home = d.home().context("There is no folder for your own things")?;
-                    d.save_file(s, home.startup(), true);
+                    let path = home.startup();
+                    let made = move || {
+                        // the first of the person's own things may be this one; a failure is told by the save
+                        let _ = path.parent().map(std::fs::create_dir_all);
+                        path
+                    };
+                    d.save_to(s, made, true);
                     Ok(())
                 }),
             )
@@ -488,9 +546,9 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![maybe(file("The file; all when left out"))],
             ..plain(
                 "forget_recent",
-                "Forget Recent File...",
+                "Clear Recent Files",
                 ("Files", 0),
-                "Take a file out of the list of recent files. The file itself stays",
+                "Empty the list of recent files. The files themselves stay",
                 outside(|d, _, a| {
                     let path = Some(PathBuf::from(a.text("path"))).filter(|p| !p.as_os_str().is_empty());
                     d.quietly(move |desk| desk.home().map_or(Ok(()), |h| h.forget(path.as_deref())));
@@ -499,14 +557,15 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            inputs: vec![file("What to show")],
+            inputs: vec![maybe(file("What to show; the scene's own file when left out"))],
             ..plain(
                 "show_in_folder",
-                "Show in Folder...",
-                ("Files", 0),
-                "Show a file where it is, in the system's own window",
-                outside(|d, _, a| {
-                    let path = path(a)?;
+                "Show in Folder",
+                ("File", 5),
+                "Show the scene's file where it is, in the system's own window",
+                outside(|d, s, a| {
+                    let own = s.file.clone().filter(|_| a.text("path").is_empty());
+                    let path = own.map_or_else(|| path(a), Ok).context(NO_FILE)?;
                     d.quietly(move |_| show(&path));
                     Ok(())
                 }),
@@ -542,12 +601,50 @@ fn path(args: &Args) -> Result<PathBuf> {
     }
 }
 
-/// With our ending, when none was typed.
-fn named(mut path: PathBuf) -> PathBuf {
-    if path.extension().is_none() {
-        path.set_extension("orrastra");
+/// With our ending: without it nobody could open it again by hand. The old app's, and those of kept files, are refused when it
+/// comes to writing.
+fn named(path: PathBuf) -> PathBuf {
+    let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if ending == "orrun" || ending.starts_with("orrastra") {
+        return path;
     }
-    path
+    let mut name = path.into_os_string();
+    name.push(".orrastra");
+    name.into()
+}
+
+/// Whether it is put together from other scene files, as the old app could.
+fn made_of_scenes(scene: &Scene) -> bool {
+    let parts = scene.top("compose").and_then(Value::map);
+    let any = |name| {
+        parts
+            .and_then(|p| p.get(name)?.list())
+            .is_some_and(|all| !all.is_empty())
+    };
+    any("sublayers") || any("references")
+}
+
+/// The same, and not the file the scene itself is in.
+fn elsewhere(state: &State, args: &Args) -> Result<PathBuf> {
+    let path = named(path(args)?);
+    let same = |own: &PathBuf| {
+        *own == path
+            || own
+                .canonicalize()
+                .is_ok_and(|a| path.canonicalize().is_ok_and(|b| a == b))
+    };
+    ensure!(
+        !state.file.as_ref().is_some_and(same),
+        "That is the file of this scene. Choose another name"
+    );
+    Ok(path)
+}
+
+/// The names of the first few.
+fn some_of(paths: &[Name]) -> String {
+    let names: Vec<_> = paths.iter().take(3).map(|p| outside::file_name(p)).collect();
+    let more = if paths.len() > 3 { " and others" } else { "" };
+    format!("{}{more}", names.join(", "))
 }
 
 fn files(many: usize) -> String {
@@ -558,7 +655,8 @@ fn things(many: usize) -> String {
     format!("{many} thing{}", if many == 1 { "" } else { "s" })
 }
 
-pub(crate) fn unused(scene: &Scene) -> (Vec<Name>, Vec<Name>) {
+/// What nothing in the scene uses: nodes, and nodes made of nodes.
+pub fn unused(scene: &Scene) -> (Vec<Name>, Vec<Name>) {
     // of a type that isn't worked out here yet nobody can say that it does nothing
     scene.unused(|kind| !orrastra_nodes::codes().any(|c| *c.of == *kind))
 }
@@ -570,6 +668,7 @@ fn change_paths(desk: &Desk, new: HashMap<Name, Name>) {
 
 fn find(desk: &Desk, state: &State, args: &Args) -> Result<()> {
     let folder = PathBuf::from(args.text("folder"));
+    outside::trust(&folder.to_string_lossy()); // the person chose it there
     ensure!(folder.is_dir(), "Which folder?");
     let (scene, done) = (state.scene.clone(), desk.clone());
     desk.jobs().start(
@@ -586,21 +685,23 @@ fn find(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         move |found| match found {
             Ok((0, _)) => done.tell("No file is missing", false),
             Ok((many, found)) => {
-                let (sure, several): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, places)| places.len() == 1);
+                let (sure, several): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, found)| found.sure);
                 let left = many - sure.len() - several.len();
                 let mut said = format!("{} found", files(sure.len()));
                 if !several.is_empty() {
-                    said += &format!(", {} in several places: choose which", several.len());
+                    said += &format!(", {} to choose by hand", several.len());
                 }
                 if left > 0 {
                     said += &format!(", {left} not");
                 }
                 done.tell(&said, left > 0);
-                done.found_several(several.into_iter().collect());
+                done.found_several(several.into_iter().map(|(old, new)| (old, new.places)).collect());
                 if !sure.is_empty() {
                     change_paths(
                         &done,
-                        sure.into_iter().map(|(old, new)| (old, new[0].clone())).collect(),
+                        sure.into_iter()
+                            .map(|(old, new)| (old, new.places[0].clone()))
+                            .collect(),
                     );
                 }
             }
@@ -611,23 +712,21 @@ fn find(desk: &Desk, state: &State, args: &Args) -> Result<()> {
 }
 
 /// These objects and collections of another scene, by name or id, with what goes along. All of it when nothing is named.
-fn from_scene(scene: &Scene, things: Option<Vec<Name>>) -> Result<Scene> {
+fn from_scene(scene: &Scene, things: Option<Vec<Name>>, groups: Option<Vec<Name>>) -> Result<Scene> {
     let state = State {
         scene: scene.clone(),
         ..State::default()
     };
-    let Some(things) = things else {
+    if things.is_none() && groups.is_none() {
         let objects: Vec<Name> = scene.objects().iter().map(|(id, _)| id.clone()).collect();
         let collections: Vec<Name> = scene.collections().iter().map(|(id, _)| id.clone()).collect();
         return bring::of(&state, &objects, &collections);
-    };
-    let (mut objects, mut collections) = (vec![], vec![]);
-    for name in things {
-        match super::collection(&state, &name) {
-            Ok(id) => collections.push(id),
-            Err(_) => objects.push(super::object(&state, &name)?),
-        }
     }
+    let named = |all: Option<Vec<Name>>, find: fn(&State, &Name) -> Result<Name>| {
+        let all = all.unwrap_or_default();
+        all.iter().map(|name| find(&state, name)).collect::<Result<Vec<_>>>()
+    };
+    let (mut objects, collections) = (named(things, super::object)?, named(groups, super::collection)?);
     let collections = super::collections::sub(scene, &collections);
     objects.extend(super::collections::members(scene, &collections));
     let mut seen = std::collections::HashSet::new();

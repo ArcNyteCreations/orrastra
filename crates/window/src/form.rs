@@ -94,6 +94,7 @@ impl Inside {
         self.form_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
+        self.files_box(ui, whole);
         self.report_box(ui, whole);
         self.memory_box(ui, whole);
         self.messages_box(ui, whole);

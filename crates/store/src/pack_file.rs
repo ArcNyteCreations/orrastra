@@ -40,7 +40,7 @@ impl PackFile {
     /// Writes a pack, whole or not at all, and forces it to the disk.
     pub fn write<B: AsRef<[u8]>>(path: &Path, blocks: impl IntoIterator<Item = Result<(Sum, B)>>) -> Result<()> {
         let part = path.with_extension("part");
-        let did = PackFile::write_to(&part, blocks).and_then(|()| Ok(fs::rename(&part, path)?));
+        let did = PackFile::write_to(&part, blocks).and_then(|()| Ok(rename(&part, path)?));
         if did.is_err() {
             let _ = fs::remove_file(&part);
         }
@@ -101,6 +101,22 @@ impl PackFile {
         place.read(&self.file, sum, &mut bytes)?;
         Ok(bytes)
     }
+}
+
+/// On Windows a virus scanner may have a new file for a moment.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    for tries in 1..10 {
+        match fs::rename(from, to) {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(e.raw_os_error(), Some(32 | 33)) && cfg!(windows) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(50 * tries));
+            }
+            did => return did,
+        }
+    }
+    fs::rename(from, to)
 }
 
 /// Makes an empty file a pack. Gives where the first block goes.
@@ -224,8 +240,8 @@ pub(crate) fn listed(file: &File, long: u64) -> Option<HashMap<Sum, Place>> {
     rows.map(|row| Place::of(&row[8..], number(&row[..8]), from)).collect()
 }
 
-/// The packs in a folder, by name, or why one can't be read.
-pub fn packs(folder: &Path) -> Result<Vec<(PathBuf, Result<PackFile>)>> {
+/// The packs in a folder, by name.
+pub fn packs(folder: &Path) -> Result<Vec<PathBuf>> {
     let mut all: Vec<_> = match fs::read_dir(folder) {
         Ok(all) => all.map(|e| Ok(e?.path())).collect::<Result<_>>()?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
@@ -233,7 +249,7 @@ pub fn packs(folder: &Path) -> Result<Vec<(PathBuf, Result<PackFile>)>> {
     };
     all.retain(|p: &PathBuf| p.extension().is_some_and(|e| e == "pack"));
     all.sort();
-    Ok(all.into_iter().map(|p| (p.clone(), PackFile::open(&p))).collect())
+    Ok(all)
 }
 
 #[cfg(unix)]

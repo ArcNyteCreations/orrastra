@@ -4,10 +4,13 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::{Collection, Map, Name, Node, Object, Scene, Value};
+use crate::{Action, Collection, Map, Name, Node, Object, Scene, Value};
 
 /// Entries whose text is the id of something, also ids of the old app, which look like any word.
-const POINTS: [&str; 4] = ["node", "parent", "net", "collections"];
+const POINTS: [&str; 5] = ["node", "parent", "net", "collections", "action"];
+
+/// Where a piece says what could not come with it.
+const LEFT_OUT: &str = "left_out";
 
 impl Scene {
     /// These objects with their shapes, these nodes with the wires among them, and these collections, with whatever of the scene
@@ -68,6 +71,13 @@ impl Scene {
                 }
             }
         }
+        // the keys of all that comes
+        let objects = piece.objects().iter().filter_map(|(_, o)| o.action());
+        let acting = objects.chain(piece.nodes().iter().filter_map(|(_, n)| n.action()));
+        let acting: BTreeSet<Name> = acting.cloned().collect();
+        for (id, action) in acting.iter().filter_map(|id| self.actions().full(id)) {
+            piece.set_action(id, Some(Action::clone(action)));
+        }
         let nets = self.graph_part("nets").cloned().unwrap_or_default();
         let of = |node: &std::sync::Arc<Node>| node.all().text("net").cloned();
         let mut used: HashSet<Name> = piece.nodes().iter().filter_map(|(_, n)| of(n)).collect();
@@ -92,7 +102,30 @@ impl Scene {
                 piece.set_top("files", Value::Map(files));
             }
         }
+        let left = self.sculpted(&piece);
+        if !left.is_empty() {
+            piece.set_top(LEFT_OUT, Value::List(left.into_iter().map(Value::Text).collect()));
+        }
         piece
+    }
+
+    /// What was sculpted in the old app, by name: nodes in this piece, and shapes of their own when it is the whole scene. Their
+    /// data lies in a folder beside the scene and can't come along before there is something to sculpt with.
+    fn sculpted(&self, piece: &Scene) -> Vec<Name> {
+        let nodes = piece.nodes().in_order().into_iter();
+        let nodes = nodes.filter(|(_, n)| *n.kind == *"sculpt_layer");
+        let mut all: Vec<Name> = nodes.map(|(id, _)| id.clone()).collect();
+        if !piece.objects().is_empty() && piece.objects().len() == self.objects().len() {
+            let shapes = self.top("bricks").and_then(Value::list).unwrap_or_default();
+            all.extend(shapes.iter().filter_map(|b| b.map()?.text("name").cloned()));
+        }
+        all
+    }
+
+    /// What should have come with this piece and could not.
+    pub fn left_out(&self) -> Vec<Name> {
+        let all = self.top(LEFT_OUT).and_then(Value::list).unwrap_or_default();
+        all.iter().filter_map(Value::text).map(Name::from).collect()
     }
 
     /// The nodes made of nodes that these use, also those inside one another.
@@ -122,6 +155,7 @@ impl Scene {
         let objects = self.objects().iter().map(|(id, _)| id);
         let all = objects.chain(self.nodes().iter().map(|(id, _)| id));
         let all = all.chain(self.collections().iter().map(|(id, _)| id));
+        let all = all.chain(self.actions().iter().map(|(id, _)| id));
         let nets = self.graph_part("nets").into_iter().flat_map(Map::iter);
         all.chain(nets.map(|(id, _)| id)).cloned().collect()
     }
@@ -134,6 +168,9 @@ impl Scene {
         scene.set_graph_part("assets", self.graph_part("assets").cloned().unwrap_or_default());
         for (id, collection) in self.collections().in_order() {
             scene.set_collection(&of(id), Some(Collection::read(renamed(collection.all(), new))));
+        }
+        for (id, action) in self.actions().in_order() {
+            scene.set_action(&of(id), Some(Action::read(renamed(action.all(), new))));
         }
         for (id, node) in self.nodes().in_order() {
             scene.set_node(&of(id), Node::of(renamed(node.all(), new)));
@@ -153,6 +190,15 @@ impl Scene {
         });
         scene.set_graph_part("nets", nets.collect());
         scene
+    }
+
+    /// Puts in the groups of nodes of a piece, once they have ids that nothing here has.
+    pub fn add_groups(&mut self, piece: &Scene) {
+        if let Some(nets) = piece.graph_part("nets").filter(|n| !n.is_empty()) {
+            let mut ours = self.graph_part("nets").cloned().unwrap_or_default();
+            nets.iter().for_each(|(id, net)| ours.set(id, net.clone()));
+            self.set_graph_part("nets", ours);
+        }
     }
 
     /// Takes in what a piece needs besides its objects and nodes: nodes made of nodes, and what is known of outside files. Gives
@@ -195,11 +241,6 @@ impl Scene {
                 piece.set_node(&id, Node::of(all));
             }
         }
-        if let Some(nets) = piece.graph_part("nets").filter(|n| !n.is_empty()) {
-            let mut ours = self.graph_part("nets").cloned().unwrap_or_default();
-            nets.iter().for_each(|(id, net)| ours.set(id, net.clone()));
-            self.set_graph_part("nets", ours);
-        }
         if let Some(Value::Map(files)) = piece.top("files") {
             let mut ours = self.top("files").and_then(Value::map).cloned().unwrap_or_default();
             for (path, about) in files.iter().filter(|(p, _)| {
@@ -207,10 +248,7 @@ impl Scene {
                     .and_then(Value::map)
                     .is_none_or(|o| o.get(p).is_none())
             }) {
-                // the way beside that scene is none from ours
-                let mut about = about.map().cloned().unwrap_or_default();
-                about.take("beside");
-                ours.set(path, Value::Map(about));
+                ours.set(path, about.clone());
             }
             self.set_top("files", Value::Map(ours));
         }
@@ -232,6 +270,12 @@ impl Scene {
             if does(&node.kind) || node.all().get("keep") == Some(&Value::Bool(true)) {
                 next.push(id.clone());
             }
+        }
+        for (_, action) in self.actions().iter() {
+            action.all().changed(&["label"], &mut |v| {
+                next.extend(v.text().and_then(|t| self.nodes().name(t)).cloned());
+                None
+            });
         }
         // other parts of the file may name a node
         self.each_text(&["format", "window", "files", "info"], &mut |text| {

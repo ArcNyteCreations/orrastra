@@ -116,7 +116,11 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
     let ids = piece.ids();
     let new: HashMap<Name, Name> = ids.into_iter().map(|id| Ok((id, edit.id()?))).collect::<Result<_>>()?;
     let piece = piece.with_ids(&new);
+    edit.scene().add_groups(&piece);
 
+    for (id, action) in piece.actions().in_order() {
+        edit.put_action(id, action.as_ref().clone());
+    }
     let corner = piece
         .nodes()
         .iter()
@@ -160,13 +164,25 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
     let scene = &edit.state.scene;
     let there = |id: &Name| scene.objects().get(id).is_some() || scene.nodes().get(id).is_some();
     let lost = piece.left_behind().iter().filter(|id| !there(id)).count();
+    let mut said = vec![];
+    let without = piece.left_out();
+    if !without.is_empty() {
+        let names: Vec<&str> = without.iter().map(|n| &**n).collect();
+        said.push(format!(
+            "Sculpted shapes can't come along yet, so this came without: {}",
+            names.join(", ")
+        ));
+    }
     if lost > 0 {
         let what = if lost == 1 {
             "1 thing"
         } else {
             &format!("{lost} things")
         };
-        edit.say(format!("It follows or looks at {what} that stayed in the other scene"));
+        said.push(format!("It follows or looks at {what} that stayed in the other scene"));
+    }
+    if !said.is_empty() {
+        edit.say(said.join(". "));
     }
     if objects.is_empty() {
         edit.state.nodes = nodes.into();

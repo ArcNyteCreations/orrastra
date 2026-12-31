@@ -73,8 +73,10 @@ fn run() -> Result<()> {
     if factory || trial {
         desk.use_factory();
     }
-    if let Some(file) = word.filter(|_| !trial) {
-        desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
+    match word {
+        Some(file) if !trial => desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]),
+        None => desk.run("new_scene", []), // the person's own, if they made one
+        _ => {}
     }
     let mut app = App {
         to,
@@ -111,6 +113,8 @@ pub enum What {
     Beat,
     Access(accesskit_winit::Event),
     Pasted(String),
+    /// A piece of a scene from the clipboard, or whatever is there.
+    PastedObjects(String),
     /// From a 3D mouse.
     #[cfg_attr(not(windows), allow(dead_code))]
     Puck(devices::Puck),
@@ -242,7 +246,7 @@ impl App {
             inside,
             access,
             hands: Hands::default(),
-            clipboard: Clipboard::open(self.to.clone()),
+            clipboard: Clipboard::open(&window, self.to.clone()),
             clocks,
             measured: now,
             began: now,
@@ -347,7 +351,7 @@ impl Open {
         if let Some(file) = self.inside.wants_file()
             && !std::mem::replace(&mut self.asks_file, true)
         {
-            outside::ask_file(file, &self.inside.desk().now().name(), &self.window, to.clone());
+            outside::ask_file(file, &self.inside.desk().now(), &self.window, to.clone());
         }
         if let Some(on) = self.inside.wants_opening() {
             let desk = self.inside.desk().clone();
@@ -372,6 +376,12 @@ impl Open {
             }
             if std::mem::take(&mut asks.paste) {
                 self.clipboard.paste();
+            }
+            if let Some(copied) = self.inside.desk().take_copied() {
+                self.clipboard.copy_objects(copied);
+            }
+            if self.inside.wants_objects() {
+                self.clipboard.paste_objects();
             }
             if !self.hands.more() {
                 return (picture, tree);
@@ -448,6 +458,7 @@ impl ApplicationHandler<What> for App {
                 open.hands.add(Event::Paste(text));
                 open.changed(true);
             }
+            What::PastedObjects(piece) => open.inside.paste(&piece),
             What::Puck(said) => {
                 open.hands.puck(said);
                 open.changed(true);

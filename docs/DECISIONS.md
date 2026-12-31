@@ -54,6 +54,12 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What is lost stands as a box in its places** (stage 2), 0.2 m high, with its name in the view. Other things keep their places and what they are. Blender drops the copies.
 - **Copies made real are a thousand million points at most** (stage 2). Past that the node says so and asks to keep them as copies, before the disk fills up.
 - **A whole number that goes through a formula has 32 bits as a number with a point** (stage 2), as in the old app: from 16.7 million on, neighbors come out the same. Row numbers of our own and ids have 64 bits.
+- **A scene is readable text, and only big data goes elsewhere** (stage 2). A small change to a scene with 1 GB of data then writes a small file, and older versions cost little.
+- **Data is never deleted by itself** (stage 2). *Clean Up* shows what nothing uses and asks. Blender drops unused things at a save, which has cost people work.
+- **A scene sent as one file is unpacked when it is opened** (stage 2), into a folder beside it, and one goes on there. Saving inside a zip would write all of it each time, and two copies of one picture would go their own ways.
+- **An older version opens without a name** (stage 2), so saving it can't take the newest one's place.
+- **Only the clipboard of Windows has our own format** (stage 2), with names as text beside it for other programs. Elsewhere the text is the piece itself, because our crate for it knows only text.
+- **What is pasted stands where it stood** (stage 2), as in Blender, and goes into the active collection.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
 - **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
 - **A scene that says it ends at frame 0 has no range yet** (stage 2), as in the old app, and plays 0 to 240.

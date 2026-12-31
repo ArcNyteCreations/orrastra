@@ -7,11 +7,10 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
-use orrastra_scene::{Map, Scene, Value, write_whole};
+use orrastra_scene::{Map, Scene, Value, data, write_whole};
 
-use crate::lock;
-
-const MANY: usize = 20;
+use crate::desk::Put;
+use crate::{Folders, lock};
 
 /// A file that was open before.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,8 +23,8 @@ pub struct Recent {
     pub there: bool,
 }
 
-/// The person's own folder.
-pub struct Home(PathBuf);
+/// The person's own folders, and how many files they want to be remembered.
+pub struct Home(pub(crate) Folders, pub(crate) usize);
 
 /// One change at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -35,51 +34,46 @@ pub(crate) fn seconds() -> i64 {
     since.map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Gives a damaged startup scene another name, with its data.
+fn set_aside(path: &Path) -> Option<PathBuf> {
+    let name = |n: usize| match n {
+        1 => "startup-damaged.orrastra".to_owned(),
+        _ => format!("startup-damaged-{n}.orrastra"),
+    };
+    let mut free = (1..).map(|n| path.with_file_name(name(n)));
+    let aside = free.find(|p| !p.exists() && !data::folder(p).exists())?;
+    std::fs::rename(path, &aside).ok()?;
+    let _ = std::fs::rename(data::folder(path), data::folder(&aside)); // most have none
+    Some(aside)
+}
+
 impl Home {
-    pub fn new(folder: PathBuf) -> Home {
-        Home(folder)
-    }
-
-    /// Where the system wants such things. None when it doesn't say.
-    pub fn usual() -> Option<Home> {
-        let from = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let folder = if cfg!(windows) {
-            from("APPDATA")?.join("Orrastra")
-        } else {
-            from("XDG_CONFIG_HOME")
-                .or_else(|| Some(std::env::home_dir()?.join(".config")))?
-                .join("orrastra")
-        };
-        Some(Home(folder))
-    }
-
     /// The scene that New starts with, once the person saved one.
     pub(crate) fn startup(&self) -> PathBuf {
-        self.0.join("startup.orrastra")
+        self.0.person.join("startup.orrastra")
     }
 
-    /// The scene for New. One that is damaged is set aside, and Orrastra's own is given with a word about it.
-    pub(crate) fn first(&self) -> (Scene, Option<String>) {
+    /// The scene for New, and the file it is from. One that is damaged is set aside, and Orrastra's own is given with a word
+    /// about it.
+    pub(crate) fn first(&self) -> (Put, Option<String>) {
         let path = self.startup();
         if !path.exists() {
-            return (Scene::new(), None);
+            return (Put::new(Scene::new()), None);
         }
         match orrastra_scene::open(&path, |_| Ok(())) {
-            Ok(scene) => (scene, None),
+            Ok(scene) => (Put::like(scene, Some(path)), None),
             Err(e) => {
-                let aside = path.with_file_name("startup-damaged.orrastra");
-                let _ = std::fs::rename(&path, &aside);
-                let why = format!(
-                    "Your startup scene can't be opened, so this is Orrastra's own. Yours is now {}. {e:#}",
-                    aside.display()
-                );
-                (Scene::new(), Some(why))
+                // one that another program holds, or that is on a disk that is away, may be fine
+                let aside = std::fs::read(&path).ok().and_then(|_| set_aside(&path));
+                let now = aside.map_or(String::new(), |a| format!(" Yours is now {}.", a.display()));
+                let why = format!("Your startup scene can't be opened, so this is Orrastra's own.{now} {e:#}");
+                (Put::new(Scene::new()), Some(why))
             }
         }
     }
 
     fn list(&self) -> PathBuf {
-        self.0.join("recent.json")
+        self.0.local.join("recent.json")
     }
 
     /// The newest first. Looks whether each is there, which can take long for one on a server that is gone.
@@ -120,7 +114,7 @@ impl Home {
         self.change(|all| {
             all.retain(|r| r.path != path);
             all.insert(0, now);
-            all.truncate(MANY);
+            all.truncate(self.1);
         })
     }
 
@@ -144,7 +138,7 @@ impl Home {
         };
         let mut text = Map::default();
         text.set("files", Value::List(all.iter().map(one).collect()));
-        std::fs::create_dir_all(&self.0).with_context(|| format!("{} can't be made", self.0.display()))?;
+        std::fs::create_dir_all(&self.0.local).with_context(|| format!("{} can't be made", self.0.local.display()))?;
         write_whole(&self.list(), &mut Value::Map(text).write_short().as_bytes())
             .map_err(|e| anyhow!("The list of recent files was not written: {e:#}"))
     }

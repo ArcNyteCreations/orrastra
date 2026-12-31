@@ -26,7 +26,9 @@ mod trial;
 
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, Run, STEPS, Where, WhichStep, command, commands, link, with_ids, with_labels};
+pub use commands::{
+    Args, Command, Run, STEPS, Where, WhichStep, command, commands, link, unused, with_ids, with_labels,
+};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use folders::Folders;

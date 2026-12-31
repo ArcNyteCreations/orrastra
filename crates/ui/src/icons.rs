@@ -25,6 +25,7 @@ icons![
     "empty_arrows",
     "error",
     "eyedropper",
+    "file_folder",
     "ff",
     "filter",
     "grid",

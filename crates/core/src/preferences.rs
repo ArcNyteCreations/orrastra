@@ -45,6 +45,18 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         kind: Kind::Switch,
         default: on.into(),
     };
+    let count = |id: &str, name: &str, help: &str, usual: i64, max: f64| Setting {
+        kind: Kind::Number(Range {
+            min: 0.0,
+            max,
+            usual: None,
+            step: 1.0,
+            decimals: 0,
+            whole: true,
+        }),
+        default: Value::Int(usual),
+        ..switch(id, name, help, true)
+    };
     vec![
         Preference {
             part: "Interface",
@@ -128,6 +140,53 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
                 "A copy made with Duplicate shows the same shape, so a change to one shows in all, as with Duplicate Linked",
                 false,
             ),
+        },
+        Preference {
+            part: "Files",
+            words: "open view camera panels workspace",
+            setting: switch(
+                "load_ui",
+                "Load UI",
+                "Open a scene with the views and panels it was saved with. Otherwise your panels stay, and the view shows everything",
+                true,
+            ),
+        },
+        Preference {
+            part: "Files",
+            words: "backup older versions kept save",
+            setting: count(
+                "save_versions",
+                "Save Versions",
+                "How many of the files before a save are kept beside the scene, for File, Older Versions",
+                1,
+                100.0,
+            ),
+        },
+        Preference {
+            part: "Files",
+            words: "history list open",
+            setting: count(
+                "recent_files",
+                "Recent Files",
+                "How many files Open Recent remembers",
+                20,
+                1000.0,
+            ),
+        },
+        Preference {
+            part: "Files",
+            words: "network share nas trust textures missing",
+            setting: Setting {
+                kind: Kind::Text,
+                default: "".into(),
+                ..switch(
+                    "servers",
+                    "Trusted Servers",
+                    "Names of servers, with commas between, where Orrastra looks for the files of a scene by itself. Looking \
+                     signs in there, and a scene from someone else can name any server",
+                    true,
+                )
+            },
         },
         Preference {
             part: "System",
@@ -554,11 +613,14 @@ fn read(text: &str) -> Result<Map> {
     }
 }
 
-/// Preferences someone else wrote down, or this person on another PC. With what in them can't be used here.
-pub fn import(path: &Path) -> Result<(PreferenceChange, Vec<String>)> {
+/// Preferences someone else wrote down, or this person on another PC. With what in them can't be used here. Which servers are
+/// trusted stays as it is in `own`: nobody else can say that.
+pub fn import(path: &Path, own: &Preferences) -> Result<(PreferenceChange, Vec<String>)> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let all = there(path).and_then(|text| read(&text.ok_or_else(|| anyhow!("it is not there"))?));
-    let all = all.with_context(|| format!("{name} can't be used"))?;
+    let mut all = all.with_context(|| format!("{name} can't be used"))?;
+    let servers = Preferences::set("servers", own.get("servers"));
+    apply(&mut all, &servers);
     let (_, wrong) = Preferences::of(all.clone());
     Ok((PreferenceChange::All(all), wrong))
 }

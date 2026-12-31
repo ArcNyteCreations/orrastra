@@ -423,6 +423,10 @@ impl Plan {
         }
         for (_, path) in &files {
             // with its date: of a big one not all is read
+            if outside::waits(path).is_some() {
+                key.number(1); // another key once the person lets it be looked at
+                continue;
+            }
             match Print::of(Path::new(path)) {
                 Ok(print) => key.number(print.date as u64).bytes(&print.sum.0),
                 Err(_) => key.number(0),

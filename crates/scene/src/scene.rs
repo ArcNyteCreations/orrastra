@@ -700,6 +700,12 @@ impl Scene {
                 new.collections.set(id, Collection::read(all));
             }
         }
+        let user = User::Part("actions".into());
+        for (id, action) in self.actions.iter() {
+            if let Some(all) = action.all().changed(but, &mut |v| how(&user, v)) {
+                new.actions.set(id, Action::read(all));
+            }
+        }
         for (own, all) in [(&mut new.top, &self.top), (&mut new.graph, &self.graph)] {
             for (name, value) in all.iter().filter(|(name, _)| !but.contains(&&***name)) {
                 let user = User::Part(name.clone());

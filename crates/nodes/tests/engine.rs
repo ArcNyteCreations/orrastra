@@ -11,7 +11,7 @@ use anyhow::{Result, bail, ensure};
 use orrastra_geometry::{Domain, Evaluator, Formula, Ids, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Reads, Sort, Time, Want, Wrong};
-use orrastra_scene::Scene;
+use orrastra_scene::{Scene, outside};
 
 use works::{Works, bytes, geometry, node, want, wire};
 
@@ -501,4 +501,12 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
     assert_eq!(ask("b.####.txt", 2.0), Ok(6.0));
     let gone = ask("b.####.txt", 3.0).unwrap_err();
     assert!(gone.contains("b.0003.txt is missing"), "{gone}");
+    if cfg!(target_os = "linux") {
+        // here a path like a server's leads to an own folder, so it would be read
+        let there = format!("/{}", path("a.txt"));
+        let waits = ask(&there, 0.0).unwrap_err();
+        assert!(waits.contains("not looked at yet"), "{waits}");
+        outside::trust(&there);
+        assert_eq!(ask(&there, 0.0), Ok(5.0), "worked out again once it may be");
+    }
 }

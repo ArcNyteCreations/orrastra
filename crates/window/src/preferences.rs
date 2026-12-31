@@ -718,7 +718,8 @@ impl Inside {
     /// Takes preferences from a file, or writes them into one.
     pub fn preferences_file(&self, file: File, path: &std::path::Path) {
         let (path, desk) = (path.to_owned(), self.desk.clone());
-        let text = self.chosen.write();
+        let own = self.chosen.clone();
+        let text = own.write();
         let said = desk.clone();
         let urgency = orrastra_core::Urgency::Window;
         desk.jobs().start(
@@ -730,7 +731,7 @@ impl Inside {
                     std::fs::write(&path, text)?;
                     return Ok(None);
                 }
-                orrastra_core::import(&path).map(Some)
+                orrastra_core::import(&path, &own).map(Some)
             },
             move |did| match did {
                 Ok(None) => said.tell("Your preferences are written into the file", false),
