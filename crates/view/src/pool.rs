@@ -13,7 +13,7 @@ use orrastra_field::Cells;
 use orrastra_gpu::{Buffer, Card, Memory, Work};
 use orrastra_jobs::{Jobs, Urgency};
 use orrastra_levels::{Group, Held, Levels, Patch, Spot};
-use orrastra_store::{Block, Bytes, CardShare, CardUse, Sum, Watch};
+use orrastra_store::{Block, Bytes, CardShare, CardUse, Short, Sum, Watch};
 
 use crate::body::Body;
 use crate::viewer::Field;
@@ -156,6 +156,8 @@ pub(crate) struct Pool {
     recipes: HashMap<Arc<Body>, (There, Field)>,
     /// How much all of it may take, and when that was found out.
     limit: u64,
+    /// What doesn't allow more.
+    limited_by: Short,
     asked: Option<Instant>,
     share: CardShare,
     /// What jobs get ready for the card. It has its room there already, but for what is there and only has to be known here too.
@@ -187,6 +189,7 @@ impl Pool {
             patches: HashMap::default(),
             recipes: HashMap::new(),
             limit: 0,
+            limited_by: Short::Card,
             asked: None,
             coming: HashMap::default(),
             ready: vec![],
@@ -209,7 +212,8 @@ impl Pool {
     pub fn room(&mut self) -> u64 {
         if self.asked.is_none_or(|asked| asked.elapsed() > ASKS) {
             self.asked = Some(Instant::now());
-            let limit = self.share.most(self.card.memory_free());
+            let (limit, by) = self.share.most(self.card.memory_free());
+            self.limited_by = by;
             // others come and go: a little more room is no reason to draw everything anew
             if limit < self.limit || limit > self.limit + self.limit / 4 {
                 self.limit = limit;
@@ -219,12 +223,14 @@ impl Pool {
         self.limit / 8 * 7
     }
 
-    /// Tells the desk what is taken, how many times farther from the real shapes the pictures are, and how much is left out.
-    pub fn say(&self, coarse: f64, left_out: usize) {
+    /// Tells the desk what is taken, how many times farther from the real shapes the pictures are, whether that is for want of memory, and how
+    /// much is left out.
+    pub fn say(&self, coarse: f64, is_full: bool, left_out: usize) {
         self.share.say(CardUse {
             taken: self.taken(),
             most: self.limit,
             coarse,
+            short: if is_full { self.limited_by } else { Short::Pace },
             left_out,
         });
     }
