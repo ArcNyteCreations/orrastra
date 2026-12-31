@@ -19,7 +19,7 @@ import engine;
 public Asked asked(Path p)
 {
     float2 wide = unpack_wide(p.wide);
-    return { p.from, unpack_way(p.way), p.near, p.far, wide.x, wide.y, float(p.time_wave & 0xffff) / 65535.0, false };
+    return { p.from, unpack_way(p.way), p.near, p.far, wide.x, wide.y, float(p.time_wave & 0xffff) / 65535.0, false, (p.sample_state & ASKS) != 0 };
 }
 
 public void found(inout Path p, Met m)
@@ -37,7 +37,7 @@ public bool find<W : IWalk>(Engine* e, inout Path p)
     found(p, met);
     p.at = stand.at;
     p.reached = stand.reached;
-    p.sample_state |= done ? FOUND : WALKS;
+    p.sample_state |= (done ? FOUND : WALKS) | (began_inside ? INSIDE : 0);
     return done;
 }
 
@@ -68,6 +68,7 @@ public bool goes_through(Subject* s, inout Asked a, Met met, inout float3 light)
     light *= lets_through(&s.shapes, s.materials, spot);
     a.from = start_of(spot, a.way);
     a.far -= met.far;
+    a.asks = true;
     a.wide = unpack_wide(pack_wide(float2(spot.wide, a.grows))).x;
     return any(light > 0.0);
 }
@@ -81,11 +82,14 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     Shapes* s = &e.subject.shapes;
     Lights* lights = e.subject.lights;
     uint sample = sample_of(p.sample_state), bounce = bounce_of(p.sample_state);
+    // What starts on a surface that was seen from outside of everything is outside as well, unless it goes through. From then on all rays of the
+    // path ask, since one can start inside of a thing by less than is told apart
+    bool first = bounce == 0 && p.passed == 0, asks = (p.sample_state & (first ? INSIDE : ASKS)) != 0;
     uint2 pixel = pixel_of(p.pixel);
     Chance chance = chance_at(e, pixel, sample);
     Asked a = asked(p);
     Given* given = e.pixels.given + place_of(e, p.pixel);
-    bool gives_out = sample == 0 && bounce == 0 && p.passed == 0;
+    bool gives_out = sample == 0 && first;
     uint turn = turn_at(bounce, p.passed);
     if (p.thing == NONE)
     {
@@ -120,13 +124,17 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
+    // The next way is chosen before the lamp is asked: nothing of the surface, which is a lot, has to be kept while that ray is followed. It
+    // would take so much of a card's registers that all rays get slower.
+    float2 layer = chance.two(turn, WHICH_LAYER);
+    Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
     if (any(light > 0.0))
     {
         InterlockedAdd(e.counts.shadows, 1);
         Stand stand;
         // rounded as the ray is when it is kept, so it is the same one whether it is done at once or later
         float2 kept = unpack_wide(wide);
-        Asked b = { start_of(spot, lamp.to), unpack_way(pack_way(lamp.to)), 0.0, lamp.far, kept.x, kept.y, a.time, true };
+        Asked b = { start_of(spot, lamp.to), unpack_way(pack_way(lamp.to)), 0.0, lamp.far, kept.x, kept.y, a.time, true, asks || dot(spot.up, lamp.to) < 0.0 };
         bool known = false;
         for (uint i = 0; i < PANES; i++)
         {
@@ -141,7 +149,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
         {
             stops = true;
             shadow.pixel = p.pixel;
-            shadow.sample_sum = sample | (bounce << 18) | (sum << 24);
+            shadow.sample_sum = sample | (bounce << 18) | (sum << 24) | (b.asks ? ASKS : 0);
             shadow.from = b.from;
             shadow.way = pack_way(lamp.to);
             shadow.far = b.far;
@@ -155,8 +163,6 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
         else give(e, p.pixel, sample, bounce, sum, light);
     }
 
-    float2 layer = chance.two(turn, WHICH_LAYER);
-    Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
     p.through *= way.share;
     float most = max(p.through.x, max(p.through.y, p.through.z));
     bool ends = (way.straight ? p.passed + 1 >= PASSES_MOST : bounce + 1 >= e.bounces_most) || !(most > 0.0);
@@ -172,11 +178,11 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
         // the same ray, from behind the surface on. What it left and with which chance stays true for the lamps it may run into
         p.near = p.far + spot.off / max(abs(dot(spot.up, spot.eye)), 0.1);
         p.passed++;
-        p.sample_state = sample | (bounce << 18);
+        p.sample_state = sample | (bounce << 18) | ASKS;
     }
     else
     {
-        p.sample_state = sample | ((bounce + 1) << 18);
+        p.sample_state = sample | ((bounce + 1) << 18) | (asks || dot(spot.up, way.to) < 0.0 ? ASKS : 0);
         p.from = start_of(spot, way.to);
         p.way = pack_way(way.to);
         p.near = 0.0;
