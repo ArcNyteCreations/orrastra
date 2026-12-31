@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use orrastra_scene::{Map, Name, Value};
 
-pub(crate) use data::{get_data, list_data, measure, sum, worked_out};
+pub(crate) use data::{get_data, list_data, measure, sum, weigh, worked_out};
 pub(crate) use host::{Host, Turn};
 pub use host::{Running, wall_is_at};
 pub use log::{Line, LineKind};

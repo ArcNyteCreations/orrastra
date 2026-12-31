@@ -9,13 +9,13 @@
 //! - `["+", place, is]`, `["-", place, was]`: only in one of the two, there at this place
 //! - `{name: ...}`: the same for what is inside
 //!
-//! In "nodes", "objects", "actions" and "collections" a place is the thing's number in the order of the file, and `["~", [was, is], ...]` is one that moved
+//! In "nodes", "objects", "actions", "collections" and "materials" a place is the thing's number in the order of the file, and `["~", [was, is], ...]` is one that moved
 //! in it. "links" is a list.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
 use crate::table::Entry;
-use crate::{Action, Collection, Map, Name, Node, Object, Scene, Table, Value, Wire};
+use crate::{Action, Collection, Map, Material, Name, Node, Object, Scene, Table, Value, Wire};
 
 /// What an edit changed, noted while it did. Names can be in it twice, and things that are the same again.
 #[derive(Clone, Debug, Default)]
@@ -24,6 +24,7 @@ pub struct Touched {
     pub(crate) objects: Vec<Name>,
     pub(crate) actions: Vec<Name>,
     pub(crate) collections: Vec<Name>,
+    pub(crate) materials: Vec<Name>,
     /// By the node they end in, and their number.
     pub(crate) wires: Vec<(Name, u64)>,
 }
@@ -45,6 +46,7 @@ impl Touched {
             objects: apart(&old.objects, &new.objects),
             actions: apart(&old.actions, &new.actions),
             collections: apart(&old.collections, &new.collections),
+            materials: apart(&old.materials, &new.materials),
             wires: gone.chain(other).map(|(k, _)| k.clone()).collect(),
         }
     }
@@ -54,6 +56,7 @@ impl Touched {
         self.objects.extend_from_slice(&other.objects);
         self.actions.extend_from_slice(&other.actions);
         self.collections.extend_from_slice(&other.collections);
+        self.materials.extend_from_slice(&other.materials);
         self.wires.extend_from_slice(&other.wires);
     }
 }
@@ -104,6 +107,16 @@ impl Thing for Collection {
     }
 }
 
+impl Thing for Material {
+    fn all(&self) -> &Map {
+        self.all()
+    }
+
+    fn of(all: Map) -> Result<Material> {
+        Ok(Material::read(all))
+    }
+}
+
 impl Scene {
     /// What was touched since this was last asked.
     pub fn take_touched(&mut self) -> Touched {
@@ -133,11 +146,13 @@ impl Scene {
         let objects = between_tables(&self.objects, &new.objects, touched.objects);
         let actions = between_tables(&self.actions, &new.actions, touched.actions);
         let collections = between_tables(&self.collections, &new.collections, touched.collections);
+        let materials = between_tables(&self.materials, &new.materials, touched.materials);
         let all_tables = [
             ("nodes", nodes),
             ("objects", objects),
             ("actions", actions),
             ("collections", collections),
+            ("materials", materials),
         ];
         for (name, some) in all_tables {
             if !some.is_empty() {
@@ -200,6 +215,13 @@ impl Scene {
                         scene.collections.put(id, new);
                     }
                 }
+                ("materials", Value::Map(what)) => {
+                    for (id, change) in what.iter() {
+                        let old = self.materials.entry(id);
+                        let new = put_thing(old, change, forward).with_context(|| id.to_string())?;
+                        scene.materials.put(id, new);
+                    }
+                }
                 ("links", Value::List(what)) => {
                     let (mut gone, mut new) = (vec![], vec![]);
                     for one in what.iter() {
@@ -222,7 +244,7 @@ impl Scene {
         Ok(scene)
     }
 
-    /// The numbers behind the order of nodes, objects, wires, actions and collections. A file has only the order, and a change names the numbers.
+    /// The numbers behind the order of nodes, objects, wires, actions, collections and materials. A file has only the order, and a change names the numbers.
     pub fn numbers(&self) -> Value {
         let mut wires: Vec<u64> = self.wires.into.into_iter().map(|((_, n), _)| *n).collect();
         wires.sort_unstable();
@@ -233,6 +255,7 @@ impl Scene {
             wires,
             self.actions.numbers(),
             self.collections.numbers(),
+            self.materials.numbers(),
         ];
         Value::List(all.iter().map(|all| runs(all)).collect())
     }
@@ -246,21 +269,26 @@ impl Scene {
             .map(whole)
             .collect::<Option<_>>()
             .unwrap_or_default();
-        let [nodes, objects, wires, actions, collections] = &all[..] else {
+        // a journal from before there were materials has no numbers for them
+        let (all, materials) = all.split_at(all.len().min(5));
+        let [nodes, objects, wires, actions, collections] = all else {
             bail!("the numbers of its order are missing")
         };
+        let materials = materials.first().map(Vec::as_slice).unwrap_or_default();
         ensure!(
             nodes.len() == self.nodes.len()
                 && objects.len() == self.objects.len()
                 && wires.len() == self.wires.into.len()
                 && actions.len() == self.actions.len()
-                && collections.len() == self.collections.len(),
+                && collections.len() == self.collections.len()
+                && materials.len() == self.materials.len(),
             "the numbers of its order don't fit"
         );
         self.nodes.number(nodes);
         self.objects.number(objects);
         self.actions.number(actions);
         self.collections.number(collections);
+        self.materials.number(materials);
         let mut old: Vec<_> = self.wires.into.into_iter().map(|((_, n), w)| (*n, w.clone())).collect();
         old.sort_unstable_by_key(|(n, _)| *n);
         self.wires = Default::default();

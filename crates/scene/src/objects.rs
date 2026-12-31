@@ -113,6 +113,11 @@ impl Object {
         self.all.text("action")
     }
 
+    /// The material it names. Which one counts is told by [`crate::Scene::material_of`].
+    pub fn material(&self) -> Option<&Name> {
+        self.all.text("material")
+    }
+
     pub fn parent(&self) -> Option<&Name> {
         self.all.text("parent").filter(|p| !p.is_empty())
     }
@@ -466,6 +471,52 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
                     "What it takes from its parent: location, rotation, scale",
                     true,
                 ),
+            ],
+        ),
+        (
+            "Weight",
+            vec![
+                one(
+                    "weigh",
+                    "Weigh As",
+                    "Solid: full of its material. Hollow: a skin of it, as thick as the wall says. Typed: the number you give",
+                    Kind::Choice(["SOLID", "HOLLOW", "TYPED"].map(Name::from).into()),
+                    "SOLID".into(),
+                ),
+                Setting {
+                    unit: "m".into(),
+                    ..one(
+                        "wall",
+                        "Wall",
+                        "How thick the skin of a hollow thing is",
+                        Kind::Number(Range {
+                            min: 0.0,
+                            max: 1e6,
+                            usual: Some([0.0, 0.1]),
+                            step: 0.001,
+                            decimals: 4,
+                            whole: false,
+                        }),
+                        0.002.into(),
+                    )
+                },
+                Setting {
+                    unit: "kg".into(),
+                    ..one(
+                        "weight",
+                        "Weight",
+                        "What it weighs, whatever its size and material",
+                        Kind::Number(Range {
+                            min: 0.0,
+                            max: 1e12,
+                            usual: Some([0.0, 100.0]),
+                            step: 0.1,
+                            decimals: 3,
+                            whole: false,
+                        }),
+                        1.0.into(),
+                    )
+                },
             ],
         ),
         (

@@ -456,6 +456,7 @@ pub(crate) fn given(state: &State, made: &[Name], picked: bool) -> Value {
         of(&|id| scene.objects().get(id).is_some()),
         of(&|id| scene.nodes().get(id).is_some()),
         of(&|id| scene.collections().get(id).is_some()),
+        of(&|id| scene.materials().get(id).is_some()),
     ];
     let all: Vec<&Name> = match sorts.into_iter().find(|all| !all.is_empty()) {
         Some(all) => all,

@@ -44,7 +44,7 @@ impl Paths {
         let (before, now) = (before.all(), now.all());
         let mut found: Vec<Place> = vec![];
         let mut seen = HashSet::new();
-        let [objects, collections, tops, actions] = now.differs_beside(before);
+        let [objects, collections, tops, actions, materials] = now.differs_beside(before);
         let mut each = |kind: &str, all: Option<&Map>, old: Option<&Map>| {
             let Some(all) = all else { return };
             for (name, value) in all.iter().filter(|(n, v)| old.and_then(|o| o.get(n)) != Some(*v)) {
@@ -71,6 +71,10 @@ impl Paths {
         for id in collections {
             let old = before.collections().get(&id).map(|c| c.all());
             each("", now.collections().get(&id).map(|c| c.all()), old);
+        }
+        for id in materials {
+            let old = before.materials().get(&id).map(|m| m.all());
+            each("", now.materials().get(&id).map(|m| m.all()), old);
         }
         for id in actions {
             // a key can hold a text too, and is one of a setting that nothing here names: so the stricter rule for all
@@ -294,7 +298,7 @@ pub fn by_wire(before: &Looked, now: &Looked) -> Option<Name> {
     }
     let (old, scene) = (before.scene.all(), now.scene.all());
     let nodes = scene.differs(old);
-    let [objects, _, tops, _] = scene.differs_beside(old);
+    let [objects, _, tops, ..] = scene.differs_beside(old);
     // What differs may be the same made anew, as all assets are when one of them changes.
     let is_another = |id: &Name| {
         let of = |s: &Scene| -> Option<_> {
