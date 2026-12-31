@@ -212,7 +212,7 @@ float2 at_leg(Swept w, int i, float3 p, bool in_corner, Turn turn)
     if (in_corner)
     {
         float3 from = p - leg.to, along = turn.hinge * dot(from, turn.hinge);
-        float high = length(from - along), side = max(dot(from, turn.last), 0.0);
+        float high = length(from - along), side = max(max(dot(from, turn.last), dot(from, turn.out_)), 0.0);
         bool inside = dot(from, turn.next) < 0.0 && dot(from, leg.z) > 0.0;
         off = turn.out_ * (inside ? high : side) + along;
         past = inside ? 0.0 : sqrt(max(high * high - side * side, 0.0));

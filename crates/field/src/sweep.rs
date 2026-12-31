@@ -182,8 +182,7 @@ impl Swept {
     }
 
     /// Where a leg ends, the outline goes around the stop to where the next one starts: how far a place is from the outline
-    /// there, at the nearest place that it goes through, and how far that is. Not for what is nearest where the leg ends, as the
-    /// leg itself is as near.
+    /// there, at the nearest place that it goes through, and how far that is.
     fn around(&self, i: usize, turn: &Turn, p: P3) -> (f64, f64) {
         let leg = &self.legs[i];
         let from = sub(p, leg.to.at);
@@ -193,7 +192,7 @@ impl Swept {
         if dot(from, turn.next) < 0.0 && dot(from, leg.axes[0]) > 0.0 {
             return (on(high), 0.0);
         }
-        let side = dot(from, turn.last).max(0.0);
+        let side = dot(from, turn.last).max(dot(from, turn.out)).max(0.0);
         (on(side), (high * high - side * side).max(0.0).sqrt())
     }
 

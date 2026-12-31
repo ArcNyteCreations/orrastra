@@ -174,8 +174,13 @@ fn wrong(
         return (v > 4.0 * close).then(|| format!("{far} is {v} off the surface, which is at {there:?}"));
     }
     let there = there?;
-    if hit.is_some_and(|far| far < there + 20.0 * close) {
-        return None; // where the value jumps, a wall may be seen that much too late
+    // where the value jumps, a wall may be seen that much too late
+    let mut jumps = |k: i32| {
+        let off = f64::from(k) * close;
+        probe.distance(at(there - off)).abs() > 1.5 * off.abs() + 1e-6
+    };
+    if hit.is_some_and(|far| far < there + 20.0 * close) && (-20..=20).any(&mut jumps) {
+        return None;
     }
     if there < enter + 1e-9 || there > 40.0 {
         return None; // it begins inside, or beyond what is shown of a shape without an end

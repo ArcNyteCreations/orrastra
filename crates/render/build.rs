@@ -15,6 +15,7 @@ fn main() {
             "shaders/screen.slang",
             "shaders/surfaces.slang",
             "tests/meet.slang",
+            "tests/there_and_back.slang",
         ],
         &["shaders", "../field/shaders", "../gpu/shaders"],
     );

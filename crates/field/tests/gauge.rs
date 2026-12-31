@@ -123,6 +123,45 @@ fn a_bar_is_full_on_both_sides_of_a_corner() {
     }
 }
 
+/// Beside a corner the value jumped, and a bar made thicker had a step in its skin there.
+#[test]
+fn a_bar_made_thicker_has_no_steps_beside_its_corners() {
+    for i in 0..300 {
+        let mut dice = Dice(170_000 + i);
+        let ends = [
+            scale(unit(dice.place(1.0)), 2.0),
+            [0.0; 3],
+            scale(unit(dice.place(1.0)), 2.0),
+        ];
+        let half = [dice.roll(0.05, 0.4), dice.roll(0.05, 0.4)];
+        let of = shape(ShapeKind::Sweep(Sweep {
+            stops: ends
+                .map(|at| Stop {
+                    at,
+                    size: 1.0,
+                    tilt: 0.0,
+                })
+                .to_vec(),
+            profile: Profile::Box(half, 0.0),
+            flat: true,
+            closed: false,
+        }));
+        let change = Change::Offset(dice.roll(0.1, 0.6));
+        let thicker = shape(ShapeKind::Changed { of, change });
+        let gauge = Gauge::new(&thicker);
+        let mut probe = gauge.probe();
+        for _ in 0..500 {
+            let p = dice.place(0.8);
+            let far = probe.distance(p);
+            for _ in 0..12 {
+                let q = add(p, scale(unit(dice.place(1.0)), far.abs() * dice.roll(0.5, 0.999)));
+                let v = probe.value(q) * far.signum();
+                assert!(v > -1e-9, "{p:?} is {far} away, but not {q:?} from {thicker:?}");
+            }
+        }
+    }
+}
+
 /// A hull of 200 m with grooves of 2 mm, and a part of 2 mm, seen from near and far.
 #[test]
 fn very_large_and_very_small_parts_are_as_exact() {

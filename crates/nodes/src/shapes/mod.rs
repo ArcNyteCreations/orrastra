@@ -73,7 +73,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
-        version: 6,
+        version: 7,
         ..rows("field_to_mesh", to_mesh::to_mesh)
     },
     rows("shape_bounds", meshes::around),
@@ -144,7 +144,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     quick("field_edge_bevel", edges::bevels),
     NodeCode {
         sort: Sort::Whole(filter::needs),
-        version: 7,
+        version: 8,
         ..quick("field_filter", filter::filter)
     },
     quick("field_half_space", |call| {

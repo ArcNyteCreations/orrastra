@@ -124,6 +124,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Frames made by an older version of the code still play, and say so** (stage 2). They are made anew only when somebody asks, or when the simulation has to go on past them.
 - **A bake keeps its own frames, whatever changes** (stage 2), and *Free Bake* deletes nothing, so undo brings it back.
 - **A scene packed into one file goes without its simulated frames** (stage 2), baked ones too, and packing says so. They can be many times the size of the rest.
+- **A camera is an object that shows a camera node** (stage 3). The object says where it hangs, the nodes what it sees. The one marked *in use*, and the cuts
+  on the timeline, say which camera a frame is seen through (`nodes::camera::in_use`).
+- **The view draws every lens straight** (stage 3) and says so where the camera's lens bends. The picture engine draws them all. It ends when the view is the engine (piece 4).
 - **Points, edges and faces are handles on a solid that stays a field** (stage 4). The owner agreed to six choices about pulling them (December 31, 2026, from pictures and words; to be felt again in the first build): a face that is no longer flat
   folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
   until one is added; pulled through itself is allowed and marked red.
@@ -142,8 +145,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   looks for shadows. Measured on an RTX 4090 (December 30, 2026, one part, one ray a pixel, off screen): all 114 cases keep up with the hand, at 2560 x 1440 and at
   3840 x 2160. The hardest, turning the view close up on 50 crowded cuts at 3840 x 2160, trails 21 to 23 ms behind the hand, where 25 is the limit, so there is
   little to spare. Not settled: slower cards; one picture is one piece of work for the card and doesn't always fit 4 ms slices (up to 10 ms); many such parts in one
-  picture; cuts into shapes that are not recipes. The picture engine
-  takes any number of steps (stage 3, piece 3).
+  picture; cuts into shapes that are not recipes. The picture engine takes any number of steps (stage 3, piece 3).
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. At most 16 MB go to the card for one picture.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.

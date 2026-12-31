@@ -9,8 +9,9 @@ use orrastra_field::{
     Bend, Contour, Ends, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, cross, dot, scale, sub, unit,
 };
 
+use crate::View;
 use crate::material::Material;
-use crate::subject::{Form, Rows, Subject, Sun, Thing, View};
+use crate::subject::{Form, Rows, Subject, Sun, Thing};
 
 fn shape(kind: ShapeKind) -> Arc<Shape> {
     Shape::new(kind, &"trial".into())
@@ -127,12 +128,7 @@ pub fn look(at: [f64; 3], to: [f64; 3], half: f64) -> View {
     };
     let back = unit(std::array::from_fn(|k| at[k] - to[k]));
     let right = unit(across([0.0, 0.0, 1.0], back));
-    View {
-        at,
-        axes: [right, across(back, right), back],
-        half,
-        flat: None,
-    }
+    View::plain(at, [right, across(back, right), back], half)
 }
 
 pub const NOON: Sun = Sun {
