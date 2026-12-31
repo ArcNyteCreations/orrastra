@@ -204,16 +204,19 @@ fn placed(node: &Node, time: Time) -> Option<Matrix> {
         .then(|| pivoted(three("pivot"), three("translate"), three("rotate"), three("scale")))
 }
 
+/// Whether a node can take its shape elsewhere in the course of time.
+pub(crate) fn is_timed(scene: &Scene, node: &Name) -> bool {
+    scene
+        .nodes()
+        .get(node)
+        .is_some_and(|n| MOVES.contains(&&*n.kind) || PLACES.contains(&&*n.kind) && !scene.driven(n.all()).is_empty())
+}
+
 /// How far the nodes of a chain that change with time have taken their shape from where it is at rest, in the shape's space. What
 /// hangs on the object goes along. None when there are no such nodes.
 pub(crate) fn carried_off(scene: &Scene, node: &Name, moment: &Moment, time: Time) -> Option<Matrix> {
     let chain = Recipes::chain(scene, node);
-    let timed = |id: &Name| {
-        scene.nodes().get(id).is_some_and(|n| {
-            MOVES.contains(&&*n.kind) || PLACES.contains(&&*n.kind) && !scene.driven(n.all()).is_empty()
-        })
-    };
-    if !chain.iter().any(timed) {
+    if !chain.iter().any(|id| is_timed(scene, id)) {
         return None;
     }
     let (mut now, mut rest) = (Matrix::NONE, Matrix::NONE);

@@ -11,6 +11,7 @@ mod ids;
 mod kinds;
 mod matrix;
 mod motion;
+mod movers;
 mod objects;
 mod places;
 mod recipes;

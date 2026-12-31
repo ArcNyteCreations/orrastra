@@ -28,7 +28,7 @@ fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts) -> (Parts, usize
         let results = engine.results("view");
         if results.done && results.version == version {
             return (
-                Parts::of(scene, time, &results, old, || Ok(())).unwrap(),
+                Parts::of(scene, version, time, &results, old, None).unwrap(),
                 results.worked,
             );
         }
@@ -501,6 +501,134 @@ fn a_change_is_work_for_what_hangs_on_it() {
     );
     let same = first.all.iter().zip(then.all.iter()).filter(|(a, b)| Arc::ptr_eq(a, b));
     assert_eq!((then.all.len(), same.count()), (2406, 2405));
+}
+
+/// Everything that can change with the frame: by its own keys, by what it goes along with or by, by the nodes of its shape.
+fn everything_moves(shapes_too: bool) -> Scene {
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {
+            "box": {"type": "field_box"},
+            "grows": {"type": "field_sphere", "action": "grow"},
+            "goes": {"type": "field_move", "params": {"end": [3, 0, 0], "seconds": 1}},
+            "ring": {"type": "curve_shape"}},
+        "objects": {
+            "still": {"node": "box", "location": [9, 9, 9], "origin": [1, 0, 0]},
+            "keyed": {"node": "box", "action": "walk", "origin": [0.5, 0, 0]},
+            "child": {"node": "box", "parent": "keyed", "location": [0, 2, 0]},
+            "grandchild": {"node": "box", "parent": "child", "location": [0, 2, 0]},
+            "empty": {"action": "walk", "location": [0, 0, 5]},
+            "of an empty": {"node": "box", "parent": "empty"},
+            "still empty": {"location": [1, 2, 3]},
+            "copies": {"node": "box", "constraints": [{"id": "c", "type": "copy_location", "target": "grandchild"}]},
+            "copies what is still": {"node": "box", "constraints": [{"id": "c", "type": "copy_location", "target": "still"}]},
+            "slides in": {"node": "box", "action": "slide", "constraints":
+                [{"id": "c", "type": "copy_location", "target": "still", "influence": 0}]},
+            "trails": {"node": "box", "action": "walk", "constraints": [{"id": "l", "type": "lag", "frames": 6}]},
+            "flat for a while": {"node": "box", "action": "flat"},
+            "comes and goes": {"node": "box", "action": "blink"},
+            "goes over": {"node": "box", "parent": "still", "parent_later": [{"frame": 5, "parent": "still empty"}]},
+            "path": {"node": "ring"},
+            "on the path": {"node": "box", "constraints": [{"id": "p", "type": "follow_path", "target": "path"}]}},
+        "actions": {
+            "walk": {"channels": {"location.x": [[0, 0, "linear"], [10, 5, "linear"]], "rotation.z": [[0, 0], [10, 90]]}},
+            "slide": {"channels": {"constraints.c.influence": [[2, 0], [8, 1]]}},
+            "flat": {"channels": {"scale.y": [[0, 1, "constant"], [3, 0, "constant"], [6, 1, "constant"]]}},
+            "blink": {"channels": {"view": [[0, false, "constant"], [4, true, "constant"], [7, false, "constant"]]}},
+            "grow": {"channels": {"radius": [[0, 0.5], [10, 2]]}}}}}"#;
+    let mut scene = Scene::read(text).unwrap();
+    scene.add_wire(Wire::new("box", "field", "goes", "field"));
+    if shapes_too {
+        scene.set_object("grower", Object::new("grower", Some("grows")));
+        scene.set_object("goer", Object::new("goer", Some("goes")));
+        let mut hangs = Object::new("hangs", Some("box"));
+        hangs.set("parent", "goer".into());
+        scene.set_object("hangs", hangs);
+    }
+    scene
+}
+
+/// While it plays only what can change is worked out. That must be the same as working out the whole scene at that frame.
+#[test]
+fn a_played_frame_is_the_same_as_one_jumped_to() {
+    let desk = Desk::open(|| {});
+    for shapes_too in [false, true] {
+        let scene = everything_moves(shapes_too);
+        let mut played = Parts::default();
+        for frame in [0.0, 1.0, 2.0, 3.0, 4.0, 4.5, 5.0, 7.0, 8.0, 10.0, 0.0, 6.0] {
+            let time = Time { frame, fps: 24.0 };
+            let before = played.clone();
+            // the version is the same all the while, as in the window
+            desk.engine()
+                .want("view", 1, &scene, time, Urgency::View, move |scene| {
+                    Parts::wants(scene, time)
+                });
+            let results = loop {
+                let results = desk.engine().results("view");
+                if results.done && results.time == time {
+                    break results;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            played = Parts::of(&scene, 1, time, &results, &before, None).unwrap();
+            let jumped = Parts::of(&scene, 2, time, &results, &Parts::default(), None).unwrap();
+            assert!(played.waits.is_none() && played.of == (1, time));
+            let all = |parts: &Parts| -> Vec<_> {
+                let one = |p: &Arc<orrastra_view::Part>| {
+                    let bodies: Vec<_> = p.shape.bodies.iter().map(|b| (b.at, b.body.clone())).collect();
+                    (p.object.clone(), p.place, p.origin, bodies)
+                };
+                parts.all.iter().map(one).collect()
+            };
+            for (a, b) in all(&played).iter().zip(&all(&jumped)) {
+                let same = a.3.len() == b.3.len() && a.3.iter().zip(&b.3).all(|(a, b)| a.0 == b.0 && a.1 == b.1);
+                assert!(
+                    (&a.0, a.1, a.2) == (&b.0, b.1, b.2) && same,
+                    "{} or {} at frame {frame}",
+                    a.0,
+                    b.0
+                );
+                assert_eq!(played.origin(&a.0), Some(a.2));
+            }
+            assert_eq!(played.all.len(), jumped.all.len(), "at frame {frame}");
+            let empties =
+                |parts: &Parts| -> Vec<_> { parts.empties.iter().map(|e| (e.object.clone(), e.frame)).collect() };
+            assert!(
+                empties(&played) == empties(&jumped) && jumped.empties.len() == 2,
+                "at frame {frame}"
+            );
+            // and what stands still is not made anew
+            if frame != 0.0 {
+                for id in ["still", "copies what is still"] {
+                    let [a, b] = [&before, &played].map(|p| p.all[p.places[id] as usize].clone());
+                    assert!(Arc::ptr_eq(&a, &b), "{id} at frame {frame}");
+                }
+            }
+        }
+    }
+}
+
+/// An object with keys was held back for 0.1 s at each frame, as if its shape were to change with it.
+#[test]
+fn only_a_shape_that_changes_with_time_is_waited_for() {
+    let desk = Desk::open(|| {});
+    let at = |frame| Time { frame, fps: 24.0 };
+    let still = everything_moves(false);
+    let mut moving = still.clone();
+    let mut grower = Object::new("grower", Some("grows"));
+    grower.set("action", "walk".into());
+    moving.set_object("grower", grower);
+    for (scene, waits) in [(still, false), (moving, true)] {
+        let first = made_at(&desk, &scene, at(0.0), &Parts::default()).0;
+        // the results are still those of frame 0
+        let results = desk.engine().results("view");
+        let next = Parts::of(&scene, results.version, at(1.0), &results, &first, None).unwrap();
+        assert_eq!(next.waits.is_some(), waits);
+        let keyed = |parts: &Parts| parts.all[parts.places["keyed"] as usize].place;
+        assert_eq!(keyed(&next) == keyed(&first), waits, "all of it waits, or nothing");
+        // they come, and both change together
+        let last = made_at(&desk, &scene, at(1.0), &next).0;
+        assert!(last.waits.is_none() && last.of.1 == at(1.0));
+    }
 }
 
 /// A step that is not here yet is left out, and the rest still shows.

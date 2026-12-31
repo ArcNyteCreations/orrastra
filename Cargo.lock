@@ -2073,6 +2073,7 @@ dependencies = [
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-gpu",
+ "orrastra-jobs",
  "orrastra-nodes",
  "orrastra-scene",
  "orrastra-slang",

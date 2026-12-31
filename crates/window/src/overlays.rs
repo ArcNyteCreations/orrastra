@@ -58,15 +58,6 @@ impl Inside {
         ui.centered(r, &text, Face::Strong, 20.0, t::VALUE);
     }
 
-    /// Where the origins of what is picked stand, and whether it is the active object's. No more than `most`.
-    pub(crate) fn origins(&self, most: usize, which: impl Fn(&Name) -> bool) -> Vec<(V3, bool)> {
-        let (scene, active) = (&self.now.scene, self.now.active.as_ref());
-        let mut places = places(scene, self.time());
-        let picked = self.now.picked.iter().filter(|id| which(id)).take(most);
-        let one = |id: &Name| Some((places.frame(id)?.at, active == Some(id)));
-        picked.filter_map(one).collect()
-    }
-
     /// What Blender writes in the corner of a view, `top` points down.
     pub(crate) fn words(&mut self, ui: &mut Ui, i: usize, area: Rect, top: f32, camera: &Camera, grid: f64) {
         let look = &self.look.views[i];
@@ -186,13 +177,16 @@ impl Inside {
                 && (y > 100.0 || x > 240.0)
                 && (y > 340.0 || side > 170.0)
         };
+        // Where the view shows them. Only what it doesn't show, as it is hidden or has no shape, is worked out here.
+        let mut places = places(scene, self.time());
+        let mut origin = |id: &Name| parts.origin(id).or_else(|| Some(places.frame(id)?.at));
         if look.origins {
-            let mut places = places(scene, self.time());
+            let at_time = orrastra_nodes::places(scene, self.time());
             for (id, object) in scene.objects().iter().filter(|(id, _)| shows(id)).take(MOST) {
-                let Some(at) = places.frame(id).map(|f| f.at) else {
+                let Some(at) = origin(id) else {
                     continue;
                 };
-                let parent = places.parent(object).and_then(|p| Some(places.frame(&p)?.at));
+                let parent = at_time.parent(object).and_then(|p| origin(&p));
                 if let Some(parent) = parent {
                     line(ui, [at, parent], 1.0, t::TEXT_FAINT.thin(0.6));
                 }
@@ -204,7 +198,9 @@ impl Inside {
         if look.names {
             self.names(ui, i, area, free, camera, parts);
         }
-        for (at, active) in self.origins(MOST, |_| true) {
+        for id in self.now.picked.iter().take(MOST) {
+            let Some(at) = origin(id) else { continue };
+            let active = self.now.active.as_ref() == Some(id);
             let Some([x, y]) = on_screen(camera, area, at) else {
                 continue;
             };

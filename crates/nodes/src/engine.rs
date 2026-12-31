@@ -54,6 +54,8 @@ pub struct Outcome {
     pub data: Option<Arc<[Data]>>,
     /// The scene is further by now, and this shows how it was.
     pub old: bool,
+    /// At another frame of the same scene it can be another one.
+    pub timed: bool,
     pub wrong: Option<Wrong>,
 }
 
@@ -68,9 +70,11 @@ pub struct Results {
     pub time: Time,
     /// Nothing more will come for this version.
     pub done: bool,
-    pub all: HashMap<Want, Outcome>,
+    /// The same number means that `all` and `wrong` are the same, though they may be for another frame.
+    pub changes: u64,
+    pub all: Arc<HashMap<Want, Outcome>>,
     /// The nodes that have no result, among those that something wanted hangs on.
-    pub wrong: HashMap<Name, Wrong>,
+    pub wrong: Arc<HashMap<Name, Wrong>>,
     /// How many nodes had to be worked out for this version.
     pub worked: usize,
 }
@@ -218,6 +222,8 @@ struct Who {
     shown: HashMap<Want, (u64, Key, Arc<[Data]>)>,
     /// Counts what there is to tell.
     number: u64,
+    /// The last of that which can have changed a result.
+    changes: u64,
     /// They were told, and did not look yet.
     told: bool,
     results: Arc<Results>,
@@ -365,6 +371,16 @@ impl Engine {
         let wants: Vec<_> = specs.collect();
         self.0.store.look();
         let mut state = self.state();
+        if state.goes_on(name, &next.scene, next.version, next.time, &wants) {
+            let who = state.whos.get_mut(name).expect("it goes on");
+            who.plan = Some(plan);
+            let news = who.news();
+            drop(state);
+            if news {
+                self.tell();
+            }
+            return;
+        }
         let (old, hurry) = state.begin(name, next.version, next.urgency, wants, plan);
         self.0.jobs.hurry(&hurry, next.urgency);
         self.go_on(&mut state);
@@ -685,6 +701,26 @@ impl State {
     fn next(&mut self) -> u64 {
         self.count += 1;
         self.count
+    }
+
+    /// Another frame, or a change to the scene that makes no result another one: when all that is wanted is what was wanted
+    /// before, the last version goes on as this one. Says whether it does.
+    fn goes_on(&mut self, name: &Name, scene: &Scene, version: u64, time: Time, wants: &[(Want, Arc<Spec>)]) -> bool {
+        let Some(who) = self.whos.get_mut(name) else {
+            return false;
+        };
+        let Some(last) = who.rounds.back_mut().filter(|_| self.outside.is_empty()) else {
+            return false;
+        };
+        let mut both = last.wants.iter().zip(wants);
+        if last.wants.len() != wants.len()
+            || !last.needs.is_empty()
+            || !both.all(|(a, b)| a.0 == b.0 && (a.1.key, a.1.timed) == (b.1.key, b.1.timed))
+        {
+            return false;
+        }
+        (last.scene, last.version, last.time, last.worked) = (scene.clone(), version, time, 0);
+        true
     }
 
     /// Puts a new version of what someone wants in place of the last one. Gives back what is to be dropped, and the jobs that
@@ -1101,8 +1137,8 @@ impl State {
         let mut tell = false;
         for name in whos {
             if let Some(who) = self.whos.get_mut(&name) {
-                who.number += 1;
-                tell |= !std::mem::replace(&mut who.told, true);
+                tell |= who.news();
+                who.changes = who.number;
             }
         }
         tell
@@ -1116,6 +1152,17 @@ impl State {
         if who.results.number == who.number {
             return who.results.clone();
         }
+        if let Some(round) = who.rounds.back().filter(|_| who.results.changes == who.changes) {
+            let (all, wrong) = (who.results.all.clone(), who.results.wrong.clone());
+            who.results = Arc::new(Results {
+                number: who.number,
+                changes: who.changes,
+                all,
+                wrong,
+                ..Results::of(round)
+            });
+            return who.results.clone();
+        }
         who.show(&self.made);
         let Some(round) = who.rounds.back() else {
             return who.results.clone();
@@ -1127,6 +1174,7 @@ impl State {
             let outcome = Outcome {
                 data: shown.map(|(.., data)| data.clone()),
                 old: shown.is_some_and(|(_, key, _)| *key != spec.key),
+                timed: spec.timed,
                 wrong: broke.then(|| reason(&self.made, spec, &mut wrong)),
             };
             (want.clone(), outcome)
@@ -1135,19 +1183,36 @@ impl State {
         who.shown.retain(|want, _| all.contains_key(want));
         who.results = Arc::new(Results {
             number: who.number,
-            version: round.version,
-            scene: round.scene.clone(),
-            time: round.time,
-            done: round.needs.is_empty(),
-            all,
-            wrong,
-            worked: round.worked,
+            changes: who.changes,
+            all: Arc::new(all),
+            wrong: Arc::new(wrong),
+            ..Results::of(round)
         });
         who.results.clone()
     }
 }
 
+impl Results {
+    /// What is known of a version before its results.
+    fn of(round: &Round) -> Results {
+        Results {
+            version: round.version,
+            scene: round.scene.clone(),
+            time: round.time,
+            done: round.needs.is_empty(),
+            worked: round.worked,
+            ..Results::default()
+        }
+    }
+}
+
 impl Who {
+    /// Counts that there is something new. Whether they have to be told.
+    fn news(&mut self) -> bool {
+        self.number += 1;
+        !std::mem::replace(&mut self.told, true)
+    }
+
     /// Takes over the newest good results.
     fn show(&mut self, made: &HashMap<Key, Made>) {
         for round in &self.rounds {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From shapes to what is drawn.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,6 +10,7 @@ use orrastra_field::{
     Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, turned,
 };
 use orrastra_geometry::Geometry;
+use orrastra_jobs::Job;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value};
 
@@ -27,10 +27,14 @@ pub struct Part {
     /// From the shape's space to the world, in meters, and the way back.
     pub place: Matrix,
     pub back: Matrix,
+    /// Where the object's origin stands.
+    pub origin: V3,
     pub shape: Arc<Bodies>,
     pub color: [f32; 3],
     /// A click can pick it.
     pub selectable: bool,
+    /// The shape can be another one at another frame.
+    timed: bool,
 }
 
 /// What a node makes, as it is drawn. All objects that show the node share it.
@@ -88,6 +92,12 @@ pub struct Parts {
     pub empties: Arc<[Empty]>,
     /// By node.
     shapes: Arc<HashMap<Name, Arc<Bodies>>>,
+    /// The version of the scene and the moment all of this shows.
+    pub of: (u64, Time),
+    /// The objects that can be elsewhere at another frame, once another one was asked for.
+    movers: Option<Arc<HashSet<Name>>>,
+    /// Which results it was made from, when it waits for none of them.
+    settled: Option<u64>,
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
 }
@@ -99,51 +109,97 @@ pub const HOLD: Duration = Duration::from_millis(100);
 impl Parts {
     /// What has to be worked out to draw a scene.
     pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
-        let nodes: HashSet<&Name> = seen(scene, time).filter_map(|(_, object)| object.node()).collect();
-        nodes.into_iter().map(want).collect()
+        let nodes: Vec<&Name> = seen(scene, time).filter_map(|(_, object)| object.node()).collect();
+        let mut known = HashSet::new();
+        // always in the same order, so it is quick to see that the same is wanted
+        nodes.into_iter().filter(|node| known.insert(*node)).map(want).collect()
     }
 
-    /// What a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
-    /// for up to [`HOLD`] all of it, see [`Parts::waits`]. `stop` is asked now and then.
+    /// What this version of a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is
+    /// taken from `old`, and for up to [`HOLD`] all of it, see [`Parts::waits`]. A `job` has other threads help, and can be
+    /// stopped.
     pub fn of(
         scene: &Scene,
+        version: u64,
         time: Time,
         results: &Results,
         old: &Parts,
-        stop: impl Fn() -> Result<()>,
+        job: Option<&Arc<Job>>,
     ) -> Result<Parts> {
-        let known = old.shapes.values().flat_map(|s| &s.bodies);
-        let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
+        let stop = || job.map_or(Ok(()), |job| job.check());
+        let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
+        if goes_on && old.of.1 == time && old.settled == Some(results.changes) {
+            return Ok(old.clone());
+        }
+        let movers = goes_on.then(|| old.movers.clone().unwrap_or_else(|| Arc::new(scene.movers())));
+        let still = |id: &Name| movers.as_ref().is_some_and(|movers| !movers.contains(id));
+        let since = old.waits.unwrap_or_else(Instant::now);
+        let held = |movers| Parts {
+            waits: Some(since),
+            movers,
+            ..old.clone()
+        };
+        // nothing has to be worked out to know that an object and its shape will both change
+        let both = |p: &Arc<Part>| p.timed && !still(&p.object);
+        if goes_on && results.time != time && since.elapsed() < HOLD && old.all.iter().any(both) {
+            return Ok(held(movers));
+        }
+        let mut bodies = None;
         let mut all = Vec::with_capacity(old.all.len());
         let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
-        let mut stand = places(scene, time);
-        let of_now = results.time == time && scene.differs(&results.scene).is_empty();
-        let mut waits = false;
+        let same_scene = results.version == version || scene.differs(&results.scene).is_empty();
+        let of_now = |outcome: &Outcome| same_scene && (results.time == time || !outcome.timed);
+        let (mut waits, mut settled) = (false, true);
         let selectable = scene.all_shown("selectable");
-        for (i, (id, object)) in seen(scene, time).enumerate() {
+        let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
+        let seen = seen(scene, time).map(|(id, object)| {
+            while left.next_if(|p| p.object < *id).is_some() {}
+            let before = left.next_if(|p| p.object == *id);
+            let stand = match before {
+                _ if !still(id) => None,
+                Some(before) => Some(Stand::Shape(before.place, before.origin)),
+                None => old.empty(id).cloned().map(Stand::Empty),
+            };
+            (id, object, before, stand)
+        });
+        let seen: Vec<_> = seen.collect();
+        let others = seen.iter().filter(|(.., stand)| stand.is_none());
+        let others = others.map(|(id, ..)| (*id).clone()).collect();
+        let mut stands = Stand::all(scene, time, others, job)?.into_iter();
+        // then an object has the shape it had
+        let same_results = goes_on && old.settled == Some(results.changes);
+        for (i, (id, object, before, stand)) in seen.into_iter().enumerate() {
             if i % 256 == 0 {
                 stop()?;
             }
-            let Some(node) = object.node() else {
-                let object = stand.object(id).unwrap_or(Cow::Borrowed(object));
-                let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
-                let display = object.setting("display_type").and_then(Value::text);
-                empties.push(Empty {
-                    object: id.clone(),
-                    frame: stand.frame(id).unwrap_or(Matrix::NONE),
-                    display: display.unwrap_or_default().into(),
-                    size: number(object.setting("display_size")),
-                    selectable: selectable(&object),
-                });
-                continue;
+            let stand = stand.or_else(|| stands.next()).expect("one for each of the others");
+            let ((place, origin), node) = match (stand, object.node()) {
+                (Stand::Shape(place, origin), Some(node)) => ((place, origin), node),
+                (Stand::Empty(empty), _) => {
+                    empties.push(empty);
+                    continue;
+                }
+                (Stand::Shape(..), None) => continue,
             };
-            let before = old.places.get(id).map(|p| &old.all[*p as usize]);
+            if let Some(before) = before.filter(|b| same_results && (!b.timed || results.time == time)) {
+                if (before.place, before.origin) == (place, origin) {
+                    all.push(before.clone());
+                } else if let Some(back) = place.back() {
+                    all.push(Arc::new(Part {
+                        place,
+                        back,
+                        origin,
+                        ..Part::clone(before)
+                    }));
+                }
+                continue;
+            }
             let outcome = results.all.get(&want(node));
             let comes = match outcome {
-                Some(outcome) => outcome.wrong.is_none() && (!of_now || outcome.old || outcome.data.is_none()),
+                Some(outcome) => outcome.wrong.is_none() && (!of_now(outcome) || outcome.old || outcome.data.is_none()),
                 None => true,
             };
-            let place = stand.world(id).unwrap_or(Matrix::NONE);
+            settled &= !comes;
             waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
                 Some(shape) => shape.clone(),
@@ -156,7 +212,13 @@ impl Parts {
                     let before = old.shapes.get(node).filter(|s| s.from.same(&from));
                     let shape = match before {
                         Some(shape) => shape.clone(),
-                        None => Arc::new(Bodies::of(&from, &mut bodies, &stop)?),
+                        None => {
+                            let bodies = bodies.get_or_insert_with(|| {
+                                let known = old.shapes.values().flat_map(|s| &s.bodies);
+                                known.map(|b| b.body.clone()).collect::<HashSet<Arc<Body>>>()
+                            });
+                            Arc::new(Bodies::of(&from, bodies, &stop)?)
+                        }
                     };
                     shapes.insert(node.clone(), shape.clone());
                     shape
@@ -167,10 +229,12 @@ impl Parts {
             }
             let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
             let selectable = selectable(object);
+            let timed = outcome.is_some_and(|o| o.timed);
             if let Some(before) = before
-                && before.place == place
+                && (before.place, before.origin) == (place, origin)
                 && before.node == *node
                 && before.selectable == selectable
+                && before.timed == timed
                 && Arc::ptr_eq(&before.shape, &shape)
             {
                 all.push(before.clone());
@@ -181,26 +245,62 @@ impl Parts {
                 node: node.clone(),
                 place,
                 back,
+                origin,
                 shape,
                 color: color(id),
                 selectable,
+                timed,
             }));
         }
-        let since = waits.then(|| old.waits.unwrap_or_else(Instant::now));
-        if since.is_some_and(|since| since.elapsed() < HOLD) {
-            return Ok(Parts {
-                waits: since,
-                ..old.clone()
-            });
+        if waits && since.elapsed() < HOLD {
+            return Ok(held(movers.or(old.movers.clone())));
         }
-        let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
+        // what is the same is the same one, so whoever has it needn't look at it again
+        let mut both = all.iter().zip(&*old.all);
+        let same = all.len() == old.all.len();
+        let places = match same && both.clone().all(|(a, b)| a.object == b.object) {
+            true => old.places.clone(),
+            false => {
+                let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
+                Arc::new(places.collect())
+            }
+        };
+        let known = |(node, shape): (&Name, &Arc<Bodies>)| old.shapes.get(node).is_some_and(|s| Arc::ptr_eq(s, shape));
+        let shapes = match same_results {
+            true if shapes.iter().all(known) => old.shapes.clone(),
+            true => Arc::new(
+                old.shapes
+                    .iter()
+                    .map(|(n, s)| (n.clone(), s.clone()))
+                    .chain(shapes)
+                    .collect(),
+            ),
+            false => Arc::new(shapes),
+        };
+        let same = same && both.all(|(a, b)| Arc::ptr_eq(a, b));
         Ok(Parts {
-            places: Arc::new(places.collect()),
-            all: all.into(),
+            places,
+            all: if same { old.all.clone() } else { all.into() },
             empties: empties.into(),
-            shapes: Arc::new(shapes),
-            waits: since,
+            shapes,
+            of: (version, time),
+            movers,
+            settled: settled.then_some(results.changes),
+            waits: waits.then_some(since),
         })
+    }
+
+    fn empty(&self, id: &Name) -> Option<&Empty> {
+        let at = self.empties.binary_search_by(|e| e.object.cmp(id));
+        at.ok().map(|at| &self.empties[at])
+    }
+
+    /// Where the origin of an object stands that is seen here.
+    pub fn origin(&self, id: &Name) -> Option<V3> {
+        match self.places.get(id) {
+            Some(at) => Some(self.all[*at as usize].origin),
+            None => Some(self.empty(id)?.frame.at),
+        }
     }
 
     /// The first part that can be picked where a ray goes, from a point in meters, and how many meters away.
@@ -301,11 +401,61 @@ impl Part {
     }
 }
 
+/// What has to be known of an object at each frame.
+enum Stand {
+    /// From its shape's space to the world, and where its origin is.
+    Shape(Matrix, V3),
+    Empty(Empty),
+}
+
+impl Stand {
+    /// How these are at a moment. In a scene where everything moves this is most of the work of a frame, so it is shared out.
+    fn all(scene: &Scene, time: Time, ids: Vec<Name>, job: Option<&Arc<Job>>) -> Result<Vec<Stand>> {
+        const AT_ONCE: usize = 256;
+        let Some(job) = job.filter(|_| ids.len() > AT_ONCE) else {
+            return Ok(Stand::some(scene, time, &ids));
+        };
+        let (scene, many) = (scene.clone(), ids.len());
+        let some = move |i: usize| {
+            let ids = ids.chunks(AT_ONCE).nth(i).unwrap_or_default();
+            Ok(Stand::some(&scene, time, ids))
+        };
+        Ok(job.share(many.div_ceil(AT_ONCE), some)?.into_iter().flatten().collect())
+    }
+
+    fn some(scene: &Scene, time: Time, ids: &[Name]) -> Vec<Stand> {
+        let (mut stand, selectable) = (places(scene, time), scene.all_shown("selectable"));
+        let one = |id: &Name| {
+            let (place, origin) = stand.world_and_origin(id).unwrap_or((Matrix::NONE, [0.0; 3]));
+            let object = stand.object(id).unwrap_or_default();
+            if object.node().is_some() {
+                return Stand::Shape(place, origin);
+            }
+            let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
+            let display = object.setting("display_type").and_then(Value::text);
+            Stand::Empty(Empty {
+                object: id.clone(),
+                frame: stand.frame(id).unwrap_or(Matrix::NONE),
+                display: display.unwrap_or_default().into(),
+                size: number(object.setting("display_size")),
+                selectable: selectable(&object),
+            })
+        };
+        ids.iter().map(one).collect()
+    }
+}
+
 /// The objects that are not hidden then. By id, which is always the same order.
 fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
     let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
-    let now = at(time).object;
-    all.filter(move |(id, object)| shown(&now(scene, id, object, time)))
+    let (now, blinks) = (at(time).object, scene.all_driven(&["view", "viewport"]));
+    all.filter(move |(id, object)| {
+        if blinks(object.all()) {
+            shown(&now(scene, id, object, time))
+        } else {
+            shown(object)
+        }
+    })
 }
 
 fn want(node: &Name) -> Want {

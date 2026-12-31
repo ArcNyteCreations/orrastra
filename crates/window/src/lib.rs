@@ -285,7 +285,7 @@ impl Told {
             },
             _ => wrong.to_string(),
         };
-        let wrong = view.wrong.iter().chain(&picked.wrong);
+        let wrong = view.wrong.iter().chain(picked.wrong.iter());
         let wrong = wrong
             .map(|(node, wrong)| (node.clone(), (wrong.clone(), words(wrong))))
             .collect();
@@ -329,7 +329,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         desk: &Desk,
         name: &str,
         version: (u64, u64, u64),
-        work: impl FnOnce(&T, &Job) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&T, &Arc<Job>) -> Result<T> + Send + 'static,
     ) {
         if self.version == version || Arc::strong_count(&self.works) > 1 {
             return;
@@ -750,11 +750,12 @@ impl Inside {
         }
         self.keep_time(ui);
         let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
-        let (number, time) = (self.now.version, self.time());
+        let (number, time) = (self.now.version, self.time_asked());
         let new = (self.wanted.0, self.wanted.1) != (number, time);
         if new {
             let held = ui.held(Button::Left);
             let urgency = if held { Urgency::Hand } else { Urgency::View };
+            self.clock.asked = Instant::now();
             engine.want("view", number, &scene, time, urgency, move |scene| {
                 Parts::wants(scene, time)
             });
@@ -781,7 +782,7 @@ impl Inside {
             version.2,
         );
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            Parts::of(&scene, time, &engine.results("view"), old, || job.check())
+            Parts::of(&scene, number, time, &engine.results("view"), old, Some(job))
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();

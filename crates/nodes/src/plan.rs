@@ -22,6 +22,8 @@ pub(crate) struct Spec {
     pub how: How,
     /// The input it goes to, what comes in there, and by which of its outputs.
     pub inputs: Vec<(usize, Arc<Spec>, usize)>,
+    /// At another frame it can be another result.
+    pub timed: bool,
 }
 
 pub(crate) enum How {
@@ -73,6 +75,7 @@ impl Spec {
             key: self.key.beside("facts"),
             how: How::Facts,
             inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
+            timed: self.timed,
         })
     }
 }
@@ -308,6 +311,7 @@ impl Plan {
                 key: given.key,
                 how: How::There(given.data.clone()),
                 inputs: vec![],
+                timed: false,
             };
         }
         let scene = &self.within.scene;
@@ -373,6 +377,8 @@ impl Plan {
         if time.is_some() || changes {
             self.timed.insert(name.clone());
         }
+        let held = matches!(code.sort, Sort::Held(_));
+        let timed = time.is_some() || !muted && (changes || held) || inputs.iter().any(|(_, from, _)| from.timed);
         for read in reads {
             self.read_by.entry(read).or_default().insert(name.clone());
         }
@@ -381,6 +387,7 @@ impl Plan {
             key: key.done(),
             how,
             inputs,
+            timed,
         }
     }
 }
@@ -409,5 +416,6 @@ fn cannot(node: &Name, why: Wrong) -> Spec {
         key: key.done(),
         how: How::Cannot(why),
         inputs: vec![],
+        timed: false,
     }
 }
