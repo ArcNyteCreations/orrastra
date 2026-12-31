@@ -74,7 +74,7 @@ wrong way costs a reader more than no name at all.
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
-| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python | The panel itself |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons | The panel itself |
 | area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
 | workspace, `layout::Workspace` | Panels of the main window under a name | |
 | layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
@@ -98,6 +98,11 @@ wrong way costs a reader more than no name at all.
 | `core::Reading` | What the panels show of the whole scene (how many objects, node cards, wires), worked out by a job for each version |
 | `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
+| `core::Python`, `Script`, `Running` | The Python for scripts, with its output; a text to run; one that runs |
+| `core::Scripts`, `Page` | The scripts that are open in the editor, kept through a crash; one of them |
+| `core::Addons`, `Addon`, `Offer` | What is installed; one of them as its folder says; a package someone is about to install |
+| `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
+| `core::Folders` | Where the person's own files are, and what belongs to this computer |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
@@ -123,6 +128,7 @@ wrong way costs a reader more than no name at all.
 | `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |
 | `gpu::Compute`, `gpu::Paint` | A program for the card that works something out; one that draws triangles. `Painting` is one image being drawn into |
 | `ui::Ui` | The toolkit on the window's thread: takes `Input`, makes a `Frame` |
+| `ui::Code` | A text of many lines being written or read, with colors, line numbers and its own undo |
 | `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |

@@ -382,10 +382,13 @@ impl Inside {
                         ui.fill(r, if now { t::ROW_PICKED } else { t::ROW_HOVER }, t::RADIUS);
                     }
                     let mut line = r.shrink(8.0, 0.0);
-                    if who == Who::Script {
-                        let w = ui.width("Script", Face::Plain, t::SMALL);
-                        ui.label(line.cut_right(w), "Script", Face::Plain, t::SMALL, t::CYAN);
-                    }
+                    let by = match who {
+                        Who::Person => "",
+                        Who::Script => "Script",
+                        Who::Addon => "Add-on",
+                    };
+                    let w = ui.width(by, Face::Plain, t::SMALL);
+                    ui.label(line.cut_right(w), by, Face::Plain, t::SMALL, t::CYAN);
                     let color = if step > done { t::TEXT_OFF } else { t::TEXT };
                     ui.label(line, name, Face::Plain, t::BODY, color);
                     ui.say(me, Role::MenuItem, name, r, |n| n.set_selected(now));

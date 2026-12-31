@@ -26,7 +26,7 @@ pub(super) fn list() -> Vec<Command> {
     const WINDOW: &str = "Window";
     const PANEL: &str = "Panel";
     const SPACE: &str = "Workspace";
-    let rows: [Row; 36] = [
+    let rows: [Row; 37] = [
         (
             "Sidebar",
             "toggle_sidebar",
@@ -215,6 +215,15 @@ pub(super) fn list() -> Vec<Command> {
             "editor type script",
             "Show the place to write scripts in this panel",
             ask!(Arrange::Become(Editor::Python)),
+        ),
+        (
+            "Add-ons Here",
+            "panel_addons",
+            &[],
+            (PANEL, 0),
+            "editor type plugin extension",
+            "Show the add-ons in this panel",
+            ask!(Arrange::Become(Editor::Addons)),
         ),
         (
             "Pin",

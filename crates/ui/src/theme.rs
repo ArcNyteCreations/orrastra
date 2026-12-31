@@ -42,6 +42,16 @@ pub const PICKED_TEXT: Color = c(0x4f6a94);
 pub const FILL: Color = c(0xe8912a);
 pub const CANVAS: Color = c(0x202020);
 
+/// The parts of a script.
+pub const CODE_WORD: Color = c(0xd9a0e8);
+pub const CODE_TEXT: Color = c(0xa5d490);
+pub const CODE_NUMBER: Color = c(0xf0b878);
+pub const CODE_NOTE: Color = c(0x8d8d8d);
+/// `app` and the names of tools.
+pub const CODE_APP: Color = c(0x82c4f5);
+/// The line where it failed.
+pub const CODE_WRONG: Color = c(0x4a2a2a);
+
 /// What collections are marked with, in the order of `orrastra_scene::COLORS`.
 pub const TAGS: [Color; 8] = [
     c(0xf0746e),

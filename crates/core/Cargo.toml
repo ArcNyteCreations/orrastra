@@ -8,18 +8,24 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+blake3 = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 getrandom = "0.4"
 icu_normalizer = "2.1"
+orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
 orrastra-nodes = { path = "../nodes" }
 orrastra-scene = { path = "../scene" }
 orrastra-store = { path = "../store" }
 
+[dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Threading"] }
 
 [lints]
 workspace = true

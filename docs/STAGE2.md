@@ -115,7 +115,9 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 ### Scripts and AI
 
-- The commands stay the one way in. Each says what it does: reads, changes the scene, touches files, goes online, can't be taken back. What an AI may do goes by that. New: **big data** (a result's columns) reaches Python as shared memory it can read, and goes back through a command. **Limits** on memory, time, output and number of calls, which the person can raise.
+Scripts and add-ons are done, see DESIGN.md. To come:
+
+- The commands stay the one way in. Each says what it does: reads, changes the scene, touches files, goes online, can't be taken back. What an AI may do goes by that.
 - **Scripts that an AI writes** run in Monty, a Python written in Rust that has no way to files, network or programs. The old app uses it already. It runs in a process of its own with limits and gets the same `app`. The person's own scripts stay in
   full Python. To try first: that `app.move(...)` works in it and that it runs on Windows. If not: our Python in a Windows app container.
 - **Outside AI** connects by MCP to a small program, `orrastra-mcp`, that ships beside the app. It speaks MCP on one side (the `rmcp` crate, pinned; both the 2026-07-28 protocol and the one before) and our own pipe on the other. The pipe is open to this user of this
@@ -177,7 +179,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
-| 13 | Scripts and AI | `core/python.rs`, new `mcp` | 1, 2 |
+| 13 | Scripts and AI (scripts and add-ons: done) | `core/python`, new `mcp` | 1, 2 |
 | 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
 | 16 | Scene list: done, see DESIGN.md | | |
@@ -263,7 +265,7 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 
 *A person can* write, run and stop scripts without losing one, add add-ons and take them out again, and let an AI help on the open scene, see each thing it did, and take any of it back, or turn it off and lose nothing else.
 
-*Passes if* a script reads 10 million points in under 0.1 s; endless loops, 100 GB of memory and a flood of output or calls end with a plain message and the window keeps its pace; a set of tries to reach files, network, programs and other users' pipes all fail, a path set on a node, an import, an export, a link and a bake among them; two AI programs of both protocols connect; an AI's *take back* never
+*Passes if* a script reads 10 million points in under 0.1 s; endless loops, 100 GB of memory and a flood of output or calls end with a plain message and the window keeps its pace; a script being typed survives a crash; a scene keeps an add-on's settings through opening and saving without it; a set of tries to reach files, network, programs and other users' pipes all fail, a path set on a node, an import, an export, a link and a bake among them; two AI programs of both protocols connect; an AI's *take back* never
 undoes the person's step.
 
 ### 14. Picking and tools

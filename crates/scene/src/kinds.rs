@@ -180,7 +180,7 @@ fn read(value: &Value) -> Option<NodeKind> {
             .map("settings")?
             .iter()
             .map(|(id, v)| match v {
-                Value::Map(m) => setting(id, m),
+                Value::Map(m) => read_setting(id, m),
                 _ => None,
             })
             .collect::<Option<_>>()?,
@@ -193,7 +193,9 @@ fn is_color(name: &str) -> bool {
     words.any(|w| ["colour", "color", "tint", "albedo"].contains(&&*w.to_lowercase()))
 }
 
-fn setting(id: &Name, m: &Map) -> Option<Setting> {
+/// A setting as `node-types.jsonl` describes it: with a `label`, `min`, `max`, `choices` and so on. Add-ons and custom values
+/// describe theirs alike. None when there is no default, or the choices are no texts.
+pub fn read_setting(id: &Name, m: &Map) -> Option<Setting> {
     let text = |name| m.text(name).cloned().unwrap_or_default();
     let yes = |name| m.get(name) == Some(&Value::Bool(true));
     let number = |name| m.get(name).and_then(Value::number);

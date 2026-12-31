@@ -3,7 +3,7 @@
 
 mod stage;
 
-use orrastra_core::{Desk, Folders};
+use orrastra_core::{Desk, Folders, Start};
 use orrastra_scene::{Map, Node, Object, Scene, Wire};
 use stage::{Camera, Stage};
 
@@ -33,7 +33,7 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
         person: folder.path().join("person"),
         local: folder.path().join("local"),
     };
-    let mut s = Stage::of(Desk::open_in(Some(folders.clone()), || {}));
+    let mut s = Stage::of(Desk::open_in(Some(folders.clone()), Start::default(), || {}));
     s.window
         .desk()
         .run("load_scene", [("path", file.to_str().unwrap().into())]);
@@ -58,7 +58,7 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     assert_eq!((&*now.picked[0], &*now.nodes[0]), ("Big Field", "Big Field moved"));
     s.window.desk().close();
 
-    let next = Desk::open_in(Some(folders), || {});
+    let next = Desk::open_in(Some(folders), Start::default(), || {});
     assert_eq!(limits(&next), (3 << 28, 20 << 30));
     next.close();
 }
