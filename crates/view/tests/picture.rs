@@ -3,15 +3,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
 use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Data, Time, Wrong};
-use orrastra_render::{Form, Kind, Limits, Quality, Tracer, View};
+use orrastra_render::{Form, Kind, Limits, Quality, Tracer, View, trials};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, HOLD, Parts, Region, Shown, Surfaces, Viewer, reach, small};
 
@@ -1347,12 +1347,36 @@ fn lines_and_points_are_picked_where_they_are_seen() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// The picture engine with its programs ready. The software driver takes long to make them, and only when they first run: when two tests do
+/// that at once beside others, a slow machine gets nothing done for a minute, which counts as a lost card. So one goes ahead, and the driver
+/// keeps them for the other.
+fn engine() -> Tracer {
+    static AHEAD: Once = Once::new();
+    let ready = || {
+        let mut tracer = Tracer::new(&Arc::new(Card::open(None).unwrap()), Limits::default()).unwrap();
+        tracer.ready().unwrap();
+        tracer
+    };
+    AHEAD.call_once(|| {
+        let mut tracer = ready();
+        let (subject, view) = trials::slots(3).unwrap();
+        let quick = Quality {
+            samples: 1,
+            ..Default::default()
+        };
+        tracer.begin(&subject, false, &view, [16, 16], quick, None).unwrap();
+        while !tracer.is_finished() {
+            tracer.work().unwrap();
+        }
+    });
+    ready()
+}
+
 /// The picture engine shows the same things in the same places: triangles, lines, dots, copies of copies, and shapes that are drawn as a
 /// mesh.
 #[test]
 fn the_picture_engine_shows_the_same() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
     let blade = r#"{"origin": [0.1, 0, 0], "direction": [0.2, 0.3, 1], "length": 0.7, "points": 4}"#;
     let ground = ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 5, "columns": 5}"#);
     let turned = r#"{"random_turn": 180, "random_size": 0.5}"#;
@@ -1368,8 +1392,7 @@ fn the_picture_engine_shows_the_same() {
     bent.set("location", [1.5, -1.5, 1.5].into());
     both.set_object("bent", bent);
     let size = [240, 136];
-    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
-    tracer.ready().unwrap();
+    let mut tracer = engine();
     for (name, scene, thin) in [
         ("faces", both, false),
         ("copies", crowd(), false),
@@ -1455,14 +1478,13 @@ fn the_picture_engine_shows_the_same() {
             );
         }
     }
-    assert_eq!(card.mistakes(), 0);
+    assert_eq!(tracer.card().mistakes(), 0);
 }
 
 /// A million copies are a million things for the engine.
 #[test]
 fn the_picture_engine_takes_a_million_copies() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
     let ground = r#"{"size": [2000, 2000, 0], "rows": 1000, "columns": 1000}"#;
     let nodes = [
         ("ground", "grid", ground),
@@ -1475,8 +1497,7 @@ fn the_picture_engine_takes_a_million_copies() {
     println!("{} things", subject.things.len());
     assert!(subject.things.len() >= 1_000_000);
     assert_eq!(subject.forms.len(), 1);
-    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
-    tracer.ready().unwrap();
+    let mut tracer = engine();
     // straight down on a corner of it
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let view = View {
@@ -1498,7 +1519,7 @@ fn the_picture_engine_takes_a_million_copies() {
     println!("{on} of {} pixels on a box, {:?}", given.len(), tracer.memory());
     // boxes of a meter every two meters, seen from above and a little from the side
     assert!((given.len() / 5..given.len() * 3 / 4).contains(&on));
-    assert_eq!(card.mistakes(), 0);
+    assert_eq!(tracer.card().mistakes(), 0);
 }
 
 /// A box with the name of what was deleted stands in each of its places, until something else is wired in there.

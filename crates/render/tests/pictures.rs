@@ -99,48 +99,58 @@ fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
     let card = card();
-    for (scene, size) in [
+    let scenes = [
         (trials::yard().unwrap(), [97, 61]),
         (trials::leaves(300).unwrap(), [64, 48]),
         (trials::mixed(9, 150).unwrap(), [64, 48]),
+    ];
+    // a tracer makes its programs anew, which takes far longer than these pictures
+    let with = |limits: Limits, quality: Quality| {
+        let mut tracer = Tracer::new(&card, limits).unwrap();
+        tracer.ready().unwrap();
+        let mut all = scenes.iter().map(|((subject, view), size)| {
+            tracer.begin(subject, false, view, *size, quality, None).unwrap();
+            sums(&mut tracer)
+        });
+        [(); 3].map(|()| all.next().unwrap())
+    };
+    let first = with(SMALL, quality(5));
+    for (name, limits) in [
+        ("again", SMALL),
+        (
+            "small works",
+            Limits {
+                fixed: Some([700, 90]),
+                ..SMALL
+            },
+        ),
+        (
+            "few paths, seven works in line",
+            Limits {
+                paths: 256,
+                in_line: 7,
+                ..SMALL
+            },
+        ),
+        ("pages of seven things", Limits { page: 7, ..SMALL }),
+        (
+            "our own walk",
+            Limits {
+                own_walk: true,
+                ..SMALL
+            },
+        ),
+        ("whatever fits the time", Limits { fixed: None, ..SMALL }),
     ] {
-        let first = sums(&mut began(&card, SMALL, &scene, size, 5));
-        for (name, limits) in [
-            ("again", SMALL),
-            (
-                "small works",
-                Limits {
-                    fixed: Some([700, 90]),
-                    ..SMALL
-                },
-            ),
-            (
-                "few paths, seven works in line",
-                Limits {
-                    paths: 256,
-                    in_line: 7,
-                    ..SMALL
-                },
-            ),
-            ("pages of seven things", Limits { page: 7, ..SMALL }),
-            (
-                "our own walk",
-                Limits {
-                    own_walk: true,
-                    ..SMALL
-                },
-            ),
-            ("whatever fits the time", Limits { fixed: None, ..SMALL }),
-        ] {
-            let other = sums(&mut began(&card, limits, &scene, size, 5));
+        for ((other, first), (_, size)) in with(limits, quality(5)).iter().zip(&first).zip(&scenes) {
             assert!(other == first, "{name}: another picture of {size:?}");
         }
-        let mut seed = Tracer::new(&card, SMALL).unwrap();
-        seed.ready().unwrap();
-        let other = Quality { seed: 1, ..quality(5) };
-        seed.begin(&scene.0, false, &scene.1, size, other, None).unwrap();
-        assert!(sums(&mut seed) != first, "another seed gives other grain");
     }
+    let seed = with(SMALL, Quality { seed: 1, ..quality(5) });
+    assert!(
+        seed.iter().zip(&first).all(|(a, b)| a != b),
+        "another seed gives other grain"
+    );
     assert_eq!(card.mistakes(), 0);
 }
 
