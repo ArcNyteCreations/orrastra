@@ -85,12 +85,14 @@ impl Inside {
         menu: bool,
     ) {
         let asked: Vec<usize> = views.iter().map(|(i, _)| *i).collect();
-        ui.within(whole, |ui| {
+        let floats = ui.within(whole, |ui| {
             // words stay readable over bright things
             let top = ui.px(rect(whole.x, whole.y, whole.w, 90.0));
             ui.quad(Quad::plain(top, t::APP.thin(0.75)).fade(t::APP.thin(0.0)));
+            let floats = ui.here();
             // these buttons lie over the views, so they come before the mouse in them
             self.header(ui, whole);
+            floats
         });
         let at = self.look.at;
         for (i, area) in views.iter().filter(|(i, _)| *i == at) {
@@ -145,13 +147,13 @@ impl Inside {
             let camera = self.drawn_from(ui, i);
             let c = &camera;
             let eye = eye_of(c);
-            ui.within(*area, |ui| {
+            if i != self.look.at {
+                ui.within(*area, |ui| self.view_buttons(ui, i, *area, top_of(whole, *area)));
+            }
+            let lies_in_it = |ui: &mut Ui| {
                 self.camera_frame(ui, i, *area);
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
-                if i != self.look.at {
-                    self.view_buttons(ui, i, *area, top_of(whole, *area));
-                }
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 self.handles(ui, i, *area, c, parts);
                 if i == self.look.at {
@@ -162,7 +164,8 @@ impl Inside {
                 if views.len() > 1 && i == self.look.at {
                     ui.framed(*area, Color::NONE, t::AMBER.thin(0.6), 0.0);
                 }
-            });
+            };
+            ui.within(*area, |ui| ui.beneath(floats, lies_in_it));
             let (parts, hidden) = self.drawn_in(i, parts);
             let look = &self.look.views[i];
             let shown = Shown {
