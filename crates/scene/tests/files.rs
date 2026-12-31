@@ -17,7 +17,7 @@ fn open(path: &Path) -> Result<Scene> {
 }
 
 fn save(scene: &Scene, path: &Path, from: Option<&Path>) -> Result<()> {
-    orrastra_scene::save(scene, path, How { from, older: 1 })
+    orrastra_scene::save(scene, path, How { from, older: 1 }).map(drop)
 }
 
 /// A new folder with the scenes that format 67 saved.
@@ -204,7 +204,10 @@ fn the_unknown_stays() {
     let text = r#"{"format": {"name": "orrastra-scene", "version": 1}, "new_part": {"x": [1.50, 1e-07, 12345678901234567890]},
         "graph": {"nodes": {"a": {"type": "of_tomorrow", "params": {"é": "\ud83d\ude00"}, "mood": null}},
                   "links": [{"from": "a", "out": "x", "to": "gone", "in": "y", "via": [[1, 2]]}],
-                  "objects": {"a": {"node": "a", "wish": [1, {}]}}, "later": 1}}"#;
+                  "objects": {"a": {"node": "a", "wish": [1, {}], "display": {"as": "wire", "in_front": true}}}, "later": 1},
+        "project": {"name": "film", "file": "../film.project"},
+        "pictures": {"~1": {"made": "painted", "width": 2, "data": "AAEC"}}}"#;
+    // The last ones have their tools in stage 4: how an object is shown, the project a scene is of, a picture made here.
     let mut scene = Scene::read(text).unwrap();
     scene.set_node("b", Node::new("field_box", Default::default(), [0.0, 0.0]));
     scene.add_wire(Wire::new("b", "field", "a", "x"));
@@ -388,11 +391,30 @@ fn a_scene_that_moved_with_its_files_finds_them_all() {
     fs::write(folder.path().join("away/deep/LOST.png"), "lost").unwrap();
     let found = outside::search(&away, &gone, &folder.path().join("away"), || Ok(())).unwrap();
     assert!(
-        found[&gone[0]].len() == 1 && found[&gone[0]][0].ends_with("LOST.png"),
+        found[&gone[0]].sure && found[&gone[0]].places[0].ends_with("LOST.png"),
         "{found:?}"
     );
-    let new = found.into_iter().map(|(old, new)| (old, new[0].clone())).collect();
+    fs::remove_file(folder.path().join("away/deep/LOST.png")).unwrap();
+    let other = outside::search(&away, &gone, &folder.path().join("away"), || Ok(())).unwrap();
+    assert!(!other[&gone[0]].sure, "only the name is right");
+    fs::write(folder.path().join("away/deep/LOST.png"), "lost").unwrap();
+    let new = found
+        .into_iter()
+        .map(|(old, new)| (old, new.places[0].clone()))
+        .collect();
     assert_eq!(missing(&away.with_paths(&new)), Vec::<Name>::new());
+}
+
+#[test]
+fn a_numbered_file_stands_for_its_row() {
+    for (old, new, then) in [
+        ("/a/row.####.png", "/b 2/row.0012.png", "/b 2/row.####.png"),
+        ("/a/row.####.png", "/b/v2_12.png", "/b/v2_##.png"),
+        ("/a/row.####.png", "/b 2/still.png", "/b 2/still.png"),
+        ("/a/oak.png", "/b/oak.0012.png", "/b/oak.0012.png"),
+    ] {
+        assert_eq!(outside::in_place_of(old, new), then);
+    }
 }
 
 fn big(scene: &mut Scene, node: &str, strokes: String) {
@@ -419,6 +441,14 @@ fn big_data_that_is_missing_or_unused_is_handled() {
     clean_up(&path, false).unwrap();
     assert_eq!(open(&path).unwrap().write(), scenes[4].write());
     assert_eq!(open(&older(&path)[0]).unwrap().write(), scenes[3].write());
+
+    // when the scene isn't there under its name, nobody can say what it needs
+    let packs = || fs::read_dir(data::folder(&path)).unwrap().count();
+    let (many, moved) = (packs(), folder.path().join("b"));
+    fs::rename(&path, &moved).unwrap();
+    assert!(clean_up(&path, false).is_err());
+    assert_eq!(packs(), many);
+    fs::rename(&moved, &path).unwrap();
 
     let (lies, away) = (data::folder(&path), folder.path().join("away"));
     fs::rename(&lies, &away).unwrap();
@@ -491,6 +521,13 @@ fn a_scene_sent_as_one_file_opens_with_everything() {
     save(&scene, &from, None).unwrap();
     let lost = one_file::pack(&scene, Some(&from), &one, |_| Ok(())).unwrap();
     assert_eq!(lost, [files[1].clone()]);
+    // a scene is not packed over; what was packed before is
+    let plain = folder.path().join("other.orrastra");
+    save(&Scene::new(), &plain, None).unwrap();
+    assert!(one_file::pack(&scene, Some(&from), &plain, |_| Ok(())).is_err());
+    assert_eq!(open(&plain).unwrap().write(), Scene::new().write());
+    fs::remove_file(&plain).unwrap();
+    one_file::pack(&scene, Some(&from), &one, |_| Ok(())).unwrap();
     fs::remove_dir_all(&home).unwrap();
 
     assert!(one_file::is_packed(&one));
@@ -522,6 +559,35 @@ fn a_scene_sent_as_one_file_opens_with_everything() {
     }
     let left = fs::read_dir(folder.path()).unwrap().count();
     assert_eq!(left, 4, "the packed file, its folder and the two broken ones");
+}
+
+#[cfg(target_os = "linux")] // elsewhere they can't be in one folder to begin with
+#[test]
+fn files_that_differ_in_capitals_are_kept_apart_for_windows() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut scene = Scene::new();
+    for name in ["Oak.png", "oak.png"] {
+        let path = folder.path().join(name);
+        fs::write(&path, name).unwrap();
+        let settings = [("image".into(), path.to_string_lossy().as_ref().into())];
+        scene.set_node(name, Node::new("x", settings.into_iter().collect(), [0.0; 2]));
+    }
+    let one = folder.path().join("one.orrastra");
+    one_file::pack(&scene, None, &one, |_| Ok(())).unwrap();
+    let (scene, _) = one_file::open_any(&one, |_| Ok(())).unwrap();
+    let all: Vec<_> = scene.outside().into_keys().map(|p| p.to_lowercase()).collect();
+    assert!(all.len() == 2 && all[0] != all[1], "{all:?}");
+}
+
+#[test]
+fn a_piece_says_what_could_not_come_along() {
+    let scene = r#"{"graph": {"nodes": {"clay": {"type": "sculpt_layer"}, "a": {"type": "x"}}}}"#;
+    let scene = Scene::read(scene).unwrap();
+    let left = |node: &str| {
+        let piece = scene.piece(&[], &[node.into()], &[]).write();
+        Scene::read(&piece).unwrap().left_out()
+    };
+    assert_eq!((left("clay"), left("a")), (vec!["clay".into()], vec![]));
 }
 
 #[test]

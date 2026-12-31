@@ -114,6 +114,11 @@ pub(crate) fn along(folder: &str, way: &str) -> String {
     at
 }
 
+/// Where a way from a folder leads, or the path itself when it is a full one.
+fn full(folder: &str, way: &str) -> String {
+    if is_full(way) { way.into() } else { along(folder, way) }
+}
+
 /// What a file is known again by.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Print {
@@ -267,11 +272,11 @@ impl Scene {
         let Some(Value::Map(parts)) = self.top("compose") else {
             return self.clone();
         };
-        let full = |path: &Name| (!is_full(path)).then(|| Value::Text(along(folder, path).into()));
+        let whole = |path: &Name| (!is_full(path)).then(|| Value::Text(along(folder, path).into()));
         let mut parts = parts.clone();
         if let Some(Value::List(all)) = parts.get("sublayers") {
             let all = all.iter().map(|v| match v {
-                Value::Text(path) => full(path).unwrap_or_else(|| v.clone()),
+                Value::Text(path) => whole(path).unwrap_or_else(|| v.clone()),
                 _ => v.clone(),
             });
             let all = Value::List(all.collect());
@@ -280,7 +285,7 @@ impl Scene {
         if let Some(Value::List(all)) = parts.get("references") {
             let one = |v: &Value| {
                 let mut all = v.map()?.clone();
-                let path = full(all.text("asset")?)?;
+                let path = whole(all.text("asset")?)?;
                 all.set("asset", path);
                 Some(Value::Map(all))
             };
@@ -301,21 +306,28 @@ impl Scene {
         let mut new = HashMap::new();
         for (path, about) in table.iter() {
             let Value::Map(about) = about else { continue };
-            let there = about.text("beside").map(|way| along(folder, way));
+            let there = about.text("beside").map(|way| full(folder, way));
             if let Some(there) = there.filter(|t| **t != **path && looker.find(t).is_some()) {
                 new.insert(path.clone(), there.into());
             }
         }
-        if new.is_empty() {
-            self.clone()
-        } else {
-            self.with_paths(&new)
-        }
+        // In memory the way beside the scene is a full path too: it holds wherever the scene is saved next.
+        let guess = |(path, about): (&Name, &Value)| {
+            let mut about = about.map().cloned().unwrap_or_default();
+            if let Some(way) = about.text("beside").map(|way| full(folder, way)) {
+                about.set("beside", way.as_str().into());
+            }
+            (path.clone(), Value::Map(about))
+        };
+        let table = table.iter().map(guess).collect();
+        let mut scene = self.clone();
+        scene.set_top("files", Value::Map(table));
+        if new.is_empty() { scene } else { scene.with_paths(&new) }
     }
 
-    /// The scene with the table of its outside files as they are now, for a file in `folder`. `from` is the folder it was opened
-    /// from: what is said there about a file that is missing now still holds.
-    pub(crate) fn with_table(&self, folder: &str, from: Option<&str>) -> Scene {
+    /// The scene with the table of its outside files as they are now. What is said there about one that is missing now still
+    /// holds.
+    pub(crate) fn with_table(&self) -> Scene {
         let old: HashMap<Name, Map> = match self.top("files") {
             Some(Value::Map(all)) => all
                 .iter()
@@ -326,29 +338,18 @@ impl Scene {
         let mut looker = Looker::default();
         let one = |path: Name| {
             let mut about = old.get(&path).cloned().unwrap_or_default();
-            let mut place = path.to_string();
-            match looker.find(&path) {
-                Some(there) => {
-                    let now = fs::metadata(&there).ok();
-                    let known = Print::read(&about)
-                        .filter(|p| now.as_ref().is_some_and(|m| (p.size, p.date) == (m.len(), date(m))));
-                    // a save doesn't fetch what is kept online only
-                    let away = now.as_ref().is_some_and(crate::files::is_away);
-                    if let Some(print) = known.or_else(|| if away { None } else { Print::of(&there).ok() }) {
-                        about.set("size", (print.size as i64).into());
-                        about.set("date", print.date.into());
-                        about.set("sum", print.sum.to_string().as_str().into());
-                    }
+            if let Some(there) = looker.find(&path) {
+                let now = fs::metadata(&there).ok();
+                let known = Print::read(&about)
+                    .filter(|p| now.as_ref().is_some_and(|m| (p.size, p.date) == (m.len(), date(m))));
+                // a save doesn't fetch what is kept online only
+                let away = now.as_ref().is_some_and(crate::files::is_away);
+                if let Some(print) = known.or_else(|| if away { None } else { Print::of(&there).ok() }) {
+                    about.set("size", (print.size as i64).into());
+                    about.set("date", print.date.into());
+                    about.set("sum", print.sum.to_string().as_str().into());
                 }
-                None => {
-                    if let (Some(from), Some(way)) = (from, about.text("beside")) {
-                        place = along(from, way);
-                    }
-                }
-            }
-            match way(folder, &place) {
-                Some(way) => about.set("beside", way.as_str().into()),
-                None => drop(about.take("beside")),
+                about.take("beside"); // it is where the path says
             }
             (path, Value::Map(about))
         };
@@ -359,14 +360,44 @@ impl Scene {
         }
         scene
     }
+
+    /// The same for a file in this folder: the table says the way from there.
+    pub(crate) fn with_ways(&self, folder: &str) -> Scene {
+        let Some(Value::Map(table)) = self.top("files") else {
+            return self.clone();
+        };
+        let one = |(path, about): (&Name, &Value)| {
+            let mut about = about.map().cloned().unwrap_or_default();
+            let place = about.text("beside").unwrap_or(path);
+            match way(folder, place) {
+                Some(way) => about.set("beside", way.as_str().into()),
+                None => drop(about.take("beside")),
+            }
+            (path.clone(), Value::Map(about))
+        };
+        let table = table.iter().map(one).collect();
+        let mut scene = self.clone();
+        scene.set_top("files", Value::Map(table));
+        scene
+    }
 }
 
-/// Where missing files may be now: one place, or several to choose from.
-pub type Found = HashMap<Name, Vec<Name>>;
+/// Where a missing file may be now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub places: Vec<Name>,
+    /// It is the one, as far as can be known. Otherwise the person has to say.
+    pub sure: bool,
+}
 
 /// Looks for missing files in a folder and all below it: by name, then by size and what is in them. `goes_on` is asked now and
 /// then; an error from it ends the search.
-pub fn search(scene: &Scene, missing: &[Name], folder: &Path, goes_on: impl Fn() -> Result<()>) -> Result<Found> {
+pub fn search(
+    scene: &Scene,
+    missing: &[Name],
+    folder: &Path,
+    goes_on: impl Fn() -> Result<()>,
+) -> Result<HashMap<Name, Found>> {
     // of numbered files the first that was there stands for all; the name around the number counts
     let simple = |name: &str| name.to_lowercase();
     let mut wanted: HashMap<String, Vec<&Name>> = HashMap::new();
@@ -411,21 +442,38 @@ pub fn search(scene: &Scene, missing: &[Name], folder: &Path, goes_on: impl Fn()
             }
         }
     }
-    let mut found = Found::new();
+    let mut found = HashMap::new();
     for (path, mut places) in all {
         places.sort();
         let print = scene.print_of(&path).filter(|_| !has_frames(&path));
+        let mut sure = places.len() == 1 && print.is_none();
         if let Some(print) = print {
             goes_on()?;
             let same = places.iter().find(|p| Print::of(p).is_ok_and(|n| n.sum == print.sum));
             if let Some(same) = same {
                 places = vec![same.clone()]; // the very same, however many copies there are
+                sure = true;
             }
         }
         let places = places.iter().map(|p| p.to_string_lossy().as_ref().into()).collect();
-        found.insert(path, places);
+        found.insert(path, Found { places, sure });
     }
     Ok(found)
+}
+
+/// The path for a file that was chosen in place of another. When that stood for a row of numbered files, so does the new one.
+pub fn in_place_of(old: &str, new: &str) -> String {
+    let start = new.len() - file_name(new).len();
+    let stem = start + new[start..].rfind('.').unwrap_or(new.len() - start);
+    let Some(end) = new[start..stem].rfind(|c: char| c.is_ascii_digit()) else {
+        return new.into();
+    };
+    let end = start + end + 1;
+    let first = new[start..end].trim_end_matches(|c: char| c.is_ascii_digit()).len() + start;
+    if !has_frames(old) || has_frames(new) {
+        return new.into();
+    }
+    format!("{}{}{}", &new[..first], "#".repeat(end - first), &new[end..])
 }
 
 /// Where the others are when one was found by hand: at the same way from there.

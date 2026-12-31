@@ -12,7 +12,7 @@ use orrastra_store::PackFile;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::files::{bricks, folder_of, in_words, refuses, shown, swap_in, write_whole};
+use crate::files::{bricks, folder_of, in_words, may_write, refuses, shown, swap_in, write_whole};
 use crate::outside::{self, Looker, Print, file_name, has_frames};
 use crate::{Map, Name, Scene, Value, data};
 
@@ -36,9 +36,12 @@ pub fn pack(
     to: &Path,
     goes_on: impl FnMut(f32) -> Result<()>,
 ) -> Result<Vec<Name>> {
-    if let Some(why) = refuses(&shown(to)) {
-        anyhow::bail!(why);
-    }
+    let there = may_write(to)?;
+    ensure!(
+        there.is_none() || is_packed(to),
+        "{} is a scene, and packing would replace it. Give the packed one another name",
+        shown(to)
+    );
     ensure!(
         from.is_none_or(|f| std::path::absolute(f).ok() != std::path::absolute(to).ok()),
         "That is the scene's own file. Give the packed one another name"
@@ -120,15 +123,18 @@ fn write(
 
 /// The scene with its outside files beside it, as they will lie, and which of them are not there now.
 fn with_all(scene: &Scene, stem: &str, parts: &mut Parts) -> (Scene, Vec<Name>) {
-    let scene = scene.with_table(&format!("/{stem}"), None);
+    let scene = scene.with_table();
     let (mut looker, mut missing) = (Looker::default(), vec![]);
     // files that were side by side stay so
-    let mut folders: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut folders, mut many): (BTreeMap<String, usize>, usize) = (BTreeMap::new(), 0);
+    // on Windows `Oak.png` and `oak.png` are one place
+    let mut taken: HashMap<String, PathBuf> = HashMap::new();
     let (mut new, mut ways) = (HashMap::new(), HashMap::new());
     for path in scene.outside().into_keys() {
-        let next = folders.len() + 1;
-        let number = *folders.entry(outside::folder_of(&path).to_owned()).or_insert(next);
-        let folder = format!("files/{number}");
+        let mut number = *folders.entry(outside::folder_of(&path).to_owned()).or_insert_with(|| {
+            many += 1;
+            many
+        });
         let found = match has_frames(&path) {
             true => outside::row(&path),
             false => looker.find(&path).into_iter().collect(),
@@ -136,6 +142,16 @@ fn with_all(scene: &Scene, stem: &str, parts: &mut Parts) -> (Scene, Vec<Name>) 
         if found.is_empty() {
             missing.push(path.clone());
         }
+        let place = |number: usize, p: &Path| format!("files/{number}/{}", shown(p)).to_lowercase();
+        if found
+            .iter()
+            .any(|p| taken.get(&place(number, p)).is_some_and(|t| t != p))
+        {
+            many += 1;
+            number = many;
+        }
+        taken.extend(found.iter().map(|p| (place(number, p), p.clone())));
+        let folder = format!("files/{number}");
         parts.extend(found.into_iter().map(|p| (format!("{folder}/{}", shown(&p)), p)));
         let way = format!("{folder}/{}", file_name(&path));
         let there = Name::from(format!("/{stem}/{way}"));
@@ -176,6 +192,15 @@ fn below(folder: &Path, place: &str, parts: &mut Parts) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Opens a scene file of either kind. One that is packed is unpacked first; the path is the scene's own then.
+pub fn open_any(path: &Path, mut goes_on: impl FnMut(f32) -> Result<()>) -> Result<(Scene, PathBuf)> {
+    let path = match is_packed(path) {
+        true => unpack(path, &mut goes_on)?,
+        false => path.to_owned(),
+    };
+    Ok((crate::open(&path, goes_on)?, path))
 }
 
 /// Unpacks such a file into a new folder beside it, whole or not at all, and gives the scene in there.

@@ -52,7 +52,11 @@ wrong way costs a reader more than no name at all.
 | wrong, `nodes::Wrong` | Why a node has no result: it failed, is not here yet, or waits for another | |
 | given, `nodes::Given` | What takes the place of a node when a graph is worked out in part | |
 | block, `store::Block` | Data that never changes, known by its sum | |
-| pack | A file of blocks, one after the other | |
+| pack, `store::PackFile` | A file of blocks, one after the other | A scene packed into one file to send: that is `scene::one_file` |
+| data, `scene::data` | The big texts of a scene, in packs beside its file | `nodes::Data`: what a result holds |
+| outside file, `scene::outside` | A file that a scene uses and doesn't hold. Its print (`Print`) is what it is known again by: size, date, sum | |
+| piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
+| older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
@@ -69,6 +73,12 @@ wrong way costs a reader more than no name at all.
 
 | Name | Is |
 | --- | --- |
+| `scene::How` | How a scene is saved: what it was opened from, how many older files are kept |
+| `scene::User` | Who uses an outside file: an object, a node, or another part of the scene |
+| `scene::outside::Looker` | Looks whether files are there, and asks no folder twice |
+| `core::Home` | The person's own things on this PC: the startup scene, recent files (`Recent`) |
+| `core::Broken` | A file that could not be opened, why, and the older versions beside it |
+| `core::Copied` | What goes to the clipboard: a piece, and the names in it |
 | `scene::Places` | Where many objects stand, each parent worked out once |
 | `scene::Recipes` | What the settings of a shape's nodes mean, whichever format they are in: its box, for origins |
 | `scene::Ids` | Hands out ids that follow from a first one |

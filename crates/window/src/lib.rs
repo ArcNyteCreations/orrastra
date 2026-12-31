@@ -3,6 +3,7 @@
 //! just as the program does.
 
 mod bars;
+mod files;
 mod form;
 mod list;
 mod navigate;
@@ -31,6 +32,7 @@ use orrastra_view::{HOLD, Parts, Shown};
 
 use crate::nodes::in_words;
 
+use files::Files;
 use form::Form;
 use list::List;
 use nodes::Nodes;
@@ -63,6 +65,20 @@ impl Picture {
 pub enum File {
     Open,
     Save,
+    /// Where a copy goes.
+    Copy,
+    /// Where the scene goes with all it uses.
+    Pack,
+    /// A scene to take something from.
+    Bring,
+    /// A version from before.
+    Older,
+    /// The folder to look for missing files in.
+    Folder,
+    /// Any file, in place of a missing one.
+    Other,
+    /// A file that fell on the window. Nobody is asked for it.
+    Dropped,
 }
 
 struct Inside {
@@ -89,6 +105,8 @@ struct Inside {
     start: Option<[f32; 2]>,
     form: Option<Form>,
     file: Option<File>,
+    files: Files,
+    pastes: bool,
     /// The search is on screen, not only asked for.
     searching: bool,
     search: String,
@@ -155,6 +173,7 @@ enum Then {
     Close,
     Do(&'static str),
     Open(std::path::PathBuf),
+    Older(std::path::PathBuf),
 }
 
 enum At {
@@ -293,6 +312,8 @@ impl Window {
                 start: None,
                 form: None,
                 file: None,
+                files: Files::default(),
+                pastes: false,
                 searching: false,
                 search: String::new(),
                 found: 0,
@@ -355,13 +376,35 @@ impl Window {
         self.inside.file.take()
     }
 
+    /// Objects are to be pasted. Answer with [`Window::paste`].
+    pub fn wants_objects(&mut self) -> bool {
+        std::mem::take(&mut self.inside.pastes)
+    }
+
+    /// What is on the clipboard: a piece of a scene, or anything else.
+    pub fn paste(&mut self, piece: &str) {
+        let at = self.inside.pasted_where();
+        let args = std::iter::once(("piece", piece.into())).chain(at);
+        self.inside.does("paste", args);
+    }
+
     /// The person chose a file, or none.
     pub fn chosen(&mut self, file: File, path: Option<&std::path::Path>) {
         match (file, path) {
             (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
+            (File::Older, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Older(path.into())),
             (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
             (File::Save, None) => self.inside.leaving = None,
-            (File::Open, None) => {}
+            (File::Copy, Some(path)) => self.inside.with_file("save_copy", path),
+            (File::Pack, Some(path)) => self.inside.with_file("pack_scene", path),
+            (File::Bring, Some(path)) => self.inside.bring_from(&mut self.ui, path),
+            (File::Folder, Some(path)) => {
+                let folder = path.to_string_lossy();
+                self.inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
+            }
+            (File::Other, Some(path)) => self.inside.relinked(path),
+            (File::Dropped, Some(path)) => self.inside.dropped(&mut self.ui, path),
+            (_, None) => {}
         }
     }
 
@@ -406,6 +449,13 @@ impl Window {
 }
 
 impl Inside {
+    /// What the 3D view is worked out for: the scene, these results, whether shapes were held back long enough, and the node on
+    /// show.
+    fn parts_version(&self, results: u64, held: bool) -> (u64, u64) {
+        let of = Id::of((results, held, &self.wanted.preview)).0;
+        (self.now.version, of)
+    }
+
     fn show(&mut self, ui: &mut Ui) -> Option<(Shown, [u32; 2])> {
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
@@ -415,9 +465,7 @@ impl Inside {
             self.units = now.scene.units();
             self.desk.used(std::mem::replace(&mut self.now, now));
         }
-        if let Some(copied) = self.desk.take_copied() {
-            ui.asks.copy = Some(copied.piece);
-        }
+        self.keep_view();
         let (scene, engine) = (self.nodes.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, Time::first(&scene));
         let last = self.now.nodes.last().filter(|n| scene.nodes().get(n).is_some());
@@ -449,7 +497,7 @@ impl Inside {
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
         let held = held == Some(Duration::ZERO);
-        let version = (number, Id::of((version.1, held, &self.wanted.preview)).0);
+        let version = self.parts_version(version.1, held);
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
             Parts::of(&scene, &engine.results("view"), old, || job.check())
         });
@@ -472,6 +520,7 @@ impl Inside {
         self.top_bar(ui, rest.top(44.0));
         self.bottom_bar(ui, rest.cut_bottom(42.0));
         rest.top(3.0);
+        self.file_bars(ui, &mut rest);
         rest.cut_bottom(3.0);
         if self.look.sidebar {
             self.side = self.side.clamp(220.0, (w - 400.0).max(220.0));
@@ -546,18 +595,8 @@ impl Inside {
     /// The same when nothing can be lost any more.
     fn go_now(&mut self, ui: &mut Ui, command: &'static Command) {
         match (command.id, command.run) {
-            ("load_scene", _) => self.file = Some(File::Open),
-            ("save_scene", _) => self.file = Some(File::Save),
-            // a file of the old app is never written over
-            ("save", _)
-                if self
-                    .now
-                    .file
-                    .as_ref()
-                    .is_none_or(|f| f.extension() == Some("orrun".as_ref())) =>
-            {
-                self.file = Some(File::Save)
-            }
+            (id, _) if self.files_do(ui, id) => {}
+            ("paste", _) => self.pastes = true,
             ("run_script", _) => self.desk.run("run_script", [("code", self.script.as_str().into())]),
             (_, Run::Window(run)) => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
@@ -598,6 +637,13 @@ impl Inside {
         // What lies over the window has the keys to itself.
         if self.drag.is_some() || self.form.is_some() || self.look.search || ui.something_open() {
             return;
+        }
+        if self.desk.jobs().oldest(1).len() == 1 && ui.keys.iter().any(|k| k.name() == "Escape") {
+            // the scene that is there stays
+            if self.desk.jobs().stop("open") {
+                ui.key("Escape");
+                self.desk.tell("Not opened. This is the scene from before", false);
+            }
         }
         let at = match () {
             () if self.nodes.area.has(ui.mouse().unwrap_or([-1.0; 2])) && self.look.panel == Some(Panel::Nodes) => {
@@ -702,6 +748,7 @@ impl Inside {
             }
             Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
             Some(Then::Open(path)) => self.with_file("load_scene", &path),
+            Some(Then::Older(path)) => self.with_file("open_older", &path),
             None => {}
         }
     }

@@ -8,6 +8,7 @@ mod commands;
 mod desk;
 mod edit;
 mod family;
+mod folders;
 mod graph;
 mod home;
 mod look;
@@ -23,9 +24,10 @@ pub use canvas::{
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, Found, Run, STEPS, Where, WhichStep, command, commands, rate, search};
+pub use commands::{Args, Command, Found, Run, STEPS, Where, WhichStep, command, commands, rate, search, unused};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
+pub use folders::Folders;
 pub use home::{Home, Recent};
 pub use look::{Camera, Look, Panel, Seen, Shading, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};

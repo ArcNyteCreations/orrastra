@@ -208,6 +208,33 @@ fn groups_and_assets_open_like_folders() {
     assert!(s.window.canvas().group.is_none() && s.now().scene.nodes().get(&asset).is_some());
 }
 
+/// Copied and pasted, as the program does it with the clipboard: the copy lies under the mouse.
+#[test]
+fn nodes_are_pasted_at_the_mouse() {
+    let mut s = with(
+        &[("field_box", [0.0, 0.0]), ("field_transform", [150.0, 0.0])],
+        &[[0, 1]],
+    );
+    s.go(s.head(0));
+    s.key("A");
+    s.until(|n| n.nodes.len() == 2);
+    s.key("Ctrl+C");
+    s.until(|_| true);
+    let copied = s.window.desk().take_copied().unwrap();
+    let [x, y] = s.head(0);
+    let mouse = [x + 60.0, y + 320.0];
+    s.go(mouse);
+    s.key("Ctrl+V");
+    assert!(s.window.wants_objects());
+    s.window.paste(&copied.piece);
+    s.until(|n| n.scene.nodes().len() == 4 && n.scene.wires().count() == 2);
+    s.until(|_| true);
+    let [a, b] = [s.head(2), s.head(3)];
+    let head = if a[0] < b[0] { a } else { b };
+    let far = (head[0] - mouse[0]).hypot(head[1] - mouse[1]);
+    assert!(far < 260.0, "the mouse is at {mouse:?}, and the copy at {head:?}");
+}
+
 /// The canvas is where it was when a scene is opened again.
 #[test]
 fn a_canvas_is_found_as_it_was_left() {

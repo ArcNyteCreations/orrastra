@@ -71,6 +71,8 @@ pub struct Nodes {
     recent: Vec<Name>,
     menu_at: [f32; 2],
     menu_on: Option<Hit>,
+    /// Where on the canvas something is to be pasted.
+    pastes_at: Option<[f32; 2]>,
     /// When the canvas last moved because the mouse was at the edge.
     scrolled: f64,
     /// The view shows this node, for now.
@@ -117,6 +119,7 @@ impl Default for Nodes {
             recent: vec![],
             menu_at: [0.0; 2],
             menu_on: None,
+            pastes_at: None,
             scrolled: 0.0,
             preview: None,
             shown: None,
@@ -444,15 +447,21 @@ impl Inside {
         });
         self.menu_on_nodes(ui, id.and("menu"), &canvas);
         self.finder(ui, &canvas);
-        if let Some(piece) = ui.pasted_text(id) {
-            let at = in_file(self.nodes.menu_at).map(f64::round);
-            let args = [
-                ("piece", piece.as_str().into()),
-                ("at", at.into()),
-                ("group", self.group_shown()),
-            ];
-            self.desk.run("paste", args);
-        }
+    }
+
+    /// Asks for what is on the clipboard, to put it at this place of the canvas.
+    fn paste_here(&mut self, at: [f32; 2]) {
+        self.pastes = true;
+        self.nodes.pastes_at = Some(at);
+    }
+
+    /// Where what is pasted goes, when that was asked for on the canvas.
+    pub fn pasted_where(&mut self) -> Vec<(&'static str, Value)> {
+        let Some(at) = self.nodes.pastes_at.take() else {
+            return vec![];
+        };
+        let at = in_file(at).map(f64::round);
+        vec![("at", at.into()), ("group", self.group_shown())]
     }
 
     /// Moves the canvas to what was asked for, or picked elsewhere.
@@ -1003,7 +1012,7 @@ impl Inside {
             ("~swap", ..) => self.nodes.finder = Some(Finder::new(What::Swap, at)),
             ("~add", ..) => self.nodes.finder = Some(Finder::new(What::Add(None), at)),
             ("~duplicate", ..) => self.carry_copies(ui, false),
-            ("~paste", ..) => ui.paste_into(Id::of("nodes")),
+            ("~paste", ..) => self.paste_here(at),
             ("~bookmark", ..) => self.keep_place(ui),
             ("~all", ..) => self.nodes.frame_all(canvas),
             (what, Some(Hit::Wire(wire) | Hit::Dot(wire, _)), _) => self.wire_does(canvas, what, wire, at),

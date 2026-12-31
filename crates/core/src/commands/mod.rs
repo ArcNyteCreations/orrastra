@@ -18,6 +18,7 @@ mod select;
 mod settings;
 mod view;
 
+pub use files::unused;
 pub(crate) use hiding::switched;
 
 use std::collections::HashSet;

@@ -1071,8 +1071,7 @@ impl Inside {
             }
         }
         if ui.key("Ctrl+V") {
-            self.nodes.menu_at = at;
-            ui.paste_into(Id::of("nodes"));
+            self.paste_here(at);
         }
         for key in ["X", "Delete"] {
             // a wire that is picked goes before any node

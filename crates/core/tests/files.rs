@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Copied, Desk, Home, State};
+use orrastra_core::{Copied, Desk, Folders, Home, State};
 use orrastra_scene::{Name, Scene, Value};
 
 fn until<T>(desk: &Desk, what: impl Fn(&State) -> Option<T>) -> T {
@@ -195,7 +195,10 @@ fn saving_opening_and_going_back() {
     let file = |name: &str| folder.path().join(name);
     let at = |name: &str| file(name).to_string_lossy().into_owned();
     let desk = Desk::open(|| ());
-    desk.live_in(Home::new(file("home")));
+    desk.live_in(Home::new(Folders {
+        person: file("home"),
+        local: file("here"),
+    }));
     let is_at = |name: &str| {
         until(&desk, |s| {
             (s.file.as_ref() == Some(&file(name)) && !s.changed()).then_some(())
@@ -283,7 +286,7 @@ fn saving_opening_and_going_back() {
     desk.run("save_startup", []);
     told(&desk, "startup");
     desk.run("new_scene", []);
-    let now = until(&desk, |s| s.beside.is_none().then(|| s.clone()));
+    let now = until(&desk, |s| (!s.older).then(|| s.clone()));
     assert_eq!(
         (labels(&now).len(), now.name().as_str(), now.changed()),
         (2, "untitled", false)
@@ -330,7 +333,7 @@ fn a_collection_of_another_scene_comes_in_with_all_that_is_in_it() {
         "bring_in",
         [
             ("path", text(&folder.path().join("from.orrastra"))),
-            ("things", "Old".into()),
+            ("groups", "Old".into()),
         ],
     );
     let now = until(&to, |s| (s.scene.objects().len() == 3).then(|| s.clone()));

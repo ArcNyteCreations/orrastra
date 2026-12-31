@@ -57,7 +57,56 @@ pub struct How<'a> {
 ///
 /// One that is not quite ours is kept for good, as `shot.format1.orrastra`. A scene of the old app is never written over: that
 /// one goes on using it. For the same reason nothing new gets its ending.
-pub fn save(scene: &Scene, path: &Path, how: How) -> Result<()> {
+///
+/// Gives what is known of the outside files now, for the scene's `files`: the next save then has less to look at.
+pub fn save(scene: &Scene, path: &Path, how: How) -> Result<Option<Value>> {
+    let name = shown(path);
+    let there = may_write(path)?;
+    let not_saved = |e: anyhow::Error| match e.downcast::<io::Error>() {
+        Ok(e) => in_words(e, &format!("{name} was not saved")),
+        Err(e) => e.context(format!("{name} was not saved")),
+    };
+    sweep(path);
+    step().map_err(not_saved)?;
+    let known = scene.with_table();
+    let (scene, big) = known.with_ways(&folder_of(path)).apart();
+    let blocks: Vec<_> = big.iter().map(|(sum, text)| (*sum, text.as_bytes())).collect();
+    let blocks = data::missing(&data::folder(path), blocks).map_err(not_saved)?;
+    let text = scene.write();
+    let needed = text.len() + blocks.iter().map(|(_, text)| text.len() / 4).sum::<usize>();
+    room(path, needed as u64).map_err(not_saved)?;
+    data::write(&data::folder(path), &blocks).map_err(not_saved)?;
+    step().map_err(not_saved)?;
+    if let Some(from) = how.from
+        && bricks(from) != bricks(path)
+        && bricks(from).is_dir()
+    {
+        bring(&bricks(from), &bricks(path)).map_err(not_saved)?;
+    }
+    let fresh = write_beside(path, &mut text.as_bytes()).map_err(not_saved)?;
+    let did = (|| {
+        let mut older = None;
+        if let Some(there) = &there {
+            keep_original(path, there)?;
+            older = Some(Older::keep(path, how.older)?);
+        }
+        let did = swap_in(&fresh, path);
+        match older {
+            Some(older) if did.is_err() => older.back(path),
+            Some(older) => older.done(),
+            None => {}
+        }
+        did
+    })();
+    if did.is_err() {
+        let _ = fs::remove_file(&fresh);
+    }
+    did.map_err(not_saved)?;
+    Ok(known.top("files").cloned())
+}
+
+/// Whether a file of ours may be written here, in place of what is there. Gives what that says about itself.
+pub(crate) fn may_write(path: &Path) -> Result<Option<Header>> {
     let name = shown(path);
     if let Some(why) = refuses(&name) {
         bail!(why);
@@ -81,41 +130,7 @@ pub fn save(scene: &Scene, path: &Path, how: How) -> Result<()> {
         !fs::metadata(path).is_ok_and(|m| m.permissions().readonly()),
         "{name} is marked as read only, so nothing was saved. Save under another name, or take the mark away"
     );
-    let not_saved = |e: anyhow::Error| match e.downcast::<io::Error>() {
-        Ok(e) => in_words(e, &format!("{name} was not saved")),
-        Err(e) => e.context(format!("{name} was not saved")),
-    };
-    sweep(path);
-    step().map_err(not_saved)?;
-    let folder = folder_of(path);
-    let (scene, big) = scene.with_table(&folder, how.from.map(folder_of).as_deref()).apart();
-    let blocks: Vec<_> = big.iter().map(|(sum, text)| (*sum, text.as_bytes())).collect();
-    let text = scene.write();
-    room(
-        path,
-        (text.len() + big.iter().map(|(_, text)| text.len() / 4).sum::<usize>()) as u64,
-    )
-    .map_err(not_saved)?;
-    data::write(&data::folder(path), &blocks).map_err(not_saved)?;
-    step().map_err(not_saved)?;
-    if let Some(from) = how.from
-        && bricks(from) != bricks(path)
-        && bricks(from).is_dir()
-    {
-        bring(&bricks(from), &bricks(path)).map_err(not_saved)?;
-    }
-    let fresh = write_beside(path, &mut text.as_bytes()).map_err(not_saved)?;
-    let did = (|| {
-        if let Some(there) = &there {
-            keep_original(path, there)?;
-            keep_older(path, how.older)?;
-        }
-        swap_in(&fresh, path)
-    })();
-    if did.is_err() {
-        let _ = fs::remove_file(&fresh);
-    }
-    did.map_err(not_saved)
+    Ok(there)
 }
 
 /// The kept files of before, the newest first.
@@ -125,7 +140,7 @@ pub fn older(path: &Path) -> Vec<PathBuf> {
         return vec![];
     };
     let all = around.filter_map(|e| Some(e.ok()?.path()));
-    let kept = all.filter(|p| shown(p) != name && data::own_name(p) == own && p.is_file());
+    let kept = all.filter(|p| shown(p) != name && data::is_name(&data::own_name(p), &own) && p.is_file());
     let when = |p: &PathBuf| fs::metadata(p).and_then(|m| m.modified()).ok();
     let mut kept: Vec<_> = kept.map(|p| (when(&p), p)).collect();
     kept.sort_by(|a, b| b.cmp(a));
@@ -253,7 +268,7 @@ fn bring(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// What a file says about itself.
-struct Header {
+pub(crate) struct Header {
     version: i64,
     /// Written by an Orrastra that knows no more than this one.
     ours: bool,
@@ -302,24 +317,86 @@ fn keep_original(path: &Path, there: &Header) -> Result<()> {
     write_whole(&kept.expect("one is free"), &mut File::open(path)?)
 }
 
-/// Moves the kept files on by one, and keeps the one that is there as the first. Those beyond the count go.
-fn keep_older(path: &Path, many: usize) -> Result<()> {
-    let name = |n: usize| path.with_file_name(format!("{}{n}", shown(path)));
-    if many == 0 {
-        return Ok(());
+/// The kept files, moved on by one to make room for the one that is about to be replaced. At every moment all of them are there
+/// under some name, and a save that fails puts them back.
+struct Older {
+    /// The numbers that were moved on by one, the highest first.
+    moved: Vec<usize>,
+    /// The file as it is now has the first number too.
+    made: bool,
+    /// The one that goes once the save is done, and its number.
+    last: Option<(PathBuf, usize)>,
+}
+
+impl Older {
+    fn keep(path: &Path, many: usize) -> Result<Older> {
+        let mut older = Older {
+            moved: vec![],
+            made: false,
+            last: None,
+        };
+        if many > 0
+            && let Err(e) = older.make_room(path, many)
+        {
+            older.back(path);
+            return Err(e);
+        }
+        Ok(older)
     }
-    // up to the first gap: those behind it can stay where they are
-    let first = (1..=many).find(|n| !name(*n).exists()).unwrap_or(many);
-    if name(first).exists() {
-        fs::remove_file(name(first))?; // the oldest
-    }
-    for n in (1..first).rev() {
+
+    fn make_room(&mut self, path: &Path, many: usize) -> Result<()> {
+        // those behind a gap can stay where they are
+        let first = (1..=many).find(|n| !kept(path, *n).exists()).unwrap_or(many);
+        if kept(path, first).exists() {
+            self.last = Some((link(&kept(path, first), &aside(path, 1))?, first));
+        }
+        for n in (1..first).rev() {
+            step()?;
+            fs::rename(kept(path, n), kept(path, n + 1))?;
+            self.moved.push(n);
+        }
         step()?;
-        fs::rename(name(n), name(n + 1))?;
+        let now = link(path, &aside(path, 2))?;
+        step()?;
+        fs::rename(now, kept(path, 1))?;
+        self.made = true;
+        step()
     }
-    step()?;
-    fs::hard_link(path, name(1)).or_else(|_| fs::copy(path, name(1)).map(drop))?; // some disks have no links
-    step()
+
+    /// As it was. Nothing more can be done where that fails: the files are there, one number on.
+    fn back(self, path: &Path) {
+        let _ = fs::remove_file(aside(path, 2));
+        if self.made && self.last.as_ref().is_none_or(|(_, n)| *n > 1) {
+            let _ = fs::remove_file(kept(path, 1));
+        }
+        for n in self.moved.into_iter().rev() {
+            let _ = fs::rename(kept(path, n + 1), kept(path, n));
+        }
+        if let Some((last, n)) = self.last {
+            let _ = fs::rename(&last, kept(path, n));
+            let _ = fs::remove_file(last); // still there when both names were one file
+        }
+    }
+
+    fn done(self) {
+        self.last.into_iter().for_each(|(last, _)| drop(fs::remove_file(last)));
+    }
+}
+
+fn kept(path: &Path, number: usize) -> PathBuf {
+    path.with_file_name(format!("{}{number}", shown(path)))
+}
+
+/// A name beside a file that [`sweep`] knows.
+fn aside(path: &Path, number: u32) -> PathBuf {
+    path.with_file_name(format!(".{}.{number}0{}", shown(path), std::process::id()))
+}
+
+/// The same file under another name, or a copy where a disk has no links.
+fn link(from: &Path, to: &Path) -> Result<PathBuf> {
+    let _ = fs::remove_file(to); // from a save that was killed
+    fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(drop))?;
+    Ok(to.to_owned())
 }
 
 /// Writes beside the place, then moves it there, so a crash or a full disk never leaves half a file.
@@ -444,15 +521,18 @@ mod tests {
                 eprintln!("{p}")
             }
         }));
-        let how = How { from: None, older: 2 };
-        for kills in [true, false] {
+        for (kills, older_ones) in [(true, 2), (false, 2), (true, 1), (false, 1)] {
+            let how = How {
+                from: None,
+                older: older_ones,
+            };
             for stop in 0.. {
                 let folder = tempfile::tempdir().unwrap();
                 let path = folder.path().join("shot.orrastra");
                 let all = ['1', '2', '3', '4'].map(scene);
-                all[..3].iter().for_each(|s| save(s, &path, how).unwrap());
+                all[..3].iter().for_each(|s| drop(save(s, &path, how).unwrap()));
                 LEFT.set((stop, kills));
-                let did = std::panic::catch_unwind(|| save(&all[3], &path, how));
+                let did = std::panic::catch_unwind(|| save(&all[3], &path, how).map(drop));
                 LEFT.set((usize::MAX, false));
                 let went_well = matches!(did, Ok(Ok(())));
                 if let Ok(Err(e)) = &did {
@@ -476,7 +556,14 @@ mod tests {
                     "step {stop}: {now:?}"
                 );
                 let kept: Vec<_> = older(&path).iter().map(|p| read(p)).collect();
-                assert!(kept.contains(&Some('2')), "step {stop}: {kept:?}");
+                let before = if went_well { '3' } else { '2' };
+                // killed right before the new one is there, the only kept one can be the same as the file
+                let same = kills && older_ones == 1 && kept == [Some('3')];
+                assert!(kept.contains(&Some(before)) || same, "step {stop}: {kept:?}");
+                if !went_well && !kills {
+                    let right = [Some('2'), Some('1')];
+                    assert_eq!(kept, right[..older_ones], "step {stop}: as it was");
+                }
                 save(&all[3], &path, how).unwrap();
                 assert_eq!(read(&path), Some('4'), "and it can be saved again");
                 if went_well {
