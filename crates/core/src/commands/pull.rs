@@ -640,9 +640,25 @@ impl Points {
         if far == 0.0 || most >= 1.0 {
             return false;
         }
-        for (at, (was, by)) in self.at.iter_mut().zip(was.iter().zip(&goes)) {
-            *at = [0, 1].map(|k| was[k] + by[k] * most.max(0.0));
+        let there = |t: f64| -> Vec<[f64; 2]> {
+            let all = was.iter().zip(&goes);
+            all.map(|(was, by)| [0, 1].map(|k| was[k] + by[k] * t)).collect()
+        };
+        // coming in at a slant, less than that is left between them
+        let (mut fits, mut most) = (0.0, most.max(0.0));
+        let enough = APART.min(narrowest(was));
+        if narrowest(&there(most)) < enough {
+            for _ in 0..40 {
+                let half = 0.5 * (fits + most);
+                *(if narrowest(&there(half)) < enough {
+                    &mut most
+                } else {
+                    &mut fits
+                }) = half;
+            }
+            most = fits;
         }
+        self.at = there(most);
         true
     }
 
@@ -673,6 +689,30 @@ fn crosses(at: &[[f64; 2]]) -> bool {
     (0..at.len()).any(|i| (0..i).any(|j| apart(side(i), side(j)) && apart(side(j), side(i))))
 }
 
+/// The smallest gap between a point of an outline and a side that doesn't end there.
+fn narrowest(at: &[[f64; 2]]) -> f64 {
+    let n = at.len();
+    let gaps = (0..n).flat_map(|i| {
+        let j = (i + 1) % n;
+        let others = (0..n).filter(move |k| *k != i && *k != j);
+        others.map(move |k| off_side(at[i], at[j], at[k]))
+    });
+    gaps.fold(f64::INFINITY, f64::min)
+}
+
+/// How far a point lies from the side between two others.
+fn off_side(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+    let (side, to) = (less(b, a), less(p, a));
+    let long = dot(side, side);
+    let part = if long > 0.0 {
+        (dot(to, side) / long).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let off = less(to, side.map(|x| x * part));
+    libm::hypot(off[0], off[1])
+}
+
 /// When the third point first comes onto the side between the other two, where each goes evenly: 1 is the end of the way.
 fn meets(at: [[f64; 2]; 3], goes: [[f64; 2]; 3]) -> f64 {
     let when = |t: f64| std::array::from_fn::<_, 3, _>(|i| [0, 1].map(|k| at[i][k] + t * goes[i][k]));
@@ -692,15 +732,7 @@ fn meets(at: [[f64; 2]; 3], goes: [[f64; 2]; 3]) -> f64 {
     }
     let on = |t: &f64| {
         let [a, b, p] = when(*t);
-        let (side, to) = (less(b, a), less(p, a));
-        let long = dot(side, side);
-        let part = if long > 0.0 {
-            (dot(to, side) / long).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let off = less(to, side.map(|x| x * part));
-        libm::hypot(off[0], off[1]) < 1e-7
+        off_side(a, b, p) < 1e-7
     };
     let all = times.into_iter().filter(|t| *t > 0.0 && *t < f64::INFINITY && on(t));
     all.fold(f64::INFINITY, f64::min)

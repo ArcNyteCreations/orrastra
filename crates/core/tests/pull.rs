@@ -555,7 +555,13 @@ fn an_outline_never_goes_through_itself() {
                 for i in 0..n {
                     let (a, b) = (now[i], now[(i + 1) % n]);
                     let long = (b[0] - a[0]).hypot(b[1] - a[1]);
-                    assert!(long > 1e-4, "{points} {name} {pull:?}: a side is gone, {now:?}");
+                    assert!(long > 0.99e-3, "{points} {name} {pull:?}: a side is gone, {now:?}");
+                    for p in (0..n).filter(|p| *p != i && *p != (i + 1) % n).map(|p| now[p]) {
+                        let part = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (long * long);
+                        let on = [0, 1].map(|k| a[k] + part.clamp(0.0, 1.0) * (b[k] - a[k]));
+                        let gap = (p[0] - on[0]).hypot(p[1] - on[1]);
+                        assert!(gap > 0.99e-3, "{points} {name} {pull:?}: {gap} left, {now:?}");
+                    }
                     for j in 0..n {
                         let (c, d) = (now[j], now[(j + 1) % n]);
                         let crosses = turn(a, b, c) * turn(a, b, d) < 0.0 && turn(c, d, a) * turn(c, d, b) < 0.0;
