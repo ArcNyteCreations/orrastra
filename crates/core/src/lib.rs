@@ -64,7 +64,7 @@ pub use look::{
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
-pub use orrastra_store::size;
+pub use orrastra_store::{CardMemory, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
 pub use performance::{Average, Load, PerformanceLog};
 pub use practice::hall;

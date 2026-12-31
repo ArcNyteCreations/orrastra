@@ -962,17 +962,31 @@ impl Inside {
         if surfaces.lack(&parts, finer) {
             let urgency = if finer { Urgency::View } else { Urgency::Hand };
             let next = (surfaces.number + 1, 0, 0);
+            let bench = engine.clone();
             self.surfaces
                 .keep_up_at(urgency, &self.desk, "Surfaces", next, move |old, job| {
-                    old.more(&parts, job)
+                    old.more(&parts, &bench.bench(job))
                 });
+        }
+        if !ui.held(Button::Left) && surfaces.has_unkept() {
+            const REST: Duration = Duration::from_secs(2); // a drag makes a lot that is gone at once
+            let left = REST.saturating_sub(self.clock.asked.elapsed());
+            if left.is_zero() {
+                let (of, surfaces) = (engine.clone(), surfaces.clone());
+                let work = move |job: &Arc<Job>| surfaces.keep(&of.bench(job));
+                let jobs = self.desk.jobs();
+                jobs.start("keep levels", "Keeping results", Urgency::Ahead, work, |_| {});
+            } else {
+                ui.again(left.as_secs_f64());
+            }
         }
         let (version, shown) = (
             self.parts_version(version.1, surfaces.number, held == Some(Duration::ZERO)),
             self.shown_version(),
         );
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            Parts::of(&scene, shown, time, &engine.results("view"), &surfaces, old, Some(job))
+            let results = engine.results("view");
+            Parts::of(&scene, shown, time, &results, &surfaces, old, &engine.bench(job))
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();

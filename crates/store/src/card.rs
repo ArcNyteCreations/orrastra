@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! How much memory of the graphics card the 3D views may take, and what they have.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// The memory of the graphics card, shared by those who draw the 3D view: each window has one of its own.
+pub struct CardMemory {
+    /// 0: what the card can spare.
+    limit: AtomicU64,
+    /// By the number of who draws.
+    uses: Mutex<Vec<(u64, CardUse)>>,
+}
+
+/// What the 3D view has of the memory of the graphics card.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CardUse {
+    pub taken: u64,
+    pub most: u64,
+    /// How many times farther from the real shapes the picture is than it would be with more memory. 0 or 1: not at all.
+    pub coarse: f64,
+    /// So many things are not drawn, because not even their plainest shape found room.
+    pub left_out: usize,
+}
+
+/// The place of one who draws among those who share the card. Dropped, it gives its share back.
+pub struct CardShare {
+    of: Arc<CardMemory>,
+    number: u64,
+}
+
+impl CardMemory {
+    /// With so many bytes at most. 0: what the card can spare.
+    pub fn new(limit: u64) -> Arc<CardMemory> {
+        Arc::new(CardMemory {
+            limit: limit.into(),
+            uses: Mutex::default(),
+        })
+    }
+
+    /// Sets how much all may have together. They follow within a second, once they draw.
+    pub fn limit(&self, limit: u64) {
+        self.limit.store(limit, Ordering::Relaxed);
+    }
+
+    /// For one who draws the 3D view.
+    pub fn share(self: &Arc<CardMemory>) -> CardShare {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        let (of, number) = (self.clone(), NUMBER.fetch_add(1, Ordering::Relaxed));
+        of.uses().push((number, CardUse::default()));
+        CardShare { of, number }
+    }
+
+    /// What all have together, and how the worst of them does with it.
+    pub fn use_now(&self) -> CardUse {
+        let add = |a: CardUse, (_, b): &(u64, CardUse)| CardUse {
+            taken: a.taken + b.taken,
+            most: a.most + b.most,
+            coarse: a.coarse.max(b.coarse),
+            left_out: a.left_out + b.left_out,
+        };
+        self.uses().iter().fold(CardUse::default(), add)
+    }
+
+    fn uses(&self) -> MutexGuard<'_, Vec<(u64, CardUse)>> {
+        self.uses.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl CardShare {
+    /// How many bytes one may have, when so many are free on the card.
+    pub fn most(&self, free: u64) -> u64 {
+        /// The rest is for pictures, for textures, and for other programs that begin.
+        const SHARE: f64 = 0.75;
+        /// So much is asked for whatever the driver says.
+        const LEAST: u64 = 64 << 20;
+        let uses = self.of.uses();
+        let all = free + uses.iter().map(|(_, u)| u.taken).sum::<u64>();
+        let all = ((all as f64 * SHARE) as u64).max(LEAST);
+        let all = match self.of.limit.load(Ordering::Relaxed) {
+            0 => all,
+            limit => all.min(limit),
+        };
+        all / uses.len().max(1) as u64
+    }
+
+    /// Tells what one has now.
+    pub fn say(&self, now: CardUse) {
+        if let Some((_, was)) = self.of.uses().iter_mut().find(|(n, _)| *n == self.number) {
+            *was = now;
+        }
+    }
+}
+
+impl Drop for CardShare {
+    fn drop(&mut self) {
+        self.of.uses().retain(|(n, _)| *n != self.number);
+    }
+}

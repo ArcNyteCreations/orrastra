@@ -549,9 +549,35 @@ fn everything_is_drawn_also_in_a_tiny_window() {
 #[test]
 fn a_view_that_rests_is_sharp() {
     let mut s = Stage::new();
+    s.hall();
+    rests_sharp(s);
+    // many copies, of which a view that moves shows fewer and larger ones
+    let file = std::env::temp_dir().join(format!("orrastra-crowd-{}.orrastra", std::process::id()));
+    std::fs::write(
+        &file,
+        r#"{"graph": {
+            "nodes": {"box": {"type": "box_mesh", "params": {"size": [0.05, 0.05, 0.05]}},
+                "places": {"type": "grid", "params": {"size": [30, 30, 0], "rows": 90, "columns": 90}},
+                "crowd": {"type": "instance_on_points", "params": {"random_size": 0.5}}},
+            "links": [{"from": "places", "out": "geometry", "to": "crowd", "in": "points"},
+                {"from": "box", "out": "geometry", "to": "crowd", "in": "things"}],
+            "objects": {"crowd": {"node": "crowd"}}}}"#,
+    )
+    .unwrap();
+    let mut s = Stage::new();
+    s.window
+        .desk()
+        .run("load_scene", [("path", file.to_str().unwrap().into())]);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.window.look().view_mut().camera.distance = 70.0;
+    s.until(|_| true);
+    std::fs::remove_file(file).unwrap();
+    rests_sharp(s);
+}
+
+fn rests_sharp(mut s: Stage) {
     s.size = [800.0, 450.0]; // small, as it is drawn many times
     let mut camera = Camera::new(&s);
-    s.hall();
     let middle = |pixels: Vec<u8>| -> Vec<u8> {
         let row = |y: usize| pixels[(y * 800 + 100) * 4..][..300 * 4].to_vec();
         (150..300).flat_map(row).collect()

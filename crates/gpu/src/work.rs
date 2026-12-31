@@ -22,15 +22,18 @@ pub struct Turns {
     next: usize,
 }
 
+/// Buffers that are written anew each turn, and how full each is.
+type Fresh = Vec<(Buffer, u64)>;
+
 struct Turn {
     card: Arc<Card>,
     pool: vk::CommandPool,
     first: vk::CommandBuffer,
     commands: vk::CommandBuffer,
     clock: vk::QueryPool,
-    marks: Vec<&'static str>,  // what each time taken stands for
-    number: Option<u64>,       // while the card may be busy with it
-    fresh: Vec<(Buffer, u64)>, // written anew each turn, and how full each is
+    marks: Vec<&'static str>, // what each time taken stands for
+    number: Option<u64>,      // while the card may be busy with it
+    fresh: Fresh,             // read by programs
 }
 
 impl Turns {
@@ -149,10 +152,9 @@ impl Turn {
     fn start(&mut self) -> Result<()> {
         let d = &self.card.device;
         // A buffer that was too small has a bigger one behind it; only that one is kept.
-        self.fresh.drain(..self.fresh.len().saturating_sub(1));
-        if let Some((_, full)) = self.fresh.last_mut() {
-            *full = 0;
-        }
+        let all = &mut self.fresh;
+        all.drain(..all.len().saturating_sub(1));
+        all.iter_mut().for_each(|(_, full)| *full = 0);
         self.marks.clear();
         self.number = Some(self.card.begin());
         // SAFETY: the card is done with everything of this turn.
@@ -240,18 +242,21 @@ impl Work<'_> {
     pub fn put<T: Pod>(&mut self, what: &[T]) -> Result<u64> {
         let bytes: &[u8] = bytemuck::cast_slice(what);
         let turn = &mut *self.turn;
-        let need = bytes.len() as u64;
-        let room = |(b, full): &(Buffer, u64)| b.bytes() - full >= need;
-        if !turn.fresh.last().is_some_and(room) {
-            let size = turn.fresh.last().map_or(0, |(b, _)| b.bytes() * 2);
-            let size = size.max(need).max(1 << 16).next_power_of_two();
-            turn.fresh.push((Buffer::new(&turn.card, size, Memory::Write)?, 0));
-        }
-        let (buffer, full) = turn.fresh.last_mut().expect("just made");
-        let at = *full;
-        buffer.write(at, bytes);
-        *full = (at + need).next_multiple_of(16).min(buffer.bytes());
+        make_room(&turn.card, &mut turn.fresh, bytes.len() as u64, Memory::Write)?;
+        let (buffer, at) = lay(&mut turn.fresh, bytes);
         Ok(buffer.address() + at)
+    }
+
+    /// Copies many things from one buffer: where in it, the buffer each goes to, where in that, and how many bytes. One after the
+    /// other with [`Work::copy`], the card would wait for each.
+    ///
+    /// # Panics
+    /// When something doesn't fit.
+    pub fn bring<'b>(&mut self, from: &Buffer, all: impl IntoIterator<Item = (u64, &'b Buffer, u64, u64)>) {
+        for (from_at, to, to_at, bytes) in all {
+            self.copy_only(from, from_at, to, to_at, bytes);
+        }
+        self.settle();
     }
 
     /// Runs a compute program `groups` times. `told` is what it reads as its push constant.
@@ -336,6 +341,11 @@ impl Work<'_> {
     /// # Panics
     /// When they don't fit.
     pub fn copy(&mut self, from: &Buffer, from_at: u64, to: &Buffer, to_at: u64, bytes: u64) {
+        self.copy_only(from, from_at, to, to_at, bytes);
+        self.settle();
+    }
+
+    fn copy_only(&mut self, from: &Buffer, from_at: u64, to: &Buffer, to_at: u64, bytes: u64) {
         assert!(fits(from_at, bytes, from.bytes()) && fits(to_at, bytes, to.bytes()));
         if bytes == 0 {
             return;
@@ -349,7 +359,6 @@ impl Work<'_> {
             let (d, c) = (&self.turn.card.device, self.turn.commands);
             d.cmd_copy_buffer(c, from.buffer, to.buffer, &what);
         }
-        self.settle();
     }
 
     /// Fills part of an image with pixels from a buffer, row by row.
@@ -449,6 +458,25 @@ impl Work<'_> {
             self.turn.card.device.cmd_pipeline_barrier2(self.turn.commands, &info);
         }
     }
+}
+
+/// Sees that so much more fits in the last of these buffers.
+fn make_room(card: &Arc<Card>, all: &mut Fresh, need: u64, memory: Memory) -> Result<()> {
+    if !all.last().is_some_and(|(b, full)| b.bytes() - full >= need) {
+        let size = all.last().map_or(0, |(b, _)| b.bytes() * 2);
+        let size = size.max(need).max(1 << 16).next_power_of_two();
+        all.push((Buffer::new(card, size, memory)?, 0));
+    }
+    Ok(())
+}
+
+/// Puts bytes into the last of these buffers. Gives it, and where they are in it.
+fn lay<'b>(all: &'b mut Fresh, bytes: &[u8]) -> (&'b Buffer, u64) {
+    let (buffer, full) = all.last_mut().expect("someone made room");
+    let at = *full;
+    buffer.write(at, bytes);
+    *full = (at + bytes.len() as u64).next_multiple_of(16).min(buffer.bytes());
+    (buffer, at)
 }
 
 impl Drop for Work<'_> {

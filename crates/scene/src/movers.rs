@@ -9,7 +9,8 @@ use crate::{Map, Name, Object, Scene};
 
 impl Scene {
     /// Every object that is not the same at every frame: by its own keys and expressions, or by what it goes along with. In doubt
-    /// an object is among them.
+    /// an object is among them. For the settings of nodes, [`crate::motion::still_frames`] and those like it say when they stand still: what
+    /// is new and changes with time belongs in one of the two.
     pub fn movers(&self) -> HashSet<Name> {
         let mut movers = HashSet::new();
         // by what an object goes by: those that do. Most of a scene goes by nothing

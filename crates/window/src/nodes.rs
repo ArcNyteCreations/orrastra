@@ -734,10 +734,11 @@ impl Inside {
             Infos::of(&results.scene, &results, &shown, &units, old, job)
         });
         if cards.iter().any(|c| c.picture) {
+            let beside = self.surfaces.get();
             self.nodes
                 .pictures
                 .keep_up(&self.desk, "Pictures", version, move |old, job| {
-                    Pictures::of(&engine.results("cards"), &cards, old, job)
+                    Pictures::of(&engine.results("cards"), &cards, &beside, old, &engine.bench(job))
                 });
         }
     }

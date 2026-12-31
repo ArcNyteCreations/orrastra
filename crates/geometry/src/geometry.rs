@@ -136,7 +136,7 @@ impl Geometry {
     }
 
     /// The box around its points, whatever they stand for.
-    pub(crate) fn bounds_of_points(&self, bench: &Bench) -> Result<Option<[[f32; 3]; 2]>> {
+    pub fn bounds_of_points(&self, bench: &Bench) -> Result<Option<[[f32; 3]; 2]>> {
         let place = self.points.get("P").expect("points have a place").clone();
         let boxes = bench.job.share(place.blocks().len(), move |i| {
             place.block(i, |rows: &[f32]| {

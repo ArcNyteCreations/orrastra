@@ -40,6 +40,7 @@ pub struct Card {
     pub(crate) most: u32,         // the longest side an image may have
     pub(crate) groups: [u32; 3],  // the most groups of one compute step
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
+    says_room: bool,              // its driver tells how much memory is free
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
     pub(crate) kept: Kept,
@@ -128,6 +129,7 @@ impl Card {
             lets_go,
             tells,
             ticks,
+            says_room,
         }) = found
         else {
             bail!("Orrastra needs a graphics card with Vulkan 1.3. Install the newest driver for your graphics card");
@@ -145,6 +147,9 @@ impl Card {
         let tells = tells && !vulkan.plain;
         if tells {
             extensions.extend([khr::present_id::NAME, khr::present_wait::NAME].map(CStr::as_ptr));
+        }
+        if says_room {
+            extensions.push(ext::memory_budget::NAME.as_ptr());
         }
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
@@ -207,6 +212,7 @@ impl Card {
             most: is.limits.max_image_dimension2_d,
             groups: is.limits.max_compute_work_group_count,
             tick: ticks.then_some(is.limits.timestamp_period),
+            says_room,
             memory: Mutex::new(Some(memory)),
             table,
             kept: Kept::default(),
@@ -382,6 +388,28 @@ impl Card {
         self.clear();
         let memory = lock(&self.memory);
         memory.as_ref().map_or(0, |m| m.generate_report().total_allocated_bytes)
+    }
+
+    /// Bytes that still fit on the card, as its driver sees it: it knows what other programs hold. Without such a driver, what is
+    /// left when nobody else has any.
+    pub fn memory_free(&self) -> u64 {
+        let mut now = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+        let mut all = vk::PhysicalDeviceMemoryProperties2::default();
+        if self.says_room {
+            all = all.push_next(&mut now);
+        }
+        // SAFETY: only asks; the driver has the extension when `now` is asked for.
+        unsafe { (self.vulkan.instance).get_physical_device_memory_properties2(self.physical, &mut all) };
+        let heaps = all.memory_properties.memory_heaps_as_slice().to_vec();
+        let own = heaps.iter().enumerate();
+        let own = own.filter(|(_, heap)| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL));
+        let Some((i, heap)) = own.max_by_key(|(_, heap)| heap.size) else {
+            return 0;
+        };
+        match self.says_room {
+            true => now.heap_budget[i].min(heap.size).saturating_sub(now.heap_usage[i]),
+            false => heap.size.saturating_sub(self.memory_used()),
+        }
     }
 
     /// An image that was just made, to be brought into its layout before the next work starts.
@@ -727,6 +755,7 @@ struct Found {
     lets_go: bool,
     tells: bool,
     ticks: bool,
+    says_room: bool,
 }
 
 type Features = (
@@ -856,6 +885,7 @@ fn best(instance: &ash::Instance, shows: bool, wanted: &str) -> Result<(Option<F
                 lets_go: shows && has(ext::swapchain_maintenance1::NAME),
                 tells: known && numbers.present_id == vk::TRUE && waits.present_wait == vk::TRUE,
                 ticks: families[family].timestamp_valid_bits > 0,
+                says_room: has(ext::memory_budget::NAME),
             });
         }
     }

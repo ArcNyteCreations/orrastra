@@ -11,6 +11,12 @@ use crate::{Desk, Folders, Job, Preferences, Urgency};
 
 pub use orrastra_store::Use;
 
+/// For every program that uses this crate. Results are large and come and go many times a second: the allocator of Windows gives each
+/// back to the system and asks for it anew, and all workers wait for each other there. This one keeps some for the next, see
+/// [`tidy`].
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const GB: f64 = (1u64 << 30) as f64;
 
 /// Half the memory of this PC, in GB. That much results may take until the person sets something else.
@@ -22,6 +28,11 @@ pub(crate) fn usual_memory() -> f64 {
 pub(crate) fn limits(of: &Preferences) -> [u64; 2] {
     let [hold, disk] = ["memory_limit", "disk_limit"].map(|id| (of.number(id) * GB) as u64);
     [hold.min(memory()), disk]
+}
+
+/// How many bytes of the graphics card's memory the 3D view may take. 0: what the card can spare.
+pub(crate) fn card_limit(of: &Preferences) -> u64 {
+    (of.number("card_limit") * GB) as u64
 }
 
 /// Where results stay for the next time.
@@ -41,6 +52,22 @@ pub(crate) fn open(folders: Option<&Folders>, preferences: &Preferences) -> Stor
     let results = folders.map(results).unwrap_or_else(passing_folder);
     let [hold, disk] = limits(preferences);
     Store::new(results, folders.is_some(), &Budget::new(hold), disk, drive)
+}
+
+/// Gives memory that is free back to the system, as long as `goes_on`: soon after nothing more comes free, and while work goes on
+/// each time that a small part of the budget did.
+pub(crate) fn tidy(budget: &Budget, goes_on: impl Fn() -> bool) {
+    const LOOKS: Duration = Duration::from_millis(100);
+    let (mut last, mut tidied) = (0, 0);
+    while goes_on() {
+        std::thread::sleep(LOOKS);
+        let now = budget.gone();
+        if now != tidied && (now == last || now - tidied > budget.most() / 8) {
+            mimalloc::collect(true);
+            tidied = now;
+        }
+        last = now;
+    }
 }
 
 impl Desk {
@@ -66,6 +93,7 @@ impl Desk {
     /// Has the limits of the newest preferences hold, if they are others than before. It waits until they rest for a moment, or
     /// a drag past little would empty the memory.
     pub(crate) fn follow_limits(&self, before: &Preferences) {
+        self.card_memory().limit(card_limit(&self.preferences()));
         if limits(before) == limits(&self.preferences()) {
             return;
         }
