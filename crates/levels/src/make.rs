@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_geometry::copies::{Copy, DEEPEST, LOST, Turn, for_normals, turned, volume};
-use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Geometry};
-use orrastra_store::{Block, Bytes, Store};
+use orrastra_geometry::{Bench, Column, ColumnKind, Geometry, Reader};
+use orrastra_store::{Block, Store};
 
 use crate::record;
 use crate::soup::{KINDS, MeshPoint, Soup, V3, morton, sub};
@@ -31,6 +31,8 @@ const WIDE: usize = 4;
 const LONG: Duration = Duration::from_millis(200);
 /// Of more copies than this it is not kept in which order they lie, as each block of them is then read by too many others.
 const ORDERED: u64 = 1 << 23;
+/// About so many bytes a worker holds while it makes the patches of a heap.
+const HOLDS: u64 = 24 << 20;
 /// So many orders are known at most.
 const ORDERS: usize = 4;
 
@@ -322,49 +324,6 @@ impl Levels {
     }
 }
 
-/// Reads rows here and there in a column, and has the last few blocks at hand.
-struct Reader<'a> {
-    column: &'a Column,
-    cuts: &'a Cuts,
-    held: Vec<(usize, u64, Arc<Bytes>)>,
-    last: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn new(column: &'a Column, cuts: &'a Cuts) -> Reader<'a> {
-        Reader {
-            column,
-            cuts,
-            held: vec![],
-            last: 0,
-        }
-    }
-
-    fn row<T: Pod>(&mut self, row: u64) -> Result<T> {
-        let size = size_of::<T>();
-        let there = |(_, first, bytes): &(usize, u64, Arc<Bytes>)| {
-            let at = usize::try_from(row.checked_sub(*first)?).ok()? * size;
-            bytes.get(at..at + size).map(|b| *bytemuck::from_bytes(b))
-        };
-        if let Some(found) = self.held.get(self.last).and_then(there) {
-            return Ok(found);
-        }
-        if let Some(i) = self.held.iter().position(|held| there(held).is_some()) {
-            self.last = i;
-        } else {
-            ensure!(row < self.cuts.rows(), "a face goes through a point that isn't there");
-            let block = self.cuts.block_of(row);
-            let held = (block, self.cuts.of(block).start, self.column.blocks()[block].read()?);
-            if self.held.len() >= 16 {
-                self.held.remove(0);
-            }
-            self.held.push(held);
-            self.last = self.held.len() - 1;
-        }
-        there(&self.held[self.last]).context("a row that isn't there")
-    }
-}
-
 /// The faces and curves of a geometry, block by block.
 #[derive(Clone)]
 struct Faces {
@@ -527,7 +486,7 @@ where
     })?;
     let (heaps, job) = (Arc::new(heaps), bench.job.clone());
     let is_part = heaps.len() > 1;
-    let roots = bench.job.share(heaps.len(), move |i| {
+    let roots = bench.job.share_holding(HOLDS, heaps.len(), move |i| {
         let grown = grown::<N>(&store, read(&heaps[i])?, is_part, &|| job.check())?;
         Ok((grown.node, vec![])) // of thousands, the meshes would be too much
     })?;
@@ -1089,7 +1048,7 @@ impl Maker {
         if (HEAP + 1..=ORDERED).contains(&geometry.points.many()) {
             let order = self.order(bench, geometry, bounds)?;
             let (of, heaps) = (geometry.clone(), order.clone());
-            let roots = bench.job.share(order.len(), move |i| {
+            let roots = bench.job.share_holding(HOLDS, order.len(), move |i| {
                 let bytes = heaps[i].read()?;
                 let rows: &[u64] = bytemuck::cast_slice(&bytes);
                 let all = from.placed(&of, rows)?;
@@ -1124,7 +1083,7 @@ impl Maker {
         // enough of them to keep all threads busy, for a hand that drags
         let most = (geometry.points.many() / 64).clamp(16 * COPIES as u64, HEAP);
         let heaps: Arc<Vec<Heap>> = Arc::new(heaps(bench, blocks, bounds, most, each)?);
-        let roots = bench.job.share(heaps.len(), move |i| {
+        let roots = bench.job.share_holding(HOLDS, heaps.len(), move |i| {
             let grown = from.grown(&read(&heaps[i])?, &check)?;
             Ok(grown.map(|grown| (grown.node, grown.crowd)))
         })?;
@@ -1166,7 +1125,7 @@ impl Maker {
         let most = (points.many() / 64).clamp(16 * COPIES as u64, HEAP);
         let heaps = heaps(bench, points.cuts.blocks(), bounds, most, each)?;
         let store = bench.store.clone();
-        let order = bench.job.share(heaps.len(), move |i| {
+        let order = bench.job.share_holding(HOLDS, heaps.len(), move |i| {
             let all: Vec<RowAt> = read(&heaps[i])?;
             let middles: Vec<V3> = all.iter().map(|one| one.place).collect();
             let mut order: Vec<u32> = (0..all.len() as u32).collect();

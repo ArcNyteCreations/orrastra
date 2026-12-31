@@ -21,7 +21,7 @@ const VELOCITY: &str = "velocity";
 /// Copies of copies of copies: more levels than this stay as they are.
 pub const DEEPEST: usize = 16;
 /// The most points that copies may become. Past that they would fill the disk before anyone could stop it.
-const MOST: u64 = 1_000_000_000;
+pub const MOST: u64 = 1_000_000_000;
 
 /// How something is turned and sized: the rows of a matrix.
 pub type Turn = [Vector; 3];

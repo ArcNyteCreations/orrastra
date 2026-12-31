@@ -604,8 +604,14 @@ impl Desk {
         };
         let mine = desk.clone();
         std::thread::spawn(move || drops.into_iter().for_each(drop));
-        let (budget, still) = (desk.store().budget().clone(), Arc::downgrade(&desk.shared));
-        std::thread::spawn(move || crate::memory::tidy(&budget, || still.strong_count() > 0));
+        let still = Arc::downgrade(&desk.shared);
+        std::thread::spawn(move || {
+            crate::memory::tidy(|| {
+                let shared = still.upgrade()?;
+                let undo = lock(&shared.history).bytes as u64;
+                Some((shared.store.clone(), undo))
+            })
+        });
         std::thread::Builder::new()
             .name("scene".into())
             .spawn(move || run(&mine, &from))

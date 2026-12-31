@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use anyhow::{Context, Result};
 
 pub use budget::{Budget, NoRoom, Share, TooMuch};
-pub use card::{CardMemory, CardShare, CardUse};
+pub use card::{CardMemory, CardShare, CardUse, Short};
 use disk::{Disk, Used};
 pub use pack_file::{PackFile, packs};
 use shelf::Kept;
@@ -271,7 +271,7 @@ impl Store {
     pub fn use_now(&self) -> Use {
         let budget = &self.0.budget;
         Use {
-            memory: budget.blocks() + budget.shares(),
+            memory: budget.held(),
             most_memory: budget.most(),
             disk: self.0.disk.used(),
             most_disk: self.0.disk.most(),

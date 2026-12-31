@@ -290,9 +290,43 @@ impl Job {
         count: usize,
         piece: impl Fn(usize) -> Result<T> + Send + Sync + 'static,
     ) -> Result<Vec<T>> {
+        self.share_among(self.workers.0.threads, count, piece)
+    }
+
+    /// The same for pieces that hold about so many bytes `each` while they are done. A share of the budget is taken for those that
+    /// are done at once, a quarter of all at most. Where there is less room, fewer threads do them, and one always does.
+    pub fn share_holding<T: Send + 'static>(
+        self: &Arc<Self>,
+        each: u64,
+        count: usize,
+        piece: impl Fn(usize) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<Vec<T>> {
+        let budget = self.workers.budget();
+        let most = usize::try_from(budget.most() / 4 / each.max(1)).unwrap_or(usize::MAX);
+        let mut threads = most.min(self.workers.0.threads).min(count);
+        let mut share = None;
+        while threads > 1 && share.is_none() {
+            share = budget.take(threads as u64 * each).ok();
+            if share.is_none() {
+                threads /= 2;
+            }
+        }
+        let did = self.share_among(threads.max(1), count, piece);
+        if share.take().is_some() {
+            self.workers.look_again();
+        }
+        did
+    }
+
+    fn share_among<T: Send + 'static>(
+        self: &Arc<Self>,
+        threads: usize,
+        count: usize,
+        piece: impl Fn(usize) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<Vec<T>> {
         self.did.store(0, Ordering::Relaxed);
         self.of.store(count, Ordering::Relaxed);
-        let helpers = (self.workers.0.threads - 1).min(count.saturating_sub(1));
+        let helpers = (threads - 1).min(count.saturating_sub(1));
         if helpers == 0 {
             let one = |i| {
                 self.check()?;

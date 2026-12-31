@@ -13,7 +13,7 @@ pub use orrastra_store::Use;
 
 /// For every program that uses this crate. Results are large and come and go many times a second: the allocator of Windows gives each
 /// back to the system and asks for it anew, and all workers wait for each other there. This one keeps some for the next, see
-/// [`tidy`].
+/// [`tidy`]. `.cargo/config.toml` says in which steps it gives memory out.
 #[global_allocator]
 static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -54,24 +54,44 @@ pub(crate) fn open(folders: Option<&Folders>, preferences: &Preferences) -> Stor
     Store::new(results, folders.is_some(), &Budget::new(hold), disk, drive)
 }
 
-/// Gives memory that is free back to the system, as long as `goes_on`: soon after nothing more comes free, and while work goes on
-/// each time that a small part of the budget did.
-pub(crate) fn tidy(budget: &Budget, goes_on: impl Fn() -> bool) {
+/// What the program holds of the memory of this PC, as the allocator knows it: with what is lost between the pieces and what it keeps
+/// for the next one, and without the driver of the graphics card.
+fn held() -> Option<u64> {
+    let says = mimalloc::stats_json()?;
+    let (_, says) = says.split_once("\"committed\"")?;
+    let (_, says) = says.split_once("\"current\":")?;
+    let digits = says.trim_start().split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse().ok()
+}
+
+/// Looks ten times a second what the program holds, so that the budget counts all of it and not only what blocks and shares know of.
+/// `look` gives the results and what the steps to undo hold, which has a limit of its own, or nothing when it is over. And gives
+/// memory that is free back to the system: soon after nothing more comes free, and before that each time that a small part of the
+/// budget did or the limit is reached.
+pub(crate) fn tidy(look: impl Fn() -> Option<(Store, u64)>) {
     const LOOKS: Duration = Duration::from_millis(100);
     let (mut last, mut tidied) = (0, 0);
-    while goes_on() {
+    loop {
         std::thread::sleep(LOOKS);
+        let Some((store, undo)) = look() else { return };
+        let budget = store.budget();
+        let own = || held().map(|held| held.saturating_sub(undo));
         let now = budget.gone();
-        if now != tidied && (now == last || now - tidied > budget.most() / 8) {
+        let is_full = || own().is_some_and(|own| own > budget.most());
+        if now != tidied && (now == last || now - tidied > budget.most() / 8 || is_full()) {
             mimalloc::collect(true);
             tidied = now;
         }
         last = now;
+        if let Some(own) = own() {
+            budget.say_held(own);
+            let _ = store.make_room(); // whoever makes the next block hears that the disk is full
+        }
     }
 }
 
 impl Desk {
-    /// What results and those who work on them use, and how much that may be.
+    /// What results, those who work on them and all else but the steps to undo use, and how much that may be.
     pub fn use_now(&self) -> Use {
         self.store().use_now()
     }
