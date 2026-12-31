@@ -416,22 +416,32 @@ fn a_shelled_piece_of_a_lattice_is_met() {
 /// A slot of 5 mm through a block of 60 m: a ray inside comes out there, not at the far side.
 #[test]
 fn a_ray_inside_comes_out_at_a_thin_slot() {
-    let slot = trials::block([0.0025, 40.0, 20.0]);
-    let gauge = Gauge::new(&trials::cut(trials::block([30.0; 3]), vec![slot]));
+    let slot = trials::block([0.0025, 60.0, 120.0]);
+    let cut = trials::cut(trials::block([30.0, 24.0, 36.0]), vec![slot]);
+    // the same surface a little further out, where a value is never quite what it was
+    let thicker = dice::shape(ShapeKind::Changed {
+        of: cut.clone(),
+        change: Change::Offset(0.0006),
+    });
     let mut bench = Bench::new();
-    let parts = bench.parts(std::slice::from_ref(&gauge)).remove(0).unwrap();
-    let (part, mut dice) = (&parts[0], Dice(9));
-    let rays: Vec<_> = (0..400)
-        .map(|_| {
-            let to = [0.0, dice.roll(-18.0, 18.0), dice.roll(-15.0, 15.0)];
-            let from = [-40.0, dice.roll(-18.0, 18.0), dice.roll(-15.0, 15.0)];
-            (part.ray(from, unit(sub(to, from))), from, unit(sub(to, from)))
-        })
-        .collect();
-    let hits = bench.meet(&rays.iter().map(|r| r.0.0).collect::<Vec<_>>());
-    for (hit, ((_, enter), from, way)) in hits.iter().zip(&rays) {
-        let x = from[0] + way[0] * (enter + f64::from(hit.out)) * part.unit();
-        assert!(x.abs() < 0.05, "comes out at {x}: {hit:?}");
+    let gauges = [Gauge::new(&cut), Gauge::new(&thicker)];
+    let parts = bench.parts(&gauges);
+    let mut dice = Dice(9);
+    for part in parts.iter().map(|p| &p.as_ref().unwrap()[0]) {
+        let rays: Vec<_> = (0..400)
+            .map(|_| {
+                let to = [0.0, dice.roll(-18.0, 18.0), dice.roll(-15.0, 15.0)];
+                let from = [-540.0, dice.roll(-18.0, 18.0), dice.roll(-15.0, 15.0)];
+                (part.ray(from, unit(sub(to, from))), from, unit(sub(to, from)))
+            })
+            .collect();
+        let hits = bench.meet(&rays.iter().map(|r| r.0.0).collect::<Vec<_>>());
+        let late = (hits.iter().zip(&rays))
+            .filter(|(hit, ((_, enter), from, way))| {
+                (from[0] + way[0] * (enter + f64::from(hit.out)) * part.unit()).abs() > 0.05
+            })
+            .count();
+        assert_eq!(late, 0, "of 400 rays leap over the slot");
     }
     assert_eq!(bench.card.mistakes(), 0);
 }
