@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the view shows, and what a click picks, are the same thing at the same place.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, hall as practice};
+use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
+use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
-use orrastra_nodes::{Time, Wrong};
-use orrastra_scene::{Action, Map, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, Parts, Region, Shown, Viewer};
+use orrastra_nodes::{Data, Time, Wrong};
+use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
+use orrastra_view::{Eye, Parts, Region, Shown, Surfaces, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
-    made_at(desk, scene, Time::first(scene), old)
+    made_at(desk, scene, Time::first(scene), old, true)
 }
 
-fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts) -> (Parts, usize) {
+/// At a moment, and with the first, rough meshes of its surfaces if not `finer`.
+fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool) -> (Parts, usize) {
     static VERSION: AtomicU64 = AtomicU64::new(1);
     let version = VERSION.fetch_add(1, Ordering::Relaxed);
     let engine = desk.engine();
@@ -27,10 +30,20 @@ fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts) -> (Parts, usize
     loop {
         let results = engine.results("view");
         if results.done && results.version == version {
-            return (
-                Parts::of(scene, time, &results, old, || Ok(())).unwrap(),
-                results.worked,
-            );
+            thread_local!(static LAST: RefCell<Arc<Surfaces>> = RefCell::default());
+            let mut surfaces = LAST.with_borrow(Arc::clone);
+            loop {
+                let parts = Parts::of(scene, time, &results, &surfaces, old, || Ok(())).unwrap();
+                if !surfaces.lack(&parts, finer) {
+                    return (parts, results.worked);
+                }
+                let (send, more) = std::sync::mpsc::channel();
+                let work = move |job: &_| surfaces.more(&parts, job);
+                let after = move |made| send.send(made).unwrap();
+                desk.jobs().start("", "Surfaces", Urgency::View, work, after);
+                surfaces = Arc::new(more.recv().unwrap().unwrap());
+                LAST.set(surfaces.clone());
+            }
         }
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -393,14 +406,22 @@ fn a_box_takes_what_rays_find_in_it() {
         r#"{"rotation": [21, 138, 58], "scale": [0.45, 1.11, 2.42]}"#,
     ];
     let leaves = scene(shape("field_sphere", "{}"), &leaves);
+    // drawn as a mesh, and met by a ray as the shape itself
+    let mut twisted = scene(
+        shape("field_simple_deform", r#"{"mode": "twist", "angle": 120, "axis": "z"}"#),
+        &PLACES,
+    );
+    twisted.set_node("box", shape("field_box", r#"{"size": [0.4, 0.4, 1]}"#));
+    twisted.add_wire(Wire::new("box", "field", "shape", "field"));
     const SPOTS: usize = 24;
     let spots = |low: [f64; 2], high: [f64; 2]| {
         let on = move |i: usize, k: usize| low[i] + (high[i] - low[i]) * k as f64 / SPOTS as f64;
         (0..=SPOTS).flat_map(move |x| (0..=SPOTS).map(move |y| [on(0, x), on(1, y)]))
     };
     let (mut taken, mut left) = (0, 0);
-    for scene in [cut, cones, faces, leaves, crowd()] {
+    for scene in [cut, cones, faces, leaves, twisted, crowd()] {
         let parts = made(&desk, &scene, &Parts::default()).0;
+        assert!(!parts.all.is_empty());
         for (distance, flat) in [(8.0, false), (3.0, false), (8.0, true)] {
             let camera = Camera {
                 target: [0.0, 0.0, 0.3],
@@ -515,6 +536,27 @@ fn scale_looks_like_size() {
     let (faces, solid) = (picture("box_mesh"), picture("field_box"));
     let off = faces.iter().zip(&solid).filter(|(a, b)| a.abs_diff(**b) > 6).count();
     assert!(off < 1000, "{off} differ"); // along edges
+    // and so does a mesh of a surface, sharp at its edges and with the light of a round one where it is round
+    let mut picture = |nodes: &[_], wires: &[&str]| {
+        let parts = made(&desk, &wired(nodes, wires), &Parts::default()).0;
+        assert!(!parts.all[0].shape.partly);
+        drawn(&mut turns, &mut viewer, &parts, &Camera::FIRST, size)
+    };
+    let solids = [
+        ("box", "field_box", r#"{"round": 0.2}"#),
+        ("tube", "field_cylinder", r#"{"radius": 0.3, "height": 2}"#),
+    ];
+    let add = ("add", "field_boolean", r#"{"mode": "union"}"#);
+    // a mirror needs a mesh, and changes nothing here
+    let through = ("through", "field_mirror", "{}");
+    let into = ["box.field add.a", "tube.field add.b"];
+    let solid = picture(&[solids[0], solids[1], add], &into);
+    let mesh = picture(
+        &[solids[0], solids[1], add, through],
+        &[into[0], into[1], "add.field through.field"],
+    );
+    let off = mesh.iter().zip(&solid).filter(|(a, b)| a.abs_diff(**b) > 6).count();
+    assert!(off < 1000, "{off} differ");
     // and 14 km from the middle of the world it is as steady as in it
     let mut at = |x: f64| {
         let place = format!(r#"{{"location": [{x}, {x}, 0], "rotation": [20, 30, 40], "scale": [2, 1, -1]}}"#);
@@ -532,7 +574,60 @@ fn scale_looks_like_size() {
     assert_eq!(card.mistakes(), 0);
 }
 
-/// The hall is made of 3,238 nodes. Changing the box a crate starts with is work for that crate and for nothing else.
+/// Apply takes any scale into any shape, mirrored and leaning too, and nothing moves.
+#[test]
+fn what_is_applied_stays_where_it_is() {
+    let desk = Desk::open(|| {});
+    let nodes = [
+        (
+            "box",
+            "field_box",
+            r#"{"size": [1, 0.6, 0.4], "center": [0.2, 0.1, 0]}"#,
+        ),
+        ("ball", "field_sphere", r#"{"radius": 0.35, "center": [0, 0, 0.3]}"#),
+        ("faces", "box_mesh", r#"{"size": [1, 0.6, 0.4]}"#),
+        (
+            "both",
+            "field_boolean",
+            r#"{"mode": "union", "radius": 0.1, "seam": "round"}"#,
+        ),
+    ];
+    for (shown, slant) in [("both", [0.2, 0.4]), ("faces", [0.0; 2])] {
+        let mut scene = wired(&nodes, &["box.field both.a", "ball.field both.b"]);
+        let mut object = Object::new("all", Some(shown));
+        let place =
+            r#"{"location": [0.3, 0, 0.2], "rotation": [20, 30, 40], "scale": [2, -0.7, 0.3], "origin": [0.3, 0, 0]}"#;
+        let Value::Map(place) = Value::read(place).unwrap() else {
+            panic!()
+        };
+        place.iter().for_each(|(name, value)| object.set(name, value.clone()));
+        let [a, b] = slant;
+        object.set("slant", [1.0, a, 0.0, a, 1.0, b, 0.0, 0.0, 1.0].into());
+        scene.set_object("all", object);
+        let before = made(&desk, &scene, &Parts::default()).0;
+        let mut edit = Edit::new(State {
+            scene,
+            picked: ["all".into()].into(),
+            ..State::default()
+        });
+        let args = command("apply_all").unwrap().ready(&Args::default());
+        change(&mut edit, "apply_all", &args).unwrap();
+        let after = made(&desk, &edit.state.scene, &Parts::default()).0;
+        assert_eq!(after.all[0].place.turn, Matrix::NONE.turn);
+        let mut met = 0;
+        for i in 0..400 {
+            let [x, y] = [0.618, 0.755].map(|by| (f64::from(i) * by).fract() * 1.6 - 0.6);
+            let hit = |parts: &Parts| parts.hit([x, y, 5.0], [0.0, 0.0, -1.0], [0.0; 2]).map(|hit| hit.0);
+            let (was, is) = (hit(&before), hit(&after));
+            met += usize::from(was.is_some() && is.is_some());
+            let near = was.zip(is).is_none_or(|(a, b)| (a - b).abs() < 1e-5);
+            assert!(near, "{shown}: {was:?} is {is:?} now");
+        }
+        assert!(met > 50, "{shown}: {met}");
+    }
+}
+
+/// The hall is made of 5,032 nodes. Changing the box a crate starts with is work for that crate and for nothing else.
 #[test]
 fn a_change_is_work_for_what_hangs_on_it() {
     let desk = Desk::open(|| {});
@@ -550,7 +645,7 @@ fn a_change_is_work_for_what_hangs_on_it() {
     scene.set_node(&name, node);
     let (then, worked) = made(&desk, &scene, &first);
     assert!(
-        all == 3238 && worked == chain,
+        all == 5032 && worked == chain,
         "{worked} of {all} for a chain of {chain}"
     );
     let same = first.all.iter().zip(then.all.iter()).filter(|(a, b)| Arc::ptr_eq(a, b));
@@ -563,7 +658,7 @@ fn a_shape_goes_through_what_is_not_here_yet() {
     let desk = Desk::open(|| {});
     let mut scene = Scene::new();
     scene.set_node("box", shape("field_box", "{}"));
-    scene.set_node("later", shape("field_displace", "{}"));
+    scene.set_node("later", shape("field_groove", "{}"));
     scene.add_wire(Wire::new("box", "field", "later", "field"));
     scene.set_object("thing", Object::new("thing", Some("later")));
     let parts = made(&desk, &scene, &Parts::default()).0;
@@ -653,9 +748,10 @@ fn shapes_are_where_the_old_app_has_them() {
     assert!(met > 200 && wrong.is_empty(), "{met} met, wrong: {wrong:#?}");
 }
 
-/// The same for each type of shape by itself, with all its settings (tests/old-app/answers/nodes).
+/// Each type of shape by itself, with all its settings, is drawn where it is. That it is where the old app has it is tested in
+/// crates/nodes.
 #[test]
-fn each_type_of_shape_is_as_in_the_old_app() {
+fn each_type_of_shape_is_drawn_in_full() {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/old-app/answers/nodes/");
     let read = |name: &str| std::fs::read_to_string(format!("{folder}{name}")).unwrap();
     let map = |text: &str| match Value::read(text).unwrap() {
@@ -687,44 +783,143 @@ fn each_type_of_shape_is_as_in_the_old_app() {
     sources.set_object("thing", Object::new("thing", Some("it")));
 
     let desk = Desk::open(|| {});
-    let (mut cases, mut met, mut partly, mut wrong) = (0, 0, HashMap::new(), vec![]);
-    for file in ["shapes.jsonl", "moves.jsonl", "curves-and-surfaces.jsonl"] {
-        for line in read(file).lines() {
-            let case = map(line);
-            let of = case.text("type").unwrap();
-            let it = case.map("nodes").unwrap().map("it").unwrap();
-            let here = orrastra_nodes::codes().any(|code| *code.of == **of);
-            let field = case.map("result").and_then(|all| all.map("field"));
-            let Some(rays) = field.and_then(|field| field.get("rays")).and_then(Value::list) else {
-                continue;
+    let (mut met, mut meshes, mut wrong) = (0, HashMap::new(), vec![]);
+    let files = ["shapes.jsonl", "moves.jsonl", "curves-and-surfaces.jsonl"].map(read);
+    for case in files.iter().flat_map(|file| file.lines()).map(map) {
+        let field = case.map("result").and_then(|all| all.map("field"));
+        let Some(rays) = field.and_then(|field| field.get("rays")).and_then(Value::list) else {
+            continue;
+        };
+        let mut scene = sources.clone();
+        put(&mut scene, &case);
+        let frame = case.get("frame").and_then(Value::number).unwrap_or(0.0);
+        let at = |finer| made_at(&desk, &scene, Time { frame, fps: 24.0 }, &Parts::default(), finer).0;
+        let mut parts = at(false);
+        let results = desk.engine().results("view");
+        let outcome = results.all.values().next().unwrap();
+        let Some(Data::Field(shape)) = outcome.data.as_ref().map(|all| &all[0]) else {
+            continue; // painted, or of a type that is not here yet
+        };
+        let gauge = Gauge::new(shape);
+        let name = [case.text("type"), case.text("name")].map(|name| name.unwrap().to_string());
+        // a mesh takes longer than a recipe, and all are made in one way
+        let meshed = meshes.entry(name[0].clone()).or_insert(0);
+        *meshed += usize::from(Surfaces::default().lack(&parts, false));
+        if *meshed > 2 || gauge.is_endless() {
+            continue; // rays start where an endless one isn't drawn any more
+        }
+        let mut finer = false;
+        for ray in rays {
+            let ray = ray.list().unwrap();
+            let [from, way] = [0, 1].map(|i| ray[i].numbers::<3>().unwrap());
+            let is = gauge.probe().hit(from, way, f64::INFINITY).map(|found| found.far);
+            let same = |seen: Option<f64>| {
+                seen.is_some() == is.is_some() && seen.zip(is).is_none_or(|(a, b)| (a - b).abs() < 5e-5)
             };
-            if !here || it.get("muted").is_some() {
-                continue; // crates/nodes tests what is muted
+            let seen = |parts: &Parts| parts.hit(from, way, [0.0; 2]).map(|hit| hit.0);
+            if !finer && !same(seen(&parts)) {
+                (parts, finer) = (at(true), true);
             }
-            let mut scene = sources.clone();
-            put(&mut scene, &case);
-            let frame = case.get("frame").and_then(Value::number).unwrap_or(0.0);
-            let time = Time { frame, fps: 24.0 };
-            let (parts, _) = made_at(&desk, &scene, time, &Parts::default());
-            let name = format!("{of}, {}", case.text("name").unwrap());
-            if parts.all.iter().any(|part| part.shape.partly) {
-                *partly.entry(of.to_string()).or_insert(0) += 1;
-                continue;
-            }
-            cases += 1;
-            for ray in rays {
-                let ray = ray.list().unwrap();
-                let [from, way] = [0, 1].map(|i| ray[i].numbers::<3>().unwrap());
-                let (want, ours) = (ray[2].number(), parts.hit(from, way, [0.0; 2]).map(|h| h.0));
-                met += usize::from(want.is_some());
-                if want.is_some() != ours.is_some() || want.zip(ours).is_some_and(|(a, b)| (a - b).abs() > 2e-5) {
-                    wrong.push(format!("{name}: {want:?} there, {ours:?} here"));
-                }
+            met += usize::from(is.is_some());
+            if !same(seen(&parts)) {
+                wrong.push(format!("{name:?}: {is:?}, seen {:?}", seen(&parts)));
             }
         }
     }
-    println!("{met} rays met in {cases} cases; drawn in part and marked so: {partly:?}");
-    assert!(cases > 100 && wrong.is_empty(), "{wrong:#?}");
+    println!("{met} rays met, drawn as meshes: {meshes:?}");
+    assert!(met > 700 && wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A plate with 2,000 holes one after the other, a hull of 200 m with a groove of 2 mm, and a screw of 2 mm.
+#[test]
+fn long_large_and_small_shapes_are_met_where_they_are() {
+    let mut scene = Scene::new();
+    let mut put = |id: &str, kind: &str, settings: &[(&str, Value)]| {
+        let settings = settings
+            .iter()
+            .map(|(name, value)| ((*name).into(), value.clone()))
+            .collect();
+        scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
+    };
+    let cut = [("mode", "subtract".into())];
+    put(
+        "s0",
+        "field_box",
+        &[("size", [54.0, 44.0, 2.0].into()), ("center", [24.5, 19.5, 0.0].into())],
+    );
+    for i in 0..2000 {
+        let at = [f64::from(i % 50), f64::from(i / 50), 0.0];
+        put(
+            &format!("h{i}"),
+            "field_cylinder",
+            &[("radius", 0.35.into()), ("height", 4.0.into()), ("center", at.into())],
+        );
+        put(&format!("s{}", i + 1), "field_boolean", &cut);
+    }
+    put("hull", "field_box", &[("size", [200.0, 30.0, 20.0].into())]);
+    put(
+        "groove",
+        "field_box",
+        &[
+            ("size", [0.002, 40.0, 0.004].into()),
+            ("center", [80.0, 0.0, 10.0].into()),
+        ],
+    );
+    put("grooved", "field_boolean", &cut);
+    put(
+        "screw",
+        "field_cylinder",
+        &[("radius", 0.001.into()), ("height", 0.002.into())],
+    );
+    for i in 0..2000 {
+        scene.add_wire(Wire::new(&format!("s{i}"), "field", &format!("s{}", i + 1), "a"));
+        scene.add_wire(Wire::new(&format!("h{i}"), "field", &format!("s{}", i + 1), "b"));
+    }
+    scene.add_wire(Wire::new("hull", "field", "grooved", "a"));
+    scene.add_wire(Wire::new("groove", "field", "grooved", "b"));
+    let desk = Desk::open(|| {});
+    let down = [0.0, 0.0, -1.0];
+    for (node, high, places) in [
+        (
+            "s2000",
+            1.0,
+            vec![
+                ([0.0, 0.0], None),
+                ([49.0, 39.0], None),
+                ([30.5, 20.5], Some(1.0)),
+                ([-2.0, 7.0], Some(1.0)),
+            ],
+        ),
+        (
+            "grooved",
+            10.0,
+            vec![
+                ([80.0, 5.0], Some(9.998)),
+                ([80.0012, 5.0], Some(10.0)),
+                ([79.9992, -9.0], Some(9.998)),
+                ([-99.9999, 0.0], Some(10.0)),
+            ],
+        ),
+        (
+            "screw",
+            0.001,
+            vec![([0.0, 0.00099], Some(0.001)), ([0.0, 0.00101], None)],
+        ),
+    ] {
+        scene.set_object("thing", Object::new("thing", Some(node)));
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        assert!(!parts.all[0].shape.partly);
+        for (at, is) in places {
+            for far in [0.1, 3.0, 40.0] {
+                let seen = parts
+                    .hit([at[0], at[1], high + far], down, [0.0; 2])
+                    .map(|hit| high + far - hit.0);
+                let same = seen.is_some() == is.is_some()
+                    && seen.zip(is).is_none_or(|(a, b): (f64, f64)| (a - b).abs() < 2e-5);
+                assert!(same, "{node} at {at:?} from {far}: {seen:?}, not {is:?}");
+            }
+        }
+    }
 }
 
 /// Files can hold these; one of them once took all the memory, the other never ended.
@@ -752,7 +947,7 @@ fn shapes_made_of_themselves_do_no_harm() {
     object(&mut ring, "a");
     let desk = Desk::open(|| {});
     let (first, _) = made(&desk, &twice, &Parts::default());
-    assert!(first.all.len() == 1 && first.all[0].shape.partly);
+    assert!(first.all.len() == 1 && !first.all[0].shape.partly);
     let (again, _) = made(&desk, &twice, &first);
     assert!(Arc::ptr_eq(&first.all[0], &again.all[0]), "nothing changed");
     assert!(made(&desk, &ring, &Parts::default()).0.all.is_empty());

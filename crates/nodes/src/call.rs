@@ -3,9 +3,9 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
-use orrastra_field::{Shape, ShapeKind};
+use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{NodeKind, Time, Value};
+use orrastra_scene::{Name, NodeKind, Time, Value};
 
 use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Upstream};
@@ -26,6 +26,10 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
+    /// Its own id: a shape says who made each of its faces.
+    Id,
+    /// The file that this setting names. When it changes on disk, that counts from the next time the node is looked at.
+    File(&'static str),
     /// Only when this setting isn't 0: how fast something moves.
     TimeUnless0(&'static str),
 }
@@ -55,6 +59,7 @@ pub struct Call<'a> {
     /// The input, and what comes in there. Several with the same for one that takes several wires.
     pub(crate) inputs: &'a [(usize, Data)],
     pub(crate) time: Option<Time>,
+    pub(crate) id: Option<&'a Name>,
     pub(crate) upstream: Option<Upstream<'a>>,
 }
 
@@ -83,6 +88,11 @@ impl Call<'_> {
     /// The moment, for a type that says it reads it.
     pub fn time(&self) -> Time {
         self.time.expect("its code says it reads the time")
+    }
+
+    /// Its own id, for a type that says it reads it.
+    pub fn id(&self) -> &Name {
+        self.id.expect("its code says it reads its id")
     }
 
     /// The seconds, or 0 for a type that doesn't read them now.
@@ -184,6 +194,14 @@ impl Call<'_> {
         }
     }
 
+    /// All texts that come into an input.
+    pub fn texts(&self, input: &str) -> impl Iterator<Item = &Arc<str>> {
+        self.all(input).filter_map(|data| match data {
+            Data::Text(text) => Some(text),
+            _ => None,
+        })
+    }
+
     /// The text that is wired in, else the setting of the same name.
     pub fn text(&self, id: &str) -> Arc<str> {
         let wired = self.all(id).find_map(|data| match data {
@@ -259,20 +277,19 @@ pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
 pub(crate) static SKIPPED: NodeCode = NodeCode {
     of: "",
     version: 0,
-    reads: &[],
+    reads: &[Reads::Id],
     sort: Sort::Quick,
     work: |call| {
         let first = call.kind.inputs.iter().find_map(|i| call.shapes(&i.id).next());
         let kind = match first.cloned() {
-            Some(of) => ShapeKind::Placed {
-                at: [0.0; 3],
-                degrees: [0.0; 3],
-                size: 1.0,
-                of,
-            },
+            Some(of) => ShapeKind::Placed(Spot::new([0.0; 3], [0.0; 3], 1.0), of),
             None => ShapeKind::Unknown,
         };
-        let shape = Data::Field(Shape::new(kind, true));
+        let shape = Data::Field(Arc::new(Shape {
+            kind,
+            by: call.id().clone(),
+            partly: true,
+        }));
         Ok(vec![shape; call.kind.outputs.len()])
     },
 };

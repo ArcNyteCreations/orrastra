@@ -77,6 +77,11 @@ switched on, also in renders) and `outputs` (Effect Output nodes, always drawn).
 - `record` false: the scene has no object record for it, but it is drawn. `props`: its settings as saved. In `places` the names of
   the objects say what each one is; the `stored_only` boxes have deltas, locks and rotation modes, which the old app kept but never used.
 
+## What the old app needs
+
+Its own compiled core (`orrunfx-core`, built from `native` in its repo; `cases.py` stops without it), NumPy, SciPy, fontTools, manifold3d, the slangpy wheel
+that its repo patches, and on Linux `apt-get install libegl1` for the nodes that read pictures.
+
 ## What these are good for
 
 - `cases.py OUT TYPES.txt` makes `answers/nodes` again in about three minutes; two runs with different hash seeds gave the same files.

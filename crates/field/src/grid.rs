@@ -81,7 +81,11 @@ impl Making<'_> {
             }
             return;
         }
-        let sign = if drawn(middle, self.points) < 0.0 { -1.0 } else { 1.0 };
+        let sign = if drawn(middle, self.points.iter().map(|&[x, y, ..]| [x, y])) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
         let cell = (at[1] * self.n + at[0]) as usize;
         self.cells[cell] = if least - reach > self.exact {
             [0.0, 0.0, sign, sign * (least - reach)]

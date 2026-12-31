@@ -3,12 +3,14 @@
 
 use std::cell::Cell;
 
-use crate::matrix::{Matrix, V3, turned};
+use crate::matrix::{Matrix, V3, stretched, turned};
 use crate::motion::pivoted;
 use crate::{Map, Name, Scene, Value, kind};
 
 /// Nodes that only put a shape somewhere else.
 pub(crate) const PLACES: [&str; 2] = ["field_transform", "transform_geometry"];
+/// The node that puts it there with any scale, mirrored and leaning too.
+const STRETCH: &str = "field_stretch";
 /// Nodes that move a shape in the course of time.
 pub(crate) const MOVES: [&str; 2] = ["field_move", "geometry_move"];
 pub(crate) const DEEPEST: usize = 200;
@@ -84,6 +86,13 @@ pub(crate) trait Recipes {
                 ["pivot", "translate", "rotate", "scale"].map(|id| self.three(node, id));
             return pivoted(pivot, translate, rotate, scale);
         }
+        if kind == STRETCH {
+            let of = |name| self.three(node, name);
+            return Matrix {
+                turn: stretched(of("rotate"), of("scale"), of("shear")),
+                at: of("translate"),
+            };
+        }
         if MOVES.contains(&kind) {
             let general = |name| self.general()?.get(name)?.number();
             let long = (general("fps").unwrap_or(24.0) * self.number(node, "seconds")).max(1e-6);
@@ -116,7 +125,7 @@ pub(crate) trait Recipes {
                 )
             })
         };
-        if PLACES.contains(&kind) || MOVES.contains(&kind) {
+        if PLACES.contains(&kind) || MOVES.contains(&kind) || kind == STRETCH {
             let (low, high) = self.bounds(self.first(node)?, deep + 1, left)?;
             return Some(round(&self.moved(node), low, high));
         }
@@ -156,7 +165,7 @@ pub(crate) trait Recipes {
                 let size = self.three(node, "size").map(|s| s / 2.0);
                 let points = Value::read(self.word(node, "points")).ok();
                 let points = points.as_ref().and_then(Value::list).unwrap_or_default();
-                let points: Vec<[f64; 2]> = points.iter().filter_map(Value::numbers).collect();
+                let points: Vec<[f64; 2]> = points.iter().filter_map(|p| Some(p.outline_point()?.0)).collect();
                 if self.word(node, "shape") != "lasso" || points.is_empty() {
                     both(size)
                 } else {

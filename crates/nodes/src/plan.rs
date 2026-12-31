@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use orrastra_scene::{Name, Node, NodeKind, Scene, Value, kind};
 
@@ -33,6 +34,7 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        id: Option<Name>,
         /// For a type that has what comes before it worked out itself.
         within: Option<Box<Within>>,
     },
@@ -340,12 +342,14 @@ impl Plan {
         let changes = moves(scene, node);
         let timed = code.reads.iter().any(|reads| match reads {
             Reads::Time => true,
+            Reads::Id | Reads::File(_) => false,
             Reads::TimeUnless0(id) => {
                 let i = kind.settings.iter().position(|s| *s.id == **id);
                 settings[i.expect("a setting of this type")].number() != Some(0.0)
             }
         });
         let time = (!muted && timed).then_some(now);
+        let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let known = |(into, from, out)| {
             (
                 into,
@@ -368,6 +372,22 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        if let Some(id) = &id {
+            key.text(id);
+        }
+        for read in code.reads.iter().filter(|_| !muted) {
+            if let Reads::File(setting) = read {
+                let i = kind.settings.iter().position(|s| *s.id == **setting);
+                let path = i.and_then(|i| settings[i].text()).filter(|path| !path.is_empty());
+                let state = path.and_then(|path| std::fs::metadata(path).ok());
+                let since = |state: &std::fs::Metadata| state.modified().ok()?.duration_since(UNIX_EPOCH).ok();
+                let changed = state
+                    .as_ref()
+                    .and_then(since)
+                    .map_or(0, |since| since.as_nanos() as u64);
+                key.number(state.map_or(0, |state| state.len())).number(changed);
+            }
+        }
         for (into, from, out) in &inputs {
             key.number(*into as u64).key(&from.key).number(*out as u64);
         }
@@ -378,6 +398,7 @@ impl Plan {
             settings,
             muted,
             time,
+            id,
             within: within.then(|| {
                 Box::new(Within {
                     time: now,
