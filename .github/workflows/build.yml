@@ -27,7 +27,7 @@ jobs:
   # The program people download, built, looked at and tried out.
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25  # 5 to 10, but once 16 when the outside code is new. Stopped before it could save that, it would take as long each time
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
