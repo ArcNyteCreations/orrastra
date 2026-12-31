@@ -756,11 +756,27 @@ impl Ui {
     }
 
     /// Does `inside`, which draws `r`, and gives what it drew, to be drawn again by [`Ui::draw_kept`]. None while something goes on
-    /// there: then it has to be asked anew for each picture.
-    pub fn kept(&mut self, r: Rect, inside: impl FnOnce(&mut Ui)) -> Option<Kept> {
+    /// there: then it has to be asked anew for each picture. What lies wholly under one of `covers` is left out.
+    pub fn kept(&mut self, r: Rect, covers: &[Rect], inside: impl FnOnce(&mut Ui)) -> Option<Kept> {
         let many = |ui: &Ui| ([0, 1, 2].map(|i| ui.layers[i].len()), ui.sheets.len(), ui.stops.len());
         let (rests, before, again) = (self.rests(r), many(self), self.asks.again);
         inside(self);
+        if !covers.is_empty() {
+            let covers: Vec<Rect> = covers.iter().map(|c| self.px(*c)).collect();
+            let quads = &mut self.layers[self.layer];
+            let mut left = before.0[self.layer];
+            for i in before.0[self.layer]..quads.len() {
+                let ([x, y, w, h], soft) = (quads[i].rect, quads[i].edge); // a shadow goes on around it
+                let has = |c: &Rect, x: f32, y: f32| x >= c.x && y >= c.y && x <= c.right() && y <= c.bottom();
+                let under = |c: &Rect| has(c, x - soft, y - soft) && has(c, x + w + soft, y + h + soft);
+                let is_line = [w, h] == [0.0; 2];
+                if is_line || !covers.iter().any(under) {
+                    quads.swap(left, i);
+                    left += 1;
+                }
+            }
+            quads.truncate(left);
+        }
         let after = many(self);
         let only_quads = (1..LAYERS).all(|i| before.0[i] == after.0[i]) && before.1 == after.1;
         let stops = &self.stops[before.2..];

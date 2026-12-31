@@ -951,7 +951,7 @@ fn found(grid: &HashMap<[i32; 2], Vec<u32>>, area: [f32; 4]) -> Vec<u32> {
     } else {
         cells(area).filter_map(|c| grid.get(&c)).flatten().copied().collect()
     };
-    all.sort_unstable();
+    all.sort(); // each cell is in order already, which this kind of sorting makes use of
     all.dedup();
     all
 }

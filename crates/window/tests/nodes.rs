@@ -673,3 +673,30 @@ fn a_group_shows_no_setting_of_a_node_that_left() {
     s.until(|_| true);
     assert_eq!(shown(&s), 1, "it is back");
 }
+
+/// Hundreds of cards of an old scene can lie in one heap. Its parts that nobody sees cost nothing, and come back with the space.
+#[test]
+fn what_lies_under_another_card_is_not_drawn() {
+    let two = |by: f64| {
+        let mut s = with(&[("field_box", [0.0, 0.0]), ("field_box", [by, 0.0])], &[]);
+        run(&s, "select_none", vec![]);
+        s.until(|n| n.nodes.is_empty());
+        s
+    };
+    let drawn = |s: &mut Stage| {
+        s.until(|_| true);
+        s.step(vec![]).frame().quads.len()
+    };
+    let (mut apart, mut half, mut heap) = (two(200.0), two(60.0), two(0.0));
+    let [all, some, one] = [&mut apart, &mut half, &mut heap].map(drawn);
+    assert!(one < some && some < all, "{all} {some} {one}");
+    let above = Value::Text(id(&heap, 1));
+    run(
+        &heap,
+        "move_nodes",
+        vec![("nodes", above), ("by", [200.0, 0.0, 0.0].into())],
+    );
+    heap.until(|_| true);
+    heap.click_on("Frame All");
+    assert_eq!(drawn(&mut heap), all, "it is back");
+}

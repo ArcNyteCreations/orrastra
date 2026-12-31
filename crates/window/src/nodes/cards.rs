@@ -21,9 +21,23 @@ use crate::{Inside, names};
 /// The cards as they were drawn last, so that only those that changed are drawn anew.
 #[derive(Default)]
 pub struct Drew {
-    all: HashMap<Name, (Shows, Kept)>,
+    /// In the order of the cards on screen: when that changes, nearly all are drawn anew in any case.
+    all: Vec<Option<(Shows, Kept)>>,
     /// How lengths and angles were written.
     units: Option<Units>,
+    /// Where the cards were, and for each those that lie on it.
+    places: Arc<HashMap<Name, u32>>,
+    covers: HashMap<Name, Vec<Rect>>,
+    wires: Option<(Lit, Kept)>,
+}
+
+/// The wires that look otherwise than most.
+#[derive(PartialEq)]
+struct Lit {
+    under_mouse: Option<Hit>,
+    picked: Option<Arc<Wire>>,
+    lands: Option<Arc<Wire>>,
+    nodes: Vec<Name>,
 }
 
 /// All that a card shows.
@@ -69,12 +83,69 @@ impl Inside {
             self.note(ui, id, note, words);
         }
 
-        let fine = (zoom * 20.0).clamp(6.0, 40.0) as usize;
         let hit = self.nodes.hit.clone();
+        if !Arc::ptr_eq(&canvas.places, &self.nodes.drew.places) {
+            self.nodes.drew = Drew {
+                places: canvas.places.clone(),
+                ..Drew::default()
+            };
+        }
+        let lit = Lit {
+            under_mouse: hit.clone().filter(|h| matches!(h, Hit::Wire(_) | Hit::Dot(..))),
+            picked: self.nodes.wire.clone(),
+            lands: self.nodes.lands.clone(),
+            nodes: self.now.nodes.to_vec(),
+        };
+        let wires = self.nodes.drew.wires.take().filter(|(was, _)| *was == lit);
+        // nothing on a wire takes the mouse by itself, so it is over none of this
+        let nowhere = Rect::default();
+        self.nodes.drew.wires = match wires.filter(|(_, kept)| ui.draw_kept(kept, nowhere)) {
+            Some(wires) => Some(wires),
+            None => {
+                let kept = ui.kept(nowhere, &[], |ui| self.wires(ui, canvas, area, &hit));
+                kept.map(|kept| (lit, kept))
+            }
+        };
+        // of cards on top of each other only the first one can be used
+        let top = ui.mouse().and_then(|m| cards.iter().rposition(|c| place(c).has(m)));
+        let free = !ui.held(Button::Left) || ui.pressed(Button::Left);
+        let same = self.nodes.drew.units.as_ref() == Some(&self.units);
+        let mut old = std::mem::take(&mut self.nodes.drew.all);
+        if !same {
+            old.clear();
+            self.nodes.drew.units = Some(self.units.clone());
+        }
+        for (i, card) in cards.iter().enumerate() {
+            let r = place(card);
+            let mut draw = |ui: &mut Ui| {
+                let wrong = self.wrong_on(canvas, card);
+                let shows = self.on_card(card, wrong.as_ref(), words);
+                let kept = old
+                    .get_mut(i)
+                    .and_then(Option::take)
+                    .filter(|(s, _)| shows.as_ref() == Some(s));
+                if let Some(kept) = kept.filter(|(_, kept)| ui.draw_kept(kept, r)) {
+                    self.nodes.drew.all.push(Some(kept));
+                    return;
+                }
+                let covers = self.covers(canvas, card);
+                let kept = ui.kept(r, &covers, |ui| self.card(ui, id, card, wrong.as_ref(), words));
+                self.nodes.drew.all.push(shows.zip(kept));
+            };
+            if free && top != Some(i) {
+                ui.without_mouse(draw);
+            } else {
+                draw(ui);
+            }
+        }
+    }
+
+    fn wires(&self, ui: &mut Ui, canvas: &Canvas, area: [f32; 4], hit: &Option<Hit>) {
+        let fine = (self.nodes.zoom * 20.0).clamp(6.0, 40.0) as usize;
         for wire in canvas.wires_in(area) {
             let points = curve(&canvas.way(wire), fine);
             let is = |w: &Option<_>| w.as_ref() == Some(&wire.wire);
-            let over = matches!(&hit, Some(Hit::Wire(w) | Hit::Dot(w, _)) if *w == wire.wire);
+            let over = matches!(hit, Some(Hit::Wire(w) | Hit::Dot(w, _)) if *w == wire.wire);
             let ends = [&wire.wire.from, &wire.wire.to];
             let mine = ends.iter().any(|n| self.nodes_picked.contains(*n));
             let color = color_of(canvas, wire);
@@ -95,36 +166,31 @@ impl Inside {
                 ui.fill(rect(x - 5.0, y - 5.0, 10.0, 10.0), color, 5.0);
             }
         }
-        // of cards on top of each other only the first one can be used
-        let top = ui.mouse().and_then(|m| cards.iter().rposition(|c| place(c).has(m)));
-        let free = !ui.held(Button::Left) || ui.pressed(Button::Left);
-        let same = self.nodes.drew.units.as_ref() == Some(&self.units);
-        let mut old = std::mem::take(&mut self.nodes.drew.all);
-        if !same {
-            old.clear();
-            self.nodes.drew.units = Some(self.units.clone());
-        }
-        for (i, card) in cards.iter().enumerate() {
-            let r = place(card);
-            let mut draw = |ui: &mut Ui| {
-                let wrong = self.wrong_on(canvas, card);
-                let shows = self.on_card(card, wrong.as_ref(), words);
-                let kept = old.remove(&card.id).filter(|(s, _)| shows.as_ref() == Some(s));
-                if let Some(kept) = kept.filter(|(_, kept)| ui.draw_kept(kept, r)) {
-                    self.nodes.drew.all.insert(card.id.clone(), kept);
-                    return;
-                }
-                let kept = ui.kept(r, |ui| self.card(ui, id, card, wrong.as_ref(), words));
-                if let Some(new) = shows.zip(kept) {
-                    self.nodes.drew.all.insert(card.id.clone(), new);
-                }
+    }
+
+    /// The parts of the canvas where nothing of a card is seen, because others lie on it. In scenes of the old app hundreds of cards
+    /// can lie in one heap. Of many the four that hide the most will do.
+    fn covers(&mut self, canvas: &Canvas, card: &Arc<NodeCard>) -> Vec<Rect> {
+        let r = place(card);
+        let find = || {
+            let near = canvas.cards_in([r.x, r.y, r.w, r.h]);
+            let on_it = near.into_iter().skip_while(|c| !Arc::ptr_eq(c, card)).skip(1);
+            // without its round corners
+            let mut all: Vec<Rect> = on_it.map(|c| place(c).inside(t::PANEL_RADIUS * 0.3)).collect();
+            let hides = |c: &Rect| {
+                let both = c.both(&r);
+                both.w * both.h
             };
-            if free && top != Some(i) {
-                ui.without_mouse(draw);
-            } else {
-                draw(ui);
-            }
-        }
+            all.sort_by(|a, b| hides(b).total_cmp(&hides(a)));
+            all.truncate(4);
+            all
+        };
+        self.nodes
+            .drew
+            .covers
+            .entry(card.id.clone())
+            .or_insert_with(find)
+            .clone()
     }
 
     /// What a card shows. None for one that can look otherwise though none of this changed.
@@ -150,8 +216,10 @@ impl Inside {
             if node.action().is_some() || node.all().get("expr").is_some() {
                 return None;
             }
-            let wires = scene.wires_in(&row.node).map(|w| ByAddress(w.clone()));
-            of.push((ByAddress(node.clone()), wires.collect()));
+            // a node that is wired otherwise gets another card, but not the group it is in
+            let inside = card.kind != CardKind::Node;
+            let wires = inside.then(|| scene.wires_in(&row.node)).into_iter().flatten();
+            of.push((ByAddress(node.clone()), wires.map(|w| ByAddress(w.clone())).collect()));
         }
         let infos = nodes.infos.get();
         let info = infos.all.get(&card.id).cloned();
