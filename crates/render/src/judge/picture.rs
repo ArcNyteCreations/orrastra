@@ -53,6 +53,22 @@ impl Picture {
         .with_context(|| format!("can't judge {}", path.display()))
     }
 
+    /// Its light as it is, into an .exr. The file is whole or not there: a long render writes over it again and again.
+    pub fn write(&self, path: &Path) -> Result<()> {
+        use exr::prelude::{Image, SpecificChannels, Vec2, WritableImage};
+        let [w, h] = self.size;
+        let near = path.with_extension("exr.part");
+        let write = || -> Result<()> {
+            let light = SpecificChannels::rgb(|at: Vec2<usize>| {
+                let [r, g, b] = self.pixels[at.y() * w + at.x()];
+                (r, g, b)
+            });
+            Image::from_channels((w, h), light).write().to_file(&near)?;
+            Ok(std::fs::rename(&near, path)?)
+        };
+        write().with_context(|| format!("can't write {}", path.display()))
+    }
+
     pub fn size(&self) -> [usize; 2] {
         self.size
     }

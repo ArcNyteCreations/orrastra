@@ -466,7 +466,7 @@ once a second, by a thread of its own, because a busy disk can take seconds for 
 waits for the disk when it shuts down (`app/shutdown.rs`).
 
 **Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the
-disk. Until the first one is there, the journal starts from the person's file, and Save waits for that copy, 10 seconds at most (a crash right after a longer wait leaves only the file just saved); opening waits for the saves asked for before it, so the file isn't written again once it was read; a scene without a file is written beside the first line at once. The last two copies stay, and every journal that undo, redo or a mark still reaches into. So a damaged copy costs nothing: the one before and the journals give the same. The person's own file is never
+disk. Until the first one is there, the journal starts from the person's file, and Save waits for that copy, 10 seconds at most (a crash right after a longer wait leaves only the file just saved); opening waits for the saves asked for before it, so the file isn't written again once it was read; the journal hears of a scene before anyone sees it, so no save can come between; a scene without a file is written beside the first line at once. The last two copies stay, and every journal that undo, redo or a mark still reaches into. So a damaged copy costs nothing: the one before and the journals give the same. The person's own file is never
 touched by any of this.
 
 **Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is
@@ -547,6 +547,18 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **False color and clipping** are checks for the eye. They belong to the viewer, not to the scene, and no saved picture has them unless asked.
 
 So far `orrastra-picture` alone uses this step, and only its window goes to an HDR screen. The main window follows with piece 4.
+
+## Judging pictures
+
+`render::judge`, and the program `orrastra-judge` around it (without words it says what it can do). [DECISIONS.md](DECISIONS.md) says how "the same" as a picture of the old app is judged.
+
+- **How different two pictures look** is FLIP in three numbers: the mean, the 99th of 100 pixels, and the worst tile of 16 x 16, because a lost scratch hardly moves a mean. Light has numbers of its own (`light_error`), with the worst pixels named apart, and so has the flicker of a clip.
+- **A shortcut may differ from a long reference by `Limits::SHORTCUT`:** 0.02, 0.08 and 0.04 of those three. That is where a shortcut may be shown to a person in blind pairs, not where it has passed.
+- **A reference is one command:** `orrastra-picture [scene] --reference picture.exr`. It renders everything twice with different grain, in rounds, writes the mean of both after each, and ends when the two differ by at most half of what a shortcut may. So the file says of itself how far it can be trusted. After the first minutes a round takes no more samples than the one before, so at most about one round is lost when the PC goes off;
+  the picture so far stays, but a render does not go on from it. An ordinary picture written as `.exr` holds its light too, so `orrastra-judge compare` can hold it to a reference.
+- **The picture checks of the automatic build** are in `render/tests/checks`: five small scenes, each held to a reference beside it by how it looks and by its red, green and blue as a whole, where 1 in 200 is too much. They see 1 % more sun, 2 % less light from other things, a lost scratch, lost varnish; not varnish that shines a fifth less. The exact numbers of a surface are held by its own tests. When a picture is meant to change, one command makes the references anew (it stands at the top of `mod.rs`), and the pull request says why.
+- **What the view drew in the cutting trial** (`view/tests/cutting`) is kept until something else draws the view: all 57 cases at 640 x 360, in the middle of the hand's move and at rest. The test asks that no moving picture is further from the same one at rest than it was, by the worst tile too, so a thin cut stays whole in a drag. Whoever changes how the view draws runs all of them (`ORRASTRA_ALL_CASES`).
+  Where a cut is a line along a box, four thin bars stand for it there, because the view has no recipe for such a line and would draw a mesh.
 
 ## Looking around
 
