@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The right side: every object, and every setting of what is picked.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{Ask, STEPS};
@@ -165,33 +166,71 @@ fn grouped(x: u64) -> String {
     text
 }
 
-impl Inside {
-    pub fn sidebar(&mut self, ui: &mut Ui, mut side: Rect) {
-        let list = side.top((side.h * self.list_part).clamp(100.0, (side.h - 120.0).max(100.0)));
-        let gap = side.top(5.0);
-        self.list_part += ui.split(Id::of("list"), gap, false) / (list.h + side.h).max(1.0);
-        self.scene_list(ui, list);
-        self.settings(ui, side);
-    }
+/// What the settings of one panel remember.
+pub struct SettingsSheet {
+    filter: String,
+    changed_only: bool,
+    /// What the numbers on screen are called in scripts, and whose they are.
+    fields: HashMap<Id, Name>,
+    fields_of: Name,
+    /// Whose setting is being typed: its id and its name.
+    typed_for: Option<(Name, Name)>,
+    /// A constraint is on its way to this object, which had so many: the settings go to it once it is there.
+    pub adding: Option<(Name, usize)>,
+}
 
-    /// Whose settings show: of the active object with the steps of its shape, or of a node that was picked by itself.
+impl SettingsSheet {
+    /// Shows only the settings of this name.
+    pub fn find(&mut self, name: &str) {
+        (self.filter, self.changed_only) = (name.into(), false);
+    }
+}
+
+impl Default for SettingsSheet {
+    fn default() -> SettingsSheet {
+        SettingsSheet {
+            filter: String::new(),
+            changed_only: false,
+            fields: HashMap::new(),
+            fields_of: "".into(),
+            typed_for: None,
+            adding: None,
+        }
+    }
+}
+
+impl Inside {
+    /// Whose settings show: of the active object with the steps of its shape, or of a node that was picked by itself. With a pin
+    /// it is what was pinned.
     fn shown(&self) -> Option<(Option<Name>, Option<Name>)> {
-        let node = self.now.nodes.last().cloned();
+        let node = self
+            .pin
+            .as_ref()
+            .map_or(self.now.nodes.last(), |p| p.node.as_ref())
+            .cloned();
         let scene = &self.now.scene;
-        let object = self.now.active.as_ref().and_then(|a| scene.objects().full(a));
+        let object = self
+            .pin
+            .as_ref()
+            .map_or(self.now.active.as_ref(), |p| p.object.as_ref());
+        let object = object.and_then(|a| scene.objects().full(a));
         let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
         let object = object.map(|(id, _)| id.clone());
         (object.is_some() || node.is_some()).then_some((object, node))
     }
 
-    /// Whether the settings show for all that is picked, and change for all of it. With Alt only the active one does.
+    /// Whether the settings show for all that is picked, and change for all of it. With Alt only the active one does, and with a
+    /// pin only that one.
     fn many(&self) -> bool {
-        self.now.picked.len() > 1 && self.now.active.as_ref().is_some_and(|a| self.is_picked.contains(a))
+        self.pin.is_none()
+            && self.now.picked.len() > 1
+            && self.now.active.as_ref().is_some_and(|a| self.is_picked.contains(a))
     }
 
-    fn settings(&mut self, ui: &mut Ui, mut side: Rect) {
+    pub fn settings(&mut self, ui: &mut Ui, mut side: Rect) {
         ui.fill(side, t::PANEL, t::PANEL_RADIUS);
         let scene = self.now.scene.clone();
+        let pin = self.pin.clone();
         self.keep_same();
         let (object, node) = self.shown().unwrap_or_default();
         self.gone(&scene);
@@ -206,15 +245,19 @@ impl Inside {
             }
             (None, None) => (Name::from(""), Name::from("Scene"), "grid"),
         };
-        if self.fields_of != whose {
-            self.fields.clear();
-            self.fields_of = whose.clone();
+        if self.sheet.fields_of != whose {
+            self.sheet.fields.clear();
+            self.sheet.fields_of = whose.clone();
         }
         let mut head = side.top(36.0).shrink(10.0, 0.0);
+        head.left(crate::panels::LEAD - 10.0);
+        let r = head.cut_right(28.0).center(28.0, 28.0);
+        self.tool_button(ui, r, "panel_pin", if pin.is_some() { "pinned" } else { "unpinned" });
         ui.icon(head.left(20.0), icon, 16.0, t::AMBER);
         head.left(4.0);
         let many = object.is_some() && self.many();
         let more = match object {
+            _ if pin.is_some() => String::new(),
             Some(_) if many => {
                 let same = self.same.get();
                 let hidden = match same.hidden {
@@ -243,9 +286,9 @@ impl Inside {
             changed,
             "Changed",
             "Only what is not as usual",
-            self.changed_only,
+            self.sheet.changed_only,
         ) {
-            self.changed_only = !self.changed_only;
+            self.sheet.changed_only = !self.sheet.changed_only;
         }
         let how = TextField {
             label: "Filter settings",
@@ -253,9 +296,9 @@ impl Inside {
             lines: false,
             framed: true,
         };
-        match ui.text_field(Id::of("filter settings"), field, &self.settings_filter, how) {
-            Some(Typed::Now(text)) => self.settings_filter = text,
-            Some(Typed::Back(_)) => self.settings_filter.clear(),
+        match ui.text_field(Id::of("filter settings"), field, &self.sheet.filter, how) {
+            Some(Typed::Now(text)) => self.sheet.filter = text,
+            Some(Typed::Back(_)) => self.sheet.filter.clear(),
             _ => {}
         }
         side.top(4.0);
@@ -267,8 +310,8 @@ impl Inside {
         let object = whole.as_ref().map(|(id, o)| (*id, o));
         let rules: Vec<Constraint> = object.map_or(vec![], |(_, o)| o.constraints().collect());
         let mut lines = Lines {
-            wanted: half_width(&self.settings_filter).to_lowercase(),
-            changed: self.changed_only,
+            wanted: half_width(&self.sheet.filter).to_lowercase(),
+            changed: self.sheet.changed_only,
             hidden: 0,
             all: vec![],
         };
@@ -308,7 +351,7 @@ impl Inside {
                 if let Some((wrong, why)) = told.wrong.get(*id) {
                     let why = fitted(ui, why, side.w - 36.0);
                     about.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
-                } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == *id) {
+                } else if let Some(facts) = told.facts.get(*id) {
                     about.push(Line::Note(size(facts, &self.unit("m"))));
                 }
                 lines.all.splice(before + 1..before + 1, about); // under its head
@@ -350,8 +393,8 @@ impl Inside {
             };
             ui.label(row, &text, Face::Plain, t::SMALL, t::AMBER);
             if ui.button(Id::of("clear filter"), clear, "Clear", false) {
-                self.settings_filter.clear();
-                self.changed_only = false;
+                self.sheet.filter.clear();
+                self.sheet.changed_only = false;
                 ui.focus = None;
                 ui.again(0.0);
             }
@@ -359,18 +402,19 @@ impl Inside {
         let lines = lines.all;
         let height = lines.iter().map(Line::height).sum();
         let me = Id::of(("settings", &*whose));
-        if self.adding.as_ref().is_some_and(|(_, had)| rules.len() > *had) {
-            self.adding = None;
+        if self.sheet.adding.as_ref().is_some_and(|(_, had)| rules.len() > *had) {
+            self.sheet.adding = None;
             let last = lines.iter().rposition(|l| matches!(l, Line::Rule(..))).unwrap_or(0);
             let from = lines[..last].iter().map(Line::height).sum::<f32>();
             ui.scroll_to(me, side, from, from + side.h);
             ui.again(0.0);
         } else if self
+            .sheet
             .adding
             .as_ref()
             .is_some_and(|(id, _)| object.is_none_or(|o| o.0 != id))
         {
-            self.adding = None;
+            self.sheet.adding = None;
         }
         // Tab has to reach what is out of sight
         let tabs = ui.keys.iter().any(|k| k.key == "Tab");
@@ -423,8 +467,8 @@ impl Inside {
                 }
             }
         });
-        let typing = ui.is_typing() && ui.focus.is_some_and(|f| self.fields.contains_key(&f));
-        self.typed_for = typing.then_some((whose, name));
+        let typing = ui.is_typing() && ui.focus.is_some_and(|f| self.sheet.fields.contains_key(&f));
+        self.sheet.typed_for = typing.then_some((whose, name));
     }
 
     /// Has jobs work out what differs among all that is picked.
@@ -455,7 +499,7 @@ impl Inside {
 
     /// Says so when what was being typed has nothing left to go to.
     fn gone(&mut self, scene: &Scene) {
-        if let Some((id, name)) = self.typed_for.take()
+        if let Some((id, name)) = self.sheet.typed_for.take()
             && !id.is_empty()
             && scene.objects().get(&id).is_none()
             && scene.nodes().get(&id).is_none()
@@ -782,7 +826,7 @@ impl Inside {
     fn change(&mut self, ui: &mut Ui, id: Id, of: Of, s: &Setting, i: usize, change: Change) {
         let mut params = vec![of.path(&s.channel(i))];
         for id in &change.also {
-            params.extend(self.fields.get(id).filter(|p| !params.contains(p)).cloned());
+            params.extend(self.sheet.fields.get(id).filter(|p| !params.contains(p)).cloned());
         }
         let all = !ui.input.alt;
         let several = params.len() > 1 || all && self.many() && !matches!(of, Of::Scene(_) | Of::Rule(..));
@@ -888,7 +932,7 @@ impl Inside {
                     name: Some(title),
                     ..numeric(range, i)
                 };
-                self.fields.insert(id, of.path(&s.channel(i)));
+                self.sheet.fields.insert(id, of.path(&s.channel(i)));
                 if let Some(change) = ui.number(id, row, &label, x.unwrap_or_default(), &how) {
                     self.change(ui, id, of, s, i, change);
                 }
@@ -917,7 +961,7 @@ impl Inside {
                         along: if i == 0 { &along } else { &[] },
                         ..numeric(range, i)
                     };
-                    self.fields.insert(me, of.path(&s.channel(i)));
+                    self.sheet.fields.insert(me, of.path(&s.channel(i)));
                     if let Some(change) = ui.number(me, field, &format!("{label} {}", axis(s, i)), x, &how) {
                         self.change(ui, me, of, s, i, change);
                     }
@@ -1052,7 +1096,7 @@ impl Inside {
                     lines: false,
                     framed: true,
                 };
-                self.fields.insert(id, of.path(&s.id));
+                self.sheet.fields.insert(id, of.path(&s.id));
                 if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.text_field(id, row, &written, how)
                     && text != written
                 {

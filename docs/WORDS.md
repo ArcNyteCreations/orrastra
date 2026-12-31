@@ -73,6 +73,11 @@ wrong way costs a reader more than no name at all.
 | crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
+| panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python | The panel itself |
+| area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
+| workspace, `layout::Workspace` | Panels of the main window under a name | |
+| layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
 | picture | One finished image of the whole window | A frame of an animation |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
 | view, `core::View` | One 3D view: its camera and what it shows. `Look::views` are those of all panels | `scene::Object`'s setting "view": whether it is seen there |
@@ -98,7 +103,7 @@ wrong way costs a reader more than no name at all.
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
 | `core::Opens` | What a command opens over the window |
-| `core::Look` | What belongs to the window and not to the scene: views, workspace, open panels. Not undone |
+| `core::Look` | What belongs to the window and not to the scene: views, what commands ask of the panels. Not undone |
 | `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
@@ -124,10 +129,13 @@ wrong way costs a reader more than no name at all.
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
+| `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
+| `window::Spot`, `Inner` | Where a window is on the desktop; where its inside is, to carry panels from one to another |
+| `app::Open` | One window on the desktop |
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
 | `window::Cards` | The graphics cards of this PC and the one that draws, for the page and for reports |
-| `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |
 | `app::Puck` | What a 3D mouse says |

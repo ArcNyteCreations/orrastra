@@ -142,6 +142,11 @@ impl Inside {
         self.hand.grip.as_ref().is_some_and(|g| g.began) || self.hand.walk.is_some()
     }
 
+    /// The view the hand is busy in is not seen any more.
+    pub(crate) fn let_go_of_view(&mut self) {
+        (self.hand.grip, self.hand.walk, self.hand.zooms) = (None, None, false);
+    }
+
     fn ask_reach(&self, view: usize, parts: &Parts, ray: [V3; 2]) -> Receiver<Reach> {
         let (to, from) = channel();
         let (parts, hidden) = self.drawn_in(view, parts);
@@ -214,6 +219,7 @@ impl Inside {
                 && let Some(look) = window.get("look")
             {
                 self.look.read(look);
+                self.views_find_panels();
             }
         }
         // while the hand moves an object through its view, the object is a moment behind
@@ -567,7 +573,7 @@ impl Inside {
 
     /// The camera a view is drawn with: the same, but for the moment it glides to another place.
     pub(crate) fn drawn_from(&mut self, ui: &mut Ui, view: usize) -> Camera {
-        let glides = self.look.navigation.glides;
+        let glides = self.look.navigation.glides && !self.look.still;
         let look = &mut self.look.views[view];
         let Some((from, since)) = &mut look.glide else {
             return look.camera;

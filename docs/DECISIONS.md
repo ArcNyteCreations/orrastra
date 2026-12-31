@@ -55,6 +55,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Copies made real are a thousand million points at most** (stage 2). Past that the node says so and asks to keep them as copies, before the disk fills up.
 - **A whole number that goes through a formula has 32 bits as a number with a point** (stage 2), as in the old app: from 16.7 million on, neighbors come out the same. Row numbers of our own and ids have 64 bits.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
+- **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
 - **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
 - **A scene that says it ends at frame 0 has no range yet** (stage 2), as in the old app, and plays 0 to 240.
 - **The card itself decides whether a picture of the view is drawn whole** (stage 2), by its own clock, in the middle of the work. A guess
@@ -73,6 +75,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Alt and a letter opens no menu** (stage 2): in Blender those are keys of tools (Alt+G, Alt+H). F10 opens the menus, and letters look for a line in the one that is open.
 
 ## Open
+
+- **A window beside the main one has a card of its own** (stage 2, piece 19): `Painter` stays as it is, and one stuck window holds up no other. The price: shapes and letters are on the card twice when two windows
+  show them. To be measured with big scenes (piece 21); the other way is one painter for all windows.
 
 - **Is a shape drawn straight from its recipe?** (stage 1, cutting test). So far yes. A recipe is an ordered list of solids joined on or cut out. When it changes,
   the card sorts the steps into cells, so a ray asks only the few steps near it. A thin groove or a small bevel is drawn exactly at any zoom, and moving an old cut

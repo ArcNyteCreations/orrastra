@@ -6,12 +6,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_core::{CARD_WIDTH, Job, LINE, NodeCard, Panel, Reading, SPREAD, Seen};
+use orrastra_core::{CARD_WIDTH, Editor, Job, LINE, NodeCard, Reading, SPREAD, Seen};
 use orrastra_nodes::Wrong;
 use orrastra_scene::{Name, Socket, Value, is_id, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Sheet, Ui, rect, theme as t};
 
+use crate::panels::LEAD;
 use crate::{Inside, Worked};
 
 const TITLE: f32 = LINE + 4.0;
@@ -26,15 +27,19 @@ pub struct Nodes {
     /// Where the canvas starts in the area, and how big it is.
     at: [f32; 2],
     zoom: f32,
-    sheet: Worked<Drawn>,
     grab: Option<Grab>,
     /// Something else was picked: the editor goes there.
     pub follow: bool,
+    /// It stays where it is, whatever is picked.
+    pub pinned: bool,
 }
+
+/// All cards, drawn once for every node editor there is.
+pub type NodeSheet = Worked<Drawn>;
 
 /// The same cards three times: whole, as plain blocks for when they are too small for more, and as blocks with only a few lines
 /// for wires, for when hundreds of wires would lie on each other.
-struct Drawn {
+pub struct Drawn {
     near: Arc<Sheet>,
     far: Arc<Sheet>,
     farthest: Arc<Sheet>,
@@ -212,6 +217,16 @@ fn draw(reading: &Reading, job: &Job) -> Result<Drawn> {
 }
 
 impl Nodes {
+    /// Another editor that looks at the same place.
+    pub fn alike(&self) -> Nodes {
+        Nodes {
+            at: self.at,
+            zoom: self.zoom,
+            pinned: self.pinned,
+            ..Nodes::default()
+        }
+    }
+
     fn on_screen(&self, r: Rect) -> Rect {
         let z = self.zoom;
         let x = self.area.x + self.at[0] + r.x * z;
@@ -241,29 +256,36 @@ impl Nodes {
 impl Inside {
     /// Whether "frame" means the node editor: the mouse is over it.
     pub fn frames_nodes(&self, ui: &Ui) -> bool {
-        self.look.panel == Some(Panel::Nodes) && ui.mouse().is_some_and(|m| self.nodes.area.has(m))
+        matches!(self.here(ui), Some((_, Editor::Nodes)))
     }
 
     pub fn node_editor(&mut self, ui: &mut Ui, mut area: Rect) {
         ui.fill(area, t::PANEL, t::PANEL_RADIUS);
         let mut bar = area.top(38.0).shrink(10.0, 0.0);
+        bar.left(LEAD - 10.0);
         let w = ui.label(bar, "Node Editor", Face::Strong, t::BODY, t::TEXT);
         bar.left(w + 12.0);
         self.menus(ui, &mut bar, &["Node"]);
-        if ui.button(
-            Id::of("add node"),
-            bar.cut_right(90.0).center(86.0, 28.0),
-            "Add Node",
-            false,
-        ) {
+        // where there is no room for them, the search and Home do the same
+        let room = bar.w > 184.0;
+        if room
+            && ui.button(
+                Id::of("add node"),
+                bar.cut_right(90.0).center(86.0, 28.0),
+                "Add Node",
+                false,
+            )
+        {
             self.go(ui, "search");
         }
-        if ui.button(
-            Id::of("frame nodes"),
-            bar.cut_right(90.0).center(86.0, 28.0),
-            "Frame All",
-            false,
-        ) {
+        if room
+            && ui.button(
+                Id::of("frame nodes"),
+                bar.cut_right(90.0).center(86.0, 28.0),
+                "Frame All",
+                false,
+            )
+        {
             self.nodes.frame(self.reading.cards.iter());
             ui.again(0.0);
         }
@@ -273,8 +295,7 @@ impl Inside {
 
         let reading = self.reading.clone();
         let drawn = reading.clone();
-        self.nodes
-            .sheet
+        self.node_sheet
             .keep_up(&self.desk, "Nodes", (reading.version, 0, 0), move |_, job| {
                 draw(&drawn, job)
             });
@@ -290,7 +311,7 @@ impl Inside {
             self.nodes.frame(reading.cards.iter());
         }
         let framed = seen == Some(Seen::Picked);
-        let follow = std::mem::take(&mut self.nodes.follow);
+        let follow = std::mem::take(&mut self.nodes.follow) && !self.nodes.pinned;
         // Picked in the list or the view: the editor goes there, unless the card is seen already.
         let hidden = || {
             let last = self.now.nodes.last().and_then(card)?;
@@ -308,7 +329,7 @@ impl Inside {
                 self.mouse_on_nodes(ui, id, area, &reading);
                 let nodes = &self.nodes;
                 let at = [area.x + nodes.at[0], area.y + nodes.at[1]];
-                let drawn = nodes.sheet.get();
+                let drawn = self.node_sheet.get();
                 let sheet = match nodes.zoom {
                     ..FARTHEST => &drawn.farthest,
                     ..FAR => &drawn.far,
@@ -469,7 +490,7 @@ impl Inside {
                 Some(c) => self.select_nodes(std::slice::from_ref(&c.name), "new"),
                 None => self.select_nodes(&[], "new"),
             }
-            ui.open_at_mouse(Id::of("node menu"));
+            ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("node menu")));
         }
         let near = |c: &NodeCard| {
             let r = place(c);
