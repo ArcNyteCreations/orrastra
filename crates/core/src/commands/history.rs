@@ -35,6 +35,39 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "redo dropped lost branch",
+            refuses: |s| (s.spare == 0).then_some("No undone steps were dropped by the last change"),
+            ..plain(
+                "restore_undone",
+                "Bring Back Undone Steps",
+                ("Edit", 0),
+                "Return the undone steps that the last change dropped. Again: return that change",
+                desk,
+            )
+        },
+        Command {
+            words: "mark keep checkpoint remember",
+            inputs: vec![text("mark", "Name", "What to call it; a number when left out")],
+            ..plain(
+                "hold",
+                "Hold...",
+                ("Edit", 2),
+                "Keep the scene as it is now under a name, to come back to it whatever happens after",
+                desk,
+            )
+        },
+        Command {
+            words: "mark back checkpoint return",
+            inputs: vec![text("mark", "Name", "What it was called; the last one when left out")],
+            ..plain(
+                "fetch",
+                "Fetch...",
+                ("Edit", 2),
+                "Bring the scene back to how it was held, as one step",
+                desk,
+            )
+        },
+        Command {
             words: "history back jump",
             inputs: vec![Setting {
                 kind: Kind::Number(Range {

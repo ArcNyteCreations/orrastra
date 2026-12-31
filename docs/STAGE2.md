@@ -94,21 +94,14 @@ Built in piece 6: [DESIGN.md](DESIGN.md), *Scene files*. What later pieces add t
 
 ### Never lose work
 
-- **A journal of what changed, not of commands.** DESIGN.md had commands in mind. Replaying them would run the very command that crashed the app, and needs the same version of every command. So each undo step writes which settings, objects
-  and wires changed, as they were and as they are, with its name and who did it; going back is an entry too. A step notes what it touches while it is made, so nobody has to find it again. The journal's own thread writes it.
-  Entries are in the form of the scene file, with its format number, and go through the same format steps: an update between crash and start does no harm. Big settings go by their sum.
-- Written after each step, and handed to the system at once: a crash of the app loses nothing that was written. Forced to the disk once a second: a power cut loses about that. New blocks go first, then the
-  entry that names them. **While dragging** once a second, and the last entry of a drag counts for all of it; a drag of more than 1 MB is written every 10 seconds and when it is let go.
-- **Every five minutes, or when the journal is longer than the scene, a whole copy** by a worker, then a new journal. That is the autosave. The new journal begins only when the copy is whole on the disk; the last copy and
-  the older journals stay as long as undo reaches into them. So undo goes back past a copy, and a damaged copy costs nothing: the one before and its journal still give the same. The person's own file is never written by it.
-- **A session folder for each open scene:** where it came from, the copy, the journal, its own kept data, and a file that stays locked while the app lives. A folder whose lock is free is a crash. Start offers *all* of them with name, time and picture,
-  and the undo history comes back too, with what was picked at each step, the frame, the view and the place in undo. The recovered scene opens as unsaved changes of the original. Closed sessions stay 7 days under *File > Older Versions*, beside the kept saves.
-- Sessions live in the person's local app folder, not beside the scene and not where a cloud folder copies. When Windows shuts down, the whole copy is written at once. A scene that crashed the app while opening is not opened again by itself.
-- **Someone else changed the file on disk** since it was opened (another Orrastra, a cloud folder, another PC): Save asks first, and keeps theirs.
-- A full disk or a lost drive: said at once, tried again, and work goes on.
+Built, see DESIGN.md, "Never losing work". Still to come:
+
+- **Big data in the journal** (5, 6): new blocks go to the disk first, then the entry that names them. Until then a long text goes by its sum into a file of the session.
+- **Older versions of a file** (6) stand beside the closed sessions.
+- Where the panels are, in the session (19), and another folder for sessions, in Preferences (17).
 - **A simulation runs in a process of its own** and writes each frame into the packs when it is done, and at least every 10 seconds how to go on. After a crash of either side it goes on from the last whole frame. A changed setting gives other keys, so
   no wrong frame can be shown.
-- **A lost card** is in DESIGN.md. When it can't go on, the scene is put in a file beside the person's own (`app/lost.rs`); piece 7 puts its session in place of that.
+- **A lost card** is in DESIGN.md. When it can't go on, the next start offers the session.
 
 ### Scripts and AI
 
@@ -170,7 +163,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 4 | More old answers | `tests/old-app` | |
 | 5 | Memory and disk | `store`, `jobs` | 2 |
 | 6 | Scene files: done, see DESIGN.md | | |
-| 7 | Never lose work | `core/journal.rs`, `core/desk.rs`, start of the window | 1, 2 |
+| 7 | Never lose work: done, see DESIGN.md | `core/journal.rs`, `core/sessions.rs`, `core/recover.rs`, `core/desk.rs`, `window/recover.rs` | |
 | 8 | Values and expressions: done, see DESIGN.md | | |
 | 9 | Keys, time, constraints: done, see DESIGN.md | | |
 | 10 | Points, curves, copies: done, see DESIGN.md | | |
@@ -217,11 +210,7 @@ Done, see DESIGN.md. The owner's bay is not measured yet.
 
 ### 7. Never lose work
 
-*A person can* pull the plug and find the work again, undo history included.
-
-*Passes if* a program that edits, drags, runs scripts, opens, saves and undoes is killed at 30 random moments, and each time what comes back equals the scene at most one second before; the same with the real `orrastra.exe` on Windows; the journal cut off at every byte, and a stop at every step of "whole copy, then a new journal", lose nothing
-before that point; moving 50,000 objects writes under 10 MB, in under 0.2 s, beside the scene's thread; an entry that breaks on the way back is left out with a word, and the rest
-is there; two crashed sessions are both offered; the scene's thread is no slower than before.
+Done, see DESIGN.md. Still to do: pull the plug of a real PC once, when the owner says so.
 
 
 ### 11. Shapes

@@ -12,7 +12,7 @@ use anyhow::{Result, bail, ensure};
 use orrastra_geometry::{Domain, Evaluator, Formula, Ids, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Reads, Sort, Time, Want, Wrong};
-use orrastra_scene::{Scene, outside};
+use orrastra_scene::{Frames, Scene, outside};
 
 use works::{Works, bytes, geometry, node, want, wire};
 
@@ -231,6 +231,23 @@ fn only_what_changed_is_worked_out() {
         panic!("no facts")
     };
     assert_eq!((facts.points, facts.faces), (20_000, 2 * 9 * 999));
+}
+
+/// Two that fail alike have the same key. What hangs on them still says which one it is.
+#[test]
+fn a_wire_moved_between_two_that_fail_alike_blames_the_new_one() {
+    let works = Works::new(2, 1 << 30, &[]);
+    let mut unwired = Scene::new();
+    node(&mut unwired, "one", "value_position_set", []);
+    node(&mut unwired, "other", "value_position_set", []);
+    node(&mut unwired, "last", "shape_sort", []);
+    for name in ["one", "other", "one"] {
+        let mut scene = unwired.clone();
+        wire(&mut scene, &format!("{name}.geometry"), "last.geometry");
+        let wrong = works.work(&scene, ["last"]).wrong.clone();
+        assert_eq!(wrong["last"], Wrong::Waits(name.into()));
+        assert!(wrong.contains_key(name) && wrong.len() == 2);
+    }
 }
 
 /// The wires of a node stay when another type takes its place, and count again once it has that output.
@@ -602,6 +619,11 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
         let time = Time { frame, fps: 24.0 };
         let results = works.ask_at(&scene, time, vec![want("a")], Urgency::View);
         let outcome = &results.all[&want("a")];
+        assert_eq!(
+            outcome.frames == Frames::NONE,
+            file.contains('#'),
+            "whether the view waits for it while playing"
+        );
         match (&outcome.wrong, outcome.data.as_deref()) {
             (None, Some([Data::Value(long)])) => {
                 Ok(Evaluator::new(std::slice::from_ref(long), |_| false).run(0, 1, 1, &[])[0][0])

@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::one_file::{self, Without};
-use orrastra_scene::{Map, Name, Scene, Value, data, outside};
+use orrastra_scene::{Kind, Map, Name, Scene, Setting, Value, data, outside};
 
 use super::{Args, Command, Run, Where, bring, maybe, plain, switch, text};
-use crate::desk::Put;
+use crate::desk::{Put, Save};
 use crate::{Desk, State, Urgency};
 
 const NO_FILE: &str = "This scene has no file yet. Use Save As first";
@@ -129,16 +129,27 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Ctrl+S"],
             words: "write store",
+            inputs: vec![replace()],
             ..plain(
                 "save",
                 "Save",
                 ("File", 2),
                 "Save the scene to its file",
-                outside(|d, s, _| {
+                outside(|d, s, a| {
                     let path = s.file.clone().context(NO_FILE)?;
-                    d.save_file(s, path, false);
+                    d.save_file(s, path, if a.is("replace") { Save::Over } else { Save::Own });
                     Ok(())
                 }),
+            )
+        },
+        Command {
+            words: "crash lost autosave last session unsaved",
+            ..plain(
+                "recover",
+                "Recover...",
+                ("File", 0),
+                "Open work that was not saved: after a crash, or closed in the last 7 days",
+                Run::Window(|l, _| l.recover = true),
             )
         },
         Command {
@@ -151,7 +162,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 2),
                 "Save the scene to a new file, and go on with that one",
                 outside(|d, s, a| {
-                    d.save_file(s, named(path(a)?), false);
+                    d.save_file(s, named(path(a)?), Save::Over); // the person was asked when they chose it
                     Ok(())
                 }),
             )
@@ -165,7 +176,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 2),
                 "Save a copy elsewhere, and go on with this file",
                 outside(|d, s, a| {
-                    d.save_file(s, elsewhere(s, a)?, true);
+                    d.save_file(s, elsewhere(s, a)?, Save::Copy);
                     Ok(())
                 }),
             )
@@ -210,7 +221,7 @@ pub(super) fn list() -> Vec<Command> {
                     let (from, desk) = (path.clone(), d.clone());
                     d.jobs().start(
                         "bring in",
-                        &format!("Bringing in from {}", crate::desk::file_name(&path)),
+                        ("Bringing in from", &*crate::desk::file_name(&path)),
                         Urgency::Hand,
                         move |job| {
                             let (scene, _) = one_file::open_any(&from, |p| job.is_at(p))?;
@@ -269,7 +280,7 @@ pub(super) fn list() -> Vec<Command> {
                         new.values().all(|p| outside::is_full(p)),
                         "A path starts with a drive or a server"
                     );
-                    *e.scene() = e.state.scene.with_paths(&new);
+                    *e.scene() = e.state.scene.replaced_by(&e.state.scene.with_paths(&new));
                     e.bytes += new.len() * 1024;
                     Ok(())
                 }),
@@ -348,7 +359,7 @@ pub(super) fn list() -> Vec<Command> {
                     let name = crate::desk::file_name(&to);
                     d.jobs().start(
                         "pack",
-                        &format!("Packing {name}"),
+                        ("Packing", &*crate::desk::file_name(&to)),
                         Urgency::Hand,
                         move |job| one_file::pack(&scene, from.as_deref(), &to, may.as_deref(), |p| job.is_at(p)),
                         move |did| match did {
@@ -506,7 +517,7 @@ pub(super) fn list() -> Vec<Command> {
                         let _ = path.parent().map(std::fs::create_dir_all);
                         path
                     };
-                    d.save_to(s, made, true);
+                    d.save_to(s, made, Save::Copy);
                     Ok(())
                 }),
             )
@@ -587,6 +598,18 @@ fn path(args: &Args) -> Result<PathBuf> {
     match args.text("path") {
         "" => bail!("Which file?"),
         path => Ok(PathBuf::from(path)),
+    }
+}
+
+fn replace() -> Setting {
+    Setting {
+        kind: Kind::Switch,
+        default: false.into(),
+        ..text(
+            "replace",
+            "Replace",
+            "Also when someone else changed the file since. Theirs is kept beside it",
+        )
     }
 }
 

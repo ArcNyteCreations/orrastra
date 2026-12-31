@@ -330,8 +330,11 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
 const PIECE: &str =
     r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
 const NODE: &str = "~00000000000000000000000abc";
+const COPIES: &str = "~00000000000000000000000abf";
+const OTHER: &str = "~00000000000000000000000abd";
+const THIRD: &str = "~00000000000000000000000abe";
 
-/// What a journal after a crash, scripts and recorded sessions rest on: a command is data, and gives the same again.
+/// What scripts and recorded sessions rest on: a command is data, and gives the same again.
 #[test]
 fn commands_can_be_written_down_and_done_again() {
     let mut first = Edit::new(State::default());
@@ -360,6 +363,76 @@ fn commands_can_be_written_down_and_done_again() {
     for c in commands().iter().filter(|c| matches!(c.run, Run::Change(_))) {
         assert!(all.iter().any(|(id, _)| *id == c.id), "{} is not in this test", c.id);
     }
+}
+
+/// What the journal rests on: whatever a command does is noted, and can be done and taken back from what was noted.
+#[test]
+fn every_change_can_be_written_down_and_taken_back() {
+    let mut now = State::default();
+    // objects that have a parent already get another: what they consist of then comes in another order
+    let label = |to: &str| args([("label", to.into())]);
+    let again = [
+        ("add_cube", args([])),
+        ("rename", label("First")),
+        ("add_cube", args([])),
+        ("rename", label("Child")),
+        ("select", args([("objects", "Child,First".into())])),
+        ("parent", args([])),
+        ("to_deltas", args([])),
+        ("select", args([("objects", "Child".into())])),
+        ("parent_to_empty", args([])),
+        ("select", args([("objects", "First".into())])),
+        ("parent_to_empty", args([])),
+    ];
+    let paths = Value::Map([("C:/old/a.png".into(), "C:/new/a.png".into())].into_iter().collect());
+    // a change of every place that names a file
+    let files = [
+        (
+            "set_custom",
+            args([("name", "Picture".into()), ("value", "C:/old/a.png".into())]),
+        ),
+        ("change_paths", args([("paths", paths)])),
+        ("set_note", args([("note", "For the hall".into())])),
+    ];
+    // what is copied is deleted, which keeps its place, and another gets that place
+    let node = |kind: &str, new: &str| args([("type", kind.into()), ("new", new.into())]);
+    let copied = |from: &str| {
+        args([
+            ("source", from.into()),
+            ("output", "geometry".into()),
+            ("target", COPIES.into()),
+            ("input", "things".into()),
+        ])
+    };
+    let lost = [
+        ("add_node", node("instance_on_points", COPIES)),
+        ("add_node", node("scatter", OTHER)),
+        ("connect", copied(OTHER)),
+        ("delete_nodes", args([("nodes", OTHER.into())])),
+        ("add_node", node("scatter", THIRD)),
+        ("connect", copied(THIRD)),
+    ];
+    for (id, args) in some_of_each().into_iter().chain(again).chain(files).chain(lost) {
+        let mut edit = Edit::new(now.clone());
+        go(&mut edit, id, args);
+        let (old, touched) = (now.scene, edit.state.scene.take_touched());
+        let change = Value::Map(old.change_to(&edit.state.scene, touched)).write_short();
+        let Value::Map(change) = Value::read(&change).unwrap() else {
+            panic!()
+        };
+        let new = old.changed_by(&change, true).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        assert_eq!(new.write(), edit.state.scene.write(), "{id}");
+        assert_eq!(new.numbers(), edit.state.scene.numbers(), "{id}");
+        let again = new.changed_by(&change, false).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        assert_eq!(again.write(), old.write(), "{id} taken back");
+        now = edit.state;
+    }
+    assert!(now.scene.outside().contains_key("C:/new/a.png"));
+    let wires: Vec<_> = now.scene.wires_in(COPIES).collect();
+    assert!(
+        wires.len() == 1 && &*wires[0].from == THIRD,
+        "it took the lost one's place"
+    );
 }
 
 /// The corners of a cube in the world, whatever steps its shape has.

@@ -581,3 +581,27 @@ fn an_expression_follows_what_it_names() {
     assert_eq!([x(&edit, 0.0), x(&edit, 10.0)], [10.0, 10.0]);
     assert!(object(&edit, "Lamp").all().get("expr").is_none());
 }
+
+/// A key on each frame is none at all when nothing moves. The record of the keys goes then, and the object names none.
+#[test]
+fn keys_that_are_baked_away_leave_no_name() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, 0.0, "add_cube", args([]));
+    // a curve held at one value: moving its keys along can't make it another
+    let held = args([
+        ("object", "Cube".into()),
+        ("param", "location.x".into()),
+        (
+            "keys",
+            r#"{"keys": [[0, 0, "linear"], [10, 5, "linear"]], "modifiers": [{"type": "limits", "min": 3, "max": 3}]}"#
+                .into(),
+        ),
+    ]);
+    go(&mut edit, 0.0, "set_channel", held);
+    let before = corner(&edit, "Cube");
+    let origin = args([("at", [1.0, 0.0, 0.0].into()), ("bake_keys", true.into())]);
+    go(&mut edit, 5.0, "set_origin", origin);
+    same(&before, &corner(&edit, "Cube"), "origin moved");
+    assert_eq!(object(&edit, "Cube").action(), None);
+    assert_eq!(edit.state.scene.actions().len(), 0);
+}

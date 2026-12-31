@@ -343,7 +343,9 @@ impl Inside {
         }
         let history = self.desk.history();
         let (done, all) = (history.done.len(), history.done.len() + history.undone.len());
-        let area = middle(whole, 420.0, 66.0 + (all + 1).min(16) as f32 * t::ROW);
+        // under the steps, the names the scene is held under
+        let rows = all + 1 + history.marks.len();
+        let area = middle(whole, 420.0, 66.0 + rows.min(16) as f32 * t::ROW);
         if !ui.is_open(id) {
             if std::mem::take(&mut self.listing) {
                 self.look.history = false; // Escape, or a click beside it
@@ -364,13 +366,15 @@ impl Inside {
             } else {
                 "Start"
             };
-            ui.scroll(id, inner, (all + 1) as f32 * t::ROW, |ui, top| {
+            ui.scroll(id, inner, rows as f32 * t::ROW, |ui, top| {
                 let seen = ui.clipped();
                 let from = ((seen.y - top) / t::ROW).max(0.0) as usize;
-                let to = (((seen.bottom() - top) / t::ROW).ceil().max(0.0) as usize).min(all + 1);
+                let to = (((seen.bottom() - top) / t::ROW).ceil().max(0.0) as usize).min(rows);
                 for step in from..to {
                     let r = rect(inner.x, top + step as f32 * t::ROW, inner.w - 8.0, t::ROW);
+                    let mark = step.checked_sub(all + 1).map(|i| &*history.marks[i]);
                     let (name, who) = match step.checked_sub(1) {
+                        _ if mark.is_some() => (mark.unwrap_or_default(), Who::Person),
                         None => (first, Who::Person),
                         Some(i) if i < done => (&*history.done[i].0, history.done[i].1),
                         Some(i) => (&*history.undone[i - done].0, history.undone[i - done].1),
@@ -389,7 +393,15 @@ impl Inside {
                     };
                     let w = ui.width(by, Face::Plain, t::SMALL);
                     ui.label(line.cut_right(w), by, Face::Plain, t::SMALL, t::CYAN);
-                    let color = if step > done { t::TEXT_OFF } else { t::TEXT };
+                    if mark.is_some() {
+                        let w = ui.width("Held", Face::Plain, t::SMALL);
+                        ui.label(line.cut_right(w), "Held", Face::Plain, t::SMALL, t::AMBER);
+                    }
+                    let color = if step > done && mark.is_none() {
+                        t::TEXT_OFF
+                    } else {
+                        t::TEXT
+                    };
                     ui.label(line, name, Face::Plain, t::BODY, color);
                     ui.say(me, Role::MenuItem, name, r, |n| n.set_selected(now));
                     if touch.clicked && !now {
@@ -398,8 +410,13 @@ impl Inside {
                 }
             });
         });
-        if let Some(step) = chosen {
-            self.desk.run("go_to_step", [("step", Value::Int(step as i64))]);
+        match chosen.map(|step| step.checked_sub(all + 1).ok_or(step)) {
+            Some(Ok(mark)) => {
+                let name = Value::Text(history.marks[mark].clone());
+                self.desk.run("fetch", [("mark", name)]);
+            }
+            Some(Err(step)) => self.desk.run("go_to_step", [("step", Value::Int(step as i64))]),
+            None => {}
         }
     }
 

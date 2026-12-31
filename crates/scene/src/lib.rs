@@ -2,6 +2,7 @@
 //! A scene and its files. Knows no window, no graphics card and no threads.
 
 mod actions;
+mod changes;
 mod collections;
 mod constraints;
 mod curve_path;
@@ -12,6 +13,7 @@ mod ids;
 mod kinds;
 mod matrix;
 mod motion;
+mod movers;
 mod objects;
 pub mod one_file;
 pub mod outside;
@@ -19,6 +21,7 @@ mod piece;
 mod places;
 mod recipes;
 mod scene;
+mod stamp;
 mod steps;
 mod table;
 mod time;
@@ -26,6 +29,7 @@ mod units;
 mod value;
 
 pub use actions::{Action, PARTS, Says, channel_at, constraint_of, node_at, object_at, setting_of, value_at};
+pub use changes::Touched;
 pub use collections::{COLORS, Collection};
 pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_kind, constraint_kinds};
 pub use curve_path::CurvePath;
@@ -36,12 +40,13 @@ pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_settin
 pub use matrix::{
     Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, stretch_of, stretched, turned,
 };
-pub use motion::{curve_shape, held_frame, motion};
+pub use motion::{curve_shape, held_frame, motion, still_frames};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};
 pub use piece::replace_names;
 pub use places::{Moment, Places, keep};
 pub use scene::{FORMAT, Node, OLD_APP, Scene, User, Wire, stem};
+pub use stamp::Stamp;
 pub use table::Table;
-pub use time::Time;
+pub use time::{Frames, Time};
 pub use units::{Units, unit_settings};
 pub use value::{Map, Name, Value};

@@ -131,6 +131,8 @@ pub struct Look {
     pub boxed: Option<&'static str>,
     /// The list of steps to undo is open.
     pub history: bool,
+    /// The list of work that can be recovered is open.
+    pub recover: bool,
     /// The box with what is used of memory and disk is open.
     pub memory: bool,
     /// Set when the view, or the node editor under the mouse, is to show these; the window does it and clears it.
@@ -528,6 +530,7 @@ impl Default for Look {
             task: None,
             search: false,
             history: false,
+            recover: false,
             boxed: None,
             memory: false,
             frame: None,
