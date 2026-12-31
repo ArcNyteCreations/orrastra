@@ -216,6 +216,7 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
     }
     let failed = results.wrong.iter().filter_map(|(node, wrong)| match wrong {
         Wrong::Failed(why) | Wrong::NotYet(why) => Some((node.clone(), Value::Text(why.clone()))),
+        Wrong::NotMade(_) => Some((node.clone(), Value::Text(wrong.to_string().into()))),
         Wrong::Waits(_) => None,
     });
     let failed: Map = failed.take(NAMED).collect();

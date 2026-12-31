@@ -356,6 +356,7 @@ pub(super) fn list() -> Vec<Command> {
                     let may = a.given("files")?;
                     let (scene, from) = (s.scene.clone(), s.source().map(Path::to_owned));
                     let (gone, others) = (scene.unfilled(), made_of_scenes(&scene));
+                    let simulates = scene.nodes().iter().any(|(_, node)| *node.kind == *"sim_end");
                     let name = crate::desk::file_name(&to);
                     d.jobs().start(
                         "pack",
@@ -376,6 +377,9 @@ pub(super) fn list() -> Vec<Command> {
                                 }
                                 if others {
                                     without.push("the files that the scenes it is made of use".to_owned());
+                                }
+                                if simulates {
+                                    without.push("the frames of its simulations, baked ones too".to_owned());
                                 }
                                 if without.is_empty() {
                                     desk.tell(&format!("Everything is in {name}"), false);

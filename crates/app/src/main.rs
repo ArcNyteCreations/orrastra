@@ -17,12 +17,14 @@ mod shutdown;
 mod trouble;
 
 use std::collections::BTreeMap;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk, Folders, Start};
+use orrastra_core::{Clocks, Desk, Folders, SIMULATE, Start, simulate_here};
 use orrastra_gpu::{Checker, News, Painter};
 use orrastra_ui::Event;
 use orrastra_window::{Cards, File, Picture};
@@ -35,7 +37,10 @@ use devices::Puck;
 use open::{Open, Shared};
 use play::Player;
 
-fn main() {
+fn main() -> ExitCode {
+    if std::env::args().nth(1).is_some_and(|a| a == SIMULATE) {
+        return simulate_here();
+    }
     std::panic::set_hook(Box::new(|what| {
         let trace = std::backtrace::Backtrace::force_capture();
         broke::note(&format!("{what}\n\n{trace}"));
@@ -43,8 +48,9 @@ fn main() {
     }));
     if let Err(e) = run() {
         trouble::tell(&format!("{e:#}"));
-        std::process::exit(1);
+        return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
 }
 
 fn run() -> Result<()> {
@@ -104,6 +110,7 @@ fn run() -> Result<()> {
         layout: layout.filter(|_| !factory),
         all: None,
         open: BTreeMap::new(),
+        stopping: vec![],
         failed: None,
         left: false,
         trial: trial.then_some(file),
@@ -170,6 +177,8 @@ struct App {
     all: Option<Shared>,
     /// By their numbers, the main window first.
     open: BTreeMap<u32, Open>,
+    /// Painters of closed windows that are stopping, while other windows go on.
+    stopping: Vec<JoinHandle<()>>,
     failed: Option<anyhow::Error>,
     /// The person closed it when it could not ask whether to save.
     left: bool,
@@ -222,7 +231,9 @@ impl App {
             .open
             .extract_if(.., |number, _| !wanted.iter().any(|w| w.0 == *number))
         {
-            gone.1.close(false);
+            let painter = gone.1.close();
+            self.stopping.retain(|one| !one.is_finished());
+            self.stopping.push(std::thread::spawn(move || drop(painter)));
         }
         for (number, spot) in wanted {
             if self.open.contains_key(&number) {
@@ -274,7 +285,11 @@ impl App {
         let Some(mut all) = self.all.take() else { return };
         // the main one last: it is the one a person looks at
         while let Some((_, open)) = self.open.pop_last() {
-            open.close(true);
+            drop(open.close());
+        }
+        // Each waits for two seconds at most. The program must not end while one of them is still inside the driver.
+        for one in self.stopping.drain(..) {
+            let _ = one.join();
         }
         all.inside.keep();
         let mistakes = all.checker.mistakes();
@@ -331,7 +346,7 @@ impl ApplicationHandler<What> for App {
                 }
                 (Some(_), Err(e)) => self.broke(events, number, e),
                 // the window was closed meanwhile
-                (None, painter) => drop(std::thread::spawn(move || drop(painter))),
+                (None, painter) => self.stopping.push(std::thread::spawn(move || drop(painter))),
             },
             What::Painter(_, News::Ready) => {} // about_to_wait makes the next one
             What::Painter(0, News::Shown(at)) => {

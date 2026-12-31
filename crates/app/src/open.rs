@@ -413,13 +413,10 @@ impl Open {
         let _ = self.window.request_inner_size(size); // what came of it is told as an event
     }
 
-    /// Lets go of the window. `last` waits for the painter, else that is done on the side: other windows go on.
-    pub fn close(self, last: bool) {
+    /// Lets go of the window. Gives its painter, which takes a moment to stop when it is dropped.
+    pub fn close(self) -> Option<Painter<Picture>> {
         self.window.set_visible(false); // the painter may need a moment to stop
         drop(self.access); // on this thread, while there is a window
-        let painter = self.painter;
-        if !last {
-            std::thread::spawn(move || drop(painter));
-        }
+        self.painter
     }
 }

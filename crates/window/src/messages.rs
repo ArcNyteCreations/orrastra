@@ -219,7 +219,8 @@ impl Inside {
         let more = jobs.len() > MOST;
         jobs.truncate(MOST);
         let scripts = self.running();
-        let rows = jobs.len() + scripts.len() + usize::from(more);
+        let simulates = self.desk.simulating().now;
+        let rows = jobs.len() + scripts.len() + usize::from(more) + usize::from(simulates.is_some());
         let area = middle(whole, 560.0, 60.0 + rows.clamp(2, 12) as f32 * 38.0);
         let mut stop_script = None;
         let mut stop = None;
@@ -232,6 +233,14 @@ impl Inside {
             inner.h -= 2.0;
             ui.scroll(id, inner, rows as f32 * 38.0, |ui, top| {
                 let mut rest = rect(inner.x, top, inner.w - 12.0, rows as f32 * 38.0);
+                if let Some(now) = &simulates {
+                    let frames = (now.run.last() - now.run.first).max(1) as f32;
+                    let much = now.frame.map(|frame| (frame - now.run.first) as f32 / frames);
+                    let (name, since) = (crate::simulations::name(now), Some(now.since.elapsed()));
+                    if job_row(ui, id.and("simulation"), rest.top(38.0), &name, much, since, true) {
+                        self.desk.run("stop_simulating", []);
+                    }
+                }
                 for (whose, run) in &scripts {
                     let much = run.progress.filter(|p| p[1] > 0.0).map(|[at, of]| (at / of) as f32);
                     let (me, since) = (id.and(("script", whose)), Some(run.since.elapsed()));

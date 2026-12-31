@@ -63,6 +63,16 @@ wrong way costs a reader more than no name at all.
 | asset, `scene::Asset` | A type of node that is made of nodes | |
 | opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
+| simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
+| world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
+| pass, `nodes::Step` | One small move of a world. A frame can take several | A step to undo; a step of a shape |
+| run, `nodes::Run` | The frames of one world with these settings, known by their keys | A run in a zone; a script that runs |
+| frame (kept), `nodes::runs::Frame` | What one simulation shows at one frame, on the disk | The number on the time bar |
+| state (of a run) | All that is needed to go on from a moment, hidden values too | `core::State`, what the window reads |
+| wish, `nodes::Wish` | A frame that somebody looks at and that is not there yet | A want, which the engine works out itself |
+| bake, `nodes::Bake` | Frames of a simulation that stay whatever changes | |
+| shelf, `store::Shelf` | A folder where data stays until a person deletes it | `store::Disk`, the cache |
+| worker process, `core::worker::Worker` | The process that simulates | A worker thread of `jobs` |
 | preview | A node that the view shows for now, without a change to the scene | |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |

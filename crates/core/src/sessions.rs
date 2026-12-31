@@ -23,6 +23,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{FORMAT, Map, Name, Scene, Stamp, Value};
 
 use crate::desk::WholePick;
+use crate::simulations::RUNS;
 use crate::{State, Who};
 
 /// How long a closed session stays.
@@ -108,6 +109,10 @@ pub(crate) fn clean(root: &Path) {
         let Some(held) = hold(&folder) else { continue };
         let age = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok()?.elapsed().ok();
         let since = age(&folder.join("closed"));
+        if since.is_some() {
+            // Frames of a scene that never got a file: they can be simulated again, and would soon fill the disk.
+            let _ = fs::remove_dir_all(folder.join(RUNS));
+        }
         let empty = !folder.join("closed").exists()
             && age(&folder).is_some_and(|a| a > YOUNG)
             && numbered(&folder, "journal-").iter().all(|n| {

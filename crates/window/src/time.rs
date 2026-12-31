@@ -147,7 +147,11 @@ impl Inside {
             (true, Some((since, from))) => {
                 let gone = ((ui.input.time - since) * fps + 1e-6).floor();
                 let all = last.floor() - first + 1.0;
-                let to = first + (from - first + gone).rem_euclid(all.max(1.0));
+                let next = first + (from - first + gone).rem_euclid(all.max(1.0));
+                let to = self.as_far_as_simulated(next);
+                if to != next {
+                    self.clock.plays = Some((ui.input.time, to));
+                }
                 if to != was {
                     self.look.time = Some(to);
                 }
@@ -354,6 +358,7 @@ impl Inside {
                     t::TEXT_FAINT,
                 );
             }
+            self.simulated_frames(ui, r, x);
             // marks that would lie on each other are one
             let mut before = f32::MIN;
             for frame in &self.clock.marks {

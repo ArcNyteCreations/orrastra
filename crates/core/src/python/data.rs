@@ -30,8 +30,19 @@ const DOMAINS: [(&str, Domain); 4] = [
     ("object", Domain::Whole),
 ];
 
-/// The answer to `get_data`: what the memory is called, and how to read it.
+/// The answer to `get_data`: what the memory is called, and how to read it. What turns out to be damaged on the disk is made again
+/// first.
 pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value> {
+    let mut tries = 0;
+    loop {
+        match read_data(desk, scene, args, host) {
+            Err(e) if tries < 3 && desk.engine().mend(&e) => tries += 1,
+            did => return did,
+        }
+    }
+}
+
+fn read_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value> {
     let shape = shape(desk, scene, args, host)?;
     let (domain, name) = (args.text("domain"), args.text("attribute"));
     let all = columns(&shape, domain);
@@ -263,6 +274,11 @@ fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, name: &Name, h
                     Some(Wrong::Failed(why)) => format!("{name} could not be worked out: {why}"),
                     Some(Wrong::NotYet(kind)) => format!("{name} needs {kind}, which Orrastra can't work out yet"),
                     Some(Wrong::Waits(node)) => format!("{name} could not be worked out, because of {node}"),
+                    Some(why @ Wrong::NotMade(_)) => {
+                        format!(
+                            "{name}: {why}. app.simulate() has it made, and app.simulated_frames(wait=True) waits for it"
+                        )
+                    }
                     None => format!("{name} has nothing to read"),
                 });
             };
