@@ -2,6 +2,7 @@
 //! A scene and its files. Knows no window, no graphics card and no threads.
 
 mod actions;
+mod assets;
 mod changes;
 mod collections;
 mod constraints;
@@ -9,6 +10,7 @@ mod curve_path;
 mod curves;
 pub mod data;
 mod files;
+mod groups;
 mod ids;
 mod kinds;
 mod matrix;
@@ -29,12 +31,14 @@ mod units;
 mod value;
 
 pub use actions::{Action, PARTS, Says, channel_at, constraint_of, node_at, object_at, setting_of, value_at};
+pub use assets::{ASSET, Asset, InnerInput, Opened};
 pub use changes::Touched;
 pub use collections::{COLORS, Collection};
 pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_kind, constraint_kinds};
 pub use curve_path::CurvePath;
 pub use curves::{Channel, EXTRAPOLATIONS, IN_BETWEENS, Key, SAME_FRAME, each_key, tidy, with_key, without_key};
 pub use files::{How, next_name, older, open, save, write_whole};
+pub use groups::GROUP;
 pub use ids::{Ids, is_id, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};
 pub use matrix::{
@@ -42,6 +46,7 @@ pub use matrix::{
 };
 pub use motion::{curve_shape, held_frame, motion, still_frames};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};
+pub use piece::ON_CANVAS;
 pub use piece::replace_names;
 pub use places::{Moment, Places, keep};
 pub use scene::{FORMAT, Node, OLD_APP, Scene, User, Wire, stem};

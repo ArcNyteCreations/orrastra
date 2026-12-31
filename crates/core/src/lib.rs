@@ -4,6 +4,7 @@
 
 mod addons;
 mod camera;
+mod canvas;
 mod clocks;
 mod commands;
 mod complete;
@@ -12,6 +13,7 @@ mod edit;
 mod events;
 mod family;
 mod folders;
+mod graph;
 mod home;
 mod journal;
 mod keyed;
@@ -26,7 +28,6 @@ mod practice;
 mod preferences;
 mod pulse;
 mod python;
-mod reading;
 mod recover;
 mod remake;
 mod rights;
@@ -38,6 +39,10 @@ mod trial;
 
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
 pub use camera::{Camera, SIDES};
+pub use canvas::{
+    CARD_WIDTH, CARD_WIDTHS, Canvas, CanvasNote, CardKind, CardRow, CardWire, LINE, NodeCard, NodeFrame, Plug, ROW,
+    SPREAD, TITLE, in_file, on_canvas, shown_settings,
+};
 pub use clocks::{Clocks, Speeds, WindowMeter};
 pub use commands::{
     Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help, link,
@@ -63,7 +68,6 @@ pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
-pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
 pub use recover::Conflict;
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, search};

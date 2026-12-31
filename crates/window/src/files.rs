@@ -14,7 +14,6 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use crate::form::middle;
-use crate::side::title;
 use crate::{File, Inside, Then, Worked, names};
 
 /// What is open.
@@ -357,7 +356,7 @@ impl Inside {
                 }
                 Boxed::Unused => {
                     let (nodes, kinds) = unused(&now.scene);
-                    let name = |id: &Name| now.scene.nodes().get(id).map(|n| title(n).to_string());
+                    let name = |id: &Name| now.scene.nodes().get(id).map(|_| now.scene.title(id));
                     let nodes = nodes.into_iter().map(|id| (name(&id).unwrap_or_default(), id));
                     listed.unused = nodes.map(|(name, id)| (id, name)).collect();
                     listed.unused.extend(
@@ -1119,8 +1118,9 @@ impl Inside {
         let engine = self.desk.engine();
         let made = engine.results("view");
         let there = made.done && made.version == self.now.version;
-        let of = (self.now.version, engine.number() * 2, self.wanted.1.frame.to_bits());
-        let shown = self.parts.is_done(of) || self.parts.is_done((of.0, of.1 + 1, of.2));
+        let surfaces = self.surfaces.get();
+        let shown = [false, true].map(|held| self.parts_version(engine.number(), surfaces.number, held));
+        let shown = shown.iter().any(|of| self.parts.is_done(*of)) && !surfaces.lack(&self.parts.get(), false);
         let now = there && shown;
         if now {
             self.files.frames = None;

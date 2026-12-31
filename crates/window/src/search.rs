@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use orrastra_core::{Found, FoundKind, Kept, PreferenceChange, Search, plain_name, search};
-use orrastra_scene::{Value, kind, object_settings};
+use orrastra_scene::{Value, object_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, half_width, rect, theme as t};
 
@@ -158,7 +158,7 @@ impl Inside {
         let object = self.now.active.iter().flat_map(|_| object_settings());
         let scene = &self.now.scene;
         let node = self.now.nodes.last().and_then(|n| scene.nodes().get(n));
-        let node = node.and_then(|n| kind(&n.kind));
+        let node = node.and_then(|n| scene.kind(n));
         object
             .flat_map(|(_, all)| all)
             .chain(node.into_iter().flat_map(|k| &k.settings))

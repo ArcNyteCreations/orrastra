@@ -201,6 +201,11 @@ impl Evaluator {
         Evaluator::placed(maker, outs)
     }
 
+    /// Whether every row gets the same.
+    pub(crate) fn is_same(&self) -> bool {
+        self.outs.iter().flatten().all(|out| matches!(out, Source::Number(_)))
+    }
+
     /// Leaves out what nobody needs, and lets steps use the same place one after the other.
     fn placed(maker: Maker, mut outs: Vec<Vec<Source>>) -> Evaluator {
         let made = |from: &Source| match from {

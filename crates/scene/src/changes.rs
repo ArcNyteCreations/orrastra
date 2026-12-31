@@ -168,7 +168,12 @@ impl Scene {
         for (part, what) in change.iter() {
             match (&**part, what) {
                 ("top", what) => scene.top = put_whole(&self.top, what, forward)?,
-                ("graph", what) => scene.graph = put_whole(&self.graph, what, forward)?,
+                ("graph", what) => {
+                    scene.graph = put_whole(&self.graph, what, forward)?;
+                    if scene.graph.get("assets") != self.graph.get("assets") {
+                        scene.read_assets();
+                    }
+                }
                 ("nodes", Value::Map(what)) => {
                     for (id, change) in what.iter() {
                         let new = put_thing(self.nodes.entry(id), change, forward).with_context(|| id.to_string())?;

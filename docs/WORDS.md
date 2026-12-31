@@ -57,6 +57,13 @@ wrong way costs a reader more than no name at all.
 | hover | What a click would pick now | |
 | region, `view::Region` | A part of the view: what is in a box or a lasso | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
+| canvas, `core::Canvas` | Where the node editor's cards, wires, frames and notes lie | |
+| plug, `core::Plug` | Where a wire goes into a card or comes out: a socket, or one place of an input that takes many | `scene::Socket`, which describes it for the type |
+| group (of nodes) | Nodes that show as one card. Changes no result. Files say "net" | `NodeKind::group`: the family a type is listed in |
+| asset, `scene::Asset` | A type of node that is made of nodes | |
+| opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
+| zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
+| preview | A node that the view shows for now, without a change to the scene | |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
 | want, `nodes::Want` | A node whose result someone asks for | |
@@ -109,6 +116,7 @@ wrong way costs a reader more than no name at all.
 | workspace, `layout::Workspace` | Panels of the main window under a name | |
 | layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
 | picture | One finished image of the whole window | A frame of an animation |
+| frame, `core::NodeFrame` | A titled box around nodes, as in Blender | |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
 | view, `core::View` | One 3D view: its camera and what it shows. `Look::views` are those of all panels | `scene::Object`'s setting "view": whether it is seen there |
 | turn, tilt, roll | The three angles of a camera: around the vertical, up and down, and about the line of sight | `gpu::Turns` |
@@ -132,7 +140,7 @@ wrong way costs a reader more than no name at all.
 | `scene::Ids` | Hands out ids that follow from a first one |
 | `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
 | `core::Edit` | The state a command is changing. It replaces the old one when the command succeeds |
-| `core::Reading` | What the panels show of the whole scene (how many objects, node cards, wires), worked out by a job for each version |
+| `nodes::Upstream` | The nodes before one, which it has worked out itself as often as it wants |
 | `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
 | `core::Python`, `Script`, `Running` | The Python for scripts, with its output; a text to run; one that runs |
@@ -186,7 +194,12 @@ wrong way costs a reader more than no name at all.
 | `window::Spot`, `Inner` | Where a window is on the desktop; where its inside is, to carry panels from one to another |
 | `app::Open` | One window on the desktop |
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
+| `view::Small`, `small()` | A small picture of what one node made, for its card. Made without the graphics card |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
+| `window::Nodes`, `Hit`, `Grab`, `Carry`, `Pull` | The node editor as it stands; what is under the mouse, and what it holds: cards, or the end of a wire |
+| `window::Canvases` | What all node editors share, and the scene with its node on show |
+| `window::Infos`, `Pictures`, `Drawn` | What the cards tell about results; their small pictures; the canvas as it looks from far away |
+| `window::Finder` | The list that opens over the canvas: nodes to add, types to change into, nodes to find |
 | `window::Cards` | The graphics cards of this PC and the one that draws, for the page and for reports |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

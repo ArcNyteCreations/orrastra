@@ -165,6 +165,10 @@ impl Ui {
     }
 
     fn lines(&mut self, id: Id, all: &[Item], find: bool) -> Option<usize> {
+        self.unzoomed(|ui| ui.lines_in_window(id, all, find))
+    }
+
+    fn lines_in_window(&mut self, id: Id, all: &[Item], find: bool) -> Option<usize> {
         let popup = self.popup.as_ref().filter(|p| p.id == id)?;
         let (by, mut row, by_hold) = (popup.by, popup.row, popup.by_hold);
         let width = |ui: &mut Ui, i: &Item| {

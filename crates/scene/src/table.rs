@@ -70,7 +70,7 @@ impl<T> Table<T> {
     }
 
     /// In place of the one of this name, or at the end.
-    pub fn set(&mut self, name: &str, what: T) {
+    pub fn set(&mut self, name: &str, what: impl Into<Arc<T>>) {
         let (name, place) = match self.all.get_full(name) {
             Some((name, old)) => (name.clone(), old.place),
             None => {
@@ -78,7 +78,7 @@ impl<T> Table<T> {
                 (Name::from(name), self.next)
             }
         };
-        let what = Arc::new(what);
+        let what = what.into();
         self.all.insert_cow(name, Entry { place, what });
     }
 

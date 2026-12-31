@@ -26,6 +26,27 @@ pub enum ColumnKind {
     Text,
 }
 
+impl ColumnKind {
+    /// As it is written down.
+    pub fn number(self) -> u64 {
+        match self {
+            ColumnKind::Whole => 0,
+            ColumnKind::Yes => 1,
+            ColumnKind::Text => u64::MAX,
+            ColumnKind::Real(size) => 1 + size as u64,
+        }
+    }
+
+    pub fn from_number(number: u64) -> Option<ColumnKind> {
+        Some(match number {
+            0 => ColumnKind::Whole,
+            1 => ColumnKind::Yes,
+            u64::MAX => ColumnKind::Text,
+            more => ColumnKind::Real(usize::try_from(more - 1).ok()?),
+        })
+    }
+}
+
 /// A number as blocks hold it.
 pub trait Element: Pod + Send + Sync {
     /// The kind of column with `size` of them in a row.
@@ -308,7 +329,7 @@ impl Column {
 
 /// Each text once, and which of them each row has: how many texts, how many rows, where each text ends, the number of the text of
 /// each row, the texts.
-fn packed(rows: &[Arc<str>]) -> Result<Vec<u8>> {
+pub(crate) fn packed(rows: &[Arc<str>]) -> Result<Vec<u8>> {
     let (mut known, mut ends, mut which, mut texts) = (HashMap::new(), vec![], vec![], vec![]);
     for row in rows {
         let number = *known.entry(&**row).or_insert_with(|| {

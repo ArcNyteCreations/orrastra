@@ -16,6 +16,7 @@ mod look;
 pub mod near;
 pub mod noise;
 mod picture;
+mod pieces;
 mod radial;
 pub mod random;
 mod record;
@@ -37,7 +38,7 @@ pub use formula::{Compare, Formula, Math, MathTwo, ValueKind, angles_of, from_an
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use held::{Edges, Held};
 pub use lines::{Between, Lines};
-pub use look::{Here, Loaded, Look};
+pub use look::{First, Here, Loaded, Look};
 pub use picture::{Dots, Picture, Wrap, light};
 pub use row_math::{BitMath, RowMath, Stretch, VoronoiPart};
 pub use rows::{Ids, Rows, mixed_id};

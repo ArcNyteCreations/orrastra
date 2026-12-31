@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
     Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, Scene, Setting, Socket, Transform, Turn, V3, Value,
-    after, flipped, kind, neat, stretch_of, turned,
+    after, flipped, neat, stretch_of, turned,
 };
 
 use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
@@ -654,7 +654,7 @@ fn geometry_to_origin(edit: &mut Edit, args: &Args) -> Result<()> {
 
 /// The output of a node that gives a shape: a solid, or points and faces.
 fn carries(edit: &Edit, node: &Name) -> Result<Name> {
-    let kind = kind(&edit.node(node)?.kind);
+    let kind = edit.state.scene.kind(&edit.node(node)?);
     let shape = |o: &&Socket| ["field", "geometry"].contains(&&*o.carries);
     let out = kind.and_then(|k| k.outputs.iter().find(shape));
     out.map(|o| o.id.clone())
@@ -734,7 +734,11 @@ pub(super) fn put_shape(edit: &mut Edit, node: &Name, out: &Name, way: &Matrix, 
     }
     let (rotation, scale, shear) = stretch_of(&way.turn).ok_or_else(|| anyhow!("{label} has a scale of zero"))?;
     let straight = shear.iter().all(|x| x.abs() < 1e-9);
-    let is_solid = kind(&whole.kind).is_some_and(|k| k.outputs.iter().any(|o| o.id == *out && *o.carries == *"field"));
+    let is_solid = edit
+        .state
+        .scene
+        .kind(&whole)
+        .is_some_and(|k| k.outputs.iter().any(|o| o.id == *out && *o.carries == *"field"));
     let (step, size, through) = match is_solid {
         true if straight && even(scale) && scale[0] > 0.0 => ("field_transform", neat(scale[0]).into(), "field"),
         true => ("field_stretch", scale.map(neat).into(), "field"),
@@ -773,9 +777,10 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
     if !edit.state.scene.driven(solid.all()).is_empty() || edit.state.scene.wires_in(node).next().is_some() {
         return Ok(false);
     }
+    let kind = edit.state.scene.kind(&solid);
     let setting = |name: &str| {
         let own = solid.setting(name).cloned();
-        own.or_else(|| Some(kind(&solid.kind)?.setting(name)?.default.clone()))
+        own.or_else(|| Some(kind?.setting(name)?.default.clone()))
     };
     let number = |name: &str| setting(name).as_ref().and_then(Value::number).unwrap_or_default();
     let three = |name: &str| setting(name).as_ref().and_then(Value::numbers::<3>).unwrap_or_default();

@@ -325,7 +325,135 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("set_note", args([("note", "For the film".into())])),
         ("change_paths", args([("paths", r#"{"/a/x.png": "/b/x.png"}"#.into())])),
     ]
+    .into_iter()
+    .chain(some_with_nodes())
+    .collect()
 }
+
+/// Every command of the node editor, one after the other on a few nodes.
+fn some_with_nodes() -> Vec<(&'static str, Args)> {
+    let list = |all: &[&str]| Value::List(all.iter().map(|t| (*t).into()).collect());
+    let nodes = |all: &[&str]| args([("nodes", list(all))]);
+    let wire = |from: &str, to: &str, into: &str| Value::List([list(&[from, "field", to, into])].into());
+    let add = |kind: &str, id: &str| args([("type", kind.into()), ("new", id.into()), ("at", [0.0, 900.0].into())]);
+    let ends = |from: &str, to: &str, into: &str| {
+        args([
+            ("source", from.into()),
+            ("output", "field".into()),
+            ("target", to.into()),
+            ("input", into.into()),
+        ])
+    };
+    let with = |mut a: Args, more: &[(&str, Value)]| {
+        more.iter().for_each(|(name, value)| a.0.set(name, value.clone()));
+        a
+    };
+    let picked = || args([]);
+    vec![
+        ("add_node", add("field_box", BOX)),
+        ("add_node", add("field_sphere", BALL)),
+        ("add_node", add("field_boolean", BOTH)),
+        ("add_node", add("field_transform", TURN)),
+        ("connect", ends(BOX, BOTH, "a")),
+        ("connect", ends(BALL, BOTH, "b")),
+        ("insert_node", with(ends(BOX, BOTH, "a"), &[("node", TURN.into())])),
+        (
+            "set_wire_dots",
+            args([
+                ("wires", wire(TURN, BOTH, "a")),
+                ("dots", Value::read("[[[5, 6]]]").unwrap()),
+            ]),
+        ),
+        ("mute_wires", args([("wires", wire(TURN, BOTH, "a"))])),
+        (
+            "move_wires",
+            args([("wires", wire(TURN, BOTH, "a")), ("source", BOX.into())]),
+        ),
+        ("cut_wires", args([("wires", wire(BALL, BOTH, "b"))])),
+        ("link_nodes", nodes(&[BALL, BOTH])),
+        ("detach_nodes", nodes(&[TURN])),
+        ("order_wire", ends(BOX, BOTH, "a")),
+        ("swap_node", with(nodes(&[BALL]), &[("type", "field_box".into())])),
+        ("mute_nodes", nodes(&[TURN])),
+        ("number_node", args([("node", BALL.into()), ("number", 3.0.into())])),
+        ("select", args([("objects", "Sphere".into())])),
+        ("show_node", args([("node", BOTH.into())])),
+        ("select_nodes", nodes(&[BOX])),
+        ("select_downstream", picked()),
+        ("select_upstream", picked()),
+        ("select_same_nodes", picked()),
+        ("invert_nodes", picked()),
+        ("select_no_nodes", picked()),
+        ("select_all_nodes", picked()),
+        ("select_nodes", nodes(&[BOX, BALL])),
+        ("align_nodes", picked()),
+        ("arrange_nodes", picked()),
+        ("rename_nodes", with(nodes(&[BOX]), &[("label", "Board".into())])),
+        ("color_nodes", args([("color", "amber".into())])),
+        ("comment_nodes", args([("comment", "Two of them".into())])),
+        ("fold_nodes", picked()),
+        ("hide_sockets", picked()),
+        ("show_all_settings", picked()),
+        ("show_pictures", picked()),
+        ("widen_nodes", args([("width", 300.0.into())])),
+        ("frame_nodes", args([("new", FRAME.into())])),
+        (
+            "size_frame",
+            args([("frame", FRAME.into()), ("rect", [0.0, 0.0, 500.0, 500.0].into())]),
+        ),
+        ("put_in_frame", with(nodes(&[TURN]), &[("frame", FRAME.into())])),
+        ("leave_frame", nodes(&[TURN])),
+        ("add_note", args([("text", "Look here".into()), ("new", NOTE.into())])),
+        (
+            "set_sticky_note",
+            args([("note", NOTE.into()), ("text", "And here".into())]),
+        ),
+        (
+            "bookmark_nodes",
+            args([
+                ("name", "Start".into()),
+                ("at", [1.0, 2.0].into()),
+                ("zoom", 0.5.into()),
+            ]),
+        ),
+        ("group_nodes", with(nodes(&[BOX, BALL]), &[("new", GROUP.into())])),
+        ("put_in_group", with(nodes(&[TURN]), &[("group", GROUP.into())])),
+        ("separate_nodes", nodes(&[TURN])),
+        ("promote_param", args([("node", BOX.into()), ("param", "size".into())])),
+        (
+            "set_group_sockets",
+            args([
+                ("group", GROUP.into()),
+                ("sockets", Value::List([list(&[BOX, "field", "Board"])].into())),
+            ]),
+        ),
+        (
+            "create_asset",
+            args([
+                ("group", GROUP.into()),
+                ("name", "Two Boxes".into()),
+                ("new", ASSET.into()),
+            ]),
+        ),
+        ("edit_asset", args([("node", ASSET.into()), ("new", OPENED.into())])),
+        ("finish_asset_edit", args([("group", OPENED.into())])),
+        ("edit_asset", args([("node", ASSET.into()), ("new", OPENED.into())])),
+        ("ungroup_nodes", nodes(&[OPENED])),
+        ("create_zone", args([])),
+        ("duplicate_nodes", nodes(&[BOTH])),
+        ("dissolve_nodes", nodes(&[TURN])),
+    ]
+}
+
+const BOX: &str = "~00000000000000000000010000";
+const BALL: &str = "~00000000000000000000020000";
+const BOTH: &str = "~00000000000000000000030000";
+const TURN: &str = "~00000000000000000000040000";
+const FRAME: &str = "~00000000000000000000050000";
+const NOTE: &str = "~00000000000000000000060000";
+const GROUP: &str = "~00000000000000000000070000";
+const ASSET: &str = "~00000000000000000000080000";
+const OPENED: &str = "~00000000000000000000090000";
 
 const PIECE: &str =
     r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
@@ -359,6 +487,7 @@ fn commands_can_be_written_down_and_done_again() {
         .unwrap();
     }
     assert_eq!(first.state.scene.write(), second.state.scene.write());
+    assert_eq!(first.state.nodes, second.state.nodes);
     assert_eq!(first.state.picked, second.state.picked);
     for c in commands().iter().filter(|c| matches!(c.run, Run::Change(_))) {
         assert!(all.iter().any(|(id, _)| *id == c.id), "{} is not in this test", c.id);
@@ -1179,28 +1308,6 @@ fn saving_keeps_undo_and_opening_ends_it() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
-/// Each change once stopped the reading of the one before, so in a big scene nothing new was read until the drag was over.
-#[test]
-fn panels_keep_up_with_a_drag() {
-    let desk = Desk::open(|| {});
-    desk.run("open_practice", []);
-    until(&desk, |s| s.scene.objects().len() == 2406);
-    let first = desk.now().version;
-    let began = Instant::now();
-    let mut x = 0.0;
-    while desk.reading().version <= first + 1 {
-        assert!(began.elapsed() < Duration::from_secs(20), "nothing new was read");
-        x += 0.001;
-        let args = [("node", "box2".into()), ("param", "corner_radius".into())];
-        desk.run(
-            "set_node_param",
-            [args[0].clone(), args[1].clone(), ("value", Value::from(x))],
-        );
-        std::thread::sleep(Duration::from_micros(200));
-    }
-    desk.close();
-}
-
 /// One list feeds menus, search and keys, so nothing can be hidden, and no key does two things.
 #[test]
 fn every_tool_can_be_found_on_screen() {
@@ -1228,9 +1335,11 @@ fn every_tool_can_be_found_on_screen() {
             );
         }
         for key in c.keys {
+            // over the nodes a key can mean the same thing for nodes, and that goes first
+            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && b != Where::Nodes;
             let clash = keys
                 .iter()
-                .find(|(k, at, _)| k == key && (*at == c.at || *at == Where::Anywhere || c.at == Where::Anywhere));
+                .find(|(k, at, _)| k == key && (both(*at, c.at) || both(c.at, *at)));
             assert!(clash.is_none(), "{key} is both {} and {}", c.id, clash.unwrap().2);
             keys.push((key, c.at, c.id));
         }

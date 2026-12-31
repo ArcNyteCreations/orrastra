@@ -10,6 +10,7 @@ use orrastra_scene::{
 };
 
 use crate::Edit;
+use crate::keyed::Keyed;
 use crate::keyed::{channels_of, part_of};
 
 const MOST: f64 = 100_000.0; // frames
@@ -188,11 +189,11 @@ impl Edit {
         Ok(new)
     }
 
-    fn own_action_if_shared(&mut self, id: &Name, object: &mut Object) {
-        let Some(action) = object.action().cloned() else { return };
+    pub(crate) fn own_action_if_shared<T: Keyed>(&mut self, id: &str, thing: &mut T) {
+        let Some(action) = thing.action().cloned() else { return };
         let scene = &self.state.scene;
         if scene.objects_acting(&action).count() + scene.nodes_acting(&action).count() > 1 {
-            self.own_action(id, object);
+            self.own_action(id, thing);
         }
     }
 }
