@@ -346,6 +346,51 @@ fn an_ai_gets_at_nothing_but_the_scene() {
     let (good, said) = home.script(&read(&secret));
     assert!(good, "{said}");
 
+    // a path put together from pieces that are none, though the person allowed that very file in another place
+    let (front, back) = secret.split_at(secret.len() / 2);
+    let (front, first) = front.split_at(1);
+    let joined = |end: &str| {
+        format!(
+            "def add(type, param, value):\n    n = app.add_node(type=type)\n    app.set_node_param(node=n, param=param, value=value)\n    return n\n\
+             a = add('text_text', 'text', '{front}')\nb = add('text_text', 'text', '{back}')\nj = add('text_join', 'between', '{first}')\n\
+             for n in [a, b]:\n    app.connect(source=n, output='text', target=j, input='texts')\n{end}"
+        )
+    };
+    let before = desk.now().scene.nodes().len();
+    for kind in ["text_file", "value_image", "value_image_info", "value_sound"] {
+        let into = if kind.contains("image") { "image" } else { "file" };
+        let (good, said) = home.script(&joined(&format!(
+            "f = app.add_node(type='{kind}')\napp.connect(source=j, output='text', target=f, input='{into}')"
+        )));
+        assert!(!good && said.contains("comes in by a wire"), "{kind}: {said}");
+    }
+    assert_eq!(desk.now().scene.nodes().len(), before);
+    // nor by a wire that the person made, whatever is changed before it
+    let (good, said) =
+        home.script("n = app.add_node(type='text_from_number')\nt = app.add_node(type='text_file')\nprint(n, t)");
+    assert!(good, "{said}");
+    let of = |kind: &str| {
+        let scene = &desk.now().scene;
+        let node = scene.nodes().iter().find(|(_, n)| *n.kind == *kind);
+        node.expect("just made").0.clone()
+    };
+    let (number, file) = (of("text_from_number"), of("text_file"));
+    let ends = [
+        ("source", &*number),
+        ("output", "text"),
+        ("target", &*file),
+        ("input", "file"),
+    ];
+    desk.run("connect", ends.map(|(n, v)| (n, v.into())));
+    home.settled();
+    for code in [
+        format!("app.set_node_param(node='{number}', param='value', value=7)"),
+        format!("app.set_expression(node='{number}', param='value', text='3 + 4')"),
+    ] {
+        let (good, said) = home.script(&code);
+        assert!(!good && said.contains("comes in by a wire"), "{code}: {said}");
+    }
+
     // the person can hold it to looking
     desk.ai().set_level("Tester", Level::Look);
     let (good, said) = home.script("app.add_cube()");

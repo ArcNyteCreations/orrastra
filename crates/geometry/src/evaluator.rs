@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::formula::{Asked, Compare, Formula, Math, MathTwo, Shared, Step, Term, steps};
+use crate::noise::{SEEDS, noise};
 use crate::row_math::{MOST, RowMath, random};
 
 /// Formulas made ready to run.
@@ -377,7 +378,35 @@ impl Line {
         work[self.to[0]] = place;
     }
 
+    fn run_noise(&self, work: &mut [Vec<f32>], many: usize) {
+        const ROWS: usize = 16;
+        for at in (0..many).step_by(ROWS) {
+            let there = ROWS.min(many - at);
+            let read = |n: usize| match self.from[n] {
+                Source::Number(bits) => [f32::from_bits(bits); ROWS],
+                Source::Made(from) => {
+                    let mut all = [0.0; ROWS];
+                    all[..there].copy_from_slice(&work[from][at..at + there]);
+                    all
+                }
+            };
+            let [time, octaves, seed, x, y, z] = std::array::from_fn(read);
+            let mut keep =
+                |k: usize, made: [f32; ROWS]| work[self.to[k]][at..at + there].copy_from_slice(&made[..there]);
+            if self.to.len() == 1 {
+                let [made] = noise([x, y, z], time, octaves, [seed]);
+                keep(0, made);
+            } else {
+                let made = noise([x, y, z], time, octaves, SEEDS.map(|more| seed.map(|s| s + more)));
+                (0..self.to.len()).for_each(|k| keep(k, made[k]));
+            }
+        }
+    }
+
     fn run_rows(&self, how: &RowMath, work: &mut [Vec<f32>], many: usize) {
+        if let RowMath::PointNoise = how {
+            return self.run_noise(work, many);
+        }
         let mut row = [0f32; MOST];
         for (x, from) in row.iter_mut().zip(&self.from) {
             if let Source::Number(bits) = from {

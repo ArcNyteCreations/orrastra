@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::atomic::{self, AtomicU64};
 use std::sync::{Arc, LazyLock};
 
 use std::collections::HashMap;
@@ -42,11 +44,13 @@ pub struct Scene {
     node_acts: Pairs,
     pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
+    stamp: u64,          // see `stamp`
+    home: Option<Arc<Path>>,
     pub(crate) touched: Option<Box<Touched>>, // most scenes are only read
 }
 
 /// Where in a scene something is said.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum User {
     Object(Name),
     Node(Name),
@@ -504,6 +508,25 @@ impl Scene {
         Some((get("location"), get("rotation")))
     }
 
+    /// Two scenes with the same stamp have the same nodes, objects and actions, so what was worked out from them still holds.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// The folder that its file is in. Nothing of it is written down.
+    pub fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
+    pub fn set_home(&mut self, folder: Option<&Path>) {
+        self.home = folder.map(Into::into);
+    }
+
+    pub(crate) fn new_stamp(&mut self) {
+        static LAST: AtomicU64 = AtomicU64::new(0); // 0 is the empty scene
+        self.stamp = LAST.fetch_add(1, atomic::Ordering::Relaxed) + 1;
+    }
+
     pub fn nodes(&self) -> &Table<Node> {
         &self.nodes
     }
@@ -737,6 +760,7 @@ impl Scene {
     /// The scene with other things in place of some that it says, anywhere: `how` is asked about every value, and gives them.
     pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&User, &Value) -> Option<Value>) -> Scene {
         let mut new = self.clone();
+        new.new_stamp();
         for (id, node) in self.nodes.iter() {
             let user = User::Node(id.clone());
             if let Some(all) = node.all.changed(but, &mut |v| how(&user, v)) {
@@ -797,6 +821,7 @@ impl Scene {
     }
 
     fn put_node(&mut self, name: &str, node: Node) {
+        self.new_stamp();
         self.acts_for(name, node.action().cloned());
         self.nodes.set(name, node);
     }
@@ -820,6 +845,7 @@ impl Scene {
 
     /// Writes keys down, or takes them away.
     pub fn set_action(&mut self, id: &str, action: Option<Action>) {
+        self.new_stamp();
         self.touched.get_or_insert_default().actions.push(id.into());
         match action {
             Some(action) => {
@@ -841,6 +867,7 @@ impl Scene {
     /// when nothing changed.
     pub fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> usize {
         let mut bytes = 0;
+        self.new_stamp();
         self.touched.get_or_insert_default().objects.extend_from_slice(ids);
         self.objects.change(ids, |old| {
             let new = how(old).filter(|new| new != old)?;
@@ -853,6 +880,7 @@ impl Scene {
 
     fn put_object(&mut self, id: &str, object: Object) {
         self.forget(id, Some(&object));
+        self.new_stamp();
         self.objects.set(id, object);
         self.find(id);
     }
@@ -894,6 +922,7 @@ impl Scene {
     pub fn remove_object(&mut self, id: &str) {
         self.touched.get_or_insert_default().objects.push(id.into());
         self.forget(id, None);
+        self.new_stamp();
         self.objects.remove(id);
     }
 
@@ -963,6 +992,7 @@ impl Scene {
     /// Removes a node with its wires. Only one to an input that [`Socket::keeps_places`] stays, with the name of what was lost.
     pub fn remove_node(&mut self, name: &str) {
         let title = self.title(name);
+        self.new_stamp();
         self.touched.get_or_insert_default().nodes.push(name.into());
         self.acts_for(name, None);
         self.nodes.remove(name);

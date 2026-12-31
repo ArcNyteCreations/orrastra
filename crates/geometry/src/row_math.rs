@@ -46,7 +46,7 @@ pub enum RowMath {
     Stretch(Stretch),
     /// The noise of points, from here on: 0 to 1, of a seed and 1 to 4 numbers. The number tells several of one seed apart.
     PointRandom(u32),
-    /// Of time, layers, seed and a place of 3.
+    /// Of time, layers, seed and a place of 3: one number, or three whose seeds are some way apart.
     PointNoise,
     PointCurl,
     /// The color that something glows in, by kelvin.
@@ -154,7 +154,7 @@ impl RowMath {
             RowMath::Bits(how) => one(bits(*how, x[0], x[1])),
             RowMath::Stretch(part) => three(stretch(*part, x)),
             RowMath::PointRandom(k) => one(noise::rand(&x[1..], x[0], *k)),
-            RowMath::PointNoise => one(noise::noise([x[3], x[4], x[5]], x[0], x[1], x[2])),
+            RowMath::PointNoise => unreachable!("done for many rows at once"),
             RowMath::PointCurl => three(noise::curl([x[3], x[4], x[5]], x[0], x[1], x[2])),
             RowMath::Heat => three(heat(x[0])),
             RowMath::Table(all) => one(between(&all.0, x[0])),

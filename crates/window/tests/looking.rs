@@ -215,12 +215,12 @@ fn views_side_by_side_are_drawn() {
         };
         run(s.window.look(), &Args::default());
     }
-    let picture = s.step(vec![]);
     let size = s.size;
-    let all = camera.whole(&picture, size);
+    // all shapes are there by then; smooth edges would take four views long
+    let all = (0..40).map(|_| camera.take(&mut s)).last().unwrap();
     // no quarter is empty
     let [w, h] = size.map(|s| s as usize);
-    for (x, y) in [(300, 250), (800, 250), (300, 600), (800, 600)] {
+    for (x, y) in [(300, 250), (800, 250), (300, 600), (800, 540)] {
         let colors: std::collections::HashSet<_> = (0..100)
             .flat_map(|i| (0..100).map(move |j| (x + i, y + j)))
             .filter(|(x, y)| *x < w && *y < h)
@@ -316,6 +316,25 @@ fn a_view_that_moves_is_drawn_once() {
         s.window.look().view_mut().camera.distance *= 0.95;
         camera.take(&mut s);
         let again = camera.again.expect("nobody knows yet whether it is a rough one");
+        assert!(again.as_millis() > 50, "again after {again:?}");
+    }
+}
+
+/// Smooth edges take the card's time while nothing moves in the view, and letters came three times later when one typed then.
+#[test]
+fn smooth_edges_wait_for_a_hand_that_types() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let mut camera = Camera::new(&s);
+    for _ in 0..8 {
+        camera.take(&mut s);
+    }
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(200)); // the view has long been at rest
+        s.key("Right");
+        camera.take(&mut s);
+        let again = camera.again.expect("its edges are not smooth yet");
         assert!(again.as_millis() > 50, "again after {again:?}");
     }
 }

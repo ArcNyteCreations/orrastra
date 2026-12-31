@@ -1780,6 +1780,11 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         }
         let moved = !Arc::ptr_eq(&last, &now.state);
         if moved {
+            let home = now.state.place().and_then(Path::parent);
+            if now.state.scene.home() != home {
+                let home = home.map(Path::to_owned);
+                Arc::make_mut(&mut now.state).scene.set_home(home.as_deref());
+            }
             now.tell_history(desk);
             let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
             desk.used(old);

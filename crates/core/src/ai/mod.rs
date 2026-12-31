@@ -845,7 +845,7 @@ impl Watch {
 
     /// Looks for files that came into the scene since it last looked, before any of them can be read.
     pub fn look(&mut self, desk: &Desk, scene: &Scene) -> Result<()> {
-        if let Some(node) = paths::by_wire(&self.looked, scene, paths::reads_file) {
+        if let Some(node) = paths::by_wire(&self.looked, scene) {
             bail!(
                 "{} reads a file whose name comes in by a wire, and an AI can't choose a file that way. Put the whole path into \
                  the setting",

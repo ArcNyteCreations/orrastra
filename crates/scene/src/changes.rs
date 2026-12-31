@@ -213,6 +213,7 @@ impl Scene {
             }
         }
         scene.touched = None;
+        scene.new_stamp();
         Ok(scene)
     }
 

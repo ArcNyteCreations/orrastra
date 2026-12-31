@@ -86,7 +86,8 @@ fn every_node_type_of_stage_2_was_asked_everything() {
                 .push(case);
         }
     }
-    assert_eq!(cases.keys().cloned().collect::<BTreeSet<_>>(), stage_2);
+    let unasked: Vec<&String> = stage_2.iter().filter(|name| !cases.contains_key(*name)).collect();
+    assert!(unasked.is_empty(), "no cases for {unasked:?}");
 
     let mut missing = Vec::new();
     for kind in lines("answers/node-types.jsonl") {

@@ -570,6 +570,8 @@ impl Engine {
                 id,
                 frame,
                 files,
+                camera,
+                names,
                 within,
             } => {
                 let upstream = within.as_deref().map(|within| Upstream {
@@ -589,6 +591,8 @@ impl Engine {
                     id: id.as_ref(),
                     frame: *frame,
                     files,
+                    camera: camera.as_ref(),
+                    names: names.as_deref(),
                     upstream,
                 };
                 let needs = match code.sort {

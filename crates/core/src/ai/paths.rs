@@ -245,14 +245,14 @@ fn named(scene: &Scene, tops: &BTreeSet<Name>) -> HashSet<Place> {
     all
 }
 
-pub fn reads_file(kind: &str, input: &str) -> bool {
+fn reads_file(kind: &str, input: &str) -> bool {
     let mut all = orrastra_nodes::codes().filter(|c| *c.of == *kind).flat_map(|c| c.reads);
     all.any(|r| matches!(r, Reads::File(setting) if *setting == input))
 }
 
 /// A node that reads a file whose name comes in by a wire, when that wire is new or something before it is another. Which file that
-/// is shows only when it is worked out, so nobody could be asked about it. `reads` says whether a type reads a file by an input.
-pub fn by_wire(before: &Scene, now: &Scene, reads: impl Fn(&str, &str) -> bool) -> Option<Name> {
+/// is shows only when it is worked out, so nobody could be asked about it.
+pub fn by_wire(before: &Scene, now: &Scene) -> Option<Name> {
     let changed = now.differs(before);
     let mut reached: BTreeSet<Name> = changed.clone();
     let mut next: Vec<Name> = changed.iter().cloned().collect();
@@ -265,8 +265,9 @@ pub fn by_wire(before: &Scene, now: &Scene, reads: impl Fn(&str, &str) -> bool) 
     }
     let is_new = |id: &Name| {
         let Some(node) = now.nodes().get(id) else { return false };
-        now.wires_in(id)
-            .any(|w| reads(&node.kind, &w.into) && (reached.contains(&w.from) || !before.wires_in(id).any(|o| o == w)))
+        now.wires_in(id).any(|w| {
+            reads_file(&node.kind, &w.into) && (reached.contains(&w.from) || !before.wires_in(id).any(|o| o == w))
+        })
     };
     reached.iter().find(|id| is_new(id)).cloned()
 }
@@ -354,32 +355,4 @@ fn only_what_lies_beside_the_scene_can_be_named() {
     let none = Paths::new(None);
     assert!(none.reaches_out("/etc/passwd", false) && !none.reaches_out("Cd", false));
     let _ = std::fs::remove_dir_all(&home);
-}
-
-#[test]
-fn a_file_named_by_a_wire_is_not_for_an_ai() {
-    use orrastra_scene::{Node, Wire};
-    let mut own = Scene::new();
-    for (id, kind) in [
-        ("a", "text_shape"),
-        ("b", "text_shape"),
-        ("file", "file_shape"),
-        ("far", "field_box"),
-    ] {
-        own.set_node(id, Node::new(kind, Map::default(), [0.0; 2]));
-    }
-    own.add_wire(Wire::new("a", "rest", "b", "text"));
-    let mut wired = own.clone();
-    wired.add_wire(Wire::new("b", "rest", "file", "file"));
-    let reads = |kind: &str, input: &str| (kind, input) == ("file_shape", "file");
-    assert_eq!(by_wire(&own, &wired, reads).as_deref(), Some("file"), "a new wire");
-
-    let changed = |id: &str| {
-        let mut now = wired.clone();
-        let text = [("text".into(), "x /etc/passwd".into())].into_iter().collect();
-        now.set_node(id, Node::new("text_shape", text, [0.0; 2]));
-        by_wire(&wired, &now, reads)
-    };
-    assert_eq!(changed("a").as_deref(), Some("file"), "far before a wire of the person");
-    assert_eq!(changed("far"), None);
 }

@@ -81,6 +81,8 @@ All of it is in `crates/scene` and runs in jobs. The commands are in `core/comma
 - **Files a scene uses** (`scene/outside.rs`). A setting holds the full path while the scene is open. The file has a table, `files`, with the way from the scene, size, date and sum of each. On opening, the way from the scene is tried first, then the
   full path, so a folder that moved, or a drive with another letter, changes nothing. What is a path is known by its look, so the files of nodes that aren't here yet are listed too. `####` stands for a row of numbered files.
   **A server is not looked at by itself:** that signs in there, and a scene from someone else can name any. It waits until the person looks there, opens or saves there, or puts it in the preference *Trusted Servers*.
+  **A name that comes by a wire** opens only files in the scene's folder, or ones that the scene also names in full in some text (`Scene::may_open`, asked by `Call::file_named`). Otherwise a script of an AI, or a scene from someone else, could
+  put the name of any file together from pieces that nobody sees as a path.
   A missing file keeps its path. It is looked for by name, then by sum; finding one by hand offers the others that lie the same way from there.
 - **One file to send** (`scene/one_file.rs`): a zip of a folder with the scene, its packs and its files. Opening it makes that folder beside it. *Collect Files* copies outside files into `files` beside the scene.
   **No file leaves the computer unseen:** whoever made the scene can have named any. Only what lies in the scene's folder and is named by a setting for such files (`one_file::along`) goes when nobody was asked. The window lists all of them with
@@ -116,7 +118,7 @@ can show one node, each with its own place and origin.
 
 - **Keys are kept in an action** (`scene::Action`), a record beside objects and nodes with an id of its own, never in the thing that moves. An action has channels, one for each setting or number of it, by a path that counts from the thing the action is used on: `location.x`, `constraints.c1.influence`. So one action can serve several, and its layers,
   mutes and later its strips have a place. A key stands at any frame, also between two or before 0, and holds any kind of value. A path to something we don't know is kept.
-- **What a thing is at a frame** is worked out in one place, `scene::object_at` and `node_at`; the settings of nodes go through `nodes::setting_at`, where expressions are added. Curves give the old app's numbers (`tests/old-app/answers/tables/keys.jsonl`), with its 15 in-betweens and its modifiers.
+- **What a thing is at a frame** is worked out in one place, `scene::object_at` and `node_at`; the settings of nodes go through `nodes::setting_at`, where expressions come in too. Curves give the old app's numbers (`tests/old-app/answers/tables/keys.jsonl`), with its 15 in-betweens and its modifiers.
 - **Tools see things as they are at the frame, and what they change becomes keys where there are keys** (`Edit::object`, `put_object`). So a tool needs to know nothing of time, and no typed or dragged number is lost at the next frame. Where there are no keys, nothing makes any. What must see the keys themselves uses `bare_object`.
 - **Tools that write a place another way** (Apply, Set Origin, deltas) take its keys along (`core/remake.rs`), and check every frame. Where one amount for all keys is not enough, *A Key on Each Frame* does it; without that, or with an expression, the tool refuses and says so.
 - **The frame belongs to Orrastra on this PC**, the same in all windows, and not to the scene: `Look::time`, handed to the scene's thread with `Desk::go_to`, and to each command as the input `frame`, so a command that is written down does the same again.
@@ -149,8 +151,6 @@ can show one node, each with its own place and origin.
 - One description a type: name, group, inputs, outputs, and settings with unit, limits, usual range, step, choices, help and default. The
   settings panel, search, Python, AI and checks read it. The 524 old types come from the table exported in stage 0; a type
   that Rust can work out adds a function. One it can't yet is shown with all its settings and marked "not here yet".
-- Expressions and formulas in old scenes are written in Python's grammar with Python's number rules. They get a small evaluator in Rust that gives the
-  same numbers. Opening a scene never needs Python.
 
 ## Results
 
@@ -165,7 +165,7 @@ can show one node, each with its own place and origin.
 - **A result's key holds everything the result depends on**: the type, *the version of the code*, the settings at this frame, the keys of what is wired in and by which socket, whether it is muted, the frame if the type
   reads it, and what was given. The node's name is not in it, so two equal nodes share a result, and going back in undo finds the old one.
 - So a correction to a node makes its old results old. A test keeps the sum of each type's answers beside its version (`nodes/tests/versions.txt`) and fails when one changes without the other.
-- **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys go in there, and expressions will; it notes the other nodes an expression looks at, and a change to those asks again.
+- **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys and expressions go in there; it notes the nodes and objects an expression looks at, and a change to those asks again.
 - **Whoever wants something says what and how urgent** (`Engine::want`): under the hand, in view, for a panel, ahead. Only what is wanted is worked out. The next want replaces the last: versions are compared by pointer, on a worker, and only
   new keys are worked out, on all cores. What nobody wants any more is stopped, except in a drag, where it may finish within 0.3 s, so that a slow node shows something under way.
 - **One set of threads.** A big node hands out its blocks to the same workers and does pieces of itself, and of nothing else, while it waits, so nothing waits in a circle. One more thread takes only what is under the hand and one only the short jobs that keep the panels up, so neither waits for less urgent jobs to end. The result is the same bytes whatever the number of threads.
@@ -174,6 +174,22 @@ can show one node, each with its own place and origin.
 - **A node that fails** says why, on its card, in the sidebar and in the view's corner; what comes after it says which node it waits for. A mistake in our code fails the node, not the app. A type that is not here yet lets the first shape that comes in through unchanged where that is
   possible, and the view marks it.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
+
+## Values and expressions
+
+- **Formulas are built, not run.** A node of a value gives a longer formula, and only a node that writes a column or asks for one number runs it. The evaluator does each step once, works out what is the same
+  everywhere beforehand, and gives 512 rows at a time to simple loops (`geometry/evaluator.rs`). Steps are plain sums, comparisons and choices, textures and other sums on a whole row (`RowMath`), and *looks*.
+- **A look** (`Formula::look`) needs the whole geometry it is worked out on: what is nearest, a sum over all points, a way along edges. It gets that geometry (`Here`) and gives columns, and several outputs of one node share one look.
+- **One reader for all that is typed** (`nodes/language`), with Python's grammar and number rules, for that is what old scenes hold: whole numbers stay whole, `7 // 2` is 3, round goes to the even one. An expression
+  in a setting is a sum with one number as its answer (`Expression`: 64 bits, as Python has); Point Code and the Expression node become formulas (`PointCode`: 32 bits, on all rows). It only does sums: nothing in it can read
+  a file, start a program or go on for ever. An expression has 2,000 letters at most, code 20,000, and a test throws made-up texts at both that must each end within 10 ms, with an answer or a reason.
+- **An expression in a setting** (`nodes/expressions.rs`) belongs to one number, `size.x`, and stands on the value that number has without it, which it can use as `value`. All it reads, straight and through others, is gathered first
+  and each thing worked out once, so a chain can be as long as it likes. What was read and worked out is kept for the last few scenes, known by `Scene::stamp`, which every change to nodes, objects or actions makes a new one: the window asks for all objects at each picture. One that reads itself, or can't be worked out, gives way to the value it stands on, and its field says why. The command `set_expression` refuses circles.
+- **What an expression reads is kept by id and shown by name** (`core/commands/expressions.rs`), so a new name breaks nothing. Where two have the same name, *Copy Link* on the setting gives the one that is meant.
+- **In a number field** a leading `=` or `#` starts an expression. A plain sum becomes a number at once; one that uses the time, `value` or another setting is kept. A purple edge and a `=` mark a number that has one, a red edge and a warning sign one that is broken. Its angles are radians and its lengths meters, as in old scenes.
+- **An `if` in Point Code** works out both sides and picks by row, so the same formula fits every point.
+- **Noise and the other textures give the old app's numbers**, which are Blender's. Sines and roots come from `libm`, the same on every system.
+- **Pictures, sounds and light profiles are read when a node is worked out,** and the sum of the file is in the key. Of a sound only the part around the asked second is read. A picture keeps as few bytes a dot as its file had.
 
 ## Points, curves and copies
 
@@ -353,7 +369,7 @@ An AI program works on the open scene beside the person, with the same commands.
   One long sum hides from the language's own clock, so Orrastra has one outside and ends the process 3 s later.
 - **What a command does decides who may use it** (`Command::does`): an AI gets those that read or change the scene, and add-ons' when the person said so. Those that reach further, such as saving, opening, installing and running scripts, it never gets. 20,000 uses a script.
 - **Files** (`core/ai/paths.rs`). A node that reads a file would let an AI read any. So after each command every text that is new in the scene is looked at, whatever setting it stands in. A path may lead to the scene's folder, or to a file that the same setting of the same type names in the scene already: copying a node reads nothing new, and a path that a scene from somebody else brings along can't be put anywhere else. Where a setting writes (`WRITTEN`)
-  only something new, and never the scene, its data or its older versions. A file whose name comes in by a wire is not for an AI at all, nor is any change before such a wire: which file it is shows only when it is worked out. **Nodes made of nodes, once they are worked out, and expressions that give a text need the same** (`by_wire`). Everything else waits up to 2 minutes for the person's yes, asked in the window with the exact files. **Whoever adds an export, an import, a link or a bake adds what it writes to `WRITTEN` and a line to the tries in `mcp/tests/ai.rs`.**
+  only something new, and never the scene, its data or its older versions. A file whose name comes in by a wire is not for an AI at all, nor is any change before such a wire: which file it is shows only when it is worked out. `Scene::may_open` stands behind that where the file is opened: a name from a wire opens only what lies beside the scene or what the scene names in full, for the person too. **Nodes made of nodes need the same once they are worked out** (`by_wire`). Everything else waits up to 2 minutes for the person's yes, asked in the window with the exact files. **Whoever adds an export, an import, a link or a bake adds what it writes to `WRITTEN` and a line to the tries in `mcp/tests/ai.rs`.**
 - **One script is one step**, or none when it fails. It works on the version it began with and is done again on the newest, as the person's are. A step waits for the end of a drag and leaves what is picked alone. `planned_on` refuses it when somebody changed the same things since; `dry_run` tells what it would do, and more than 20 deletions need one first; `once` keeps a call that is sent twice from doing it twice.
 - **Take back** undoes the AI's own last step, or all of its last request. When anybody else did something since, it says so and does nothing. The panel lists each script with its code, what it printed and changed, *Undo* and *Show*.
 - **Looking** draws from anywhere, with its own way to the card, for as long as one picture takes (`window/ai_eyes.rs`). With the picture come the names of what is seen, and for what was asked for and isn't seen, why.
@@ -430,6 +446,9 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **A view is never slower than it may be.** All pixels of a view that moves are drawn when the card can do that in 12 ms, all moving views together, else one of 4 or of
   9; whole again, in strips, once it rests. What a picture costs can jump twentyfold from one to the next, and its time comes two pictures
   later. So the card draws each one roughly first, reads its own clock, and leaves out the rest when that would take more than 24 ms (`Viewer::draw_quickly`).
+- **At rest edges get smooth** (`Viewer::soften_part`). Once the window has shown nothing new for 0.15 s, no move and no letter, the same picture is taken 16 times, each a part of a pixel beside the others, and
+  the mean of their light is shown: of faces, seams and the lines around what is picked. It goes on in strips and stops with the first move or key, so neither waits for it. It is
+  as many on a slow card, so a view at rest looks the same each time. What a click would pick has its own share in that mean, so going over things with the mouse starts nothing anew. The grid's lines are smooth by themselves.
 
 ## Picking and tools
 
@@ -464,7 +483,7 @@ there the hand can be ahead of what it changes. And a finished picture still wai
 that takes the card longer than a refresh is followed as soon as the card is done, and so is every picture where the driver can't tell.
 
 `core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; the window plays it through the way real input comes
-in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,032 nodes panning at 60 pictures a second.
+in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). A part lasts until its scene is open, and when it doesn't open the trial stops, says why and ends with code 1. Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,032 nodes panning at 60 pictures a second.
 
 ## The performance log
 

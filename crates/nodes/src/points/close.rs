@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
+use orrastra_geometry::Bench;
 use orrastra_geometry::near::Points;
 use orrastra_geometry::vector::Vector;
-use orrastra_geometry::{Bench, Held};
 
 /// For each point the lowest number of those it becomes one with.
 pub(super) struct Joined(pub Vec<usize>);
@@ -43,12 +43,12 @@ const FEW: usize = 64;
 
 /// Points that are close become one with the first of them: a point that nobody took yet takes all after it that are no farther
 /// than `reach`. With `chain`, those near one of them too, and so on. `rows` are the points that take part.
-pub(super) fn close(bench: &Bench, held: &Held, rows: &[u64], reach: f64, chain: bool) -> Result<Vec<usize>> {
+pub(crate) fn close(bench: &Bench, all: &[Vector], rows: &[u64], reach: f64, chain: bool) -> Result<Vec<usize>> {
     const PART: usize = 1024;
     const PARTS: usize = 32;
     // for each its places, the tree and the cells of a crowd, and the lists of one round
     bench.needs((320 * rows.len() + 12 * FEW * rows.len().min(PART * PARTS)) as u64)?;
-    let place = rows.iter().map(|row| held.place[*row as usize]).collect();
+    let place = rows.iter().map(|row| all[*row as usize]).collect();
     let points = Arc::new(Points::new(place, &|| bench.job.check())?);
     let mut to = Joined::new(rows.len());
     let mut crowd = vec![];
@@ -100,7 +100,7 @@ pub(super) fn close(bench: &Bench, held: &Held, rows: &[u64], reach: f64, chain:
         }
     }
     join_crowd(&points, crowd, reach, &mut to, &|| bench.job.check())?;
-    let mut all: Vec<usize> = (0..held.place.len()).collect();
+    let mut all: Vec<usize> = (0..all.len()).collect();
     for (i, root) in to.all().into_iter().enumerate() {
         all[rows[i] as usize] = rows[root] as usize;
     }
@@ -203,15 +203,6 @@ mod tests {
         test(Bench { job, store });
     }
 
-    fn only_points(place: Vec<Vector>) -> Held {
-        Held {
-            place,
-            point: vec![],
-            start: vec![0],
-            closed: vec![],
-        }
-    }
-
     /// The same as from looking at every pair: alone, in crowds, at the same place, and just as far as counts.
     #[test]
     fn the_same_points_join_as_by_every_pair() {
@@ -244,8 +235,7 @@ mod tests {
                             }
                         }
                     }
-                    let held = only_points(place);
-                    let ours = |chain| close(&bench, &held, &rows, reach, chain).unwrap();
+                    let ours = |chain| close(&bench, &place, &rows, reach, chain).unwrap();
                     assert!(ours(false) == first, "{reach} m, 1 / {steps} m");
                     assert!(ours(true) == all.all(), "{reach} m, 1 / {steps} m, in a chain");
                 }
@@ -262,10 +252,9 @@ mod tests {
             let rows: Vec<u64> = (0..250_000).collect();
             let began = Instant::now();
             for (place, reach) in [(grid.clone(), 0.1), (grid, 3.0), (vec![[1.0; 3]; 250_000], 1.0)] {
-                let held = only_points(place);
-                let to = close(&bench, &held, &rows, reach, true).unwrap();
+                let to = close(&bench, &place, &rows, reach, true).unwrap();
                 assert!(to.iter().all(|i| *i == 0), "all hang together");
-                let to = close(&bench, &held, &rows, reach, false).unwrap();
+                let to = close(&bench, &place, &rows, reach, false).unwrap();
                 let left = to.iter().enumerate().filter(|(i, to)| i == *to).count();
                 assert!(left < 200, "{left} are left");
             }

@@ -9,7 +9,7 @@ The stage passes when (the plan, section 7):
 2. a generated scene bigger than the PC's memory opens, moves and saves without passing the memory budget
 3. killing the app in the middle of an edit, a save or a simulation loses at most the last minute of work
 
-**How point 1 is read** (the owner's choice, December 30, 2026). 198 of the 524 old node types are worked out in this stage: values and text (98), points, curves and copies (45), curves
+**How point 1 is read** (the owner's choice, December 30, 2026). 198 of the 524 old node types are worked out in this stage: values and text (97; the bone of a rig comes with the rigs, stage 5), points, curves and copies (45), curves
 and smooth surfaces (9), shapes with their mesh (36), zones and output (7), things that move by themselves (3). Of the 644 nodes in the 20 old test scenes that is 379. Three scenes are then worked out in full, two have no nodes (only clothes), and 15 show "not here yet" somewhere. The other 326 types are hair, land, water, people, paint and the like, which the plan builds in stages 3 to 5. Until
 then they keep all their data and show "not here yet". A list in the repo says for every old node type and command which stage brings it or that it is
 dropped, and a test fails when one is missing from it, so none is forgotten.
@@ -154,7 +154,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 5 | Memory and disk | `store`, `jobs` | 2 |
 | 6 | Scene files: done, see DESIGN.md | | |
 | 7 | Never lose work: done, see DESIGN.md | `core/journal.rs`, `core/sessions.rs`, `core/recover.rs`, `core/desk.rs`, `window/recover.rs` | |
-| 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
+| 8 | Values and expressions: done, see DESIGN.md | | |
 | 9 | Keys, time, constraints: done, see DESIGN.md | | |
 | 10 | Points, curves, copies: done, see DESIGN.md | | |
 | 11 | Shapes: done, see DESIGN.md | | |
@@ -169,7 +169,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 20 | Simulations | new `core/worker.rs`, zones of simulations | 5, 7, 8, 9, 10, 12 |
 | 21 | Huge scenes | `view`, `gpu`, linked scenes | 3, 5, 6, 10, 11 |
 
-Lists that many pieces add to (node types, the list of 524, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted. An expression in a setting is asked for by piece 9 and worked out by piece 8; piece 2 fixes that call.
+Lists that many pieces add to (node types, the list of 524, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
 
 **Order.** First 1 to 4, side by side. When 1 is in, 15, 16, 18, and 19 once 3 is in. When 2 is in too, 5 to 14 and 17, side by side with them. Piece 2 keeps the call that says what a ray meets, which 18 uses. Then 20 and 21. Then the clean-up pass, and the owner tries the build. 1 and 2 are the shared interfaces: they get the core design review by Fable before anything is
 built on them, and 1 merges before 2.
@@ -201,14 +201,6 @@ Done, see DESIGN.md. The owner's bay is not measured yet.
 ### 7. Never lose work
 
 Done, see DESIGN.md. Still to do: pull the plug of a real PC once, when the owner says so.
-
-### 8. Values and expressions
-
-*A person can* use every value and text node and type an expression into any number.
-
-98 types; the one evaluator of formulas; one reader for old expressions, Point Code and the Expression node, with Python's grammar and number rules.
-
-*Passes if* all answers are the same (rule above); a million made-up texts, up to the longest and deepest allowed, each end within 10 ms with an answer or a reason; a formula over 10 million points beats the old app on the same PC.
 
 
 ### 11. Shapes
