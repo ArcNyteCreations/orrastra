@@ -907,6 +907,18 @@ impl Inside {
                     old.more(&parts, &bench.bench(job))
                 });
         }
+        if !ui.held(Button::Left) && surfaces.has_unkept() {
+            const REST: Duration = Duration::from_secs(2); // a drag makes a lot that is gone at once
+            let left = REST.saturating_sub(self.clock.asked.elapsed());
+            if left.is_zero() {
+                let (of, surfaces) = (engine.clone(), surfaces.clone());
+                let work = move |job: &Arc<Job>| surfaces.keep(&of.bench(job));
+                let jobs = self.desk.jobs();
+                jobs.start("keep levels", "Keeping results", Urgency::Ahead, work, |_| {});
+            } else {
+                ui.again(left.as_secs_f64());
+            }
+        }
         let (version, shown) = (
             self.parts_version(version.1, surfaces.number, held == Some(Duration::ZERO)),
             self.shown_version(),

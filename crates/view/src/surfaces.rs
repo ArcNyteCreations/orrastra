@@ -74,6 +74,16 @@ impl Surfaces {
         }
     }
 
+    /// Whether [`Surfaces::keep`] has something to do.
+    pub fn has_unkept(&self) -> bool {
+        self.maker.has_unkept()
+    }
+
+    /// Writes what took long to get ready to the disk, for the next time. For when nothing has changed for a while.
+    pub fn keep(&self, bench: &Bench) -> Result<()> {
+        self.maker.keep(bench)
+    }
+
     /// Whether something in `parts` is not ready yet, or could have a finer mesh.
     pub fn lack(&self, parts: &Parts, finer: bool) -> bool {
         let has = |need: &Source| match need {

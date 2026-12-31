@@ -11,7 +11,7 @@ use orrastra_store::Block;
 
 use crate::soup::{V3, morton};
 
-/// About so many things are in a heap.
+/// So many things are in a heap at most, or about.
 pub(crate) const HEAP: u64 = 1 << 16;
 /// Cells along each side of all, as a power of two.
 const SIDES: u32 = 7;
@@ -19,11 +19,13 @@ const SIDES: u32 = 7;
 /// Things that lie together, a part of them in each block.
 pub(crate) type Heap = Vec<Block>;
 
-/// `each` gives the things of a block of rows, and where each is, always in the same order. Fewer than two heaps of them come back as one.
+/// `each` gives the things of a block of rows, and where each is, always in the same order. About `most` are in a heap. Fewer than
+/// two heaps of them come back as one.
 pub(crate) fn heaps<T: Pod + Send>(
     bench: &Bench,
     blocks: usize,
     [low, high]: [V3; 2],
+    most: u64,
     each: impl Fn(usize, &mut dyn FnMut(V3, T)) -> Result<()> + Send + Sync + 'static,
 ) -> Result<Vec<Heap>> {
     let long = (0..3).map(|k| high[k] - low[k]).fold(f32::MIN_POSITIVE, f32::max);
@@ -47,10 +49,10 @@ pub(crate) fn heaps<T: Pod + Send>(
     let (mut heap, mut full) = (0u32, 0);
     let mut of = BTreeMap::<u32, (u32, u32)>::new();
     for (cell, many) in all {
-        if full > 0 && full + many > HEAP {
+        if full > 0 && full + many > most {
             (heap, full) = (heap + 1, 0);
         }
-        let parts = many.div_ceil(HEAP).max(1) as u32;
+        let parts = many.div_ceil(most).max(1) as u32;
         of.insert(cell, (heap, parts));
         (heap, full) = if parts > 1 {
             (heap + parts, 0)

@@ -31,7 +31,11 @@ const LONG: Duration = Duration::from_millis(200);
 
 /// Makes levels, and knows those that someone still has.
 #[derive(Default)]
-pub struct Maker(Mutex<HashMap<usize, Known>>);
+pub struct Maker {
+    known: Mutex<HashMap<usize, Known>>,
+    /// What took long and isn't on the disk yet, by the key it is found by there.
+    unkept: Mutex<Vec<([u8; 32], Weak<Levels>)>>,
+}
 
 /// What levels were made of, and the levels.
 type Known = (Weak<Geometry>, Weak<Levels>);
@@ -83,7 +87,7 @@ impl Maker {
 
     /// Whether they are there without any work.
     pub fn has(&self, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
-        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         let (of, levels) = known.get(&Arc::as_ptr(geometry).addr())?;
         let levels = of.ptr_eq(&Arc::downgrade(geometry)).then(|| levels.upgrade())??;
         (!levels.is_lost()).then_some(levels)
@@ -92,6 +96,28 @@ impl Maker {
     /// The levels of a geometry and of all that it has copies of. From the disk when they were made before.
     pub fn make(&self, bench: &Bench, geometry: &Arc<Geometry>) -> Result<Arc<Levels>> {
         self.of(bench, geometry, DEEPEST)
+    }
+
+    /// Whether [`Maker::keep`] has something to do.
+    pub fn has_unkept(&self) -> bool {
+        let unkept = self.unkept.lock().unwrap_or_else(PoisonError::into_inner);
+        unkept.iter().any(|(_, levels)| levels.strong_count() > 0)
+    }
+
+    /// Writes what took long to make to the disk, for the next time, as far as someone still has it. For when nobody changes
+    /// anything: a drag makes a lot that is gone at once.
+    pub fn keep(&self, bench: &Bench) -> Result<()> {
+        let unkept = std::mem::take(&mut *self.unkept.lock().unwrap_or_else(PoisonError::into_inner));
+        for (key, levels) in unkept {
+            bench.job.check()?;
+            if let Some(levels) = levels.upgrade().filter(|_| bench.store.keeps()) {
+                // a full disk only means that they are made again the next time
+                let _ = bench
+                    .store
+                    .keep(&key, &record::write(&levels), levels.all_blocks().iter());
+            }
+        }
+        Ok(())
     }
 
     fn of(&self, bench: &Bench, geometry: &Arc<Geometry>, deep: usize) -> Result<Arc<Levels>> {
@@ -105,14 +131,15 @@ impl Maker {
             Some(kept) => kept,
             None => {
                 let made = Arc::new(self.made(bench, geometry, deep)?);
-                if began.elapsed() > LONG && bench.store.keeps() {
-                    // a full disk only means that they are made again the next time
-                    let _ = bench.store.keep(&key, &record::write(&made), made.all_blocks().iter());
+                if began.elapsed() > LONG {
+                    let mut unkept = self.unkept.lock().unwrap_or_else(PoisonError::into_inner);
+                    unkept.retain(|(_, levels)| levels.strong_count() > 0);
+                    unkept.push((key, Arc::downgrade(&made)));
                 }
                 made
             }
         };
-        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         if known.len() > 1000 && known.len() == known.capacity() {
             known.retain(|_, (of, levels)| of.strong_count() > 0 && levels.strong_count() > 0);
         }
@@ -453,7 +480,7 @@ where
             false => grown(&store, all, false, &check).map(Some),
         };
     }
-    let heaps = heaps(bench, blocks, bounds, move |i, with| {
+    let heaps = heaps(bench, blocks, bounds, HEAP, move |i, with| {
         each(i, &mut |one: [MeshPoint; N]| {
             if one.iter().all(|p| is_there(p.at)) {
                 let middle = std::array::from_fn(|k| one.iter().map(|p| p.at[k] / N as f32).sum());
@@ -639,16 +666,18 @@ fn fewer(crowd: &mut Vec<Stand>, most: usize) -> f32 {
     let area = |one: &Stand| {
         let is_solid = !one.what.0.parts[0].corners.is_empty();
         let long = if is_solid { one.long } else { one.long.max(apart) };
-        (long * long).max(f64::MIN_POSITIVE)
+        (long * long).max(1e-30)
     };
     // what is larger than the others is left out less often: each one left stands for the same area, or for itself
-    let (mut low, mut high) = (0.0, crowd.iter().map(|one| area(one) * one.many() as f64).sum::<f64>());
-    for _ in 0..40 {
-        let each = (low + high) / 2.0;
-        let many: f64 = crowd
-            .iter()
-            .map(|one| (area(one) / each).min(1.0) * one.many() as f64)
-            .sum();
+    let areas: Vec<[f64; 2]> = crowd.iter().map(|one| [area(one), one.many() as f64]).collect();
+    let (mut low, mut high) = (0.0, areas.iter().map(|[area, many]| area * many).sum::<f64>());
+    while high > 1.01 * low {
+        let each = if low > 0.0 {
+            (low * high).sqrt()
+        } else {
+            high / most as f64
+        };
+        let many: f64 = areas.iter().map(|[area, many]| (area / each).min(1.0) * many).sum();
         if many > most as f64 {
             low = each;
         } else {
@@ -968,7 +997,9 @@ fn spread(bench: &Bench, geometry: &Arc<Geometry>, things: &[Arc<Levels>], bound
             false => from.grown(&all, &|| bench.job.check()).map(Some),
         };
     }
-    let heaps: Arc<Vec<Heap>> = Arc::new(heaps(bench, blocks, bounds, each)?);
+    // enough of them to keep all threads busy, for a hand that drags
+    let most = (geometry.points.many() / 64).clamp(16 * COPIES as u64, HEAP);
+    let heaps: Arc<Vec<Heap>> = Arc::new(heaps(bench, blocks, bounds, most, each)?);
     let job = bench.job.clone();
     let roots = bench.job.share(heaps.len(), move |i| {
         let grown = from.grown(&read(&heaps[i])?, &|| job.check())?;
