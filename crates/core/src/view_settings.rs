@@ -257,7 +257,7 @@ impl Viewing {
 
     /// The second shape inside the picture.
     pub fn crop(&self, aspect: f64) -> Option<Part> {
-        let ratio = match self.get("crop")?.text()?.as_ref() {
+        let ratio = match self.get("crop")?.text()? {
             "own" => self.number("crop_own"),
             name => SHAPES.iter().find(|s| s.0 == name)?.1,
         };

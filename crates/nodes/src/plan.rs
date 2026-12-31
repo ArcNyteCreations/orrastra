@@ -39,6 +39,9 @@ pub(crate) struct Spec {
 /// A node as it is worked out, and one of its outputs.
 type Output = (Arc<Spec>, usize);
 
+/// Where an object is at each frame.
+type Track = Arc<[[f64; 3]]>;
+
 pub(crate) enum How {
     Code {
         code: &'static NodeCode,
@@ -49,7 +52,7 @@ pub(crate) enum How {
         id: Option<Name>,
         frame: f64,
         files: Vec<(&'static str, String)>,
-        camera: Option<Seen>,
+        camera: Option<Box<Seen>>,
         /// When the name of a file comes in by a wire.
         names: Option<Box<Scene>>,
         /// For a type that has what comes before it worked out itself.
@@ -626,7 +629,7 @@ impl Plan {
 
     /// What comes into the end of a camera's nodes at each of so many frames, once when nothing in it moves, and where it sees the
     /// objects that it goes by.
-    fn shot(&mut self, camera: &Name, many: usize) -> (Vec<Output>, Vec<Arc<[[f64; 3]]>>) {
+    fn shot(&mut self, camera: &Name, many: usize) -> (Vec<Output>, Vec<Track>) {
         let Some((first, out)) = self
             .first_wire(camera)
             .and_then(|(n, out)| self.through_cameras(&n, out))
@@ -941,7 +944,7 @@ impl Plan {
             id,
             frame: now.frame,
             files,
-            camera: seen,
+            camera: seen.map(Box::new),
             shot: shot.into(),
             names: by_wire.then(|| Box::new(scene.clone())),
             within: within.then(|| {
