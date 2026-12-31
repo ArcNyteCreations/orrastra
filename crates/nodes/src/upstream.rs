@@ -133,8 +133,21 @@ impl Upstream<'_> {
     }
 }
 
-/// Works out one result and all it needs, unless they are there.
+/// The first shape or geometry of a result, worked out in this job with all it needs.
+pub(crate) fn work_out(engine: &Engine, bench: &Bench, spec: &Arc<Spec>) -> Result<Option<Data>> {
+    let made = all(engine, bench, spec, &mut HashMap::new())?;
+    let is_shown = |data: &&Data| matches!(data, Data::Geometry(_) | Data::Field(_));
+    Ok(made.iter().find(is_shown).cloned())
+}
+
+/// One output of a result, worked out with all it needs, unless they are there.
 pub(crate) fn data(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, out: usize, made: &mut Made) -> Result<Data> {
+    let all = all(engine, bench, spec, made)?;
+    Ok(all.get(out).cloned().unwrap_or(Data::Nothing))
+}
+
+/// Works out one result and all it needs, unless they are there.
+fn all(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, made: &mut Made) -> Result<Arc<[Data]>> {
     let mut path = vec![spec.clone()];
     while let Some(here) = path.last().cloned() {
         bench.job.check()?;
@@ -187,7 +200,7 @@ pub(crate) fn data(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, out: usize,
         }
     }
     match &made[&spec.key] {
-        Ok(data) => Ok(data.get(out).cloned().unwrap_or(Data::Nothing)),
+        Ok(data) => Ok(data.clone()),
         Err((title, why)) => Err(anyhow!(Broke::Here(why.clone())).context(title.to_string())),
     }
 }

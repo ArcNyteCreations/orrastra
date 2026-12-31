@@ -40,10 +40,18 @@ fn corners(held: &Held, with: &mut dyn FnMut(MeshKind, [[f32; 3]; 3])) {
     }
 }
 
-/// How far along a ray it meets something, whose way is 1 long. `slack` is how far beside it a line or a dot is still met: so
+/// Where a ray meets something.
+pub(crate) struct Met {
+    /// How far along the ray.
+    pub far: f64,
+    /// The copies it is in, from the outside in: of which thing, and where that stands in what holds it.
+    pub copies: Vec<(usize, Matrix)>,
+}
+
+/// Where a ray meets something first, whose way is 1 long. `slack` is how far beside it a line or a dot is still met: so
 /// far where it starts, and so much more for each length along it.
-pub(crate) fn hit(levels: &Levels, from: V3, way: V3, slack: [f64; 2]) -> Option<f64> {
-    let mut best = f64::INFINITY;
+pub(crate) fn hit(levels: &Levels, from: V3, way: V3, slack: [f64; 2]) -> Option<Met> {
+    let (mut best, mut copies) = (f64::INFINITY, vec![]);
     let first = enter(from, way, slack, bounds(levels.patches.first()?))?;
     let mut next = vec![(first, 0)];
     while let Some((far, i)) = next.pop() {
@@ -73,36 +81,43 @@ pub(crate) fn hit(levels: &Levels, from: V3, way: V3, slack: [f64; 2]) -> Option
                     MeshKind::Triangles => ray.through(a, b, c),
                     _ => ray.passes(a, b),
                 };
-                best = far.map_or(best, |far| best.min(start + f64::from(far)));
+                if let Some(far) = far.map(|far| start + f64::from(far)).filter(|far| *far < best) {
+                    best = far;
+                    copies.clear();
+                }
             });
             continue;
         }
         let mut near = vec![];
         for group in held.groups() {
-            let thing = &*levels.things[group.thing as usize];
+            let of = group.thing as usize;
+            let thing = &*levels.things[of];
             let Some(whole) = thing.bounds() else { continue };
             for spot in &held.spots()[group.first as usize..][..group.many as usize] {
-                let Some(back) = copy_place(patch, spot, thing).back() else {
-                    continue;
-                };
+                let place = copy_place(patch, spot, thing);
+                let Some(back) = place.back() else { continue };
                 let (own, own_way) = (back.point(from), back.way(way));
                 let long = dot(own_way, own_way).sqrt();
                 let own_way = own_way.map(|x| x / long);
                 let slack = [slack[0] * long, slack[1]];
                 if let Some(far) = enter(own, own_way, slack, whole) {
-                    near.push((far / long, thing, own, own_way, slack, long));
+                    near.push((far / long, (of, place), own, own_way, slack, long));
                 }
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (far, thing, own, own_way, slack, long) in near {
+        for (far, copy, own, own_way, slack, long) in near {
             if far >= best {
                 break;
             }
-            best = hit(thing, own, own_way, slack).map_or(best, |far| best.min(far / long));
+            let met = hit(&levels.things[copy.0], own, own_way, slack);
+            if let Some(met) = met.filter(|met| met.far / long < best) {
+                best = met.far / long;
+                copies = [copy].into_iter().chain(met.copies).collect();
+            }
         }
     }
-    best.is_finite().then_some(best)
+    best.is_finite().then_some(Met { far: best, copies })
 }
 
 /// Whether some of it is in a wide ray from `from`, when it stands at `place`.

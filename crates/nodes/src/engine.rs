@@ -110,6 +110,8 @@ pub(crate) struct Shared {
 #[derive(Default)]
 struct Asked {
     next: Option<Next>,
+    /// Whether files that are read may have changed.
+    look: bool,
     planning: bool,
 }
 
@@ -197,7 +199,7 @@ impl std::fmt::Display for Broke {
 impl std::error::Error for Broke {}
 
 impl Broke {
-    fn of(e: &anyhow::Error) -> Broke {
+    pub(crate) fn of(e: &anyhow::Error) -> Broke {
         let why = || Wrong::Failed(format!("{e:#}").into());
         for e in e.chain() {
             if let Some(Lost(sum)) = e.downcast_ref() {
@@ -280,6 +282,20 @@ struct Round {
     /// How much had to be worked out for it, and what of that is not done.
     worked: usize,
     needs: HashSet<Key>,
+}
+
+impl Round {
+    /// The same wants, of the same version.
+    fn once_more(&self) -> Next {
+        let wants: Vec<Want> = self.wants.iter().map(|(want, _)| want.clone()).collect();
+        Next {
+            version: self.version,
+            scene: self.scene.clone(),
+            time: self.time,
+            urgency: Urgency::View,
+            wants: Box::new(|_| wants),
+        }
+    }
 }
 
 impl Engine {
@@ -381,13 +397,29 @@ impl Engine {
 
     /// Finds out what there is to do for the newest version someone asked for.
     fn plan_next(&self, name: &Name) {
-        let next = lock(&self.0.asked).get_mut(name).and_then(|a| a.next.take());
-        let Some(next) = next else { return };
-        let plan = self.state().whos.get_mut(name).and_then(|who| {
+        let (next, look) = match lock(&self.0.asked).get_mut(name) {
+            Some(asked) => (asked.next.take(), std::mem::take(&mut asked.look)),
+            None => return,
+        };
+        if next.is_none() && !look {
+            return;
+        }
+        let mut plan = self.state().whos.get_mut(name).and_then(|who| {
             let plan = who.plan.take()?;
             who.runs = plan.runs();
             Some(plan)
         });
+        let changed = look && plan.as_mut().is_some_and(Plan::look_again);
+        let next = next.or_else(|| {
+            let mut state = self.state();
+            let who = state.whos.get_mut(name)?;
+            if let Some(last) = who.rounds.back().filter(|_| changed) {
+                return Some(last.once_more());
+            }
+            who.plan = plan.take();
+            None
+        });
+        let Some(next) = next else { return };
         let mut plan = match plan {
             Some(mut plan) => {
                 plan.go_to(next.scene.clone(), next.time);
@@ -429,6 +461,29 @@ impl Engine {
 
     pub(crate) fn codes(&self) -> &Codes {
         &self.0.codes
+    }
+
+    /// Looks whether the files of linked scenes have changed, and if so works out anew what shows them. Takes no time here, and
+    /// does nothing where nobody shows any.
+    pub(crate) fn look_again(&self) {
+        let state = self.state();
+        let with_links = state
+            .whos
+            .iter()
+            .filter(|(_, who)| who.plan.as_ref().is_some_and(Plan::has_links));
+        let names: Vec<Name> = with_links.map(|(name, _)| name.clone()).collect();
+        drop(state);
+        for name in names {
+            let planning = {
+                let mut asked = lock(&self.0.asked);
+                let asked = asked.entry(name.clone()).or_default();
+                asked.look = true;
+                std::mem::replace(&mut asked.planning, true)
+            };
+            if !planning {
+                self.plan(name, Urgency::Panel);
+            }
+        }
     }
 
     /// Hands out what can be done now.
@@ -750,8 +805,10 @@ impl Drop for PlanEnds {
         let urgency = {
             let mut asked = lock(&self.0.0.asked);
             let Some(asked) = asked.get_mut(&self.1) else { return };
-            asked.planning = asked.next.is_some();
-            asked.next.as_ref().map(|next| next.urgency)
+            let looks = asked.look.then_some(Urgency::Panel);
+            let next = asked.next.as_ref().map(|next| next.urgency).or(looks);
+            asked.planning = next.is_some();
+            next
         };
         if let Some(urgency) = urgency {
             self.0.plan(self.1.clone(), urgency);

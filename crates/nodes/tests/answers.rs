@@ -194,8 +194,15 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    // crates/view/tests/picture.rs and simulations.rs look at these
-    seen.extend(["field_stretch", "particle_step", "push_apart"].map(String::from));
+    // crates/view/tests/picture.rs, simulations.rs, copies.rs and linked.rs look at these
+    let others = [
+        "field_stretch",
+        "particle_step",
+        "push_apart",
+        "change_copy",
+        "linked_scene",
+    ];
+    seen.extend(others.map(String::from));
     here.iter()
         .filter(|of| !of.starts_with("camera_")) // cameras.rs beside this looks at them
         .for_each(|of| assert!(seen.contains(*of), "no case for {of}"));

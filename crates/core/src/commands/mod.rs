@@ -15,6 +15,7 @@ mod help;
 mod hiding;
 mod history;
 mod keys;
+mod loading;
 mod materials;
 mod nodes;
 mod objects;
@@ -358,7 +359,7 @@ impl Command {
         let named = |n| args.0.get(n).is_some_and(|v| *v != Value::Null);
         match (self.refuses)(state) {
             Some(why)
-                if !["objects", "nodes", "node", "group", "collections"]
+                if !["object", "objects", "nodes", "node", "group", "collections"]
                     .into_iter()
                     .any(named) =>
             {
@@ -612,6 +613,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         panels::list(),
         objects::list(),
         places::list(),
+        loading::list(),
         origins::list(),
         parents::list(),
         constraints::list(),

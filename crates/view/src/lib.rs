@@ -19,7 +19,7 @@ mod viewer;
 
 pub use camera::through;
 pub use orrastra_render::{Projection, View};
-pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed};
+pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed, UNLOADED};
 pub use pick::Region;
 pub use small::{Small, reach, small};
 pub use surfaces::Surfaces;

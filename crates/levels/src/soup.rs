@@ -232,6 +232,66 @@ pub(crate) fn morton(at: [u32; 3]) -> u64 {
 }
 
 impl Soup {
+    /// The area of its triangles.
+    pub fn area(&self) -> f64 {
+        let part = &self.parts[0];
+        let area = |t: &[u32; 3]| {
+            let [a, b, c] = t.map(|i| part.points[i as usize].at);
+            let up = cross(sub(b, a), sub(c, a));
+            f64::from(dot(up, up)).sqrt() / 2.0
+        };
+        part.corners.as_chunks::<3>().0.iter().map(area).sum()
+    }
+
+    /// Takes out the triangles that hang together in small pieces of their own, such as leaves, when there are many: each piece
+    /// has at most so many.
+    pub fn loose(&mut self, most: usize) -> Vec<Soup> {
+        const MANY: usize = 64;
+        let part = &mut self.parts[0];
+        // by place, whatever the normals there
+        let mut places = HashMap::with_capacity(part.points.len());
+        let mut of: Vec<u32> = vec![];
+        for p in &part.points {
+            let [x, y, z, _] = p.bits();
+            of.push(*places.entry([x, y, z]).or_insert(of.len() as u32));
+        }
+        fn first(of: &mut [u32], mut i: u32) -> u32 {
+            while of[i as usize] != i {
+                of[i as usize] = of[of[i as usize] as usize];
+                i = of[i as usize];
+            }
+            i
+        }
+        let triangles = part.corners.as_chunks::<3>().0;
+        for [a, b, c] in triangles {
+            for other in [*b, *c] {
+                let [p, q] = [first(&mut of, *a), first(&mut of, other)];
+                of[p.max(q) as usize] = p.min(q);
+            }
+        }
+        let mut pieces: HashMap<u32, Vec<[u32; 3]>> = HashMap::new();
+        for t in triangles {
+            pieces.entry(first(&mut of, t[0])).or_default().push(*t);
+        }
+        let mut small: Vec<_> = pieces.iter().filter(|(_, all)| all.len() <= most).collect();
+        if small.len() < MANY {
+            return vec![];
+        }
+        small.sort_unstable_by_key(|(first, _)| **first);
+        let own = |all: &Vec<[u32; 3]>| {
+            let mut soup = Soup::default();
+            all.iter()
+                .for_each(|t| soup.push(0, &t.map(|i| part.points[i as usize])));
+            soup.parts[0].tidy();
+            soup
+        };
+        let loose = small.into_iter().map(|(_, all)| own(all)).collect();
+        let kept = triangles.iter().filter(|t| pieces[&first(&mut of, t[0])].len() > most);
+        part.corners = kept.flatten().copied().collect();
+        part.tidy();
+        loose
+    }
+
     /// `i` says which kind: see [`KINDS`].
     pub fn push(&mut self, i: usize, points: &[MeshPoint]) {
         for point in &points[..KINDS[i]] {
