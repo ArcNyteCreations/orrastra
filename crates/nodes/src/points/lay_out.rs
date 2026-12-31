@@ -99,8 +99,8 @@ fn vary(call: &Call) -> Result<Vec<Data>> {
 }
 
 fn things(call: &Call, what: &str) -> Result<Vec<Arc<Geometry>>> {
-    let some = |g: &&Arc<Geometry>| g.points.many() > 0;
-    let things: Vec<_> = call.geometries("things").filter(some).cloned().collect();
+    let mut things = super::copies::things(call)?;
+    things.retain(|g| g.points.many() > 0);
     ensure!(!things.is_empty(), "Wire what to {what} into things");
     Ok(things)
 }

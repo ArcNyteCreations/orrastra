@@ -66,7 +66,7 @@ impl Inside {
         }
     }
 
-    /// What has no shape: the empties, the origins of what is picked, and the 3D cursor.
+    /// What has no shape: the empties, the names of what is lost, the origins of what is picked, and the 3D cursor.
     pub(crate) fn marks(&self, ui: &mut Ui, view: Rect, parts: &Parts) {
         let camera = &self.look.camera;
         for empty in parts.empties.iter() {
@@ -80,6 +80,15 @@ impl Inside {
             for [a, b] in lines_of(empty) {
                 if let Some((a, b)) = on_screen(camera, view, a).zip(on_screen(camera, view, b)) {
                     ui.line(a, b, 1.5, color);
+                }
+            }
+        }
+        for part in parts.all.iter() {
+            for (name, at) in &part.shape.lost {
+                if let Some([x, y]) = on_screen(camera, view, part.place.point(*at)) {
+                    let text = format!("{name} is lost");
+                    ui.write(x + 9.0, y - 7.0, &text, Face::Plain, t::SMALL, t::APP.thin(0.8));
+                    ui.write(x + 8.0, y - 8.0, &text, Face::Plain, t::SMALL, t::WARNING);
                 }
             }
         }

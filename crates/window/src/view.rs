@@ -180,7 +180,10 @@ impl Inside {
         };
         let empty = parts.empties.iter().rfind(near).map(|e| e.object.clone());
         let [from, way] = camera.ray(seen_at(view, at));
-        empty.or_else(|| parts.hit(from, way).map(|(_, p)| p.object.clone()))
+        // a line or a point is met so many pixels beside it
+        let slack = 6.0 * 2.0 * if camera.flat { camera.half() } else { Camera::spread() } / f64::from(view.h);
+        let slack = if camera.flat { [slack, 0.0] } else { [0.0, slack] };
+        empty.or_else(|| parts.hit(from, way, slack).map(|(_, p)| p.object.clone()))
     }
 
     /// While a field waits for a click on an object: which one it would get.

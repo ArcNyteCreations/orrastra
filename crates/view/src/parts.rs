@@ -14,7 +14,8 @@ use orrastra_nodes::{Data, Outcome, Results, Want};
 use orrastra_scene::{Matrix, Name, Object, Places, Scene, V3, Value};
 
 use crate::body::{Body, Round, RoundKind};
-use crate::mesh::Mesh;
+use crate::crowd::{Crowd, looks};
+use crate::mesh::Ray;
 
 const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
@@ -38,6 +39,8 @@ pub struct Bodies {
     pub bodies: Vec<Placed>,
     /// Something in it is not drawn yet, or not as it should be.
     pub partly: bool,
+    /// Boxes stand for what is lost: what it was called, and where the first one is, in the shape's space in meters.
+    pub lost: Vec<(Arc<str>, [f64; 3])>,
     from: Source,
 }
 
@@ -63,6 +66,23 @@ pub struct Placed {
     /// Where its middle stands in the shape's space, in meters.
     pub at: [f64; 3],
     pub body: Arc<Body>,
+    /// All its places around `at`, if it is there more than once.
+    pub(crate) crowd: Option<Arc<Crowd>>,
+}
+
+impl Placed {
+    /// How often it is there.
+    pub fn many_times(&self) -> usize {
+        self.crowd.as_ref().map_or(1, |crowd| crowd.spots.len())
+    }
+
+    /// The box around it, from `at`, in millimeters.
+    pub(crate) fn bounds(&self) -> [[f32; 3]; 2] {
+        match &self.crowd {
+            Some(crowd) => [crowd.low, crowd.high],
+            None => [self.body.low, self.body.high].map(|end| end.map(|x| x * self.body.unit)),
+        }
+    }
 }
 
 /// An object without a shape. A few lines stand for it.
@@ -195,40 +215,40 @@ impl Parts {
         })
     }
 
-    /// The first part that can be picked where a ray goes, from a point in meters, and how many meters away.
-    pub fn hit(&self, from: V3, way: V3) -> Option<(f64, &Arc<Part>)> {
-        // where the ray comes into the box of each body: how far that is, the ray from there, and how long one of its units is
-        type Near<'a> = (f64, &'a Arc<Part>, &'a Placed, [f32; 3], [f32; 3], f64);
-        let mut near: Vec<Near> = vec![];
+    /// The first part that can be picked where a ray goes, from a point in meters, and how many meters away. `slack` is how far
+    /// beside the ray a line or a point is still met: so far at its start, and so much more for each meter along it.
+    pub fn hit(&self, from: V3, way: V3, slack: [f64; 2]) -> Option<(f64, &Arc<Part>)> {
+        // where the ray comes into the box of each body, the ray from there, and how long a meter is there
+        let mut near: Vec<(f64, &Arc<Part>, &Placed, Ray, f64)> = vec![];
         for part in self.all.iter().filter(|p| p.selectable) {
             // followed in the shape's own space, where an uneven scale changes nothing
             let (from, way) = (part.back.point(from), part.back.way(way));
             let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let way32 = way.map(|x| (x / long) as f32);
-            for p in &part.shape.bodies {
-                let from: [f32; 3] = std::array::from_fn(|i| ((from[i] - p.at[i]) * MM) as f32 / p.body.unit);
-                let (mut enter, mut leave) = (0f32, f32::MAX);
-                for i in 0..3 {
-                    let step = if way32[i].abs() < 1e-9 { 1e-9 } else { way32[i] };
-                    let (a, b) = ((p.body.low[i] - from[i]) / step, (p.body.high[i] - from[i]) / step);
-                    (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
-                }
-                if enter <= leave {
-                    let meters = f64::from(p.body.unit) / MM / long;
-                    // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
-                    let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
-                    let from = std::array::from_fn(|i| from[i] + way32[i] * enter);
-                    near.push((f64::from(enter) * meters, part, p, from, way32, meters));
+            for placed in &part.shape.bodies {
+                let ray = Ray {
+                    from: std::array::from_fn(|i| ((from[i] - placed.at[i]) * MM) as f32),
+                    way: way.map(|x| (x / long) as f32),
+                    near: (slack[0] * long * MM) as f32,
+                    grow: slack[1] as f32,
+                };
+                let [low, high] = placed.bounds();
+                if let Some(enter) = ray.enter(low, high) {
+                    let enter = (enter * 0.999 - 1.0).max(0.0);
+                    near.push((f64::from(enter) / long / MM, part, placed, ray.after(enter), long));
                 }
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut best: Option<(f64, &Arc<Part>)> = None;
-        for (enter, part, placed, from, way, meters) in near {
+        for (enter, part, placed, ray, long) in near {
             if best.is_some_and(|b| b.0 < enter) {
                 break;
             }
-            if let Some(far) = placed.body.hit(from, way).map(|f| enter + f64::from(f) * meters)
+            let far = match &placed.crowd {
+                Some(crowd) => crowd.hit(ray, |ray| placed.body.hit(ray)),
+                None => placed.body.hit(ray),
+            };
+            if let Some(far) = far.map(|far| enter + f64::from(far) / long / MM)
                 && best.is_none_or(|b| far < b.0)
             {
                 best = Some((far, part));
@@ -241,10 +261,10 @@ impl Parts {
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
         let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b)));
         let corners = all.flat_map(|(part, p)| {
-            let end = |v: [f32; 3], i: usize| p.at[i] + f64::from(v[i] * p.body.unit) / MM;
+            let ends = p.bounds();
             (0..8).map(move |k| {
-                let side = |i: usize| if k >> i & 1 == 0 { p.body.low } else { p.body.high };
-                part.place.point(std::array::from_fn(|i| end(side(i), i)))
+                let end = |i: usize| p.at[i] + f64::from(ends[k >> i & 1][i]) / MM;
+                part.place.point(std::array::from_fn(end))
             })
         });
         corners.fold(None, |all: Option<(V3, V3)>, c| {
@@ -285,11 +305,20 @@ impl Bodies {
         let shape = match from {
             Source::Shape(shape) => shape,
             Source::Geometry(geometry) => {
-                let (mesh, at) = Mesh::of(geometry, stop)?;
-                let body = Body::mesh(mesh).map(|body| known(body, bodies, stop)).transpose()?;
+                let looks = looks(geometry, stop)?;
+                let mut placed = vec![];
+                for look in looks.all {
+                    let crowd = look.crowd.map(Arc::new);
+                    let at = crowd.as_ref().map_or(look.middle, |crowd| crowd.middle);
+                    for body in look.meshes.into_iter().filter_map(Body::mesh) {
+                        let (body, crowd) = (known(body, bodies, stop)?, crowd.clone());
+                        placed.push(Placed { at, body, crowd });
+                    }
+                }
                 return Ok(Bodies {
-                    bodies: body.into_iter().map(|body| Placed { at, body }).collect(),
-                    partly: false,
+                    bodies: placed,
+                    partly: looks.partly,
+                    lost: looks.lost,
                     from: from.clone(),
                 });
             }
@@ -317,12 +346,14 @@ impl Bodies {
             }
             for body in made.into_iter().flatten() {
                 let body = known(body, bodies, stop)?;
-                placed.push(Placed { at, body });
+                let crowd = None;
+                placed.push(Placed { at, body, crowd });
             }
         }
         Ok(Bodies {
             bodies: placed,
             partly: making.partly,
+            lost: vec![],
             from: from.clone(),
         })
     }

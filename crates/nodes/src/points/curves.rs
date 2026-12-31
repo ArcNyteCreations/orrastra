@@ -198,7 +198,7 @@ fn paths(call: &Call) -> Result<Vec<Data>> {
     let next = call.wired("next", ValueKind::Whole);
     let next = here.whole(&next.unwrap_or_else(|| call.value("next").to(ValueKind::Whole)))?;
     let only = here.mask(call.wired("start", ValueKind::Yes).as_ref())?;
-    let (mut points, mut sizes) = (vec![], vec![]);
+    let (mut points, mut sizes, mut known) = (vec![], vec![], 1 << 16);
     for start in 0..next.len() {
         if only.as_ref().is_some_and(|only| !only[start]) {
             continue;
@@ -217,7 +217,10 @@ fn paths(call: &Call) -> Result<Vec<Data>> {
             1 => _ = points.pop(),
             many => sizes.push(many),
         }
-        call.bench.needs(80 * points.len() as u64)?;
+        if points.len() >= known {
+            known = 2 * points.len();
+            call.bench.needs(80 * known as u64)?;
+        }
     }
     Ok(vec![geometry.rebuilt(call.bench, strung(points, &sizes))?.into()])
 }
@@ -237,18 +240,23 @@ fn with_corners(held: &Held, corners: Vec<u64>, sizes: &[usize], closed: Vec<boo
 /// Turns curves round, so that they run the other way.
 fn reverse(call: &Call) -> Result<Vec<Data>> {
     let geometry = call.geometry("geometry")?;
-    let held = geometry.held(call.bench)?;
     let only = Here::new(&geometry, call.bench, Domain::Face).mask(call.wired("where", ValueKind::Yes).as_ref())?;
-    let mut corners = Vec::with_capacity(held.point.len());
-    for face in 0..held.faces() {
-        let own = held.face(face).map(|c| c as u64);
+    let (start, point) = (geometry.starts()?, geometry.build.point.all::<i64>()?);
+    let mut corners = Vec::with_capacity(point.len());
+    for (face, ends) in start.windows(2).enumerate() {
         match only.as_ref().is_none_or(|only| only[face]) {
-            true => corners.extend(own.rev()),
-            false => corners.extend(own),
+            true => corners.extend((ends[0]..ends[1]).rev()),
+            false => corners.extend(ends[0]..ends[1]),
         }
     }
-    let sizes: Vec<usize> = (0..held.faces()).map(|face| held.face(face).len()).collect();
-    let build = with_corners(&held, corners, &sizes, held.closed.clone());
+    let build = Build {
+        points: Take::All,
+        point: corners.iter().map(|c| point[*c as usize] as u64).collect(),
+        corners: Take::These(corners),
+        faces: Take::All,
+        start,
+        closed: geometry.build.closed.all::<u8>()?.into_iter().map(|c| c != 0).collect(),
+    };
     Ok(vec![geometry.rebuilt(call.bench, build)?.into()])
 }
 

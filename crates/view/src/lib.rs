@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The 3D view. [`Parts`] is what a scene looks like, worked out in a job from what changed; a [`Viewer`] draws it on the
 //! thread that draws. A shape stays what it is: every pixel follows its ray through the recipe of the object it meets. Geometry
-//! is drawn as triangles.
+//! is drawn as triangles, lines and dots, its copies all at once.
 
 mod body;
+mod crowd;
 mod mesh;
 mod parts;
 mod viewer;

@@ -22,6 +22,8 @@ pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
 pub(crate) struct Spec {
     /// The node, or one of those that share the result.
     pub node: Name,
+    /// What a person knows it by.
+    pub title: Name,
     pub key: Key,
     pub how: How,
     /// The input it goes to, what comes in there, and by which of its outputs.
@@ -77,6 +79,7 @@ impl Spec {
         };
         Arc::new(Spec {
             node: self.node.clone(),
+            title: self.title.clone(),
             key: self.key.beside("facts"),
             how: How::Facts,
             inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
@@ -200,7 +203,8 @@ impl Plan {
             path.pop();
             on_path.remove(&here);
             let spec = if circle.contains(&here) {
-                cannot(&here, Wrong::Failed(CIRCLE.into()))
+                let title = self.within.scene.title(&here);
+                cannot(&here, title, Wrong::Failed(CIRCLE.into()))
             } else {
                 self.make(&here, before)
             };
@@ -234,7 +238,7 @@ impl Plan {
             let out = match out {
                 Some(None) => continue,
                 Some(Some(out)) => out,
-                None if scene.nodes().get(&wire.from).is_none() => continue,
+                None if scene.nodes().get(&wire.from).is_none() && !to.inputs[into].keeps_places() => continue,
                 None => 0,
             };
             if to.inputs[into].many || all.iter().all(|(i, ..)| *i != into) {
@@ -245,9 +249,11 @@ impl Plan {
     }
 
     fn make(&mut self, name: &Name, before: Vec<(usize, Name, usize)>) -> Spec {
+        let title = self.within.scene.title(name);
         if let Some(given) = self.within.given.get(name) {
             return Spec {
                 node: name.clone(),
+                title,
                 key: given.key,
                 how: How::There(given.data.clone()),
                 inputs: vec![],
@@ -255,15 +261,17 @@ impl Plan {
         }
         let scene = &self.within.scene;
         let Some(node) = scene.nodes().get(name) else {
-            return cannot(name, Wrong::Failed("It is not in the scene".into()));
+            // only its wires are left
+            let title = scene.wires_out(name).find_map(|w| w.lost()).unwrap_or(name).clone();
+            return cannot(name, title, Wrong::Failed("It is not in the scene".into()));
         };
         let Some(kind) = kind(&node.kind) else {
-            return cannot(name, Wrong::NotYet(node.kind.clone()));
+            return cannot(name, title, Wrong::NotYet(node.kind.clone()));
         };
         let code = match self.codes.get(&*kind.id) {
             Some(code) => *code,
             None if skips(kind) => &SKIPPED,
-            None => return cannot(name, Wrong::NotYet(kind.name.clone())),
+            None => return cannot(name, title, Wrong::NotYet(kind.name.clone())),
         };
         let mut reads = vec![];
         let settings = kind
@@ -356,6 +364,7 @@ impl Plan {
         }
         Spec {
             node: name.clone(),
+            title,
             key: key.done(),
             how,
             inputs,
@@ -375,14 +384,16 @@ fn camera(scene: &Scene) -> Option<Map> {
 
 const CIRCLE: &str = "Its wires go in a circle";
 
-fn cannot(node: &Name, why: Wrong) -> Spec {
+fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
     let mut key = KeyMaker::new("cannot");
     match &why {
         Wrong::Failed(text) => key.number(0).text(text),
         Wrong::NotYet(name) | Wrong::Waits(name) => key.number(1).text(name),
     };
+    key.text(&title);
     Spec {
         node: node.clone(),
+        title,
         key: key.done(),
         how: How::Cannot(why),
         inputs: vec![],

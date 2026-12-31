@@ -6,7 +6,7 @@ use std::sync::Arc;
 use orrastra_core::{Ask, STEPS};
 use orrastra_nodes::Facts;
 use orrastra_scene::{
-    DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, kind, lengths,
+    DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, is_id, kind, lengths,
     object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
@@ -111,7 +111,15 @@ fn size(facts: &Facts, unit: &Unit) -> String {
         1 => format!("1 {one}"),
         _ => format!("{} {more}", grouped(x)),
     };
-    let mut text = many(facts.points, "point", "points");
+    let mut text = match (facts.points - facts.copies, facts.copies) {
+        (0, copies @ 1..) => many(copies, "copy", "copies"),
+        (points, 0) => many(points, "point", "points"),
+        (points, copies) => format!(
+            "{}, {}",
+            many(copies, "copy", "copies"),
+            many(points, "point", "points")
+        ),
+    };
     if facts.faces > 0 {
         text += &format!(", {}", many(facts.faces, "face", "faces"));
     }
@@ -1331,11 +1339,6 @@ impl Lines<'_> {
         let same = |l: &&Line| matches!(l, Line::Head { of: Of::Node(other, n, _), .. } if n.kind == node.kind && *other != id);
         self.all.iter().filter(same).count()
     }
-}
-
-/// Whether it was drawn by chance, and so says nothing to a person.
-pub fn is_id(name: &str) -> bool {
-    name.starts_with('~')
 }
 
 /// What people call a type of node.

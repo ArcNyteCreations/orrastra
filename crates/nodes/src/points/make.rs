@@ -80,6 +80,13 @@ pub(super) fn with_quads(
 }
 
 fn block(call: &Call) -> Result<Vec<Data>> {
+    Ok(vec![
+        cube(call.bench, call.numbers("size"), call.numbers("center"))?.into(),
+    ])
+}
+
+/// A box of six faces.
+pub(super) fn cube(bench: &Bench, size: [f64; 3], center: [f64; 3]) -> Result<Geometry> {
     const FACES: [[u64; 4]; 6] = [
         [0, 2, 3, 1],
         [4, 5, 7, 6],
@@ -88,9 +95,8 @@ fn block(call: &Call) -> Result<Vec<Data>> {
         [0, 4, 6, 2],
         [1, 3, 7, 5],
     ];
-    let (size, center) = (call.numbers::<3>("size"), call.numbers::<3>("center"));
     let cuts = Cuts::even(8);
-    let place = Column::make(call.bench, &cuts, 3, move |all| {
+    let place = Column::make(bench, &cuts, 3, move |all| {
         let corner = |i: u64| {
             std::array::from_fn::<f32, 3, _>(|k| {
                 let side = if i >> k & 1 == 1 { 0.5 } else { -0.5 };
@@ -99,8 +105,7 @@ fn block(call: &Call) -> Result<Vec<Data>> {
         };
         Ok(all.flat_map(corner).collect())
     })?;
-    let made = with_quads(call.bench, Geometry::points(place, cuts), 6, |f| FACES[f as usize])?;
-    Ok(vec![made.into()])
+    with_quads(bench, Geometry::points(place, cuts), 6, |f| FACES[f as usize])
 }
 
 fn line(call: &Call) -> Result<Vec<Data>> {

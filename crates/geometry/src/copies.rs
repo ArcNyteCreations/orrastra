@@ -13,6 +13,8 @@ use crate::vector::{Vector, cross, dot, plus};
 use crate::{Bench, Bits, Column, ColumnKind, Cuts, Domain, Geometry, Rows};
 
 pub const WHICH: &str = "instance";
+/// Of a whole geometry: it only stands for something that is lost, which was called so.
+pub const LOST: &str = "lost";
 pub const AXES: [&str; 3] = ["axes_x", "axes_y", "axes_z"];
 /// How fast points move, in meters for each second. Copies hand it on turned.
 const VELOCITY: &str = "velocity";
