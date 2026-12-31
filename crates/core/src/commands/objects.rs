@@ -7,22 +7,26 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Time;
 use orrastra_scene::{
-    Constraint, Map, Matrix, Name, Object, Rotation, Scene, Value, constraint_of, kind, object_setting,
+    Constraint, Map, Matrix, Name, Object, Rotation, Scene, Setting, Value, constraint_of, kind, object_setting,
 };
 
 use super::{
-    Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
+    Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text, three,
 };
 use crate::Edit;
 use crate::edit::checked;
 
 pub(super) fn list() -> Vec<Command> {
     let (change, answer) = (Run::Change, Run::Answer);
+    let by = || Setting {
+        help: "How far from the originals the copies stand".into(),
+        ..three("by", "By", "m", 2.0)
+    };
     let mut all = vec![
         Command {
             keys: &["Shift+D"],
             words: "copy",
-            inputs: vec![objects(), new()],
+            inputs: vec![objects(), by(), places::orientation(), new()],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -36,7 +40,7 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Alt+D"],
             words: "copy instance clone share",
-            inputs: vec![objects(), new()],
+            inputs: vec![objects(), by(), places::orientation(), new()],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -383,7 +387,10 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
         picked.retain(|p| *p != active);
         picked.push(active);
     }
-    edit.pick(picked);
+    edit.pick(picked.clone());
+    if args.three("by") != [0.0; 3] {
+        places::move_all(edit, picked, args)?;
+    }
     Ok(())
 }
 

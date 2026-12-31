@@ -114,10 +114,14 @@ fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<(
 
 fn parent(edit: &mut Edit, args: &Args, stay: bool) -> Result<()> {
     let to = match args.text("to") {
-        "" => edit.state.active.clone(),
+        // one that is active but not picked is none a person would think of
+        "" => {
+            let active = edit.state.active.clone();
+            active.filter(|a| edit.state.picked.contains(a))
+        }
         to => Some(to.into()),
     };
-    let to = to.ok_or_else(|| anyhow!("Which object is the parent?"))?;
+    let to = to.ok_or_else(|| anyhow!("Which one is the parent? Pick it last"))?;
     let all = args.objects(&edit.state)?;
     let children: Vec<_> = all.iter().filter(|o| **o != to).collect();
     ensure!(!children.is_empty(), "Pick the children first, then the parent");

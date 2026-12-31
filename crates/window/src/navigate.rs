@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, View, Ways};
+use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
 use orrastra_nodes::places;
 use orrastra_scene::{Name, V3, Value};
 use orrastra_ui::accesskit::Role;
@@ -154,7 +154,7 @@ impl Inside {
         self.desk.jobs().start(
             "reach",
             "Finding what is under the mouse",
-            orrastra_core::Urgency::Hand,
+            Urgency::Window,
             move |_| Ok(Reach::of(&parts, ray, |p| !hidden.contains(&p.object))),
             move |reach| {
                 let _ = reach.map(|r| to.send(r)); // the hand may have let go
@@ -852,6 +852,9 @@ impl Inside {
             }
             let (way, held) = (grip.way, grip.held);
             let holds = ui.held(grip.button);
+            if !holds && !grip.began && grip.button == Button::Left {
+                self.list_under(ui, view, parts);
+            }
             if !holds
                 && !grip.began
                 && grip.centers
@@ -909,11 +912,12 @@ impl Inside {
 
     /// A tool that is being dragged goes on from where it is when the view moves under it.
     fn for_the_tool(&mut self, ui: &Ui, i: usize, view: Rect, by: [f32; 2]) {
-        if let Some((drag, true)) = &mut self.drag
+        if let Some(run) = self.drag.as_mut().filter(|r| r.inside)
             && let Some(mouse) = ui.mouse()
         {
             let from = pointer(ui, view, [mouse[0] - by[0], mouse[1] - by[1]]);
-            drag.view_moves(&self.look.views[i].camera, from, pointer(ui, view, mouse));
+            run.drag
+                .view_moves(&self.look.views[i].camera, from, pointer(ui, view, mouse));
         }
     }
 

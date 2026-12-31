@@ -336,6 +336,24 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   9; whole again, in strips, once it rests. What a picture costs can jump twentyfold from one to the next, and its time comes two pictures
   later. So the card draws each one roughly first, reads its own clock, and leaves out the rest when that would take more than 24 ms (`Viewer::draw_quickly`).
 
+## Picking and tools
+
+- **One rule for every tool that runs in the view** (`core::Drag`, `window/dragging.rs`). It begins with a hold on what is picked, and changes nothing until the hand moves or a number is typed. From then on
+  it gives its whole command anew each time, all under one gesture number. A click or Enter keeps it (letting go, when it began with a button held down). Escape, the right button or going to
+  another window takes that one step back, so scene, pick and undo are as they were. The click that ends a tool never picks. Only *Duplicate* leaves its copy, as in Blender, and says so.
+- **What a tool says about itself** is its command, its unit, its number at rest and how the hand moves it. Axis and plane locks, own axes, steps, fine moves, arrows,
+  typed numbers, the lines in the view and the words in the bar below come with the rule. *Handling* (own axes, pivot) counts for all tools and is kept with the look.
+- **The active tool** is one value, `Look::tool`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
+- **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
+  numbers then count there, the mouse only in the view (`Inside::view_is_here`). A menu or list that waits for a pick opens in the window it was asked for in.
+- **What is under the pointer is found in a job,** and so is what is in a box or a lasso (`window/picking.rs`). A click is remembered with the view as it was at that moment, and
+  picks when the answer is there, in the order of the clicks. What lights up, what a click takes, the next one behind and the list of *Alt+click* are all the same list.
+- **A box or a lasso goes by the shapes** (`view::Region`). A box around an object that lies wholly in it or beside it decides at once. For the others the part of the view they share is cut in
+  four again and again, and a ray as wide as each part asks how near the surface comes. 50,000 objects take about 25 ms on four cores.
+- **What is left alone:** objects that are hidden or can't be picked are not touched by tools in the view, though they may be picked in the list; the person is told how many. Scripts reach them by name.
+- **Lines around things** are put there after the picture is drawn: a thin one around what is picked, a white one twice as thick around the active object, a blue one around what a click would take, a faint one where
+  something picked is behind something else. A new hover draws only the lines anew, not the view.
+
 ## Measuring the window
 
 Three clocks, because a window whose thread always answers can still stand still:

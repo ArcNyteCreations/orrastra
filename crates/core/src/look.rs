@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use orrastra_scene::{Map, Name, Value};
 
-use crate::Camera;
+use crate::{Camera, Handling, Pivot, Tool};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -94,6 +94,13 @@ pub enum Shading {
     Color,
 }
 
+/// A line drawn in the view to pick what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outline {
+    Box,
+    Lasso,
+}
+
 /// What one window shows. One value says where the person is.
 #[derive(Clone, Debug)]
 pub struct Look {
@@ -107,6 +114,15 @@ pub struct Look {
     /// The view the mouse is in, or was in last. Keys and menus go to it.
     pub at: usize,
     pub navigation: Navigation,
+    /// The tool the hand holds: what a drag in a view does. None picks.
+    pub tool: Option<Tool>,
+    pub handling: Handling,
+    /// The next drag draws this, wherever it begins.
+    pub outline: Option<Outline>,
+    /// Box and lasso take only what is in them as a whole.
+    pub wholly: bool,
+    /// Pressed keys are shown in the view.
+    pub keys: bool,
     /// Set when a view is to do this; the window does it and clears it.
     pub task: Option<Task>,
     pub search: bool,
@@ -435,6 +451,11 @@ impl Default for Look {
             views: vec![View::default()],
             at: 0,
             navigation: Navigation::default(),
+            tool: None,
+            handling: Handling::default(),
+            outline: None,
+            wholly: false,
+            keys: false,
             task: None,
             search: false,
             history: false,
@@ -530,10 +551,20 @@ impl Look {
         self.views.extend(views);
     }
 
-    /// For the file of a scene: where its views look.
+    /// For the file of a scene: where its views look, and what its tools go by.
     pub fn write(&self) -> Value {
         let views: Vec<Value> = self.views.iter().map(View::write).collect();
-        let all = [("views", Value::List(views.into())), ("at", (self.at as i64).into())];
+        let pivot = Pivot::ALL
+            .iter()
+            .find(|p| p.0 == self.handling.pivot)
+            .map_or("", |p| p.1);
+        let all = [
+            ("views", Value::List(views.into())),
+            ("at", (self.at as i64).into()),
+            ("local", self.handling.local.into()),
+            ("pivot", pivot.into()),
+            ("wholly", self.wholly.into()),
+        ];
         let frame = self.time.map(|t| ("frame", t.into()));
         Value::Map(all.into_iter().chain(frame).map(|(n, v)| (n.into(), v)).collect())
     }
@@ -552,6 +583,17 @@ impl Look {
         if says {
             let at = all.get("at").and_then(Value::number).unwrap_or(0.0) as usize;
             (self.at, self.views) = (at.min(views.len() - 1), views);
+        }
+        if let Some(pivot) = Pivot::ALL
+            .iter()
+            .find(|p| all.text("pivot").is_some_and(|t| **t == *p.1))
+        {
+            self.handling.pivot = pivot.0;
+        }
+        for (name, on) in [("local", &mut self.handling.local), ("wholly", &mut self.wholly)] {
+            if let Some(Value::Bool(is)) = all.get(name) {
+                *on = *is;
+            }
         }
         says
     }

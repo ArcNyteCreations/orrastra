@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Picking by hand in the 3D view: a click, again for what lies behind, a list of all under the pointer, a box and a lasso. What
+//! is there is worked out in jobs, one after the other, and picked once it is known: the window never waits for it.
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+
+use anyhow::Result;
+use orrastra_core::{Camera, Job, Outline, Urgency, command};
+use orrastra_scene::Name;
+use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
+use orrastra_view::{Empty, Part, Parts, Region};
+
+use crate::Inside;
+use crate::overlays::lines_of;
+use crate::view::{eye_of, pointer};
+
+/// How far the mouse goes before a click is a drag, in points.
+const DRAGS: f32 = 4.0;
+/// The lines of an empty, and shapes that look very small, are picked from this far, in points.
+const NEAR: f32 = 6.0;
+/// A shape no wider than this is very small.
+const SMALL: f64 = 14.0;
+/// So many lines the list of what is under the pointer has.
+const LINES: usize = 22;
+const LIST: &str = "under the pointer";
+
+/// What picking has under way.
+#[derive(Default)]
+pub(crate) struct Picking {
+    /// Where the button went down: the start of a click, a box or a lasso.
+    pub start: Option<[f32; 2]>,
+    /// The way of the mouse since then.
+    line: Vec<[f32; 2]>,
+    /// It began with Ctrl, which made it a lasso. Until it is let go of it means nothing more.
+    by_ctrl: bool,
+    /// What was asked, in this order. The first is worked out, or about to be.
+    asked: VecDeque<Asked>,
+    /// What is under the pointer, as it was found last, and what is being found.
+    under: Option<(Spot, Arc<[Name]>)>,
+    finds: Option<(Spot, Receiver<Vec<Name>>)>,
+    /// The last plain click, and how many things it went behind the first.
+    deep: Option<(Spot, usize)>,
+    /// What the list under the pointer shows.
+    list: Arc<[Name]>,
+    /// What a click would pick now.
+    pub hover: Option<Name>,
+}
+
+struct Asked {
+    what: What,
+    /// The window it was asked in. What opens then opens there.
+    window: u32,
+    spot: Spot,
+    how: &'static str,
+    answer: Option<Receiver<Vec<Name>>>,
+}
+
+enum What {
+    Click,
+    /// All that is there, to choose from.
+    List,
+    /// The menu of what is there.
+    Menu,
+    /// What is in a part of the view. The other counts only what is in it as a whole.
+    Region(Option<Region>, bool),
+}
+
+/// A view and all that decides what can be picked in it, at one moment, with the pointer in it.
+#[derive(Clone)]
+struct Spot {
+    parts: Parts,
+    hidden: Arc<HashSet<Name>>,
+    shapes: bool,
+    empties: bool,
+    camera: Camera,
+    /// The pointer as [`Camera::place`] counts, and how long a point is by that measure.
+    at: [f64; 2],
+    point: f64,
+}
+
+impl Spot {
+    fn same_place(&self, o: &Spot) -> bool {
+        (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
+    }
+
+    fn same(&self, o: &Spot) -> bool {
+        self.same_place(o)
+            && Arc::ptr_eq(&self.parts.all, &o.parts.all)
+            && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
+            && Arc::ptr_eq(&self.hidden, &o.hidden)
+            && (self.shapes, self.empties) == (o.shapes, o.empties)
+    }
+
+    fn counts(&self, part: &Part) -> bool {
+        self.shapes && part.selectable && !self.hidden.contains(&part.object)
+    }
+
+    fn counts_empty(&self, empty: &Empty) -> bool {
+        self.empties && empty.selectable && !self.hidden.contains(&empty.object)
+    }
+
+    /// All that a click could mean, the likeliest first: the lines of empties, which lie over everything, then shapes from the
+    /// nearest to the farthest. Something very small in front needn't be met exactly.
+    fn under(&self) -> Vec<Name> {
+        let eye = eye_of(&self.camera);
+        let near = f64::from(NEAR) * self.point;
+        let empties = self
+            .parts
+            .empties
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| self.counts_empty(e));
+        let empties = empties.filter_map(|(i, e)| {
+            let far = lines_of(e).filter_map(|ends| eye.line(ends));
+            let far = far.map(|[a, b]| beside(self.at, a, b)).fold(f64::MAX, f64::min);
+            (far < near).then_some((far, i, &e.object))
+        });
+        let mut empties: Vec<_> = empties.collect();
+        // of two in one place, the one that is drawn over the other
+        empties.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+
+        let [from, way] = self.camera.ray(self.at);
+        let hits = self.parts.hits(from, way, |p| self.counts(p));
+        let mut shapes: Vec<(f64, &Name)> = hits.iter().map(|(far, p)| (*far, &p.object)).collect();
+        let is_small = |part: &Part| {
+            let [low, high] = eye.bounds(part)?;
+            let size = (high[0] - low[0]).max(high[1] - low[1]);
+            let off = [0, 1].map(|i| (low[i] - self.at[i]).max(self.at[i] - high[i]).max(0.0));
+            (size < SMALL * self.point && off[0].hypot(off[1]) < near).then_some(())
+        };
+        if !hits.first().is_some_and(|(_, p)| is_small(p).is_some()) {
+            let met: HashSet<&Name> = hits.iter().map(|(_, p)| &p.object).collect();
+            let missed = self
+                .parts
+                .all
+                .iter()
+                .filter(|p| self.counts(p) && !met.contains(&p.object));
+            for part in missed.filter(|p| is_small(p).is_some()) {
+                let to: [f64; 3] = std::array::from_fn(|i| part.place.at[i] - from[i]);
+                shapes.push(((0..3).map(|i| to[i] * way[i]).sum(), &part.object));
+            }
+            shapes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        let all = empties.into_iter().map(|e| e.2).chain(shapes.into_iter().map(|s| s.1));
+        all.cloned().collect()
+    }
+
+    /// All in a part of the view, in the order of the scene's shapes, then its empties.
+    fn within(self, region: Region, wholly: bool, job: &Arc<Job>) -> Result<Vec<Name>> {
+        // many small pieces, because some shapes take much longer than others
+        const MANY: usize = 500;
+        let eye = eye_of(&self.camera);
+        let shapes = self.parts.all.len().div_ceil(MANY);
+        let pieces = shapes + self.parts.empties.len().div_ceil(MANY);
+        let found = job.share(pieces, move |i| {
+            if i < shapes {
+                let parts = self.parts.all.iter().skip(i * MANY).take(MANY);
+                let parts = parts.filter(|p| self.counts(p) && region.takes(&eye, p, wholly, self.point));
+                return Ok(parts.map(|p| p.object.clone()).collect::<Vec<_>>());
+            }
+            let empties = self.parts.empties.iter().skip((i - shapes) * MANY).take(MANY);
+            let empties = empties.filter(|e| self.counts_empty(e) && region.takes_lines(&eye, lines_of(e), wholly));
+            Ok(empties.map(|e| e.object.clone()).collect())
+        })?;
+        Ok(found.into_iter().flatten().collect())
+    }
+}
+
+/// How far a point is from a line between two others.
+fn beside(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (way, to) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let long = (way[0] * way[0] + way[1] * way[1]).max(1e-12);
+    let on = ((way[0] * to[0] + way[1] * to[1]) / long).clamp(0.0, 1.0);
+    (to[0] - way[0] * on).hypot(to[1] - way[1] * on)
+}
+
+impl Inside {
+    fn spot(&self, ui: &Ui, view: Rect, mouse: [f32; 2], parts: &Parts) -> Spot {
+        let look = self.look.view();
+        Spot {
+            parts: parts.clone(),
+            hidden: self.drawn_in(self.look.at, parts).1,
+            shapes: look.picks.shapes && look.shows.shapes,
+            empties: look.picks.empties && look.shows.empties,
+            camera: look.camera,
+            at: pointer(ui, view, mouse).at,
+            point: 2.0 / f64::from(view.h.max(1.0)),
+        }
+    }
+
+    /// Only this view's objects, for rules that pick. None when it shows all, and all can be picked.
+    pub(crate) fn among(&self) -> Option<Vec<Name>> {
+        let look = self.look.view();
+        let (shapes, empties) = (
+            look.picks.shapes && look.shows.shapes,
+            look.picks.empties && look.shows.empties,
+        );
+        if shapes && empties && look.alone.is_none() {
+            return None;
+        }
+        let shows = self.shows(self.look.at);
+        let all = self.now.scene.objects().iter();
+        let all = all.filter(|(id, o)| shows(id) && if o.node().is_some() { shapes } else { empties });
+        Some(all.map(|(id, _)| id.clone()).collect())
+    }
+
+    /// Whether the hand is at a box, a lasso or a click.
+    pub(crate) fn is_picking(&self) -> bool {
+        self.picking.start.is_some()
+    }
+
+    fn work_out<T: Send + 'static>(&self, work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static) -> Receiver<T> {
+        let (to, from) = channel();
+        let desk = self.desk.clone();
+        let after = move |found: Result<T>| {
+            let _ = found.map(|f| to.send(f)); // the window may have closed
+            desk.wake();
+        };
+        let name = "Finding what to pick";
+        self.desk
+            .jobs()
+            .start("", name, Urgency::Hand, move |job| work(job), after);
+        from
+    }
+
+    /// Asks for the list of all that is under the pointer.
+    pub(crate) fn list_under(&mut self, ui: &Ui, view: Rect, parts: &Parts) {
+        if let Some(mouse) = ui.mouse() {
+            let spot = self.spot(ui, view, mouse, parts);
+            self.ask_pick(What::List, spot, "new");
+        }
+    }
+
+    /// Asks for the menu of what is under the pointer.
+    pub(crate) fn menu_under(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        if let Some(mouse) = ui.mouse() {
+            let spot = self.spot(ui, view, mouse, parts);
+            self.ask_pick(What::Menu, spot, "new");
+            self.settle_picks(ui);
+        }
+    }
+
+    fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
+        self.picking.asked.push_back(Asked {
+            what,
+            window: self.window,
+            spot,
+            how,
+            answer: None,
+        });
+    }
+
+    /// Takes in what jobs have found, and does what was asked, in the order it was asked.
+    pub(crate) fn settle_picks(&mut self, ui: &mut Ui) {
+        if let Some((spot, answer)) = self.picking.finds.take() {
+            match answer.try_recv() {
+                Ok(found) => self.picking.under = Some((spot, found.into())),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.picking.finds = Some((spot, answer)),
+                Err(_) => {}
+            }
+        }
+        while let Some(asked) = self.picking.asked.front() {
+            if asked.window != self.window && self.layout.room(asked.window).is_some() {
+                return;
+            }
+            let known = self.picking.under.as_ref().filter(|u| u.0.same(&asked.spot));
+            let known = known.filter(|_| !matches!(asked.what, What::Region(..)));
+            let found = match (known, &asked.answer) {
+                (Some(known), _) => Some(known.1.clone()),
+                (None, Some(answer)) => match answer.try_recv() {
+                    Ok(found) => Some(found.into()),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                    Err(_) => None, // it failed, and the job has said so
+                },
+                (None, None) => {
+                    let spot = asked.spot.clone();
+                    let region = match &mut self.picking.asked[0].what {
+                        What::Region(region, wholly) => region.take().map(|r| (r, *wholly)),
+                        _ => None,
+                    };
+                    let answer = match region {
+                        Some((region, wholly)) => self.work_out(move |job| spot.within(region, wholly, job)),
+                        None => self.work_out(move |_| Ok(spot.under())),
+                    };
+                    self.picking.asked[0].answer = Some(answer);
+                    return;
+                }
+            };
+            let (Some(asked), Some(found)) = (self.picking.asked.pop_front(), found) else {
+                continue;
+            };
+            match asked.what {
+                What::Region(..) => self.pick_all(&found, asked.how),
+                What::Click => self.click(asked.spot, found, asked.how),
+                // what is not picked yet is picked first; with nothing there, nothing stays picked
+                What::Menu => {
+                    if !found.first().is_some_and(|object| self.is_picked.contains(object)) {
+                        self.pick_all(found.get(..1).unwrap_or_default(), "new");
+                    }
+                    self.front = self.window; // it is shown there
+                    ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("object menu")));
+                }
+                What::List if found.is_empty() => self.desk.tell("There is nothing under the mouse to pick", false),
+                What::List => {
+                    self.picking.list = found;
+                    let [x, y] = ui.mouse().unwrap_or_default();
+                    ui.ids_of(0, |ui| ui.open(Id::of(LIST), rect(x, y, 0.0, 0.0)));
+                }
+            }
+        }
+    }
+
+    fn pick_all(&mut self, found: &[Name], how: &str) {
+        // nothing in a box adds nothing, takes nothing away, and picks nothing when nothing was
+        let nothing = found.is_empty() && how != "both" && (how != "new" || self.now.picked.is_empty());
+        if !nothing {
+            self.select(found, how);
+        }
+    }
+
+    fn click(&mut self, spot: Spot, found: Arc<[Name]>, how: &str) {
+        let mut at = 0;
+        if how == "new" {
+            let deep = self.picking.deep.as_ref().filter(|d| d.0.same_place(&spot));
+            at = deep.map_or(0, |d| d.1 + 1) % found.len().max(1);
+            self.picking.deep = Some((spot.clone(), at));
+        }
+        self.picking.under = Some((spot, found.clone()));
+        self.pick_all(found.get(at).map(std::slice::from_ref).unwrap_or_default(), how);
+    }
+
+    /// Keeps [`Picking::hover`] at what a click would pick.
+    fn hover(&mut self, ui: &Ui, view: Rect, touch: &Touch, parts: &Parts) {
+        let still = !ui.held(Button::Left) && !ui.held(Button::Middle) && !ui.held(Button::Right);
+        let mouse = ui
+            .mouse()
+            .filter(|_| touch.hover && still && self.look.outline.is_none());
+        let Some(mouse) = mouse else {
+            self.picking.hover = None;
+            return;
+        };
+        let spot = self.spot(ui, view, mouse, parts);
+        match &self.picking.under {
+            Some((known, found)) if known.same(&spot) => {
+                let deep = self.picking.deep.as_ref().filter(|d| d.0.same_place(&spot));
+                let deep = deep.filter(|_| !ui.input.shift && !ui.input.ctrl);
+                let at = deep.map_or(0, |d| d.1 + 1) % found.len().max(1);
+                self.picking.hover = found.get(at).cloned();
+            }
+            // until it is known, what was there a moment ago stays
+            _ if self.picking.finds.is_none() => {
+                let asked = spot.clone();
+                let answer = self.work_out(move |_| Ok(spot.under()));
+                self.picking.finds = Some((asked, answer));
+            }
+            _ => {}
+        }
+    }
+
+    /// How a click or a box goes together with what is picked.
+    fn how(&self, ui: &Ui, boxed: bool) -> &'static str {
+        let ctrl = ui.input.ctrl && !(boxed && self.picking.by_ctrl);
+        match (ui.input.shift, ctrl, boxed) {
+            (true, true, true) => "both",
+            (true, _, true) => "more",
+            (_, true, true) => "less",
+            (true, _, false) => "click",
+            (_, true, false) => "toggle",
+            _ => "new",
+        }
+    }
+
+    /// What the mouse picks in the view, when no tool runs and nothing moves the view.
+    pub(crate) fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
+        if ui.ids_of(0, |ui| self.list(ui)) {
+            return;
+        }
+        let free = (self.picking.start.is_some() || ui.over(view))
+            && ui.focus.is_none()
+            && !ui.something_open()
+            && self.form.is_none();
+        let ends = self.picking.start.is_some() && (ui.pressed(Button::Right) || ui.away);
+        let busy = self.look.tool.is_some() || self.look.outline.is_some() || self.hand.zooms;
+        if ends || free && (busy || self.picking.start.is_some()) && ui.key("Escape") {
+            let nothing = self.picking.start.is_none() && self.look.outline.is_none() && !self.hand.zooms;
+            if nothing {
+                self.look.tool = None;
+            }
+            (self.look.outline, self.hand.zooms) = (None, false);
+            self.picking.start = None;
+            ui.again(0.0);
+            return;
+        }
+        let Some(mouse) = ui.mouse() else { return };
+        if touch.pressed && ui.held(Button::Left) {
+            self.picking.start = Some(mouse);
+            self.picking.line = vec![mouse];
+            self.picking.by_ctrl = ui.input.ctrl && self.look.outline.is_none();
+        }
+        let Some(start) = self.picking.start else {
+            return self.hover(ui, view, touch, parts);
+        };
+        self.picking.hover = None;
+        let line = &mut self.picking.line;
+        if line.last() != Some(&mouse) {
+            line.push(mouse);
+        }
+        let far = |p: &[f32; 2]| (p[0] - start[0]).abs().max((p[1] - start[1]).abs()) > DRAGS;
+        let went = line.iter().any(far);
+        let lasso = match self.look.outline {
+            Some(outline) => outline == Outline::Lasso,
+            None => self.picking.by_ctrl && !self.hand.zooms,
+        };
+        if went
+            && !self.hand.zooms
+            && self.look.outline.is_none()
+            && let Some(tool) = self.look.tool
+        {
+            self.picking.start = None;
+            // what isn't seen stays where it is
+            let objects = command(tool.command()).map(|c| self.not_hidden(c));
+            let Some(Ok(objects)) = objects else { return };
+            self.on = objects;
+            return self.begin_tool(ui, tool, Some(start));
+        }
+        self.picking.by_ctrl &= ui.input.ctrl;
+        let low = [start[0].min(mouse[0]), start[1].min(mouse[1])];
+        let area = rect(low[0], low[1], (start[0] - mouse[0]).abs(), (start[1] - mouse[1]).abs());
+        if went && lasso {
+            let line = &self.picking.line;
+            for (a, b) in line.iter().zip(line.iter().skip(1).chain([&start])) {
+                ui.line(*a, *b, 1.5, t::TEXT);
+            }
+        } else if went {
+            ui.framed(area, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
+        }
+        let how = self.how(ui, went);
+        if went && !self.hand.zooms {
+            let sign = match how {
+                "more" => "+",
+                "less" => "-",
+                "both" => "x",
+                _ => "",
+            };
+            ui.write(mouse[0] + 14.0, mouse[1] + 5.0, sign, Face::Strong, 18.0, t::APP);
+            ui.write(mouse[0] + 13.0, mouse[1] + 4.0, sign, Face::Strong, 18.0, t::VALUE);
+        }
+        if ui.held(Button::Left) {
+            return;
+        }
+        self.picking.start = None;
+        if std::mem::take(&mut self.hand.zooms) {
+            if went {
+                self.zoom_to(ui, view, area, parts);
+            }
+            return;
+        }
+        let spot = self.spot(ui, view, mouse, parts);
+        let what = if went {
+            self.look.outline = None;
+            let place = |p: [f32; 2]| pointer(ui, view, p).at;
+            let region = if lasso {
+                let line: Vec<_> = self.picking.line.iter().map(|p| place(*p)).collect();
+                Region::around(&line)
+            } else {
+                Region::square(place(start), place(mouse))
+            };
+            What::Region(Some(region), self.look.wholly)
+        } else {
+            What::Click
+        };
+        self.ask_pick(what, spot, how);
+        self.settle_picks(ui);
+    }
+
+    /// The list of all that is under the pointer. True when it is open. The line the mouse is on lights up in the view.
+    fn list(&mut self, ui: &mut Ui) -> bool {
+        let id = Id::of(LIST);
+        if !ui.is_open(id) {
+            return false;
+        }
+        let list = self.picking.list.clone();
+        let scene = self.now.scene.clone();
+        let more = format!("{} more", list.len().saturating_sub(LINES));
+        let lines = list.iter().take(LINES).map(|object| Item {
+            text: scene.label(object),
+            icon: Some(match scene.objects().get(object).and_then(|o| o.node()) {
+                Some(_) => "outliner_ob_mesh",
+                None => "outliner_ob_empty",
+            }),
+            ..Item::default()
+        });
+        let mut items: Vec<Item> = lines.collect();
+        if list.len() > LINES {
+            items.push(Item {
+                text: &more,
+                off: Some("Move a little, or hide what is in front"),
+                ..Item::default()
+            });
+        }
+        let how = if ui.input.shift { "click" } else { "new" };
+        let chosen = ui.menu(id, &items);
+        self.picking.hover = ui.lit_line().and_then(|i| list.get(i)).cloned();
+        if let Some(object) = chosen.and_then(|i| list.get(i)) {
+            self.select(std::slice::from_ref(object), how);
+        }
+        true
+    }
+
+    /// What the bar below says while a box or a lasso is drawn, or about to be.
+    pub(crate) fn picking_says(&self) -> Option<&'static str> {
+        let went = self.picking.line.len() > 1 && self.picking.start.is_some();
+        if self.hand.zooms || !(went || self.look.outline.is_some()) {
+            return None;
+        }
+        Some(match went {
+            true => {
+                "Let go: pick   Shift: add   Ctrl: take away   Shift and Ctrl: only what was picked   Escape: leave it"
+            }
+            false => "Drag around what to pick   Shift: add   Ctrl: take away   Escape: leave it",
+        })
+    }
+}

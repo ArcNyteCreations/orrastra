@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The window without a window: hands and keys go in, pictures come out.
-#![allow(dead_code)] // each test program uses its own part of it
+#![allow(dead_code)] // each file of tests uses a part of it
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -95,6 +95,7 @@ impl Stage {
 
     /// Makes pictures until this is so and all work is done. One job can lead to another by way of a picture, so it has to stay
     /// quiet for a few.
+    #[track_caller]
     pub fn until(&mut self, what: impl Fn(&State) -> bool) {
         let began = Instant::now();
         let mut quiet = 0;

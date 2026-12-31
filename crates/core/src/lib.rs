@@ -26,13 +26,14 @@ mod trial;
 
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, Run, STEPS, Where, WhichStep, command, commands, unused};
+pub use commands::{Args, Command, Run, STEPS, Where, WhichStep, command, commands, count_pattern, saved, unused};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use folders::Folders;
 pub use home::{Home, Recent};
 pub use look::{
-    Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Seen, Shading, Task, Through, View, Ways,
+    Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Seen, Shading, Task, Through, View,
+    Ways,
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
@@ -44,7 +45,7 @@ pub use pulse::Pulse;
 pub use python::Python;
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
 pub use search::{Found, FoundKind, Search, search};
-pub use tools::{Drag, Pointer, Tool};
+pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.
