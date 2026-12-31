@@ -643,7 +643,7 @@ impl Ai {
         let watch = Watch {
             ai: self.clone(),
             call: call.clone(),
-            paths: Paths::new(desk.now().file.as_deref()),
+            paths: Paths::new(desk.now().source()),
             looked: desk.now().scene.clone(),
             allowed: HashSet::new(),
         };

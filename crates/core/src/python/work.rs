@@ -14,7 +14,7 @@ use super::{CONSOLE, sum};
 use crate::addons::function;
 use crate::ai::Watch;
 use crate::commands::{Args, Command, Run, unknown};
-use crate::desk::{Asked, OnDisk, answer, number};
+use crate::desk::{Asked, OnDisk, Put, answer, number};
 use crate::{Desk, Edit, State, Who, command};
 
 /// Tools and questions one script may use. All of them are kept until it ends, in case they have to be done again on a
@@ -275,7 +275,7 @@ impl Work {
             }
             "load_scene" => {
                 let path = self.path(args.text("path"))?;
-                let scene = orrastra_scene::open(&path)?;
+                let (scene, path) = orrastra_scene::one_file::open_any(&path, |_| Ok(()))?;
                 self.go_to(scene, Some(path))?;
             }
             "new_scene" => self.go_to(Scene::new(), None)?,
@@ -303,7 +303,7 @@ impl Work {
         } else {
             self.desk.whole(state)
         };
-        let turn = self.desk.write_file(&scene, &path, state.file.as_deref())?;
+        let (turn, _) = self.desk.write_file(&scene, &path, state.source())?;
         state.file = Some(path.clone());
         self.edit.saved = Some(OnDisk {
             path: Some(path.clone()),
@@ -329,7 +329,7 @@ impl Work {
             turn: 0,
             newest: true,
         });
-        edit.state.file = file;
+        (edit.state.file, edit.state.beside, edit.state.older) = (file, None, false);
         self.edit = edit;
         self.opened = true;
         self.asked.commands.clear();
@@ -342,12 +342,12 @@ impl Work {
     pub fn put(self, name: &str, who: Who) -> Result<()> {
         if self.opened {
             let state = self.edit.state;
-            self.desk.put(
-                state.scene,
-                state.file,
-                self.from.version,
-                self.edit.saved.as_ref().is_some_and(|s| s.newest),
-            );
+            let put = Put {
+                file: state.file,
+                saved: self.edit.saved.as_ref().is_some_and(|s| s.newest),
+                ..Put::new(state.scene)
+            };
+            self.desk.put(put, self.from.version);
         } else if !self.asked.commands.is_empty() || self.edit.saved.is_some() {
             self.desk.put_script(self.from, self.edit, self.asked, name, who)?;
         }

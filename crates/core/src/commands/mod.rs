@@ -2,6 +2,7 @@
 //! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
 //! here and nowhere else.
 
+mod bring;
 mod collections;
 mod constraints;
 mod custom;
@@ -22,6 +23,7 @@ mod tools;
 mod view;
 
 pub use custom::custom_values;
+pub use files::unused;
 pub(crate) use hiding::switched;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
@@ -540,6 +542,7 @@ static ALL: LazyLock<RwLock<&'static [&'static Command]>> =
 static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
+        bring::list(),
         history::list(),
         select::list(),
         tools::list(),

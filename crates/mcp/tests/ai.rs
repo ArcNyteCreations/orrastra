@@ -234,6 +234,10 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         "app.save_scene(path='b.orrastra')",
         "app.load_scene(path='a.orrastra')",
         "app.new_scene()",
+        "app.pack_scene(path='b.orrastra')",
+        "app.collect_files()",
+        "app.bring_in(path='a.orrastra')",
+        "app.find_files(folder='/')",
         "app.install_addon(path='x')",
         "app.quit()",
         "app.toggle_grid()",
@@ -266,11 +270,29 @@ fn an_ai_gets_at_nothing_but_the_scene() {
     let key = |path: &str| {
         format!("n = app.add_node(type='file_geometry')\napp.set_key(node=n, param='path', value='{path}', frame=9)")
     };
+    let paste = |graph: &str, files: &str| {
+        format!("app.paste(piece='{{\"format\": 1, \"files\": {{{files}}}, \"graph\": {{{graph}}}}}')")
+    };
+    let node = |path: &str| format!(r#""nodes": {{"a": {{"type": "file_geometry", "path": "{path}"}}}}"#);
+    let group = |path: &str| {
+        let inside = node(path);
+        format!(
+            r#""nodes": {{"b": {{"type": "asset.x"}}}}, "assets": {{"asset.x": {{"1": {{"graph": {{{inside}}}}}}}}}"#
+        )
+    };
     for (path, yes, code) in [
         (&*secret, false, read(&secret)),
         ("../secret.obj", false, read("../secret.obj")),
         ("//evil/share/x.obj", false, read("//evil/share/x.obj")),
         (&*secret, false, key(&secret)), // that it only reads at another frame
+        // what comes in whole, also in a node made of nodes, and where the way from the scene is another one
+        (&*secret, false, paste(&node(&secret), "")),
+        (&*secret, false, paste(&group(&secret), "")),
+        (
+            "../secret.obj",
+            false,
+            paste(&node("rock.obj"), r#""/x/rock.obj": {"beside": "../secret.obj"}"#),
+        ),
         // written to: only what is new, also beside the scene
         (
             "maps",

@@ -10,7 +10,7 @@ use orrastra_scene::{Map, Name, Scene, Value};
 
 /// Settings that are no path whatever stands in them: what people call things, and programs in small languages that know no files. What stands in
 /// them is never taken for a path the scene names already either.
-const NO_PATHS: [&str; 2] = ["label", "code"];
+const NO_PATHS: [&str; 3] = ["label", "note", "code"];
 /// Settings that say where files are written, as type and setting. There only something new may be named.
 const WRITTEN: [(&str, &str); 1] = [("bake", "folder")];
 /// What keys are for here, in place of a type.
@@ -72,6 +72,9 @@ impl Paths {
             each(KEYED, now.actions().get(&id).map(|a| a.all()), old);
         }
         for name in tops {
+            // what stands in nodes that other nodes are made of: which node a setting is of can't be told, so the stricter rule too
+            let part = |s: &Scene| -> Map { s.graph_part(&name).cloned().unwrap_or_default() };
+            each(KEYED, Some(&part(now)), Some(&part(before)));
             let all: Map = now.top(&name).map(|v| (name.clone(), v.clone())).into_iter().collect();
             let old: Map = before
                 .top(&name)
@@ -223,6 +226,10 @@ fn named(scene: &Scene) -> HashSet<Name> {
     scene.objects().iter().for_each(|(_, o)| add(o.all()));
     scene.collections().iter().for_each(|(_, c)| add(c.all()));
     scene.actions().iter().for_each(|(_, a)| add(a.all()));
+    let but = [&NO_PATHS[..], &["window"]].concat();
+    scene.each_text(&but, &mut |text| {
+        all.insert(text.into());
+    });
     all
 }
 

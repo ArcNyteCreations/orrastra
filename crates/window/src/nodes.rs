@@ -563,7 +563,7 @@ impl Inside {
             && moved != [0.0; 2]
         {
             *by = [by[0] + moved[0] / zoom, by[1] + moved[1] / zoom];
-            *went |= (by[0] * zoom).hypot(by[1] * zoom) > 3.0;
+            *went |= (by[0] * zoom).hypot(by[1] * zoom) > self.look.navigation.drags;
             if *went {
                 let to = [0, 1].map(|i| f64::from((by[i] / SPREAD[i]).round()));
                 self.desk.ask(orrastra_core::Ask {
@@ -616,7 +616,7 @@ impl Inside {
                     let b = r.both(&p);
                     b.w > 0.0 && b.h > 0.0
                 };
-                let found: Vec<Name> = if r.w * zoom > 3.0 || r.h * zoom > 3.0 {
+                let found: Vec<Name> = if r.w.max(r.h) * zoom > self.look.navigation.drags {
                     reading.cards.iter().filter(inside).map(|c| c.name.clone()).collect()
                 } else {
                     vec![]

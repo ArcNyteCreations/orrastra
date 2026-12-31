@@ -779,7 +779,17 @@ impl Inside {
         } else {
             Face::Plain
         };
-        ui.label(inner, &label, face, t::BODY, color);
+        let w = ui.label(inner, &label, face, t::BODY, color);
+        let note = match (object, collection) {
+            (Some(o), _) => o.all().get("note"),
+            (_, Some(c)) => c.all().get("note"),
+            _ => now.scene.top("note").filter(|_| row.kind == RowKind::Scene),
+        };
+        if let Some(note) = note.and_then(Value::text).filter(|n| !n.is_empty()) {
+            let mark = rect(inner.x + w + 4.0, inner.y, 18.0, inner.h);
+            ui.icon(mark, "info", 14.0, t::TEXT_FAINT);
+            ui.tip(id.and("note"), mark, ui.over(mark), note);
+        }
         ui.say(id, Role::TreeItem, &label, r, |n| {
             n.set_selected(on);
             n.set_level(row.depth as usize + 1);
@@ -1085,7 +1095,7 @@ impl Inside {
         let Some(mouse) = ui.mouse() else { return };
         let (a, b) = (start.min(mouse[1] - top), start.max(mouse[1] - top));
         let [x, _] = ui.start;
-        let went = b - a > 4.0;
+        let went = b - a > self.look.navigation.drags;
         if went {
             let r = rect(x.min(mouse[0]), a + top, (x - mouse[0]).abs().max(1.0), b - a);
             ui.framed(r, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
@@ -1123,7 +1133,7 @@ impl Inside {
         if self.list.carry.is_none()
             && let Some(held) = self.list.held.clone().filter(|_| ui.held(Button::Left))
             && self.list.renaming.is_none()
-            && (mouse[0] - ui.start[0]).hypot(mouse[1] - ui.start[1]) > 5.0
+            && (mouse[0] - ui.start[0]).hypot(mouse[1] - ui.start[1]) > self.look.navigation.drags
         {
             self.list.carry = self.take(&held);
         }

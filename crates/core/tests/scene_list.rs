@@ -223,8 +223,8 @@ fn the_order_and_the_switches_are_kept_in_the_file() {
     let last = [".Cylinder", ".Torus", ".Cone", ".Cube.001"];
     assert_eq!(rows(&edit.state.scene, &by_hand)[5..], last);
     let path = std::env::temp_dir().join(format!("orrastra-list-{}.orrastra", std::process::id()));
-    orrastra_scene::save(&edit.state.scene, &path, None).unwrap();
-    let back = orrastra_scene::open(&path).unwrap();
+    orrastra_scene::save(&edit.state.scene, &path, Default::default()).unwrap();
+    let back = orrastra_scene::open(&path, |_| Ok(())).unwrap();
     std::fs::remove_file(path).unwrap();
     assert_eq!(rows(&back, &by_hand), rows(&edit.state.scene, &by_hand));
     let shelf = |s: &Scene| -> Vec<Option<Name>> {
