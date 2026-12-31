@@ -10,6 +10,7 @@ mod expressions;
 mod kept;
 mod key;
 mod language;
+mod linked;
 mod moves;
 mod plan;
 mod points;
@@ -28,7 +29,7 @@ use orrastra_store::Sum;
 use std::sync::Arc;
 
 pub use call::{Call, NodeCode, Reads, Sort};
-pub use center::Center;
+pub use center::{Center, bounds};
 pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
@@ -102,6 +103,12 @@ pub struct Attribute {
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     let all = points::CODES.iter().chain(values::CODES).copied();
-    all.chain([moves::CODES, shapes::CODES, zones::CODES, simulations::CODES])
-        .flatten()
+    all.chain([
+        linked::CODES,
+        moves::CODES,
+        shapes::CODES,
+        zones::CODES,
+        simulations::CODES,
+    ])
+    .flatten()
 }

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What lies over the picture of the 3D view: words, the origins, the empties and the 3D cursor.
 
-use orrastra_core::Camera;
+use orrastra_core::{Camera, Kinds};
 use orrastra_nodes::places;
 use orrastra_scene::{Name, V3};
 use orrastra_ui::{Button, Color, Face, Quad, Rect, Ui, rect, theme as t};
-use orrastra_view::{Empty, Parts};
+use orrastra_view::{Empty, Parts, UNLOADED};
 
 use crate::Inside;
 
@@ -133,7 +133,7 @@ impl Inside {
         let (look, shows) = (&self.look.views[i], self.shows(i));
         let shapes = parts.all.iter().filter(|_| look.shows.shapes);
         let shapes = shapes.map(|p| (&p.object, p.place.at));
-        let empties = parts.empties.iter().filter(|_| look.shows.empties);
+        let empties = parts.empties.iter().filter(|e| shows_empty(look.shows, e));
         let all = shapes.chain(empties.map(|e| (&e.object, e.frame.at)));
         let mut taken = std::collections::HashSet::new();
         for (object, at) in all.take(LOOKS).filter(|(o, _)| shows(o)) {
@@ -163,7 +163,7 @@ impl Inside {
                 ui.line(a, b, wide, color);
             }
         };
-        let empties = parts.empties.iter().filter(|_| look.shows.empties);
+        let empties = parts.empties.iter().filter(|e| shows_empty(look.shows, e));
         for empty in empties.filter(|e| shows(&e.object)) {
             let color = match () {
                 () if self.now.active.as_ref() == Some(&empty.object) && self.is_picked.contains(&empty.object) => {
@@ -189,6 +189,7 @@ impl Inside {
             return;
         }
         const MOST: usize = 2000; // so many dots say nothing more
+        const LABELS: usize = 200;
         let scene = &self.now.scene;
         // where words and buttons are, dots and names would only be in the way
         let free = |[x, y]: [f32; 2]| {
@@ -223,6 +224,18 @@ impl Inside {
                     ui.write(x + 9.0, y - 7.0, &text, Face::Plain, t::SMALL, t::APP.thin(0.8));
                     ui.write(x + 8.0, y - 8.0, &text, Face::Plain, t::SMALL, t::WARNING);
                 }
+            }
+        }
+        // a box alone doesn't say what it stands for
+        let boxes = parts.empties.iter().filter(|e| *e.display == *UNLOADED && !look.names);
+        for empty in boxes
+            .filter(|e| shows_empty(look.shows, e) && shows(&e.object))
+            .take(LABELS)
+        {
+            if let Some([x, y]) = on_screen(camera, area, empty.frame.at).filter(|p| free(*p)) {
+                let name = format!("{} (not loaded)", scene.label(&empty.object));
+                ui.write(x + 9.0, y - 7.0, &name, Face::Plain, t::SMALL, t::APP.thin(0.8));
+                ui.write(x + 8.0, y - 8.0, &name, Face::Plain, t::SMALL, t::TEXT_FAINT);
             }
         }
         if look.names {
@@ -292,6 +305,14 @@ pub(crate) fn on_screen(camera: &Camera, view: Rect, at: V3) -> Option<[f32; 2]>
     (camera.flat || far > 1e-5).then_some([(mx + x * half) as f32, (my - y * half) as f32])
 }
 
+/// Whether an empty is of the kinds that are shown, or picked. The box of a shape that is not loaded counts as a shape.
+pub(crate) fn shows_empty(kinds: Kinds, empty: &Empty) -> bool {
+    match *empty.display == *UNLOADED {
+        true => kinds.shapes,
+        false => kinds.empties,
+    }
+}
+
 /// The lines that stand for an empty, in meters.
 pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
     const ROUND: usize = 24;
@@ -311,7 +332,7 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
     };
     let lines: Vec<[V3; 2]> = match &*empty.display {
         "ARROWS" => (0..3).map(|i| axis(i, 0.0)).collect(),
-        "CUBE" => {
+        "CUBE" | UNLOADED => {
             let corner = |k: usize| std::array::from_fn(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 });
             let edges = (0..8).flat_map(|k| (0..3).filter(move |i| k >> i & 1 == 0).map(move |i| [k, k | 1 << i]));
             edges.map(|e| e.map(corner)).collect()

@@ -13,7 +13,7 @@ mod meshes;
 mod outline;
 mod parts;
 mod text;
-mod to_mesh;
+pub(crate) mod to_mesh;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -24,6 +24,7 @@ use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind,
     Spot,
 };
+use orrastra_geometry::Bench;
 use orrastra_scene::{Value, flipped, stretched};
 
 use crate::{Call, Data, NodeCode, Reads, Sort};
@@ -244,7 +245,7 @@ fn shape(call: &Call, kind: ShapeKind) -> Arc<Shape> {
 /// Does pieces as [`orrastra_jobs::Job::share`] does, where nobody knows before how much comes of them: looks at some of them first, asks
 /// for the memory that all will need, `heavy` bytes for each, and sees while it works that it was enough.
 fn weighed<T: Send + 'static>(
-    call: &Call,
+    bench: &Bench,
     count: usize,
     heavy: impl Fn(&T) -> usize,
     piece: impl Fn(usize) -> Result<T> + Send + Sync + 'static,
@@ -264,10 +265,7 @@ fn weighed<T: Send + 'static>(
     {
         let some: Arc<[usize]> = some.into();
         let (piece, of) = (piece.clone(), some.clone());
-        for (i, made) in some
-            .iter()
-            .zip(call.bench.job.share(some.len(), move |k| piece(of[k]))?)
-        {
+        for (i, made) in some.iter().zip(bench.job.share(some.len(), move |k| piece(of[k]))?) {
             held += heavy(&made);
             all[*i] = Some(made);
         }
@@ -275,7 +273,7 @@ fn weighed<T: Send + 'static>(
         let guess = std::mem::take(&mut done) as f64 / count.max(1) as f64;
         let all = if guess > 0.0 { 0.6 * held as f64 / guess } else { 0.0 };
         if held > 0 {
-            call.bench.needs((held as u64).max(all as u64))?;
+            bench.needs((held as u64).max(all as u64))?;
         }
     }
     Ok(all.into_iter().flatten().collect())

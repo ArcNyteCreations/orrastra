@@ -20,6 +20,7 @@ orrastra-store = { path = "../store" }
 
 [dev-dependencies]
 orrastra-core = { path = "../core" }
+tempfile = "3"
 
 [build-dependencies]
 orrastra-slang = { path = "../slang" }

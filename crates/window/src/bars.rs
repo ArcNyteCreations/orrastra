@@ -248,7 +248,10 @@ impl Inside {
         let of = chosen.and_then(|i| Some(own_types.get(i.checked_sub(all.len())?)?.kind.id.clone()));
         match (of, chosen) {
             (Some(of), _) => self.add_type(&of, false),
-            (None, Some(i)) => self.go(ui, all[i].id),
+            (None, Some(i)) => match all[i].id {
+                "change_copy" if id == Id::of("object menu") => self.change_copy_here(),
+                other => self.go(ui, other),
+            },
             _ => {}
         }
     }
@@ -343,12 +346,26 @@ impl Inside {
             self.menu_with(ui, add, &lines, true, true);
         }
         self.menu_with(ui, favorites, &[self.chosen.favorites()], false, false);
-        let on = if self.now.picked.is_empty() {
-            ON_NOTHING
-        } else {
-            ON_OBJECT
+        let mut on = match self.now.picked.is_empty() {
+            true => parts_of(ON_NOTHING),
+            false => parts_of(ON_OBJECT),
         };
-        self.menu_with(ui, object, &parts_of(on), false, false);
+        if !self.now.picked.is_empty() {
+            let objects = self.now.scene.objects();
+            let picked = self.now.picked.iter().filter_map(|id| objects.get(id));
+            let (away, here): (Vec<_>, Vec<_>) = picked
+                .filter(|o| o.node().is_some())
+                .partition(|o| o.unloaded().is_some());
+            let ways = [("load", away.is_empty()), ("unload", here.is_empty())];
+            let ways = ways.iter().filter(|(_, none)| !none).map(|(id, _)| *id);
+            on.push(ways.chain(["load_only"]).filter_map(command).collect());
+        }
+        if self.is_on_copies() {
+            on.insert(0, command("change_copy").into_iter().collect());
+        }
+        if ui.is_open(object) {
+            self.menu_with(ui, object, &on, false, false);
+        }
         self.own_menu(ui);
         // the same places as in Blender
         const SIDES: [&str; 8] = [

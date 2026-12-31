@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::one_file::{self, Without};
-use orrastra_scene::{Kind, Map, Name, Scene, Setting, Value, data, outside};
+use orrastra_scene::{Kind, Map, Name, Object, Range, Scene, Setting, Value, data, outside};
 
 use super::{Args, Command, Run, Where, bring, maybe, plain, switch, text};
 use crate::desk::{Put, Save};
-use crate::{Desk, State, Urgency};
+use crate::{Desk, Edit, State, Urgency};
 
 const NO_FILE: &str = "This scene has no file yet. Use Save As first";
 const HAS_FILE: fn(&State) -> Option<&'static str> = |s| s.file.is_none().then_some(NO_FILE);
@@ -84,6 +84,42 @@ pub(super) fn list() -> Vec<Command> {
                     };
                     d.jobs()
                         .start("open", "Building the hall", Urgency::Hand, |_| Ok(crate::hall()), put);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "practice demo test city huge many big generate",
+            inputs: vec![
+                file("Where to save the town. Its districts go into a folder beside it"),
+                Setting {
+                    help: "Each is a scene of its own, 120 m wide, with 64 houses and 400 trees".into(),
+                    ..count("districts", "Districts", [1.0, 10_000.0], 16)
+                },
+                Setting {
+                    help: "Cells along each house. Twice as many need four times the room".into(),
+                    ..count("detail", "Detail", [16.0, 400.0], 96)
+                },
+            ],
+            long: true,
+            ..plain(
+                "make_town",
+                "Town...",
+                ("File", 0),
+                "Make a town of any size and open it, to try how Orrastra does with a scene bigger than the memory",
+                outside(|d, s, a| {
+                    let path = named(path(a)?);
+                    let many = |id: &str| a.0.get(id).and_then(Value::number).map(|x| x as usize);
+                    let (districts, detail) = many("districts").zip(many("detail")).context("How many?")?;
+                    let (desk, over, to) = (d.clone(), s.version, path.clone());
+                    let work = move |job: &std::sync::Arc<crate::Job>| {
+                        crate::write_town(&to, districts, detail, |part| job.is_at(part))
+                    };
+                    let put = move |did: Result<()>| match did {
+                        Ok(()) => desk.open_file(path, false, over, || {}),
+                        Err(e) => desk.tell(&format!("{e:#}"), true),
+                    };
+                    d.jobs().start("open", "Building the town", Urgency::Hand, work, put);
                     Ok(())
                 }),
             )
@@ -237,6 +273,17 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "append reference instance collection import library",
+            inputs: vec![file("The scene file to show in this one"), super::new()],
+            ..plain(
+                "link_scene",
+                "Link Scene...",
+                ("File", 3),
+                "Show another scene in this one as a single object. It follows its file: what is changed there changes here",
+                change(link),
+            )
+        },
+        Command {
             words: "missing textures pictures relink paths external data dependencies",
             ..plain(
                 "show_files",
@@ -318,7 +365,7 @@ pub(super) fn list() -> Vec<Command> {
                                     many => format!("{} copied beside the scene", files(many)),
                                 };
                                 if !left.is_empty() {
-                                    said += &format!(". Not chosen: {}", some_of(&left));
+                                    said += &format!(". Left where they are: {}", some_of(&left));
                                 }
                                 if others {
                                     said += ", but not what the scenes it is made of use";
@@ -596,6 +643,52 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
     ]
+}
+
+fn count(id: &str, name: &str, [min, max]: [f64; 2], usual: i64) -> Setting {
+    let range = Range {
+        min,
+        max,
+        usual: None,
+        step: 1.0,
+        decimals: 0,
+        whole: true,
+    };
+    Setting {
+        kind: Kind::Number(range),
+        default: usual.into(),
+        ..text(id, name, "")
+    }
+}
+
+/// An object that shows another scene, at the 3D cursor.
+fn link(edit: &mut Edit, args: &Args) -> Result<()> {
+    let path = args.text("path").trim();
+    ensure!(outside::is_full(path), "Give the whole path of the scene file");
+    let name = outside::file_name(path);
+    let Some((stem, ending)) = name.rsplit_once('.') else {
+        bail!("{name} is no scene file")
+    };
+    ensure!(
+        ["orrastra", "orrun"].contains(&&*ending.to_lowercase()),
+        "{name} is no scene file: those end in .orrastra or .orrun"
+    );
+    ensure!(
+        edit.state.file.as_deref() != Some(Path::new(path)),
+        "{name} is this scene. It can't be a part of itself"
+    );
+    let object = edit.id()?;
+    let below = edit.state.scene.nodes().len() as f64 * 62.0;
+    let node = edit.add_node("linked_scene", [0.0, below])?;
+    let mut settings = edit.bare_node(&node)?;
+    settings.set("path", path.into());
+    edit.put_node(&node, settings);
+    let mut record = Object::new(&edit.state.scene.free_label(stem), Some(&node));
+    record.set("location", edit.state.scene.cursor().unwrap_or_default().0.into());
+    super::collections::into_active(edit, &mut record);
+    edit.put_object(&object, record);
+    edit.pick(vec![object]);
+    Ok(())
 }
 
 fn path(args: &Args) -> Result<PathBuf> {

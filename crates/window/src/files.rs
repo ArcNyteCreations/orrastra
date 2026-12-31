@@ -219,6 +219,8 @@ impl Inside {
             "pack_scene" => self.open_box(ui, Boxed::Along("pack_scene")),
             "collect_files" if self.now.file.is_some() => self.open_box(ui, Boxed::Along("collect_files")),
             "bring_in" => self.file = Some(File::Bring),
+            "link_scene" => self.file = Some(File::Link),
+            "make_town" => self.file = Some(File::Town),
             "find_files" => self.file = Some(File::Folder),
             "open_older" => self.file = Some(File::Older),
             "change_paths" => self.open_box(ui, Boxed::Files),
@@ -1000,7 +1002,7 @@ impl Inside {
         let mut did = None;
         ui.above(area, |ui| {
             let mut inner = head(ui, area, outside::file_name(&path.to_string_lossy()));
-            let text = "Open it in place of this scene, or copy something of it into this one?";
+            let text = "Open it in place of this scene, copy something of it, or show it here?";
             ui.label(inner.top(24.0), text, Face::Plain, t::BODY, t::TEXT_FAINT);
             let mut foot = inner.cut_bottom(30.0);
             if ui.button(id.and("open"), foot.cut_right(100.0), "Open", true) || ui.key("Return") {
@@ -1009,6 +1011,10 @@ impl Inside {
             foot.cut_right(8.0);
             if ui.button(id.and("bring"), foot.cut_right(110.0), "Bring In...", false) {
                 did = Some(Row::Bring(path.into()));
+            }
+            foot.cut_right(8.0);
+            if ui.button(id.and("link"), foot.cut_right(70.0), "Link", false) {
+                did = Some(Row::Link(path.into()));
             }
             foot.cut_right(8.0);
             if ui.button(id.and("cancel"), foot.cut_right(90.0), "Cancel", false) {
@@ -1085,6 +1091,7 @@ impl Inside {
             Row::Open(path) => self.leave_for(ui, Then::Open(path)),
             Row::Older(path) => self.leave_for(ui, Then::Older(path)),
             Row::Bring(path) => self.bring_from(ui, &path),
+            Row::Link(path) => self.with_file("link_scene", &path),
             Row::Other => self.leave_for(ui, Then::Do("load_scene")),
             Row::Clear => drop(self.files_do(ui, "forget_recent")),
             Row::Go(id) => drop(self.files_do(ui, id)),
@@ -1171,6 +1178,7 @@ enum Row {
     Open(PathBuf),
     Older(PathBuf),
     Bring(PathBuf),
+    Link(PathBuf),
     Show(PathBuf),
     Forget(PathBuf),
     /// Another file in place of this one, to be chosen.

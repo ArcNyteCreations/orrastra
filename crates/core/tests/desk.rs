@@ -271,6 +271,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("join", args([])),
         ("delete", args([])),
         ("delete_hierarchy", objects("Capsule")),
+        ("set_unloaded", objects("Sphere")),
+        ("load", objects("Sphere")),
+        ("link_scene", args([("path", "/tmp/district.orrastra".into())])),
+        (
+            "change_copy",
+            args([("object", "district".into()), ("copy", "5/7".into())]),
+        ),
         ("select_nodes", args([("nodes", "Cube".into())])),
         (
             "set_node_param",
@@ -1383,11 +1390,15 @@ fn every_tool_can_be_found_on_screen() {
     let none = Preferences::default();
     let mut keys: Vec<(&str, Where, &str)> = vec![];
     for c in commands() {
+        // what Unload does once it knows the boxes
+        let is_half = c.id == "set_unloaded";
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; and how every type of node is added,
             // which are found as nodes.
-            matches!(c.run, Run::Answer(_) | Run::Data(_)) || ["keep_bakes", "add_step", "add_object"].contains(&c.id),
+            matches!(c.run, Run::Answer(_) | Run::Data(_))
+                || is_half
+                || ["keep_bakes", "add_step", "add_object"].contains(&c.id),
             "{} has no place on screen",
             c.id
         );

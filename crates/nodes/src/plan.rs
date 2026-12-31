@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From a scene to what there is to do, with the key of each result. Nothing is worked out here.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,6 +13,7 @@ use orrastra_scene::{Frames, Map, Name, NodeKind, Opened, Scene, User, Value, st
 use crate::call::{SKIPPED, skips};
 use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
+use crate::linked::{Seen, look, seen};
 use crate::runs::Kept;
 use crate::world::{self, BAKED, Chain, Step, Wish, World};
 use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
@@ -70,6 +71,8 @@ pub(crate) struct Within {
     pub opened: Arc<Opened>,
     pub time: Time,
     pub given: Arc<HashMap<Name, Given>>,
+    /// The scene files that all of this is a part of, the outermost first.
+    pub links: Arc<[Name]>,
     /// The pass of a simulation that it is worked out for.
     pub step: Option<Step>,
     /// The simulations whose keys are being made: none of them can hang on itself.
@@ -86,6 +89,7 @@ impl Within {
             opened: opened.into(),
             time,
             given: Arc::default(),
+            links: Arc::default(),
             step: None,
             inside: vec![],
             plain: false,
@@ -175,6 +179,9 @@ impl Drop for Spec {
     }
 }
 
+/// The files that come into a linked scene, and how each was when they were read.
+type Looked = (Arc<BTreeSet<PathBuf>>, Vec<Seen>);
+
 /// The nodes of a scene that were asked for so far, and all before them. Kept from version to version, so only what changed is
 /// looked at again.
 pub(crate) struct Plan {
@@ -189,6 +196,8 @@ pub(crate) struct Plan {
     viewers: HashSet<Name>,
     /// Those that get the name of a file by a wire.
     pub named: HashSet<Name>,
+    /// Those that show another scene, with the files that come into it, as they were.
+    linked: HashMap<Name, Vec<Looked>>,
     /// Those that hang on the pass of a simulation, and which of them feel the others.
     steppers: HashMap<Name, bool>,
     /// By node or object: whose expressions read its settings, or looked for it in vain.
@@ -209,6 +218,7 @@ impl Plan {
             timed: HashMap::new(),
             viewers: HashSet::new(),
             named: HashSet::new(),
+            linked: HashMap::new(),
             read_by: HashMap::new(),
             steppers: HashMap::new(),
             worlds: HashMap::new(),
@@ -322,6 +332,25 @@ impl Plan {
         self.forget(changed);
     }
 
+    /// Whether a file has changed that a linked scene is made from. What shows it is looked at anew, the next time somebody asks.
+    pub fn look_again(&mut self) -> bool {
+        let mut known: HashMap<&Path, Seen> = HashMap::new();
+        let mut changed = vec![];
+        for (name, all) in &self.linked {
+            let mut all = all.iter().flat_map(|(files, before)| files.iter().zip(before));
+            if all.any(|(file, before)| *known.entry(file).or_insert_with(|| seen(file)) != *before) {
+                changed.push(name.clone());
+            }
+        }
+        let any = !changed.is_empty();
+        self.forget(changed);
+        any
+    }
+
+    pub fn has_links(&self) -> bool {
+        !self.linked.is_empty()
+    }
+
     /// Looks at these and all that hangs on them anew, the next time somebody asks. Says whether any was known.
     fn forget(&mut self, mut changed: Vec<Name>) -> bool {
         let mut any = false;
@@ -330,6 +359,7 @@ impl Plan {
             changed.extend(readers);
             // One that nobody asked for has nothing behind it that somebody asked for.
             let held = self.held.remove(&name).is_some();
+            self.linked.remove(&name);
             if self.found.remove(&name).is_some() || held {
                 any = true;
                 changed.extend(self.within.scene().wires_out(&name).map(|w| w.to.clone()));
@@ -483,6 +513,14 @@ impl Plan {
 
     /// A frame of a simulation behind its first.
     fn simulated(&mut self, end: &Name, title: Name, frame: f64) -> Spec {
+        if !self.within.links.is_empty() {
+            // its frames lie beside its own scene, and only that one makes them
+            let why =
+                "A simulation in a linked scene can't be shown yet. Copy its nodes into this scene to have it here";
+            let mut spec = cannot(end, title, Wrong::Failed(why.into()));
+            spec.frames = Frames::NONE;
+            return spec;
+        }
         let frame = frame.floor() as i64;
         let node = self.within.scene().nodes().get(end).expect("it is worked out");
         let kept = if let Some(baked) = node.all().get(BAKED) {
@@ -697,8 +735,31 @@ impl Plan {
                     let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
                     time = Some(now.at(frame.unwrap_or(now.frame)));
                 }
-                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) | Reads::Camera | Reads::Step | Reads::World => {}
+                Reads::Id
+                | Reads::TimeUnless0(_)
+                | Reads::File(_)
+                | Reads::Scene(_)
+                | Reads::Camera
+                | Reads::Step
+                | Reads::World => {}
             }
+        }
+        let mut links = vec![];
+        for read in code.reads.iter().filter(|_| !muted) {
+            let Reads::Scene(path) = *read else { continue };
+            let path = setting(path).text().unwrap_or_default();
+            match look(&self.codes, path, now, &self.within.links) {
+                Ok(look) => links.push(look),
+                Err(e) => {
+                    let files = Arc::new(BTreeSet::from([PathBuf::from(path)]));
+                    let before = files.iter().map(|file| seen(file)).collect();
+                    self.linked.insert(name.clone(), vec![(files, before)]);
+                    return cannot(name, title, Wrong::Failed(format!("{e:#}").into()));
+                }
+            }
+        }
+        if links.iter().any(|look| !look.still) {
+            (time, frames) = (Some(now), Frames::NONE);
         }
         let sees = !muted && code.reads.contains(&Reads::Camera);
         let camera = if sees { camera(scene) } else { None };
@@ -712,7 +773,9 @@ impl Plan {
         let mut files = vec![];
         let (mut by_wire, mut by_frame) = (false, false);
         for read in code.reads.iter().filter(|_| !muted) {
-            let Reads::File(setting) = *read else { continue };
+            let (Reads::File(setting) | Reads::Scene(setting)) = *read else {
+                continue;
+            };
             let place = kind.settings.iter().position(|s| *s.id == *setting);
             let path = place.and_then(|i| settings[i].text()).unwrap_or_default();
             let wired = kind.inputs.iter().position(|i| *i.id == *setting);
@@ -764,7 +827,17 @@ impl Plan {
             });
             key.number(NEXT.fetch_add(1, Ordering::Relaxed));
         }
-        for (_, path) in &files {
+        if !links.is_empty() {
+            let files = links.iter().map(|look| {
+                key.bytes(&look.sum.0);
+                let seen = look.files.iter().map(|file| seen(file)).collect();
+                (look.files.clone(), seen)
+            });
+            let files = files.collect();
+            self.linked.insert(name.clone(), files);
+        }
+        let read = files.iter().filter(|_| links.is_empty());
+        for (_, path) in read {
             // with its date: of a big one not all is read
             if outside::waits(path).is_some() {
                 key.number(1); // another key once the person lets it be looked at

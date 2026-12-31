@@ -3,11 +3,13 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_geometry::copies::{AXES, Copy, DEEPEST, LOST, NO_TURN, Turn, WHICH, both, turned};
 use orrastra_geometry::random::Random;
 use orrastra_geometry::vector::{Vector, cross, dot, less, long, plus, times};
-use orrastra_geometry::{Bits, Build, Column, ColumnKind, Cuts, Domain, Formula, Geometry, Here, Take, ValueKind};
+use orrastra_geometry::{
+    Bench, Bits, Build, Column, ColumnKind, CopyChange, Cuts, Domain, Formula, Geometry, Here, Take, ValueKind,
+};
 use orrastra_scene::Kind;
 
 use super::change::only_points;
@@ -16,6 +18,7 @@ use super::{code, domain, group, only_bits};
 use crate::{Call, Data, NodeCode, Sort};
 
 pub(super) const CODES: &[NodeCode] = &[
+    code("change_copy", Sort::Rows, change),
     code("copy_to_points", Sort::Whole(boxes_need), boxes),
     code("instance_make", Sort::Rows, make),
     code("instance_on_points", Sort::Rows, on_points),
@@ -130,21 +133,19 @@ pub(super) fn once_each(call: &Call, things: Vec<Arc<Geometry>>, at: [f64; 3]) -
 pub(super) fn things(call: &Call) -> Result<Vec<Arc<Geometry>>> {
     let all = call.all("things").filter_map(|data| match data {
         Data::Geometry(geometry) => Some(Ok(geometry.clone())),
-        Data::Lost(name) => {
-            let mut stands = match cube(call.bench, [0.2; 3], [0.0, 0.0, 0.1]) {
-                Ok(cube) => cube,
-                Err(e) => return Some(Err(e)),
-            };
-            let name = name.clone();
-            let name = Column::texts(call.bench, &stands.whole.cuts, move |_| Ok(vec![name.clone()]));
-            Some(name.map(|name| {
-                stands.whole.set(LOST, name);
-                Arc::new(stands)
-            }))
-        }
+        Data::Lost(name) => Some(lost(call.bench, name).map(Arc::new)),
         _ => None,
     });
     all.collect()
+}
+
+/// The box that stands for something lost, which was called so.
+pub(crate) fn lost(bench: &Bench, name: &str) -> Result<Geometry> {
+    let mut stands = cube(bench, [0.2; 3], [0.0, 0.0, 0.1])?;
+    let name = Arc::<str>::from(name);
+    let name = Column::texts(bench, &stands.whole.cuts, move |_| Ok(vec![name.clone()]))?;
+    stands.whole.set(LOST, name);
+    Ok(stands)
 }
 
 fn make(call: &Call) -> Result<Vec<Data>> {
@@ -313,6 +314,29 @@ fn set_transform(call: &Call) -> Result<Vec<Data>> {
         turn: std::array::from_fn(|i| std::array::from_fn(|k| row.one(4 * i + k))),
         ..copy
     })
+}
+
+/// Other numbers for a single copy. The rest is what comes in, block for block.
+fn change(call: &Call) -> Result<Vec<Data>> {
+    let geometry = call.with_copies("geometry")?;
+    let way = call
+        .word("copy")
+        .split('/')
+        .map(|id| id.trim().parse())
+        .collect::<Result<Vec<i64>, _>>();
+    let way = way.ok().filter(|way| way.len() <= DEEPEST);
+    let way = way.ok_or_else(|| anyhow!("Copy takes the ids of a copy with / between, such as 12/7. Point at it in the view and right click to change it"))?;
+    let material = call.word("material").trim();
+    let change = CopyChange {
+        moved: call.numbers("move"),
+        turn: orrastra_scene::turned(call.numbers("rotate")),
+        size: call.numbers("scale"),
+        hidden: call.on("hide"),
+        material: (!material.is_empty()).then(|| material.into()),
+    };
+    // one that is gone changes nothing
+    let made = geometry.with_copy_changed(call.bench, &way, &change)?;
+    Ok(vec![made.unwrap_or_else(|| geometry.clone()).into()])
 }
 
 /// A plain point where each copy was, with the copy's attributes.

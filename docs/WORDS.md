@@ -97,6 +97,8 @@ wrong way costs a reader more than no name at all.
 | says, `ui::Says` | What an expression on a number says it is, and why it can't if it is broken | |
 | thing, `nodes::Thing` | What has settings an expression can be on or read: a node or an object | |
 | link | An expression that only reads one other setting, `=ch("Ball.radius")` | A wire between nodes |
+| linked scene | Another scene file used as one object, the node type `linked_scene` | A link: that is an expression |
+| unloaded, `Object::unloaded` | Left out of the views to save memory, with a box in its place. Still in the scene | Hidden; deleted |
 | Point Code, `PointCode` | Lines a person types that change attributes; becomes formulas | |
 | look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |

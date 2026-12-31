@@ -37,6 +37,7 @@ mod search;
 mod sessions;
 mod simulations;
 mod tools;
+mod town;
 mod trial;
 mod worker;
 
@@ -77,6 +78,7 @@ pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
+pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};
 pub use worker::{SIMULATE, simulate_here};
 

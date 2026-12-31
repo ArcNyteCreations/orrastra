@@ -110,6 +110,14 @@ fn as_it_was(text: &str) -> Vec<Said> {
             }
             for (name, value) in object.iter() {
                 match (&**name, value) {
+                    ("from", Value::Map(from)) if from.get("reference").is_some() => {
+                        nodes.take(object.text("node").unwrap());
+                        let mut compose = top.map("compose").unwrap().clone();
+                        let mut all = compose.get("references").and_then(Value::list).unwrap().to_vec();
+                        all.push(from.get("reference").unwrap().clone());
+                        compose.set("references", Value::List(all.into()));
+                        top.set("compose", Value::Map(compose));
+                    }
                     ("from", Value::Map(from)) => {
                         for (node, all) in from.map("nodes").unwrap().iter() {
                             nodes.set(node, all.clone());
@@ -737,6 +745,103 @@ fn a_scene_sent_as_one_file_opens_with_everything() {
     }
     let left = fs::read_dir(folder.path()).unwrap().count();
     assert_eq!(left, 5, "the packed file, its folder and the three broken ones");
+}
+
+#[test]
+fn links_of_the_old_app_are_linked_scenes() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("town.orrun");
+    let text = r#"{"format": 69, "graph": {"nodes": {}}, "compose": {"sublayers": ["below.orrun"], "references": [
+        {"name": "house", "asset": "parts/house.orrun", "payload": true, "loaded": false,
+            "translate": [[0.0, [1.0, 2.0, 3.0]]], "scale": [[0.0, 2.0]]},
+        {"name": "train", "asset": "train.orrun", "payload": false, "translate": [[0.0, [0, 0, 0]], [9.0, [9, 0, 0]]]}]}}"#;
+    fs::write(&path, text).unwrap();
+    let scene = open(&path).unwrap();
+    let house = scene.objects().get("house").unwrap();
+    let place = house.transform();
+    assert_eq!((place.location, place.scale), ([1.0, 2.0, 3.0], [2.0; 3]));
+    assert_eq!(house.unloaded(), Some(None));
+    let node = scene.nodes().get(house.node().unwrap()).unwrap();
+    let there = folder.path().join("parts/house.orrun");
+    assert_eq!(node.setting("path"), Some(&there.to_str().unwrap().into()));
+    let left = scene.top("compose").unwrap().write_short();
+    assert!(left.contains("below.orrun") && left.contains("train") && !left.contains("house"));
+}
+
+/// A town of two streets with a house in both, a street in the town's folder and one elsewhere. The house has a picture.
+#[test]
+fn linked_scenes_come_along_with_all_they_use() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    for place in ["town", "library/pictures"] {
+        fs::create_dir_all(at(place)).unwrap();
+    }
+    fs::write(at("library/pictures/brick.png"), "brick").unwrap();
+    let write = |place: &str, names: &[(&str, &str, &str)]| {
+        let mut scene = Scene::new();
+        for (kind, setting, file) in names {
+            let path = at(file).to_string_lossy().into_owned();
+            let settings = [((*setting).into(), (*path).into())];
+            let id = format!("{kind} {file}");
+            scene.set_node(&id, Node::new(kind, settings.into_iter().collect(), [0.0; 2]));
+        }
+        big(&mut scene, place, format!("{place} ").repeat(20_000));
+        save(&scene, &at(place), None).unwrap();
+        open(&at(place)).unwrap()
+    };
+    let link = |to: &'static str| ("linked_scene", "path", to);
+    write(
+        "library/house.orrastra",
+        &[("tex_image", "image", "library/pictures/brick.png")],
+    );
+    write("library/street.orrastra", &[link("library/house.orrastra")]);
+    write("town/street.orrastra", &[link("library/house.orrastra")]);
+    let streets = [link("library/street.orrastra"), link("town/street.orrastra")];
+    let town = write("town/town.orrastra", &streets);
+
+    // where a scene leads, by the links in it
+    let read = |path: &Path| {
+        let (mut all, mut next) = (vec![], vec![path.to_owned()]);
+        while let Some(path) = next.pop() {
+            let scene = open(&path).unwrap();
+            assert_eq!(scene.unfilled(), 0, "its big data came along");
+            for path in scene.outside().into_keys() {
+                match path.ends_with(".orrastra") {
+                    true => next.push(PathBuf::from(&*path)),
+                    false => all.push(path),
+                }
+            }
+        }
+        all
+    };
+    let from = at("town/town.orrastra");
+    let along = one_file::along(&town, Some(&from));
+    let sure: Vec<_> = along.iter().filter(|a| a.is_sure()).map(|a| &a.path).collect();
+    assert_eq!((along.len(), sure.len()), (4, 1), "{along:?}");
+    let all: Vec<Name> = along.iter().map(|a| a.path.clone()).collect();
+
+    let one = at("one.orrastra");
+    let lost = one_file::pack(&town, Some(&from), &one, Some(&all), |_| Ok(())).unwrap();
+    assert_eq!((lost.missing, lost.left), (vec![], vec![]));
+    let (new, left) = one_file::collect(&town, &from, &all, |_| Ok(())).unwrap();
+    assert_eq!((new.len(), left.len()), (3, 0));
+    save(&town.with_paths(&new), &from, None).unwrap();
+    fs::rename(at("library/street.orrastra"), at("library/moved")).unwrap();
+    let pictures = read(&from);
+    assert_eq!(pictures.len(), 2);
+    let own = at("town").to_string_lossy().into_owned();
+    assert_eq!(
+        pictures.iter().filter(|p| p.starts_with(&*own)).count(),
+        1,
+        "the street that was there is as it was"
+    );
+
+    fs::remove_dir_all(at("library")).unwrap();
+    fs::remove_dir_all(at("town")).unwrap();
+    let there = one_file::unpack(&one, |_| Ok(())).unwrap();
+    let pictures = read(&there);
+    assert_eq!(pictures.len(), 2);
+    assert!(pictures.iter().all(|p| fs::read_to_string(&**p).unwrap() == "brick"));
 }
 
 #[cfg(target_os = "linux")] // elsewhere they can't be in one folder to begin with

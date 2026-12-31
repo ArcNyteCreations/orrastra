@@ -38,6 +38,7 @@ pub(super) fn list() -> Vec<Command> {
                 |e, a| {
                     let (all, active) = (candidates(e, a)?, e.state.active.clone());
                     let stays = active.filter(|active| all.contains(active));
+                    super::loading::say_unloaded(e, &all);
                     e.pick(all);
                     if stays.is_some() {
                         make_active(e, stays);

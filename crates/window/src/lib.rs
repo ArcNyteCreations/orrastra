@@ -118,6 +118,10 @@ pub enum File {
     Pack,
     /// A scene to take something from.
     Bring,
+    /// A scene to show in this one.
+    Link,
+    /// Where a made-up town goes.
+    Town,
     /// A version from before.
     Older,
     /// The folder to look for missing files in.
@@ -727,6 +731,13 @@ impl Window {
             (File::Copy, Some(path)) => inside.with_file("save_copy", path),
             (File::Pack, Some(path)) => inside.pack_into(path),
             (File::Bring, Some(path)) => inside.bring_from(ui, path),
+            (File::Link, Some(path)) => inside.with_file("link_scene", path),
+            (File::Town, Some(path)) => {
+                let command = orrastra_core::command("make_town").expect("one of ours");
+                let path = Value::from(path.to_string_lossy().as_ref());
+                inside.form = Some(Form::with(command, &inside.now, [("path", path)]));
+                ui.again(0.0);
+            }
             (File::Folder, Some(path)) => {
                 let folder = path.to_string_lossy();
                 inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
@@ -925,7 +936,12 @@ impl Inside {
         let (scene, engine) = (self.canvases.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, self.time_asked());
         let mut nodes = self.nodes_shown();
-        nodes.retain(|n| scene.nodes().get(n).is_some());
+        // what is not loaded isn't worked out to tell how large it is
+        let is_away = |n: &Name| {
+            let mut all = scene.objects_of(n).filter_map(|id| scene.objects().get(id)).peekable();
+            all.peek().is_some() && all.all(|o| o.unloaded().is_some())
+        };
+        nodes.retain(|n| scene.nodes().get(n).is_some() && !is_away(n));
         let wanted = Wanted {
             version: Some(number),
             time,
@@ -1141,7 +1157,9 @@ impl Inside {
             ("save_view", _) => self.save_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
-            ("new_scene" | "open_practice" | "run_trial" | "load_scene", _) => self.leave_for(ui, Then::Do(command.id)),
+            ("new_scene" | "open_practice" | "make_town" | "run_trial" | "load_scene", _) => {
+                self.leave_for(ui, Then::Do(command.id));
+            }
             _ => self.go_now(ui, command),
         }
     }

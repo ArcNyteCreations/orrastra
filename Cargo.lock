@@ -2964,6 +2964,7 @@ dependencies = [
  "orrastra-scene",
  "orrastra-slang",
  "orrastra-store",
+ "tempfile",
 ]
 
 [[package]]

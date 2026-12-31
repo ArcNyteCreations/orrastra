@@ -137,7 +137,10 @@ impl Placed {
     }
 }
 
-/// An object without a shape. A few lines stand for it.
+/// The display of an object whose shape is not loaded: the box around that.
+pub const UNLOADED: &str = "UNLOADED";
+
+/// An object without a shape, or with one that is not loaded. A few lines stand for it.
 #[derive(Clone)]
 pub struct Empty {
     pub object: Name,
@@ -184,7 +187,8 @@ pub const HOLD: Duration = Duration::from_millis(100);
 impl Parts {
     /// What has to be worked out to draw a scene.
     pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
-        let nodes: Vec<&Name> = seen(scene, time).filter_map(|(_, object)| object.node()).collect();
+        let seen = seen(scene, time).filter(|(_, object)| object.unloaded().is_none());
+        let nodes: Vec<&Name> = seen.filter_map(|(_, object)| object.node()).collect();
         let mut known = HashSet::new();
         // always in the same order, so it is quick to see that the same is wanted
         nodes.into_iter().filter(|node| known.insert(*node)).map(want).collect()
@@ -475,6 +479,39 @@ impl Parts {
         best
     }
 
+    /// Whether there may be copies in what an object shows.
+    pub fn has_copies(&self, object: &str) -> bool {
+        let part = self.places.get(object).map(|at| &self.all[*at as usize]);
+        part.is_some_and(|part| matches!(&part.shape.from, Source::Geometry(g) if g.may_have_copies()))
+    }
+
+    /// Which copy of an object's geometry a ray meets first, however deep it is in copies of copies: the ids of the copies it is in,
+    /// from the outside in, and its own. None where there is no copy.
+    pub fn copy_at(&self, object: &str, from: V3, way: V3, slack: [f64; 2], bench: &Bench) -> Result<Option<Vec<i64>>> {
+        let Some(part) = self.places.get(object).map(|at| &self.all[*at as usize]) else {
+            return Ok(None);
+        };
+        let Source::Geometry(geometry) = &part.shape.from else {
+            return Ok(None);
+        };
+        let met = part.near(from, way, slack).filter_map(|near| match &near.placed.look {
+            Look::Levels(levels, _) => crate::meet::hit(levels, near.from, near.way, near.slack),
+            Look::Recipe(..) => None,
+        });
+        let Some(met) = met.min_by(|a, b| a.far.total_cmp(&b.far)) else {
+            return Ok(None);
+        };
+        let (mut here, mut ids) = (geometry, vec![]);
+        for (thing, stands) in met.copies {
+            let Some(id) = here.copy_near(bench, thing, stands.at, &stands.turn)? else {
+                return Ok(None);
+            };
+            ids.push(id);
+            here = &here.things[thing];
+        }
+        Ok((!ids.is_empty()).then_some(ids))
+    }
+
     /// The box around some of them, in meters.
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
         let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b.bounds)));
@@ -524,7 +561,7 @@ impl Near<'_> {
                 };
                 body.hit(ray).map(|far| enter + f64::from(far) / MM)
             }
-            (Look::Levels(levels, _), _) => crate::meet::hit(levels, from, way, slack),
+            (Look::Levels(levels, _), _) => crate::meet::hit(levels, from, way, slack).map(|met| met.far),
         };
         Some(far? / self.long)
     }
@@ -596,6 +633,21 @@ impl Stand {
         let one = |id: &Name| {
             let (place, origin) = stand.world_and_origin(id).unwrap_or((Matrix::NONE, [0.0; 3]));
             let object = stand.object(id).unwrap_or_default();
+            if let Some(around) = object.unloaded().filter(|_| object.node().is_some()) {
+                let [low, high] = around.unwrap_or([[-0.5; 3], [0.5; 3]]);
+                let half = |k: usize| (high[k] - low[k]) / 2.0;
+                let inner = Matrix {
+                    turn: std::array::from_fn(|r| std::array::from_fn(|c| if r == c { half(r) } else { 0.0 })),
+                    at: std::array::from_fn(|k| (low[k] + high[k]) / 2.0),
+                };
+                return Stand::Empty(Empty {
+                    object: id.clone(),
+                    frame: place.of(&inner),
+                    display: UNLOADED.into(),
+                    size: 1.0,
+                    selectable: selectable(&object),
+                });
+            }
             if object.node().is_some() {
                 return Stand::Shape(place, origin);
             }
