@@ -1241,6 +1241,24 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
 
 /// What makes no difference leaves no step, and what was undone can still be redone.
 #[test]
+fn a_drag_knows_what_it_began_with_when_the_scene_was_behind() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", []);
+    desk.ask(dragged([1.0, 0.0, 0.0], 1)); // the cube is not there yet
+    until(&desk, |_| !desk.behind());
+    desk.ask(dragged([2.0, 0.0, 0.0], 1));
+    let drag = desk.dragged().unwrap();
+    let from = drag.from.clone().expect("the scene before the drag");
+    assert_eq!(from.scene.objects().len(), 1);
+    until(&desk, |_| !desk.behind());
+    assert_eq!(drag.ask.on(&from).unwrap().write(), desk.now().scene.write());
+    // and nothing once it is given up
+    desk.take_back(1);
+    until(&desk, |_| !desk.behind());
+    assert!(desk.dragged().unwrap().from.is_none());
+}
+
+#[test]
 fn nothing_changed_is_no_step() {
     let desk = Desk::open(|| {});
     let done = || {

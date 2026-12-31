@@ -941,7 +941,9 @@ impl Inside {
             }
             self.units = now.scene.units();
             if now.opened != self.now.opened {
-                self.desk.used(std::mem::take(&mut self.grab)); // it keeps shapes of the scene from before
+                // they keep shapes of the scene from before
+                self.desk.used(std::mem::take(&mut self.grab));
+                self.sooner.forget(&self.desk);
             }
             self.desk.used(std::mem::replace(&mut self.now, now));
             self.look_after_pins();
