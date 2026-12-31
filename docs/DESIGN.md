@@ -18,6 +18,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
+| `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
@@ -692,6 +693,21 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What is left alone:** objects that are hidden or can't be picked are not touched by tools in the view, though they may be picked in the list; the person is told how many. Scripts reach them by name.
 - **Lines around things** are put there after the picture is drawn: a thin one around what is picked, a white one twice as thick around the active object, a blue one around what a click would take, a faint one where
   something picked is behind something else. A new hover draws only the lines anew, not the view.
+
+## Brushes and strokes
+
+`crates/strokes`. Nothing in the program uses it yet; sculpting, paint and hair do (docs/STAGE4.md, pieces 18 to 21).
+
+- **A brush is its settings by name** (`strokes/src/settings.json`, described like those of nodes), and curves. Whoever needs more for what a dab does puts it there too, and it is kept.
+- **The hand becomes points, the points become dabs.** `Laying` takes the samples of the hand one by one: the middle of the last few, a string that pulls the brush, a curve through the places, and along it a point at each spacing, measured in meters of the world on the surface.
+  `Stroke::dabs` makes dabs of them: pressure, tilt, chance, dashes, the turn of the tip, copies. It goes by the stroke alone, so a file gives the same dabs.
+- **How quickly pictures come makes no difference,** because each sample is taken for itself, and rays ask the surface **as it was when the stroke began**. Whoever lays dabs keeps that surface until the hand lets go.
+- **What is laid stays,** but for strokes that are one thing until the hand lets go (a line, a stamp, one sized by the drag): `Laying::ready` says how many points are sure.
+- **One pass does what the strength says, at any spacing:** each dab gets its `share`, so that all that go over a place add up to 1. `strength` is the most one stroke does to a place unless the brush accumulates, `flow` how much of it a dab lays.
+- **Round in the world, kept in the shape's space.** A stroke knows how the object was stretched when it was drawn (`Stroke::world`), so a brush is round on it and stays so.
+- **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
+- **In a file** a stroke is a map: `made` (the version of the code that makes dabs; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 32 bytes each. What others put beside that, such as the face it began on, is kept.
+- `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
 
 ## Measuring the window
 
