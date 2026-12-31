@@ -598,7 +598,7 @@ Outlines: box, circle, any number of sides, clicked points with arcs, freehand, 
 
 *A person can* bevel any edge, loop or corner they can point at, round or flat, see it grow, and never lose a wall to it.
 
-**Built: bevels on picked edges.** How they work: [DESIGN.md](DESIGN.md), *Shapes* and *Picking and tools*. They need no table of sizes that the card reads: each edge is a solid with its sizes in it, so nothing was changed in how a seam is worked out. What the larger program costs a shape without them on a real card is still to be measured.
+**Built: bevels on picked edges.** How they work: [DESIGN.md](DESIGN.md), *Shapes* and *Picking and tools*. They need no table of sizes that the card reads: each edge is a solid with its sizes in it, so nothing was changed in how a seam is worked out. A shape without them is drawn by a program that doesn't know them.
 
 *Not as designed:* a bevel on a picked edge is held back by the walls its step finds, not by those of later cuts. Along its edge a size changes by at most 1 mm in 4, so a round gets smaller before the place that holds it back. Edges between walls that bend, as in a twisted shape, get none and say so. Where five or more walls meet, a bevel ends squarely. The wall of an outside edge that an earlier step beveled leaves a sliver at the foot of an inside edge beveled in a later one; both in one pick fit.
 

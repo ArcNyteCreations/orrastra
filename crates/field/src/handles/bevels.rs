@@ -44,6 +44,10 @@ pub enum Unbeveled {
     Several,
     /// One of its walls is bent, and only flat ones, cylinders and cones can have a bevel.
     Bent,
+    /// No corner is left there to be cut off or filled in: its two walls only touch, or go on into each other.
+    Smooth,
+    /// Another wall is so near that a bevel would be held back to nothing.
+    NoRoom,
 }
 
 /// What came of the bevels that were wanted.
@@ -112,6 +116,9 @@ impl Twin {
             for edge in found {
                 match find.pieces(i, &edge) {
                     Some(more) => {
+                        if more.is_empty() {
+                            made.without.push((i, Unbeveled::Smooth));
+                        }
                         for piece in more {
                             if !pieces.iter().any(|p| p.is_same(&piece, find.fine)) {
                                 pieces.push(piece);
@@ -135,6 +142,17 @@ impl Twin {
                 if made.least.is_none_or(|(_, size)| least.size < size) {
                     made.least = Some((least.at, least.size));
                 }
+            }
+        }
+        let mut most = vec![None; edges.len()];
+        for piece in &pieces {
+            let size = piece.stops.iter().map(|s| s.size).fold(0.0, f64::max);
+            most[piece.edge] = Some(size.max(most[piece.edge].unwrap_or(0.0)));
+        }
+        for (i, most) in most.into_iter().enumerate() {
+            if most == Some(0.0) {
+                held[i] = false;
+                made.without.push((i, Unbeveled::NoRoom));
             }
         }
         made.limited = held.into_iter().filter(|h| *h).count();
@@ -999,6 +1017,8 @@ fn room(piece: &Piece, look: &dyn Fn(P3) -> (f64, P3), at: P3, ways: [P3; 2], mo
     if much <= 0.0 || r >= most * much {
         return None;
     }
+    // the last step can end a hair below 0
+    let r = r.max(0.0);
     Some((r / much, add(c, scale(out, r)), out))
 }
 

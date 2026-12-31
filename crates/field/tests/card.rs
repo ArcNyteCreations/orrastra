@@ -29,7 +29,8 @@ struct Told {
     rays: u64,
     met: u64,
     all: u32,
-    _gap: u32,
+    /// How much wider a ray gets with each millimeter, as a pixel does.
+    cone: f32,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -197,13 +198,23 @@ struct Programs {
     card: Arc<Card>,
     sort: Compute,
     meet: Compute,
+    cone: f32,
 }
 
 impl Programs {
     fn new() -> Programs {
+        Programs::of(["sort", "meet"])
+    }
+
+    fn of(names: [&str; 2]) -> Programs {
         let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
-        let [sort, meet] = ["sort", "meet"].map(|name| Compute::new(&card, CODE, name).unwrap());
-        Programs { card, sort, meet }
+        let [sort, meet] = names.map(|name| Compute::new(&card, CODE, name).unwrap());
+        Programs {
+            card,
+            sort,
+            meet,
+            cone: 0.0,
+        }
     }
 }
 
@@ -219,7 +230,7 @@ fn each<T: Send>(rays: &[[V3; 2]], answer: impl Fn(&[V3; 2]) -> T + Sync) -> Vec
     })
 }
 
-fn meet(Programs { card, sort, meet }: &Programs, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
+fn meet(Programs { card, sort, meet, cone }: &Programs, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
     let grid = recipe.cells(48).unwrap();
     let cells = Buffer::new(card, grid.many() * Cells::BYTES, Memory::Card).unwrap();
     let bytes = (rays.len() * size_of::<Met>()) as u64;
@@ -241,7 +252,7 @@ fn meet(Programs { card, sort, meet }: &Programs, recipe: &Recipe, rays: &[[V3; 
         rays: work.put(rays).unwrap(),
         met: met.address(),
         all: rays.len() as u32,
-        _gap: 0,
+        cone: *cone,
     };
     work.compute(sort, &told, grid.count.map(|c| c.div_ceil(4)));
     work.compute(meet, &told, [told.all.div_ceil(64), 1, 1]);
@@ -475,7 +486,7 @@ fn a_sheet_without_thickness_faces_the_eye() {
 fn a_bevel_is_the_same_on_the_card() {
     use edges::{beveled, cube, joined};
     use orrastra_field::{Gauge, Operation};
-    let programs = Programs::new();
+    let mut programs = Programs::of(["sort_bevel", "meet_bevel"]);
     let mut dice = Dice(5);
     let block = cube([0.0; 3], [0.1, 0.07, 0.04], "block");
     let raised = cube([-0.04, 0.0, 0.05], [0.03, 0.04, 0.03], "raised");
@@ -494,8 +505,10 @@ fn a_bevel_is_the_same_on_the_card() {
         up(0.05, 0.04, 0.02, [0.0, -0.1, 0.4]),
         up(0.05, 0.04, 0.04, [0.0, -0.02, 0.4]),
     ];
-    let (mut same, mut off, mut faces) = (0, 0, 0);
-    for n in 0..12 {
+    let (mut same, mut off, mut faces, mut away) = (0, 0, 0, 0);
+    for n in 0..16 {
+        // the last ones with rays as wide as pixels, which stop farther from the surface
+        programs.cone = if n < 12 { 0.0 } else { 0.002 };
         let size = f64::from(dice.roll(0.002, 0.012));
         let want = if n % 2 == 0 {
             edges::round(size)
@@ -551,21 +564,27 @@ fn a_bevel_is_the_same_on_the_card() {
         let mut probe = gauge.probe();
         for (ray, met) in rays.iter().zip(meet(&programs, &recipe, &rays)) {
             let want = recipe.hit(ray[0], ray[1]);
-            if met.far < 0.0 || want.is_none_or(|w| (w.far - met.far).abs() > 0.01) {
+            if met.far < 0.0 || want.is_none_or(|w| (w.far - met.far).abs() > 0.01 + programs.cone * met.far) {
                 off += usize::from((met.far < 0.0) != want.is_none());
                 continue;
             }
             same += 1;
+            // once a skin where the edge had been was taken for the surface, and faced away
+            away += usize::from(dot(met.normal, ray[1]) > 0.05);
             let at = add(ray[0], scale(ray[1], met.far)).map(|x| f64::from(x) * 1e-3);
             let v = probe.value(at);
-            assert!(v.abs() < 4e-6, "{n}: {met:?} is {v} off the shape");
+            assert!(
+                v.abs() < 4e-6 + 0.5e-3 * f64::from(programs.cone * met.far),
+                "{n}: {met:?} is {v} off the shape"
+            );
             faces += usize::from(matches!(
                 recipe.steps[met.step as usize].solid.outline,
                 Outline::Bevel { .. }
             ));
         }
     }
-    println!("{same} the same, {off} not, {faces} on bevels");
+    println!("{same} the same, {off} not, {faces} on bevels, {away} face away");
+    assert!(away < 8, "{away} of {same} face away from the ray");
     assert!(
         off * 1000 < same && faces > 2000,
         "{off} of {same} differ, {faces} on bevels"

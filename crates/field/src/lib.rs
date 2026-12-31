@@ -256,6 +256,41 @@ impl Recipe {
         })
     }
 
+    /// All lengths times `by`.
+    pub fn scale(&mut self, by: f32) {
+        let mut bevels = std::collections::HashSet::new();
+        for step in &mut self.steps {
+            let s = &mut step.solid;
+            let edges = [&mut s.corner.size, &mut s.low_edge.size, &mut s.high_edge.size];
+            let rest = [
+                &mut s.low,
+                &mut s.high,
+                &mut s.wall,
+                &mut s.spacing,
+                &mut step.seam.size,
+            ];
+            let all = s.place.at.iter_mut().chain(&mut s.half).chain(edges).chain(rest);
+            all.for_each(|x| *x *= by);
+            if let Outline::Bevel { first, many } = s.outline {
+                bevels.insert([first as usize, many as usize]);
+            }
+        }
+        let mut all = vec![[true; 4]; self.points.len()];
+        for [first, many] in bevels {
+            all[first..][..many]
+                .iter_mut()
+                .zip(bevel::lengths())
+                .for_each(|(a, b)| *a = b);
+        }
+        for (point, is_long) in self.points.iter_mut().zip(all) {
+            point
+                .iter_mut()
+                .zip(is_long)
+                .filter(|x| x.1)
+                .for_each(|(x, _)| *x *= by);
+        }
+    }
+
     /// The steps as the graphics card reads them, and right behind them the points, padded to the length of a step.
     pub fn packed(&self) -> Result<Vec<Packed>> {
         ensure!(

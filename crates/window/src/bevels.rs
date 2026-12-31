@@ -22,6 +22,8 @@ struct Asked {
     step: Name,
     shape: Arc<Shape>,
     edges: Vec<Anchor>,
+    /// So many more can't be read.
+    unread: usize,
     want: Bevels,
 }
 
@@ -74,12 +76,15 @@ impl Asked {
         }
         let limited = held.iter().filter(|h| **h).count();
         let missing: Vec<usize> = (0..has.len()).filter(|i| !has[*i]).collect();
-        let without = missing.first().filter(|_| self.want.size > 0.0).map(|_| {
+        let some = !missing.is_empty() && self.want.size > 0.0;
+        let without = some.then(|| {
             let edges: Vec<_> = missing.iter().map(|i| self.edges[*i].place()).collect();
             let made = Twin::new(before.unwrap_or(&self.shape)).bevels(&edges, self.want);
-            let why = made.without.into_iter().next().map(|(_, why)| why);
-            (missing.len(), why.unwrap_or(Unbeveled::Covered))
+            // of two names for one edge the second has none of its own, and nothing is wrong with it
+            let many = made.without.len();
+            made.without.into_iter().next().map(|(_, why)| (many, why))
         });
+        let without = without.flatten();
         Short {
             limited: (limited > 0).then_some((limited, least)),
             without,
@@ -169,6 +174,7 @@ impl Inside {
         let Some(asked) = self.bevel_asked(scene, object, step) else {
             return vec![];
         };
+        let unread = asked.unread;
         if let Some((asked, coming)) = self.shorts.coming.take() {
             match coming.try_recv() {
                 Ok(short) => self.shorts.known = Some((asked, short)),
@@ -183,7 +189,7 @@ impl Inside {
         }
         // while it is dragged the last words stay
         let known = self.shorts.known.as_ref().filter(|(of, _)| of.step == *step);
-        let Some((_, short)) = known else { return vec![] };
+        let short = known.map(|(_, short)| short.clone()).unwrap_or_default();
         let unit = shown_unit(&self.units, "m");
         let size = |x: f64| {
             let long = format!("{:.3}", unit.out(x));
@@ -205,18 +211,23 @@ impl Inside {
                 Unbeveled::Gone(_) => "what made it is gone",
                 Unbeveled::Covered => "it was cut away, or lies inside something",
                 Unbeveled::Several => "it can't be told from another one any more",
+                Unbeveled::Smooth => "its two faces make no corner there",
+                Unbeveled::NoRoom => "another face is too near",
                 Unbeveled::Bent => "only flat, cylinder and cone faces can have one so far",
             };
             format!("{} without a bevel: {why}", on(*many))
         });
-        limited.into_iter().chain(without).collect()
+        let unread = (unread > 0).then(|| format!("{} without a bevel: it can't be read", on(unread)));
+        limited.into_iter().chain(without).chain(unread).collect()
     }
 
     fn bevel_asked(&self, scene: &Scene, object: &Name, step: &Name) -> Option<Asked> {
         let node = scene.nodes().get(step).filter(|n| *n.kind == *BEVEL)?;
         let edges = node.setting("edges")?.list()?;
+        let all = edges.len();
         let edges: Vec<Anchor> = edges.iter().filter_map(|e| Anchor::read(e).ok()).collect();
-        if edges.is_empty() {
+        let unread = all - edges.len();
+        if all == 0 {
             return None;
         }
         let parts = self.parts.get();
@@ -225,6 +236,7 @@ impl Inside {
             step: step.clone(),
             shape: part.shape.shape()?.clone(),
             edges,
+            unread,
             want: Bevels {
                 size: number(node.all(), "size"),
                 flat: node

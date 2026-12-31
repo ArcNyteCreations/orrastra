@@ -1932,3 +1932,60 @@ fn an_edge_is_in_one_bevel_only() {
     let why = refused(&mut edit, "bevel", ask(&[face], 0.1, true));
     assert!(why.contains("Only edges"), "{why}");
 }
+
+/// Scenes of the old app keep their ids, which look like any word. A copy's bevel still belongs to the copy, not to the first one.
+#[test]
+fn a_copy_of_a_beveled_object_of_the_old_app_has_its_own_bevel() {
+    let text = |id: &str| -> Value { id.into() };
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let cube = id(&edit.state, "Cube");
+    let shape = edit.state.scene.objects().get(&cube).unwrap().node().unwrap().clone();
+    let mut edge = part("Cube", &["+x", "+z"]);
+    for face in &mut edge.handle.of {
+        face.by = shape.to_string().into();
+        face.copies[0].0 = shape.to_string().into();
+    }
+    let ask = [("parts", Value::List([edge.write()].into())), ("size", 0.1.into())];
+    go(&mut edit, "bevel", args(ask));
+    let nodes = edit.state.scene.nodes();
+    let (step, _) = nodes.iter().find(|(_, n)| *n.kind == *"field_edge_bevel").unwrap();
+    let step = step.clone();
+    let mut node = orrastra_scene::Node::clone(edit.state.scene.nodes().get(&step).unwrap());
+    let old = r#"[{"part": "e", "nodes": {"e": {"kind": "edge", "radius": 0.2, "faces": [{"shape": "SHAPE", "face": "+x"}]}}}]"#;
+    let mut settings = node.all().map("params").unwrap().clone();
+    settings.set("edits", text(&old.replace("SHAPE", &shape)));
+    node.put("params", Value::Map(settings));
+    edit.scene().set_node(&step, node);
+    let old = edit.state.scene.write().replace(&*shape, "box_1");
+    let scene = Scene::read(&old).unwrap();
+
+    let mut twice = Edit::new(State::default());
+    twice.state.scene = scene.clone();
+    go(&mut twice, "select", args([("objects", "Cube".into())]));
+    go(&mut twice, "duplicate", args([]));
+    let mut pasted = Edit::new(State::default());
+    pasted.state.scene = scene;
+    go(&mut pasted, "paste", args([("piece", text(&old))]));
+    for edit in [twice, pasted] {
+        let scene = &edit.state.scene;
+        let steps = scene.nodes().iter().filter(|(_, n)| *n.kind == *"field_edge_bevel");
+        let mut own = vec![];
+        for (step, node) in steps {
+            let shape = scene.wires_in(step).next().unwrap().from.to_string();
+            let edges = node.setting("edges").and_then(Value::list).unwrap();
+            for face in Anchor::read(&edges[0]).unwrap().handle.of {
+                assert_eq!(
+                    (&*face.by, &*face.copies[0].0, &*face.copies[1].0),
+                    (&*shape, &*shape, "ring")
+                );
+            }
+            let edits = node.setting("edits").and_then(Value::text).unwrap();
+            assert!(edits.contains(&format!("\"{shape}\"")), "{shape}: {edits}");
+            own.push(shape);
+        }
+        own.sort();
+        own.dedup();
+        assert_eq!(own.len(), 2, "each has a shape of its own: {own:?}");
+    }
+}

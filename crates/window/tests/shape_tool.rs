@@ -345,17 +345,34 @@ fn a_picked_edge_is_beveled_by_pulling() {
     s.key("Return");
     s.until(|n| bevels(n) == [(1, 0.6)]);
     let began = std::time::Instant::now();
-    let says = |s: &Stage| {
+    let says = |s: &Stage, what: &str| {
         let all = &s.tree.as_ref().unwrap().nodes;
-        all.iter()
-            .any(|n| n.1.label().is_some_and(|l| l.starts_with("Limited to")))
+        all.iter().any(|n| n.1.label().is_some_and(|l| l.contains(what)))
     };
-    while !says(&s) {
+    while !says(&s, "Limited to") {
         s.step(vec![]);
         assert!(began.elapsed().as_secs() < 5, "it says where it is held back");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     photo(&mut s, &mut camera, "bevel-limited");
+    // one that a later build wrote in its own way costs no other its bevel, and it says so
+    let now = s.now();
+    let (step, node) = now.scene.nodes().iter().find(|(_, n)| *n.kind == *BEVEL).unwrap();
+    let mut edges = node.setting("edges").and_then(Value::list).unwrap().to_vec();
+    edges.push(Value::read(r#"{"kind": "ring"}"#).unwrap());
+    let set = [
+        ("node", step.as_ref().into()),
+        ("param", "edges".into()),
+        ("value", Value::List(edges.into())),
+    ];
+    s.window.desk().run("set_node_param", set);
+    s.until(|n| bevels(n) == [(2, 0.6)]);
+    while !says(&s, "1 edge without a bevel: it can't be read") {
+        s.step(vec![]);
+        assert!(began.elapsed().as_secs() < 20, "it says what it can't read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(says(&s, "Limited to"));
 }
 
 #[test]

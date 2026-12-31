@@ -286,7 +286,7 @@ public void refine(Waiting* waiting, uint job, uint cell)
         if (as_ == TURN) continue;
         Step* s = r.steps + (word & NUMBER);
         bool begins = as_ != AS_WRITTEN || how_of(s) == BEGINS;
-        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && begins == (i == 0);
+        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && kind_of(s) != BEVEL && begins == (i == 0);
     }
     *into = { first, simple ? many | SIMPLE : many, 0.0 };
     if (many <= FEW || b.level + 1 >= LEVELS || waiting.cells >= waiting.cells_most) return;

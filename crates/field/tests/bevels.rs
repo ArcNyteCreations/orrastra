@@ -49,6 +49,15 @@ fn balls(sharp: &Arc<Shape>, made: &Arc<Shape>, all: &Made, near: &[P3], r: f64,
         if all.all.iter().any(ends) {
             continue;
         }
+        // between a round and an edge without one it goes over from the one to the other
+        let changes = |b: &Bevel| {
+            let ends = b.ends.iter().flatten().zip([&b.stops[0], &b.stops[b.stops.len() - 1]]);
+            ends.into_iter()
+                .any(|(e, stop)| e.beside[0] != e.beside[1] && long(sub(p, stop.at)) < 4.0 * r)
+        };
+        if all.all.iter().any(changes) {
+            continue;
+        }
         many += 1;
         let side = old.signum();
         let middle = add(p, scale(n, side * r));
@@ -399,4 +408,83 @@ fn nothing_stays_of_the_old_walls() {
             }
         }
     }
+}
+
+/// It once cut a slot into the foot of a block that stood beside the edge, and laid a lid over a hole beside an inside one.
+#[test]
+fn what_stands_beside_a_bevel_stays() {
+    let plate = cube([0.0; 3], [0.05, 0.05, 0.01], "plate");
+    let r = 0.005;
+    for want in [round(r), flat(r)] {
+        let block = cube([0.034, 0.0, 0.02], [0.01, 0.02, 0.01], "block");
+        let wall = cube([-0.04, 0.0, 0.03], [0.01, 0.05, 0.02], "wall");
+        let hole = cube([-0.014, 0.0, 0.0], [0.01, 0.02, 0.05], "hole");
+        let on = joined(&plate, vec![block, wall], Operation::Union, "on");
+        let sharp = joined(&on, vec![hole], Operation::Subtract, "cut");
+        let edges = [
+            ([0.05, 0.0, 0.01], [0.2, 0.0, 0.2]),
+            ([-0.03, 0.0, 0.01], [0.1, 0.0, 0.2]),
+        ];
+        let (made, _) = beveled(&sharp, &edges, want, "bevel");
+        let [was, is] = [&sharp, &made].map(Gauge::new);
+        let (mut was, mut is) = (was.probe(), is.probe());
+        for i in 0..100 {
+            for up in [0.001, 0.01, 0.05, 0.09].map(|h| h * r) {
+                let deep = 1e-5 + 5e-5 * f64::from(i);
+                for p in [[0.044 - deep, 0.0, 0.01 + up], [-0.024 + deep, 0.0, 0.01 - up]] {
+                    assert_eq!(was.value(p) < 0.0, is.value(p) < 0.0, "{p:?} of {want:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Shapes of a few boxes that stand askew, and any of their edges beveled: the surface is nowhere nearer than a third of the value, or rays
+/// go through it.
+#[test]
+fn rays_go_through_no_corner() {
+    let (mut many, mut through) = (0, vec![]);
+    for seed in 0..120 {
+        let mut dice = Dice(9_000_000 + seed);
+        let half = [dice.roll(0.3, 1.0), dice.roll(0.3, 1.0), dice.roll(0.2, 0.6)];
+        let mut sharp = cube([0.0; 3], half, "a");
+        for i in 0..1 + dice.of(3) {
+            let half = [dice.roll(0.08, 0.4), dice.roll(0.08, 0.4), dice.roll(0.1, 0.7)];
+            let one = Pulled {
+                at: [dice.roll(-0.9, 0.9), dice.roll(-0.9, 0.9), dice.roll(-0.6, 0.6)],
+                degrees: dice.place(60.0),
+                ..dice::block(half)
+            };
+            let how = [Operation::Union, Operation::Subtract][dice.of(2) as usize];
+            let one = named(ShapeKind::Pulled(one), &format!("b{i}"));
+            sharp = joined(&sharp, vec![one], how, &format!("j{i}"));
+        }
+        let twin = Arc::new(Twin::new(&sharp));
+        let make = NetMaker::new(&twin);
+        let net = make.join((0..make.many()).map(|i| make.piece(i)).collect());
+        let some: Vec<_> = net.edges.iter().filter(|_| dice.of(3) > 0).collect();
+        let size = dice.roll(0.01, 0.1);
+        let want = [round(size), flat(size)][seed as usize % 2];
+        let names: Vec<_> = some.iter().map(|e| (&e.is.handle, e.is.on, e.is.rest)).collect();
+        let made = twin.bevels(&names, want);
+        if made.all.is_empty() {
+            continue;
+        }
+        many += 1;
+        let gauge = Gauge::new(&put_on(&sharp, &made, "bevel"));
+        let mut probe = gauge.probe();
+        for _ in 0..4000 {
+            let bevel = &made.all[dice.of(made.all.len() as u32) as usize];
+            let p = add(bevel.stops[dice.of(2) as usize].at, dice.place(2.0 * size));
+            let v = probe.value(p);
+            let to = scale(unit(dice.place(1.0)), 0.33 * v.abs());
+            let w = probe.value(add(p, to));
+            if v * w < 0.0 && w.abs() > 1e-6 {
+                through.push((seed, p, v, w));
+                break;
+            }
+        }
+    }
+    assert!(many > 100, "{many}");
+    assert!(through.is_empty(), "{} of {many}: {through:?}", through.len());
 }

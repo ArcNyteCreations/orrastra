@@ -10,6 +10,7 @@ use orrastra_scene::{
     Constraint, Kind, Map, Matrix, Name, Object, Rotation, Scene, Setting, Value, constraint_of, object_setting,
 };
 
+use super::bevels::BEVEL;
 use super::{
     Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text, three,
 };
@@ -370,7 +371,9 @@ fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) ->
         let mut node = edit.bare_node(&copies[&old])?;
         let renamed = node.with_ids(copies);
         let settings = edit.state.scene.kind(&node).into_iter().flat_map(|k| &k.settings);
-        let parts = settings.filter(|s| matches!(s.kind, Kind::Parts));
+        // the old app wrote its bevels down as text
+        let old_bevels = |id: &str| *node.kind == *BEVEL && id == "edits";
+        let parts = settings.filter(|s| matches!(s.kind, Kind::Parts) || old_bevels(&s.id));
         let parts = parts.filter_map(|s| Some((s.id.clone(), renamed.setting(&s.id)?.clone())));
         for (name, value) in parts.collect::<Vec<_>>() {
             node.set(&name, value);

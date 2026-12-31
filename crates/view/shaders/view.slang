@@ -69,7 +69,13 @@ float depth(float ahead)
 [shader("compute")] [numthreads(4, 4, 4)]
 void sort(uint3 id: SV_DispatchThreadID)
 {
-    if (all(id < told.field.count)) sort_cell(told.field, id);
+    if (all(id < told.field.count)) sort_cell<0>(told.field, id);
+}
+// What ends in `_bevel` is for recipes with a bevel in them.
+[shader("compute")] [numthreads(4, 4, 4)]
+void sort_bevel(uint3 id: SV_DispatchThreadID)
+{
+    if (all(id < told.field.count)) sort_cell<1>(told.field, id);
 }
 
 // Where a point is in the picture.
@@ -167,7 +173,7 @@ float4 lit(Thing* t, float3 normal)
 
 struct Seen { float4 color; float depth; float facing; };
 
-Seen see(Corner c)
+Seen see<let BEVELS: int>(Corner c)
 {
     Thing* t = told.things + c.thing;
     Ray r = ray(c.at.xy);
@@ -190,7 +196,7 @@ Seen see(Corner c)
     from = from / t.unit + way * start;
     bool met = (t.flags & ROUND) != 0
         ? round_hit((Round*)t.field.steps, from, way, cone, length(t.high) / t.unit, hit)
-        : march(t.field, from, way, 1.0e9, cone, 400, hit);
+        : march<BEVELS>(t.field, from, way, 1.0e9, cone, 400, hit);
     if (!met) discard;
     hit.far = (hit.far + start) * t.unit / scale;
     float3 up = hit.normal;
@@ -203,9 +209,13 @@ Seen see(Corner c)
 }
 
 [shader("fragment")]
-float4 color(Corner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
+float4 color(Corner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = see<0>(c); d = s.depth; return s.color; }
 [shader("fragment")]
-float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
+float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see<0>(c); d = s.depth; return s.color; }
+[shader("fragment")]
+float4 color_bevel(Corner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = see<1>(c); d = s.depth; return s.color; }
+[shader("fragment")]
+float4 color_inside_bevel(Corner c, out float d: SV_Depth): SV_Target { Seen s = see<1>(c); d = s.depth; return s.color; }
 
 // Whether a click would pick it here, or it is picked and something else is in front of it.
 bool marks(float2 at, uint thing)
@@ -218,7 +228,13 @@ bool marks(float2 at, uint thing)
 float4 color_mark(Corner c): SV_Target
 {
     if (!marks(c.at.xy, c.thing)) discard; // it is seen, which costs nothing to find out
-    return see(c).color;
+    return see<0>(c).color;
+}
+[shader("fragment")]
+float4 color_mark_bevel(Corner c): SV_Target
+{
+    if (!marks(c.at.xy, c.thing)) discard;
+    return see<1>(c).color;
 }
 
 // Seen through: thin where it faces the eye, thicker along its outline.
@@ -230,7 +246,9 @@ float4 thin(float4 color, float facing)
 }
 
 [shader("fragment")]
-float4 color_thin(Corner c): SV_Target { Seen s = see(c); return thin(s.color, s.facing); }
+float4 color_thin(Corner c): SV_Target { Seen s = see<0>(c); return thin(s.color, s.facing); }
+[shader("fragment")]
+float4 color_thin_bevel(Corner c): SV_Target { Seen s = see<1>(c); return thin(s.color, s.facing); }
 
 // Meshes. `field.steps` are their points, `field.cells` for each corner which point it is.
 struct MeshPoint { float3 at; uint normal; }; // the normal on an octahedron, unfolded into a square; 0x80008000: none

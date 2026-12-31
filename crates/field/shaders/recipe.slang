@@ -286,8 +286,8 @@ float sweep(Recipe* r, Step* s, float3 p)
     return d * w.head[0].z;
 }
 
-// How far a place is from a solid, below 0 inside.
-public float solid<let SWEEPS : bool>(Recipe* r, Step* s, float3 p)
+// How far a place is from a solid, below 0 inside. With LONG also from those that take much code, which no SIMPLE list has.
+public float solid<let LONG : bool>(Recipe* r, Step* s, float3 p)
 {
     solids += uint(s.cost);
     float3 l = own(s, p);
@@ -306,10 +306,10 @@ public float solid<let SWEEPS : bool>(Recipe* r, Step* s, float3 p)
         case HALF_SPACE: return dot(l, float3(s.a, s.b, s.c)) - s.d;
         case REVOLVED: return line;
         case TUBE: return tube(s, l);
-        case SWEEP: if (SWEEPS) return sweep(r, s, l); else return FAR;
+        case SWEEP: if (LONG) return sweep(r, s, l); else return FAR;
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
-        case BEVEL: return bevel(r.data + uint(s.a), l, s.deep);
+        case BEVEL: if (LONG) return bevel(r.data + uint(s.a), l, s.deep); else return FAR;
         default: return lattice(s, kind, l);
     }
 }

@@ -52,15 +52,17 @@ float tube(float3 p, float4* points, uint many)
     return near;
 }
 
-float solid(Field f, Step* s, float3 p)
+// Everything here is made twice, for recipes with a BEVEL among their steps and for those without: only its being there in the program
+// makes each look slower, by a quarter on a quick card.
+float solid<let BEVELS: int>(Field f, Step* s, float3 p, float deep = FAR)
 {
     float3 d = p - s.at;
     float3 l = float3(dot(d, s.x), dot(d, s.y), dot(d, s.out));
     uint sides = s.bits & 0xFF;
-    float4* points = (float4*)(f.steps + f.many) + (sides >= BEVEL ? uint(s.half_x) : 0);
+    float4* points = (float4*)(f.steps + f.many) + (sides >= (BEVELS != 0 ? BEVEL : DRAWN) ? uint(s.half_x) : 0);
     float v;
     if (sides == TUBE) v = tube(l, points, uint(s.half_y));
-    else if (sides == BEVEL) v = bevel(points + 2, l, FAR);   // the first two are the box around it
+    else if (BEVELS != 0 && sides == BEVEL) v = bevel(points + 2, l, deep);   // the first two are the box around it
     else
     {
         if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
@@ -86,9 +88,9 @@ float solid(Field f, Step* s, float3 p)
 }
 
 // How fast the value of a solid grows with the distance, at most.
-float steep_of(Field f, Step* s)
+float steep_of<let BEVELS: int>(Field f, Step* s)
 {
-    return (s.bits & 0xFF) == BEVEL ? ((float4*)(f.steps + f.many))[uint(s.half_x)].w : 1.0;
+    return BEVELS != 0 && (s.bits & 0xFF) == BEVEL ? ((float4*)(f.steps + f.many))[uint(s.half_x)].w : 1.0;
 }
 
 // x: the value. A seam can make it grow faster than the distance, more so where many seams meet.
@@ -103,8 +105,9 @@ float2 join(Step* s, float2 v, float c, float steep)
     return float2(r > 0.0 ? -both(-v.x, -c, r, flat_) : min(v.x, c), min(min(v.y, near), max(min(v.y, near) - 0.5 * r, max(v.y, near) - r)));
 }
 
-// A solid's value grows as fast as the distance, that of a bevel up to `steep` times as fast. Where two surfaces run side by side a seam adds the two up: a round one
-// to the root of the sum of squares, so k of them to root (k + 1); a flat one to 1 / root 2 of the sum, at most 2.42.
+// A solid's value grows as fast as the distance, that of a bevel up to `steep` times as fast. Where two surfaces run side by side a seam
+// adds the two up: a round one to the root of the sum of squares, so k of them to root (k + 1); a flat one to 1 / root 2 of the sum, at
+// most 2.42.
 float grown(Step* s, float v, float steep)
 {
     v = max(v, steep);
@@ -116,7 +119,7 @@ float grown(Step* s, float v, float steep)
 public static uint looks = 0, solids = 0;
 
 // The value at p from the steps kept in a cell, and the step that made the nearest spot.
-float2 value(Field f, Cell* cell, float3 p, out uint owner)
+float2 value<let BEVELS: int>(Field f, Cell* cell, float3 p, out uint owner)
 {
     looks++;
     float2 v = cell.start;
@@ -126,7 +129,12 @@ float2 value(Field f, Cell* cell, float3 p, out uint owner)
         {
             solids++;
             uint i = w * 32 + firstbitlow(left);
-            float2 now = join(f.steps + i, v, solid(f, f.steps + i, p), steep_of(f, f.steps + i));
+            Step* s = f.steps + i;
+            bool cut = (s.bits & CUT) != 0;
+            // farther away than this it changes nothing
+            float deep = s.seam > 0.0 ? FAR : cut ? -v.x : v.x, c = solid<BEVELS>(f, s, p, deep);
+            if (BEVELS != 0 && c >= deep && cut) continue;
+            float2 now = join(s, v, c, steep_of<BEVELS>(f, s));
             if (now.x != v.x) owner = i;
             v = now;
         }
@@ -135,7 +143,7 @@ float2 value(Field f, Cell* cell, float3 p, out uint owner)
 
 // Notes which steps matter in cell `at`. Over a cube a step's distance stays within the cube's half diagonal (and what it
 // spills) of the distance at its middle, so each step has a least and a most there, and whatever can't reach the surface is left out.
-public void sort_cell(Field f, uint3 at)
+public void sort_cell<let BEVELS: int>(Field f, uint3 at)
 {
     Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
     float3 middle = f.low + (float3(at) + 0.5) * f.size;
@@ -154,7 +162,7 @@ public void sort_cell(Field f, uint3 at)
     {
         Step* s = f.steps + i;
         bool cut = (s.bits & CUT) != 0;
-        float c = solid(f, s, middle), steep = steep_of(f, s), reach = around * steep;
+        float c = solid<BEVELS>(f, s, middle), steep = steep_of<BEVELS>(f, s), reach = around * steep;
         clear = join(s, clear, c, steep);
         if (c - reach > deep) continue;             // too far away to do anything here
         bool all = c + reach < -deep;               // the cube lies well inside this solid: only this step counts
@@ -178,9 +186,11 @@ public void sort_cell(Field f, uint3 at)
 
 // Which way the surface faces at p, from four values round it. All four in one go over the steps, so the card can read each once.
 // Where they are the same, as on a sheet without thickness, it faces the eye.
-float3 slope(Field f, Cell* cell, float3 p, float3 way)
+// Where a bevel begins, what it took off is thinner than a ray is wide. Then `close`, how near to the surface p is, has to lie between the four.
+// `solid_`: any of them is inside.
+float3 slope<let BEVELS: int>(Field f, Cell* cell, float3 p, float3 way, float close, out bool solid_)
 {
-    const float H = 0.02;
+    const float H = BEVELS != 0 ? max(0.02, 2.0 * close) : 0.02;
     float2 k = float2(1.0, -1.0);
     looks += 4;
     float3 to[4] = { k.xyy, k.yyx, k.yxy, k.xxx };
@@ -190,8 +200,12 @@ float3 slope(Field f, Cell* cell, float3 p, float3 way)
         {
             solids += 4;
             Step* s = f.steps + w * 32 + firstbitlow(left);
-            for (uint i = 0; i < 4; i++) four[i] = join(s, four[i], solid(f, s, p + to[i] * H), 1.0);
+            if (BEVELS == 0)
+                [ForceUnroll] for (uint i = 0; i < 4; i++) four[i] = join(s, four[i], solid<0>(f, s, p + to[i] * H), 1.0);
+            else // four times the code of a bevel would be slower than going round
+                for (uint i = 0; i < 4; i++) four[i] = join(s, four[i], solid<1>(f, s, p + to[i] * H), 1.0);
         }
+    solid_ = BEVELS == 0 || min(min(four[0].x, four[1].x), min(four[2].x, four[3].x)) < 0.0;
     float3 up = to[0] * four[0].x + to[1] * four[1].x + to[2] * four[2].x + to[3] * four[3].x;
     return dot(up, up) > 1.0e-8 ? normalize(up) : -way;
 }
@@ -206,13 +220,13 @@ public struct Hit
 // Follows a ray from outside to the surface, no farther than `most`. `cone` is how much wider a pixel gets per
 // millimeter of way; a hit is exact to a small part of that. After `tries` looks it gives up and calls it a miss: 400 is
 // enough for any ray from the eye, and a shadow can do with fewer. `way` has length 1.
-public bool march(Field f, float3 from, float3 way, float most, float cone, int tries, out Hit hit)
+public bool march<let BEVELS: int>(Field f, float3 from, float3 way, float most, float cone, int tries, out Hit hit)
 {
-    return march_on(f, from, way, 0.0, most, cone, tries, hit);
+    return march_on<BEVELS>(f, from, way, 0.0, most, cone, tries, hit);
 }
 
 // How far a bundle of rays round this one surely meets nothing. It gets `wide` wider to each side per millimeter of way.
-public float clear_way(Field f, float3 from, float3 way, float wide)
+public float clear_way<let BEVELS: int>(Field f, float3 from, float3 way, float wide)
 {
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     float3 over = 1.0 / way, high = f.low + f.size * float3(f.count), middle = 0.5 * (f.low + high);
@@ -234,7 +248,7 @@ public float clear_way(Field f, float3 from, float3 way, float wide)
             continue;
         }
         uint owner;
-        float2 now = value(f, cell, p, owner);
+        float2 now = value<BEVELS>(f, cell, p, owner);
         float on = (max(now.y, now.x / cell.grows) - wide * far) / (1.0 + wide);
         if (on < 0.5 * wide * far) return far;
         far = min(far + on, end);
@@ -243,7 +257,7 @@ public float clear_way(Field f, float3 from, float3 way, float wide)
 }
 
 // The same as march, for a ray that is known to meet nothing up to `begin`.
-public bool march_on(Field f, float3 from, float3 way, float begin, float most, float cone, int tries, out Hit hit)
+public bool march_on<let BEVELS: int>(Field f, float3 from, float3 way, float begin, float most, float cone, int tries, out Hit hit)
 {
     hit = {};
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
@@ -269,7 +283,7 @@ public bool march_on(Field f, float3 from, float3 way, float begin, float most, 
         for (; i < tries; i++)
         {
             uint owner;
-            float2 now = value(f, cell, from + way * far, owner);
+            float2 now = value<BEVELS>(f, cell, from + way * far, owner);
             float v = now.x, free = max(now.y, v / cell.grows), close = max(5.0e-4, 0.1 * cone * far);
             if (reach > 1.0 && last + max(free, 0.0) < step)
             {
@@ -279,13 +293,13 @@ public bool march_on(Field f, float3 from, float3 way, float begin, float most, 
                 continue;
             }
             // coming in steeply, the last half pixel is nearly a straight line: no need to creep along it
-            if (v < close || (v < 5.0 * close && old - v > 0.3 * step))
+            if (v < close || (BEVELS == 0 && v < 5.0 * close && old - v > 0.3 * step))
             {
                 for (int k = 0; k < 3 && abs(v) > close && old > v; k++)
                 {
                     float on = clamp(v * step / (old - v), -step, 5.0 * close);
                     uint other;
-                    float next = value(f, cell, from + way * (far + on), other).x;
+                    float next = value<BEVELS>(f, cell, from + way * (far + on), other).x;
                     if (abs(next) >= abs(v)) break;
                     far += on;
                     step += on;
@@ -294,8 +308,15 @@ public bool march_on(Field f, float3 from, float3 way, float begin, float most, 
                 }
                 hit.far = far;
                 hit.step = owner;
-                hit.normal = slope(f, cell, from + way * far, way);
-                return far < leave;
+                bool solid_;
+                hit.normal = slope<BEVELS>(f, cell, from + way * far, way, close, solid_);
+                if (solid_) return far < leave;
+                // What fills an inside edge ends in nothing on the walls beside it: a sheet that is no surface. On behind it.
+                far += 4.0 * close;
+                if (far >= end) { far = end; break; }
+                last = step = old = 0.0;
+                reach = 1.0;
+                continue;
             }
             old = v;
             last = free;

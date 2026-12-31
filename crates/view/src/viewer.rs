@@ -162,7 +162,8 @@ impl Told {
 /// Draws the 3D view into a picture of its own. Lives on the thread that draws.
 pub struct Viewer {
     card: Arc<Card>,
-    sort: Compute,
+    /// For recipes without a bevel, and with one.
+    sort: [Compute; 2],
     finish: Compute,
     solid: Look,
     /// What only gets a line around it.
@@ -240,8 +241,9 @@ struct Look {
 
 /// Ways to paint each of [`What`].
 struct Paints {
-    outside: Paint,
-    inside: Paint,
+    /// Recipes without a bevel, and with one.
+    outside: [Paint; 2],
+    inside: [Paint; 2],
     triangles: Paint,
     lines: Paint,
     dots: Paint,
@@ -255,8 +257,16 @@ impl Look {
             sorts: !thin,
         };
         let colors = match thin {
-            false => ["color", "color_inside", "mesh_color", "wire_color"],
-            true => ["color_thin", "color_thin", "mesh_thin", "wire_thin"],
+            false => [
+                ["color", "color_bevel"],
+                ["color_inside", "color_inside_bevel"],
+                ["mesh_color", "wire_color"],
+            ],
+            true => [
+                ["color_thin", "color_thin_bevel"],
+                ["color_thin", "color_thin_bevel"],
+                ["mesh_thin", "wire_thin"],
+            ],
         };
         std::thread::scope(|s| {
             let behind = s.spawn(|| Paint::new(card, CODE, "whole", "behind", how));
@@ -276,23 +286,33 @@ impl Paints {
             over: false,
             sorts: false,
         };
-        Paints::new(card, ["color_mark", "color_mark", "mesh_mark", "wire_mark"], how)
+        Paints::new(
+            card,
+            [
+                ["color_mark", "color_mark_bevel"],
+                ["color_mark", "color_mark_bevel"],
+                ["mesh_mark", "wire_mark"],
+            ],
+            how,
+        )
     }
 
-    /// With the colors for recipes from outside and from inside, for triangles, and for lines and dots.
-    fn new(card: &Arc<Card>, [outside, inside, mesh, wire]: [&'static str; 4], how: How) -> Result<Paints> {
+    /// With the colors for recipes (without a bevel, and with one) from outside and from inside, for triangles, and for lines and dots.
+    fn new(card: &Arc<Card>, [outside, inside, [mesh, wire]]: [[&'static str; 2]; 3], how: How) -> Result<Paints> {
         let all = [
-            ("corner", outside),
-            ("corner_inside", inside),
+            ("corner", outside[0]),
+            ("corner", outside[1]),
+            ("corner_inside", inside[0]),
+            ("corner_inside", inside[1]),
             ("mesh_corner", mesh),
             ("line_corner", wire),
             ("dot_corner", wire),
         ];
         let all = side_by_side(all, |(corner, color)| Paint::new(card, CODE, corner, color, how))?;
-        let [outside, inside, triangles, lines, dots] = all;
+        let [outside, outside_bevel, inside, inside_bevel, triangles, lines, dots] = all;
         Ok(Paints {
-            outside,
-            inside,
+            outside: [outside, outside_bevel],
+            inside: [inside, inside_bevel],
             triangles,
             lines,
             dots,
@@ -365,8 +385,8 @@ impl Listed {
         for run in &self.runs {
             let things = self.things + run.start as u64 * size_of::<Thing>() as u64;
             let (paint, corners, spots) = match run.what {
-                What::Outside => (&paints.outside, 36, None),
-                What::Inside => (&paints.inside, 36, None),
+                What::Outside { bevel } => (&paints.outside[usize::from(bevel)], 36, None),
+                What::Inside { bevel } => (&paints.inside[usize::from(bevel)], 36, None),
                 What::Mesh(MeshDrawn { kind, many, spots, .. }) => {
                     let paint = match kind {
                         MeshKind::Triangles => &paints.triangles,
@@ -397,9 +417,9 @@ struct Run {
 #[derive(Clone, Copy, PartialEq)]
 enum What {
     /// Recipes, the eye outside their box.
-    Outside,
+    Outside { bevel: bool },
     /// Recipes, the eye in their box.
-    Inside,
+    Inside { bevel: bool },
     /// One mesh, in all of its places.
     Mesh(MeshDrawn),
 }
@@ -434,16 +454,17 @@ impl Viewer {
     /// Whatever has to come from the disk is loaded by these jobs. Shapes get this share of the card's memory.
     pub fn new(card: &Arc<Card>, jobs: &Jobs, share: CardShare) -> Result<Viewer> {
         let (computes, solid, marks) = std::thread::scope(|s| {
-            let computes = s.spawn(|| side_by_side(["sort", "finish"], |name| Compute::new(card, CODE, name)));
+            let computes =
+                s.spawn(|| side_by_side(["sort", "sort_bevel", "finish"], |name| Compute::new(card, CODE, name)));
             let marks = s.spawn(|| Paints::marks(card));
             let solid = Look::new(card, false);
             (joined(computes), solid, joined(marks))
         });
-        let ([sort, finish], solid, marks) = (computes?, solid?, marks?);
+        let ([sort, sort_bevel, finish], solid, marks) = (computes?, solid?, marks?);
         card.save_programs();
         Ok(Viewer {
             card: card.clone(),
-            sort,
+            sort: [sort, sort_bevel],
             finish,
             solid,
             marks,
@@ -1044,10 +1065,11 @@ impl Viewer {
             let own: [f32; 3] = std::array::from_fn(|r| 0.0 - (0..3).map(|i| there[r][i] * at[i]).sum::<f32>());
             let inside = |i: usize| low[i] - 2.0 / long[i] < own[i] && own[i] < high[i] + 2.0 / long[i];
             let inside = !eye.flat && (0..3).all(inside);
+            let bevel = body.bevel;
             if inside {
-                around.push(thing);
+                around.push((What::Inside { bevel }, thing));
             } else {
-                things.push((nearest, What::Outside, thing));
+                things.push((nearest, What::Outside { bevel }, thing));
             }
         }
         // the nearest first, so the card can skip most of what is hidden
@@ -1059,7 +1081,6 @@ impl Viewer {
             .into_iter()
             .flat_map(|(what, places)| places.into_iter().map(move |t| (what, t)));
         let things = things.into_iter().map(|(_, what, t)| (what, t));
-        let around = around.into_iter().map(|t| (What::Inside, t));
         let (mut list, mut runs) = (vec![], Vec::<Run>::new());
         for (what, thing) in meshes.chain(things).chain(around) {
             let alone = matches!(what, What::Mesh(drawn) if drawn.spots.is_some());

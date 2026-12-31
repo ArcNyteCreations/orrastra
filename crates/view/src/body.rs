@@ -5,7 +5,7 @@
 use std::hash::{Hash, Hasher};
 
 use anyhow::Result;
-use orrastra_field::{Cells, Packed, Recipe, V3, add, dot, scale, sub};
+use orrastra_field::{Cells, Outline, Packed, Recipe, Step, V3, add, dot, scale, sub};
 
 use crate::ray::Ray;
 
@@ -18,6 +18,8 @@ pub struct Body {
     packed: Vec<Packed>,
     /// Steps.
     pub(crate) many: u32,
+    /// Whether a bevel is among its steps. The card has programs of their own for those.
+    pub(crate) bevel: bool,
     /// What it is looked up by.
     word: u64,
     /// Millimeters.
@@ -55,20 +57,7 @@ impl Body {
             return Ok(None);
         };
         let unit = unit(low, high);
-        for step in &mut recipe.steps {
-            let s = &mut step.solid;
-            let all = s.place.at.iter_mut().chain(&mut s.half);
-            let rest = [
-                &mut s.low,
-                &mut s.high,
-                &mut s.wall,
-                &mut s.spacing,
-                &mut step.seam.size,
-            ];
-            let edges = [&mut s.corner.size, &mut s.low_edge.size, &mut s.high_edge.size];
-            all.chain(rest).chain(edges).for_each(|x| *x /= unit);
-        }
-        recipe.points.iter_mut().flatten().for_each(|x| *x /= unit);
+        recipe.scale(1.0 / unit);
         let (low, high) = recipe.bounds().expect("it had some");
         let (many, much) = (recipe.steps.len(), much(&recipe));
         let sides = sub(high, low);
@@ -121,7 +110,9 @@ impl Body {
     fn new(shape: Shape, packed: Vec<Packed>, many: usize, unit: f32, low: V3, high: V3, cells: Cells) -> Body {
         let mut hash = std::hash::DefaultHasher::new();
         (unit.to_bits(), bytemuck::cast_slice::<_, u8>(&packed)).hash(&mut hash);
+        let is_bevel = |s: &Step| matches!(s.solid.outline, Outline::Bevel { .. });
         Body {
+            bevel: matches!(&shape, Shape::Recipe(r) if r.steps.iter().any(is_bevel)),
             shape,
             packed,
             many: many as u32,

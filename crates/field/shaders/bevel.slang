@@ -43,26 +43,32 @@ Seen wall(float4* row, float3 p)
     return s;
 }
 
+// The face of a flat bevel between two walls.
+Seen slant(Seen a, Seen b, float2 on)
+{
+    float c = dot(a.g, b.g);
+    float3 g = -(a.g / on.y + b.g / on.x);
+    float much = max(length(g), 1.0e-12);
+    Seen s;
+    s.v = s.real_ = (sqrt(max(1.0 - c * c, 1.0e-6)) - a.v / on.y - b.v / on.x) / much;
+    s.g = g / much;
+    return s;
+}
+
 // What is in both, with a bevel where the two meet that goes so far on each of them. 0: none. Below 0: a flat one.
 Seen both_(Seen a, Seen b, float2 on)
 {
     Seen sharp = or_more(a, b);
+    if (on.x < 0.0) return or_more(sharp, slant(a, b, on));
     if (on.x == 0.0) return sharp;
     float c = dot(a.g, b.g), square = max(1.0 - c * c, 1.0e-6);
-    if (on.x < 0.0)
-    {
-        float3 g = -(a.g / on.y + b.g / on.x);
-        float much = max(length(g), 1.0e-12);
-        Seen cut;
-        cut.v = cut.real_ = (sqrt(square) - a.v / on.y - b.v / on.x) / much;
-        cut.g = g / much;
-        return or_more(sharp, cut);
-    }
     float x = a.v + on.x, y = b.v + on.x, l = (x - y * c) / square, m = (y - x * c) / square;
     if (l > 0.0 && m > 0.0)
     {
         float far = max(sqrt(max(x * l + y * m, 0.0)), 1.0e-12);
-        sharp.v = sharp.real_ = far - on.x;
+        // Which way something grows can change at once. Far beyond both walls the value would jump there, so it grows no quicker than they do.
+        float more = sqrt(2.0 / max(1.0 + c, 1.0e-6)) - 1.0;
+        sharp.v = sharp.real_ = min(far - on.x, sharp.v + more * (on.x + clamp(sharp.v, 0.0, 2.0 * on.x)));
         sharp.g = (a.g * l + b.g * m) / far;
     }
     return sharp;
@@ -98,49 +104,53 @@ float corner(uint kind, Seen a, Seen b, Seen c, float2 ab, float2 ac, float2 bc,
         Seen s = a; a = b; b = c; c = s;
         float2 t = ab; ab = bc; bc = ac; ac = t;
     }
-    else if (kind == ON_FIRST)
+    // in the one wall, and in the first or the third, is the same seen from the air as in the first two or in the third
+    bool on = kind >= ON_SECOND;
+    if (on)
     {
-        Seen s = a; a = b; b = s;
-        ab = ab.yx;
-        float2 t = ac; ac = bc; bc = t;
+        if (kind == ON_FIRST)
+        {
+            Seen s = a; a = b; b = s;
+            ab = ab.yx;
+            float2 t = ac; ac = bc; bc = t;
+        }
+        Seen s = turned_(b, true); b = turned_(c, true); c = s; a = turned_(a, true);
+        float2 t = ab; ab = ac; ac = t; bc = bc.yx;
     }
-    bool on = kind >= ON_SECOND, third = kind == OR_THIRD, pairs = kind <= BALL;
-    bool rolled = third ? ab.x > 0.0 && ac.x > 0.0 && bc.x > 0.0
-        : on ? ab.x > 0.0 && bc.x > 0.0 || ab.x < 0.0 && bc.x < 0.0
-        : !pairs;
-    // each is two of them, or what came out so far and one more. One call in a loop, so the program stays small
-    Seen now = a, before = a;
+    bool pairs = kind <= BALL, third = kind >= OR_THIRD;
+    float differ = abs(ac.x - bc.x);
+    // a small round between unlike sizes is nearly a crease, and over one the formulas for two walls would jump
+    bool rolled = !pairs && (!third || ab.x > 0.0 && differ <= 2.0 * ab.x), flat_ = ab.x < 0.0;
+    // One call in a loop, so the program stays small
+    Seen now = a, first = a;
     for (uint i = 0; i < 3; i++)
     {
-        if (rolled && i == 1) continue;
+        if (rolled && i == 2) break;
         Seen x = a, y = c;
         float2 size = ac;
-        bool air = !pairs && (rolled ? on : third);
-        if (pairs || i < 2)
+        bool air = third;
+        if (pairs || rolled)
         {
-            if (i == 0 && (pairs || (rolled ? !on : on))) { y = b; size = ab; }
-            else if (i == 1 && !pairs || i == 2) { x = b; size = bc; }
+            if (i == 0) { y = b; size = ab; air = false; }
+            else if (rolled) { x = now; size = between(ac.x, bc.x, a.v - b.v, max(ab.x, rolled && third ? 2.0 * differ : 0.0)); }
+            else if (i == 2) { x = b; size = bc; }
         }
-        else if (rolled)
+        else if (i == 1) { x = b; size = bc; }
+        else if (i == 2)
         {
-            air = third;
-            x = now;
-            if (!on) size = between(ac.x, bc.x, a.v - b.v, ab.x);
-            else
-            {
-                y = b;
-                size = ab.x > 0.0 ? between(ab.x, bc.x, c.v - a.v, abs(ac.x)) : c.v >= a.v ? ab : bc.yx;
-            }
+            if (flat_) { x = slant(a, b, ab); size = 0.5 * (ac + bc); }
+            else { x = first; y = now; size = ab; air = false; }
         }
-        else { air = on; x = before; y = now; size = on ? ac : ab; }
-        before = now;
         Seen made = turned_(both_(turned_(x, air), turned_(y, air), size), air);
-        now = pairs && i > 0 ? or_more(before, made) : made;
+        if (i == 0) first = made;
+        now = i > 0 && (pairs || !rolled && flat_) ? or_more(now, made) : made;
     }
     if (pairs && dot(triangle_.xyz, triangle_.xyz) > 0.5) return max(now.real_, dot(triangle_.xyz, p) - triangle_.w);
-    if (rolled || pairs) return now.real_;
-    return on ? max(now.real_, b.real_) : min(now.real_, c.real_); // nothing is taken off the third wall
+    return on ? -now.real_ : now.real_;
 }
+
+// Past the walls it goes three times as far as the bevel lies below them.
+float over_round(float before, float done) { return 4.0 / 3.0 * before - done; }
 
 // How far a place is from what a bevel changes, below 0 inside. Farther away than `deep` it says only how far that is at least.
 public float bevel(float4* rows, float3 p, float deep)
@@ -162,7 +172,8 @@ public float bevel(float4* rows, float3 p, float deep)
     }
     float beside = sqrt(near) - second.x * size - second.y;
     if (size <= 0.0) return max(beside, 1.0e-6);
-    if (beside > deep + size) return beside;
+    // not closer than this, or what is only the reach of it would be taken for a surface
+    if (beside > max(deep, 0.1 * size)) return beside;
     bool round_ = rows[3].w != 0.0 || rows[5].w != 0.0;
     float3 middle = p;
     Seen a, b;
@@ -186,12 +197,11 @@ public float bevel(float4* rows, float3 p, float deep)
     float2 own = first.z != 0.0 ? float2(-size, -size * first.w) : float2(size);
     // far away it is enough to know how far it is at least
     float least = beside, most = max(beside, 0.0) + 0.5 * size;
-    if (closed) return clamp(max(max(x, y), -both_(a, b, own).real_), least, most);
     // What stands there with sharp edges, and the finished corner of each end. Both ends count everywhere, so nothing jumps between them.
-    // Where one end adds to the edge and the other takes away, the third time is the edge alone.
-    float past = -1.0e30, done = 0.0;
+    // Where one end adds to the edge and the other takes away, the third time is the edge alone. All round something it is only that.
+    float past = -1.0e30, done = 0.0, sharp = 0.0;
     bool before = false;
-    for (uint i = 0; i < 3; i++)
+    for (uint i = closed ? 2 : 0; i < 3; i++)
     {
         float4* at = rows + (i == 1 ? 10 : 6);
         uint kind = i == 2 ? ALL : uint(i == 1 ? second.w : second.z);
@@ -204,10 +214,12 @@ public float bevel(float4* rows, float3 p, float deep)
         else if (kind == ON_FIRST) y = min(y, c.real_ - out_);
         else past = max(past, kind == OR_THIRD ? -c.real_ - into : c.real_ - out_);
         float now = corner(kind, a, b, c, own, i == 2 ? 0.0 : at[2].xy, i == 2 ? 0.0 : at[2].zw, i == 2 ? 0.0 : at[3], p);
-        if (i == 0) { done = now; before = in_all; }
-        else if (i == 2) done -= now;
-        else if (in_all != before) done += now;
-        else { done = in_all ? max(done, now) : min(done, now); break; }
+        float edge = kind == ON_SECOND ? max(min(a.real_, c.real_), b.real_) : kind == ON_FIRST ? max(min(b.real_, c.real_), a.real_)
+            : kind == OR_THIRD ? min(max(a.real_, b.real_), c.real_) : max(max(a.real_, b.real_), c.real_);
+        if (i == 0) { done = now; sharp = edge; before = in_all; }
+        else if (i == 2) { done = closed ? now : done - now; sharp = closed ? edge : sharp - edge; }
+        else if (in_all != before) { done += now; sharp += edge; }
+        else { done = in_all ? max(done, now) : min(done, now); sharp = in_all ? max(sharp, edge) : min(sharp, edge); break; }
     }
-    return clamp(max(max(max(x, y), past), -done), least, most);
+    return clamp(max(max(max(x, y), past), max(-done, over_round(sharp, done))), least, most);
 }

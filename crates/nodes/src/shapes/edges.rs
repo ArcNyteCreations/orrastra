@@ -27,7 +27,8 @@ pub(super) fn bevels(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
     let (mut cuts, mut fills) = (vec![], vec![]);
     let edges = call.setting("edges").list().unwrap_or_default();
-    let edges = edges.iter().map(Anchor::read).collect::<Result<Vec<_>>>()?;
+    // one that a script or a later build wrote in another way costs only its own bevel
+    let edges: Vec<_> = edges.iter().filter_map(|e| Anchor::read(e).ok()).collect();
     if !edges.is_empty() {
         let want = Bevels {
             size: call.number("size"),
