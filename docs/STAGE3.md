@@ -327,7 +327,7 @@ The lists are in the shared files: `orrastra/picture-engine/` (E light, G shapes
 | 02 Selecting, undo, numbers | S-006, S-008, S-018, S-036, S-038, S-049, S-093 to 4; S-027 to 5; S-076 to 9 |
 | 03 Files and scene list | F-028, F-088, F-156, F-157 to 23 |
 | 04 View and window | V-031, V-032, V-036, V-060, V-061, V-064, V-065, V-075, V-077, V-078, V-183, V-196 to 4; V-120, V-121, V-182 to 6; V-194 to 22 |
-| 05, 07, 10, 11, 12 | C-190 to C-192, P-174, W-086 to 4; P-175 to 5; T-175 to 16; W-059, W-064, W-138 to 10; W-057 to 11; X-080 to 24 |
+| 05, 07, 10, 11, 12 | C-190 to C-192, P-174, W-086 to 4; P-175 to 5; T-175 to 16; W-059, W-064, W-138 to 10; T-186 (the edge drawn with its real thickness; the finish itself is stage 5), W-057 to 11; X-080 to 24 |
 | Handed on by stage 2 | Lines marked stage 2 that the check of the foundation left to this stage: O-007 by density, P-141 (default material) to 5; P-125 (missing picture), V-118 (saved colors), V-119 (eyedropper) to 6; F-099 for materials and pictures nobody uses, to 5 and 6; R-054 (missing sky picture), L-022 (IES files travel with the scene) and lamps in F-155's counts to 9; card memory in F-155's counts to 10; X-030 (scripts at a render and at a frame change) to 23 |
 
 **Cameras.** List 08 marks most camera lines stage 4, while the old app's cameras are due in this stage (`tests/old-app/coming.tsv`), and pieces 16 and 23 can't work without a camera. So: piece 27 makes the camera's record with every setting those lines name, each to be typed as a number, and the old app's camera nodes and commands. The tools around them (focus by a click, a kit of lenses, guides, walking with the camera, moves by hand) stay stage 4 with their lines; the list says so at its camera sections.
