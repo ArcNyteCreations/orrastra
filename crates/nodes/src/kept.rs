@@ -201,6 +201,7 @@ pub(crate) fn can_be_kept(data: &[Data]) -> bool {
         | Data::Field(_)
         | Data::Matrix(_)
         | Data::Text(_)
+        | Data::Shader(_)
         | Data::Lost(_)
         | Data::Zone(_)
         | Data::Camera(_)

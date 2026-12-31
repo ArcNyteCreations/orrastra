@@ -54,7 +54,7 @@ pub(crate) use texts::typed;
 type Work = fn(&Call) -> Result<Vec<Data>>;
 
 /// A type that makes formulas from its settings and wires.
-const fn quick(of: &'static str, work: Work) -> NodeCode {
+pub(crate) const fn quick(of: &'static str, work: Work) -> NodeCode {
     NodeCode {
         of,
         version: 1,
@@ -73,17 +73,17 @@ const fn quick_reads(of: &'static str, reads: &'static [Reads], work: Work) -> N
 }
 
 /// What comes out of a type that gives values.
-fn values<const N: usize>(all: [Formula; N]) -> Result<Vec<Data>> {
+pub(crate) fn values<const N: usize>(all: [Formula; N]) -> Result<Vec<Data>> {
     all.iter().try_for_each(Formula::check)?;
     Ok(all.map(Data::Value).into())
 }
 
-fn clamped(x: &Formula) -> Formula {
+pub(crate) fn clamped(x: &Formula) -> Formula {
     x.max(0.0).min(1.0)
 }
 
 /// From `a` to `b` as `t` goes from 0 to 1.
-fn mixed(a: &Formula, b: &Formula, t: &Formula) -> Formula {
+pub(crate) fn mixed(a: &Formula, b: &Formula, t: &Formula) -> Formula {
     a * (1.0 - t) + b * t
 }
 
@@ -100,6 +100,6 @@ fn each<const N: usize>(of: [&Formula; N], with: impl Fn([Formula; N]) -> Formul
 }
 
 /// Of the kind that so many numbers usually are.
-fn color(f: Formula) -> Formula {
+pub(crate) fn color(f: Formula) -> Formula {
     f.sized(3).named(ValueKind::Color)
 }

@@ -26,7 +26,7 @@ import orrunfx_core  # noqa: F401, without it the old app goes on, and every cas
 import numpy as np
 from export import answer, number, write
 from objects import rays
-from orrunfx.core import instances
+from orrunfx.core import instances, looks
 from orrunfx.core import nodegraph as G
 from orrunfx.core import value_use
 from orrunfx.core import values as V
@@ -116,7 +116,7 @@ SOURCES: dict[str, tuple[str, dict]] = {
     "swing": ("value_math", {"operation": "sine"}), "swung": ("value_transform", {"scale": [1.1, 0.9, 1.0]}), "fa": ("function_input", {"name": "a"}), "fb": ("function_input", {"name": "b"}), "func": ("value_math", {"operation": "multiply_add", "c": 0.25}),
     # the rest
     "fox": ("text_text", {"text": "Red fox, blue fox"}), "sheep": ("text_text", {"text": "fox"}), "word": ("text_text", {"text": "Cd"}), "text_path": ("text_text", {"text": "FILES/words.txt"}), "picture_path": ("text_text", {"text": "FILES/picture.png"}), "tick": ("text_from_number", {"decimals": 1}),
-    "pack": ("bundle_put", {"name": "wheel_1"}), "pack2": ("bundle_put", {"name": "car/door"}), "paint": ("look_surface", {}), "layer": ("paint_fill", {}), "box": ("rigid_box", {}), "solver": ("rigid_solver", {}),
+    "pack": ("bundle_put", {"name": "wheel_1"}), "pack2": ("bundle_put", {"name": "car/door"}), "paint": ("look_surface", {}), "layer": ("paint_fill", {}), "box": ("rigid_box", {}), "solver": ("rigid_solver", {}), "glassy": ("look_lobe", {"kind": "glass"}), "wavy": ("value_noise", {"scale": 3.0}),
 }  # fmt: skip
 WIRES = """flat.geometry bent.geometry, bent.geometry harder.geometry, harder.geometry faced.geometry, faced.geometry worded.geometry, worded.geometry material.geometry,
 material.geometry sheet.geometry, crate.geometry solid.geometry, crate.geometry crated.geometry, sheet.geometry moving.geometry, stick.geometry zigzag.geometry, ring.geometry curves.geometry, zigzag.geometry curves.geometry,
@@ -127,7 +127,7 @@ clock.seconds swing.a, swing.value swung.move, fa.value func.a, fb.value func.b,
 LINKS = [(a.split(".")[0], a.split(".")[1], b.split(".")[0], b.split(".")[1]) for a, b in (w.split() for w in WIRES.replace("\n", " ").split(", "))]
 VALUES = {"number": ["vna.number", "vnb.number", "vnc.number"], "integer": ["whole.value", "whole2.value"], "vector": ["pos.position", "three.value", "vv.vector"], "colour": ["vCd.colour", "vv.colour"],
           "rotation": ["turn.value", "turn2.value"], "yes/no": ["yes.value", "yes2.value"], "matrix": ["mat.matrix", "mat2.matrix"], "any": ["vna.number", "vnb.number", "vnc.number"]}  # fmt: skip
-OTHERS = {"geometry": ["sheet.geometry", "solid.geometry"], "field": ["fbox.field", "fball.field"], "text": ["fox.text", "sheep.text"], "bundle": ["pack2.bundle"], "shader": ["paint.shader"],
+OTHERS = {"geometry": ["sheet.geometry", "solid.geometry"], "field": ["fbox.field", "fball.field"], "text": ["fox.text", "sheep.text"], "bundle": ["pack2.bundle"], "shader": ["paint.shader", "glassy.shader"],
           "layers": ["layer.layers"], "solver": ["solver.state"], "objects": ["box.objects"]}  # fmt: skip
 ANY = {"vectors": ["pos.position", "three.value", "vv.vector"], "matrices": ["mat.matrix", "mat2.matrix"], "yes or no": ["yes.value", "yes2.value"], "whole numbers": ["whole.value", "whole2.value"]}
 
@@ -152,7 +152,7 @@ INTO: dict[str, dict[str, object]] = {
     "value_code": {"code": None}, "value_integer_math": {"a": "hard3.value", "b": "hard3b.value", "c": "whole.value"}, "value_attribute": {"name": None}, "value_store": {"name": None, "value": "vCd.colour"}, "value_group": {"name": None}, "shape_name": {"name": None}, "material_info": {"material": None}, "bundle_take": {}, "bundle_put": {"geometry": "solid.geometry"},
     "bundle_join": {"bundles": ["pack.bundle", "pack2.bundle"]}, "foreach_begin": {"objects": None}, "repeat_begin": {"objects": None}, "sim_begin": {"objects": None}, "text_names": {"geometry": "sheet.geometry"}, "value_rotation": {"start": "turn.value"},
     "value_position_set": {"position": None, "offset": "vv.vector"}, "field_paint": {"layers": "layer.layers"}, "text_warning": {"message": None, "show": None}, "value_choose": {"seventh": None, "eighth": None}, "curve_info": {"step": None},
-    "function_input": {"unwired": None}, "value_time": {}, "near_blur": {"times": None}, "copy_to_points": {"geometry": "dots.geometry"}, "point_remap": {},
+    "function_input": {"unwired": None}, "value_time": {}, "look_bump": {"height": "three.value", "normal_map": None}, "look_output": {"geometry": "sheet.geometry", "where": None}, "near_blur": {"times": None}, "copy_to_points": {"geometry": "dots.geometry"}, "point_remap": {},
 }  # fmt: skip
 # settings a type starts from here, so that it has something to do; every case names them
 SPLINE = [{"co": [-0.3, 0.0, 0.0], "handle": "vector", "radius": 1.0, "tilt": 0.0}, {"co": [-0.1, 0.15, 0.1], "handle": "auto", "radius": 1.5, "tilt": 30.0, "weight": 2.0},
@@ -220,7 +220,7 @@ UNDER: dict[str, list[dict]] = {
 SLOW = {"field_nurbs_surface": 10, "field_paint": 25, "field_filter": 40, "field_curve_deform": 40, "field_spline": 60}  # how many of those are tried
 FRAME = {"field_move": 17, "geometry_move": 17}  # at frame 0 they have not moved yet
 FAMILY = {"text": "texts", "near": "near-and-volumes", "volume": "near-and-volumes", "list": "lists-and-functions", "function": "lists-and-functions", "bundle": "lists-and-functions", "scene": "scene", "field": "shapes",
-          "foreach": "zones", "repeat": "zones", "sim": "zones", "output": "zones", "hold": "moves"}  # fmt: skip
+          "foreach": "zones", "repeat": "zones", "sim": "zones", "output": "zones", "hold": "moves", "look": "materials"}  # fmt: skip
 
 
 def family(kind: str) -> str:
@@ -310,7 +310,7 @@ def geometry(v: Geometry, came: dict[str, Geometry]) -> dict:
         (out[where].setdefault(what, {}) if where != "shape" else out)[name] = got
 
     for c, d in v.attribs.items():
-        for n in sorted(d):
+        for n in sorted(k for k in d if k != "look" and not k.startswith("look_")):  # which look it has is told in the old app's own form
             put("attributes", c, n, v.read(c, n), lambda g, c=c, n=n: g.read(c, n) if n in g.attribs.get(c, {}) else None)
     for c, d in v.groups.items():
         for n in sorted(d):
@@ -355,7 +355,7 @@ def ask(case: dict) -> dict:
     read, _, out = case.get("read", "it").partition(".")
 
     def work():
-        got = g.evaluate(read, CACHE, frame, 24.0, workers=1)
+        got = {k: opened(v) for k, v in g.evaluate(read, CACHE, frame, 24.0, workers=1).items()}
         on = g_on(case.get("on", "sheet")) if any(isinstance(v, V.Value | V.Matrix) for v in flat(got)) else None
         starts = dict.fromkeys(a.split(".")[0] for a, b in case.get("wires", []) if a.endswith(".geometry") and a.split(".")[0] in SOURCES)
         came = {k: g.evaluate(k, CACHE, frame, 24.0, workers=1)["geometry"] for k in starts}
@@ -366,6 +366,15 @@ def ask(case: dict) -> dict:
         return {"result": got}
     kind, _, words = why.partition(": ")
     return {"refused": no_paths(words)[:300], "when": "broke" if kind in ("AttributeError", "KeyError", "TypeError", "IndexError") else "worked out"}
+
+
+def opened(v):
+    """A look as names and values, so that each is worked out like any other."""
+    if not isinstance(v, looks.Shader):
+        return v
+    parts = {str(i): {"mode": x.mode, "weight": x.weight, "has": x.has} for i, x in enumerate(v.lobes)}
+    alone = {k: getattr(v, k) for k in ("emit", "through", "hole", "volume", "outs", "lines", "seen") if getattr(v, k) is not None and getattr(v, k) != {}}
+    return {"is": "shader", "parts": parts, **alone}
 
 
 def flat(v) -> list:
@@ -678,6 +687,9 @@ def other_bevels() -> str:
     return json.dumps([{"part": "bevel", "convex": True, "nodes": n} for n in (frozen, rim)])
 
 
+EXTRA["look_bump"] = [{"name": f"a map, {m}", "settings": {"map_space": m, "strength": s}, "wires": {"normal_map": ["vCd.colour"]}} for m in ("tangent", "object", "world") for s in (1.0, 0.4)] + [
+    {"name": "a height by a wave", "wires": {"height": ["wavy.value"]}, "settings": {"distance": 0.1}}, {"name": "a height and a normal", "wires": {"height": ["wavy.value"], "normal": ["vv.vector"]}, "settings": {"distance": 0.1, "strength": 0.6}}]
+EXTRA["look_space"] = [{"name": f"{k}, {a} to {b}", "settings": {"kind": k, "from": a, "to": b}} for k in ("point", "vector", "normal") for a in ("world", "object", "camera") for b in ("world", "object", "camera") if a != b]
 EXTRA["field_parts"] = [{"name": "every part", "settings": {"parts": every_part(False)}}, {"name": "every part on a ball", "settings": {"parts": every_part(True)}, "wires": {"field": ["fball.field"]}}]
 EXTRA["field_edge_bevel"] = [{"name": "a rim, and an edge without names", "settings": {"edits": other_bevels()}, "wires": {"field": ["notch.field"]}}]
 

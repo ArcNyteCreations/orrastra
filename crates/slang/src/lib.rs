@@ -48,7 +48,17 @@ const WINDOWS: Release = Release {
 /// Compiles each file into `OUT_DIR/NAME.spv` with every entry point it marks. `beside` are folders of other crates whose
 /// files these import.
 pub fn compile(files: &[&str], beside: &[&str]) {
+    all(files, beside, None);
+}
+
+/// The same files once more, with `name` defined in all of them (`#ifdef`). The programs are called FILE_NAME, in small letters.
+pub fn compile_with(name: &str, files: &[&str], beside: &[&str]) {
+    all(files, beside, Some(name));
+}
+
+fn all(files: &[&str], beside: &[&str], name: Option<&str>) {
     let compiler = compiler();
+    let called = name.map_or(String::new(), |name| format!("_{}", name.to_lowercase()));
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("run by a build script"));
     for folder in beside {
         println!("cargo::rerun-if-changed={folder}");
@@ -62,7 +72,13 @@ pub fn compile(files: &[&str], beside: &[&str]) {
             // structs lie in memory as Rust's repr(C) lays them out
             .args(["-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-O2"])
             .args(["-warnings-as-errors", "all", "-o"])
-            .arg(out.join(from.file_stem().expect("a file name")).with_extension("spv"));
+            .arg(out.join(format!(
+                "{}{called}.spv",
+                from.file_stem().expect("a file name").display()
+            )));
+        if let Some(name) = name {
+            run.arg(format!("-D{name}"));
+        }
         for folder in beside {
             run.args(["-I", folder]);
         }

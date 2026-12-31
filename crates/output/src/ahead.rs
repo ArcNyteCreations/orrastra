@@ -108,7 +108,9 @@ fn work_out(
     let camera = camera.map(|node| Want { node, facts: false });
     let sees = camera.clone();
     engine.want(who, version, &state.scene, time, Urgency::View, move |scene| {
-        let mut all = Parts::for_renders().all_wanted(scene, time);
+        let parts = Parts::for_renders();
+        let mut all = parts.all_wanted(scene, time);
+        all.extend(parts.looks(scene, time));
         all.extend(sees);
         all
     });
@@ -156,7 +158,7 @@ fn work_out(
             Some((path.at(time.frame).carried(&by), name.clone()))
         }
     };
-    let wrong = wrongs(&state.scene, &results.wrong);
+    let mut wrong = wrongs(&state.scene, &results.wrong);
     let (send, made) = channel();
     let (engine, scene) = (engine.clone(), state.scene.clone());
     let known = meshes.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -168,17 +170,18 @@ fn work_out(
             let parts = Parts::of(&scene, version, time, &results, &surfaces, &old, &bench)?;
             // a view shows what is ready so far, and a render needs all of it
             if !surfaces.lack(&parts, true) {
-                return Ok((parts.subject(&scene)?, surfaces));
+                return Ok((parts.subject(&scene, &results)?, surfaces));
             }
             surfaces = Arc::new(surfaces.more(&parts, &bench)?);
         }
     };
     let after = move |made| drop(send.send(made));
     desk.jobs().start(who, "Making a picture", Urgency::View, work, after);
-    let (subject, surfaces) = made
+    let ((subject, more), surfaces) = made
         .recv()
         .map_err(|_| anyhow!("Working out the scene was stopped"))??;
     *meshes.lock().unwrap_or_else(PoisonError::into_inner) = surfaces;
+    wrong.extend(more);
     Ok(Ready { subject, wrong, shot })
 }
 
