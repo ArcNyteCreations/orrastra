@@ -242,7 +242,15 @@ impl Inside {
     fn wrong_on(&self, canvas: &Canvas, card: &Arc<NodeCard>) -> Option<(Color, String)> {
         let (told, infos) = (self.told.get(), self.nodes.infos.get());
         let wrong = match card.kind {
-            CardKind::Node => told.wrong.get(&card.id).or_else(|| infos.wrong.get(&card.id)),
+            CardKind::Node => {
+                let own = told.wrong.get(&card.id).or_else(|| infos.wrong.get(&card.id));
+                // what waits for one output of an asset names the node in it
+                let is_in = |id: &str| id.strip_prefix(&*card.id).is_some_and(|rest| rest.starts_with('/'));
+                own.or_else(|| {
+                    let mut all = told.wrong.iter().chain(&infos.wrong);
+                    all.find(|(id, _)| is_in(id)).map(|(_, wrong)| wrong)
+                })
+            }
             // a problem inside shows outside too
             CardKind::Group | CardKind::Frame => {
                 let inside = told.wrong.iter().find(|(n, (w, _))| {

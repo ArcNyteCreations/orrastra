@@ -25,6 +25,7 @@ fn second(workers: f32, processor: f32, no_room: usize, disk: u64) -> Second {
         threads: 31,
         ran: BTreeMap::new(),
         script: false,
+        simulates: false,
         cost: Duration::ZERO,
     }
 }
@@ -46,6 +47,15 @@ fn an_idle_processor_beside_work_is_explained() {
     );
     assert!(second(30.0, 10.0, 0, 1 << 30).why_idle().contains("waits for the disk"));
     assert!(second(3.0, 10.0, 2, 0).why_idle().contains("waits for memory"));
+}
+
+/// A simulation is made beside the window, where none of its work is seen.
+#[test]
+fn a_simulation_is_told_and_written_each_second() {
+    let mut rests = second(0.0, 0.0, 0, 0);
+    assert!(!rests.busy());
+    rests.simulates = true;
+    assert!(rests.busy() && rests.line().contains("simulating"));
 }
 
 /// Files, objects and scripts carry names of films. The log is something people pass on.

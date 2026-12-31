@@ -24,6 +24,8 @@ use crate::side::{Of, axis};
 pub(crate) struct Clock {
     /// Since when it plays, in the window's seconds, and from which frame.
     plays: Option<(f64, f64)>,
+    /// The first and last frame and the frames in a second that it plays with.
+    pace: ([f64; 2], f64),
     /// When the view came to show another frame, in the last second, and which one it shows.
     shown: Vec<f64>,
     shows: f64,
@@ -43,6 +45,7 @@ impl Default for Clock {
     fn default() -> Clock {
         Clock {
             plays: None,
+            pace: ([0.0; 2], 0.0),
             shown: vec![],
             shows: 0.0,
             asked: Instant::now(),
@@ -148,6 +151,10 @@ impl Inside {
                 self.desk.tell("What is picked has no key further that way", false);
             }
             self.show_frame(to);
+        }
+        // with another pace it goes on from where it is, or it would jump to where it had been with that from the start
+        if std::mem::replace(&mut self.clock.pace, ([first, last], fps)) != ([first, last], fps) {
+            self.clock.plays = None;
         }
         match (self.look.plays, self.clock.plays) {
             (true, None) => {

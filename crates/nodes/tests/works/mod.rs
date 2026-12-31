@@ -162,3 +162,45 @@ pub fn bytes(geometry: &Geometry) -> Vec<u8> {
     let all = geometry.blocks().map(|b| b.read().unwrap());
     all.flat_map(|b| b.to_vec()).collect()
 }
+
+/// The nodes of a scene as an asset with these inputs and outputs and one setting, all of nodes in it. An input or output is called
+/// what the node calls it, the second of a name "geometry 2" and so on.
+pub fn asset(id: &str, inside: &Scene, inputs: &[&str], outputs: &[&str], setting: &str) -> Value {
+    let Value::Map(file) = Value::read(&inside.write()).unwrap() else {
+        panic!()
+    };
+    let graph = file.map("graph").unwrap();
+    let graph = ["nodes", "links"].map(|n| format!("{n:?}: {}", graph.get(n).unwrap().write_short()));
+    let plugs = |all: &[&str], say: &dyn Fn(&str, &str) -> String| {
+        let all: Vec<_> = all.iter().map(|plug| plug.split_once('.').unwrap()).collect();
+        let one = |(i, (node, socket)): (usize, &(&str, &str))| {
+            let before = all[..i].iter().filter(|(_, other)| other == socket).count();
+            let name = if before == 0 {
+                socket.to_string()
+            } else {
+                format!("{socket} {}", before + 1)
+            };
+            let what = if *socket == "zone" { "zone" } else { "geometry" };
+            format!(r#"{{"name": "{name}", "type": "{what}", {}}}"#, say(node, socket))
+        };
+        all.iter().enumerate().map(one).collect::<Vec<_>>().join(", ")
+    };
+    let text = format!(
+        r#"{{"1": {{"format": "orrun-asset", "type": "asset.{id}", "label": "{id}", "version": 1,
+        "graph": {{{}}}, "inputs": [{}], "outputs": [{}],
+        "params": [{{"name": "up", "target": "{setting}", "label": "Up"}}]}}}}"#,
+        graph.join(", "),
+        plugs(inputs, &|node, socket| format!(r#""to": [["{node}", "{socket}"]]"#)),
+        plugs(outputs, &|node, socket| format!(
+            r#""node": "{node}", "socket": "{socket}""#
+        )),
+    );
+    Value::read(&text).unwrap()
+}
+
+pub fn with_assets(mut scene: Scene, all: &[(&str, Value)]) -> Scene {
+    let all = all.iter();
+    let all = all.map(|(id, v)| (format!("asset.{id}").as_str().into(), v.clone()));
+    scene.set_graph("assets", Value::Map(all.collect()));
+    scene
+}
