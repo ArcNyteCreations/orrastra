@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow};
 use ash::vk;
 
 use crate::awake::Awake;
-use crate::card::{Checker, STUCK, lock};
+use crate::card::{Checker, lock};
 use crate::screen::Place;
 use crate::things::Format;
 use crate::{Bright, Card, Image, Screen, Turns, Work};
@@ -43,8 +43,13 @@ const SAME: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_millis(250);
 /// The longest a driver may take to let go of a lost card, or to open one. One that takes longer is left behind.
 const DRIVER: Duration = Duration::from_secs(10);
-/// A driver that takes longer to answer one call will not. Making a program is one call, and can take many seconds.
-const SILENT: Duration = if cfg!(test) { Duration::from_secs(10) } else { STUCK };
+/// A driver that takes longer than [`Card::stuck`] to answer one call will not. Making a program is one call, and can take many seconds.
+/// The tests don't wait so long.
+const SILENT: Option<Duration> = if cfg!(test) {
+    Some(Duration::from_secs(10))
+} else {
+    None
+};
 
 /// Draws what the window's thread hands it. Only the newest counts: what comes while it is busy replaces what waits.
 /// Dropping it waits a moment for the card: do that on another thread where a window stays open.
@@ -409,7 +414,7 @@ fn watch<T: Send>(
             Err(RecvTimeoutError::Disconnected) => return left,
             Err(RecvTimeoutError::Timeout) => {
                 let mut waiting = lock(&shared.0);
-                if card.silent() > SILENT && !waiting.over {
+                if card.silent() > SILENT.unwrap_or(card.stuck) && !waiting.over {
                     (waiting.over, waiting.gone) = (true, true); // should it come back, it stops
                     drop(waiting);
                     tell(News::Broke(anyhow!(

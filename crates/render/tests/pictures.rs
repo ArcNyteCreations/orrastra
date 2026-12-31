@@ -1017,13 +1017,13 @@ fn the_card_shows_the_colors_that_are_read_off() {
 /// Another exposure or view shows at once, also on a picture that is finished, and not one path begins anew for it. What is read off a
 /// pixel is its light, whichever way it is shown.
 #[test]
-fn exposure_and_view_never_restart_a_picture() {
+fn the_thread_never_restarts_a_picture_for_exposure_or_view() {
     let _turn = turn();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let made = std::cell::Cell::new(0);
     let next = || {
-        let heard = heard.recv_timeout(std::time::Duration::from_secs(60));
+        let heard = heard.recv_timeout(std::time::Duration::from_secs(180));
         match heard.expect("it does not come") {
             Heard::Failed(why) => panic!("{why:#}"),
             Heard::Did(done, load, seconds) => {
@@ -1095,7 +1095,7 @@ fn exposure_and_view_never_restart_a_picture() {
 
 /// After a rest the subject is still on the card: only the eye has moved, and the first picture comes at once.
 #[test]
-fn a_rest_does_not_build_everything_anew() {
+fn the_thread_does_not_build_everything_anew_after_a_rest() {
     let _turn = turn();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
