@@ -340,7 +340,8 @@ pub(super) fn copy_to_points(call: &Call) -> Result<Vec<Data>> {
         bail!("rot and N need 3 numbers on each point");
     }
     let mut spots = Vec::with_capacity(places.len());
-    for (i, at) in places.into_iter().enumerate() {
+    let ids = points.points.ids.all(places.len() as u64)?;
+    for (i, (at, id)) in places.into_iter().zip(ids).enumerate() {
         let size = scale * sizes.as_ref().map_or(1.0, |(wide, all)| f64::from(all[i * wide]));
         ensure!(
             size > 0.0 && size.is_finite(),
@@ -357,7 +358,7 @@ pub(super) fn copy_to_points(call: &Call) -> Result<Vec<Data>> {
             axes[0] = add(x.map(|v| v * cos), y, sin);
             axes[1] = add(y.map(|v| v * cos), x, -sin);
         }
-        spots.push(Spot { at, size, axes });
+        spots.push((id, Spot { at, size, axes }));
     }
     change(call, Change::Copies(spots))
 }
