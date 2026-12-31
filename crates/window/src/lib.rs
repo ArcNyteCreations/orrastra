@@ -30,6 +30,7 @@ mod search;
 mod side;
 mod sight;
 mod simulations;
+mod sooner;
 mod strip;
 mod thumbnail;
 mod time;
@@ -43,8 +44,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Adding, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Urgency, Ways,
-    Where, adding, command, commands, plain_name,
+    Adding, Answers, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Urgency,
+    Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
@@ -206,6 +207,7 @@ struct Inside {
     picking: picking::Picking,
     grab: grab::Grab,
     strips: strip::Strips,
+    sooner: sooner::Sooner,
     /// What can be added, round the mouse.
     ring: orrastra_tools::Ring,
     /// The keys and buttons that were down last, and when.
@@ -515,6 +517,7 @@ impl Window {
                 picking: picking::Picking::default(),
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),
+                sooner: sooner::Sooner::default(),
                 ring: orrastra_tools::Ring {
                     places: [
                         Some("add_cube"),
@@ -805,6 +808,12 @@ impl Window {
         &self.inside.took
     }
 
+    /// What the last picture has to do with a drag, for the clocks. Asked once for each picture.
+    pub fn answers(&mut self) -> Answers {
+        let dragged = self.inside.desk.dragged().filter(|d| d.from.is_some());
+        self.inside.sooner.answers(dragged.map(|d| d.asked))
+    }
+
     /// What moves now, for the performance log.
     pub fn doing(&self) -> Option<&'static str> {
         let all = &self.inside;
@@ -923,12 +932,16 @@ impl Inside {
         }
         ui.tips = self.chosen.is("tooltips");
         self.over = None;
+        let done = self.desk.done(); // first: what is done meanwhile counts with the next picture
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
                 self.nodes_picked = now.nodes.iter().cloned().collect();
             }
             self.units = now.scene.units();
+            if now.opened != self.now.opened {
+                self.desk.used(std::mem::take(&mut self.grab)); // it keeps shapes of the scene from before
+            }
             self.desk.used(std::mem::replace(&mut self.now, now));
             self.look_after_pins();
         }
@@ -1005,13 +1018,22 @@ impl Inside {
                 ui.again(left.as_secs_f64());
             }
         }
-        let (version, shown) = (
+        let (mut version, shown) = (
             self.parts_version(version.1, surfaces.number, held == Some(Duration::ZERO)),
             self.shown_version(),
         );
+        self.sooner.is_done(shown, done);
+        let short = self.short_way(ui, time);
+        if let Some(short) = short.as_ref().filter(|short| !short.rests) {
+            version = (short.dragged.asked, u64::MAX, version.2);
+        }
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            let results = engine.results("view");
-            Parts::of(&scene, shown, time, &results, &surfaces, old, &engine.bench(job))
+            let (results, bench) = (engine.results("view"), engine.bench(job));
+            let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
+            match ahead {
+                Some(parts) => Ok(parts),
+                None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
+            }
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();

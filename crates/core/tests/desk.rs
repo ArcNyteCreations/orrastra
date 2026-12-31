@@ -1328,6 +1328,57 @@ fn the_last_thing_can_be_adjusted_and_repeated() {
     desk.run("select", [("objects", "Cube.001".into())]);
     desk.run("repeat_last", []);
     until(&desk, |s| center(s, "Cube.001")[0] == 7.0);
+    // a step from further back in the list, on what is picked now
+    let step = desk
+        .history()
+        .done
+        .iter()
+        .position(|(name, _)| name.starts_with("Move"))
+        .unwrap()
+        + 1;
+    let before = center(&desk.now(), "Cube")[1..].to_vec();
+    desk.run("select", [("objects", "Cube".into())]);
+    desk.run("repeat_step", [("step", (step as i64).into())]);
+    let there = until(&desk, |s| center(s, "Cube")[0] == 10.0);
+    assert_eq!(center(&there, "Cube")[1..], before);
+    desk.close();
+}
+
+/// Each time a step further back, and forward again. What is gone is said.
+#[test]
+fn what_steps_used_is_picked_again() {
+    let desk = Desk::open(|| {});
+    for name in ["Cube", "Cube.001", "Cube.002"] {
+        desk.run("add_cube", []);
+        until(&desk, |s| s.scene.called(name).next().is_some());
+    }
+    let by = || [("by", [0.0, 0.0, 1.0].into())];
+    desk.run(
+        "select",
+        [("objects", Value::List(["Cube", "Cube.001"].map(Value::from).into()))],
+    );
+    desk.run("move", by());
+    desk.run("select", [("objects", "Cube.002".into())]);
+    desk.run("move", by());
+    desk.run("select_none", []);
+    let steps = desk.now().version;
+    desk.run("select_used", []);
+    until(&desk, |s| *s.picked == [id(s, "Cube.002")]);
+    desk.run("select_used", []);
+    until(&desk, |s| *s.picked == [id(s, "Cube"), id(s, "Cube.001")]);
+    desk.run("select_used_later", []);
+    let there = until(&desk, |s| *s.picked == [id(s, "Cube.002")]);
+    assert!(
+        there.version >= steps && desk.history().done.len() == 5,
+        "to pick is no step"
+    );
+    desk.run("select", [("objects", "Cube".into())]);
+    desk.run("delete", []);
+    desk.run("select_used", []);
+    until(&desk, |_| {
+        desk.notice()
+            .is_some_and(|n| n.text.contains("1 of what it used is gone"))
+    });
     desk.close();
 }
 
