@@ -145,6 +145,7 @@ impl Video {
         if let Some(sound) = &self.sound {
             say(&["-i", &file(sound)?]);
         }
+        let slices = if stream.size.iter().all(|s| *s >= 4) { "16" } else { "0" }; // 0: as many as fit
         let (codec, pixels): (Vec<String>, &str) = match (self.codec, stream.alpha) {
             (Codec::H264, _) => {
                 let crf = (42.0 - 0.3 * self.quality).round().to_string();
@@ -187,7 +188,7 @@ impl Video {
                 "yuv422p10le",
             ),
             (Codec::Ffv1, alpha) => (
-                ["ffv1", "-level", "3", "-g", "1", "-slices", "16", "-slicecrc", "1"]
+                ["ffv1", "-level", "3", "-g", "1", "-slices", slices, "-slicecrc", "1"]
                     .map(String::from)
                     .into(),
                 match (alpha, deep) {
@@ -329,8 +330,11 @@ fn clear_beside(to: &Path) {
     for file in folder.into_iter().flatten().flatten() {
         let left = file.file_name().to_string_lossy().into_owned();
         let number = left.strip_prefix(&name).unwrap_or_default();
-        if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
-            let _ = fs::remove_file(file.path()); // one that is still written stays on Windows, and goes the next time
+        let ours = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        // Linux would take it from a process that still writes it; Windows leaves it, and it goes the next time
+        let goes_on = number != std::process::id().to_string() && Path::new("/proc").join(number).exists();
+        if ours && !goes_on {
+            let _ = fs::remove_file(file.path());
         }
     }
 }

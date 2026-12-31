@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use orrastra_core::{Desk, Finals, Folders, Progress, Stage, Start, VideoOf, Wish, encoder};
+use orrastra_core::{Desk, Eye, Finals, Folders, Progress, Stage, Start, VideoOf, Wish, encoder};
 use orrastra_output::work;
 use orrastra_scene::{Scene, Value};
 
@@ -39,7 +39,14 @@ fn write_png(place: &Path, frame: i64, alpha: bool) {
     to.finish().unwrap();
 }
 
-/// The way of a person: a scene with these settings, and Make Video.
+const EYE: Eye = Eye {
+    at: [0.0; 3],
+    axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    half: 0.5,
+    flat: false,
+};
+
+/// The way of a person: a scene with these settings, and Make Video, or a render that also makes one.
 fn make(home: &Path, pictures: &str, settings: &[(&str, Value)], anyway: bool) -> Result<(PathBuf, Progress), String> {
     let mut scene = Scene::new();
     let frames = Value::read(r#"{"frame_start": 1, "frame_end": 12, "fps": 24}"#).unwrap();
@@ -55,8 +62,10 @@ fn make(home: &Path, pictures: &str, settings: &[(&str, Value)], anyway: bool) -
     };
     let desk = Desk::open_in(Some(folders), Start::default(), || {});
     desk.open_now(&file).unwrap();
+    let renders = settings.iter().any(|(id, _)| *id == "video");
     let wish = Wish {
-        video_of: Some(VideoOf::Named(pictures.into())),
+        video_of: (!renders).then(|| VideoOf::Named(pictures.into())),
+        eye: renders.then_some(EYE),
         anyway,
         ..Wish::default()
     };
@@ -218,6 +227,12 @@ fn a_video_that_fails_costs_nothing() {
     assert_eq!(now.stage, Stage::Done, "{}", now.why);
     assert_eq!(read(&video).len(), 4, "the picture before the gap stays for two");
     let before = fs::read(&video).unwrap();
+    let keep = [("overwrite", false.into()), ("output", "a_####.png".into())];
+    let render = [&[("video", true.into())], &keep[..]].concat();
+    for settings in [&keep[..], &render] {
+        let refused = make(home.path(), "", settings, true).unwrap_err();
+        assert!(refused.contains("a.mp4 is there already"), "{refused}");
+    }
 
     let whole = fs::read(place(4)).unwrap();
     fs::write(place(4), &whole[..whole.len() / 2]).unwrap();

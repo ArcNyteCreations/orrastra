@@ -245,6 +245,12 @@ impl Desk {
                 let place = names::of_video(&text, &output, scene.home(), &words, Codec::of(&scene))?;
                 video::may_be_made(&scene, size_of(&scene, seen))?;
                 video::may_replace(&place)?;
+                if !is("overwrite") && place.exists() {
+                    bail!(
+                        "{} is there already. Give the video another name under Video File, or turn off Make a Video and take Render > Make Video later",
+                        place.display()
+                    );
+                }
                 may_write(&place)?;
                 Some(place)
             }
