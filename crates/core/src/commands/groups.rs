@@ -780,13 +780,15 @@ fn edge(edit: &Edit, group: &Map, nodes: &[Name]) -> (Vec<Input>, Vec<Output>) {
     let mut first = None; // what an object shows
     for id in nodes {
         let shown = scene.objects_of(id).next().and_then(|_| first_output(scene, id));
+        let fed = edit.fed_by(id);
         for socket in kind(id).iter().flat_map(|k| &k.outputs) {
             let from = (id.clone(), socket.id.clone());
             let mut wires = scene.wires_out(id).filter(|w| w.out == socket.id).peekable();
             let open = wires.peek().is_none() && shape(&socket.carries);
             let leaves = wires.any(|w| !own.contains(&w.to));
             let shows = shown.as_ref() == Some(&socket.id);
-            if (open || leaves || shows) && !outputs.iter().any(|o| o.from == from) {
+            let feeds = fed.iter().any(|(.., out)| *out == socket.id);
+            if (open || leaves || shows || feeds) && !outputs.iter().any(|o| o.from == from) {
                 outputs.push(Output {
                     name: free(&socket.id, outputs.iter().map(|o| &o.name)),
                     carries: socket.carries.clone(),
@@ -1050,6 +1052,11 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
                     all[at] = wire.joining((node, &output.name), (&wire.to, &wire.into));
                 }
             });
+        }
+        for (material, to, out) in edit.fed_by(&output.from.0) {
+            if out == output.from.1 {
+                edit.feed(&material, &to, Some((node, &output.name)));
+            }
         }
     }
     for input in &inputs {
@@ -1351,6 +1358,11 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
                 None => drop(all.remove(at)),
             }
         });
+    }
+    for (material, to, out) in edit.fed_by(&id) {
+        let of = asset.kind.outputs.iter().position(|o| o.id == out);
+        let of = of.map(|i| &asset.outputs[i]).map(|(node, out)| (renamed(node), out));
+        edit.feed(&material, &to, of.as_ref().map(|(node, out)| (&**node, &***out)));
     }
     if let Some((first, out)) = asset.outputs.first() {
         let first = renamed(first);

@@ -159,7 +159,7 @@ fn picture(call: &Call) -> Result<Vec<Data>> {
         return values([Formula::fixed(&[1.0; 3], ValueKind::Color), 1.0.into()]);
     };
     let at = call.wired("at", ValueKind::Vector);
-    let at = at.unwrap_or_else(|| Formula::attribute_or("uv", &Formula::place()));
+    let at = at.unwrap_or_else(|| Formula::attribute_or("uv", &Formula::attribute_or("obj_own", &Formula::place())));
     let picture = read(call.bench, &path, call.word("holds") != "data")?;
     let wrap = match call.word("outside") {
         "hold the edge" => Wrap::Extend,

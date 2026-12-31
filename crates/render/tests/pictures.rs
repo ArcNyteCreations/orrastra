@@ -13,8 +13,8 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Order, Part, Principled, Projection, Quality, Renderer,
-    Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
+    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Mixed, Mixture, Order, Part, Principled, Projection,
+    Quality, Renderer, Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -195,6 +195,7 @@ fn heap() -> (Subject, View) {
             }),
             material: dice(4),
             id,
+            object: 0,
         }
     });
     let subject = Subject {
@@ -223,6 +224,7 @@ fn heap() -> (Subject, View) {
             wide: 5.0,
         }),
         sky: [0.3; 3],
+        ..Default::default()
     };
     (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
 }
@@ -463,6 +465,7 @@ fn every_kind_of_camera_shows_what_is_there() {
             place: upright(std::array::from_fn(|k| eye.at[k] - 9.0 * eye.axes[2][k]), 0.001),
             material: 0,
             id: 0,
+            object: 0,
         }],
         materials: vec![Material::plain([0.5; 3])],
         ..nothing.clone()
@@ -590,6 +593,7 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
             place: upright([0.0; 3], 0.001),
             material: 0,
             id: 7,
+            object: 0,
         }],
         ..yard.clone()
     };
@@ -738,6 +742,7 @@ fn light_is_neither_lost_nor_made() {
             place: within(&upright([0.0; 3], 0.1), &own[0]),
             material: 0,
             id: 7,
+            object: 0,
         }],
         materials: vec![Material::plain([0.5, 0.25, 0.0])],
         sun: Some(Sun {
@@ -746,6 +751,7 @@ fn light_is_neither_lost_nor_made() {
             wide: 0.53,
         }),
         sky: [0.3; 3],
+        ..Default::default()
     };
     let view = look([0.0, 0.0, 5.0], [0.0, 0.1, 0.0], 0.2);
     tracer
@@ -806,10 +812,11 @@ fn nothing_shines_through_triangles() {
                     place: upright(at, size),
                     material: 0,
                     id: 0,
+                    object: 0,
                 }],
                 materials: vec![Material::plain([1.0; 3])],
-                sun: None,
                 sky: [1.0; 3],
+                ..Default::default()
             };
             let away = |x: f64| [at[0] + x * size, at[1] + 0.3 * x * size, at[2] + 0.1 * x * size];
             let (inside, outside) = (look(at, away(1.0), 3.0), look(away(1500.0), at, 0.2));
@@ -1025,10 +1032,8 @@ fn no_material_stops_the_engine() {
         }))
     };
     let mut too_big = Material::plain([0.5; 3]);
-    for i in 0..1000 {
-        let one = too_big.instructions.number(i as f32);
-        too_big.instructions.plus(one, one);
-    }
+    let relief = trials::looks::brushed_steel().reliefs[0].clone();
+    too_big.reliefs = vec![relief; 10_000];
     assert!(too_big.wrong().is_some());
     let all = vec![
         trials::looks::heaviest(),
@@ -1040,6 +1045,59 @@ fn no_material_stops_the_engine() {
     let mut tracer = stage.began(Limits { fixed: None, ..SMALL }, &trials::plates(all), [96, 24], 4);
     finish(&mut tracer);
     assert_eq!(tracer.done().bad, 0);
+
+    // of nothing it is black, and as many parts as there can be share the light rightly with what goes through and what shines
+    let share = 1.0 / 32.0;
+    let part = |x: f32| Mixed {
+        much: share.into(),
+        of: Material::plain([x; 3]),
+    };
+    let full = Mixture {
+        parts: (0..Mixture::PARTS_MOST)
+            .map(|k| part(if k < 18 { 0.0 } else { 0.8 }))
+            .collect(),
+        open: Some((1.0 / 8.0).into()),
+        glow: Some((1.0 / 16.0).into()),
+    };
+    // what goes through meets the other side from inside, and what that throws back stays in there
+    let own = 6.0 * share as f32 * 0.8;
+    let inside = (1.0 / 8.0 + 1.0 / 16.0) / (1.0 - own);
+    let expects = own + 1.0 / 16.0 + inside / 8.0;
+    for (mixture, wants) in [(Mixture::default(), 0.0), (full, expects)] {
+        let mut material = Material::plain([0.5; 3]);
+        material.mixture = Some(mixture);
+        let (floor, own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
+        let subject = Subject {
+            forms: vec![floor],
+            things: vec![Thing {
+                form: 0,
+                place: within(&upright([0.0; 3], 0.1), &own[0]),
+                material: 0,
+                id: 7,
+                object: 0,
+            }],
+            materials: vec![material],
+            sky: [1.0; 3],
+            ..Default::default()
+        };
+        let view = look([0.0, 0.0, 5.0], [0.0, 0.1, 0.0], 0.2);
+        tracer
+            .begin(
+                &subject,
+                false,
+                &view,
+                [16, 16],
+                Quality {
+                    bounces: 12,
+                    ..quality(64)
+                },
+                None,
+            )
+            .unwrap();
+        let all = light(&mut tracer);
+        let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+        assert!((mean - wants).abs() < 0.01, "{mean}, not {wants}");
+    }
     assert_eq!(stage.card.mistakes(), 0);
 }
 
@@ -1089,6 +1147,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     place: within(&place.map(scale), &own[0]),
                     material: 0,
                     id: 0,
+                    object: 0,
                 }],
                 materials: vec![Material::plain([0.8; 3])],
                 sun: Some(Sun {
@@ -1097,6 +1156,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     wide: 0.53,
                 }),
                 sky: [0.0; 3],
+                ..Default::default()
             };
             // from above it, so that the side in the sun is the one that is seen
             let eye = [
@@ -1415,6 +1475,7 @@ fn a_thick_cloud_of_dots_keeps_its_outline() {
             place,
             material: 0,
             id: 7,
+            object: 0,
         }];
         let half = 0.2;
         let view = look([4.0, 0.0, 0.0], [0.0; 3], half);
@@ -1469,6 +1530,7 @@ fn a_tiny_thing_is_as_far_as_it_is() {
         place: upright([30.0, -21.0, 4.0], 5e-6),
         material: 0,
         id: 7,
+        object: 0,
     }];
     let scene = (subject, look([30.006, -20.997, 4.002], [30.0, -21.0, 4.0], 0.3));
     let depths = [false, true].map(|own_walk| {

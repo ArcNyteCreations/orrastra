@@ -5,6 +5,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo::rustc-link-arg=/STACK:8388608");
     }
+    let beside = ["shaders", "../field/shaders", "../gpu/shaders"];
     orrastra_slang::compile(
         &[
             "shaders/queues.slang",
@@ -13,10 +14,20 @@ fn main() {
             "shaders/slow.slang",
             "shaders/sort.slang",
             "shaders/screen.slang",
-            "shaders/surfaces.slang",
             "tests/meet.slang",
             "tests/there_and_back.slang",
         ],
-        &["shaders", "../field/shaders", "../gpu/shaders"],
+        &beside,
+    );
+    // what asks materials, once more for pictures whose materials have formulas
+    orrastra_slang::compile_with(
+        "FORMULAS",
+        &[
+            "shaders/by_rays.slang",
+            "shaders/by_own.slang",
+            "shaders/slow.slang",
+            "shaders/surfaces.slang",
+        ],
+        &beside,
     );
 }

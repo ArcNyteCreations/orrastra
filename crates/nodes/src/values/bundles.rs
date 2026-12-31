@@ -89,6 +89,7 @@ fn said(data: &Data) -> &'static str {
         Data::Text(_) => "text",
         Data::Field(_) => "field",
         Data::Bundle(_) => "bundle",
+        Data::Shader(_) => "look",
         _ => "values",
     }
 }

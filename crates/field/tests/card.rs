@@ -24,7 +24,7 @@ struct Told {
     rays: u64,
     met: u64,
     all: u32,
-    _gap: u32,
+    cone: f32,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -214,7 +214,12 @@ fn each<T: Send>(rays: &[[V3; 2]], answer: impl Fn(&[V3; 2]) -> T + Sync) -> Vec
     })
 }
 
-fn meet(Programs { card, sort, meet }: &Programs, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
+fn meet(programs: &Programs, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
+    meet_wide(programs, recipe, rays, 0.0)
+}
+
+/// With rays as wide as a pixel, which gets wider by `cone` per millimeter of way.
+fn meet_wide(Programs { card, sort, meet }: &Programs, recipe: &Recipe, rays: &[[V3; 2]], cone: f32) -> Vec<Met> {
     let grid = recipe.cells(48).unwrap();
     let cells = Buffer::new(card, grid.many() * Cells::BYTES, Memory::Card).unwrap();
     let bytes = (rays.len() * size_of::<Met>()) as u64;
@@ -236,7 +241,7 @@ fn meet(Programs { card, sort, meet }: &Programs, recipe: &Recipe, rays: &[[V3; 
         rays: work.put(rays).unwrap(),
         met: met.address(),
         all: rays.len() as u32,
-        _gap: 0,
+        cone,
     };
     work.compute(sort, &told, grid.count.map(|c| c.div_ceil(4)));
     work.compute(meet, &told, [told.all.div_ceil(64), 1, 1]);
@@ -423,6 +428,67 @@ fn flat_places_beside_a_drawn_outline_stay_flat() {
         }
     }
     assert!(flat > 100_000 && wrong == 0, "{wrong} of {flat} are wrong");
+}
+
+/// What the grid knew of a place away from the outline could be next to nothing, and a ray as wide as a pixel took that for the
+/// surface: in a cut drawn by hand, teeth and loose bits hung in the air.
+#[test]
+fn nothing_hangs_in_a_drawn_cut() {
+    let programs = Programs::new();
+    let mut dice = Dice(1);
+    let (mut met_all, mut wrong) = (0, 0);
+    for _ in 0..30 {
+        let many = dice.roll(9.0, 40.0) as u32;
+        let (long, narrow) = (dice.roll(150.0, 400.0), dice.roll(50.0, 150.0));
+        let block = |outline, half, low, high| Solid {
+            place: Place::on([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            outline,
+            half,
+            corner: Edge::SHARP,
+            low,
+            high,
+            low_edge: Edge::SHARP,
+            high_edge: Edge::SHARP,
+            wall: 0.0,
+            copies: 1,
+            spacing: 0.0,
+            block: false,
+        };
+        let step = |solid, join| Step {
+            solid,
+            join,
+            seam: Edge::SHARP,
+        };
+        let around = |i| {
+            let (sin, cos) = (i as f32 / many as f32 * std::f32::consts::TAU).sin_cos();
+            [cos * long, sin * narrow, 0.0, 0.0]
+        };
+        let cut = block(Outline::Drawn { first: 0, many }, [0.0; 2], 100.0, 515.0);
+        let recipe = Recipe {
+            steps: vec![
+                step(block(Outline::Box, [500.0; 2], -500.0, 500.0), Join::Add),
+                step(cut, Join::Cut),
+            ],
+            points: (0..many).map(around).collect(),
+        };
+        let rays: Vec<[V3; 2]> = (0..RAYS)
+            .map(|_| {
+                let to = [dice.roll(-1.0, 1.0) * long, dice.roll(-1.0, 1.0) * narrow, 500.0];
+                let way = unit([dice.roll(-1.0, 1.0), dice.roll(-1.0, 1.0), 1.0]);
+                [add(to, scale(way, 2500.0)), scale(way, -1.0)]
+            })
+            .collect();
+        // a pixel is 2.5 mm wide there, and half of it is near enough
+        for (ray, met) in rays.iter().zip(meet_wide(&programs, &recipe, &rays, 1.0e-3)) {
+            if met.far >= 0.0 {
+                met_all += 1;
+                let at = add(ray[0], scale(ray[1], met.far));
+                wrong += usize::from(recipe.value(at).0 > 6.0e-4 * met.far);
+            }
+        }
+    }
+    println!("{wrong} of {met_all} hang in the air");
+    assert!(met_all > 10_000 && wrong == 0, "{wrong} of {met_all} hang in the air");
 }
 
 /// Under a ray that meets a sheet without thickness, all sides look the same. The normal was no number there, and what was lit
