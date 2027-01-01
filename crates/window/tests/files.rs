@@ -383,3 +383,87 @@ fn open_asks_before_a_file_is_chosen() {
     s.until(|n| n.file.as_ref() == Some(&other));
     assert!(s.now().scene.objects().is_empty());
 }
+
+/// A model of one triangle, in a file of its own.
+fn model(path: &std::path::Path, bytes: usize) {
+    let text = r#"{"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], "cameras": [{"type": "perspective"}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "type": "VEC3", "count": 3}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}], "buffers": [{"byteLength": 36}]}"#;
+    let text = format!("{text:<width$}", width = text.len().next_multiple_of(4));
+    let points: Vec<u8> = [0.0f32, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0]
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
+    let long = |many: usize| (many as u32).to_le_bytes();
+    let whole = [
+        &b"glTF\x02\0\0\0"[..],
+        &long(28 + text.len() + 36),
+        &long(text.len()),
+        b"JSON",
+        text.as_bytes(),
+        &long(36),
+        b"BIN\0",
+        &points,
+    ]
+    .concat();
+    std::fs::write(path, &whole[..whole.len() - bytes]).unwrap();
+}
+
+#[test]
+fn a_model_comes_in_by_the_menu_and_by_dropping_it() {
+    let folder = Folder::new("model");
+    let mut s = at_home(&folder);
+    let [rock, tree, broken, song] = ["Rock.glb", "Tree.GLB", "Broken.glb", "song.mp3"].map(|n| folder.file(n));
+    model(&rock, 0);
+    model(&tree, 0);
+    model(&broken, 9);
+    let told = |s: &mut Stage, words: &str| {
+        s.until(|_| true);
+        let all = s.window.desk().messages();
+        assert!(all.iter().any(|m| m.text.contains(words)), "no {words} in {all:?}");
+    };
+
+    s.step(vec![]);
+    s.click_on("File");
+    s.click_on("Import Model...");
+    let file = s.window.wants_file().unwrap();
+    assert_eq!(file, File::Model);
+    s.window.chosen(file, Some(&rock));
+    s.until(|n| n.picked.len() == 1);
+    told(&mut s, "Imported Rock.glb: 1 triangle. Not shown: 1 camera");
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.objects().is_empty() && n.scene.nodes().is_empty());
+
+    // several at once, and each comes in
+    for path in [&rock, &broken, &tree, &song] {
+        s.window.dropped(path);
+    }
+    s.until(|n| n.scene.objects().len() == 2);
+    told(&mut s, "Broken.glb can't be read: it is cut short");
+    told(&mut s, "song.mp3 can't be opened this way");
+    let now = s.now();
+    let mut labels: Vec<_> = now
+        .scene
+        .objects()
+        .iter()
+        .map(|(_, o)| o.label().unwrap().to_string())
+        .collect();
+    labels.sort();
+    assert_eq!(labels, ["Rock", "Tree"]);
+    look(&mut s, "model");
+}
+
+#[test]
+fn the_view_names_the_nodes_that_are_not_here_yet() {
+    let mut s = Stage::new();
+    let text = r#"{"graph": {"nodes": {"bolt": {"type": "lightning"}, "moved": {"type": "transform_geometry"}},
+        "links": [{"from": "bolt", "out": "geometry", "to": "moved", "in": "geometry"}],
+        "objects": {"a": {"node": "moved"}, "b": {"node": "bolt"}}}}"#;
+    let folder = Folder::new("lacks");
+    std::fs::write(folder.file("old.orrastra"), text).unwrap();
+    s.window.chosen(File::Open, Some(&folder.file("old.orrastra")));
+    s.until(|n| n.scene.objects().len() == 2);
+    s.until(|_| true);
+    assert!(s.says("2 not shown or only in part, for want of nodes that are not here yet: Lightning"));
+}
