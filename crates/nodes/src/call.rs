@@ -381,8 +381,10 @@ fn there(path: &str) -> Result<PathBuf> {
 /// What a muted node gives: for each output, the first input that carries the same.
 pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
     let outputs = call.kind.outputs.iter().map(|out| {
+        // what a folder holds goes with it
+        let only = matches!(&*out.carries, "layers" | "mask");
         let same = call.kind.inputs.iter().filter(|i| i.carries == out.carries);
-        for input in same {
+        for input in same.take(if only { 1 } else { usize::MAX }) {
             let all: Vec<&Data> = call.all(&input.id).collect();
             match all[..] {
                 [] => continue,

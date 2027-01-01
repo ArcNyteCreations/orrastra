@@ -104,6 +104,11 @@ fn read(text: &str) -> Option<Rgb> {
 }
 
 impl Ui {
+    /// A spot of it, to look at only.
+    pub fn color_spot(&mut self, r: Rect, rgb: Rgb) {
+        self.framed(r, screen(rgb), t::EDGE, t::RADIUS);
+    }
+
     /// A color. `how` is for each of its three numbers.
     pub fn color(&mut self, id: Id, r: Rect, label: &str, now: Rgb, how: &Numeric) -> Option<Change> {
         let (low, high, mixed, off) = (how.low, how.high, how.mixed, how.off);
