@@ -21,6 +21,7 @@ orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
 orrastra-nodes = { path = "../nodes" }
+orrastra-paint = { path = "../paint" }
 orrastra-scene = { path = "../scene" }
 orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }

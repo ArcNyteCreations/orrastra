@@ -308,7 +308,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
 | `sculpt::Clay`, `Sculpting`, `Strokes`, `Below` | What all strokes left on a shape; one stroke while it is laid; the strokes as a node has them; the shape below them, as it lies in the world |
-| `core::Sculpts` | Which brush the Sculpt tool has in the hand, and how each is set |
+| `core::Brushes`, `Kit` | Which brush the Sculpt or the Paint tool has in the hand, and how each is set; which of the two they are for |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |

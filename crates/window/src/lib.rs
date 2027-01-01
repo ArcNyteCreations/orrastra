@@ -7,6 +7,7 @@ mod ai;
 mod ai_eyes;
 mod bars;
 mod bevels;
+mod brushing;
 mod cameras;
 mod cutting;
 mod dragging;
@@ -32,6 +33,7 @@ mod navigate;
 mod nodes;
 mod numbers;
 mod overlays;
+mod painting;
 mod panels;
 mod pen;
 mod picking;
@@ -68,8 +70,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Adding, Answers, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Urgency,
-    Ways, Where, adding, command, commands, plain_name,
+    Adding, Answers, Args, Ask, Brushes, Command, Desk, Editor, Job, Kit, Look, Navigation, Preferences, Run, Speeds,
+    State, Urgency, Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, V3, Value};
@@ -246,7 +248,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
-    sculpt: sculpting::Sculpt,
+    brushing: brushing::Brushing,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -643,7 +645,8 @@ impl Window {
                 look: Look {
                     tools: layout.tools,
                     navigation: Navigation::of(&desk.preferences()),
-                    sculpts: orrastra_core::Sculpts::read(&desk.preferences()),
+                    sculpts: Brushes::read(Kit::Sculpt, &desk.preferences()),
+                    paints: Brushes::read(Kit::Paint, &desk.preferences()),
                     ..Look::default()
                 },
                 window: 0,
@@ -695,7 +698,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
-                sculpt: sculpting::Sculpt::default(),
+                brushing: brushing::Brushing::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),
