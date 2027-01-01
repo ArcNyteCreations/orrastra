@@ -432,7 +432,7 @@ impl Inside {
         let hidden: Vec<_> = views.iter().map(|h| Arc::as_ptr(h).addr()).collect();
         // How materials look is asked of nodes only where a view shows it.
         let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
-        let fed = scene.materials().iter().any(|(_, m)| m.feeds().next().is_some());
+        let fed = scene.has_paint() || scene.materials().iter().any(|(_, m)| m.feeds().next().is_some());
         if fed && self.rendering.looks != Some((number, time)) {
             engine.want(WHO, number, &scene, time, Urgency::View, move |scene| {
                 Parts::default().looks(scene, time)
@@ -445,12 +445,12 @@ impl Inside {
         let (grade, desk) = (scene.grade(), self.desk.clone());
         self.rendering
             .subjects
-            .keep_up(&self.desk, "Rendered view", version, move |old, _| {
+            .keep_up(&self.desk, "Rendered view", version, move |old, job| {
                 let results = engine.results(WHO);
                 if fed && !results.done {
                     return Ok(old.clone()); // they come, and until then the last ones are better than none
                 }
-                let next = old.next(&parts, &scene, &results, &views)?;
+                let next = old.next(&parts, &scene, &results, &views, &engine.bench(job))?;
                 for wrong in next.wrong.iter().filter(|w| !old.wrong.contains(w)) {
                     desk.tell(wrong, true);
                 }

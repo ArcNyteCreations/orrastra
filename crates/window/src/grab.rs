@@ -596,7 +596,7 @@ impl Inside {
     }
 
     /// Where a picked part is now, in the space of its shape. None until that is known.
-    pub(crate) fn stands_at(&self, picked: &Anchor) -> Option<V3> {
+    pub(crate) fn part_at(&self, picked: &Anchor) -> Option<V3> {
         let handle = |m: &&Mark| {
             let of = m.of.found.grip.as_ref().map(|g| &g.anchor.handle);
             Some(&m.of.found.object) == picked.object.as_ref() && of == Some(&picked.handle)
@@ -762,9 +762,11 @@ impl Inside {
             .only_word()
             .filter(|_| whole)
             .map(|only| format!("Shape: only {only}"));
+        let sizes = self.sizes_say();
         let value = match (lit, self.look.only) {
             (Some(lit), _) => only.map_or(lit.clone(), |only| format!("{only}. {lit}")),
             (None, _) if gone > 0 => format!("{gone} of what is picked is no longer there"),
+            (None, _) if sizes.is_some() => sizes.unwrap_or_default(),
             (None, _) => self
                 .only_word()
                 .map_or("Shape".into(), |only| format!("Shape: only {only}")),

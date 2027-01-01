@@ -282,7 +282,7 @@ impl<'a> Solid<'a> {
 
     /// Whether it takes something out of a shape.
     fn is_taken_out(&self) -> bool {
-        *self.node.kind == *"cut" && self.word("mode") == "cut"
+        *self.node.kind == *"cut" && ["cut", "slice"].contains(&&*self.word("mode"))
     }
 
     /// Which outline it is pulled from, if any: "box", "circle", "ngon" or "drawn".
@@ -498,8 +498,19 @@ impl<'a> Solid<'a> {
                 }
                 ("cut", Some((2, sign))) => {
                     // the other end lies in the face, or in the air over it
-                    let floor = if self.word("mode") == "add" { 1.0 } else { -1.0 };
-                    ensure!(sign == floor, "This side of {} has no number of its own", self.title);
+                    let adds = ["add", "make"].contains(&&*self.word("mode"));
+                    let (floor, until) = (if adds { 1.0 } else { -1.0 }, self.word("until"));
+                    ensure!(
+                        sign == floor || until == "both",
+                        "This side of {} has no number of its own",
+                        self.title
+                    );
+                    if until == "face" {
+                        // it ends by that face, so what changes is how far beyond it
+                        let past = self.within("past", self.number("past") + sign * goes[2]);
+                        self.set("past", past.into())?;
+                        continue;
+                    }
                     let deep = self.number("depth") + sign * goes[2];
                     self.stopped |= deep < SHALLOW;
                     let deep = deep.max(SHALLOW);

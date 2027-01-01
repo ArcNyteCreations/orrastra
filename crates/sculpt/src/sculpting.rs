@@ -1,0 +1,816 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One stroke while it is laid: which tiles its dabs reach, and what they do to the distances there.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+
+use anyhow::{Result, ensure};
+use orrastra_field::{Probe, add, dot, long, scale, sub};
+use orrastra_jobs::Job;
+use orrastra_scene::way;
+use orrastra_strokes::{Dab, Stroke, has_size};
+
+use crate::Below;
+use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border};
+use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
+use crate::rules::{Does, Plane, Press, Rule};
+use crate::settle;
+
+/// Points of a stroke that are worked out before the next dabs are made: there can be a thousand copies of each.
+const PORTION: usize = 32;
+
+/// More pages than this no stroke goes through, and more tiles no dab changes: some 200 MB.
+const FARTHEST: usize = 20_000;
+const MOST: usize = 20_000;
+const TOO_FAR: &str = "This stroke goes too far for so small a brush: make the brush larger";
+const TOO_MUCH: &str = "This brush has too many cells at once: make it smaller, or its Detail less";
+
+/// The middle and the half sides of a box of tiles this large.
+fn middle(low: I3, high: I3, size: f64) -> [P3; 2] {
+    [
+        std::array::from_fn(|k| 0.5 * size * (low[k] as f64 + high[k] as f64 + 1.0)),
+        std::array::from_fn(|k| 0.5 * size * (high[k] as f64 - low[k] as f64 + 1.0)),
+    ]
+}
+
+/// Goes through a box, half by half down to single places, as far as `look` says that it is worth it. It is told whether there is
+/// only one place left.
+fn boxes(all: [I3; 2], job: &Job, look: &mut impl FnMut([I3; 2], bool) -> Result<bool>) -> Result<()> {
+    job.check()?;
+    let [low, high] = all;
+    if (0..3).any(|k| low[k] > high[k]) {
+        return Ok(());
+    }
+    let one = low == high;
+    if !look(all, one)? || one {
+        return Ok(());
+    }
+    let k = (0..3).max_by_key(|k| high[*k] - low[*k]).unwrap_or(0);
+    let half = low[k] + (high[k] - low[k]) / 2;
+    let (mut first, mut second) = (all, all);
+    (first[1][k], second[0][k]) = (half, half + 1);
+    boxes(first, job, look)?;
+    boxes(second, job, look)
+}
+
+/// A stroke that is being laid. Its dabs come point by point, and at any time [`Sculpting::clay`] says what is there.
+pub struct Sculpting {
+    job: Arc<Job>,
+    now: Now,
+    /// What was there before.
+    began: Arc<Ground>,
+    rule: Rule,
+    /// All there was before.
+    room: [P3; 2],
+    /// Where nothing is and a finer tile lies inside.
+    parted: HashSet<Slot>,
+    /// How far the middle of a tile that isn't there is from the shape below.
+    seen: HashMap<Slot, f64>,
+    /// The pages its dabs were in.
+    reached: BTreeSet<Page>,
+    /// The first and the last dab of each copy so far, and the plane of the first.
+    copies: HashMap<usize, (Dab, Dab, Option<Plane>)>,
+}
+
+/// Lays a whole stroke on what others left.
+pub fn play(job: &Arc<Job>, below: &Arc<Below>, clay: &Clay, stroke: &Stroke) -> Result<Clay> {
+    let mut sculpting = Sculpting::new(job, below, clay, stroke)?;
+    sculpting.lay(stroke, 0..stroke.points.len())?;
+    sculpting.clay()
+}
+
+impl Sculpting {
+    pub fn new(job: &Arc<Job>, below: &Arc<Below>, clay: &Clay, stroke: &Stroke) -> Result<Sculpting> {
+        ensure!(
+            has_size(&stroke.world),
+            "This object is flat, so there is nothing to sculpt on: give it a size on every axis"
+        );
+        let ground = Arc::new(Ground {
+            below: below.clone(),
+            clay: clay.clone(),
+        });
+        Ok(Sculpting {
+            job: job.clone(),
+            now: Now::new(&ground, &Arc::default()),
+            began: ground.clone(),
+            room: ground.whole(),
+            rule: Rule::of(stroke, &below.world(&stroke.world))?,
+            parted: HashSet::new(),
+            seen: HashMap::new(),
+            reached: BTreeSet::new(),
+            copies: HashMap::new(),
+        })
+    }
+
+    /// Lays the dabs of these points, which come after those before. A brush that grabs takes only the first and the last there is.
+    pub fn lay(&mut self, stroke: &Stroke, points: Range<usize>) -> Result<()> {
+        if self.now.ground.below.is_empty() {
+            return Ok(());
+        }
+        let through = stroke.brush.has("reach", "through").then_some(self.room);
+        if self.rule.does == Does::Grab {
+            let last = points.end.min(stroke.points.len());
+            if self.copies.is_empty() && !points.is_empty() {
+                let first = self.dabs(stroke, 0..1);
+                self.copies = first.into_iter().map(|d| (d.copy, (d.clone(), d, None))).collect();
+            }
+            for dab in self.dabs(stroke, last.saturating_sub(1)..last) {
+                if let Some(copy) = self.copies.get_mut(&dab.copy) {
+                    copy.1 = dab;
+                }
+            }
+            return self.grab(through);
+        }
+        for from in points.clone().step_by(PORTION) {
+            let dabs = self.dabs(stroke, from..points.end.min(from + PORTION));
+            for same in dabs.chunk_by(|a, b| a.point == b.point) {
+                self.job.check()?;
+                self.press(same, through)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn dabs(&self, stroke: &Stroke, points: Range<usize>) -> Vec<Dab> {
+        let below = &self.now.ground.below;
+        stroke.dabs(points).into_iter().map(|dab| below.here(dab)).collect()
+    }
+
+    /// What is there now.
+    pub fn clay(&self) -> Result<Clay> {
+        let mut clay = settle::settle(&self.job, &self.now)?;
+        clay.reach(&self.reached);
+        Ok(clay)
+    }
+
+    /// The tiles that a dab may reach, in its own size, and where the surface is or may come. Looks at large boxes first, so that
+    /// what is empty costs nothing, however far the brush reaches.
+    fn slots_of(&mut self, press: &Press, found: &mut Vec<Slot>) -> Result<()> {
+        let fine = self.rule.fine;
+        let job = self.job.clone();
+        let ends = press.reach.map(|p| Slot::of(p, fine).at);
+        let size = Slot { fine, at: [0; 3] }.size();
+        let comes_to = |[low, high]: [I3; 2], size: f64| {
+            let [middle, half] = middle(low, high, size);
+            press.comes_to(middle, half)
+        };
+        let pages = ends.map(|at| at.map(|x| x.div_euclid(PAGE)));
+        boxes(pages, &job, &mut |all, one| {
+            let comes = comes_to(all, PAGE as f64 * size);
+            if comes && one {
+                self.reached.insert((fine, all[0]));
+                ensure!(self.reached.len() <= FARTHEST, TOO_FAR);
+            }
+            Ok(comes)
+        })?;
+        let moves = self.moves(press);
+        boxes(ends, &job, &mut |all, one| {
+            if !comes_to(all, size) {
+                return Ok(false);
+            }
+            if one {
+                self.cover(Slot { fine, at: all[0] }, press, found)?;
+                ensure!(found.len() <= MOST, TOO_MUCH);
+                return Ok(true);
+            }
+            let [middle, half] = middle(all[0], all[1], size);
+            let near = long(half) + moves + 2.0 * crate::clay::cell(fine);
+            let below = &self.now.ground.below;
+            Ok(below.probe().distance(middle).abs() <= near
+                || self.rule.does.levels() && press.plane.over(middle).abs() <= near
+                || self.now.any(fine, all))
+        })
+    }
+
+    /// The copies of one dab, laid together: where they lie over each other, as at a mirror, the place gets the most of them and
+    /// not all, so there is no ridge.
+    fn press(&mut self, dabs: &[Dab], through: Option<[P3; 2]>) -> Result<()> {
+        let mut all = vec![];
+        for dab in dabs {
+            let before = self.copies.get(&dab.copy).map_or(dab.at, |(_, last, _)| last.at);
+            all.push(Press::new(dab.clone(), sub(dab.at, before), through));
+        }
+        let mut slots = vec![];
+        for press in &all {
+            self.slots_of(press, &mut slots)?;
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        self.begin(&slots)?;
+        if self.rule.does.levels() {
+            self.find_planes(&slots, &mut all)?;
+        }
+        let all = Arc::new(all);
+        for (dab, press) in dabs.iter().zip(&*all) {
+            let plane = Some(press.plane);
+            let copy = self.copies.entry(dab.copy);
+            copy.or_insert_with(|| (dab.clone(), dab.clone(), plane)).1 = dab.clone();
+        }
+        if self.rule.does == Does::Smooth {
+            return self.smooth(&slots, &all, |_, press| press.dab.strength);
+        }
+        let parts: Vec<f64> = all.iter().map(|press| self.rule.part(&press.dab)).collect();
+        self.each(&slots, &all, &parts)?;
+        if self.rule.auto_smooth > 0.0 {
+            self.smooth(&slots, &all, |rule, press| rule.auto_smooth * press.dab.strength)?;
+        }
+        Ok(())
+    }
+
+    /// Smooths as far as a part of the brush's size, however fine the cells are. Each time spreads by about a cell, so a brush of
+    /// many cells takes more times.
+    fn smooth(&mut self, slots: &[Slot], all: &Arc<Vec<Press>>, strong: fn(&Rule, &Press) -> f64) -> Result<()> {
+        /// A whole pass at full strength takes out what is smaller than this part of the radius.
+        const FAR: f64 = 0.5;
+        /// More times cost too much where a large brush goes over fine cells.
+        const TIMES: f64 = 12.0;
+        let cells = |press: &Press| press.dab.radius * press.longest() / crate::clay::cell(self.rule.fine);
+        let most = |of: &dyn Fn(&Press) -> f64| all.iter().map(of).fold(0.0, f64::max);
+        let whole = most(&|press| {
+            strong(&self.rule, press) * press.dab.flow * press.dab.share * 1.5 * (FAR * cells(press)).powi(2)
+        });
+        let times = (whole / 0.6).ceil().min(TIMES);
+        let each = (whole / times.max(1.0)).min(0.6);
+        let strongest = most(&|press| strong(&self.rule, press));
+        if whole == 0.0 {
+            return Ok(());
+        }
+        let parts: Arc<[f64]> = all
+            .iter()
+            .map(|press| each * strong(&self.rule, press) / strongest)
+            .collect();
+        // how much of it is anywhere stays the same each time
+        let (now, rule, all, of): (_, _, _, Arc<[Slot]>) =
+            (self.now.clone(), self.rule.clone(), all.clone(), slots.into());
+        let by = self.job.share(slots.len(), move |i| {
+            let own = &now.blocks[&of[i]].now;
+            let around = now.around(of[i], &|b| &b.now);
+            let one = |j: usize| {
+                let p = of[i].corner(j);
+                let each = all.iter().zip(&*parts).map(|(press, part)| {
+                    let reach = rule.reach(press, p) * part;
+                    if reach > 0.0 {
+                        reach * press.dab.faces(around.slope(own, j, of[i].cell()))
+                    } else {
+                        0.0
+                    }
+                });
+                each.fold(0.0, f64::max)
+            };
+            Ok((0..MANY).map(one).collect::<Vec<f64>>())
+        })?;
+        let touched = slots
+            .iter()
+            .copied()
+            .zip(by)
+            .filter(|(_, by)| by.iter().any(|by| *by > 0.0));
+        let touched: Arc<[(Slot, Vec<f64>)]> = touched.collect();
+        for _ in 0..times as u32 {
+            let (now, of) = (self.now.clone(), touched.clone());
+            let made = self.job.share(touched.len(), move |i| {
+                let (slot, by) = &of[i];
+                let mut block = Block::clone(&now.blocks[slot]);
+                let (own, around) = (&now.blocks[slot].now, now.around(*slot, &|b| &b.now));
+                for (j, by) in by.iter().enumerate().filter(|(_, by)| **by > 0.0) {
+                    let old = f64::from(own[j]);
+                    block.now[j] = (old + by * (around.middle(own, j) - old)) as f32;
+                }
+                Ok(block)
+            })?;
+            self.now.put(touched.iter().map(|(slot, _)| *slot).zip(made));
+        }
+        Ok(())
+    }
+
+    /// Finds the tiles that a dab changes in the room of one: that one, or finer ones that lie there already.
+    fn cover(&mut self, slot: Slot, press: &Press, found: &mut Vec<Slot>) -> Result<()> {
+        if !slot.meets(press.reach) {
+            return Ok(());
+        }
+        if self.now.blocks.contains_key(&slot) || self.now.ground.clay.get(slot).is_some() {
+            found.push(slot);
+            return Ok(());
+        }
+        let clay = &self.now.ground.clay.clone();
+        let mut coarser = clay.kinds().filter(|f| *f < slot.fine);
+        if let Some(large) = coarser.find(|f| clay.get(slot.around(*f)).is_some()) {
+            // no one else holds it but the pictures and undo, which keep the old one
+            let mut clay = clay.clone();
+            for fine in large..slot.fine {
+                clay.split(slot.around(fine));
+            }
+            let below = self.now.ground.below.clone();
+            self.now = Now::new(&Arc::new(Ground { below, clay }), &self.now.blocks);
+            found.push(slot);
+            return Ok(());
+        }
+        if self.parted.contains(&slot) || clay.has_finer(slot) {
+            self.parted.insert(slot);
+            return slot
+                .parts()
+                .into_iter()
+                .try_for_each(|part| self.cover(part, press, found));
+        }
+        if self.needs(slot, press) {
+            found.push(slot);
+        }
+        Ok(())
+    }
+
+    /// How far the surface may go with one dab.
+    fn moves(&self, press: &Press) -> f64 {
+        let rule = &self.rule;
+        match rule.does {
+            Does::Draw | Does::Inflate | Does::Clay | Does::Crease => {
+                rule.height * press.dab.radius * press.dab.strength * press.dab.share * press.longest()
+            }
+            Does::Nudge | Does::SnakeHook | Does::Grab => long(press.step),
+            Does::Pinch | Does::Twist => 0.5 * press.dab.radius * press.dab.share * press.longest(),
+            _ => 0.0,
+        }
+    }
+
+    /// Whether the surface goes, or may come, through a place without a tile.
+    fn needs(&mut self, slot: Slot, press: &Press) -> bool {
+        let ground = self.now.ground.clone();
+        let middle = slot.middle();
+        let far = *self
+            .seen
+            .entry(slot)
+            .or_insert_with(|| ground.below.probe().value(middle));
+        let rule = &self.rule;
+        let moves = self.moves(press);
+        let near = moves + 2.0 * slot.cell();
+        let half = 0.5 * 3f64.sqrt() * slot.size();
+        // a brush that levels can take the surface to its plane, however far that is
+        let toward = if rule.does.levels() {
+            press.plane.over(middle)
+        } else {
+            far
+        };
+        if far.min(toward) <= half + near && far.max(toward) >= -half - near {
+            return true;
+        }
+        // what strokes left beside it may come in, where the shape below knows nothing of it
+        let beside = 1e-3 * slot.cell();
+        let (low, size) = (slot.low(), slot.size());
+        (0..6).any(|side| {
+            let k = side / 2;
+            (0..9).any(|j| {
+                let mut p = low;
+                p[k] += if side % 2 == 0 { -beside } else { size + beside };
+                p[(k + 1) % 3] += size * [0.05, 0.5, 0.95][j / 3];
+                p[(k + 2) % 3] += size * [0.05, 0.5, 0.95][j % 3];
+                let v = self.now.over(p, &mut |p| ground.below.probe().value(p));
+                v.is_some_and(|v| v.abs() <= near + 2.5 * slot.cell())
+            })
+        })
+    }
+
+    /// Makes the tiles ready that no dab of this stroke has reached yet.
+    fn begin(&mut self, slots: &[Slot]) -> Result<()> {
+        let blocks = &self.now.blocks;
+        let new: Arc<[Slot]> = slots.iter().copied().filter(|s| !blocks.contains_key(s)).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let (now, all, moves) = (self.now.clone(), new.clone(), self.rule.does.moves());
+        let made = self.job.share(new.len(), move |i| {
+            let mut probe = now.ground.below.probe();
+            let made = Block::new(&now, all[i], &mut probe, moves);
+            probe.check()?;
+            Ok(made)
+        })?;
+        let mut unsure = vec![];
+        let mut blocks = Blocks::clone(&self.now.blocks);
+        for (slot, (block, goes_on)) in new.iter().zip(made) {
+            blocks.insert(*slot, Arc::new(block));
+            if goes_on {
+                unsure.push(*slot);
+            }
+        }
+        // each went on from what was there before, so where two of them meet the first one says how it is
+        for slot in unsure {
+            let mut block = Block::clone(&blocks[&slot]);
+            for i in border() {
+                let p = slot.corner(i);
+                let others = std::iter::once(Slot::of(p, slot.fine)).chain(touching(p, slot.fine));
+                let first = others.filter(|o| blocks.contains_key(o)).min().unwrap_or(slot);
+                if first != slot {
+                    let from = blocks[&first].clone();
+                    let j = (0..3).fold(0, |j, k| {
+                        8 * j + ((p[k] - first.low()[k]) / slot.cell()).round() as usize
+                    });
+                    block.take(i, &from, j);
+                }
+            }
+            blocks.insert(slot, Arc::new(block));
+        }
+        self.now = Now::new(&self.now.ground, &Arc::new(blocks));
+        Ok(())
+    }
+
+    /// The planes that the surface under each dab lies about in.
+    fn find_planes(&self, slots: &[Slot], all: &mut [Press]) -> Result<()> {
+        const NEAR: f64 = 1.5; // cells
+        let kept = |press: &Press| self.copies.get(&press.dab.copy).and_then(|c| c.2);
+        if self.rule.keep_plane && all.iter().all(|p| kept(p).is_some()) {
+            for press in all {
+                press.plane = kept(press).expect("just seen");
+            }
+            return Ok(());
+        }
+        let (now, slots, of): (_, Arc<[Slot]>, Arc<[Press]>) = (self.now.clone(), slots.into(), all.to_vec().into());
+        let sums = self.job.share(slots.len(), move |i| {
+            let slot = slots[i];
+            let own = &now.blocks[&slot].now;
+            let around = now.around(slot, &|b| &b.now);
+            let mut sums = vec![[0f64; 7]; of.len()];
+            for j in (0..MANY).filter(|j| f64::from(own[*j]).abs() < NEAR * slot.cell()) {
+                let p = slot.corner(j);
+                let slope = around.slope(own, j, slot.cell());
+                // a corner counts less and less the farther it is, so the plane doesn't jump when the brush goes on
+                let near = 1.0 - f64::from(own[j]).abs() / (NEAR * slot.cell());
+                let on = sub(p, scale(slope, f64::from(own[j]) / dot(slope, slope).max(0.25)));
+                for (press, sum) in of.iter().zip(&mut sums) {
+                    let by = near * press.dab.reaches(on) * press.dab.faces(slope);
+                    for k in 0..3 {
+                        sum[k] += by * on[k];
+                        sum[3 + k] += by * slope[k];
+                    }
+                    sum[6] += by;
+                }
+            }
+            Ok(sums)
+        })?;
+        for (n, press) in all.iter_mut().enumerate() {
+            let mut sum = [0f64; 7];
+            for one in &sums {
+                (0..7).for_each(|k| sum[k] += one[n][k]);
+            }
+            let out = [sum[3], sum[4], sum[5]];
+            if sum[6] > 0.0 && long(out) > 0.1 * sum[6] {
+                press.plane = Plane {
+                    at: [sum[0], sum[1], sum[2]].map(|x| x / sum[6]),
+                    out: scale(out, 1.0 / long(out)),
+                };
+            }
+            let by = self.rule.sign * self.rule.plane_offset * press.dab.radius * press.longest();
+            press.plane.at = add(press.plane.at, scale(press.plane.out, by));
+        }
+        Ok(())
+    }
+
+    /// Presses all of these tiles at once: each sees the others as they were before.
+    fn each(&mut self, slots: &[Slot], all: &Arc<Vec<Press>>, parts: &[f64]) -> Result<()> {
+        let (now, rule, all) = (self.now.clone(), self.rule.clone(), all.clone());
+        let slots: Arc<[Slot]> = slots.into();
+        let of = slots.clone();
+        let parts = parts.to_vec();
+        let made = self.job.share(slots.len(), move |i| {
+            let slot = of[i];
+            let own = now.blocks[&slot].clone();
+            let mut block = Block::clone(&own);
+            let mut site = Site {
+                slot,
+                around: now.around(slot, &|b| &b.now),
+                probe: now.ground.below.probe(),
+                block: &mut block,
+                own: &own,
+                now: &now,
+                all: &all,
+                parts: &parts,
+                weights: vec![0.0; all.len()],
+            };
+            let mut new = own.now.clone();
+            for (i, new) in new.iter_mut().enumerate() {
+                if site.reached(&rule, i) {
+                    *new = rule.press(&mut site, i);
+                }
+            }
+            site.probe.check()?;
+            block.now = new;
+            Ok(block)
+        })?;
+        self.now.put(slots.iter().copied().zip(made));
+        Ok(())
+    }
+
+    /// What was under the first dab goes to the last one. It is done anew from the start each time, so the hand can go back.
+    fn grab(&mut self, through: Option<[P3; 2]>) -> Result<()> {
+        let mut pulls = vec![];
+        let mut copies: Vec<_> = self.copies.values().cloned().collect();
+        copies.sort_by_key(|(first, ..)| first.copy);
+        for (first, last, _) in copies {
+            let way = sub(last.at, first.at);
+            if way == [0.0; 3] {
+                continue;
+            }
+            let mut press = Press::new(first, way, through);
+            for k in 0..3 {
+                press.reach[0][k] += way[k].min(0.0);
+                press.reach[1][k] += way[k].max(0.0);
+            }
+            press.goes = [press.dab.at, add(press.dab.at, way)];
+            pulls.push(press);
+        }
+        self.now = Now::new(&self.began, &Arc::default());
+        self.reached.clear();
+        let mut slots = vec![];
+        for press in &pulls {
+            self.slots_of(press, &mut slots)?;
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        let (now, of, pulls): (_, Arc<[Slot]>, _) = (self.now.clone(), slots.clone().into(), Arc::new(pulls));
+        let made = self.job.share(slots.len(), move |i| {
+            let (slot, ground) = (of[i], &now.ground);
+            let mut probe = ground.below.probe();
+            let has = ground.clay.get(slot).is_some();
+            if !has {
+                // a look at some places says whether the surface went through here, or does now
+                let half = 0.5 * 3f64.sqrt() * slot.size();
+                let mut look = |p: P3| {
+                    let (was, is) = (probe.value(p), ground.value(&mut probe, pulled(&pulls, p)));
+                    was * is <= 0.0 || was != is && was.abs().min(is.abs()) <= half
+                };
+                let corner = |i: usize| slot.corner([0, 7, 56, 63, 448, 455, 504, 511][i]);
+                if !look(slot.middle()) && !(0..8).any(|i| look(corner(i))) {
+                    return Ok(None);
+                }
+            }
+            let (mut block, _) = Block::new(&now, slot, &mut probe, false);
+            for (i, now) in block.now.iter_mut().enumerate() {
+                let p = slot.corner(i);
+                let from = pulled(&pulls, p);
+                if from != p {
+                    *now = ground.value(&mut probe, from) as f32;
+                }
+            }
+            probe.check()?;
+            Ok((has || block.now[..] != block.start[..]).then_some(block))
+        })?;
+        let made = slots.into_iter().zip(made);
+        let blocks = made.filter_map(|(slot, block)| Some((slot, Arc::new(block?))));
+        self.now = Now::new(&self.now.ground, &Arc::new(blocks.collect()));
+        Ok(())
+    }
+}
+
+/// Where that came from which was pulled here. A long pull is done in steps so short that nothing folds over itself: in each, a
+/// place goes along by how much of the brush reaches where it was, and the brush goes along whole.
+fn pulled(pulls: &[Press], p: P3) -> P3 {
+    let mut whole = [0.0; 3];
+    let (mut most, mut sum) = (0f64, 0f64);
+    for press in pulls {
+        let far = long(way(&press.dab.frame, press.step)) / press.dab.radius;
+        let steps = (far / 0.2).ceil().max(1.0);
+        let step = scale(press.step, 1.0 / steps);
+        let strength = press.dab.strength;
+        let mut at = p;
+        for k in (0..steps as u32).rev() {
+            // the brush as it stood at the beginning of this step
+            let stood = scale(step, f64::from(k));
+            let reaches = |x: P3| strength * press.dab.reaches(sub(x, stood));
+            let mut from = at;
+            for _ in 0..12 {
+                let next = sub(at, scale(step, reaches(from)));
+                let still = next == from;
+                from = next;
+                if still {
+                    break;
+                }
+            }
+            at = from;
+        }
+        let by = sub(at, p);
+        let far = long(by);
+        whole = add(whole, scale(by, far));
+        (most, sum) = (most.max(far), sum + far);
+    }
+    // where two copies meet, as much as the stronger one, in between their ways
+    if sum > 0.0 { add(p, scale(whole, 1.0 / sum)) } else { p }
+}
+
+/// What a rule sees of the tile it works on.
+struct Site<'a> {
+    slot: Slot,
+    now: &'a Now,
+    own: &'a Block,
+    block: &'a mut Block,
+    around: Around,
+    probe: Probe<'a>,
+    all: &'a [Press],
+    /// How far each dab goes toward what it is after.
+    parts: &'a [f64],
+    /// How much of each dab reaches the place.
+    weights: Vec<f64>,
+}
+
+impl Site<'_> {
+    /// Whether any dab reaches a corner. Works out by how much.
+    fn reached(&mut self, rule: &Rule, i: usize) -> bool {
+        let p = self.slot.corner(i);
+        let mut slope = None;
+        let mut any = false;
+        for (press, weight) in self.all.iter().zip(&mut self.weights) {
+            *weight = rule.reach(press, p);
+            if *weight > 0.0 {
+                let slope = slope.get_or_insert_with(|| self.around.slope(&self.own.now, i, self.slot.cell()));
+                *weight *= press.dab.faces(*slope);
+            }
+            any |= *weight > 0.0;
+        }
+        any
+    }
+
+    /// The dab that reaches a place the most.
+    fn most(&self) -> usize {
+        let all = self.weights.iter().enumerate();
+        let best = all.fold((0, 0.0), |best, (i, w)| if *w > best.1 { (i, *w) } else { best });
+        best.0
+    }
+
+    fn slope(&self, i: usize) -> P3 {
+        self.around.slope(&self.own.now, i, self.slot.cell())
+    }
+}
+
+impl Rule {
+    /// The new value of a corner under a dab.
+    fn press(&self, site: &mut Site, i: usize) -> f32 {
+        let most = site.most();
+        let press = &{ site.all }[most];
+        let (dab, weight, part) = (&press.dab, site.weights[most], site.parts[most]);
+        let old = f64::from(site.own.now[i]);
+        let p = site.slot.corner(i);
+        // what adds up goes by how much was laid here before
+        let before = f64::from(site.own.laid[i]);
+        let mut laid = self.quick() * weight * dab.strength * dab.flow * dab.share;
+        if !self.build_up {
+            laid = laid.min(dab.strength * weight - before).max(0.0);
+        }
+        let high = self.sign * self.height * dab.radius;
+        let lays = |site: &mut Site| site.block.laid[i] = (before + laid) as f32;
+        let up = |slope: P3| way(&press.slope, slope);
+        let new = match self.does {
+            Does::Draw => {
+                lays(site);
+                old - laid * high * up(site.slope(i))[2]
+            }
+            Does::Inflate => {
+                lays(site);
+                old - laid * high * long(up(site.slope(i)))
+            }
+            Does::Clay => {
+                lays(site);
+                let level = press.plane.over(p) - laid * high * press.longest();
+                let gets = laid * high * up(site.slope(i))[2];
+                // hollows fill sooner than the rest rises
+                let hollow = if self.sign > 0.0 {
+                    (old - level).max(0.0)
+                } else {
+                    (old - level).min(0.0)
+                };
+                // by the square: this goes on anew with each dab, and a brush with a steep rim would leave each rim
+                old - gets - 0.5 * weight * weight * part * hollow
+            }
+            Does::Flatten => old + weight * part * (press.plane.over(p) - old),
+            Does::Fill | Does::Scrape => {
+                let to = press.plane.over(p) - old;
+                let fills = (self.does == Does::Fill) == (self.sign > 0.0);
+                old + weight * part * if fills { to.min(0.0) } else { to.max(0.0) }
+            }
+            Does::Erase => old + weight * part * (f64::from(site.own.base[i]) - old),
+            Does::Crease | Does::Pinch | Does::Nudge | Does::SnakeHook | Does::Twist => {
+                return self.moves(site, i, laid);
+            }
+            Does::Smooth | Does::Grab => old, // they go another way
+        };
+        new as f32
+    }
+
+    /// Where that comes from which a dab moves here, and what is there.
+    fn moves(&self, site: &mut Site, i: usize, laid: f64) -> f32 {
+        let p = site.slot.corner(i);
+        let (mut by, mut sum) = ([0.0; 3], 0f64);
+        for (press, weight) in site.all.iter().zip(&site.weights).filter(|(_, w)| **w > 0.0) {
+            let dab = &press.dab;
+            let [x, y, _] = way(&dab.frame, sub(p, dab.at));
+            let share = self.quick() * weight * dab.strength * dab.flow * dab.share;
+            let step = match self.does {
+                Does::Crease => press.there([x, y, 0.0].map(|x| x * self.pinch * share)),
+                Does::Pinch => press.there([x, y, 0.0].map(|x| x * self.sign * share)),
+                Does::Nudge | Does::SnakeHook => scale(press.step, -weight * dab.strength),
+                Does::Twist => press.there([y, -x, 0.0].map(|x| x * self.sign * share)),
+                _ => [0.0; 3],
+            };
+            by = add(by, scale(step, *weight));
+            sum += weight;
+        }
+        // where copies meet, in between their ways
+        let by = scale(by, 1.0 / sum);
+        let from = add(p, by);
+        // the ways of this stroke so far, read where this one comes from
+        let way_so_far = add(by, site.now.way_at(site.slot.fine, from));
+        site.block.moved[i] = way_so_far.map(|x| x as f32);
+        let mut value = site.now.ground.value(&mut site.probe, add(p, way_so_far));
+        if self.does == Does::Crease {
+            let press = &{ site.all }[site.most()];
+            let high = -self.sign * self.height * press.dab.radius;
+            let added = f64::from(site.own.added[i]) - laid * high * way(&press.slope, site.slope(i))[2];
+            site.block.added[i] = added as f32;
+            site.block.laid[i] += laid as f32;
+            value += added;
+        }
+        value as f32
+    }
+}
+
+impl Now {
+    /// The way to where that came from which a brush brought to a place.
+    fn way_at(&self, fine: i32, p: P3) -> P3 {
+        let slot = Slot::of(p, fine);
+        let Some(block) = self.blocks.get(&slot) else {
+            return [0.0; 3];
+        };
+        let low = slot.low();
+        let on = std::array::from_fn(|k| ((p[k] - low[k]) / slot.cell()).clamp(0.0, 7.0));
+        std::array::from_fn(|k| between(on, |i| f64::from(block.moved[i][k])))
+    }
+}
+
+impl Block {
+    /// As it is when the stroke begins, or comes here. Says whether something beside it went on into it.
+    fn new(now: &Now, slot: Slot, probe: &mut Probe, moves: bool) -> (Block, bool) {
+        let base: Arc<[f32]> = (0..MANY).map(|i| probe.value(slot.corner(i)) as f32).collect();
+        let none = || vec![0f32; if moves { MANY } else { 0 }];
+        let mut block = Block {
+            start: base.clone(),
+            now: base.to_vec(),
+            base,
+            laid: vec![0.0; MANY],
+            moved: vec![[0.0; 3]; if moves { MANY } else { 0 }],
+            added: none(),
+        };
+        if let Some(tile) = now.ground.clay.get(slot) {
+            let weights = tile.weights();
+            let value = |i: usize| {
+                let left = weights.map_or(1.0, |w| 1.0 - f64::from(w[i]) / f64::from(orrastra_field::Tile::ALL));
+                (left * f64::from(block.base[i]) + f64::from(tile.corners()[i])) as f32
+            };
+            block.start = (0..MANY).map(value).collect();
+            block.now = block.start.to_vec();
+            return (block, false);
+        }
+        // Beside what strokes left, the shape below says nothing of the surface that is there now. How far that is from it goes on
+        // from the border, from the nearest the most.
+        let mut known = vec![];
+        for i in border() {
+            let p = slot.corner(i);
+            let base = f64::from(block.base[i]);
+            if let Some(is) = now.worked(p, &|b| &b.now) {
+                let was = now.worked(p, &|b| &b.start).unwrap_or(is);
+                let laid = now.worked(p, &|b| &b.laid).unwrap_or_default();
+                known.push((i, [was - base, is - base, laid]));
+            } else if now.ground.over(p).is_some() {
+                let by = now.ground.value(probe, p) - base;
+                known.push((i, [by, by, 0.0]));
+            }
+        }
+        if known.iter().all(|(_, all)| *all == [0.0; 3]) {
+            return (block, false);
+        }
+        let places: Vec<P3> = (0..MANY).map(|i| crate::blocks::on(i).map(|x| x as f64)).collect();
+        let mut start = block.start.to_vec();
+        for i in 0..MANY {
+            let (mut sum, mut all) = ([0.0; 3], 0.0);
+            for (j, values) in &known {
+                let to = sub(places[i], places[*j]);
+                let near = 1.0 / dot(to, to).max(1e-6).powi(2);
+                (0..3).for_each(|k| sum[k] += near * values[k]);
+                all += near;
+            }
+            let [was, is, laid] = sum.map(|x| (x / all) as f32);
+            start[i] += was;
+            block.now[i] += is;
+            block.laid[i] = laid;
+        }
+        block.start = start.into();
+        (block, true)
+    }
+
+    /// Has the same at one of its corners as another at one of its own.
+    fn take(&mut self, i: usize, other: &Block, j: usize) {
+        let mut start = self.start.to_vec();
+        start[i] = other.start[j];
+        self.start = start.into();
+        self.now[i] = other.now[j];
+        self.laid[i] = other.laid[j];
+        if !self.moved.is_empty() {
+            self.moved[i] = other.moved[j];
+            self.added[i] = other.added[j];
+        }
+    }
+}

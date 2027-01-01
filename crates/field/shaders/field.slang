@@ -80,7 +80,7 @@ float solid<let BEVELS: int>(Field f, Step* s, float3 p, float deep = FAR)
         else if (sides != DRAWN) v = regular(l.xy, sides, s.half_x, s.half_y, s.corner);
         else if (points[0].z > 0.0) v = drawn_near(l.xy, (float4*)f.steps + uint(points[0].z)) - s.corner;
         else v = drawn(l.xy, points, uint(s.half_y)) - s.corner;
-        if (s.wall > 0.0) v = abs(v) - 0.5 * s.wall;
+        if (s.wall > 0.0) v = max(v, -v - s.wall);
         v = both(v, s.low - l.z, s.low_edge, (s.bits & FLAT_LOW) != 0);
         v = both(v, l.z - s.high, s.high_edge, (s.bits & FLAT_HIGH) != 0);
     }

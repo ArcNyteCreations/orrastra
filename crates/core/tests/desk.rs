@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, Script, State, Where, change, command, commands, search};
 use orrastra_nodes::{Anchor, Time, places};
-use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
+use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, minus, turned};
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
     all.into_iter().map(|(n, v)| (n.into(), v)).collect()
@@ -109,6 +109,15 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("rotate", by([0.0, 0.0, 45.0].into())),
         ("scale", by([2.0, 2.0, 2.0].into())),
         ("rename", args([("label", "Pipe".into())])),
+        (
+            "lay_on",
+            args([
+                ("my_side", Value::List(vec![1.0.into(); 9].into())),
+                ("its_side", Value::List(vec![(-1.0).into(); 9].into())),
+            ]),
+        ),
+        ("rename_many", args([("find", "Pipe".into()), ("behind", "s".into())])),
+        ("rename_many", args([("new_name", "Pipe".into())])),
         ("set_object_param", of("Pipe", "rotation_mode", "QUATERNION".into())),
         ("new_material", args([("stuff", "oak".into())])),
         (
@@ -221,6 +230,22 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
+        ("add_paint_layer", args([])),
+        ("show_paint", args([])),
+        ("remove_paint", args([])),
+        ("turn_towards", args([("at", [3.0, 4.0, 5.0].into())])),
+        ("randomize", args([])),
+        ("match_active", args([])),
+        (
+            "paste_place",
+            args([(
+                "piece",
+                "Matrix(((1, 0, 0, 2), (0, 1, 0, 3), (0, 0, 1, 4), (0, 0, 0, 1)))".into(),
+            )]),
+        ),
+        ("mirror", args([("copy", true.into())])),
+        ("move", by([1.0, 0.0, 0.0].into())),
+        ("repeat_copy", args([("count", 2.into())])),
         ("group", args([("label", "Shelf".into())])),
         ("new_collection", args([("label", "Hall".into())])),
         ("new_collection", args([])),
@@ -361,6 +386,17 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("unlock_all", args([])),
         ("select", objects("Cone,Torus")),
         ("join", args([])),
+        ("separate_joined", args([])),
+        (
+            "separate_boxes",
+            args([
+                ("objects", "Torus".into()),
+                (
+                    "pieces",
+                    Value::read("[[[[-1, 0, 0, 2, 9, 9, 0, 0, 0]], [[1, 0, 0, 2, 9, 9, 0, 0, 0]]]]").unwrap(),
+                ),
+            ]),
+        ),
         ("delete", args([])),
         ("delete_hierarchy", objects("Capsule")),
         ("set_unloaded", objects("Sphere")),
@@ -582,8 +618,10 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
                 ("location", [0.0, 0.0, 50.0].into()),
                 ("size", [200.0, 200.0].into()),
                 ("until", "through".into()),
+                ("mode", "extract".into()),
             ]),
         ),
+        ("piece_of_cut", args([])),
         // the box is given two steps, which change places, are done again and for another, and go
         ("add_object", args([("type", "field_box".into())])),
         ("rename", args([("label", "Other Plate".into())])),
@@ -673,6 +711,191 @@ fn commands_can_be_written_down_and_done_again() {
     for c in commands().iter().filter(|c| matches!(c.run, Run::Change(_))) {
         assert!(all.iter().any(|(id, _)| *id == c.id), "{} is not in this test", c.id);
     }
+}
+
+/// A side of one thing on a side of another, in a family that is turned and sized: the spots meet and the sides face each other.
+#[test]
+fn a_side_is_laid_on_another() {
+    let mut edit = Edit::new(State::default());
+    for (name, turn) in [
+        ("Shelf", [10.0, 20.0, 30.0]),
+        ("Box", [-35.0, 5.0, 80.0]),
+        ("Lid", [0.0; 3]),
+    ] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+        go(&mut edit, "scale", args([("by", [1.0, 0.5, 2.0].into())]));
+        go(&mut edit, "rotate", args([("by", turn.into())]));
+        go(&mut edit, "move", args([("by", [3.0, turn[0], 1.0].into())]));
+    }
+    go(
+        &mut edit,
+        "parent",
+        args([("objects", "Lid".into()), ("to", "Box".into())]),
+    );
+    // a spot on the side of a cube that looks along X, the way out of it and the way of an edge
+    let side = |edit: &Edit, name: &str| -> [V3; 3] {
+        let all = corners(&edit.state, name);
+        let of = |i: usize| all[i];
+        let mid = |a: V3, b: V3| std::array::from_fn(|k| (a[k] + b[k]) / 2.0);
+        // the corners count up along X, then Y, then Z
+        [mid(of(1), of(7)), minus(of(1), of(0)), minus(of(3), of(1))]
+    };
+    let nine = |side: [V3; 3]| Value::List(side.concat().into_iter().map(Value::from).collect());
+    let length = |v: V3| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let angle = |a: V3, b: V3| (0..3).map(|k| a[k] * b[k]).sum::<f64>() / length(a) / length(b);
+    for (flush, edges, gap) in [(false, false, 0.0), (false, true, 0.0), (true, true, 0.25)] {
+        let its = side(&edit, "Shelf");
+        let input = args([
+            ("objects", "Box".into()),
+            ("my_side", nine(side(&edit, "Box"))),
+            ("its_side", nine(its)),
+            ("flush", flush.into()),
+            ("edges", edges.into()),
+            ("gap", gap.into()),
+        ]);
+        let lid = length(minus(corners(&edit.state, "Lid")[0], corners(&edit.state, "Box")[0]));
+        go(&mut edit, "lay_on", input);
+        let mine = side(&edit, "Box");
+        assert!((length(minus(mine[0], its[0])) - gap).abs() < 1e-9);
+        assert!((angle(mine[1], its[1]) - if flush { 1.0 } else { -1.0 }).abs() < 1e-9);
+        if edges {
+            assert!(angle(mine[2], its[2]).abs() > 1.0 - 1e-9);
+        }
+        // what hangs on it comes along
+        let now = length(minus(corners(&edit.state, "Lid")[0], corners(&edit.state, "Box")[0]));
+        assert!((now - lid).abs() < 1e-9);
+    }
+    // both look the same way, but for what rounding or a click leaves: half round, about an edge, so what was in line stays in line
+    for off in [0.0, 1e-12, 1e-9, 1e-5] {
+        let mut edit = Edit::new(State::default());
+        for (name, x) in [("Shelf", 0.0), ("Box", 7.0)] {
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "rename", args([("label", name.into())]));
+            go(&mut edit, "rotate", args([("by", [12.0, 20.0, 35.0].into())]));
+            go(&mut edit, "move", args([("by", [x, 1.0, 2.0].into())]));
+        }
+        let (its, mut mine) = (side(&edit, "Shelf"), side(&edit, "Box"));
+        mine[1][1] += off;
+        let input = args([
+            ("objects", "Box".into()),
+            ("my_side", nine(mine)),
+            ("its_side", nine(its)),
+        ]);
+        go(&mut edit, "lay_on", input);
+        let now = side(&edit, "Box");
+        assert!(length(minus(now[0], its[0])) < 1e-9);
+        let tilt = length(orrastra_scene::across(now[1], its[1])) / length(now[1]) / length(its[1]);
+        assert!(tilt < 1.1 * off + 1e-10, "{off}: {tilt}");
+        assert!(angle(now[2], its[2]).abs() > 1.0 - 1e-9, "{off}: {now:?}");
+    }
+}
+
+/// A constraint is turned off and the object stays where that had it; turned on again it is ruled by it as before.
+#[test]
+fn a_constraint_goes_off_without_a_jump() {
+    let mut edit = Edit::new(State::default());
+    for (name, x) in [("Lamp", 0.0), ("Hook", 4.0)] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+        go(&mut edit, "rotate", args([("by", [0.0, 20.0, x].into())]));
+        go(&mut edit, "move", args([("by", [x, 1.0, 2.0].into())]));
+    }
+    go(&mut edit, "select", args([("objects", "Lamp".into())]));
+    let follows = args([("type", "copy_location".into()), ("to", "Hook".into())]);
+    go(&mut edit, "add_constraint", follows);
+    let held = corners(&edit.state, "Lamp");
+    go(&mut edit, "mute_constraint", args([("stay", true.into())]));
+    assert!(same_place(&corners(&edit.state, "Lamp"), &held));
+    go(&mut edit, "move", args([("by", [0.0, 0.0, 5.0].into())]));
+    assert!(!same_place(&corners(&edit.state, "Lamp"), &held));
+    go(&mut edit, "mute_constraint", args([]));
+    assert!(same_place(&corners(&edit.state, "Lamp"), &held));
+}
+
+/// Rules for many names at once, also when they trade places, and none is there twice.
+#[test]
+fn many_get_new_names_by_a_rule() {
+    let mut edit = Edit::new(State::default());
+    for name in ["Leg_01", "Leg_02", "leg.007"] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+    }
+    let ids: Vec<Name> = ["Leg_01", "Leg_02", "leg.007"]
+        .map(|l| edit.state.scene.called(l).next().unwrap().clone())
+        .into();
+    let labels = |edit: &Edit| -> Vec<String> { ids.iter().map(|id| edit.state.scene.label(id).to_string()).collect() };
+    let mut rename = |rules: Vec<(&str, Value)>| {
+        let all = [("all", true.into())].into_iter().chain(rules);
+        let all: Args = all.map(|(k, v)| (Name::from(k), v)).collect();
+        go(&mut edit, "rename_many", all);
+        labels(&edit)
+    };
+    let found = rename(vec![("find", "leg".into()), ("replace", "Foot $1".into())]);
+    assert_eq!(found, ["Foot $1_01", "Foot $1_02", "Foot $1.007"]);
+    let turned = [
+        ("find", r"foot \$1.0*(\d+)".into()),
+        ("replace", "$1 of table".into()),
+        ("pattern", true.into()),
+        ("letters", "TITLE".into()),
+    ];
+    assert_eq!(rename(turned.into()), ["1 Of Table", "2 Of Table", "7 Of Table"]);
+    // each gets the name another has now
+    let trade = [
+        ("new_name", "Of Table".into()),
+        ("number_all", true.into()),
+        ("first_number", 9i64.into()),
+    ];
+    assert_eq!(rename(trade.into()), ["Of Table 09", "Of Table 10", "Of Table 11"]);
+    let trade = [
+        ("new_name", "Of Table".into()),
+        ("number_all", true.into()),
+        ("first_number", 10i64.into()),
+    ];
+    assert_eq!(rename(trade.into()), ["Of Table 10", "Of Table 11", "Of Table 12"]);
+    let ends = [
+        ("strip", "NUMBER".into()),
+        ("in_front", "Old ".into()),
+        ("behind", "!".into()),
+    ];
+    let ends = rename(ends.into());
+    assert_eq!(ends[0], "Old Of Table!");
+    assert!(ends[1] != ends[0] && ends[2] != ends[1], "{ends:?}");
+    for (find, says) in [("(", "pattern"), (".*", "Nothing would be left")] {
+        let rule = args([("all", true.into()), ("find", find.into()), ("pattern", true.into())]);
+        let why = refused(&mut edit, "rename_many", rule);
+        assert!(why.contains(says), "{why}");
+    }
+}
+
+/// What goes along is copied too when asked, and among the copies it is as among the originals. Deleting says who went by it.
+#[test]
+fn a_family_is_copied_whole_and_nobody_is_left_without_a_word() {
+    let desk = Desk::open(|| {});
+    for name in ["Hand", "Arm", "Eye"] {
+        desk.run("add_cube", []);
+        desk.run("rename", [("label", name.into())]);
+    }
+    desk.run("parent", [("objects", "Hand".into()), ("to", "Arm".into())]);
+    desk.run("add_constraint", [("type", "track_to".into()), ("to", "Arm".into())]);
+    desk.run("duplicate", [("objects", "Arm".into()), ("children", true.into())]);
+    let now = until(&desk, |n| n.scene.objects().len() == 5);
+    let parent = |state: &State, label: &str| {
+        let id = state.scene.called(label).next().unwrap();
+        state
+            .scene
+            .objects()
+            .get(id)
+            .unwrap()
+            .parent()
+            .map(|p| state.scene.label(p).to_string())
+    };
+    assert_eq!(parent(&now, "Hand.001").as_deref(), Some("Arm.001"));
+    desk.run("delete", [("objects", "Arm".into())]);
+    let now = until(&desk, |n| n.scene.objects().len() == 4);
+    assert!(parent(&now, "Hand").is_none());
+    let said = desk.messages();
+    assert!(said.iter().any(|m| m.text.contains("Eye has a constraint")), "{said:?}");
 }
 
 /// What the journal rests on: whatever a command does is noted, and can be done and taken back from what was noted.
@@ -796,6 +1019,478 @@ fn an_origin_goes_where_the_hand_puts_it() {
     let side = [("x", "HIGH".into()), ("y", "LOW".into()), ("z", "HIGH".into())];
     go(&mut edit, "origin_to_side", args(side));
     assert!(shape.iter().any(|corner| far(stands(&edit).0, *corner) < 1e-9));
+}
+
+/// Ten copies in the same step stand in equal steps, also where a step turns and sizes, in a slanted family. So do as many at once,
+/// and those between.
+#[test]
+fn copies_go_on_in_equal_steps() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", []);
+    desk.run("scale", [("by", [1.0, 3.0, 0.5].into())]);
+    desk.run("rotate", [("by", [20.0, 30.0, 40.0].into())]);
+    desk.run("add_cube", []);
+    desk.run("select", [("objects", "Cube.001, Cube".into())]);
+    desk.run("parent", []);
+    desk.run("select", [("objects", "Cube.001".into())]);
+    desk.run("duplicate_linked", []);
+    desk.run("move", [("by", [0.3, -0.1, 0.7].into())]);
+    desk.run(
+        "rotate",
+        [("by", [5.0, 0.0, 36.0].into()), ("about", [2.0, 1.0, 0.0].into())],
+    );
+    desk.run("scale", [("by", [1.1, 1.1, 1.1].into())]);
+    let last = |desk: &Desk| {
+        while desk.behind() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let now = desk.now();
+        world(&now.scene, &now.picked[0])
+    };
+    let first = world(
+        &until(&desk, |s| s.scene.objects().len() == 3).scene,
+        &id(&desk.now(), "Cube.001"),
+    );
+    let step = last(&desk).of(&first.back().unwrap());
+    let mut there = first;
+    let mut stood = vec![last(&desk)];
+    for i in 0..10 {
+        desk.run("repeat_last", []);
+        stood.push(last(&desk));
+        assert_eq!(desk.now().scene.objects().len(), 4 + i, "{:?}", desk.notice());
+    }
+    for now in &stood {
+        there = step.of(&there);
+        assert!(now.same(&there, 10.0), "{now:?} is not {there:?}");
+    }
+    // ten steps to undo, and then all at once
+    (0..10).for_each(|_| desk.run("undo", []));
+    until(&desk, |s| s.scene.objects().len() == 3);
+    desk.run("repeat_copy", [("count", 10.into())]);
+    assert!(last(&desk).same(&stood[10], 10.0));
+    desk.run("undo", []);
+    // four more between: five steps make the whole way
+    desk.run("repeat_copy", [("count", 4.into()), ("where", "BETWEEN".into())]);
+    assert!(last(&desk).same(&stood[0], 1.0));
+    let now = desk.now();
+    let mut all: Vec<Matrix> = (3..7)
+        .map(|i| world(&now.scene, &id(&now, &format!("Cube.{i:03}"))))
+        .collect();
+    all.push(stood[0]);
+    let small = all[0].of(&first.back().unwrap());
+    let mut there = first;
+    for now in &all {
+        there = small.of(&there);
+        assert!(now.same(&there, 10.0), "{now:?} is not {there:?}");
+    }
+}
+
+/// A ring closes without two in one place, a stair climbs, and numbers stay as they were typed.
+#[test]
+fn copies_make_a_row_a_ring_and_a_stair() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let start = edit.state.clone();
+    let places_of = |edit: &Edit| -> Vec<Matrix> {
+        let scene = &edit.state.scene;
+        let all = scene.objects().iter().map(|(id, _)| world(scene, id));
+        all.collect()
+    };
+    let row = args([
+        ("by", [6.0, 0.0, 0.0].into()),
+        ("count", 3.into()),
+        ("fill", true.into()),
+    ]);
+    go(&mut edit, "duplicate", row);
+    let mut xs: Vec<f64> = places_of(&edit).iter().map(|m| m.at[0]).collect();
+    xs.sort_by(f64::total_cmp);
+    assert_eq!(xs, [0.0, 2.0, 4.0, 6.0]);
+    let mut edit = Edit::new(start.clone());
+    let ring = args([
+        ("turn", [0.0, 0.0, 360.0].into()),
+        ("about", [3.0, 0.0, 0.0].into()),
+        ("by", [0.0, 0.0, 8.0].into()),
+        ("grow", [2.0, 1.0, 1.0].into()),
+        ("count", 7.into()),
+        ("fill", true.into()),
+    ]);
+    go(&mut edit, "duplicate_linked", ring);
+    let all = places_of(&edit);
+    assert_eq!(all.len(), 8);
+    let mut round: Vec<f64> = all
+        .iter()
+        .map(|m| m.at[1].atan2(m.at[0] - 3.0).to_degrees().rem_euclid(360.0))
+        .collect();
+    round.sort_by(f64::total_cmp);
+    assert!(
+        round
+            .iter()
+            .enumerate()
+            .all(|(i, a)| (a - 45.0 * i as f64).abs() < 1e-9),
+        "{round:?}"
+    );
+    let last = edit.object(&edit.state.picked[0]).unwrap().transform();
+    assert_eq!(last.rotation.degrees().1, [0.0, 0.0, 315.0]);
+    assert!((last.scale[0] - 2.0).abs() < 1e-12);
+    // a turn about two axes shared out ends where the whole turn does
+    let turns = |count: i64, fill: bool| {
+        let mut edit = Edit::new(start.clone());
+        let turn = ("turn", [90.0, 90.0, 0.0].into());
+        go(
+            &mut edit,
+            "duplicate",
+            args([turn, ("count", count.into()), ("fill", fill.into())]),
+        );
+        edit.object(&edit.state.picked[0]).unwrap().transform().rotation.turn()
+    };
+    let (once, shared) = (turns(1, false), turns(3, true));
+    assert!(
+        (0..9).all(|i| (once[i / 3][i % 3] - shared[i / 3][i % 3]).abs() < 1e-9),
+        "{shared:?}"
+    );
+    // along axes that turn with each copy, four times a quarter comes back to the original
+    let mut edit = Edit::new(start.clone());
+    let way = [("by", [1.0, 0.0, 0.0].into()), ("turn", [0.0, 0.0, 90.0].into())];
+    let [by, turn] = way;
+    go(
+        &mut edit,
+        "duplicate",
+        args([by, turn, ("orientation", "LOCAL".into()), ("count", 4i64.into())]),
+    );
+    let scene = &edit.state.scene;
+    let round: Vec<Matrix> = scene
+        .objects()
+        .in_order()
+        .iter()
+        .map(|(id, _)| world(scene, id))
+        .collect();
+    let steps: Vec<f64> = round.windows(2).map(|two| far(two[0].at, two[1].at)).collect();
+    assert!(steps.iter().all(|s| (s - 1.0).abs() < 1e-9), "{steps:?}");
+    assert!(far(round[0].at, round[4].at) < 1e-9, "{round:?}");
+    // no size and no picture without one
+    let why = refused(&mut edit, "duplicate", args([("grow", [0.0; 3].into())]));
+    assert!(why.contains("flat"), "{why}");
+}
+
+/// Across an axis every corner is on the other side as far away, turned and slanted things too, and twice is as before.
+#[test]
+fn a_mirror_shows_all_on_the_other_side() {
+    let mut edit = Edit::new(State::default());
+    for name in ["Top", "Leaf"] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+        go(&mut edit, "move", args([("by", [1.0, 0.5, 2.0].into())]));
+        go(&mut edit, "rotate", args([("by", [10.0, 20.0, 30.0].into())]));
+        go(&mut edit, "scale", args([("by", [1.0, 2.0, 0.4].into())]));
+    }
+    go(
+        &mut edit,
+        "parent",
+        args([("objects", "Leaf".into()), ("to", "Top".into())]),
+    );
+    let before = ["Top", "Leaf"].map(|o| corners(&edit.state, o));
+    let over = |p: &V3| [4.0 - p[0], p[1], p[2]];
+    let across = [("objects", "Leaf, Top".into()), ("about", [2.0, 0.0, 0.0].into())];
+    go(&mut edit, "mirror", args(across.clone()));
+    for (name, before) in ["Top", "Leaf"].iter().zip(&before) {
+        let there: Vec<V3> = before.iter().map(over).collect();
+        assert!(same_place(&corners(&edit.state, name), &there), "{name}");
+    }
+    go(&mut edit, "mirror", args(across));
+    for (name, before) in ["Top", "Leaf"].iter().zip(&before) {
+        assert!(same_place(&corners(&edit.state, name), before), "{name}");
+    }
+    // a straight one gets one size below zero and no rotation, whichever way it is mirrored
+    go(&mut edit, "add_cube", args([]));
+    for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
+        go(&mut edit, "mirror", args([("axis", axis.into())]));
+        let now = edit.object(&edit.state.picked[0]).unwrap().transform();
+        assert_eq!(now.rotation.degrees().1, [0.0; 3]);
+        assert!((0..3).all(|k| (now.scale[k] < 0.0) == (k <= i)), "{:?}", now.scale);
+    }
+    let many = edit.state.scene.objects().len();
+    go(&mut edit, "mirror", args([("copy", true.into())]));
+    assert_eq!(edit.state.scene.objects().len(), many + 1);
+}
+
+/// Apply Scale takes a mirror into a shape of more than one solid too. It once came out the wrong way round.
+#[test]
+fn a_mirror_goes_into_a_joined_shape() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "move", args([("by", [2.0, 3.0, 4.0].into())]));
+    go(&mut edit, "select_all", args([]));
+    go(&mut edit, "join", args([]));
+    let spans = |edit: &Edit| {
+        let scene = &edit.state.scene;
+        let (id, object) = scene.objects().iter().next().unwrap();
+        let (low, high) = scene.bounds(object.node().unwrap()).unwrap();
+        let ends = [low, high].map(|p| world(scene, id).point(p));
+        let edge = |pick: fn(f64, f64) -> f64| -> V3 { std::array::from_fn(|k| pick(ends[0][k], ends[1][k])) };
+        [edge(f64::min), edge(f64::max)]
+    };
+    for axis in ["X", "Y", "Z"] {
+        go(
+            &mut edit,
+            "mirror",
+            args([("axis", axis.into()), ("about", [0.0; 3].into())]),
+        );
+        let before = spans(&edit);
+        go(&mut edit, "apply_scale", args([]));
+        for (now, was) in spans(&edit).iter().zip(&before) {
+            assert!(far(*now, *was) < 1e-6, "{axis}: {now:?} was {was:?}");
+        }
+    }
+}
+
+/// The way an object's own axis points in the world.
+fn own_way(state: &State, object: &str, axis: usize) -> V3 {
+    let turn = world(&state.scene, &id(state, object)).apart().unwrap().0;
+    turn.map(|row| row[axis])
+}
+
+/// The front points at the place, and the object stands upright, whichever way it was turned before.
+#[test]
+fn things_turn_towards_a_place() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "move", args([("by", [3.0, 1.0, 0.5].into())]));
+    go(&mut edit, "rotate", args([("by", [30.0, 50.0, -70.0].into())]));
+    let at = world(&edit.state.scene, &edit.state.picked[0]).at;
+    let up = |by: V3| -> V3 { std::array::from_fn(|k| at[k] + by[k]) };
+    let point = |edit: &mut Edit, by: V3, front: &str| {
+        let to = [("at", up(by).into()), ("front", front.into())];
+        go(edit, "turn_towards", args(to));
+    };
+    point(&mut edit, [4.0, 0.0, 0.0], "AUTO");
+    assert!(far(own_way(&edit.state, "Cube", 1), [-1.0, 0.0, 0.0]) < 1e-9);
+    assert!(far(own_way(&edit.state, "Cube", 2), [0.0, 0.0, 1.0]) < 1e-9);
+    point(&mut edit, [0.0, 3.0, 4.0], "X");
+    assert!(far(own_way(&edit.state, "Cube", 0), [0.0, 0.6, 0.8]) < 1e-9);
+    assert!(far(own_way(&edit.state, "Cube", 2), [0.0, -0.8, 0.6]) < 1e-9);
+    point(&mut edit, [0.0, 0.0, -2.0], "-Z");
+    assert!(far(own_way(&edit.state, "Cube", 2), [0.0, 0.0, 1.0]) < 1e-9);
+    assert_eq!(world(&edit.state.scene, &edit.state.picked[0]).at, at);
+}
+
+/// A copied place is that of Blender, comes back exactly, also as seen from another object and mirrored.
+#[test]
+fn a_place_is_copied_and_put_on_another() {
+    let mut edit = Edit::new(State::default());
+    for label in ["A", "B", "C"] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", label.into())]));
+    }
+    for (label, by) in [("A", [1.0, 2.0, 3.0]), ("B", [-4.0, 5.0, 0.5])] {
+        go(&mut edit, "move", args([("objects", label.into()), ("by", by.into())]));
+        go(
+            &mut edit,
+            "rotate",
+            args([("objects", label.into()), ("by", by.map(|x| x * 20.0).into())]),
+        );
+        go(
+            &mut edit,
+            "scale",
+            args([("objects", label.into()), ("by", by.map(|x| x.abs() + 1.0).into())]),
+        );
+    }
+    let at = |edit: &Edit, label: &str| world(&edit.state.scene, &id(&edit.state, label));
+    let (a, b, c) = (at(&edit, "A"), at(&edit, "B"), at(&edit, "C"));
+    let row = |r: usize| format!("({}, {}, {}, {})", a.turn[r][0], a.turn[r][1], a.turn[r][2], a.at[r]);
+    let piece = format!(
+        "Matrix(({},\n        {},\n        {},\n        (0.0, 0.0, 0.0, 1.0)))",
+        row(0),
+        row(1),
+        row(2)
+    );
+    let paste = |more: &[(&'static str, Value)]| {
+        let all = [("objects", "C".into()), ("piece", piece.as_str().into())];
+        all.into_iter()
+            .chain(more.iter().cloned())
+            .map(|(name, value)| (name.into(), value))
+            .collect::<Args>()
+    };
+    go(
+        &mut edit,
+        "paste_place",
+        paste(&[("scale", false.into()), ("rotation", false.into())]),
+    );
+    assert_eq!((at(&edit, "C").at, at(&edit, "C").turn), (a.at, c.turn));
+    go(&mut edit, "paste_place", paste(&[("mirrored", "X".into())]));
+    let mirrored = at(&edit, "C");
+    assert!(far(mirrored.at, [-a.at[0], a.at[1], a.at[2]]) < 1e-9);
+    assert!((mirrored.turn[1][1] - a.turn[1][1]).abs() < 1e-9 && (mirrored.turn[0][1] + a.turn[0][1]).abs() < 1e-9);
+    go(&mut edit, "paste_place", paste(&[("beside", "B".into())]));
+    assert!(at(&edit, "C").same(&b.of(&a), 1.0));
+    go(
+        &mut edit,
+        "select",
+        args([("objects", "C,A".into()), ("how", "new".into())]),
+    );
+    go(&mut edit, "match_active", args([]));
+    assert!(at(&edit, "C").same(&a, 1.0));
+    let why = refused(&mut edit, "paste_place", args([("piece", "hello".into())]));
+    assert!(why.contains("Copy Place"), "{why}");
+}
+
+/// What is added goes where it was told, at its size, with the origin at its bottom if it should.
+#[test]
+fn a_new_thing_stands_as_it_was_told() {
+    let mut edit = Edit::new(State::default());
+    let how = [
+        ("location", [1.0, 2.0, 3.0].into()),
+        ("rotation", [90.0, 0.0, 0.0].into()),
+        ("size", [2.0, 1.0, 3.0].into()),
+        ("origin", "BOTTOM".into()),
+    ];
+    go(&mut edit, "add_cube", args(how));
+    let object = edit.object(&edit.state.picked[0]).unwrap().transform();
+    assert_eq!((object.location, object.scale), ([1.0, 2.0, 3.0], [1.0; 3]));
+    let all = corners(&edit.state, "Cube");
+    let ends = |k: usize| {
+        all.iter()
+            .fold([f64::MAX, f64::MIN], |[a, b], p| [a.min(p[k]), b.max(p[k])])
+    };
+    // lying on its back, its bottom looks along Y
+    let is = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-9;
+    assert!(
+        is(ends(0), [0.0, 2.0]) && is(ends(1), [-1.0, 2.0]) && is(ends(2), [2.5, 3.5]),
+        "{all:?}"
+    );
+}
+
+/// What was joined comes apart where it stood, with the cut that came later on each, and the origin where it was.
+#[test]
+fn what_was_joined_comes_apart_again() {
+    let mut edit = Edit::new(State::default());
+    for at in [[0.0; 3], [5.0, 0.0, 0.0], [0.0, 7.0, 0.0]] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "move", args([("by", at.into())]));
+        go(&mut edit, "rotate", args([("by", [0.0, 0.0, at[0] * 5.0].into())]));
+    }
+    let start = ["Cube", "Cube.001", "Cube.002"].map(|label| corners(&edit.state, label));
+    go(
+        &mut edit,
+        "select",
+        args([("objects", "Cube.001,Cube.002,Cube".into()), ("active", "Cube".into())]),
+    );
+    go(&mut edit, "join", args([]));
+    go(&mut edit, "add_sphere", args([]));
+    go(
+        &mut edit,
+        "select",
+        args([("objects", "Sphere,Cube".into()), ("how", "new".into())]),
+    );
+    go(&mut edit, "cut", args([]));
+    let origin = world(&edit.state.scene, &id(&edit.state, "Cube")).at;
+    go(&mut edit, "separate_joined", args([]));
+    let scene = &edit.state.scene;
+    assert_eq!((scene.objects().len(), edit.state.picked.len()), (3, 3));
+    for label in ["Cube", "Cube.001", "Cube.002"] {
+        let id = id(&edit.state, label);
+        assert_eq!(world(scene, &id).at, origin);
+        let node = scene
+            .nodes()
+            .get(scene.objects().get(&id).unwrap().node().unwrap())
+            .unwrap();
+        assert_eq!(node.setting("mode").and_then(Value::text), Some("subtract"));
+        // below the cut stands one of the three cubes
+        let all = corners(&edit.state, label);
+        assert!(start.iter().any(|was| same_place(was, &all)), "{label}: {all:?}");
+    }
+    let used = scene
+        .nodes()
+        .iter()
+        .filter(|(id, _)| scene.wires_out(id).next().is_none())
+        .count();
+    assert_eq!(used, 3, "nothing is left over");
+    let why = refused(&mut edit, "separate_joined", args([("objects", "Cube".into())]));
+    assert!(why.contains("Loose Pieces"), "{why}");
+}
+
+/// The same number gives the same result, and nothing goes further than was said.
+#[test]
+fn chance_is_the_same_each_time_and_keeps_its_limits() {
+    let made = |seed: f64| {
+        let mut edit = Edit::new(State::default());
+        for _ in 0..20 {
+            go(&mut edit, "add_cube", args([]));
+        }
+        go(&mut edit, "select_all", args([]));
+        let was = world(&edit.state.scene, &edit.state.picked[0]).at;
+        let how = [
+            ("location", [1.0, 2.0, 0.0].into()),
+            ("rotation", [0.0, 0.0, 40.0].into()),
+            ("scale", [2.0; 3].into()),
+            ("seed", seed.into()),
+        ];
+        go(&mut edit, "randomize", args(how));
+        let all = edit.state.picked.iter().map(|id| {
+            let place = world(&edit.state.scene, id);
+            let (_, scale, _) = place.apart().unwrap();
+            assert!((0..3).all(|k| (place.at[k] - was[k]).abs() <= [1.0, 2.0, 0.0][k] + 1e-9));
+            assert!(scale[0] >= 0.5 && scale[0] <= 2.0 && (scale[0] - scale[2]).abs() < 1e-9);
+            place.at
+        });
+        all.collect::<Vec<_>>()
+    };
+    let one = made(7.0);
+    assert_eq!(one, made(7.0));
+    assert_ne!(one, made(8.0));
+    assert!(one.iter().zip(&one[1..]).all(|(a, b)| a != b));
+}
+
+/// Only Places spreads a group and turns none of it; Leave Children moves a parent out from under what hangs on it.
+#[test]
+fn a_group_can_change_only_its_places_and_a_parent_only_itself() {
+    let mut edit = Edit::new(State::default());
+    for (label, at) in [("A", [2.0, 0.0, 0.0]), ("B", [4.0, 0.0, 0.0])] {
+        go(&mut edit, "add_empty", args([]));
+        go(&mut edit, "rename", args([("label", label.into())]));
+        go(&mut edit, "move", args([("by", at.into())]));
+    }
+    let at = |edit: &Edit, label: &str| world(&edit.state.scene, &id(&edit.state, label));
+    let both = |more: [(&'static str, Value); 2]| {
+        let all = [
+            ("objects", "A,B".into()),
+            ("about", [0.0; 3].into()),
+            ("only_places", true.into()),
+        ];
+        all.into_iter()
+            .chain(more)
+            .map(|(name, value)| (name.into(), value))
+            .collect::<Args>()
+    };
+    go(
+        &mut edit,
+        "rotate",
+        both([("by", [0.0, 0.0, 90.0].into()), ("orientation", "GLOBAL".into())]),
+    );
+    go(
+        &mut edit,
+        "scale",
+        both([("by", [1.0, 3.0, 1.0].into()), ("orientation", "GLOBAL".into())]),
+    );
+    for (label, y) in [("A", 6.0), ("B", 12.0)] {
+        let place = at(&edit, label);
+        assert!(far(place.at, [0.0, y, 0.0]) < 1e-9, "{place:?}");
+        assert_eq!(place.turn, Matrix::NONE.turn);
+    }
+    go(&mut edit, "parent", args([("objects", "B".into()), ("to", "A".into())]));
+    let (parent, child) = (at(&edit, "A"), at(&edit, "B"));
+    let one = |by: V3| {
+        args([
+            ("objects", "A".into()),
+            ("by", by.into()),
+            ("only_parents", true.into()),
+        ])
+    };
+    go(&mut edit, "move", one([1.0, 2.0, 3.0]));
+    go(&mut edit, "rotate", one([10.0, 20.0, 30.0]));
+    go(&mut edit, "scale", one([2.0, 0.5, -1.0]));
+    assert!(!at(&edit, "A").same(&parent, 1.0));
+    assert!(at(&edit, "B").same(&child, 1.0));
 }
 
 /// The corners of a cube in the world, whatever steps its shape has.
@@ -1274,6 +1969,75 @@ fn a_cut_is_drawn_in_the_world_and_belongs_to_each_object() {
     ]);
     go(&mut edit, "set_object_param", uneven);
     assert!(refused(&mut edit, "draw_cut", draw(&[one("Cube")])).contains("Apply > Scale"));
+}
+
+/// A slice is an object of its own, with its origin in its middle, and hangs on the same step: the gap is one number for both.
+#[test]
+fn a_piece_of_a_cut_is_an_object() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let cube = edit.state.active.clone().unwrap();
+    let place = [("location", [3.0, 0.0, 1.0]), ("rotation", [0.0, 0.0, 90.0])];
+    for (param, value) in place {
+        let to = [
+            ("object", Value::Text(cube.clone())),
+            ("param", param.into()),
+            ("value", value.into()),
+        ];
+        go(&mut edit, "set_object_param", args(to));
+    }
+    let slice = |mode: &str| {
+        args([
+            ("objects", Value::Text(cube.clone())),
+            ("location", [3.2, 0.0, 1.5].into()),
+            ("size", [0.2, 0.2].into()),
+            ("depth", 0.4.into()),
+            ("mode", mode.into()),
+        ])
+    };
+    go(&mut edit, "draw_cut", slice("slice"));
+    let piece = edit.state.active.clone().unwrap();
+    assert_eq!(
+        (edit.state.scene.label(&piece).to_string(), edit.state.picked.len()),
+        ("Cube Piece".into(), 1)
+    );
+    let one = edit.object(&piece).unwrap();
+    let at = world(&edit.state.scene, &piece).point(one.transform().origin);
+    assert!(
+        far(at, [3.2, 0.0, 1.3]) < 1e-9 && far(one.transform().location, at) < 1e-9,
+        "{at:?}"
+    );
+    // its box isn't that of what it was cut from
+    let of_piece = || args([("objects", Value::Text(piece.clone()))]);
+    assert!(refused(&mut edit, "origin_to_geometry", of_piece()).contains("Center of Mass"));
+    go(
+        &mut edit,
+        "origin_to_geometry",
+        args([("objects", Value::Text(cube.clone()))]),
+    );
+    let cut = edit.object(&cube).unwrap().node().unwrap().clone();
+    assert!(
+        edit.state.scene.steps(one.node().unwrap(), 9).contains(&cut),
+        "both show one cut"
+    );
+
+    // the one that is there is picked, and one that is gone comes back
+    let many = edit.state.scene.objects().len();
+    let of = || args([("node", Value::Text(cut.clone()))]);
+    go(&mut edit, "piece_of_cut", of());
+    assert_eq!(
+        (edit.state.active.as_ref(), edit.state.scene.objects().len()),
+        (Some(&piece), many)
+    );
+    go(&mut edit, "delete", args([]));
+    go(&mut edit, "piece_of_cut", of());
+    let back = edit.state.active.clone().unwrap();
+    assert!(back != piece && edit.state.scene.objects().len() == many);
+
+    go(&mut edit, "draw_cut", slice("cut"));
+    assert_eq!(edit.state.scene.objects().len(), many, "a plain cut has none");
+    let plain = edit.object(&cube).unwrap().node().unwrap().clone();
+    assert!(refused(&mut edit, "piece_of_cut", args([("node", Value::Text(plain))])).contains("Mode"));
 }
 
 /// What a person counts on around joined and copied shapes.
@@ -1862,7 +2626,7 @@ fn every_tool_can_be_found_on_screen() {
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
-            // Unload does once it knows the boxes, and a drop once it knows where things land; and how every type of node is added, which are found as nodes. Scripts of
+            // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
@@ -1870,11 +2634,13 @@ fn every_tool_can_be_found_on_screen() {
                     "select_parts",
                     "set_unloaded",
                     "put_down",
+                    "separate_boxes",
                     "add_step",
                     "add_object",
                     "render_final",
                     "add_ruler",
-                    "change_ruler"
+                    "change_ruler",
+                    "set_ruler"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",
@@ -2285,17 +3051,13 @@ fn a_copy_of_a_beveled_object_of_the_old_app_has_its_own_bevel() {
     }
 }
 
-/// Drops that take a while, as in a heavy scene. The keys count for what was picked when they were pressed, undo takes back what still falls
-/// and nothing else, and a script that drops things can be stopped.
-#[test]
-fn quick_hands_and_slow_drops() {
-    use std::sync::atomic::Ordering::Relaxed;
-    let desk = Desk::open(|| {});
-    let long = Arc::new(std::sync::atomic::AtomicU64::new(150));
-    let takes = long.clone();
-    desk.drops(move |_, falling| {
-        let began = Instant::now();
-        while began.elapsed().as_millis() < u128::from(takes.load(Relaxed)) && !(falling.given_up)() {
+/// Everything is a meter over what it lands on, which takes a while to work out, as in a heavy scene.
+struct Slow(Arc<std::sync::atomic::AtomicU64>);
+
+impl orrastra_core::FinishedShapes for Slow {
+    fn rests(&self, _: &Desk, falling: &orrastra_core::Falling) -> anyhow::Result<Vec<Option<Matrix>>> {
+        let (began, takes) = (Instant::now(), self.0.load(std::sync::atomic::Ordering::Relaxed));
+        while began.elapsed().as_millis() < u128::from(takes) && !(falling.given_up)() {
             std::thread::sleep(Duration::from_millis(5));
         }
         let down = Matrix {
@@ -2303,7 +3065,21 @@ fn quick_hands_and_slow_drops() {
             ..Matrix::NONE
         };
         Ok(vec![Some(down); falling.groups.len()])
-    });
+    }
+
+    fn ends(&self, _: &Desk, _: &orrastra_core::Falling, _: &[V3]) -> anyhow::Result<Vec<f64>> {
+        anyhow::bail!("nobody asks")
+    }
+}
+
+/// Drops that take a while, as in a heavy scene. The keys count for what was picked when they were pressed, undo takes back what still falls
+/// and nothing else, and a script that drops things can be stopped.
+#[test]
+fn quick_hands_and_slow_drops() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let desk = Desk::open(|| {});
+    let long = Arc::new(std::sync::atomic::AtomicU64::new(150));
+    desk.knows(Slow(long.clone()));
     desk.run("add_cube", []);
     desk.run("add_sphere", []);
     until(&desk, |s| s.scene.objects().len() == 2);

@@ -153,8 +153,7 @@ impl Inside {
         let here = self.view_is_here();
         let inside = from.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let start = pointer(ui, self.view_area, inside.unwrap_or(self.view_area.middle()));
-        let kept = self.chosen.of_tool(tool.command.id);
-        let mut run = self.starts(ui, tool, hold, &kept, start);
+        let mut run = self.starts(ui, tool, hold, start);
         run.inside = inside.is_some();
         run.pressed = from.is_some();
         run.held = Arc::new(objects.into_iter().collect());

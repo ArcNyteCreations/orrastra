@@ -4,8 +4,9 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command};
+use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command, cutter_of};
 use orrastra_scene::{Map, Name, Units, Value, flipped};
 use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, Tool, tool};
 use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
@@ -54,10 +55,14 @@ pub(crate) struct Running {
     waits: Option<Waits>,
     /// Where the mouse went down on an arrow or a ring. Let go of there, a number can be typed for it.
     taken: Option<[f32; 2]>,
+    /// Shift was down when it began, to drag a copy: until it is let go of it doesn't make the hand slower.
+    shift: bool,
     /// The view as it was, for a tool that draws: what it makes is not there to land on.
     pub stands: Option<Parts>,
     /// The hand doesn't move it: it hasn't gone far enough yet, or the number is typed.
     still: bool,
+    /// The face the cut is to go up to, while it is being found.
+    pub up_to: Option<Receiver<Option<(Name, Value)>>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -232,7 +237,9 @@ impl Inside {
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
         let camera = self.look.view().camera;
-        let mut run = self.starts(ui, tool, hold, &kept, start);
+        let tool_leaves = tool.leaves;
+        let mut run = self.starts_with(ui, tool, hold, start, &kept);
+        run.shift = tool_leaves && pressed.is_some() && ui.input.shift;
         run.inside = from.is_some();
         run.pressed = pressed.is_some();
         run.held = Arc::new(objects.iter().cloned().collect());
@@ -251,8 +258,21 @@ impl Inside {
         }
     }
 
-    /// A tool as it is when it begins, with the pointer here. `kept` is how it was set last.
-    pub(crate) fn starts(&mut self, ui: &mut Ui, tool: Arc<Tool>, hold: Hold, kept: &Map, start: Pointer) -> Running {
+    /// A tool as it is when it begins, with the pointer here.
+    pub(crate) fn starts(&mut self, ui: &mut Ui, tool: Arc<Tool>, hold: Hold, start: Pointer) -> Running {
+        let kept = self.chosen.of_tool(tool.command.id);
+        self.starts_with(ui, tool, hold, start, &kept)
+    }
+
+    /// The same, set as in `kept`.
+    pub(crate) fn starts_with(
+        &mut self,
+        ui: &mut Ui,
+        tool: Arc<Tool>,
+        hold: Hold,
+        start: Pointer,
+        kept: &Map,
+    ) -> Running {
         self.forget_snaps();
         let number = (1 << 62) + ui.drag;
         ui.drag += 1;
@@ -271,7 +291,9 @@ impl Inside {
             waits: None,
             taken: None,
             stands: None,
+            shift: false,
             still: false,
+            up_to: None,
         }
     }
 
@@ -380,6 +402,11 @@ impl Inside {
         let stays = run.waits;
         let mouse = view.and_then(|view| Some((view, stays.map(|w| w.mouse).or(ui.mouse())?)));
         let here = mouse.map(|(view, m)| stays.map_or_else(|| pointer(ui, view, m), |w| w.pointer));
+        run.shift &= ui.input.shift;
+        let here = here.map(|to| Pointer {
+            fine: to.fine && !run.shift,
+            ..to
+        });
         if let (Some((view, _)), Some(to)) = (mouse, here) {
             let was = run.seen.replace((camera, view));
             if let Some((was, place)) = was.filter(|was| run.inside && *was != (camera, view)) {
@@ -442,9 +469,11 @@ impl Inside {
                 }
             }
         }
-        if run.typing.is_empty() && run.waits.is_none() && run.chooses.is_none() {
+        self.goes_up_to(ui, &mut run, mouse);
+        if run.waits.is_none() && run.chooses.is_none() {
             for key in run.drag.keys() {
-                if ui.key(key)
+                if self.is_free(&run, key)
+                    && ui.key(key)
                     && let Some(input) = run.drag.key(key)
                 {
                     self.told(&mut run, input, &camera);
@@ -554,6 +583,18 @@ impl Inside {
         self.drag = Some(run);
     }
 
+    /// Whether a key is one of the tool now: while a number is typed, a letter that can go on in its unit belongs to the number.
+    pub(crate) fn is_free(&self, run: &Running, key: &str) -> bool {
+        let typing = &run.typing;
+        let (Some(number), Some((slot, _))) = (typing.all.get(typing.at), run.drag.slots().get(typing.at).copied())
+        else {
+            return true;
+        };
+        let unit = shown_unit(&self.units, unit_of(&run.drag, slot));
+        let letter = key.chars().last().unwrap_or_default().to_ascii_lowercase();
+        typing.is_empty() || !number.sums && !unit.takes(&number.text, letter)
+    }
+
     /// Tells the tool what was done, and does what it answers. True when it is over.
     pub(crate) fn told(&self, run: &mut Running, input: Input, camera: &Camera) -> bool {
         let told = run.drag.take(input, camera);
@@ -570,9 +611,13 @@ impl Inside {
                 self.desk.tell(left, false);
             }
             Some(End::Kept(kept)) if !kept.is_empty() => {
-                let id = run.drag.tool().command.id.into();
-                let kept = PreferenceChange::Set(Kept::Tools, id, Some(Value::Map(kept.clone())));
-                self.desk.prefer([kept]);
+                let tool = run.drag.tool();
+                let id = tool.command.id;
+                let kept = PreferenceChange::Set(Kept::Tools, id.into(), Some(Value::Map(kept.clone())));
+                // what took off a side is far larger than the part, and nothing to cut with again
+                let cutter = run.drag.asked().filter(|_| id == "draw_cut" && tool.id != "cut_side");
+                let cutter = cutter.map(|asked| self.chosen.cut_with(cutter_of(asked, 1.0)));
+                self.desk.prefer(std::iter::once(kept).chain(cutter));
             }
             Some(End::Kept(_)) | None => {}
         }
@@ -629,8 +674,21 @@ impl Inside {
     /// The lines a tool goes along, and its numbers beside the pointer.
     pub(crate) fn tool_marks(&self, ui: &mut Ui, area: Rect, camera: &Camera) {
         let Some(run) = &self.drag else { return };
+        self.guides(ui, area, camera, run.drag.guides());
+        self.numbers_beside(ui, area, run);
+    }
+
+    pub(crate) fn guides(&self, ui: &mut Ui, area: Rect, camera: &Camera, guides: Vec<Guide>) {
         let far = 100.0 * camera.distance;
-        for guide in run.drag.guides() {
+        for guide in &guides {
+            // dark below, so that it shows on anything
+            if let Guide::Cutter { ends, far: false, .. } = guide
+                && let Some([a, b]) = line_on_screen(camera, area, *ends)
+            {
+                ui.line(a, b, 4.0, t::APP.thin(0.5));
+            }
+        }
+        for guide in guides {
             let (lines, color) = match guide {
                 Guide::Landing(landing) => {
                     landing_mark(ui, area, camera, &landing);
@@ -657,6 +715,15 @@ impl Inside {
                     continue;
                 }
                 Guide::Line(ends) => (vec![ends], t::VALUE),
+                Guide::Cutter { ends, way, far } => {
+                    let color = color_of(&way);
+                    let line = line_on_screen(camera, area, ends).filter(|_| !far || self.look.cut_body);
+                    if let Some([a, b]) = line {
+                        let (wide, color) = if far { (1.0, color.thin(0.55)) } else { (2.0, color) };
+                        ui.line(a, b, wide, color);
+                    }
+                    continue;
+                }
                 Guide::Axis { at, way, axis } => {
                     let end = |far: f64| std::array::from_fn(|r| at[r] + way[r] * far);
                     (vec![[at, end(far)], [at, end(-far)]], [X, Y, Z][axis])
@@ -668,6 +735,9 @@ impl Inside {
                 }
             }
         }
+    }
+
+    fn numbers_beside(&self, ui: &mut Ui, area: Rect, run: &Running) {
         let Some([x, y]) = ui.mouse().filter(|m| area.has(*m)) else {
             return;
         };
@@ -702,6 +772,9 @@ impl Inside {
         // one that has a key and was not used says nothing
         let says = |(at, (i, _)): &(usize, &(usize, usize))| {
             let number = &drag.tool().numbers[*i];
+            if !drag.counts(*i) {
+                return false;
+            }
             let used = || typing.all.get(*at).is_some_and(|n| !n.is_empty()) || drag.numbers(*i)[0] != 0.0;
             *i == first.0 || number.key.is_none() || used()
         };
@@ -762,7 +835,7 @@ impl Inside {
         }
         let Some(mut run) = self.drag.take() else { return false };
         let camera = self.look.view().camera;
-        self.told(&mut run, Input::Wheel(f64::from(by.signum())), &camera);
+        self.told(&mut run, Input::Wheel(f64::from(by)), &camera);
         self.drag = Some(run);
         true
     }
@@ -883,5 +956,15 @@ fn type_into(ui: &mut Ui, run: &mut Running, units: &Units) {
     }
     for (number, (i, _)) in typing.all.iter_mut().zip(slots) {
         number.work_out(&shown_unit(units, unit_of(&run.drag, i)));
+    }
+}
+
+/// What a cut does shows in the color of its lines.
+fn color_of(way: &str) -> Color {
+    match way {
+        "add" => t::GOOD,
+        "intersect" => t::CYAN,
+        "slice" | "extract" | "make" => t::WARNING,
+        _ => t::ERROR,
     }
 }

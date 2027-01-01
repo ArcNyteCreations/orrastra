@@ -26,6 +26,7 @@ pub use pick::PART_KEYS;
 pub use ring::Ring;
 pub use snap::{Found, Landing, Plane, Search, eye_in};
 pub use strip::{Control, Of, Strip, Turned};
+pub use vectors::{column, dot, long};
 
 /// A command that is used with the hand.
 #[derive(Clone)]
@@ -38,8 +39,8 @@ pub struct Tool {
     pub numbers: Vec<Number>,
     /// Settings that are always the same with this tool.
     pub always: Vec<(&'static str, &'static str)>,
-    /// Keys that turn a setting on while the tool runs, and which.
-    pub keys: Vec<(&'static str, &'static str)>,
+    /// Keys that change a setting while the tool runs, which one, and the choices they go through. A switch has none.
+    pub keys: Vec<(&'static str, &'static str, &'static [&'static str])>,
     /// Settings that are remembered for the next time. Never the size of an outline, a mirror or a pattern: these would come as a
     /// surprise. A number with a key of its own waits for that key.
     pub keeps: Vec<&'static str>,
@@ -71,6 +72,8 @@ pub enum Follows {
     Across,
     /// An outline in that plane, as points. Drawn in one go with the button held down, or click by click.
     Drawn { free: bool },
+    /// A line in that plane. The outline is all that lies on one side of it.
+    Side,
     /// Degrees about the way out.
     Around,
     /// Meters away from the held place, as they look there.
@@ -86,16 +89,23 @@ pub enum Follows {
 }
 
 impl Follows {
+    /// Whether it is the outline itself.
+    pub fn draws(self) -> bool {
+        matches!(self, Follows::Drawn { .. } | Follows::Side)
+    }
+
     /// How many numbers the setting has.
     fn many(self) -> usize {
         match self {
             Follows::Place | Follows::Turn | Follows::Times => 3,
             Follows::Across => 2,
-            Follows::Drawn { .. } => 0,
+            Follows::Drawn { .. } | Follows::Side => 0,
             _ => 1,
         }
     }
 }
+
+const ROUND: &[&str] = &["round", "flat"];
 
 /// Every tool there is, in the order they are shown.
 static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
@@ -113,9 +123,16 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         keeps: vec![],
         leaves: false,
     };
-    let copies = |id: &'static str| Tool {
-        leaves: true,
-        ..of_objects(id, Follows::Place, 0.0)
+    let copies = |id: &'static str| {
+        let mut tool = of_objects(id, Follows::Place, 0.0);
+        tool.numbers.push(Number {
+            input: "count",
+            follows: Follows::Wheel,
+            from: 1.0,
+            key: None,
+        });
+        tool.leaves = true;
+        tool
     };
     let cut = |id, shape, first: Vec<Number>| {
         let number = |input, follows, from, key| Number {
@@ -125,18 +142,32 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             key,
         };
         let mut numbers = first;
+        // what lies on one side of a line goes all the way
+        if id != "cut_side" {
+            numbers.extend([
+                number("depth", Follows::In, 0.02, (id == "cut_again").then_some("D")),
+                number("floor", Follows::Away, 0.0, Some("F")),
+                number("turn", Follows::Around, 0.0, Some("R")),
+                number("band", Follows::Away, 0.0, Some("I")),
+            ]);
+        }
         numbers.extend([
-            number("depth", Follows::In, 0.02, None),
             number("bevel", Follows::Away, 0.0, Some("B")),
-            number("floor", Follows::Away, 0.0, Some("F")),
-            number("turn", Follows::Around, 0.0, Some("R")),
+            number("gap", Follows::Away, 0.0, Some("G")),
         ]);
-        let mut keeps = vec!["depth", "until", "bevel", "bevel_style", "floor", "floor_style"];
-        if shape != "circle" {
+        let mut keeps = vec!["bevel", "bevel_style", "gap"];
+        if id != "cut_side" {
+            keeps.extend(["depth", "until", "floor", "floor_style", "band", "band_side"]);
+        }
+        if id == "cut_again" {
+            // it is as it was, all of it
+            keeps.extend(["mode", "shape", "size", "points", "lift", "past"]);
+        }
+        if !["cut_side", "cut_circle"].contains(&id) {
             numbers.push(number("corner", Follows::Away, 0.0, Some("Q")));
             keeps.extend(["corner", "corner_style"]);
         }
-        if shape == "ngon" {
+        if shape == "ngon" || id == "cut_again" {
             numbers.push(number("sides", Follows::Wheel, 6.0, None));
             keeps.push("sides");
         }
@@ -144,13 +175,19 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             id,
             command: command("draw_cut").expect("it is in the list"),
             numbers,
-            always: vec![("shape", shape)],
+            always: match id {
+                "cut_side" => vec![("shape", shape), ("until", "through")],
+                "cut_again" => vec![],
+                _ => vec![("shape", shape)],
+            },
             keys: vec![
-                ("C", "mode"),
-                ("T", "until"),
-                ("Shift+B", "bevel_style"),
-                ("Shift+F", "floor_style"),
-                ("Shift+Q", "corner_style"),
+                ("C", "mode", &["cut", "add", "intersect", "slice", "extract", "make"]),
+                ("S", "mode", &["slice", "cut"]),
+                ("T", "until", &["depth", "through", "both", "wall"]),
+                ("Shift+B", "bevel_style", ROUND),
+                ("Shift+F", "floor_style", ROUND),
+                ("Shift+Q", "corner_style", ROUND),
+                ("Shift+I", "band_side", &["inside", "middle", "outside"]),
             ],
             keeps,
             leaves: false,
@@ -179,6 +216,8 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         cut("cut_sides", "ngon", drawn("size", Follows::Across)),
         cut("cut_line", "drawn", drawn("points", Follows::Drawn { free: false })),
         cut("cut_lasso", "drawn", drawn("points", Follows::Drawn { free: true })),
+        cut("cut_side", "drawn", drawn("points", Follows::Side)),
+        cut("cut_again", "", vec![]),
         of_objects("move", Follows::Place, 0.0),
         of_objects("rotate", Follows::Turn, 0.0),
         of_objects("scale", Follows::Times, 1.0),

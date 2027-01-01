@@ -9,6 +9,7 @@ mod canvas;
 mod clocks;
 mod commands;
 mod complete;
+mod cutters;
 mod desk;
 mod edit;
 mod events;
@@ -53,13 +54,14 @@ pub use canvas::{
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
-pub use commands::drops::{Falling, GivenUp};
+pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of, beveled_by,
     command, commands, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over, kept_planes,
     link, names_things, read_hidden, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
+pub use cutters::{cutter_of, cutter_says, way_of};
 pub use desk::{
     Ask, Broken, Copied, Desk, Dragged, History, Last, LooseDesk, Notice, PickParts, Start, State, Who, change,
 };
@@ -81,7 +83,7 @@ pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::{CardMemory, CardShare, CardUse, Short, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
-pub use picks::{Among, Body, Item, Known, Nets, On};
+pub use picks::{Among, Body, Item, Known, Nets, On, Sizes};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;

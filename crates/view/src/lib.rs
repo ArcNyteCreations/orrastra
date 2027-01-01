@@ -6,11 +6,13 @@
 mod body;
 mod camera;
 mod choose;
+mod columns;
 mod engine;
 mod fall;
 mod making;
 mod materials;
 mod meet;
+mod paint;
 mod parts;
 mod pick;
 mod pool;

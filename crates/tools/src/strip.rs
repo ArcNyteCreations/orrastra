@@ -66,11 +66,16 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     }
     let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
     let some = |id: &str| now(id).is_some_and(|v| v.number() != Some(0.0));
-    let deep = is("mode", "add") || !is("until", "through");
+    let adds = is("mode", "add") || is("mode", "make");
+    let out = !adds && (is("until", "through") || is("until", "wall"));
+    let deep = !out;
     match &*setting.id {
-        "center" | "location" | "rotation" | "centered" | "on" | "points" => false,
-        "until" => !is("mode", "add"),
-        "depth" | "floor" => deep,
+        "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" => false,
+        "depth" => !out && !is("until", "face"),
+        "past" => is("until", "face"),
+        "band_side" => some("band"),
+        "gap" => is("mode", "slice"),
+        "floor" => deep,
         "floor_style" => deep && some("floor"),
         "bevel_style" => some("bevel"),
         "sides" => is("shape", "ngon"),

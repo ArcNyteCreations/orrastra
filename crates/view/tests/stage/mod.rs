@@ -3,7 +3,7 @@
 #![allow(dead_code)] // each uses some of it
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -14,8 +14,9 @@ use orrastra_field::Shape;
 use orrastra_geometry::Bench;
 use orrastra_gpu::Turns;
 use orrastra_nodes::{Data, Results, Time};
-use orrastra_scene::{Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, Parts, Shown, Surfaces, Viewer};
+use orrastra_render::Subject;
+use orrastra_scene::{Name, Node, Object, Scene, Value, Wire};
+use orrastra_view::{Eye, Parts, Shown, Subjects, Surfaces, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 pub fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -61,6 +62,26 @@ pub fn in_a_job_at<T: Send + 'static>(
     let after = move |made: Result<T>| send.send(made).unwrap();
     desk.jobs().start("", "Test", urgency, work, after);
     made.recv().unwrap().unwrap()
+}
+
+/// [`Parts::subject`] in a job.
+pub fn subject(desk: &Desk, parts: &Parts, scene: &Scene, results: &Arc<Results>) -> (Subject, Vec<String>) {
+    let (parts, scene, results) = (parts.clone(), scene.clone(), results.clone());
+    in_a_job(desk, move |bench| parts.subject(&scene, &results, bench))
+}
+
+/// [`Subjects::next`] in a job.
+pub fn next(
+    desk: &Desk,
+    old: &Subjects,
+    parts: &Parts,
+    scene: &Scene,
+    results: &Arc<Results>,
+    views: &[Arc<HashSet<Name>>],
+) -> Subjects {
+    let (old, parts, scene) = (old.clone(), parts.clone(), scene.clone());
+    let (results, views) = (results.clone(), views.to_vec());
+    in_a_job(desk, move |bench| old.next(&parts, &scene, &results, &views, bench))
 }
 
 /// [`Parts::of`] in a job.

@@ -7,22 +7,29 @@ mod bring;
 pub(crate) mod cameras;
 mod collections;
 mod constraints;
+pub(crate) mod copies;
 mod custom;
 mod cut;
 pub(crate) mod drops;
 mod expressions;
+mod facing;
 mod files;
+mod fit;
 mod frames;
 mod groups;
 mod help;
 mod hiding;
 mod history;
 mod keys;
+mod lines;
 mod loading;
+mod matching;
 mod materials;
+mod naming;
 mod nodes;
 mod objects;
 mod origins;
+mod paint;
 mod panels;
 mod parents;
 mod parts;
@@ -33,11 +40,13 @@ pub(crate) mod renders;
 mod rulers;
 mod scripts;
 mod select;
+mod separate;
 mod settings;
 pub(crate) mod simulations;
 mod step_list;
 mod steps;
 mod tools;
+mod towards;
 mod view;
 
 pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
@@ -631,6 +640,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         files::list(),
         bevels::list(),
         bring::list(),
+        matching::list(),
         cameras::list(),
         history::list(),
         select::list(),
@@ -639,16 +649,23 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         view::list(),
         panels::list(),
         objects::list(),
+        separate::list(),
+        naming::list(),
+        facing::list(),
         places::list(),
         planes::list(),
         loading::list(),
+        copies::list(),
         origins::list(),
         drops::list(),
+        lines::list(),
+        towards::list(),
         parents::list(),
         constraints::list(),
         keys::list(),
         expressions::list(),
         materials::list(),
+        paint::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),

@@ -166,7 +166,7 @@ fn work_out(
         let bench = engine.bench(job);
         let old = Parts::for_renders();
         let (parts, surfaces) = Parts::whole(&scene, version, time, &results, known, &old, &bench)?;
-        Ok((parts.subject(&scene, &results)?, surfaces))
+        Ok((parts.subject(&scene, &results, &bench)?, surfaces))
     };
     let after = move |made| drop(send.send(made));
     desk.jobs().start(who, "Making a picture", Urgency::View, work, after);
@@ -174,6 +174,11 @@ fn work_out(
         .recv()
         .map_err(|_| anyhow!("Working out the scene was stopped"))??;
     *meshes.lock().unwrap_or_else(PoisonError::into_inner) = surfaces;
+    // a material tells why its node gives nothing, so the node need not
+    wrong.retain(|w| {
+        !w.split_once(": ")
+            .is_some_and(|(_, why)| more.iter().any(|m| m.ends_with(why)))
+    });
     wrong.extend(more);
     Ok(Ready { subject, wrong, shot })
 }

@@ -51,7 +51,10 @@ fn inner(scene: &Scene) -> Inner {
 }
 
 fn tag_of(scene: &Scene, card: &NodeCard, inside: &mut Option<Inner>) -> Option<Tag> {
-    let shown = |node: &Name| scene.objects_of(node).cloned().collect::<Vec<_>>();
+    let shown = |node: &Name| {
+        let all: BTreeSet<&Name> = scene.objects_of(node).chain(scene.painted_by(node)).collect();
+        all.into_iter().cloned().collect::<Vec<_>>()
+    };
     let own = match card.kind {
         CardKind::Node => shown(&card.id),
         CardKind::Group | CardKind::Frame => {
@@ -76,7 +79,7 @@ fn tag_of(scene: &Scene, card: &NodeCard, inside: &mut Option<Inner>) -> Option<
     // the end of a chain that an object shows a part of
     let is_last = card.kind == CardKind::Node && scene.wires_out(&card.id).next().is_none();
     let first = card.outputs.first().filter(|_| is_last)?;
-    if !matches!(&*first.carries, "geometry" | "field" | "objects") {
+    if !matches!(&*first.carries, "geometry" | "field" | "objects" | "layers") {
         return None;
     }
     let (mut next, mut seen) = (vec![card.id.clone()], HashSet::new());

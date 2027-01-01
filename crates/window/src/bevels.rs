@@ -159,7 +159,7 @@ impl Inside {
         }
         let part = last.object.as_ref().and_then(|o| parts.places.get(o));
         let place = part.and_then(|at| parts.all.get(*at as usize));
-        let middle = self.stands_at(last).unwrap_or(last.at);
+        let middle = self.part_at(last).unwrap_or(last.at);
         let hold = Hold {
             middle: place.map_or(middle, |part| part.place.point(middle)),
             given,

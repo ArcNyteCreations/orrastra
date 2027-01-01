@@ -126,6 +126,10 @@ pub struct Look {
     pub tool: Option<&'static str>,
     /// Which of the cutter's tools comes when it is asked for.
     pub cuts: &'static str,
+    /// What it cuts with again, when that is not what was cut with last.
+    pub cutter: Option<Map>,
+    /// While an outline is drawn, the walls and the floor of what it cuts are shown too.
+    pub cut_body: bool,
     /// With Shape only these light up. None: points, edges and faces.
     pub only: Option<HandleKind>,
     pub handling: Handling,
@@ -136,6 +140,10 @@ pub struct Look {
     pub pivot_pinned: bool,
     /// Move and Rotate, and their arrows, take the origins of what is picked and leave the shapes.
     pub only_origins: bool,
+    /// The next X, Y or Z mirrors what is picked across that axis.
+    pub mirrors: bool,
+    /// What is added goes where the next click says.
+    pub adds_by_click: bool,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -217,6 +225,14 @@ pub enum Aim {
     Plane,
     /// The origins of what is picked, or of what is clicked.
     Origin,
+    /// What this command adds.
+    New(&'static str),
+    /// What is picked, which then turns towards it.
+    Towards,
+    /// The side of what is picked, or of what is clicked, that is then laid on another.
+    Side,
+    /// That other side.
+    OtherSide,
     /// The work plane, which then faces the view.
     PlaneFacing,
 }
@@ -234,6 +250,8 @@ pub enum Opens {
     Add,
     /// Up to eight commands round the mouse.
     Pie(Pie),
+    /// The shapes to cut with that were kept, and the last ones.
+    CutShapes,
     /// The ring with what can be added, round the mouse.
     AddRing,
     /// The first of the menus at the top, to go on with the arrow keys.
@@ -257,6 +275,8 @@ pub struct View {
     pub origins: bool,
     pub names: bool,
     pub counts: bool,
+    /// How long, how big and how far apart the picked points, edges and faces are.
+    pub sizes: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -452,6 +472,7 @@ impl Default for View {
             origins: false,
             names: false,
             counts: false,
+            sizes: true,
             xray: false,
             clear: 0.5,
             shows: all,
@@ -551,6 +572,7 @@ impl View {
             ("origins", self.origins),
             ("names", self.names),
             ("counts", self.counts),
+            ("sizes", self.sizes),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -581,6 +603,7 @@ impl View {
             origins: is("origins", false),
             names: is("names", false),
             counts: is("counts", false),
+            sizes: is("sizes", true),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),
@@ -607,12 +630,16 @@ impl Default for Look {
             navigation: Navigation::of(&Preferences::default()),
             tool: None,
             cuts: "cut_box",
+            cutter: None,
+            cut_body: true,
             only: None,
             handling: Handling::default(),
             aim: None,
             pivot_at: None,
             pivot_pinned: false,
             only_origins: false,
+            mirrors: false,
+            adds_by_click: false,
             outline: None,
             wholly: false,
             see_through: false,

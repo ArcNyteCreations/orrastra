@@ -539,7 +539,9 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
-            let all = all.filter(|s| !is_left_over(s, node.setting(&s.id))).collect();
+            let all = all
+                .filter(|s| !matches!(s.kind, Kind::Made) && !is_left_over(s, node.setting(&s.id)))
+                .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
             // what a camera is asked for most
@@ -1706,6 +1708,15 @@ impl Inside {
                 };
                 ui.label(row.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, color);
                 ui.say(id, Role::Label, label, row, |n| n.set_value(text));
+            }
+            Kind::Strokes => {
+                let words = match now.map().map_or(0, |all| all.iter().count()) {
+                    _ if differs(0) => "differs".into(),
+                    0 => "None yet".into(),
+                    1 => "1 stroke".into(),
+                    many => format!("{many} strokes"),
+                };
+                ui.label(row, &words, Face::Plain, t::BODY, t::TEXT_OFF);
             }
             _ => {
                 // Text, and what has no field of its own yet: as it is written in the file.

@@ -1,0 +1,19 @@
+[package]
+name = "orrastra-sculpt"
+description = "What a brush does to a shape, and what it leaves there"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+orrastra-field = { path = "../field" }
+orrastra-jobs = { path = "../jobs" }
+orrastra-scene = { path = "../scene" }
+orrastra-store = { path = "../store" }
+orrastra-strokes = { path = "../strokes" }
+zstd = { version = "0.13", default-features = false }
+
+[lints]
+workspace = true

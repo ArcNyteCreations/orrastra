@@ -1720,6 +1720,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "exr",
  "image-webp",
  "moxcms",
  "num-traits",
@@ -2781,6 +2782,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "blake3",
+ "fancy-regex",
  "getrandom 0.4.4",
  "icu_normalizer",
  "libc",
@@ -2908,7 +2910,9 @@ dependencies = [
  "orrastra-geometry",
  "orrastra-jobs",
  "orrastra-scene",
+ "orrastra-sculpt",
  "orrastra-store",
+ "orrastra-strokes",
  "png",
  "robust",
  "tempfile",
@@ -2967,6 +2971,19 @@ dependencies = [
  "orrastra-store",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "orrastra-sculpt"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "orrastra-field",
+ "orrastra-jobs",
+ "orrastra-scene",
+ "orrastra-store",
+ "orrastra-strokes",
+ "zstd",
 ]
 
 [[package]]

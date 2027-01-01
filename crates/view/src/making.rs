@@ -239,13 +239,8 @@ impl Making {
             size: mm(bend.size),
             flat: bend.flat,
         };
-        let mut half = pulled.half;
         let outline = match &pulled.outline {
-            Contour::Circle => {
-                half[0] -= 0.5 * pulled.wall; // the card has half the wall on each side
-                Outline::Circle
-            }
-            _ if pulled.wall > 0.0 => return None,
+            Contour::Circle => Outline::Circle,
             Contour::Box => Outline::Box,
             Contour::Sides(many) if *many <= 64 => Outline::Sides(*many),
             Contour::Sides(_) => return None,
@@ -261,7 +256,7 @@ impl Making {
         };
         let solid = Solid {
             outline,
-            half: half.map(mm),
+            half: pulled.half.map(mm),
             corner: edge(pulled.corner),
             low: -mm(pulled.tall),
             high: mm(pulled.tall),

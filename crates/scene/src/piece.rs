@@ -11,7 +11,7 @@ use crate::{Action, Collection, Map, Material, Name, Node, Object, Scene, Value}
 pub const ON_CANVAS: [&str; 2] = ["boxes", "notes"];
 
 /// Entries whose text is the id of something, also ids of the old app, which look like any word.
-const POINTS: [&str; 5] = ["node", "parent", "net", "collections", "action"];
+const POINTS: [&str; 6] = ["node", "paint", "parent", "net", "collections", "action"];
 
 /// Where a piece says what could not come with it.
 const LEFT_OUT: &str = "left_out";
@@ -40,7 +40,7 @@ impl Scene {
         };
         for (id, object) in some {
             let mut object = object.clone();
-            next.extend(object.node().cloned());
+            next.extend(object.node().into_iter().chain(object.paint()).cloned());
             object.set("label", Value::Text(self.label(id).clone()));
             let sets: Vec<Value> = object
                 .collections()
@@ -148,17 +148,14 @@ impl Scene {
         piece
     }
 
-    /// What was sculpted in the old app, by name: nodes in this piece, and shapes of their own when it is the whole scene. Their
-    /// data lies in a folder beside the scene and can't come along before there is something to sculpt with.
+    /// What was sculpted in the old app as a shape of its own, by name, when this is the whole scene. Its data lies in a folder
+    /// beside the scene and can't come along. A node has its strokes, which do.
     fn sculpted(&self, piece: &Scene) -> Vec<Name> {
-        let nodes = piece.nodes().in_order().into_iter();
-        let nodes = nodes.filter(|(_, n)| *n.kind == *"sculpt_layer");
-        let mut all: Vec<Name> = nodes.map(|(id, _)| id.clone()).collect();
-        if !piece.objects().is_empty() && piece.objects().len() == self.objects().len() {
-            let shapes = self.top("bricks").and_then(Value::list).unwrap_or_default();
-            all.extend(shapes.iter().filter_map(|b| b.map()?.text("name").cloned()));
+        if piece.objects().is_empty() || piece.objects().len() != self.objects().len() {
+            return vec![];
         }
-        all
+        let shapes = self.top("bricks").and_then(Value::list).unwrap_or_default();
+        shapes.iter().filter_map(|b| b.map()?.text("name").cloned()).collect()
     }
 
     /// What should have come with this piece and could not.
@@ -416,7 +413,11 @@ impl Scene {
         let mut gone = self.nodes_of_materials(all.iter().map(|m| &**m));
         materials.iter().for_each(|id| self.set_material(id, None));
         let kept = self.nodes_of_materials(self.materials().iter().map(|(_, m)| &**m));
-        let made: Vec<Name> = self.objects().iter().filter_map(|(_, o)| o.node().cloned()).collect();
+        let made: Vec<Name> = self
+            .objects()
+            .iter()
+            .flat_map(|(_, o)| o.node().into_iter().chain(o.paint()).cloned())
+            .collect();
         let asked = self.nodes().iter().map(|(id, _)| id).filter(|id| !gone.contains(*id));
         let mut next: Vec<Name> = made.into_iter().chain(kept).chain(asked.cloned()).collect();
         let mut seen = HashSet::new();

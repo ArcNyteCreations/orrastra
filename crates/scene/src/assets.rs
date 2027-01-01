@@ -309,9 +309,9 @@ impl Scene {
         (!self.assets.is_empty()).then(|| opened(self))
     }
 
-    /// The node that gives what comes out of this one, by its first output if none is named: where an asset is opened up, one
-    /// inside it.
-    pub(crate) fn giver<'a>(&'a self, mut node: &'a Name, mut out: Option<&'a Name>) -> &'a Name {
+    /// The node that gives what comes out of this one, and by which output, the first if none is named: where an asset is opened
+    /// up, one inside it.
+    pub(crate) fn giver<'a>(&'a self, mut node: &'a Name, mut out: Option<&'a Name>) -> (&'a Name, Option<&'a Name>) {
         while let Some(asset) = self
             .nodes()
             .get(node)
@@ -323,7 +323,7 @@ impl Scene {
             let Some((inner, from)) = inside else { break };
             (node, out) = (inner, Some(from));
         }
-        node
+        (node, out)
     }
 }
 

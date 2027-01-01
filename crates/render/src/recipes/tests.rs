@@ -14,7 +14,7 @@ use crate::trials;
 
 #[path = "../../../field/tests/dice/mod.rs"]
 mod dice;
-use dice::Dice;
+use dice::{Dice, shape};
 
 type P3 = [f64; 3];
 
@@ -53,11 +53,11 @@ struct Bench {
 impl Bench {
     fn new() -> Bench {
         let card = Arc::new(Card::open(None).unwrap());
-        let code = orrastra_gpu::code!("meet");
+        let code = orrastra_gpu::code!("meet_pieces");
         let [meet] = side_by_side(&card, [(code, "meet")]).unwrap();
         Bench {
             turns: Turns::new(&card).unwrap(),
-            recipes: Recipes::new(Arc::new(side_by_side(&card, PROGRAMS).unwrap())),
+            recipes: Recipes::new(Arc::new(Sorting::new(side_by_side(&card, programs(false)).unwrap()))),
             meet,
             card,
         }
@@ -263,8 +263,14 @@ fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Di
             }
             let far = (all[first + k].1 + f64::from(hit.far)) * part.unit();
             // what has no end is cut off by its box, and there is no way out of that
-            let ends = part.written.high[0] - part.written.low[0] < 1e3;
-            if hit.out == -3.0 || hit.out == -2.0 && ends {
+            let ends = || {
+                let whole = gauges[*i].whole();
+                let leaves = (all[first + k].1 + f64::from(all[first + k].0.most)) * part.unit();
+                part.written.high[0] - part.written.low[0] < 1e3
+                    && ((0..3).all(|k| whole[1][k] - whole[0][k] < 1e6)
+                        || gauges[*i].probe().value(add(*from, scale(*way, leaves))) > 0.0)
+            };
+            if hit.out == -3.0 || hit.out == -2.0 && ends() {
                 bad.push(format!(
                     "{i} no way out: {hit:?} from {from:?} to {way:?} in {:?}",
                     recipes[*i]
@@ -311,7 +317,7 @@ fn chance_shape(number: u64) -> Arc<Shape> {
         let deep = dice.of(4);
         dice.recipe(deep)
     });
-    // some have a smooth surface, which has no steps
+    // some need too much room
     all.into_iter()
         .find(|recipe| Written::all(&Gauge::new(recipe)).1.is_empty())
         .unwrap()
@@ -351,6 +357,32 @@ fn chance_shapes_are_met_where_they_are() {
     // Found among thousands: bent and then made thicker. Cells near the middle of the bend had forgotten a part, for few rays to see
     let found = compare(&mut bench, &[chance_shape(71_001)], 10_000, &mut Dice(3)).1;
     bad.extend(found.into_iter().map(|one| format!("71/{one}")));
+    // A groove along a lattice leaves the whole of the lattice, so this has no end, though its steps say a box of 4 m
+    let lattice = |cell| {
+        let (pattern, thickness) = (Pattern::Gyroid, 0.1);
+        shape(ShapeKind::Lattice {
+            pattern,
+            cell,
+            thickness,
+        })
+    };
+    let around = shape(ShapeKind::Revolved(vec![
+        [0.41, -0.39],
+        [1.5, 0.1],
+        [0.4, 0.2],
+        [0.3, 0.56],
+    ]));
+    let seam = Seam {
+        kind: SeamKind::Groove,
+        size: 0.14,
+        steps: 3,
+    };
+    let (a, b, how) = (lattice(1.36), vec![around, lattice(1.83)], Operation::Intersect);
+    let of = shape(ShapeKind::Joined { a, b, how, seam });
+    let change = Change::Offset(0.35);
+    let endless = shape(ShapeKind::Changed { of, change });
+    let found = compare(&mut bench, &[endless], 100, &mut Dice(3)).1;
+    bad.extend(found.into_iter().map(|one| format!("endless/{one}")));
     // of each shape one, and the shortest first
     bad.sort();
     bad.dedup_by_key(|one| one.split(' ').next().map(str::to_owned));
@@ -544,6 +576,54 @@ fn ten_thousand_steps_are_met() {
         trials::part(500, 0.01),
     ];
     let (asked, bad) = compare(&mut bench, &parts, 300, &mut Dice(7));
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// Smooth surfaces are met where they are, from points of any degree and weight, also where they have an edge.
+#[test]
+fn smooth_surfaces_are_met() {
+    use orrastra_field::nurbs::{Surface, end_knots};
+    let mut dice = Dice(21);
+    let mut all = vec![Surface::sphere(1.0), Surface::torus(0.8, 0.3)];
+    // a crumpled one, with corners where many creases meet
+    let mut torus = Surface::torus(0.8, 0.35);
+    let [rows, columns] = torus.many;
+    for p in &mut torus.points {
+        let by = dice.place(0.15);
+        for k in 0..3 {
+            p[k] += by[k];
+        }
+    }
+    for i in 0..rows {
+        torus.points[i * columns + columns - 1] = torus.points[i * columns];
+    }
+    for j in 0..columns {
+        torus.points[(rows - 1) * columns + j] = torus.points[j];
+    }
+    all.push(torus);
+    // weights count beside each other only
+    for by in [1e-46, 1e40] {
+        let mut round = Surface::sphere(1.0);
+        for p in &mut round.points {
+            p[3] *= by;
+        }
+        all.push(round);
+    }
+    for order in [[2, 2], [2, 3], [3, 4], [5, 6]] {
+        let mut sheet = Surface::sheet([2.0; 2], [7, 7]);
+        for p in &mut sheet.points {
+            p[2] = dice.roll(-0.3, 0.3);
+            p[3] = dice.roll(0.5, 2.0);
+        }
+        sheet.order = order;
+        sheet.knots = order.map(|order| end_knots(7, order));
+        sheet.thickness = 0.02;
+        all.push(sheet);
+    }
+    let shapes: Vec<_> = all.into_iter().map(|s| dice::shape(ShapeKind::Surface(s))).collect();
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut dice);
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
     assert_eq!(bench.card.mistakes(), 0);
 }

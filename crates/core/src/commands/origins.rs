@@ -197,10 +197,10 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 /// An object, its name on screen and what it shows.
-type Shown = (Name, Name, Arc<[Data]>);
+pub(super) type Shown = (Name, Name, Arc<[Data]>);
 
 /// What each of these shows now.
-fn shown(desk: &Desk, state: &State, objects: Vec<Name>) -> Result<Vec<Shown>> {
+pub(super) fn shown(desk: &Desk, state: &State, objects: Vec<Name>) -> Result<Vec<Shown>> {
     let results = desk.engine().results("view");
     let one = |id: Name| {
         let label = state.scene.label(&id).clone();

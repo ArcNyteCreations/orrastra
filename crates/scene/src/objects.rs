@@ -140,6 +140,11 @@ impl Object {
         self.all.text("material")
     }
 
+    /// The node that gives its paint: the topmost layer. It lies on whatever the object is made of.
+    pub fn paint(&self) -> Option<&Name> {
+        self.all.text("paint")
+    }
+
     pub fn parent(&self) -> Option<&Name> {
         self.all.text("parent").filter(|p| !p.is_empty())
     }

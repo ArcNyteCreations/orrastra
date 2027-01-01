@@ -170,7 +170,7 @@ fn search_says_what_is_not_here_yet() {
         assert!(is_told(s, "not here yet"));
         assert_eq!(s.now().scene.nodes().len(), 0);
     };
-    later(&mut s, "bevel", "Add Bevel");
+    later(&mut s, "black hole", "Add Black Hole");
     later(&mut s, "extrude", "Extrude");
 }
 

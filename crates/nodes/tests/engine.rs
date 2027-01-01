@@ -699,6 +699,82 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
     }
 }
 
+/// Films by numbered pictures, tiles, what an EXR file holds, and files that are gone.
+#[test]
+fn a_picture_can_be_a_film_or_tiles() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+    let save = |name: &str, x: f32| {
+        let dot = image::Rgb([x, x, x]);
+        let picture = image::DynamicImage::ImageRgb32F(image::ImageBuffer::from_pixel(1, 1, dot));
+        match name.ends_with("exr") {
+            true => picture.save(path(name)).unwrap(),
+            false => picture.to_rgb8().save(path(name)).unwrap(),
+        }
+    };
+    let works = Works::new(2, 1 << 20, MORE);
+    let ask = |file: &str, at: [f64; 3], more: &[(&'static str, orrastra_scene::Value)], frame: f64| {
+        let mut scene = Scene::new();
+        node(&mut scene, "at", "value_vector", [("vector", at.into())]);
+        let settings = [("image", path(file).as_str().into()), ("holds", "data".into())];
+        let all = settings.into_iter().chain(more.iter().cloned());
+        let all = all.map(|(id, value)| (id.into(), value)).collect();
+        scene.set_node("a", orrastra_scene::Node::new("value_image", all, [0.0; 2]));
+        scene.add_wire(orrastra_scene::Wire::new("at", "value", "a", "at"));
+        let time = Time { frame, fps: 24.0 };
+        let results = works.ask_at(&scene, time, vec![want("a")], Urgency::View);
+        match (&results.all[&want("a")].wrong, results.all[&want("a")].data.as_deref()) {
+            (None, Some([Data::Value(color), _])) => {
+                let color = Evaluator::new(std::slice::from_ref(color), |_| false).run(0, 1, 1, &[]);
+                Ok([color[0][0], color[0][1], color[0][2]].map(|x| (x * 10.0).round() / 10.0))
+            }
+            _ => Err(format!("{:?}", results.wrong)),
+        }
+    };
+    let grey = |x: f32| Ok([x; 3]);
+    let middle = [0.5, 0.5, 0.0];
+    (1..=3).for_each(|n| save(&format!("film.000{n}.png"), n as f32 * 0.2));
+    assert_eq!(ask("film.####.png", middle, &[], 2.0), grey(0.4));
+    let film = [("frames", 3.into()), ("start", 10.into())];
+    let round = [film[0].clone(), film[1].clone(), ("cyclic", true.into())];
+    let shifted = [("frames", 2.into()), ("start", 10.into()), ("offset", 1.into())];
+    for (more, frame, x) in [
+        (&film[..], 1.0, 0.2),
+        (&film, 11.0, 0.4),
+        (&film, 99.0, 0.6),
+        (&round, 13.0, 0.2),
+        (&round, 9.0, 0.6),
+        (&shifted, 10.0, 0.4),
+    ] {
+        assert_eq!(
+            ask("film.####.png", middle, more, frame),
+            grey(x),
+            "{more:?} at {frame}"
+        );
+    }
+
+    save("wall.1001.png", 0.2);
+    save("wall.1012.png", 0.8);
+    assert_eq!(ask("wall.<UDIM>.png", middle, &[], 1.0), grey(0.2));
+    assert_eq!(ask("wall.<UDIM>.png", [1.5, 1.5, 0.0], &[], 1.0), grey(0.8));
+    assert_eq!(
+        ask("wall.<UDIM>.png", [1.5, 0.5, 0.0], &[], 1.0),
+        Ok([1.0, 0.0, 1.0]),
+        "pink"
+    );
+    save("wall.1002.png", 0.4);
+    assert_eq!(
+        ask("wall.<UDIM>.png", [1.5, 0.5, 0.0], &[], 1.0),
+        grey(0.4),
+        "a tile that came later"
+    );
+
+    save("light.exr", 3.0);
+    assert_eq!(ask("light.exr", middle, &[("holds", "colour".into())], 1.0), grey(3.0));
+    let gone = ask("none.<UDIM>.png", middle, &[], 1.0).unwrap_err();
+    assert!(gone.contains("none.<UDIM>.png"), "{gone}");
+}
+
 /// `\textures` begins like a tab, and `\new` like a new line.
 #[test]
 fn a_windows_path_can_be_put_together_from_texts() {
