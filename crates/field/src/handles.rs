@@ -686,7 +686,7 @@ impl Twin {
     }
 
     /// Past its last place.
-    fn goes_on(&self, find: &mut Finder, edge: &Reached, all: &mut Vec<P3>, fine: f64) {
+    fn goes_on(&self, find: &mut Finder, edge: &Reached, all: &mut [P3], fine: f64) {
         const MOST: usize = 64;
         let out = [edge.out[0], edge.out[1]];
         for _ in 0..MOST {

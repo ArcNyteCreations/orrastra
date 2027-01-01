@@ -55,6 +55,7 @@ pub fn round(size: f64) -> Bevels {
         flat: false,
         ratio: 1.0,
         held: true,
+        follow: false,
     }
 }
 
