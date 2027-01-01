@@ -60,9 +60,9 @@ struct Drawing {
 
 enum Drawn {
     /// A new one. Until it is known what lay under the press, there is no start.
-    New { first: Spot, start: Option<Tip> },
+    New { first: Box<Spot>, start: Option<Box<Tip>> },
     /// One place of a ruler that is there: "start", "end" or "corner".
-    Other(Name, Ruler, &'static str),
+    Other(Name, Box<Ruler>, &'static str),
 }
 
 /// A ruler as it is to be worked out.
@@ -70,7 +70,7 @@ enum Drawn {
 enum Draft {
     Ruler(Box<Ruler>),
     /// How thick it is there.
-    Through(Tip),
+    Through(Box<Tip>),
 }
 
 /// Which question an answer belongs to.
@@ -260,14 +260,14 @@ impl Inside {
         if let Some((id, which, _)) = over {
             ui.asks.cursor = Cursor::Hand;
             if begins && let Some((_, ruler)) = rulers(&self.now.scene).into_iter().find(|(r, _)| *r == id) {
-                self.measuring.drawing = Some(begun(Drawn::Other(id.clone(), ruler, which)));
+                self.measuring.drawing = Some(begun(Drawn::Other(id.clone(), Box::new(ruler), which)));
             }
             self.measuring.over = Some(id);
             return true;
         }
         let tip = landing.as_ref().map(|l| self.tip_of(l, parts));
         self.measuring.shown = landing;
-        let through = tip.filter(|_| ui.input.shift).map(Draft::Through);
+        let through = tip.filter(|_| ui.input.shift).map(|tip| Draft::Through(Box::new(tip)));
         if begins && ui.input.shift {
             match through.filter(|_| fresh) {
                 Some(through) => self.make(through, parts),
@@ -275,7 +275,7 @@ impl Inside {
             }
         } else if begins {
             self.measuring.drawing = Some(begun(Drawn::New {
-                first: spot,
+                first: Box::new(spot),
                 start: None,
             }));
             ui.again(0.0);
@@ -312,7 +312,7 @@ impl Inside {
                 ui.again(0.02);
                 return Some(d);
             }
-            *start = Some(match &landing {
+            *start = Some(Box::new(match &landing {
                 Some(landing) => self.tip_of(landing, parts),
                 None => Tip::free(on_nothing(
                     &self.now.scene,
@@ -320,7 +320,7 @@ impl Inside {
                     first.at,
                     first.camera.target,
                 )),
-            });
+            }));
             ui.again(0.0);
         }
         if let Drawn::Other(id, ..) = &d.what {
@@ -335,7 +335,7 @@ impl Inside {
             }
         }
         let start = match &d.what {
-            Drawn::New { start, .. } => start.clone().expect("it was found above"),
+            Drawn::New { start, .. } => *start.clone().expect("it was found above"),
             Drawn::Other(_, ruler, _) => ruler.start.clone(),
         };
         if d.clicked && ui.key("Return") {
@@ -366,7 +366,7 @@ impl Inside {
                     "end" => ruler.end = Some(tip.clone()),
                     _ => ruler.corner = Some(tip.clone()),
                 }
-                ruler
+                *ruler
             }
         };
         if d.moved || d.clicked {
