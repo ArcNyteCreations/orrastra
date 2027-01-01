@@ -214,7 +214,8 @@ fn a_view_at_rest_is_as_without() {
             if let Some(shown) = renderer.newest_in(place).filter(is) {
                 return shown;
             }
-            assert!(began.elapsed() < Duration::from_secs(120), "{:?}", hears.try_recv());
+            // a busy machine without a card once took 150 s for the programs alone
+            assert!(began.elapsed() < Duration::from_secs(400), "{:?}", hears.try_recv());
             std::thread::sleep(Duration::from_millis(2));
         }
     };
