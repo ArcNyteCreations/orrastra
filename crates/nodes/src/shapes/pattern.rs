@@ -182,7 +182,8 @@ fn back(spot: Spot) -> Spot {
 
 /// Each copy but the first, which the steps themselves make: its number, and how it gets from the first to where it stands.
 fn places(call: &Call, there: Spot, seat: Spot) -> Result<Vec<(i64, Spot)>> {
-    let mut count = call.number("count");
+    // with keys on it there are parts of a copy, which count neither for their number nor for how far apart they are
+    let mut count = call.number("count").floor();
     let numbers = |count: f64| -> std::ops::Range<i64> {
         let count = count as i64;
         match call.on("centered") {
@@ -222,7 +223,7 @@ fn places(call: &Call, there: Spot, seat: Spot) -> Result<Vec<(i64, Spot)>> {
         }
         _ => {}
     }
-    let mut rows = call.number("rows");
+    let mut rows = call.number("rows").floor();
     // where a drag begins none lies on top of another, which would double its bevels
     if spacing == 0.0 {
         count = 1.0;
