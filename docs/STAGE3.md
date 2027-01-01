@@ -133,7 +133,7 @@ Every kind of shape, change and seam the scene has today (`field/src/shape.rs`).
 | `Deform` (bend, twist, taper) | mesh | recipe, with steps shortened by how much it stretches; past a named stretch, distances in cells | 3, 11 |
 | `Relief` | mesh | by noise or a formula: the short list of instructions; by a picture: displacement | 3, 11 |
 | `Tiles` (the filters, which keep distances) | mesh | distances in cells | 11 |
-| `Surface` (smooth surfaces) | mesh | curved sheets that agree at their borders | 11 |
+| `Surface` (smooth surfaces) | mesh | recipe: curved sheets, up to 16 beside each other in a step, that agree at their borders | 11, built |
 | `Material`, `Inside` | carried along | say which material a hit has, and what is inside | 5, 13 |
 | `Unknown` | nothing, kept in the file | the same | |
 
@@ -517,6 +517,8 @@ Loading by hits; many pages and our walk between them, pages made and dropped as
 *A person can* render what was brought in or sculpted beside recipes, cut into it, and never see a stand-in.
 
 Meshes in full: open and broken ones, their own materials, bending; points as real things with a look; curved sheets that agree at their borders; displacement on recipes and on meshes; characters that bend, refitted; a stand-in only with a measured error, dropped at once when its shape changes; the rows of *Which shape is drawn how* that name this piece. With the last of them the mesh route of stage 2 goes (`view/surfaces.rs`, the choice in `view/making.rs`). A lead for noise on recipes: small blocks of distances, with what the camera sees polished against the exact recipe.
+
+*Built so far:* **smooth surfaces are steps of the recipe.** A surface is cut into parts that are one formula each, and those are halved until each is bent by less than a quarter of its length: a sheet. So the nearest place on a sheet is found in a few goes from its middle (`Sheet` in field/src/nurbs.rs, `sheet` in recipe.slang), and the gauge and the card go the same way. Up to 16 neighbors are one step, with a ball around each, so only two or three are looked at closely. Of a surface that is solid only the nearest sheet knows what is inside: they are joined by the seam `NEAREST`, the smallest value on either side of 0, and at an edge between two the one that looks more toward the place. A thin surface is a plain union of its sheets. The cells of a shape look at all sheets of a surface together, first by their balls. Next are the filters, then strong bends and reliefs, then what is brought in.
 
 *Passes if* stray hits on the rough rock are under 5 in 10,000; a mesh with holes and slivers renders without cleaning; no dark specks or leaks where two forms meet; a stand-in is only used in finals after the owner's pairs.
 

@@ -601,8 +601,10 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
                 ("location", [0.0, 0.0, 50.0].into()),
                 ("size", [200.0, 200.0].into()),
                 ("until", "through".into()),
+                ("mode", "extract".into()),
             ]),
         ),
+        ("piece_of_cut", args([])),
         // the box is given two steps, which change places, are done again and for another, and go
         ("add_object", args([("type", "field_box".into())])),
         ("rename", args([("label", "Other Plate".into())])),
@@ -1852,6 +1854,75 @@ fn a_cut_is_drawn_in_the_world_and_belongs_to_each_object() {
     assert!(refused(&mut edit, "draw_cut", draw(&[one("Cube")])).contains("Apply > Scale"));
 }
 
+/// A slice is an object of its own, with its origin in its middle, and hangs on the same step: the gap is one number for both.
+#[test]
+fn a_piece_of_a_cut_is_an_object() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let cube = edit.state.active.clone().unwrap();
+    let place = [("location", [3.0, 0.0, 1.0]), ("rotation", [0.0, 0.0, 90.0])];
+    for (param, value) in place {
+        let to = [
+            ("object", Value::Text(cube.clone())),
+            ("param", param.into()),
+            ("value", value.into()),
+        ];
+        go(&mut edit, "set_object_param", args(to));
+    }
+    let slice = |mode: &str| {
+        args([
+            ("objects", Value::Text(cube.clone())),
+            ("location", [3.2, 0.0, 1.5].into()),
+            ("size", [0.2, 0.2].into()),
+            ("depth", 0.4.into()),
+            ("mode", mode.into()),
+        ])
+    };
+    go(&mut edit, "draw_cut", slice("slice"));
+    let piece = edit.state.active.clone().unwrap();
+    assert_eq!(
+        (edit.state.scene.label(&piece).to_string(), edit.state.picked.len()),
+        ("Cube Piece".into(), 1)
+    );
+    let one = edit.object(&piece).unwrap();
+    let at = world(&edit.state.scene, &piece).point(one.transform().origin);
+    assert!(
+        far(at, [3.2, 0.0, 1.3]) < 1e-9 && far(one.transform().location, at) < 1e-9,
+        "{at:?}"
+    );
+    // its box isn't that of what it was cut from
+    let of_piece = || args([("objects", Value::Text(piece.clone()))]);
+    assert!(refused(&mut edit, "origin_to_geometry", of_piece()).contains("Center of Mass"));
+    go(
+        &mut edit,
+        "origin_to_geometry",
+        args([("objects", Value::Text(cube.clone()))]),
+    );
+    let cut = edit.object(&cube).unwrap().node().unwrap().clone();
+    assert!(
+        edit.state.scene.steps(one.node().unwrap(), 9).contains(&cut),
+        "both show one cut"
+    );
+
+    // the one that is there is picked, and one that is gone comes back
+    let many = edit.state.scene.objects().len();
+    let of = || args([("node", Value::Text(cut.clone()))]);
+    go(&mut edit, "piece_of_cut", of());
+    assert_eq!(
+        (edit.state.active.as_ref(), edit.state.scene.objects().len()),
+        (Some(&piece), many)
+    );
+    go(&mut edit, "delete", args([]));
+    go(&mut edit, "piece_of_cut", of());
+    let back = edit.state.active.clone().unwrap();
+    assert!(back != piece && edit.state.scene.objects().len() == many);
+
+    go(&mut edit, "draw_cut", slice("cut"));
+    assert_eq!(edit.state.scene.objects().len(), many, "a plain cut has none");
+    let plain = edit.object(&cube).unwrap().node().unwrap().clone();
+    assert!(refused(&mut edit, "piece_of_cut", args([("node", Value::Text(plain))])).contains("Mode"));
+}
+
 /// What a person counts on around joined and copied shapes.
 #[test]
 fn copies_and_joins_do_just_what_they_say() {
@@ -2451,7 +2522,8 @@ fn every_tool_can_be_found_on_screen() {
                     "add_object",
                     "render_final",
                     "add_ruler",
-                    "change_ruler"
+                    "change_ruler",
+                    "set_ruler"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",

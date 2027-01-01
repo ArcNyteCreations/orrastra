@@ -34,16 +34,15 @@ public struct Object
 
 // Whether materials here have formulas at all. Programs for pictures without any are made without what works them out, which is most of
 // their length: src/programs.rs. And whether any sends rays of its own (probes.slang): that brings our whole walk into the program.
-#ifdef PROBES
-public static const bool THERE_ARE_FORMULAS = true;
-public static const bool THERE_ARE_PROBES = true;
-#else
-public static const bool THERE_ARE_PROBES = false;
 #ifdef FORMULAS
 public static const bool THERE_ARE_FORMULAS = true;
 #else
 public static const bool THERE_ARE_FORMULAS = false;
 #endif
+#ifdef PROBES
+public static const bool THERE_ARE_PROBES = true;
+#else
+public static const bool THERE_ARE_PROBES = false;
 #endif
 
 public static const uint OPEN_PBR = 1;

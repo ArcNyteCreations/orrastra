@@ -580,6 +580,17 @@ fn rulers_are_drawn_changed_and_taken_out_by_hand() {
         said = rulers(&mut s);
     }
     is(&said[3], "length", off);
+    // a third as far: the plate's corner is the start, so the cube comes nearer. Typed over what stands there
+    over(&mut s, mix(a, b, 0.2)); // until the field is where the ruler is now
+    hand(&mut s, "What the ruler says");
+    s.key("Ctrl+A");
+    s.write("20 cm");
+    photo(&mut s, &mut camera, "measure-type");
+    let stood = frame(&s.now().scene, "Cube.001").at;
+    s.key("Return");
+    s.until(|n| frame(&n.scene, "Cube.001").at != stood);
+    is(&rulers(&mut s)[3], "length", 0.2);
+    s.go(view(&s).middle());
     let objects = s.now().scene.objects().len();
     s.key("Delete");
     s.until(|n| many(n) == 3);
@@ -1110,4 +1121,33 @@ fn places_beside_the_work_plane_count_in_it() {
     desk.run("show_node", [("node", (&*mirror).into()), ("object", (&*cube).into())]);
     s.until(|n| made_by(n) == mirror);
     puts(&mut s, &mut camera, there, "snap-mirror", "Edge of Cube at its mirror");
+}
+
+/// Picked with the Shape tool, two faces say how big they are and what lies between them.
+#[test]
+fn what_is_picked_says_how_big_it_is() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let desk = s.window.desk().clone();
+    let code = r#"
+app.select(objects="Cube")
+app.parts_all(kind="FACE")
+app.select_parts(parts=[p for p in app.get_parts() if p["of"][0]["face"][1] == "z"])
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    s.until(|n| n.parts.len() == 2);
+    s.go(view(&s).middle());
+    s.key("Tab");
+    let v = view(&s);
+    s.go([v.x + 40.0, v.middle()[1]]);
+    for _ in 0..200 {
+        s.step(vec![]);
+        if s.says("2 faces: 4.4 m\u{b2}") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "measure-picked");
+    assert!(s.says("2 faces: 4.4 m\u{b2}"));
 }

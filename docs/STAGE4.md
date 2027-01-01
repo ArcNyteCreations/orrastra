@@ -590,10 +590,10 @@ Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The n
 
 *A person can* press a key, pick an outline from the ring, draw it on a face and see the real cut from the first pixel; set the depth, switch between cut, add, slice, intersect and mark, change every setting in the strip, and keep it with a click.
 
-**Built:** the cut as one step that rides on its face, its command and its tool, with box, circle, equal sides, clicked points and freehand; cut, add and keep inside; to a depth or through; bevels at the mouth, the floor and the corners; several objects at once. How it works: DESIGN.md, *The cutter*. **Left,** in two pull requests:
+**Built:** the cut as one step that rides on its face, its command and its tools, with box, circle, equal sides, clicked points, freehand and one side of a line; cut, add, keep inside, slice with a gap, extract and make, with the piece as an object; bands; to a depth, both ways, through, to the first wall and up to a face; bevels at the mouth, the floor and the corners; several objects at once; begun beside the part; the last cut again with one click, own shapes; the body of the cut in the view. How it works: DESIGN.md, *The cutter*. **Left,** for the third pull request:
 
-- *second:* slice with a gap, make and mark, inset and wall, taper and wedge, up to a face, both ways and to the first wall, from the view and the work plane and from beside the part, own shapes, other objects as cutters, the last cut again and earlier ones, a cut left open to be changed by its handles, objects that stay tied, a cut done on letting go
-- *third:* arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
+- other objects as cutters, and objects that stay tied; taper and wedge; mark; a cut done on letting go; the second line of a band in the view
+- arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
 
 Outlines: box, circle, any number of sides, clicked points with arcs, freehand, own shapes and what lies in a file. Several objects at once, through or up to a face, on curved faces, from the view. A cut that leaves nothing or that comes loose is said. The keys of BoxCutter come as a set to choose, beside our own.
 
@@ -693,7 +693,7 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 *Passes if* measures on chance solids agree with a formula to 1e-9 of their size; a check of a part of 500 steps runs beside the window and can be stopped.
 
-Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). To come: sizes of what is picked, typing a ruler's number, the check.
+Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). Also sizes of what is picked, and typing a ruler's number. To come: the check.
 
 ### 17. Brushes and strokes
 

@@ -611,6 +611,8 @@ pub enum Kept {
     Swatches,
     /// By command, what its tool was set to last.
     Tools,
+    /// By name, the shapes a person keeps to cut with.
+    Cutters,
 }
 
 impl Kept {
@@ -622,6 +624,7 @@ impl Kept {
             Kept::Recent => "recent",
             Kept::Swatches => "swatches",
             Kept::Tools => "tools",
+            Kept::Cutters => "cutters",
         }
     }
 }
@@ -819,8 +822,12 @@ impl Preferences {
 
     /// What the tool of this command was set to last.
     pub fn of_tool(&self, command: &str) -> Map {
-        let all = self.all.map(Kept::Tools.name());
+        let all = self.section(Kept::Tools);
         all.and_then(|all| all.map(command)).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn section(&self, kept: Kept) -> Option<&Map> {
+        self.all.map(kept.name())
     }
 
     /// The change that sets a preference, or takes the person's own value away where it is the usual one again.

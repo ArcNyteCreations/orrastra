@@ -6,51 +6,80 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute};
 
-use crate::recipes;
+use crate::recipes::{self, Sorting};
 use crate::screen::SCREEN;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
 
-/// What the materials of a picture ask of the programs. Code slows all rays on a real card, also when it never runs, so each has programs
-/// without what it doesn't need.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// What a picture has that not all have. It takes much code, and code slows all rays on a real card, also when it never runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Has {
+    pub asks: Asks,
+    /// Some of its shapes are of many pieces (`PIECES` in recipe.slang).
+    pub pieces: bool,
+}
+
+/// Of its materials, whichever asks most.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Asks {
+    #[default]
     Numbers,
     Formulas,
-    /// Formulas that send rays themselves. Only bounces do that.
+    /// Formulas that send rays themselves (probes.slang). Only bounces do that.
     Probes,
 }
 
-/// How first rays are asked on this card.
-fn by(card: &Card, own: bool, asks: Asks) -> Code {
-    match (card.asks_rays() && !own, asks) {
-        (true, Asks::Numbers) => orrastra_gpu::code!("by_rays"),
-        (true, Asks::Formulas) => orrastra_gpu::code!("by_rays_formulas"),
-        (true, Asks::Probes) => orrastra_gpu::code!("by_rays_probes"),
-        (false, Asks::Numbers) => orrastra_gpu::code!("by_own"),
-        (false, Asks::Formulas) => orrastra_gpu::code!("by_own_formulas"),
-        (false, Asks::Probes) => orrastra_gpu::code!("by_own_probes"),
+impl Has {
+    fn without_probes(self) -> Has {
+        let asks = self.asks.min(Asks::Formulas);
+        Has { asks, ..self }
     }
 }
 
-fn slow(asks: Asks) -> Code {
-    match asks {
-        Asks::Numbers => orrastra_gpu::code!("slow"),
-        _ => orrastra_gpu::code!("slow_formulas"),
+/// How first rays are asked on this card, for pictures that have at most this.
+fn by(card: &Card, own: bool, has: Has) -> Code {
+    match (card.asks_rays() && !own, has.asks, has.pieces) {
+        (true, Asks::Numbers, false) => orrastra_gpu::code!("by_rays"),
+        (true, Asks::Formulas, false) => orrastra_gpu::code!("by_rays_formulas"),
+        (true, Asks::Probes, false) => orrastra_gpu::code!("by_rays_formulas_probes"),
+        (true, Asks::Numbers, true) => orrastra_gpu::code!("by_rays_pieces"),
+        (true, Asks::Formulas, true) => orrastra_gpu::code!("by_rays_formulas_pieces"),
+        (true, Asks::Probes, true) => orrastra_gpu::code!("by_rays_formulas_pieces_probes"),
+        (false, Asks::Numbers, false) => orrastra_gpu::code!("by_own"),
+        (false, Asks::Formulas, false) => orrastra_gpu::code!("by_own_formulas"),
+        (false, Asks::Probes, false) => orrastra_gpu::code!("by_own_formulas_probes"),
+        (false, Asks::Numbers, true) => orrastra_gpu::code!("by_own_pieces"),
+        (false, Asks::Formulas, true) => orrastra_gpu::code!("by_own_formulas_pieces"),
+        (false, Asks::Probes, true) => orrastra_gpu::code!("by_own_formulas_pieces_probes"),
     }
 }
 
-/// Those that ask materials come several times. The later ones are several times as long, so each is made only once there is a picture
-/// that needs it.
-struct Each<T>([OnceLock<T>; 3]);
+fn slow(has: Has) -> Code {
+    match (has.asks, has.pieces) {
+        (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
+        (_, false) => orrastra_gpu::code!("slow_formulas"),
+        (Asks::Numbers, true) => orrastra_gpu::code!("slow_pieces"),
+        (_, true) => orrastra_gpu::code!("slow_formulas_pieces"),
+    }
+}
+
+/// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
+struct Each<T>([OnceLock<T>; 6]);
 
 impl<T> Each<T> {
-    fn new(first: T) -> Each<T> {
-        Each([first.into(), OnceLock::new(), OnceLock::new()])
+    /// With that of the plainest pictures.
+    fn new(plain: T) -> Each<T> {
+        let all = Each(std::array::from_fn(|_| OnceLock::new()));
+        let _ = all.of(Has::default()).set(plain);
+        all
     }
 
-    fn get(&self, asks: Asks, make: impl FnOnce() -> Result<T>) -> Result<&T> {
-        let place = &self.0[asks as usize];
+    fn of(&self, has: Has) -> &OnceLock<T> {
+        &self.0[has.asks as usize + 3 * usize::from(has.pieces)]
+    }
+
+    fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
+        let place = self.of(has);
         if let Some(made) = place.get() {
             return Ok(made);
         }
@@ -62,7 +91,7 @@ impl<T> Each<T> {
 /// Enough for a picture of one step from the eye.
 pub(crate) struct First {
     /// For the shapes, see [`crate::recipes::Recipes`].
-    pub sorting: Arc<[Compute; 4]>,
+    pub sorting: Arc<Sorting>,
     glance: Each<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
@@ -80,11 +109,11 @@ pub(crate) struct Rest {
 impl First {
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
-        let [take, cut, share, settle] = recipes::PROGRAMS;
+        let [take, cut, share, settle] = recipes::programs(false);
         let [glance, screen, take, cut, share, settle] = side_by_side(
             card,
             [
-                (by(card, own, Asks::Numbers), "glance"),
+                (by(card, own, Has::default()), "glance"),
                 (SCREEN, "screen"),
                 take,
                 cut,
@@ -93,16 +122,16 @@ impl First {
             ],
         )?;
         Ok(First {
-            sorting: Arc::new([take, cut, share, settle]),
+            sorting: Arc::new(Sorting::new([take, cut, share, settle])),
             glance: Each::new(glance),
             screen: Arc::new(screen),
         })
     }
 
-    pub fn glance(&self, card: &Arc<Card>, own: bool, asks: Asks) -> Result<&Compute> {
-        let asks = asks.min(Asks::Formulas);
-        let make = || Compute::new(card, by(card, own, asks), "glance");
-        self.glance.get(asks, make)
+    pub fn glance(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+        let has = has.without_probes();
+        let make = || Compute::new(card, by(card, own, has), "glance");
+        self.glance.get(has, make)
     }
 }
 
@@ -111,9 +140,9 @@ impl Rest {
         let [bounce, shadows, slow, plan, make, show] = side_by_side(
             card,
             [
-                (by(card, own, Asks::Numbers), "bounce"),
-                (by(card, own, Asks::Numbers), "shadows"),
-                (slow(Asks::Numbers), "slow"),
+                (by(card, own, Has::default()), "bounce"),
+                (by(card, own, Has::default()), "shadows"),
+                (slow(Has::default()), "slow"),
                 (QUEUES, "plan"),
                 (QUEUES, "make"),
                 (QUEUES, "show"),
@@ -129,15 +158,15 @@ impl Rest {
     }
 
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays.
-    pub fn follow(&self, card: &Arc<Card>, own: bool, asks: Asks) -> Result<[&Compute; 3]> {
-        let most = asks.min(Asks::Formulas);
+    pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<[&Compute; 3]> {
+        let plainer = has.without_probes();
         let bounce = || {
             self.bounce
-                .get(asks, || Compute::new(card, by(card, own, asks), "bounce"))
+                .get(has, || Compute::new(card, by(card, own, has), "bounce"))
         };
-        let all = [(by(card, own, most), "shadows"), (slow(most), "slow")];
-        let beside = || self.beside.get(most, || side_by_side(card, all));
-        if self.bounce.0[asks as usize].get().is_none() {
+        let all = [(by(card, own, plainer), "shadows"), (slow(plainer), "slow")];
+        let beside = || self.beside.get(plainer, || side_by_side(card, all));
+        if self.bounce.of(has).get().is_none() {
             // both at once; what went wrong comes again below
             std::thread::scope(|s| {
                 s.spawn(|| drop(bounce()));

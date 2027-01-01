@@ -17,7 +17,7 @@ use crate::paths::{
     SubjectOnCard, ThingOnCard,
 };
 use crate::plain::{PlainThere, Plains, Wires};
-use crate::programs::Asks;
+use crate::programs::{Asks, Has};
 use crate::recipes::{RecipeThere, Recipes};
 use crate::subject::{Form, Kind, Object, Rows, Subject};
 use crate::tables::tables;
@@ -37,8 +37,7 @@ pub(crate) struct SubjectThere {
     pub told: SubjectOnCard,
     pub middle: [f64; 3],
     pub bytes: u64,
-    /// Of its materials, whichever asks most.
-    pub asks: Asks,
+    pub has: Has,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
     _plain: Vec<Option<PlainThere>>,
@@ -288,7 +287,13 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            asks: packed.iter().map(asks).max().unwrap_or(Asks::Numbers),
+            has: Has {
+                asks: packed.iter().map(asks).max().unwrap_or_default(),
+                pieces: subject
+                    .forms
+                    .iter()
+                    .any(|f| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces())),
+            },
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
             _plain: plain,
