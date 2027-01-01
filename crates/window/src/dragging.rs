@@ -55,6 +55,8 @@ pub(crate) struct Running {
     waits: Option<Waits>,
     /// Where the mouse went down on an arrow or a ring. Let go of there, a number can be typed for it.
     taken: Option<[f32; 2]>,
+    /// Shift was down when it began, to drag a copy: until it is let go of it doesn't make the hand slower.
+    shift: bool,
     /// The view as it was, for a tool that draws: what it makes is not there to land on.
     pub stands: Option<Parts>,
     /// The hand doesn't move it: it hasn't gone far enough yet, or the number is typed.
@@ -228,7 +230,9 @@ impl Inside {
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
         let camera = self.look.view().camera;
+        let tool_leaves = tool.leaves;
         let mut run = self.starts(ui, tool, hold, start);
+        run.shift = tool_leaves && pressed.is_some() && ui.input.shift;
         run.inside = from.is_some();
         run.pressed = pressed.is_some();
         run.held = Arc::new(objects.iter().cloned().collect());
@@ -279,6 +283,7 @@ impl Inside {
             waits: None,
             taken: None,
             stands: None,
+            shift: false,
             still: false,
             up_to: None,
         }
@@ -389,6 +394,11 @@ impl Inside {
         let stays = run.waits;
         let mouse = view.and_then(|view| Some((view, stays.map(|w| w.mouse).or(ui.mouse())?)));
         let here = mouse.map(|(view, m)| stays.map_or_else(|| pointer(ui, view, m), |w| w.pointer));
+        run.shift &= ui.input.shift;
+        let here = here.map(|to| Pointer {
+            fine: to.fine && !run.shift,
+            ..to
+        });
         if let (Some((view, _)), Some(to)) = (mouse, here) {
             let was = run.seen.replace((camera, view));
             if let Some((was, place)) = was.filter(|was| run.inside && *was != (camera, view)) {

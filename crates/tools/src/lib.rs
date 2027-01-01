@@ -122,9 +122,16 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         keeps: vec![],
         leaves: false,
     };
-    let copies = |id: &'static str| Tool {
-        leaves: true,
-        ..of_objects(id, Follows::Place, 0.0)
+    let copies = |id: &'static str| {
+        let mut tool = of_objects(id, Follows::Place, 0.0);
+        tool.numbers.push(Number {
+            input: "count",
+            follows: Follows::Wheel,
+            from: 1.0,
+            key: None,
+        });
+        tool.leaves = true;
+        tool
     };
     let cut = |id, shape, first: Vec<Number>| {
         let number = |input, follows, from, key| Number {

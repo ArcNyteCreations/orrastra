@@ -140,6 +140,10 @@ pub struct Look {
     pub pivot_pinned: bool,
     /// Move and Rotate, and their arrows, take the origins of what is picked and leave the shapes.
     pub only_origins: bool,
+    /// The next X, Y or Z mirrors what is picked across that axis.
+    pub mirrors: bool,
+    /// What is added goes where the next click says.
+    pub adds_by_click: bool,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -221,6 +225,10 @@ pub enum Aim {
     Plane,
     /// The origins of what is picked, or of what is clicked.
     Origin,
+    /// What this command adds.
+    New(&'static str),
+    /// What is picked, which then turns towards it.
+    Towards,
     /// The work plane, which then faces the view.
     PlaneFacing,
 }
@@ -263,6 +271,8 @@ pub struct View {
     pub origins: bool,
     pub names: bool,
     pub counts: bool,
+    /// How long, how big and how far apart the picked points, edges and faces are.
+    pub sizes: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -458,6 +468,7 @@ impl Default for View {
             origins: false,
             names: false,
             counts: false,
+            sizes: true,
             xray: false,
             clear: 0.5,
             shows: all,
@@ -557,6 +568,7 @@ impl View {
             ("origins", self.origins),
             ("names", self.names),
             ("counts", self.counts),
+            ("sizes", self.sizes),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -587,6 +599,7 @@ impl View {
             origins: is("origins", false),
             names: is("names", false),
             counts: is("counts", false),
+            sizes: is("sizes", true),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),
@@ -621,6 +634,8 @@ impl Default for Look {
             pivot_at: None,
             pivot_pinned: false,
             only_origins: false,
+            mirrors: false,
+            adds_by_click: false,
             outline: None,
             wholly: false,
             see_through: false,

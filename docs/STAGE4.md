@@ -637,7 +637,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
 
-*Built so far:* origins (O-008 to O-011, O-016, O-019). Following a feature (O-009, *Follow*) comes with O-102, because the file has to keep it.
+*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a feature (O-009, *Follow*) comes with O-102, because the file has to keep it.
 
 *Passes if* setting an origin never moves anything a person sees, also in a turned, sized and mirrored family; Separate and Join give back the same picture; ten copies made by repeating stand in equal steps.
 
@@ -693,7 +693,7 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 *Passes if* measures on chance solids agree with a formula to 1e-9 of their size; a check of a part of 500 steps runs beside the window and can be stopped.
 
-Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). To come: sizes of what is picked, typing a ruler's number, the check.
+Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). Also sizes of what is picked, and typing a ruler's number. To come: the check.
 
 ### 17. Brushes and strokes
 

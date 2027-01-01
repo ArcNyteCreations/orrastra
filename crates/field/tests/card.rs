@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_field::{Cells, Edge, Join, Outline, Place, Point, Recipe, Solid, Step, V3, add, dot, scale, sub, unit};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Memory, Turns};
 
-const CODE: Code = orrastra_gpu::code!("card");
+const CODE: Code = orrastra_gpu::code!("card_pieces");
 const RAYS: usize = 4000;
 
 #[derive(Clone, Copy, Pod, Zeroable)]

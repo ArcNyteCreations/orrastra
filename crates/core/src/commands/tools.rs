@@ -518,6 +518,16 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             |l, _| l.pivot_pinned = !l.pivot_pinned,
         ),
     ];
+    let mirror: Vec<(Said, Does)> = vec![(
+        (
+            "mirror_across",
+            "Mirror Across...",
+            &["Ctrl+M"],
+            "flip reflect symmetry copy",
+            "Then X, Y or Z mirrors what is picked across that axis of the tools, about their pivot. With Shift it mirrors a copy",
+        ),
+        |l, _| l.mirrors = !l.mirrors,
+    )];
     let origins: Vec<(Said, Does)> = vec![
         (
             (
@@ -545,9 +555,32 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             |l, _| l.aim = (l.aim != Some(Aim::Origin)).then_some(Aim::Origin),
         ),
     ];
+    let towards: Vec<(Said, Does)> = vec![(
+        (
+            "turn_towards_here",
+            "Turn Towards a Place...",
+            &["Shift+T"],
+            "look at aim point camera surface",
+            "Click a place: what is picked turns towards it, about its own origin",
+        ),
+        |l, _| l.aim = (l.aim != Some(Aim::Towards)).then_some(Aim::Towards),
+    )];
+    let adds: Vec<(Said, Does)> = vec![(
+        (
+            "toggle_add_by_click",
+            "Where You Click",
+            &[],
+            "place under mouse cursor new surface face",
+            "What you add then waits for a click, and stands on the face, edge or grid you click",
+        ),
+        |l, _| l.adds_by_click = !l.adds_by_click,
+    )];
     said("Tools", 1, axes)
+        .chain(said("Add", 8, adds))
         .chain(said("Tools", 2, pivots))
+        .chain(said("Object", 0, mirror))
         .chain(said("Object", 3, origins))
+        .chain(said("Object", 6, towards))
 }
 
 /// What the magnet does.

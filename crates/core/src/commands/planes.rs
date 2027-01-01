@@ -2,10 +2,10 @@
 //! The 3D cursor, the work plane, and putting objects where one of them is.
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Map, Matrix, Name, Object, Rotation, Scene, Setting, V3, Value, minus, turned};
+use orrastra_scene::{Map, Matrix, Name, Object, Rotation, Scene, Setting, V3, Value, minus, neat, turned};
 
 use super::places::{shift, tops};
-use super::{Args, Command, PICKED, Run, Where, new, number, objects, plain, text, three};
+use super::{Args, Command, PICKED, Run, Where, maybe, new, number, objects, one_of, plain, text, three};
 use crate::near::meant;
 use crate::tools::round_to;
 use crate::{Edit, State};
@@ -378,19 +378,53 @@ fn all_to(edit: &mut Edit, args: &Args, as_one: bool, to: impl Fn(&Edit, V3) -> 
     Ok(())
 }
 
-/// Where something new stands: at the 3D cursor. With a work plane it stands on that and turned with it: at the cursor where that
-/// lies in the plane, and at the plane's own place where not. `low` is how high the lowest point of the shape is.
-pub(super) fn stand_new(scene: &Scene, object: &mut Object, low: f64) {
-    let at = scene.cursor().unwrap_or_default().0;
-    let Some((zero, rotation)) = scene.plane() else {
-        object.set("location", [at[0], at[1], at[2] - low].into());
-        return;
-    };
-    let turn = turned(rotation);
-    let out = turn.map(|row| row[2]);
-    let off = (0..3).map(|i| (at[i] - zero[i]) * out[i]).sum::<f64>();
-    let on = if off.abs() < 1e-6 { at } else { zero };
-    let place: V3 = std::array::from_fn(|i| on[i] - out[i] * low);
+/// The inputs that say where something new stands, for [`stand_new`].
+pub(super) fn standing() -> Vec<Setting> {
+    vec![
+        maybe(Setting {
+            help: "Where it goes. Left out: to the 3D cursor".into(),
+            ..three("location", "Location", "m", 5.0)
+        }),
+        maybe(Setting {
+            help: "How it is turned, instead of what Along says".into(),
+            ..three("rotation", "Rotation", "°", 180.0)
+        }),
+        one_of(
+            "stands_along",
+            "Along",
+            "Which axes it stands along: those of the work plane, or of the world when there is none; always the world's; those of the 3D \
+             cursor; or facing the view",
+            &["PLANE", "WORLD", "CURSOR", "VIEW"],
+        ),
+        maybe(Setting {
+            help: "For VIEW: how the view is turned. From the menu it is the view you are in".into(),
+            ..three("view_axes", "View", "°", 180.0)
+        }),
+    ]
+}
+
+/// Puts something new in its place. `low` is how high the lowest point of the shape is, which then lies on that place. With a work plane it
+/// stands at the 3D cursor where that lies in the plane, and at the plane's own place where not.
+pub(super) fn stand_new(scene: &Scene, object: &mut Object, low: f64, args: &Args) {
+    let numbers = |name| args.0.get(name).and_then(Value::numbers::<3>);
+    let cursor = scene.cursor().unwrap_or_default();
+    let plane = scene.plane().filter(|_| args.text("stands_along") == "PLANE");
+    let rotation = numbers("rotation").unwrap_or_else(|| match args.text("stands_along") {
+        "CURSOR" => cursor.1,
+        "VIEW" => numbers("view_axes").unwrap_or_default(),
+        _ => plane.map_or([0.0; 3], |(_, rotation)| rotation),
+    });
+    let out = turned(rotation).map(|row| row[2]);
+    let at = numbers("location").unwrap_or_else(|| match plane {
+        Some((zero, _)) => {
+            let off = (0..3).map(|i| (cursor.0[i] - zero[i]) * out[i]).sum::<f64>();
+            if off.abs() < 1e-6 { cursor.0 } else { zero }
+        }
+        None => cursor.0,
+    });
+    let place: V3 = std::array::from_fn(|i| neat(at[i] - out[i] * low));
     object.set("location", place.into());
-    object.set("rotation", rotation.into());
+    if rotation != [0.0; 3] {
+        object.set("rotation", rotation.into());
+    }
 }
