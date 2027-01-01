@@ -478,6 +478,13 @@ fn too_much(scene: &Scene, camera: Option<&Camera>, output: &Path, frames: usize
         Format::Png | Format::Tiff if scene.render_setting("bits").text() == Some("16") => 4.0,
         Format::Png | Format::Tiff => 1.5,
     };
+    let exr = Format::of(output)? == Format::Exr;
+    // the picture as it was, and two halves of guides
+    let each = if exr && is("denoise") && is("denoising_data") {
+        each * 2.0 + 4.0
+    } else {
+        each
+    };
     let each = if is("layers") { each + 5.0 } else { each };
     let need = (pixels * each) as u64 * frames as u64;
     let free = output.parent().and_then(drive).map(|d| d.free);

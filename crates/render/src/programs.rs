@@ -9,7 +9,7 @@ use orrastra_gpu::{Card, Code, Compute};
 use crate::recipes::{self, Sorting};
 use crate::screen::SCREEN;
 
-const QUEUES: Code = orrastra_gpu::code!("queues");
+pub(crate) const QUEUES: Code = orrastra_gpu::code!("queues");
 
 /// What a picture has that not all have. It takes much code, and code slows all rays on a real card, also when it never runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

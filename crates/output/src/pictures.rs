@@ -56,7 +56,11 @@ pub struct Picture {
     pub pixel: f64,
     /// As it is, linear, with the red, green and blue of sRGB.
     pub light: Vec<[f32; 3]>,
-    /// For the layers beside the light. Empty: none.
+    /// The same with its grain, when that was taken out and is to be kept. Else empty.
+    pub noisy: Vec<[f32; 3]>,
+    /// The depth and what goes with it is wanted beside the light.
+    pub layers: bool,
+    /// For those, and beside a picture with its grain.
     pub given: Vec<Given>,
     /// What the file says about it, by name.
     pub about: About,
@@ -324,7 +328,7 @@ impl Picture {
             };
             AnyChannel::new(name, samples)
         };
-        let layers = !self.given.is_empty();
+        let layers = self.layers;
         let name = |of: &str| {
             if layers {
                 format!("ViewLayer.Combined.{of}")
@@ -350,6 +354,19 @@ impl Picture {
             // 0 is nothing there, as in Blender
             let index = self.given.iter().map(|g| g.thing.wrapping_add(1) as f32).collect();
             channels.push(channel("ViewLayer.IndexOB.X", index, 0.0, false));
+        }
+        if !self.noisy.is_empty() {
+            // Blender's names too: its Denoise node takes these three
+            for (k, of) in ["R", "G", "B"].into_iter().enumerate() {
+                let all = self.noisy.iter().map(|l| l[k]).collect();
+                channels.push(channel(&format!("ViewLayer.Noisy Image.{of}"), all, 0.0, how.half));
+                let all = self.given.iter().map(|g| g.albedo()[k]).collect();
+                channels.push(channel(&format!("ViewLayer.Denoising Albedo.{of}"), all, 0.0, true));
+            }
+            for (k, of) in ["X", "Y", "Z"].into_iter().enumerate() {
+                let all = self.given.iter().map(|g| g.normal()[k]).collect();
+                channels.push(channel(&format!("ViewLayer.Denoising Normal.{of}"), all, 0.0, true));
+            }
         }
         let encoding = Encoding {
             compression: how.codec,
@@ -549,7 +566,9 @@ mod tests {
             },
             fill: false,
             pixel: 1.0,
+            noisy: vec![],
             light,
+            layers: true,
             given: vec![given; 1200],
             about: vec![("Scene", "Häll".into())],
             words: vec![],
@@ -638,7 +657,7 @@ mod tests {
                 begin: [0; 2],
             },
             light: light.collect(),
-            given: vec![],
+            layers: false,
             ..picture()
         };
         let how = How::of(&Scene::new());
@@ -669,7 +688,7 @@ mod tests {
                 begin: [0; 2],
             },
             light: vec![[0.5; 3]; 40_000],
-            given: vec![],
+            layers: false,
             words: how.burn.as_ref().unwrap().words(&about),
             about,
             ..picture()

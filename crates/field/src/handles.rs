@@ -286,6 +286,10 @@ impl Twin {
     }
 
     /// The face at a place on the shape as it is drawn, or no farther than `fine` from it.
+    pub fn face_at(&self, p: P3, fine: f64) -> Option<Reached> {
+        self.face(&mut self.real.probe(), p, fine)
+    }
+
     fn face(&self, real: &mut Probe, p: P3, fine: f64) -> Option<Reached> {
         // onto the surface: whose it is beside it says little where two are near
         let normal = real.normal(p, 0.1 * fine);
