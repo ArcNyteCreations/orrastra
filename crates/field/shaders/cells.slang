@@ -297,6 +297,19 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
         }
         else
         {
+            if (THERE_ARE_PIECES && kind == TILES)
+            {
+                Around t = tiles_around(r, s, p, d);
+                now.mid = changed(r, s, p, now.mid);
+                if (!t.any_) continue;
+                float2 left = 1.0 - t.weights, ends = float2(now.low, now.high);
+                if (uint(s.d) == BLEND) ends = float2(min(left.x * ends.x, left.y * ends.x), max(left.x * ends.y, left.y * ends.y));
+                float low = within(uint(s.d), ends.x, t.low), high = within(uint(s.d), ends.y, t.high);
+                now.low = t.gap ? min(now.low, low) : low;
+                now.high = t.gap ? max(now.high, high) : high;
+                notes[n++] = word;
+                continue;
+            }
             if (kind == SHELL)
             {
                 float a = abs(now.low), b = abs(now.high);
