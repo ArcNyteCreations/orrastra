@@ -265,6 +265,40 @@ fn a_part_keeps_all_its_cuts_while_one_is_dragged() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// Each work that a card is handed alone costs time of its own, more than a plain box does on one that saves power. 45 of them for each
+/// picture made every drag of a side 100 ms late on an RTX 4090.
+#[test]
+fn a_dragged_box_is_few_works() {
+    let card = Arc::new(Card::open(None).unwrap());
+    // a card that is quick enough for all rows of a picture in one work
+    let limits = Limits {
+        work: 1e6,
+        ..Limits::default()
+    };
+    let mut tracer = Tracer::new(&card, limits).unwrap();
+    let (view, size) = (look([3.0, -4.0, 2.0], [0.0; 3], 0.5), [320, 1200]);
+    let mut pane = Pane::new(&card, size).unwrap();
+    let into = Image::new(&card, size, Format::Color).unwrap();
+    let (mut before, mut few) = (0, u64::MAX);
+    for step in 0..12 {
+        let solid = trials::block([0.5 + 0.01 * f64::from(step), 0.5, 0.5]);
+        let subject = trials::subject(&[solid], &[(0, upright([0.0; 3], 1.0))], DAY);
+        let subject = Arc::new(subject);
+        let looks = Looks {
+            marked: Some(subject.clone()),
+            ..Looks::default()
+        };
+        let plainly = Plainly { subject, view, looks };
+        tracer.plain(&mut pane, &plainly, None, &into).unwrap();
+        let sent = card.works().unwrap()[0];
+        // the first ones learn how quick it is
+        few = few.min(sent - before);
+        before = sent;
+    }
+    assert!(few <= 8, "{few} works for a picture");
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// The engine's own thread draws what a view wants: the first picture with few pixels, as the card has slept, then all of them, and at rest
 /// the mean of many. What comes while something moves is the newest, and a view that is gone leaves nothing.
 #[test]

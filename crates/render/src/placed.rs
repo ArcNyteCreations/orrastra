@@ -27,6 +27,10 @@ use crate::tree::{NONE, Node, Tree};
 
 /// So many bytes at most go to the card in one work.
 const BYTES: usize = 32 << 20;
+/// Less than this waits there for what comes next, and goes with it.
+const LITTLE: usize = 1 << 20;
+/// The same for the tree of a page with fewer things.
+const FEW: u32 = 1 << 12;
 
 /// The kinds of form as shaders/shapes.slang numbers them.
 const RECIPE: u32 = 0;
@@ -247,7 +251,7 @@ impl SubjectThere {
                 .begin(Duration::MAX)?
                 .context("the graphics card did not finish")?;
             let one = BoxTree::new(card, &mut work)?;
-            work.send()?;
+            work.keep()?;
             // as `is_solid` in shaders/material.slang
             let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS;
             let solid = |thing: &ThingOnCard| materials[thing.material as usize].flags & open == 0;
@@ -274,7 +278,11 @@ impl SubjectThere {
                     .begin(Duration::MAX)?
                     .context("the graphics card did not finish")?;
                 made.build(&mut work, &from, run.end - run.start)?;
-                work.send()?;
+                if run.end - run.start < FEW {
+                    work.keep()?;
+                } else {
+                    work.send()?;
+                }
                 trees.push(made);
             }
             one_box = Some(one);
@@ -357,6 +365,17 @@ pub(crate) fn put(card: &Arc<Card>, turns: &mut Turns, what: &[u8], to: &Buffer)
 
 fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer, first: u64) -> Result<()> {
     let bytes = all.iter().map(|what| what.len()).sum::<usize>();
+    if bytes < LITTLE {
+        let mut work = turns
+            .begin(Duration::MAX)?
+            .context("the graphics card did not finish")?;
+        let mut at = first;
+        for what in all {
+            work.write(what, to, at)?;
+            at += what.len() as u64;
+        }
+        return work.keep();
+    }
     let mut all = all.iter().filter(|what| !what.is_empty());
     let (mut left, mut at): (&[u8], _) = (&[], 0);
     while at < bytes {

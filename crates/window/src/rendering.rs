@@ -38,7 +38,8 @@ const WHO: &str = "rendered";
 /// A picture that gets cleaner is looked at so often, and once it is a few seconds old, so often.
 const LOOKS: Duration = Duration::from_millis(16);
 const LOOKS_LATER: Duration = Duration::from_millis(100);
-/// A plain view that moves is waited for so long, so that it goes with all else in the window. And then it is looked for so often.
+/// A plain view that moves is waited for so long, so that it goes with all else in the window, unless the last picture of it took longer:
+/// then the wait would be for nothing, and the window show half as many pictures. And then it is looked for so often.
 const WAITS: Duration = Duration::from_millis(12);
 const LOOKS_NOW: Duration = Duration::from_millis(2);
 
@@ -318,7 +319,7 @@ impl RenderPen {
                     lit,
                 };
                 let number = self.renderer.view(i, Some(wanted.clone()));
-                if drawn.is_some() && !lit {
+                if drawn.as_ref().is_some_and(|d| d.took < WAITS) && !lit {
                     new.push((i, number));
                 }
                 *held = Some(Plain {
