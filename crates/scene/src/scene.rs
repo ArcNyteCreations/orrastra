@@ -92,6 +92,7 @@ pub fn stem(label: &str) -> &str {
 /// One step of a shape's recipe, or of anything else that is worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
+    /// Its type. [`Node::set_kind`] changes it.
     pub kind: Name,
     pub(crate) all: Map,
 }
@@ -170,6 +171,12 @@ impl Node {
     /// What the file says about it, all of it.
     pub fn all(&self) -> &Map {
         &self.all
+    }
+
+    /// Makes it a node of another type, in the file too. Its settings stay as they are.
+    pub fn set_kind(&mut self, kind: &str) {
+        self.kind = kind.into();
+        self.all.set("type", kind.into());
     }
 
     /// The version of its type, which counts for an asset.

@@ -77,8 +77,8 @@ pub enum Follows {
     Drawn { free: bool },
     /// A line in that plane. The outline is all that lies on one side of it.
     Side,
-    /// Degrees about the way out.
-    Around,
+    /// Degrees about one of the held axes: of a face, the third is the way out.
+    Around(usize),
     /// Meters away from the held place, as they look there.
     Away,
     /// Meters from where the hand began, whichever way it goes, as they look at the held place.
@@ -152,7 +152,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             numbers.extend([
                 number("depth", Follows::In, 0.02, (id == "cut_again").then_some("D")),
                 number("floor", Follows::Away, 0.0, Some("F")),
-                number("turn", Follows::Around, 0.0, Some("R")),
+                number("turn", Follows::Around(2), 0.0, Some("R")),
                 number("band", Follows::Away, 0.0, Some("I")),
                 number("lift", Follows::Out, 0.0, Some("O")),
             ]);
@@ -214,17 +214,18 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         numbers: drawn(input, follows),
         ..of_objects("move", follows, 0.0)
     };
-    let of_faces = |id, numbers: [(&'static str, Follows, f64, Option<&'static str>); 2], keys, keeps| Tool {
+    let of_faces = |id, numbers: &[(&'static str, Follows, f64, Option<&'static str>)], keys, keeps| Tool {
         id,
         command: command(id).expect("it is in the list"),
         numbers: numbers
-            .map(|(input, follows, from, key)| Number {
+            .iter()
+            .map(|&(input, follows, from, key)| Number {
                 input,
                 follows,
                 from,
                 key,
             })
-            .into(),
+            .collect(),
         keys,
         keeps,
         ..of_objects("move", Follows::Place, 0.0)
@@ -233,7 +234,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
     let all = [
         of_faces(
             "extrude",
-            [
+            &[
                 ("distance", Follows::Out, 0.0, None),
                 ("inset", Follows::Apart, 0.0, Some("I")),
             ],
@@ -242,12 +243,22 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         ),
         of_faces(
             "inset_faces",
-            [
+            &[
                 ("width", Follows::Apart, 0.0, None),
                 ("depth", Follows::Out, 0.0, Some("D")),
             ],
             vec![("O", "outset", SWITCH), ("T", "together", SWITCH)],
             vec!["depth", "together"],
+        ),
+        of_faces("offset_faces", &[("distance", Follows::Out, 0.0, None)], vec![], vec![]),
+        of_faces(
+            "tilt_faces",
+            &[
+                ("tilt_x", Follows::Around(0), 0.0, None),
+                ("tilt_y", Follows::Around(1), 0.0, Some("Y")),
+            ],
+            vec![("H", "hinge", &["middle", "low", "high"])],
+            vec![],
         ),
         pull("pull_face", "distance", Follows::Out),
         pull("pull_part", "by", Follows::Place),

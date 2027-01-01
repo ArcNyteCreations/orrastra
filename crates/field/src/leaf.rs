@@ -47,6 +47,13 @@ pub(crate) struct AlongEdge {
     around: [P3; 2],
 }
 
+const AXES: [&str; 3] = ["x", "y", "z"];
+
+/// A side that is called after the way it faced when it was the side of a box.
+fn is_way(id: &str) -> bool {
+    id.starts_with(['+', '-'])
+}
+
 /// What [`Pulled`] says of its outline and ends.
 #[derive(Debug)]
 pub(crate) struct Outlined {
@@ -60,6 +67,8 @@ pub(crate) struct Outlined {
     pub wall: f64,
     names: Vec<Arc<str>>,
     points: Vec<Arc<str>>,
+    /// As [`Pulled::along`].
+    along: usize,
     /// 1 when the points of a drawn outline go round to the left, -1 to the right.
     round: f64,
 }
@@ -120,6 +129,7 @@ impl Leaf {
             wall: p.wall,
             names: p.names.clone(),
             points: p.points.clone(),
+            along: p.along,
             round: match &p.outline {
                 Contour::Drawn(points) => area(points).signum(),
                 _ => 1.0,
@@ -197,6 +207,14 @@ impl Leaf {
                 line([out, p[2]], points[i], points[(i + 1) % points.len()]) * area(points).signum()
             }
             _ => self.value(p),
+        }
+    }
+
+    /// Which axis of its own its X, Y and Z are.
+    pub fn ways(&self) -> [usize; 3] {
+        match self {
+            Leaf::Pulled(o) => [1, 2, 3].map(|i| (o.along + i) % 3),
+            _ => [0, 1, 2],
         }
     }
 
@@ -636,14 +654,18 @@ impl Outlined {
     /// As [`Pulled::side`] reads it. The inside of a wall says so.
     fn side_name(&self, side: u32) -> String {
         if side < WALL {
-            return ["-z", "+z"][side as usize].into();
+            return ["-", "+"][side as usize].to_owned() + AXES[self.along];
         }
         let i = (side - WALL) as usize / 2;
         let name = match &self.outline {
-            Outline::Box => ["+x", "-x", "+y", "-y"][i].into(),
+            Outline::Box => ["+", "-"][i % 2].to_owned() + AXES[(self.along + 1 + i / 2) % 3],
             Outline::Circle => "wall".into(),
             Outline::Sides(_) => format!("s{i}"),
-            Outline::Drawn(_) => self.names.get(i).map_or_else(|| format!("s{i}"), |id| format!("s{id}")),
+            Outline::Drawn(_) => match self.names.get(i) {
+                None => format!("s{i}"),
+                Some(id) if is_way(id) => id.to_string(),
+                Some(id) => format!("s{id}"),
+            },
         };
         if (side - WALL) % 2 == 1 { name + INSIDE } else { name }
     }
@@ -661,6 +683,9 @@ impl Outlined {
             () if (k + 1) % n == i => i,
             () => return None,
         };
+        if self.points.get(at as usize).is_some_and(|id| is_way(id)) {
+            return None;
+        }
         let name = self
             .points
             .get(at as usize)
