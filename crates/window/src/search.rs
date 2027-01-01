@@ -216,6 +216,13 @@ impl Inside {
                 &*p.setting.help,
                 None,
             ),
+            FoundKind::Brush(name) => (
+                Id::of(("found brush", &**name)),
+                "",
+                "Brush for sculpting".into(),
+                "",
+                None,
+            ),
             FoundKind::Object(o) => (Id::of(("found object", &**o)), "", "Object".into(), "Picks it", None),
             FoundKind::Setting(s) => (
                 Id::of(("found setting", &**s)),
@@ -293,6 +300,10 @@ impl Inside {
             }
             FoundKind::Asset(of) => self.add_type(of, self.search_in_nodes),
             FoundKind::Later(why) => self.desk.tell(&format!("{} is not here yet. {why}", f.name), true),
+            FoundKind::Brush(name) => {
+                self.look.preferences = false;
+                self.does("sculpt_brush", [("name", Value::Text(name.clone()))]);
+            }
             FoundKind::Preference(p) => self.page_for(ui, &p.setting.name),
             FoundKind::Object(object) => {
                 self.look.preferences = false;

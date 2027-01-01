@@ -5,6 +5,7 @@
 //! working the steps out at that point. `shaders/field.slang` does the same on the graphics card, where a grid of
 //! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
 
+mod apart;
 mod bevel;
 mod deform;
 mod gauge;
@@ -24,6 +25,7 @@ mod written;
 
 use anyhow::{Result, ensure};
 
+pub use apart::changed;
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
@@ -44,11 +46,17 @@ pub use tree::{Tree, TreeStep};
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
 pub use written::{StepOnCard, Written};
 
+/// Another one whenever the code of this crate changes. With the same one, two shapes that are written down alike are alike, and two
+/// that are not may differ.
+pub const BUILD: &str = env!("FIELD_BUILD");
+
 /// How a step meets what the steps before it made.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Join {
     Add,
     Cut,
+    /// Only what lies inside it stays.
+    Keep,
 }
 
 /// One solid, and what it does to the shape so far. `seam` is the rounding or bevel where the two meet.
@@ -127,6 +135,8 @@ impl Recipe {
                 Join::Add => v.min(c),
                 Join::Cut if r > 0.0 => step.seam.both(v, -c),
                 Join::Cut => v.max(-c),
+                Join::Keep if r > 0.0 => step.seam.both(v, c),
+                Join::Keep => v.max(c),
             };
             // and one beside a bevel can be that much nearer than its value says
             let c = c / step.solid.slope(&self.points);
@@ -137,6 +147,7 @@ impl Recipe {
                     near.min((near - 0.5 * r).max(other - r))
                 }
                 Join::Cut => clear.max(-c),
+                Join::Keep => clear.max(c),
             };
             if new != v {
                 owner = i;
@@ -193,10 +204,11 @@ impl Recipe {
         None
     }
 
-    /// A box round everything the steps add.
+    /// A box round everything the steps make.
     pub fn bounds(&self) -> Option<(V3, V3)> {
         let mut most = 0.0f32; // the largest seam so far
-        self.steps.iter().fold(None, |all, step| {
+        let is_there = |(low, high): &(V3, V3)| (0..3).all(|i| low[i] <= high[i]);
+        let all = self.steps.iter().fold(None, |all: Option<(V3, V3)>, step| {
             let r = step.seam.size;
             // The seam's foot has a value of at most r on both sides, and can stand out over a low piece. Past a flat edge a
             // value is up to 1.083 times too small, and past an earlier seam by up to 0.3 of that seam.
@@ -206,12 +218,20 @@ impl Recipe {
                 return all;
             }
             let (c, d) = step.solid.bounds(&self.points);
-            let Some((a, b)) = all else { return Some((c, d)) };
+            if step.join == Join::Keep {
+                let (a, b) = all?;
+                let low = std::array::from_fn(|i| a[i].max(c[i]));
+                return Some((low, std::array::from_fn(|i| b[i].min(d[i]))));
+            }
+            let Some((a, b)) = all.filter(is_there) else {
+                return Some((c, d));
+            };
             Some((
                 std::array::from_fn(|i| a[i].min(c[i]).min(a[i].max(c[i]) - foot)),
                 std::array::from_fn(|i| b[i].max(d[i]).max(b[i].min(d[i]) + foot)),
             ))
-        })
+        });
+        all.filter(is_there)
     }
 
     /// The points of a step's outline.
@@ -371,12 +391,13 @@ impl Step {
             other => other.points().map(|n| n as f32),
         };
         let bits = [
-            self.join == Join::Cut,
+            self.join != Join::Add,
             self.seam.flat,
             corner.flat,
             low_edge.flat,
             high_edge.flat,
             block && outline == Outline::Box,
+            self.join == Join::Keep,
         ];
         let word = bits
             .iter()

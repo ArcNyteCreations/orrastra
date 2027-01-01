@@ -307,6 +307,7 @@ pub(crate) fn start(
     inputs: Args,
     before: Option<&State>,
 ) -> Result<Underway> {
+    lines::check(command.id, &inputs)?;
     let underway = Underway {
         command,
         inputs,

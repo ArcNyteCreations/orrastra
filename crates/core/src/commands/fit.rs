@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::Twin;
 use orrastra_geometry::Bench;
 use orrastra_nodes::{Ahead, Data, Time, Want, places};
@@ -18,6 +18,8 @@ use crate::{Ask, Desk, State, Urgency};
 const CLOSE: f64 = 1e-10;
 /// A setting that moves the ruler less than this for each meter, or degree, is not what a person means.
 const LEAST: f64 = 0.02;
+/// When the setting that does the most can't make it so, this many are tried in all.
+const MOST_TRIED: usize = 4;
 
 /// What does it: the id of a command and its inputs.
 type Found = (&'static str, Vec<(Name, Value)>);
@@ -213,7 +215,8 @@ impl Fit {
                 }
             }
         }
-        let mut best: Option<(f64, Try)> = None;
+        let mut all: Vec<(f64, Try)> = vec![];
+        let mut keyed = None;
         for (n, id) in nodes.iter().enumerate() {
             let Some(node) = self.scene.nodes().get(id) else {
                 continue;
@@ -223,7 +226,12 @@ impl Fit {
             };
             let kind = self.scene.kind(node).context("Its node is of an unknown type")?;
             let unit = if now.kind == ReadingKind::Angle { "°" } else { "m" };
+            let driven = self.scene.driven(node.all());
             for setting in kind.settings.iter().filter(|s| *s.unit == *unit) {
+                if driven.iter().any(|d| **d == *setting.id) {
+                    keyed.get_or_insert_with(|| format!("{} of {}", setting.name, self.scene.title(id)));
+                    continue;
+                }
                 let Some(one) = Try::new(id, node, setting, ahead.clone()) else {
                     continue;
                 };
@@ -232,22 +240,39 @@ impl Fit {
                 };
                 // what the moving end lies on comes first when both do as much
                 let worth = long(&slope) * if n == 0 { 1.0 } else { 0.9 };
-                if worth > LEAST && best.as_ref().is_none_or(|(most, _)| worth > *most * (1.0 + 1e-6)) {
-                    best = Some((worth, one));
+                if worth > LEAST {
+                    all.push((worth, one));
                 }
             }
         }
-        let (_, one) = best.ok_or_else(|| {
-            anyhow!("No setting of this shape changes only this. Change the step that made it, or put the ruler on another part")
-        })?;
+        ensure!(!all.is_empty(), "{}", nothing(keyed));
+        // what does the most goes first; where two do as much, the earlier one
+        all.sort_by_key(|(worth, _)| -(worth * 1e5).round() as i64);
+        let mut first = None;
+        let found = all.iter().take(MOST_TRIED).find_map(|(_, one)| {
+            let at = self.reach(twins, one, now.value, bench);
+            at.map_err(|why| first.get_or_insert(why)).ok().map(|at| (one, at))
+        });
+        let Some((one, at)) = found else {
+            return Err(first.expect("one was tried"));
+        };
+        let args = [
+            ("node", Value::Text(one.node.clone())),
+            ("param", Value::Text(one.setting.id.clone())),
+            ("value", one.value(&at)),
+        ];
+        Ok(("set_node_param", args.map(|(n, v)| (n.into(), v)).into()))
+    }
+
+    /// How the setting has to be.
+    fn reach(&self, twins: &[Option<Twin>], one: &Try, mut says: f64, bench: &Bench) -> Result<Vec<f64>> {
         let mut at = one.is.clone();
-        let mut says = now.value;
         for _ in 0..12 {
             if (says - self.to).abs() <= CLOSE * self.to.max(1e-6) {
                 break;
             }
             let slope = self
-                .slope(twins, &one, &at, says, bench)
+                .slope(twins, one, &at, says, bench)
                 .context("The ruler loses its hold on the way there")?;
             let much = slope.iter().map(|x| x * x).sum::<f64>();
             ensure!(much > 0.0, "It can't be made so");
@@ -256,18 +281,13 @@ impl Fit {
             if let Some(why) = one.setting.refuses(&one.value(&at)) {
                 bail!("The ruler can't say that: {why}");
             }
-            says = self.with(twins, &one, &at, bench)?;
+            says = self.with(twins, one, &at, bench)?;
         }
         ensure!(
             (says - self.to).abs() <= 1e-7 * self.to.max(1e-3),
             "The shape can't be made so with one setting"
         );
-        let args = [
-            ("node", Value::Text(one.node.clone())),
-            ("param", Value::Text(one.setting.id.clone())),
-            ("value", one.value(&at)),
-        ];
-        Ok(("set_node_param", args.map(|(n, v)| (n.into(), v)).into()))
+        Ok(at)
     }
 
     /// What the ruler says when a setting is so.
@@ -334,6 +354,19 @@ impl Try {
         match &self.setting.kind {
             Kind::Number(_) => at[0].into(),
             _ => Value::List(at.iter().map(|x| (*x).into()).collect()),
+        }
+    }
+}
+
+/// Why no setting will do.
+fn nothing(keyed: Option<String>) -> String {
+    match keyed {
+        Some(keyed) => format!(
+            "{keyed} has keys or an expression, and no other setting of this shape changes only this. Take them away first, or change them"
+        ),
+        None => {
+            "No setting of this shape changes only this. Change the step that made it, or put the ruler on another part"
+                .into()
         }
     }
 }

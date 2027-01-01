@@ -1314,7 +1314,7 @@ fn the_thread_shows_what_moves() {
         renderer.render(Order {
             subject: subject.clone(),
             view,
-            size: [900, 700],
+            size: [450, 350],
             quality: quality(1024),
             follows: Follows::Moving,
         })

@@ -105,6 +105,8 @@ pub struct Input {
     pub scale: f32,
     pub time: f64,
     pub mouse: Option<[f32; 2]>,
+    /// All places it came by since the last picture, each with its time.
+    pub path: Vec<([f32; 2], f64)>,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,

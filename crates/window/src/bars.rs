@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use orrastra_core::{
-    Aim, Axes, Base, CURSOR, Command, Editor, Look, MEASURE, Opens, Pie, Pivot, Run, SHAPE, Shading, Target, Ways,
-    command, commands, of_lights, plain_name,
+    Aim, Axes, Base, CURSOR, Command, Editor, Look, MEASURE, Opens, Pie, Pivot, Run, SCULPT, SHAPE, Shading, Target,
+    Ways, command, commands, of_lights, plain_name,
 };
 use orrastra_field::HandleKind;
 use orrastra_tools::TRANSFORM;
@@ -31,6 +31,7 @@ fn icon(name: &str) -> &'static str {
         "scale" => "con_sizelike",
         "transform" => "transform",
         "select" => "restrict_select_off",
+        "sculpt" => "sculptmode_hlt",
         "vertexsel" => "vertexsel",
         "cursor" => "cursor",
         "measure" => "measure",
@@ -54,6 +55,10 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "tool_scale" => look.tool == Some("scale"),
         "tool_transform" => look.tool == Some(TRANSFORM),
         "tool_shape" => look.tool == Some(SHAPE),
+        "tool_sculpt" => look.tool == Some(SCULPT),
+        "sculpt_mirror_x" => look.sculpts.mirror[0],
+        "sculpt_mirror_y" => look.sculpts.mirror[1],
+        "sculpt_mirror_z" => look.sculpts.mirror[2],
         "shape_points" => look.only == Some(HandleKind::Point),
         "shape_edges" => look.only == Some(HandleKind::Edge),
         "shape_faces" => look.only == Some(HandleKind::Face),
@@ -123,6 +128,8 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_names" => view.names,
         "toggle_counts" => view.counts,
         "toggle_sizes" => view.sizes,
+        "toggle_stripes" => view.stripes,
+        "toggle_sides" => view.sides,
         "toggle_xray" => view.xray,
         "show_shapes" => view.shows.shapes,
         "show_empties" => view.shows.empties,
@@ -743,6 +750,7 @@ impl Inside {
             .or_else(|| self.mirror_says())
             .or_else(|| self.measures_says())
             .or_else(|| self.places_says())
+            .or_else(|| self.sculpt_says())
             .or_else(|| self.cut_says())
             .or_else(|| self.grab_says());
         if let Some([value, keys]) = self.tool_says().or(picking) {

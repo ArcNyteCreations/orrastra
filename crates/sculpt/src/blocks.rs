@@ -38,7 +38,7 @@ pub(crate) struct Block {
     pub laid: Vec<f32>,
     /// From here to where that came from which is here now, for a brush that moves things.
     pub moved: Vec<[f32; 3]>,
-    /// What such a brush added besides.
+    /// What such a brush added besides, or how far the nearest ball or cube of *Boolean* is.
     pub added: Vec<f32>,
 }
 

@@ -2793,7 +2793,9 @@ dependencies = [
  "orrastra-jobs",
  "orrastra-nodes",
  "orrastra-scene",
+ "orrastra-sculpt",
  "orrastra-store",
+ "orrastra-strokes",
  "tempfile",
  "windows-sys 0.61.2",
  "zip",
@@ -2831,6 +2833,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "half",
  "libm",
  "orrastra-field",
  "orrastra-jobs",
@@ -2909,6 +2912,7 @@ dependencies = [
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-jobs",
+ "orrastra-paint",
  "orrastra-scene",
  "orrastra-sculpt",
  "orrastra-store",
@@ -2942,6 +2946,20 @@ dependencies = [
  "tiff 0.10.3",
  "windows-sys 0.61.2",
  "zstd",
+]
+
+[[package]]
+name = "orrastra-paint"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "half",
+ "orrastra-geometry",
+ "orrastra-jobs",
+ "orrastra-scene",
+ "orrastra-store",
+ "orrastra-strokes",
 ]
 
 [[package]]
@@ -3055,10 +3073,12 @@ dependencies = [
  "orrastra-jobs",
  "orrastra-levels",
  "orrastra-nodes",
+ "orrastra-paint",
  "orrastra-render",
  "orrastra-scene",
  "orrastra-slang",
  "orrastra-store",
+ "orrastra-strokes",
  "tempfile",
 ]
 
@@ -3077,6 +3097,8 @@ dependencies = [
  "orrastra-output",
  "orrastra-render",
  "orrastra-scene",
+ "orrastra-sculpt",
+ "orrastra-strokes",
  "orrastra-tools",
  "orrastra-ui",
  "orrastra-view",

@@ -675,9 +675,9 @@ fn shown() -> Vec<Command> {
             "toggle_counts",
             "Statistics",
             &[],
-            "count objects memory",
+            "count objects memory points edges faces triangles volume area weight mass",
             2,
-            "Show how many objects and nodes there are",
+            "Show how many objects and nodes there are, and of what is picked the points, edges, faces, area, volume and weight",
             |l, _| {
                 let view = l.view_mut();
                 view.counts = !view.counts;
@@ -693,6 +693,30 @@ fn shown() -> Vec<Command> {
             |l, _| {
                 let view = l.view_mut();
                 view.sizes = !view.sizes;
+            },
+        ),
+        (
+            "toggle_stripes",
+            "Stripes",
+            &[],
+            "zebra smoothness continuity curvature reflection kink surface check",
+            2,
+            "Show shapes as if lamps were mirrored in them. Lines that break show a kink, lines with a corner a sudden bend",
+            |l, _| {
+                let view = l.view_mut();
+                view.stripes = !view.stripes;
+            },
+        ),
+        (
+            "toggle_sides",
+            "Front and Back of Faces",
+            &[],
+            "face orientation normals flipped inside out direction",
+            2,
+            "Show faces in blue from the front and in red from the back. A solid is blue from everywhere outside",
+            |l, _| {
+                let view = l.view_mut();
+                view.sides = !view.sides;
             },
         ),
         (

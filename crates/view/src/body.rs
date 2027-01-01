@@ -58,7 +58,9 @@ impl Body {
         };
         let unit = unit(low, high);
         recipe.scale(1.0 / unit);
-        let (low, high) = recipe.bounds().expect("it had some");
+        let Some((low, high)) = recipe.bounds() else {
+            return Ok(None);
+        };
         let (many, much) = (recipe.steps.len(), much(&recipe));
         let sides = sub(high, low);
         let (long, short) = sides.iter().fold((0f32, f32::MAX), |(l, s), x| (l.max(*x), s.min(*x)));

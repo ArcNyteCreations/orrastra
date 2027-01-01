@@ -384,7 +384,13 @@ fn what_a_brush_left_is_never_nearer_than_said() {
         }
         // at a corner of a cell it is what it was made for
         let (tile, _) = all[0].1.iter().next().unwrap();
-        let shape = changed(of.clone(), Change::Tiles { all, room: 0.2 });
+        let shape = changed(
+            of.clone(),
+            Change::Tiles {
+                all,
+                room: [[-1e3; 3], [1e3; 3]],
+            },
+        );
         let gauge = Gauge::new(&shape);
         let mut probe = gauge.probe();
         let inner = Tiles::corner(tile, 2 * 64 + 3 * 8 + 4).map(|x| x as f64 * 0.0625);

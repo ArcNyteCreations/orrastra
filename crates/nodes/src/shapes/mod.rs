@@ -155,7 +155,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     NodeCode {
         sort: Sort::Whole(filter::needs),
-        version: 9,
+        version: 10,
         ..quick("field_filter", filter::filter)
     },
     quick("field_half_space", |call| {

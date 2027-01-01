@@ -64,6 +64,9 @@ pub struct Shown {
     pub grid: bool,
     /// The lines of X and Y, on the grid.
     pub axes: bool,
+    /// Lines over the shapes that show where a surface has a kink, and the fronts and backs of faces in two colors.
+    pub stripes: bool,
+    pub sides: bool,
     /// Everything lets through so much of what is behind it, from 0 to 1.
     pub xray: Option<f32>,
     /// Objects this view leaves out.
@@ -87,6 +90,7 @@ impl Shown {
             && Arc::ptr_eq(&self.hidden, &o.hidden)
             && (self.eye, self.colors, self.grid) == (o.eye, o.colors, o.grid)
             && (self.axes, self.xray) == (o.axes, o.xray)
+            && (self.stripes, self.sides) == (o.stripes, o.sides)
             && self.rendering.is_some() == o.rendering.is_some()
     }
 }
@@ -796,7 +800,11 @@ impl Viewer {
             flat: eye.flat.into(),
             size: size.map(|s| s as f32),
             before: (eye.before * 1000.0) as f32,
-            grid: u32::from(shown.grid) | u32::from(shown.axes) << 1 | u32::from(eye.flat && eye.side) << 2,
+            grid: u32::from(shown.grid)
+                | u32::from(shown.axes) << 1
+                | u32::from(eye.flat && eye.side) << 2
+                | u32::from(shown.stripes) << 4
+                | u32::from(shown.sides) << 5,
             ground: eye.at.map(|x| (-x * 1000.0) as f32),
             major: (eye.grid() * 10.0 * 1000.0) as f32,
             clear: shown.xray.unwrap_or(0.0),

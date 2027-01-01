@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use bytemuck::Zeroable;
 use orrastra_field::V3;
-use orrastra_geometry::{Dots, Picture};
+use orrastra_geometry::Dots;
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
 use crate::lights::Lamps;
-use crate::material::{Material, Packed, flags};
+use crate::material::{Beside, Material, Packed, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
     SubjectOnCard, ThingOnCard,
@@ -168,7 +169,7 @@ impl SubjectThere {
         let packed: Vec<_> = subject.materials.iter().map(Material::packed).collect();
         let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
         let all = packed.iter().chain(packed.iter().flat_map(|m| &m.parts));
-        pictures.ready(card, turns, all.flat_map(|m| &m.pictures))?;
+        pictures.ready(card, turns, all.flat_map(|m| &m.beside))?;
         // the parts of mixed ones come after all that things can name
         let mut next = packed.len() as u32;
         for m in packed.iter().chain(packed.iter().flat_map(|m| &m.parts)) {
@@ -178,11 +179,7 @@ impl SubjectThere {
                 data.extend_from_slice(bytes);
                 at
             };
-            let own: Vec<_> = m
-                .pictures
-                .iter()
-                .map(|p| pictures.known[&Arc::as_ptr(p).addr()].told)
-                .collect();
+            let own: Vec<_> = m.beside.iter().map(|one| pictures.known[&one.key()].told).collect();
             materials.push(MaterialOnCard {
                 values: put(bytemuck::cast_slice(&m.values)),
                 words: put(bytemuck::cast_slice(&m.words)),
@@ -222,7 +219,10 @@ impl SubjectThere {
             objects: send(turns, bytemuck::cast_slice(&objects))?,
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
+        // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
+        // one before it sees that no ray is left to ask for it.
         let lamps = Lamps::new(&subject.lamps, middle);
+        let lamps_all: Vec<_> = lamps.all.iter().copied().chain([Zeroable::zeroed()]).collect();
         let sun = lamps.strongest_sun();
         let lights = LightsOnCard {
             sun: sun.map_or([0.0, 0.0, 1.0], |s| s.at),
@@ -231,7 +231,7 @@ impl SubjectThere {
             lamps_many: lamps.all.len() as u32,
             sky: subject.sky,
             suns_many: lamps.suns,
-            lamps: send(turns, bytemuck::cast_slice(&lamps.all))?,
+            lamps: send(turns, bytemuck::cast_slice(&lamps_all))?,
             tree: send(turns, bytemuck::cast_slice(&lamps.tree))?,
             sun_number: sun.map_or(0, |s| s.number),
             ..Default::default()
@@ -287,6 +287,7 @@ impl SubjectThere {
             });
         }
         let pages_many = pages.len() as u32;
+        pages.push(Page::zeroed());
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
 
         Ok(SubjectThere {
@@ -342,16 +343,16 @@ pub(crate) fn sent(card: &Arc<Card>, turns: &mut Turns, what: &[u8]) -> Result<B
 pub(crate) fn sent_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]]) -> Result<Buffer> {
     let bytes = all.iter().map(|what| what.len()).sum::<usize>();
     let to = Buffer::new(card, bytes.max(4) as u64, Memory::Card)?;
-    put_all(card, turns, all, &to)?;
+    put_all(card, turns, all, &to, 0)?;
     Ok(to)
 }
 
 /// Into a buffer that is there, from its beginning on.
 pub(crate) fn put(card: &Arc<Card>, turns: &mut Turns, what: &[u8], to: &Buffer) -> Result<()> {
-    put_all(card, turns, &[what], to)
+    put_all(card, turns, &[what], to, 0)
 }
 
-fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer) -> Result<()> {
+fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer, first: u64) -> Result<()> {
     let bytes = all.iter().map(|what| what.len()).sum::<usize>();
     let mut all = all.iter().filter(|what| !what.is_empty());
     let (mut left, mut at): (&[u8], _) = (&[], 0);
@@ -370,14 +371,14 @@ fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer) -> R
         let mut work = turns
             .begin(Duration::MAX)?
             .context("the graphics card did not finish")?;
-        work.copy(&from, 0, to, at as u64, full as u64);
+        work.copy(&from, 0, to, first + at as u64, full as u64);
         work.send()?;
         at += full;
     }
     Ok(())
 }
 
-/// The pictures of a subject on the card, each once. They stay there for the next subject that has them too.
+/// The pictures of a subject on the card, and the paint that lies on shapes, each once. They stay there for the next subject that has them too.
 #[derive(Default)]
 pub(crate) struct Pictures {
     /// By where each is kept.
@@ -388,21 +389,25 @@ struct PictureThere {
     told: PictureOnCard,
     dots: Buffer,
     /// No other can lie in its place as long as it is held.
-    _of: Arc<Picture>,
+    of: Beside,
 }
 
 impl Pictures {
-    fn ready<'a>(
-        &mut self,
-        card: &Arc<Card>,
-        turns: &mut Turns,
-        all: impl Iterator<Item = &'a Arc<Picture>>,
-    ) -> Result<()> {
-        let wanted: HashMap<_, _> = all.map(|p| (Arc::as_ptr(p).addr(), p)).collect();
-        self.known.retain(|at, _| wanted.contains_key(at)); // first, or the card has to hold both
-        for (at, picture) in wanted {
+    fn ready<'a>(&mut self, card: &Arc<Card>, turns: &mut Turns, all: impl Iterator<Item = &'a Beside>) -> Result<()> {
+        let wanted: HashMap<_, _> = all.map(|one| (one.key(), one)).collect();
+        let (known, gone): (HashMap<_, _>, HashMap<_, _>) =
+            self.known.drain().partition(|(at, _)| wanted.contains_key(at));
+        self.known = known;
+        // of a coat that only changed somewhat just that is sent
+        let mut gone: Vec<PictureThere> = gone.into_values().collect();
+        gone.retain(|old| wanted.values().any(|one| old.can_become(one)));
+        for (at, one) in wanted {
             if let Entry::Vacant(new) = self.known.entry(at) {
-                new.insert(PictureThere::new(card, turns, picture)?);
+                let old = gone.iter().position(|old| old.can_become(one));
+                new.insert(match old {
+                    Some(i) => gone.swap_remove(i).become_this(card, turns, one)?,
+                    None => PictureThere::new(card, turns, one)?,
+                });
             }
         }
         Ok(())
@@ -414,11 +419,33 @@ impl Pictures {
 }
 
 impl PictureThere {
-    fn new(card: &Arc<Card>, turns: &mut Turns, picture: &Arc<Picture>) -> Result<PictureThere> {
-        let [wide, high] = picture.size().map(|n| n as u32);
-        let (kind, bytes) = match picture.dots() {
-            Dots::Bytes { all, screen } => (u32::from(*screen), all.as_flattened()),
-            Dots::Reals(all) => (2, bytemuck::cast_slice(all)),
+    fn new(card: &Arc<Card>, turns: &mut Turns, one: &Beside) -> Result<PictureThere> {
+        let ([wide, high], kind, bytes) = match one {
+            Beside::Picture(picture) => {
+                let (kind, bytes) = match picture.dots() {
+                    Dots::Bytes { all, screen } => (u32::from(*screen), all.as_flattened()),
+                    Dots::Reals(all) => (2, bytemuck::cast_slice(all)),
+                };
+                (picture.size().map(|n| n as u32), kind, bytes)
+            }
+            Beside::Coat(coat) => {
+                // with room for some more strokes
+                let bytes = 4 * (coat.many() + coat.many() / 4) as u64;
+                let dots = Buffer::new(card, bytes, Memory::Card)?;
+                let there = PictureThere {
+                    told: PictureOnCard {
+                        dots: dots.address(),
+                        wide: 0,
+                        high: 0,
+                        kind: 0,
+                        spare: 0,
+                    },
+                    dots,
+                    of: one.clone(),
+                };
+                there.write(card, turns, &coat.unlike(None))?;
+                return Ok(there);
+            }
         };
         let dots = sent(card, turns, bytes)?;
         let told = PictureOnCard {
@@ -431,8 +458,34 @@ impl PictureThere {
         Ok(PictureThere {
             told,
             dots,
-            _of: picture.clone(),
+            of: one.clone(),
         })
+    }
+
+    /// Whether it is an earlier state of this, with room for what came since.
+    fn can_become(&self, one: &Beside) -> bool {
+        match (&self.of, one) {
+            (Beside::Coat(old), Beside::Coat(new)) => new.goes_on(old) && 4 * new.many() as u64 <= self.dots.bytes(),
+            _ => false,
+        }
+    }
+
+    fn become_this(mut self, card: &Arc<Card>, turns: &mut Turns, one: &Beside) -> Result<PictureThere> {
+        if let (Beside::Coat(old), Beside::Coat(new)) = (&self.of, one) {
+            self.write(card, turns, &new.unlike(Some(old)))?;
+        }
+        self.of = one.clone();
+        Ok(self)
+    }
+
+    /// Each run of words in its place.
+    fn write(&self, card: &Arc<Card>, turns: &mut Turns, all: &[(usize, &[u32])]) -> Result<()> {
+        // what follows each other goes in one
+        for near in all.chunk_by(|(at, words), (next, _)| at + words.len() == *next) {
+            let words: Vec<&[u8]> = near.iter().map(|(_, words)| bytemuck::cast_slice(words)).collect();
+            put_all(card, turns, &words, &self.dots, 4 * near[0].0 as u64)?;
+        }
+        Ok(())
     }
 }
 

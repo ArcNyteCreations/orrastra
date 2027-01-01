@@ -124,7 +124,9 @@ fn paint_answers_as_the_old_app_does() {
     ]);
     let look = look(first.map("under").unwrap());
 
-    let tried = |of: &str| text.contains(&format!("\"{of}\"")) || of == "tex_image"; // that has a test of its own below
+    // these have tests of their own, below and in crates/view/tests/strokes.rs
+    let others = ["tex_image", "paint_path", "paint_strokes"];
+    let tried = |of: &str| text.contains(&format!("\"{of}\"")) || others.contains(&of);
     let of_paint = |of: &&str| ["mask_", "paint_", "tex_"].iter().any(|start| of.starts_with(start));
     let left: Vec<&str> = codes()
         .map(|code| code.of)

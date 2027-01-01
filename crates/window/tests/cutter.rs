@@ -249,6 +249,11 @@ fn the_other_ways_to_cut() {
     assert_eq!(cuts(&s)[0].setting("until").unwrap().text(), Some("through"));
     let cutters = s.window.desk().preferences().last_cutters();
     assert!(cutters.is_empty(), "nothing to cut with again: {cutters:?}");
+    // as large as it is, it would take away all it meets elsewhere
+    s.window.desk().run("keep_cut_shape", [("name", "Side".into())]);
+    s.until(|_| true);
+    assert!(s.says("took off a whole side"));
+    assert_eq!(s.window.desk().preferences().cutters().count(), 0);
     s.key("Ctrl+Z");
     s.until(|n| n.scene.nodes().len() == 1);
 
@@ -351,4 +356,116 @@ fn the_other_ways_to_cut() {
     let now = s.now();
     assert_eq!(now.scene.objects().len(), objects);
     assert!(now.scene.label(&now.picked[0]).ends_with("Piece"));
+}
+
+/// Cutting with a piece that stays goes the short way too, also when it became one under the hand: the view shows it before the scene has it,
+/// and as it will be.
+#[test]
+fn a_slice_follows_the_hand_as_a_cut_does() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[-0.3, -0.35, 1.0], [0.1, -0.05, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    let deep = at(&mut s, [0.1, -0.05, 0.8]);
+    for (key, pieces) in [("", 0), ("S", 1), ("S", 0), ("S", 1)] {
+        if !key.is_empty() {
+            s.key(key);
+            // what is picked is another thing then, and its outline comes with the scene
+            s.until(|n| n.scene.objects().len() == 1 + pieces);
+        }
+        let (began, mut by) = (Instant::now(), 0.0);
+        let sooner = loop {
+            by = if by == 0.0 { 3.0 } else { 0.0 };
+            s.go([deep[0], deep[1] + by]);
+            let newest = s.window.desk().asked();
+            let ahead = (0..8).find_map(|_| {
+                std::thread::sleep(Duration::from_millis(3));
+                let picture = s.step(vec![]);
+                (picture.shown().unwrap().parts.ahead == Some(newest)).then_some(picture)
+            });
+            if let Some(picture) = ahead.filter(|_| by == 0.0) {
+                break picture;
+            }
+            assert!(
+                began.elapsed().as_secs() < 10,
+                "the view never was ahead with {pieces} pieces"
+            );
+        };
+        let sooner = camera.whole(&sooner, s.size);
+        s.until(|_| true);
+        let settled = s.step(vec![]);
+        let settled = camera.whole(&settled, s.size);
+        photo(&mut s, &mut camera, &format!("slice-{pieces}"));
+        // the bar and the lists may say something else by then, and the dot of the piece's origin follows with the scene
+        let (v, wide) = (view(&s), s.size[0] as usize);
+        let other = (sooner
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(settled.as_chunks::<4>().0)
+            .enumerate())
+        .filter(|(i, _)| v.has([(i % wide) as f32, (i / wide) as f32]))
+        .filter(|(_, (a, b))| a.iter().zip(b.iter()).any(|(a, b)| a.abs_diff(*b) > 24))
+        .count();
+        assert!(other < 400, "{other} pixels are others with {pieces} pieces");
+    }
+}
+
+/// A letter that only begins a unit is a key of the tool, until the next letter shows that it was the unit.
+#[test]
+fn a_key_after_a_number_is_a_key() {
+    let mut s = cube();
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[-0.3, -0.35, 1.0], [0.1, -0.05, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.write("0.2");
+    s.key("I");
+    s.write("0.03");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    has(&cuts(&s)[0], "depth", &[0.2]);
+    has(&cuts(&s)[0], "band", &[0.03]);
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 1);
+
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.write("4");
+    s.key("I");
+    s.key("N");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    has(&cuts(&s)[0], "depth", &[0.1016]);
+    has(&cuts(&s)[0], "band", &[0.0]);
+}
+
+/// Begun beside the part with nothing that says where, a cut lies across the view. It goes through, or nothing of it would be seen.
+#[test]
+fn a_cut_across_the_view_goes_through() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_box");
+    let v = view(&s);
+    let [from, to] = [[0.08, 0.3], [0.5, 0.6]].map(|[x, y]| [v.x + x * v.w, v.y + y * v.h]);
+    s.go(from);
+    s.until(|_| true);
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    photo(&mut s, &mut camera, "cut-across-the-view");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    assert_eq!(cuts(&s)[0].setting("until").unwrap().text(), Some("through"));
+    // the next one on a face is as deep as the hand says again
+    let [from, to] = [[0.1, -0.4, 1.0], [0.3, -0.2, 1.0]].map(|p| at(&mut s, p));
+    s.go(from);
+    s.until(|_| true);
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    let until = |n: &Node| n.setting("until").and_then(Value::text).unwrap_or("depth").to_string();
+    let mut all: Vec<String> = cuts(&s).iter().map(|n| until(n)).collect();
+    all.sort();
+    assert_eq!(all, ["depth", "through"]);
 }

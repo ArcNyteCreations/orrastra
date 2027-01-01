@@ -11,7 +11,7 @@ use std::time::Duration;
 use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
 use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
-use orrastra_nodes::{Data, Results, Time, Wrong};
+use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{HOLD, Parts, Region, Shown, Subjects, Surfaces, Viewer, reach, small};
 use stage::{PLACES, crowd, in_a_job, made, made_at, meshed, of, pixels, scene, seen, shape, wired};
@@ -136,6 +136,58 @@ fn edges_are_smooth_at_rest() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// The piece of a cut lies in the face of the part it came out of, and a copy lies in the other. What is picked is seen there, without
+/// holes: the line around it was torn into specks.
+#[test]
+fn what_is_picked_is_seen_in_the_face_of_another() {
+    let (card, desk) = (Arc::new(Card::open(None).unwrap()), Desk::open(|| {}));
+    let size = [960, 720];
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"box": {"type": "field_box"}, "cut": {"type": "cut", "params":
+            {"mode": "extract", "shape": "box", "size": [0.5, 0.4], "depth": 0.3, "center": [0, 0, 0.5]}}},
+        "objects": {"part": {"node": "cut"}, "piece": {"node": "moved"}}}}"#;
+    let mut scene = Scene::read(text).unwrap();
+    scene.set_node("moved", Node::new("field_transform", Map::default(), [0.0; 2]));
+    scene.add_wire(Wire::new("box", "field", "cut", "field"));
+    scene.add_wire(Wire::new("cut", "piece", "moved", "field"));
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    assert!(
+        !Surfaces::default().lack(&parts, true),
+        "the card draws the piece as it is"
+    );
+    let mut turns = Turns::new(&card).unwrap();
+    for (flat, tilt) in [(false, 0.15), (false, 0.6), (false, 1.4), (true, 0.6)] {
+        let camera = Camera {
+            distance: 3.0,
+            tilt,
+            flat,
+            ..Camera::FIRST
+        };
+        let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
+        let shown = Shown {
+            picked: [Name::from("piece")].into(),
+            active: Some("piece".into()),
+            ..seen(&parts, &camera)
+        };
+        let pixels = pixels(1, &mut turns, &mut viewer, &shown, size);
+        let is_line = |x: i32, y: i32| pixels[(y * size[0] as i32 + x) as usize * 4 + 2] > 245;
+        // from the middle of its face to the edge, which is at 1
+        let near = |x: f64, y: f64| {
+            let [x, y, _] = camera.place([0.25 * x, 0.2 * y, 0.5]);
+            let half = f64::from(size[1]) / 2.0;
+            let [x, y] = [f64::from(size[0]) / 2.0 + x * half, half - y * half].map(|x| x as i32);
+            (-2..=2).any(|i| (-2..=2).any(|k| is_line(x + i, y + k)))
+        };
+        let steps = || (-20..=20).map(|i| f64::from(i) / 20.0);
+        let around = steps().flat_map(|x| [[x, -1.0], [x, 1.0], [-1.0, x], [1.0, x]]);
+        let missing = around.filter(|[x, y]| !near(*x, *y)).count();
+        let inside = steps().flat_map(|x| steps().map(move |y| [0.7 * x, 0.7 * y]));
+        let specks = inside.filter(|[x, y]| near(*x, *y)).count();
+        assert_eq!([missing, specks], [0, 0], "seen from {tilt}, {flat}");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// In X-ray whatever is in front lets through what is behind it, recipes, triangles and lines alike and in any order.
 #[test]
 fn xray_shows_what_is_behind() {
@@ -185,6 +237,52 @@ fn xray_shows_what_is_behind() {
         );
         assert!(off(both, behind) > 10, "{front} is still there: {both:?} {behind:?}");
     }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Faces are blue from the front and red from the back, also of what is mirrored. Stripes are dark and bright on what is round.
+#[test]
+fn a_surface_shows_its_sides_and_its_stripes() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let size = [160, 90];
+    let mut look = |kind: &str, place: &str, distance: f64, stripes: bool| {
+        let mut camera = Camera::FIRST;
+        (camera.target, camera.distance) = ([0.0; 3], distance);
+        let shown = Shown {
+            stripes,
+            sides: !stripes,
+            ..seen(
+                &made(&desk, &scene(shape(kind, "{}"), &[place]), &Parts::default()).0,
+                &camera,
+            )
+        };
+        let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
+        let pixels = pixels(1, &mut turns, &mut viewer, &shown, size);
+        let row = (size[1] / 2 * size[0]) as usize;
+        let row = (0..size[0] as usize).map(|x| [0, 1, 2].map(|c| i32::from(pixels[(row + x) * 4 + c])));
+        row.collect::<Vec<_>>()
+    };
+    let (there, mirrored) = (r#"{"location": [0, 0, 0]}"#, r#"{"scale": [-1, 1, 1]}"#);
+    for (kind, place, distance, front) in [
+        ("field_box", there, 4.0, true),
+        ("box_mesh", there, 4.0, true),
+        ("box_mesh", mirrored, 4.0, true),
+        ("box_mesh", there, 0.1, false),
+        ("box_mesh", mirrored, 0.1, false),
+    ] {
+        let [red, _, blue] = look(kind, place, distance, false)[80];
+        assert_eq!(blue > red + 40, front, "{kind} {place} from {distance} m: {red} {blue}");
+        assert_eq!(
+            red > blue + 40,
+            !front,
+            "{kind} {place} from {distance} m: {red} {blue}"
+        );
+    }
+    let row = look("field_sphere", there, 2.0, true);
+    let bright: Vec<bool> = row[40..120].iter().map(|c| c[1] > 110).collect();
+    let turns = bright.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!(turns >= 2, "{row:?}");
     assert_eq!(card.mistakes(), 0);
 }
 
@@ -1564,7 +1662,7 @@ fn nodes_say_how_a_material_looks() {
     assert!(scene.nodes().get("red").is_none());
 
     let (parts, _) = made(&desk, &scene, &Parts::default());
-    let (subject, wrong, results) = with_looks(&desk, &scene, &parts);
+    let (subject, wrong, results) = stage::with_looks(&desk, &scene, &parts);
     let of = |id: &str| {
         let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
         subject.materials[thing.unwrap().material as usize].clone()
@@ -1621,23 +1719,6 @@ fn nodes_say_how_a_material_looks() {
         other
     };
     assert!(rough(2.0) == rough(2.0) && rough(2.0) != rough(3.0));
-}
-
-/// What the engine gets once the nodes that say how things look are worked out too.
-fn with_looks(desk: &Desk, scene: &Scene, parts: &Parts) -> (orrastra_render::Subject, Vec<String>, Arc<Results>) {
-    let (engine, time) = (desk.engine(), Time::first(scene));
-    engine.want("picture", 1, scene, time, Urgency::View, move |scene| {
-        Parts::default().looks(scene, time)
-    });
-    let results = loop {
-        let results = engine.results("picture");
-        if results.done && results.version == 1 {
-            break results;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    };
-    let (subject, wrong) = stage::subject(desk, parts, scene, &results);
-    (subject, wrong, results)
 }
 
 /// Paint lies over what an object is made of, in either model and on each part of a mixture, and only on that object.
@@ -1724,7 +1805,7 @@ fn paint_goes_to_the_engine_over_the_material() {
         scene.set_object(id, object);
     }
     let (parts, _) = made(&desk, &scene, &Parts::default());
-    let (subject, wrong, _) = with_looks(&desk, &scene, &parts);
+    let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
     let of = |id: &str| {
         let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
         subject.materials[thing.unwrap().material as usize].clone()

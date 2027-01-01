@@ -697,11 +697,11 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 *Passes if* measures on chance solids agree with a formula to 1e-9 of their size; a check of a part of 500 steps runs beside the window and can be stopped.
 
-Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). Also sizes of what is picked, and typing a ruler's number. To come: the check.
+Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). Also sizes of what is picked, typing a ruler's number, Check Shapes, and in the Overlays menu Statistics (points, edges, faces, area, volume and weight of what is picked), Stripes, and Front and Back of Faces. Left out for now: lines that stand on faces and points, how smoothly two picked faces meet as a word, turning faces around (comes with opened files), thin walls and slivers of meshes, meshes that cut through themselves or others, and repairs that happen by themselves.
 
 ### 17. Brushes and strokes
 
-**Built:** the crate `strokes`, all that sculpting and paint stand on (DESIGN.md, *Brushes and strokes*). **Left:** the pen's pressure and tilt from Windows, and each move of the hand between two pictures; the ring on the surface, sizing by a drag, the settings with a strip to try them; brushes in the person's folder; pictures as tips; strokes in the scene file and the journal.
+**Built:** the crate `strokes`, all that sculpting and paint stand on (DESIGN.md, *Brushes and strokes*). **Left:** the pen's pressure and tilt from Windows; all settings of a brush in one place, with a strip to try them; brushes in the person's folder; pictures as tips.
 
 *A person can* use a pen with pressure and tilt, size the brush by a drag, steady it, mirror it, shape its tip, save it, and find it again.
 
@@ -717,7 +717,7 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 *Passes if* test 4 holds in the app; a stroke next to a sharp edge leaves the edge sharp, and one over it leaves no crease; undo of 100 strokes gives back the same bits; the file opens as the same shape on another card without playing a stroke; a scene killed in the middle of a stroke comes back without that stroke at worst; the strokes of the old test scenes give the old shape within a named difference.
 
-**Built:** what a sculpt is kept in, the crate `sculpt` with 17 brushes, the step *Sculpt* of a part, which also plays the old app's strokes, and the finished tiles in the file (DESIGN.md, *Sculpting*). **Left:** the finished tiles in the session's folder; the hand in the 3D view; the old app's other brushes, the brushes of tools, moving and turning a part, filters and taking a sculpt off.
+**Built:** what a sculpt is kept in, the crate `sculpt` with 31 brushes (all of the old app's but *Project* and *Mask*, which come with 19), the step *Sculpt* of a part, which also plays the old app's strokes, the finished tiles in the file, and sculpting by hand in the 3D view: the ring, size and strength by the mouse, mirrors (DESIGN.md, *Sculpting*). **Left:** the finished tiles in the session's folder; brushes that are set stay so until the app closes; the brushes of tools, moving and turning a part, filters and taking a sculpt off.
 
 ### 19. Masks, groups, sculpt layers
 
@@ -727,7 +727,7 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 ### 20. Paint layers and rules
 
-**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers; objects that carry their paint, drawn by the picture engine over any material. **Left:** measuring curvature, cracks, openness and thickness, which rules go by; strokes and paths as a layer; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the panel; test 6. No crate `paint` yet: it comes with the strokes.
+**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers; objects that carry their paint, drawn by the picture engine over any material; strokes and paths as layers, the old app's too; rules that find edges, cracks, what is open and what is thin. **Left:** strokes that go with their face when it is pulled, resized or mirrored; many objects with paint of their own (1,000 of them take 0.75 s a change, because their materials are made anew); the widths that rules measure by as settings; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the old app's Smudge, Soften and Clone; the panel; test 6.
 
 *A person can* stack layers of paint, pictures and rules such as edge wear, dust and drips, with masks, and change any of them later.
 

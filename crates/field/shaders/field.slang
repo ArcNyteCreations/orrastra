@@ -7,7 +7,7 @@ import bevel;
 
 public struct Step
 {
-    float3 at; uint bits;        // sides in the low 8, then: cut, which edges are flat, and a block
+    float3 at; uint bits;        // sides in the low 8, then: cut, which edges are flat, a block, and inside out
     float3 x; float half_x;
     float3 y; float half_y;
     float3 out; float corner;
@@ -15,7 +15,7 @@ public struct Step
     float wall, seam, spacing, copies;
 }
 
-static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW = 0x800, FLAT_HIGH = 0x1000, BLOCK = 0x2000;
+static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW = 0x800, FLAT_HIGH = 0x1000, BLOCK = 0x2000, INSIDE_OUT = 0x4000;
 static const uint BEVEL = 253, DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and half_y are then the first point and how many
 static const uint WORDS = 4;     // Recipe::MOST / 32
 static const float FAR = 1.0e6;
@@ -54,7 +54,7 @@ float tube(float3 p, float4* points, uint many)
 
 // Everything here is made twice, for recipes with a BEVEL among their steps and for those without: only its being there in the program
 // makes each look slower, by a quarter on a quick card.
-float solid<let BEVELS: int>(Field f, Step* s, float3 p, float deep = FAR)
+float solid_as_drawn<let BEVELS: int>(Field f, Step* s, float3 p, float deep = FAR)
 {
     float3 d = p - s.at;
     float3 l = float3(dot(d, s.x), dot(d, s.y), dot(d, s.out));
@@ -85,6 +85,13 @@ float solid<let BEVELS: int>(Field f, Step* s, float3 p, float deep = FAR)
         v = both(v, l.z - s.high, s.high_edge, (s.bits & FLAT_HIGH) != 0);
     }
     return v;
+}
+
+// To keep only what lies in a solid is to cut all that lies around it.
+float solid<let BEVELS: int>(Field f, Step* s, float3 p, float deep = FAR)
+{
+    float v = solid_as_drawn<BEVELS>(f, s, p, deep);
+    return (s.bits & INSIDE_OUT) != 0 ? -v : v;
 }
 
 // How fast the value of a solid grows with the distance, at most.

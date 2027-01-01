@@ -130,6 +130,9 @@ impl Inside {
         if let Some(run) = &self.drag {
             return Some(run.drag.strip());
         }
+        if let Some(strip) = self.brush_strip() {
+            return Some(strip);
+        }
         if self.strips.shut == Some(self.now.version) {
             return None;
         }
@@ -239,7 +242,7 @@ impl Inside {
         let runs = |id: &str| match &strip.of {
             Of::Drag => self.drag.as_ref().is_some_and(|run| run.drag.tool().command.id == id),
             Of::Last(_) => now.last.as_ref().is_some_and(|last| last.command.id == id),
-            Of::Step(_) => false,
+            Of::Step(_) | Of::Brush => false,
         };
         let step = match &strip.of {
             Of::Step(step) => Some(step.clone()),
@@ -293,10 +296,9 @@ impl Inside {
                 line.left(GAP);
                 let me = id.and(&*c.setting.id);
                 if strip.of == Of::Drag {
-                    // the mouse has the tool in its hand
-                    ui.framed(r, t::INPUT, if c.moves { t::AMBER } else { t::EDGE }, t::RADIUS);
-                    let color = if c.typed { t::AMBER } else { t::VALUE };
-                    ui.centered(r, &said(&c.setting, &c.value, &units), Face::Mono, t::SMALL, color);
+                    // the mouse has the tool in its hand, so these are no fields: a click puts down what it holds
+                    let color = if c.typed || c.moves { t::AMBER } else { t::VALUE };
+                    ui.label(r, &said(&c.setting, &c.value, &units), Face::Mono, t::SMALL, color);
                 } else if matches!(c.setting.kind, Kind::Text) {
                     let how = TextField {
                         label: &c.setting.name,
@@ -350,6 +352,7 @@ impl Inside {
             }
             match strip.set(&control.setting.id, turn.value, turn.drag) {
                 Ok(Turned::Ask(ask)) => self.desk.ask(ask),
+                Ok(Turned::Brush(id, value)) => self.set_brush(&id, value),
                 Ok(Turned::Tool(_)) => {}
                 Err(why) => self.desk.tell(&why, true),
             }
@@ -365,7 +368,7 @@ fn label_of(control: &Control) -> String {
 }
 
 /// What a setting is, in short.
-fn said(s: &Setting, value: &Value, units: &Units) -> String {
+pub(crate) fn said(s: &Setting, value: &Value, units: &Units) -> String {
     let unit = shown_unit(units, &s.unit);
     let one = |x: f64| {
         let long = format!("{:.3}", unit.out(x) + 0.0);
