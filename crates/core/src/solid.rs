@@ -59,6 +59,7 @@ static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let (lights, studio) = choice(&["studio", "matcap", "flat"]);
     let (balls, clay) = choice(&MATCAPS);
     let (turn, none) = number(0.0, [-180.0, 180.0], 1.0);
+    let (opacity, half) = number(0.6, [0.0, 1.0], 0.1);
     let (kinds, both) = choice(&["both", "world", "screen"]);
     let ((ridge, much), (valley, as_much)) = (strength(), strength());
     let (reach, far) = number(0.1, [0.001, 100.0], 0.01);
@@ -135,6 +136,20 @@ static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
                 far,
             )
         },
+        one(
+            "wires",
+            "Wireframe",
+            "Dark lines along the edges of shapes, where their steps meet, and around the faces of meshes",
+            Kind::Switch,
+            false.into(),
+        ),
+        one(
+            "wires_opacity",
+            "Wireframe Opacity",
+            "How dark the lines are",
+            opacity,
+            half,
+        ),
     ]
 });
 

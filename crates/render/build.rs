@@ -32,6 +32,7 @@ pub fn main() {
                     "shaders/screen.slang",
                     "shaders/solid.slang",
                     "shaders/sort.slang",
+                    "shaders/wires.slang",
                     "tests/there_and_back.slang",
                 ],
             ),

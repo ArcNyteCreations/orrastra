@@ -209,6 +209,7 @@ impl Inside {
                 by_material: look.shading == Shading::Color && look.solid.has("color_by", "material"),
                 cavity: cavity(&look.solid),
                 shine: shine(&look.solid),
+                wires: (look.solid.is("wires") && look.overlays).then(|| look.solid.number("wires_opacity") as f32),
                 // the grid of the work plane is in its place
                 grid: look.grid && look.overlays && self.now.scene.plane().is_none(),
                 axes: look.axes && look.overlays,
