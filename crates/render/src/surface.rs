@@ -1348,7 +1348,7 @@ mod tests {
     use crate::material::{Lobe, Look, Mixed, Mixture, OpenPbr, Principled};
     use crate::placed::{SubjectThere, sent};
     use crate::subject::{Form, Rows, Subject, Thing};
-    use orrastra_geometry::{Fractal, Math, MathTwo, RowMath, ValueKind};
+    use orrastra_geometry::{Coat, Fractal, Math, MathTwo, RowMath, ValueKind};
     use orrastra_gpu::{Buffer, Card, Compute, Memory, Turns};
 
     /// White things in a white room can't be told from the room: no layer makes light, and none loses more than is said here. Brushed metal
@@ -2310,6 +2310,13 @@ mod tests {
         let near = Formula::join([&x * 1.5 + 0.7, &x * 0.9 + 0.9, 0.0.into()]);
         row("Tiles".into(), how, &[&near], ValueKind::Several(4));
 
+        let coat = std::sync::Arc::new(some_coat(&mut Dice(12)));
+        let faces = Formula::join([&z + 0.1, &x - 0.05, &y * 1.1]);
+        for channel in 0..3 {
+            let how = RowMath::coat(coat.clone(), channel);
+            row(format!("Coat {channel}"), how, &[&place, &faces], ValueKind::Several(4));
+        }
+
         let mut materials = vec![];
         let mut names = vec![];
         for (name, f) in &all {
@@ -2366,6 +2373,43 @@ mod tests {
         }
         assert!(off.is_empty(), "{} of {} differ", off.len(), names.len());
         assert_eq!(card.mistakes(), 0);
+    }
+
+    /// Paint in the cube from -0.5 to 0.5, by dice: channels 0 and 2 with one number each, 1 with three. One eighth has nothing, and
+    /// two sides, some corners and some channels of the others are missing.
+    fn some_coat(dice: &mut Dice) -> Coat {
+        let low = (-0.5f32).to_bits();
+        let mut words = vec![low, low, low, 1f32.to_bits(), 0b10, 6];
+        words.extend([0; 8]);
+        for part in 1..8 {
+            let at = words.len();
+            words[6 + part] = at as u32 | Coat::TILES;
+            words.extend([0; 6]);
+            let mut before = 0;
+            for _ in 0..Coat::MASKS {
+                let there = (dice.number() * 65536.0) as u32 | 0x0f0f;
+                words.push(there | before << 16);
+                before += there.count_ones();
+            }
+            for side in 0..4 {
+                words[at + side] = words.len() as u32;
+                let has = [0b111, 0b110, 0b011, 0b101][(side + part) % 4];
+                words.push(has);
+                let halves = before
+                    * [2, 4, 2]
+                        .iter()
+                        .enumerate()
+                        .map(|(c, n)| n * (has >> c & 1))
+                        .sum::<u32>();
+                // 0.5 to 2, whatever the last digits are
+                let mut half = || 0x3800 + (dice.number() * 2048.0) as u32;
+                words.extend((0..halves / 2).map(|_| half() | half() << 16));
+            }
+        }
+        let (head, rest) = words.split_first_chunk().unwrap();
+        let mut all = orrastra_geometry::Words::default();
+        all.push(rest);
+        Coat::new(*head, all)
     }
 
     /// The part of a relief that is too fine to see becomes roughness by how steep the noise is.

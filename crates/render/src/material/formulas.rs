@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use orrastra_geometry::{Evaluator, Formula, Line, Picture, Rays, RowMath, Source, ValueKind, What};
+use orrastra_geometry::{Coat, Evaluator, Formula, Line, Picture, Rays, RowMath, Source, ValueKind, What};
 
 use super::{LOOK_SLOTS, Packed, Relief, Slot};
 
@@ -45,6 +45,7 @@ enum Does {
     Grain = 20,
     Spots = 21,
     Drips = 22,
+    Coat = 23,
 }
 
 /// What a formula can read where a ray meets a surface: attributes by these names. Which number of `known` in shaders/values.slang each
@@ -144,7 +145,24 @@ pub(crate) struct Constants {
     pub tables: Vec<f32>,
     /// Where each table lies, by where it is in memory.
     placed: HashMap<usize, u32>,
-    pub pictures: Vec<Arc<Picture>>,
+    pub beside: Vec<Beside>,
+}
+
+/// What formulas read that lies on the card beside the material, once for all materials that share it.
+#[derive(Clone, Debug)]
+pub(crate) enum Beside {
+    Picture(Arc<Picture>),
+    Coat(Arc<Coat>),
+}
+
+impl Beside {
+    /// Tells it from the others.
+    pub fn key(&self) -> usize {
+        match self {
+            Beside::Picture(one) => Arc::as_ptr(one) as usize,
+            Beside::Coat(one) => Arc::as_ptr(one) as usize,
+        }
+    }
 }
 
 /// The attributes a material's formulas can read, in place of what `formulas` say, whatever size they ask for.
@@ -191,6 +209,7 @@ fn cost(how: &RowMath, from: &[Source]) -> u64 {
         RowMath::VoronoiRadius => 2 * cells(3, from.len() - 1),
         RowMath::Grain(_) => 8,
         RowMath::Spots(..) | RowMath::Drips(_) => cells(3, 3),
+        RowMath::Coat(..) => 8,
         RowMath::Gabor => 8 * cells(3, from.len() - 6),
         RowMath::Tiles(tiles, ..) => 1 + tiles.held().all().len() as u64 / 4,
         // what each looks into, beside the shapes themselves
@@ -228,11 +247,11 @@ impl Constants {
         })
     }
 
-    fn picture(&mut self, one: &Arc<Picture>) -> u32 {
-        let at = self.pictures.iter().position(|p| Arc::ptr_eq(p, one));
+    fn beside(&mut self, one: Beside) -> u32 {
+        let at = self.beside.iter().position(|b| b.key() == one.key());
         at.unwrap_or_else(|| {
-            self.pictures.push(one.clone());
-            self.pictures.len() - 1
+            self.beside.push(one);
+            self.beside.len() - 1
         }) as u32
     }
 }
@@ -246,7 +265,7 @@ impl Constants {
             values: self.values,
             words: all.placed(tables),
             open: open.placed(tables),
-            pictures: self.pictures,
+            beside: self.beside,
             flags,
             parts,
             cost,
@@ -345,14 +364,18 @@ impl Writer<'_> {
             }
             RowMath::Table(all) => self.table(Does::Table, all.held(), all.held().len(), to, from),
             RowMath::Picture(picture, wrap, smooth) => {
-                let which = self.constants.picture(picture.held());
+                let which = self.constants.beside(Beside::Picture(picture.held().clone()));
                 let kind = *wrap as u32 | flag(*smooth, 4);
                 self.step(Does::Picture, kind, to, from, &[which])
+            }
+            RowMath::Coat(coat, channel) => {
+                let which = self.constants.beside(Beside::Coat(coat.held().clone()));
+                self.step(Does::Coat, *channel, to, from, &[which])
             }
             RowMath::Tiles(tiles, wrap, smooth) => {
                 let all = tiles.held().all();
                 let kind = *wrap as u32 | flag(*smooth, 4) | (all.len() as u32) << 3;
-                let which = all.iter().map(|(at, p)| at | self.constants.picture(p) << 8);
+                let which = all.iter().map(|(at, p)| at | self.constants.beside(Beside::Picture(p.clone())) << 8);
                 let which: Vec<u32> = which.collect();
                 self.step(Does::Tiles, kind, to, from, &which)
             }

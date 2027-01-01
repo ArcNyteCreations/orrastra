@@ -4,6 +4,7 @@
 
 mod bits;
 mod carry;
+mod coat;
 mod column;
 pub mod copies;
 mod evaluator;
@@ -35,6 +36,7 @@ use orrastra_jobs::Job;
 use orrastra_store::{Block, Store};
 
 pub use bits::Bits;
+pub use coat::{Coat, Words};
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
 pub use evaluator::{Evaluator, Line, Numbers, Source, What};
 pub use formula::{Compare, Formula, Math, MathTwo, Shared, ValueKind, angles_of, from_angles, rows_of};

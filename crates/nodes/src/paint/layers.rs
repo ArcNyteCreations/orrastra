@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Layers of paint, and how they lie over each other and over the look of an object.
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, bail};
-use orrastra_geometry::{Compare, Formula, ValueKind};
-use orrastra_scene::Value;
+use orrastra_geometry::{Coat, Compare, Formula, RowMath, ValueKind};
+use orrastra_paint::{Path, Strokes};
+use orrastra_scene::{Map, V3, Value};
 
 use super::textures::{Texture, named, turned, wired};
 use super::{ground, levels, masks};
-use crate::materials::{along, normal, raised};
+use crate::materials::{along, normal, own, raised};
 use crate::values::{blend, clamped, color, mixed, quick};
 use crate::{Call, Data, NodeCode};
 
@@ -90,7 +93,9 @@ pub struct Layer {
 
 #[derive(Clone)]
 enum Does {
-    Fill(Vec<Coat>),
+    Fill(Vec<Painted>),
+    /// What a hand laid, and how each channel is blended. It is a fill once it is known what the strokes leave on a surface.
+    Strokes(Strokes, [&'static str; MANY]),
     /// Lies on what is below, and then shows in part.
     Through(Layers),
     /// Is put together by itself first, and then laid on as one layer, each channel in its way.
@@ -102,7 +107,7 @@ enum Does {
 }
 
 #[derive(Clone)]
-struct Coat {
+struct Painted {
     channel: usize,
     value: Formula,
     covers: Option<Formula>,
@@ -145,6 +150,29 @@ impl Layers {
         all
     }
 
+    /// The same on a surface: `find` says what strokes leave there.
+    pub fn on(&self, find: &mut dyn FnMut(&Strokes) -> Result<Arc<Coat>>) -> Result<Layers> {
+        let one = |layer: &Layer| {
+            let does = match &layer.does {
+                Does::Strokes(strokes, ways) => Does::Fill(painted(strokes, &find(strokes)?, ways)),
+                Does::Through(inside) => Does::Through(inside.on(find)?),
+                Does::Apart(inside, ways) => Does::Apart(inside.on(find)?, *ways),
+                other => other.clone(),
+            };
+            Ok(Layer { does, ..layer.clone() })
+        };
+        Ok(Layers(self.0.iter().map(one).collect::<Result<_>>()?))
+    }
+
+    /// Whether something in it goes by where the surface is.
+    pub fn has_strokes(&self) -> bool {
+        self.0.iter().any(|layer| match &layer.does {
+            Does::Strokes(..) => true,
+            Does::Through(inside) | Does::Apart(inside, _) => inside.has_strokes(),
+            _ => false,
+        })
+    }
+
     /// The normal, the height and the tangent of a surface that says nothing of them.
     pub fn bare() -> [(&'static str, Formula); 3] {
         [
@@ -168,6 +196,7 @@ impl Layers {
                         now[coat.channel].put(coat.channel, &coat.value, &much, coat.way);
                     }
                 }
+                Does::Strokes(..) => {} // no surface is known yet
                 Does::Through(inside) => {
                     let mut made = now.clone();
                     made.iter_mut().for_each(|seen| seen.changed = false);
@@ -221,7 +250,7 @@ impl Layers {
         self.0.iter().any(|layer| match &layer.does {
             Does::Warp(..) => true,
             Does::Through(inside) | Does::Apart(inside, _) => inside.warps(),
-            Does::Fill(_) | Does::Filter(_) => false,
+            Does::Fill(_) | Does::Strokes(..) | Does::Filter(_) => false,
         })
     }
 
@@ -234,6 +263,7 @@ impl Layers {
                 Does::Through(inside) | Does::Apart(inside, _) => all.extend(inside.formulas()),
                 Does::Filter(changes) => all.extend(changes.iter().map(|(_, f)| f)),
                 Does::Warp(_, by) => all.push(by),
+                Does::Strokes(..) => {}
             }
         }
         all
@@ -341,7 +371,7 @@ pub(super) const FILL: NodeCode = quick("paint_fill", |call| {
             Holds::Normal => ground::into_world(&of.normal),
             Holds::Tangent => ground::into_world(&of.tangent),
         };
-        coats.push(Coat {
+        coats.push(Painted {
             channel,
             value,
             covers: of.covers,
@@ -349,6 +379,81 @@ pub(super) const FILL: NodeCode = quick("paint_fill", |call| {
         });
     }
     on_top(call, Does::Fill(coats))
+});
+
+/// What a coat gives each channel, wherever it is asked.
+fn painted(strokes: &Strokes, coat: &Arc<Coat>, ways: &[&'static str; MANY]) -> Vec<Painted> {
+    let from = [own(), ground::facing_own()];
+    let all = strokes.channels().into_iter().map(|c| {
+        let (name, many) = orrastra_paint::CHANNELS[c];
+        let channel = CHANNELS
+            .iter()
+            .position(|id| *id == name)
+            .expect("a layer has them all");
+        let how = RowMath::coat(coat.clone(), c as u32);
+        let there = Formula::rows(how, &[&from[0], &from[1]], ValueKind::Several(4));
+        let value = if many == 3 {
+            color(Formula::join([0, 1, 2].map(|k| there.pick(k))))
+        } else {
+            there.pick(0)
+        };
+        Painted {
+            channel,
+            value,
+            covers: Some(there.pick(3)),
+            way: if ways[channel] == "auto" {
+                "normal"
+            } else {
+                ways[channel]
+            },
+        }
+    });
+    all.collect()
+}
+
+pub(super) const STROKES: NodeCode = quick("paint_strokes", |call| {
+    let ways = ways(call, call.word("blend"))?;
+    let strokes = Strokes::read(call.setting("strokes"), call.number("detail"))?;
+    on_top(call, Does::Strokes(strokes, ways))
+});
+
+pub(super) const PATH: NodeCode = quick("paint_path", |call| {
+    let map = |id: &str| match Value::read(call.word(id)) {
+        Ok(Value::Map(all)) => Ok(all),
+        _ => bail!("The setting {id} can't be read"),
+    };
+    let points = Value::read(call.word("points")).ok();
+    let points = points
+        .as_ref()
+        .and_then(Value::list)
+        .context("The points of the path can't be read")?;
+    let points: Option<Vec<V3>> = points.iter().map(Value::numbers).collect();
+    let path = Path {
+        points: points.context("Each point of the path takes three numbers")?,
+        closed: call.on("closed"),
+        smooth: call.on("smooth"),
+        radius: call.number("radius"),
+        hardness: call.number("hardness"),
+        flow: call.number("flow"),
+        spacing: call.number("spacing"),
+    };
+    let mut channels = Map::default();
+    for (id, many) in orrastra_paint::CHANNELS {
+        if call.on(&format!("set_{id}")) {
+            let setting = if id == "opacity" { "see_through" } else { id };
+            let value = if many == 3 {
+                call.numbers::<3>(setting).into()
+            } else {
+                call.number(setting).into()
+            };
+            channels.set(id, value);
+        }
+    }
+    let mut more = map("more")?;
+    more.set("channels", Value::Map(channels));
+    more.set("tip", call.word("tip").into());
+    let strokes = Strokes::along(&path, &more, call.number("detail"))?;
+    on_top(call, Does::Strokes(strokes, [way("normal")?; MANY]))
 });
 
 pub(super) const FOLDER: NodeCode = quick("paint_folder", |call| {
