@@ -392,7 +392,8 @@ fn smooth(call: &Call, hung: &Hung, thick: f64) -> std::sync::Arc<orrastra_field
         How::Curve(..) => Wire::along(
             |share| (hung.at(share), hung.way(share)),
             1,
-            OFF * 0.5 * thick,
+            // numbers of 16 digits hold no less of a cable this long
+            (OFF * 0.5 * thick).max(1e-11 * hung.long),
             usize::MAX,
         )
         .expect("any number will do"),

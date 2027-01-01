@@ -79,6 +79,32 @@ pub(crate) struct Bend {
     pub end: [f64; 2],
 }
 
+impl Sweep {
+    /// Its line in straight pieces. Where it bends they turn by 2 degrees at most.
+    pub fn line(&self) -> Vec<P3> {
+        let mut all: Vec<P3> = self.stops.first().map(|stop| stop.at).into_iter().collect();
+        for (i, two) in self.stops.windows(2).enumerate() {
+            let middle = self
+                .middles
+                .get(i)
+                .filter(|_| matches!(self.profile, Profile::Round(_)));
+            if let Some((bend, [along, out, _], long)) = middle.and_then(|m| Bend::through(two[0].at, *m, two[1].at)) {
+                let turn = long * bend.round;
+                let many = (turn / 2f64.to_radians()).ceil() as usize;
+                all.extend((1..many).map(|k| {
+                    let (sin, cos) = libm::sincos(turn * (k as f64 / many as f64 - 0.5));
+                    // 1 - cos, to the last digit
+                    let back = sin * sin / (1.0 + cos);
+                    let on = add(scale(along, sin), scale(out, -back));
+                    add(bend.middle, scale(on, 1.0 / bend.round))
+                }));
+            }
+            all.push(two[1].at);
+        }
+        all
+    }
+}
+
 impl Bend {
     /// From one place to another through a third. None when that lies on the straight line.
     fn through(from: P3, middle: P3, to: P3) -> Option<(Bend, [P3; 3], f64)> {
