@@ -288,3 +288,63 @@ fn of_chance_parts_the_face_goes_where_it_should() {
     }
     assert!(looked > 500, "{looked}");
 }
+
+/// A block put in later fills the pocket whose floor had been taken: the step leaves that face out. It broke, and the object had no
+/// shape any more.
+#[test]
+fn a_face_that_is_covered_by_now_is_left_out() {
+    let pocket = (
+        "pocket",
+        "cut",
+        r#"{"mode": "cut", "center": [0, 0, 0.04], "size": [0.1, 0.1], "depth": 0.03}"#,
+    );
+    let fill = (
+        "fill",
+        "cut",
+        r#"{"mode": "add", "center": [0, 0, 0], "size": [0.2, 0.2], "depth": 0.06}"#,
+    );
+    let floor = [("pocket", "-z", [0.0, 0.0, 0.01])];
+    for (far, goes) in [(-0.02, [0.0, 0.0, 0.0]), (0.01, [0.0, 0.0, 0.015])] {
+        let settings = format!(r#"{{"distance": {far}}}"#);
+        holds(&made(&[pocket], &floor, &settings), &[(goes, far > 0.0)]);
+        holds(
+            &made(&[pocket, fill], &floor, &settings),
+            &[(goes, true), ([0.0, 0.0, 0.059], true)],
+        );
+    }
+}
+
+/// What stands on a wall beside a face that is pushed in stays as it is. Up to a tenth of the face's size was cut out of it.
+#[test]
+fn what_stands_beside_it_stays() {
+    for shape in [r#""circle", "size": [0.06, 0.06]"#, r#""box", "size": [0.01, 0.06]"#] {
+        let boss = format!(
+            r#"{{"mode": "add", "shape": {shape}, "depth": 0.05, "center": [0.03, -0.13, 0], "rotation": [90, 0, 0]}}"#
+        );
+        let steps = [("boss", "cut", &*boss)];
+        let was = Gauge::new(&made(&steps, &[], "{}"));
+        let pushed = made(&steps, &[("plate", "+z", [0.0, 0.0, 0.04])], r#"{"distance": -0.05}"#);
+        holds(
+            &pushed,
+            &[
+                ([0.03, -0.12, 0.0], false),
+                ([-0.15, 0.1, 0.0], false),
+                ([0.0, 0.0, -0.02], true),
+            ],
+        );
+        let pushed = Gauge::new(&pushed);
+        let (mut was, mut is) = (was.probe(), pushed.probe());
+        let mut looked = 0;
+        for i in 0..40_000 {
+            let [x, y, z] =
+                [(i % 50, 0.0014), (i / 50 % 20, 0.0026), (i / 1000, 0.0017)].map(|(i, by)| f64::from(i) * by);
+            // half a millimeter goes at the most
+            let p = [x - 0.0043, -0.1308 - y, z - 0.034];
+            if was.value(p) < -1e-6 {
+                looked += 1;
+                assert!(is.value(p) < 0.0, "{p:?} is gone");
+            }
+        }
+        assert!(looked > 2000, "{looked}");
+    }
+}

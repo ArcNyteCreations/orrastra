@@ -542,7 +542,10 @@ fn top_of(step: &str) -> Value {
 fn corner() -> Value {
     let of = ["+x", "+y", "+z"].map(|side| format!(r#"{{"shape": "{BALL}", "face": "{side}"}}"#));
     let at = "[0.5, 0.5, 0.5]";
-    let corner = format!(r#"[{{"kind": "point", "of": [{}], "rest": {at}, "at": {at}}}]"#, of.join(", "));
+    let corner = format!(
+        r#"[{{"kind": "point", "of": [{}], "rest": {at}, "at": {at}}}]"#,
+        of.join(", ")
+    );
     Value::read(&corner).unwrap()
 }
 
