@@ -11,24 +11,11 @@ use crate::{Map, Name, Value};
 
 const CONSTRAINT: &str = "constraint:";
 
-pub(super) fn from_1(mut top: Map) -> Map {
+pub(super) fn from_1(top: Map) -> Map {
+    let mut top = super::in_assets(top, from_1);
     let Some(mut graph) = top.map("graph").cloned() else {
         return top;
     };
-    if let Some(assets) = graph.map("assets") {
-        // each version is written like a scene, with a graph of its own
-        let one = |(version, asset): (&Name, &Value)| match asset {
-            Value::Map(asset) => (version.clone(), Value::Map(from_1(asset.clone()))),
-            other => (version.clone(), other.clone()),
-        };
-        let assets = assets.iter().map(|(id, versions)| match versions {
-            Value::Map(versions) => (id.clone(), Value::Map(versions.iter().map(one).collect())),
-            other => (id.clone(), other.clone()),
-        });
-        let assets = Value::Map(assets.collect());
-        graph.set("assets", assets);
-        top.set("graph", Value::Map(graph.clone()));
-    }
     let mut actions: Vec<(Name, Map)> = vec![];
     let mut taken = HashSet::new();
     let mut scene_keys = top.map("anim").cloned();

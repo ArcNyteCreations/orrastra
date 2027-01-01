@@ -911,7 +911,7 @@ impl Plan {
         for reads in code.reads.iter().filter(|_| !muted) {
             match reads {
                 Reads::Time => (time, frames) = (Some(now), Frames::NONE),
-                Reads::TimeUnless0(id) if setting(id).number() != Some(0.0) => {
+                Reads::TimeUnless0(id) if !is_zero(setting(id)) => {
                     (time, frames) = (Some(now), Frames::NONE);
                 }
                 Reads::Motion => {
@@ -1175,6 +1175,12 @@ impl Plan {
             passing,
         }
     }
+}
+
+/// A speed of nothing, along each axis where it has them.
+fn is_zero(speed: &Value) -> bool {
+    let is = |x: &Value| x.number() == Some(0.0);
+    speed.list().map_or_else(|| is(speed), |all| all.iter().all(is))
 }
 
 /// Another object that a node reads: the node it shows, by which output, and where it stands from there.

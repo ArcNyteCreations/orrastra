@@ -831,7 +831,7 @@ node	edge_paths_on	2	Math, value and text nodes
 node	effect_output	5	Ready effects
 node	effect_timing	5	Ready effects
 node	empty	5	Arranging the scene
-node	energy_surface	5	Ready effects
+node	energy_surface	4	Ready effects
 node	feather_layering	5	Creatures, feathers, armor, stone hide, straps and buckles
 node	feather_paint	5	Creatures, feathers, armor, stone hide, straps and buckles
 node	feather_shape	5	Creatures, feathers, armor, stone hide, straps and buckles

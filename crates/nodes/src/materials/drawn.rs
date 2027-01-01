@@ -110,7 +110,7 @@ impl Shader {
     }
 }
 
-fn sent(how: Rays, from: &[&Formula], kind: ValueKind) -> Formula {
+pub(super) fn sent(how: Rays, from: &[&Formula], kind: ValueKind) -> Formula {
     Formula::rows(RowMath::Rays(how), from, kind)
 }
 

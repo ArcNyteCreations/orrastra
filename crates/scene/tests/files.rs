@@ -99,6 +99,25 @@ fn as_it_was(text: &str) -> Vec<Said> {
         .take("links")
         .and_then(|l| Some(l.list()?.to_vec()))
         .unwrap_or_default();
+    // an Energy Surface is a look now, with a Material Output after it; `materials.rs` checks that
+    let is = |id: &str, kind: &str| nodes.map(id).and_then(|n| n.text("type")).is_some_and(|t| **t == *kind);
+    let lit: Vec<Name> = nodes
+        .iter()
+        .map(|(id, _)| id.clone())
+        .filter(|id| is(id, "energy_surface"))
+        .collect();
+    let after: Vec<Name> = lit.iter().map(|id| format!("{id}_on").into()).collect();
+    let touches = |wire: &Map, end: &str, slot: &str| {
+        let (node, slot) = (wire.text(end).unwrap(), wire.text(slot).unwrap());
+        after.contains(node) || lit.contains(node) && **slot == *"geometry"
+    };
+    wires.retain(|w| {
+        w.map()
+            .is_none_or(|w| !touches(w, "from", "out") && !touches(w, "to", "in"))
+    });
+    for id in &after {
+        nodes.take(id);
+    }
     for part in ["objects", "props"] {
         for (id, object) in take(&mut graph, part).iter() {
             let Value::Map(object) = object else { panic!() };

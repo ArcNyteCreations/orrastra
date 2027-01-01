@@ -32,7 +32,7 @@ pub enum Reads {
     Motion,
     /// Its own id: a shape says who made each of its faces.
     Id,
-    /// Only when this setting isn't 0: how fast something moves.
+    /// Only when this setting isn't 0, or not all of its numbers are: how fast something moves.
     TimeUnless0(&'static str),
     /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
     File(&'static str),
