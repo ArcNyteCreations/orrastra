@@ -861,9 +861,19 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Only where the surface can be** (`slots_of`): a dab looks at large boxes first and halves them, leaving out those the brush doesn't come to and those the surface is far from. So reaching through everything, a pull of meters and thin long objects cost what they change. Above 20,000 tiles in one dab, or a stroke through 20,000 pages, it is refused in words.
 - **A dab reaches back to the last one**, or what one stroke leaves would have waves as long as the way between dabs. Copies of a dab (mirrors) are laid together: a place gets the most of them, not their sum, so there is no ridge.
 - **Brushes that move things** add up their ways over the stroke and read once, from what was there when it began: reading again and again would blur. Grab is done anew from the start each time.
+- **Brushes of one drag** (Grab, Rotate, Pose) go by the first dab and the last. A turn keeps how far a place is from its middle, so Rotate and Pose are exact.
+- **Relax** smooths, smooths what that took away in the same way, and gives it back: small things go, and round ones keep their size.
 - **When the stroke ends** (`settle.rs`) values that became too steep or too flat are brought back toward distances, and what is kept is the difference to the shape below. Only where that shape has an edge, or the crease that goes on from one, whole distances are kept, by a weight that is 0 where the stroke did nothing. The sides of a tile are those of its neighbor, finer ones follow coarser ones.
 - **Undo plays nothing:** `sculpt::clay` keeps what the last strokes left, by the shape below and the strokes themselves: 48 states and some 500 MB at most, and the last one of each sculpt in any case.
 - **Opening plays nothing** (`saved.rs`): a save adds the finished tiles to the node's setting `tiles`, one text for each page of 8 x 8 x 8 tiles, so only pages that changed are written into the packs. Values are whole numbers of a 4096th of a cell, so the file has them to the last digit. With them stand the sum of the strokes they are of (later ones are played on top), the sum of the shape below, and some of its distances wherever a brush was, also where it met nothing. When the sum is another, because the shape changed or another build writes the same one down otherwise, those distances say whether it is still the same where it matters. If not, or if a page is damaged or missing, the strokes are played. Strokes don't put tiles into the scene in memory. One that was opened has those of its file in its node, where they stay as they are until the next save; undo and the journal write only the strokes that changed. After a crash the strokes since the last save are played.
+
+**By hand** (`window/sculpting.rs`; the brush in the hand is `Sculpts` in `core`, so scripts and search reach it):
+
+- The window only notes where the mouse goes, all places between two pictures (`Input::path`), and at what time. What is under the ring is asked beside it.
+- A job lays dabs for some 25 ms, then hands the scene the stroke so far with the command `sculpt_stroke`, as a drag: one step of undo, and after a crash the scene has the part that was there. The next job goes on.
+- What a stroke left is given to `sculpt::keep` *before* the command, so the node finds it and plays nothing. Of a stroke that grows only the last three states stay.
+- A stroke goes over the surface as it was when it began, or Draw would climb its own hill. A brush that takes things along (`pulls`) follows the hand beside the screen instead, from where it took hold.
+- Strokes go into the object's last step while that is a *Sculpt*. An object that was scaled unevenly since then gets a new one.
 
 ## Measuring the window
 

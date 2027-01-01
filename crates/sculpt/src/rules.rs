@@ -8,6 +8,8 @@ use orrastra_field::dot;
 use orrastra_scene::{Setting, Turn, V3, Value, back, flipped, lengths, minus, read_setting, way};
 use orrastra_strokes::{Brush, Dab, Stroke};
 
+use crate::grain::Grain;
+
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let all = Value::read(include_str!("settings.json")).expect("it is JSON");
     let all = all.map().expect("it is a map").iter();
@@ -30,6 +32,12 @@ pub fn brushes() -> &'static [Brush] {
     &ALL
 }
 
+/// Whether a brush takes what is under it along into the open, and so follows the hand there and not on the surface.
+pub fn pulls(brush: &Brush) -> bool {
+    let does = Does::read(brush.get("does").text().unwrap_or_default());
+    does.is_ok_and(|does| does.whole() || does == Does::SnakeHook)
+}
+
 /// By its name, `does` in a brush.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Does {
@@ -47,6 +55,18 @@ pub(crate) enum Does {
     Twist,
     Grab,
     Erase,
+    Blob,
+    Thumb,
+    MultiplaneScrape,
+    Rotate,
+    Pose,
+    Gather,
+    Boolean,
+    Thickness,
+    Edge,
+    Relax,
+    Fillet,
+    Randomize,
 }
 
 impl Does {
@@ -66,13 +86,38 @@ impl Does {
             "twist" => Does::Twist,
             "grab" => Does::Grab,
             "erase" => Does::Erase,
+            "blob" => Does::Blob,
+            "thumb" => Does::Thumb,
+            "multiplane_scrape" => Does::MultiplaneScrape,
+            "rotate" => Does::Rotate,
+            "pose" => Does::Pose,
+            "gather" => Does::Gather,
+            "boolean" => Does::Boolean,
+            "thickness" => Does::Thickness,
+            "edge" => Does::Edge,
+            "relax" => Does::Relax,
+            "fillet" => Does::Fillet,
+            "randomize" => Does::Randomize,
             _ => bail!("No brush of this Orrastra does \"{name}\""),
         })
     }
 
     /// Goes by a plane through the surface under the brush.
     pub fn levels(self) -> bool {
-        matches!(self, Does::Clay | Does::Flatten | Does::Fill | Does::Scrape)
+        matches!(
+            self,
+            Does::Clay | Does::Flatten | Does::Fill | Does::Scrape | Does::MultiplaneScrape | Does::Thumb
+        )
+    }
+
+    /// One way of the whole stroke, from its first dab to the last.
+    pub fn whole(self) -> bool {
+        matches!(self, Does::Grab | Does::Rotate | Does::Pose)
+    }
+
+    /// Goes by the middle of what lies around a place.
+    pub fn evens(self) -> bool {
+        matches!(self, Does::Smooth | Does::Edge | Does::Relax | Does::Fillet)
     }
 
     /// Moves what is there to the side. All of these moves of a stroke are added up and done once, on the surface as it was when
@@ -80,13 +125,23 @@ impl Does {
     pub fn moves(self) -> bool {
         matches!(
             self,
-            Does::Crease | Does::Pinch | Does::Nudge | Does::SnakeHook | Does::Twist
+            Does::Crease
+                | Does::Pinch
+                | Does::Nudge
+                | Does::SnakeHook
+                | Does::Twist
+                | Does::Blob
+                | Does::Thumb
+                | Does::Gather
         )
     }
 
     /// What it does adds up from dab to dab, and has no end that it goes toward.
     fn adds_up(self) -> bool {
-        matches!(self, Does::Pinch | Does::Nudge | Does::SnakeHook | Does::Twist)
+        matches!(
+            self,
+            Does::Pinch | Does::Nudge | Does::SnakeHook | Does::Twist | Does::Thumb | Does::Gather
+        )
     }
 }
 
@@ -103,9 +158,24 @@ pub(crate) struct Rule {
     pub keep_plane: bool,
     pub pinch: f64,
     pub auto_smooth: f64,
+    /// In radians.
+    pub plane_tilt: f64,
+    /// How far each plane of a ridge leans to its side, in radians.
+    pub lean: f64,
+    pub wall: f64,
+    pub cube: bool,
+    pub seam: f64,
+    pub grain: Option<Grain>,
+    pub grain_size: f64,
+    pub cavity: f64,
     /// How fine its cells are.
     pub fine: i32,
 }
+
+/// *Boolean* reaches so many times as far as its solid is large, for the corners of a cube and the seam.
+pub(crate) const SOLID: f64 = 2.75;
+/// *Pose* turns what lies so many times as far as its radius around its pivot.
+pub(crate) const POSE: f64 = 2.0;
 
 /// Cells smaller than 8 thousandths of a millimeter, or larger than 1 km, are a mistake.
 const FINES: [i32; 2] = [-10, 17];
@@ -139,6 +209,14 @@ impl Rule {
             keep_plane: of("keep_plane") == Value::Bool(true),
             pinch: number("pinch"),
             auto_smooth: number("auto_smooth"),
+            plane_tilt: number("plane_tilt").to_radians(),
+            lean: (90.0 - 0.5 * number("ridge")).to_radians(),
+            wall: number("wall"),
+            cube: of("solid").text() == Some("cube"),
+            seam: number("seam"),
+            grain: of("grain").text().and_then(Grain::read),
+            grain_size: number("grain_size"),
+            cavity: number("cavity"),
             fine: (fine as i32).clamp(FINES[0], FINES[1]),
         })
     }
@@ -150,6 +228,20 @@ impl Rule {
         } else {
             press.passes(p)
         }
+    }
+
+    /// The part that is left of a dab by its grain and by how the surface bends here: `bend` is how far the middle of the six
+    /// beside a place lies above it, in cells.
+    pub fn left(&self, press: &Press, p: V3, bend: impl FnOnce() -> f64) -> f64 {
+        let grain = self.grain.map_or(1.0, |grain| {
+            let size = self.grain_size * press.dab.radius * press.longest();
+            grain.at(minus(p, press.dab.at).map(|x| x / size))
+        });
+        if self.cavity == 0.0 {
+            return grain;
+        }
+        let hollow = (-24.0 * bend()).clamp(-1.0, 1.0);
+        grain * (0.5 + 2.0 * hollow * self.cavity).clamp(0.0, 1.0).powi(2)
     }
 
     /// How much of its strength a dab lays, for one that ends at the strength. That much more than its share brings it there
@@ -275,5 +367,38 @@ impl Press {
     /// How long a meter of the world is in the shape at most.
     pub fn longest(&self) -> f64 {
         lengths(&self.back).into_iter().fold(0.0, f64::max)
+    }
+
+    /// How long it is there at least.
+    fn shortest(&self) -> f64 {
+        lengths(&self.back).into_iter().fold(f64::INFINITY, f64::min)
+    }
+
+    /// The same way in the brush's own space.
+    pub fn step_here(&self) -> V3 {
+        way(&self.dab.frame, self.step)
+    }
+
+    /// How far a place is from the ball or the cube of *Boolean* on its way here from the last dab, in the shape's space.
+    pub fn solid(&self, cube: bool, p: V3) -> f64 {
+        let step = self.step_here();
+        let here = way(&self.dab.frame, minus(p, self.dab.at));
+        let far = dot(step, step);
+        // a cube turns with the stroke or not at all, so only a ball is drawn along
+        let before = if cube || far == 0.0 || far > self.dab.radius.powi(2) {
+            0.0
+        } else {
+            (-dot(here, step) / far).clamp(0.0, 1.0)
+        };
+        let q: V3 = std::array::from_fn(|k| here[k] + before * step[k]);
+        let half = self.dab.radius / SOLID;
+        let from = if cube {
+            let over = q.map(|x| x.abs() - half);
+            let out = over.map(|x| x.max(0.0));
+            dot(out, out).sqrt() + over.into_iter().fold(f64::NEG_INFINITY, f64::max).min(0.0)
+        } else {
+            dot(q, q).sqrt() - half
+        };
+        from * self.shortest()
     }
 }

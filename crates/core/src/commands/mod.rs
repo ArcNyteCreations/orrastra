@@ -39,6 +39,7 @@ mod pull;
 pub(crate) mod renders;
 mod rulers;
 mod scripts;
+mod sculpts;
 mod select;
 mod separate;
 mod settings;
@@ -59,6 +60,7 @@ pub use planes::kept_planes;
 pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
+pub use sculpts::sculpted_by;
 pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
 pub(crate) use step_list::moved;
@@ -379,9 +381,7 @@ impl Command {
     pub fn ready(&self, args: &Args) -> Args {
         let mut args = args.clone();
         if self.makes() && args.text("new").is_empty() {
-            let mut chance = [0; 16];
-            getrandom::fill(&mut chance).expect("every system we run on has a source of chance");
-            args.0.set("new", Value::Text(new_id(u128::from_le_bytes(chance))));
+            args.0.set("new", Value::Text(new_id(chance())));
         }
         args
     }
@@ -401,6 +401,13 @@ impl Command {
             _ => Ok(args),
         }
     }
+}
+
+/// A number nobody can know before.
+pub fn chance() -> u128 {
+    let mut chance = [0; 16];
+    getrandom::fill(&mut chance).expect("every system we run on has a source of chance");
+    u128::from_le_bytes(chance)
 }
 
 /// The object with this id, or this name. For scripts also the one that shows this node.
@@ -644,6 +651,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         select::list(),
         parts::list(),
         tools::list(),
+        sculpts::list(),
         view::list(),
         panels::list(),
         objects::list(),

@@ -7,6 +7,7 @@
 mod below;
 mod blocks;
 mod clay;
+mod grain;
 mod kept;
 mod old;
 mod rules;
@@ -17,5 +18,5 @@ mod settle;
 pub use below::Below;
 pub use clay::Clay;
 pub use kept::{Strokes, clay, finished, keep};
-pub use rules::{brushes, sculpt_settings};
+pub use rules::{brushes, pulls, sculpt_settings};
 pub use sculpting::{Sculpting, play};

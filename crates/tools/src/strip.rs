@@ -20,6 +20,8 @@ pub enum Of {
     Drag,
     /// The last thing done, as long as the scene is of this version.
     Last(u64),
+    /// The brush in the hand.
+    Brush,
     /// The node of a finished step.
     Step(Name),
 }
@@ -42,6 +44,8 @@ pub struct Control {
 pub enum Turned {
     /// Tell the tool that runs.
     Tool(Input),
+    /// Set this of the brush.
+    Brush(Name, Value),
     /// Give this command.
     Ask(Ask),
 }
@@ -163,7 +167,7 @@ impl Strip {
     /// Whether it still shows what is there. When not, it closes: something newer changed the scene.
     pub fn is_current(&self, state: &State) -> bool {
         match &self.of {
-            Of::Drag => true,
+            Of::Drag | Of::Brush => true,
             Of::Last(version) => state.version == *version,
             Of::Step(node) => state.scene.nodes().get(node).is_some(),
         }
@@ -183,6 +187,7 @@ impl Strip {
         };
         let (id, args) = match &self.of {
             Of::Drag => return Ok(Turned::Tool(Input::Set(input.into(), value))),
+            Of::Brush => return Ok(Turned::Brush(input.into(), value)),
             Of::Last(_) => ("adjust_last", map([("inputs", Value::Map(map([(input, value)])))])),
             Of::Step(node) => {
                 let mut args = map([("node", Value::Text(node.clone()))]);
