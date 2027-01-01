@@ -375,6 +375,8 @@ pub struct Load {
     pub longest: f32,
     /// The longest work that was not for the paths: a first look, bringing a picture to the screen.
     pub longest_other: f32,
+    /// Milliseconds on the card for all of those.
+    pub others: f32,
     /// How long it waited for room in the line, in milliseconds: the longer, the less it holds the card up.
     pub waited: f32,
     /// Paths and slow rays that were in line for the next work, when last seen.
@@ -1187,7 +1189,8 @@ fn told(engine: &Option<Buffer>) -> Result<Told> {
 /// The same for what does not follow paths.
 pub(crate) fn begun_beside<'a>(turns: &'a mut Turns, load: &mut Load) -> Result<Work<'a>> {
     let work = begun(turns)?;
-    let took = work.times().iter().map(|t| t.1).sum();
+    let took: f32 = work.times().iter().map(|t| t.1).sum();
+    load.others += took;
     load.longest_other = load.longest_other.max(took);
     Ok(work)
 }

@@ -305,7 +305,8 @@ impl Inside {
             self.do_task(ui, task, at, area, parts);
         }
         self.lay_plane(ui, at);
-        if self.frames_opened() {
+        let opened = self.frames_opened();
+        if opened {
             self.look.frame = Some(Seen::All);
         }
         if self.look.frame.is_some() && !self.frames_nodes(ui) {
@@ -314,6 +315,9 @@ impl Inside {
                 self.look.view_mut().through = None;
             }
             self.frame_view(ui, at, area, which, parts);
+            if opened {
+                self.look.views[at].glide = None; // nobody asked to go anywhere
+            }
         }
         for i in 1..10 {
             let typing = ui.focus.is_some() || ui.something_open() || self.form.is_some();

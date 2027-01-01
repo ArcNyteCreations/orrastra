@@ -570,3 +570,70 @@ fn wires_follow_edges() {
     assert!(many(&dark, 90..210, 100..200) > 100, "the edges of the block");
     assert_eq!(card.mistakes(), 0);
 }
+
+/// Milliseconds on the card for a picture of 3840 x 2160 while the view turns, for each look by itself. Run it with `--release`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn how_long_looks_take() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let (subject, _) = trials::yard();
+    let subject = Arc::new(subject);
+    let cavity = |reach, fine| {
+        let (ridge, valley) = (1.0, 1.0);
+        Some(Cavity {
+            ridge,
+            valley,
+            fine,
+            reach,
+        })
+    };
+    let chrome = Shine::Ball {
+        of: orrastra_render::MatCap::named("chrome").unwrap(),
+        flipped: false,
+    };
+    let all = [
+        ("nothing", None, Shine::default(), None),
+        ("cavity, screen", cavity(None, true), Shine::default(), None),
+        ("cavity, world 0.1 m", cavity(Some(0.1), false), Shine::default(), None),
+        ("cavity, world 10 m", cavity(Some(10.0), false), Shine::default(), None),
+        ("cavity, both", cavity(Some(0.1), true), Shine::default(), None),
+        ("matcap", None, chrome, None),
+        ("wires", None, Shine::default(), Some(0.6)),
+        ("all", cavity(Some(10.0), true), chrome, Some(0.6)),
+        ("nothing again", None, Shine::default(), None),
+    ];
+    let size = [3840, 2160];
+    let into = Image::new(&card, size, Format::Color).unwrap();
+    let pictures: u32 = std::env::var("PICTURES").map_or(300, |n| n.parse().unwrap());
+    for (name, cavity, shine, wires) in all {
+        let mut pane = Pane::new(&card, size).unwrap();
+        let mut draw = |tracer: &mut Tracer, i: u32| {
+            let (_, mut view) = trials::yard();
+            view.at[0] += f64::from(i % 100) * 0.005;
+            let plainly = Plainly {
+                subject: subject.clone(),
+                view,
+                looks: Looks {
+                    cavity,
+                    shine,
+                    wires,
+                    grid: true,
+                    ..Looks::default()
+                },
+            };
+            let began = Instant::now();
+            tracer.plain(&mut pane, &plainly, None, &into).unwrap();
+            began.elapsed().as_secs_f64() * 1e3
+        };
+        for i in 0..pictures {
+            draw(&mut tracer, i); // the card wakes up
+        }
+        tracer.load();
+        let mut took: Vec<_> = (0..pictures).map(|i| draw(&mut tracer, i)).collect();
+        let on_card = tracer.load().others / pictures as f32;
+        took.sort_by(f64::total_cmp);
+        let [half, most] = [took.len() / 2, took.len() * 99 / 100].map(|i| took[i]);
+        println!("{name:20} on the card {on_card:6.2} ms, from asked to sent: half {half:6.2}, 99 of 100 {most:6.2}");
+    }
+}

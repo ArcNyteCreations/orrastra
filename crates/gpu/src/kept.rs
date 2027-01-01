@@ -4,7 +4,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use ash::prelude::VkResult;
@@ -27,7 +27,7 @@ struct Inner {
     /// What the file belongs to.
     stamp: u64,
     /// How much of it is in the file.
-    saved: usize,
+    saved: AtomicUsize,
 }
 
 impl Kept {
@@ -35,7 +35,7 @@ impl Kept {
     pub(crate) fn with<T>(&self, make: impl FnOnce(vk::PipelineCache) -> T) -> T {
         let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
         let made = make(inner.cache);
-        self.has_new.store(true, Ordering::Release); // while `save_programs` can't be at it
+        self.has_new.store(true, Ordering::Release); // after it is in there: `save_programs` takes the mark away before it looks
         made
     }
 
@@ -71,7 +71,7 @@ impl Card {
             return; // it goes without; a lost card is noticed by the next who asks
         };
         let mut inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
-        let saved = there.len();
+        let saved = AtomicUsize::new(there.len());
         let old = std::mem::replace(
             &mut *inner,
             Inner {
@@ -90,6 +90,12 @@ impl Card {
         self.kept.has_new.load(Ordering::Acquire)
     }
 
+    /// Whether a program that is made and let go of again comes at once the next time.
+    pub fn keeps_programs(&self) -> bool {
+        let inner = self.kept.inner.read().unwrap_or_else(PoisonError::into_inner);
+        inner.cache != vk::PipelineCache::null()
+    }
+
     /// Writes the programs made by now into the file, if there are new ones. When that fails, the next start is slower and
     /// tries again: nothing to trouble the person with.
     pub fn save_programs(&self) {
@@ -97,19 +103,20 @@ impl Card {
         static WRITES: Mutex<()> = Mutex::new(());
         let _writes = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
         let (data, file, stamp) = {
-            let inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
+            // as others who make programs do, so nobody waits for anybody
+            let inner = self.kept.inner.read().unwrap_or_else(PoisonError::into_inner);
             if !self.kept.has_new.swap(false, Ordering::AcqRel) || inner.cache == vk::PipelineCache::null() {
                 return;
             }
             let cache = inner.cache;
-            // SAFETY: the cache lives as long as the lock is held.
+            // SAFETY: the cache lives as long as the lock is held, and Vulkan lets others use it meanwhile.
             let data: VkResult<Vec<u8>> = self.ask(|d| unsafe { d.get_pipeline_cache_data(cache) });
             let Ok(data) = data else { return };
-            if data.len() <= inner.saved {
+            if data.len() <= inner.saved.load(Ordering::Acquire) {
                 return;
             }
             (data, inner.file.clone(), inner.stamp)
-        }; // whoever needs a program now doesn't wait for the disk
+        };
         // another Orrastra may read the file right now, or write its own
         let new = file.with_extension(format!("{}.new", std::process::id()));
         let written = file.parent().map_or(Ok(()), std::fs::create_dir_all);
@@ -118,8 +125,8 @@ impl Card {
             .and_then(|()| std::fs::rename(&new, &file));
         match written {
             Ok(()) => {
-                let mut inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
-                inner.saved = data.len();
+                let inner = self.kept.inner.read().unwrap_or_else(PoisonError::into_inner);
+                inner.saved.store(data.len(), Ordering::Release);
             }
             Err(_) => drop(std::fs::remove_file(&new)),
         }

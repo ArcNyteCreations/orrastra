@@ -348,6 +348,21 @@ fn rays(own_walk: bool, has: Has) -> [(Code, &'static str); 3] {
     [(code, "blocks_begin"), (code, see), (code, "go_on")]
 }
 
+/// What a tool or a look will want that no picture wanted yet, the likeliest first.
+pub(crate) fn later(own_walk: bool) -> Vec<(Code, &'static str)> {
+    let pieces = Has {
+        pieces: true,
+        ..Has::default()
+    };
+    let mut all = vec![(code(Has::default()), "through")];
+    all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
+    all.extend(crate::recipes::programs(true));
+    all.push((code(pieces), "through"));
+    all.push((orrastra_gpu::code!("look"), "cavity"));
+    all.push((orrastra_gpu::code!("wires"), "wires"));
+    all
+}
+
 pub(crate) struct Solid {
     own_walk: bool,
     /// What begins with blocks, what asks for all pixels, and what goes on with the slow ones.
