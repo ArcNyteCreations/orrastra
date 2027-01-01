@@ -707,7 +707,8 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut seen: HashSet<Name> = [last.clone()].into();
     let to = args.objects(&edit.state)?;
     let (mut done, mut left): (Vec<Name>, Vec<String>) = (vec![], vec![]);
-    let (mut hangs, mut stands, mut nothing) = (String::new(), String::new(), String::new());
+    let (mut hangs, mut stands) = (String::new(), String::new());
+    let mut missed: Vec<String> = vec![];
     for object in &to {
         let shape = edit.object(object)?.node().cloned();
         let Some(shape) = shape else {
@@ -746,13 +747,20 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
             stands = format!(". {stays} has no place that could be moved along with the origin");
         }
         if new.iter().all(|step| idle(edit, step)) {
-            let (label, it) = (edit.label(object), if new.len() == 1 { "it" } else { "they" });
-            let s = if new.len() == 1 { "s" } else { "" };
-            nothing += &format!(". On {label} {it} cut{s} nothing");
+            missed.push(edit.label(object).to_string());
         }
         done.push(edit.label(object));
     }
-    let mut also = nothing + &hangs + &stands;
+    let mut also = String::new();
+    if let Some(first) = missed.first() {
+        let (it, s) = if nodes.len() == 1 { ("it", "s") } else { ("they", "") };
+        let more = match missed.len() - 1 {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        also = format!(". On {first}{more} {it} cut{s} nothing");
+    }
+    also += &(hangs + &stands);
     match (done.len(), left.first()) {
         (0, Some(why)) => bail!("{first} fits none of them. {why}"),
         (0, None) => bail!("Pick another object that is to get {first} too"),
