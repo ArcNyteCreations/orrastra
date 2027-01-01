@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Args, Edit, State, change, command};
+use orrastra_core::{Args, Desk, Edit, State, change, command};
 use orrastra_field::{Gauge, NetMaker, Reached, Shape, Twin};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Anchor, Data};
@@ -341,4 +341,102 @@ fn a_cut_is_mirrored_as_it_is_made() {
     let lines = net.edges.iter().map(|e| &e.line);
     let across = lines.filter(|line| line.iter().all(|p| p[0].abs() < 0.02 && p[2] > 0.0));
     assert_eq!(across.count(), 0);
+}
+
+/// Has the shapes worked out as the 3D view does, and waits for all that was asked for.
+fn shown(desk: &Desk, version: u64) {
+    let began = std::time::Instant::now();
+    let wait = |ready: &dyn Fn() -> bool| {
+        while !ready() {
+            assert!(began.elapsed().as_secs() < 30, "it does not end");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    wait(&|| !desk.behind());
+    let scene = desk.now().scene.clone();
+    let of: Vec<_> = scene.objects().iter().map(|(_, o)| want(o.node().unwrap())).collect();
+    desk.engine()
+        .want("view", version, &scene, desk.time(&scene), Urgency::Hand, move |_| of);
+    wait(&|| !desk.behind() && desk.jobs().now().is_empty());
+}
+
+/// The mirror is the last step before and after, so the view's shape still had the copies that were just taken back: they were walked
+/// round, or left free, as if they were holes of the face.
+#[test]
+fn a_line_goes_along_the_part_as_it_is_and_not_as_the_view_still_has_it() {
+    let all = [
+        // round the whole of it, without the corner where the next one has no room
+        ("pattern_along", false, ([8, 6], 4)),
+        ("pattern_over", false, ([8, 8], 5)),
+        // along the far edge, where the first one is, and on the face that it is on, though another one has this edge too
+        ("pattern_along", true, ([8, 0], 1)),
+    ];
+    for (way, picks, wants) in all {
+        let desk = Desk::open(|| {});
+        desk.run("add_object", [("type", "field_box".into())]);
+        shown(&desk, 1);
+        let now = desk.now();
+        let object = now.active.clone().unwrap();
+        let step = now.scene.objects().get(&object).unwrap().node().unwrap().clone();
+        let size = [
+            ("node", Value::Text(step)),
+            ("param", "size".into()),
+            ("value", [2.0, 1.2, 0.5].into()),
+        ];
+        desk.run("set_node_param", size);
+        desk.run(
+            "set_object_param",
+            [
+                ("object", Value::Text(object)),
+                ("param", "location".into()),
+                ("value", [0.0; 3].into()),
+            ],
+        );
+        desk.run("mirror_part", []);
+        shown(&desk, 2);
+        let edit = Edit::new(State::clone(&desk.now()));
+        let on = face(&edit, [-0.6, -0.4, 0.25]);
+        let cut = [
+            ("location", [-0.6, -0.4, 0.25].into()),
+            ("on", Value::List([on.write()].into())),
+            ("size", [0.12, 0.08].into()),
+            ("depth", 0.1.into()),
+        ];
+        desk.run("draw_cut", cut);
+        shown(&desk, 3);
+        let cut = desk.now().nodes[0].clone();
+        desk.run("pattern", [("count", 2.into()), ("spacing", 0.25.into())]);
+        shown(&desk, 4);
+        desk.run("undo", []);
+        if picks {
+            let edit = Edit::new(State::clone(&desk.now()));
+            let far = edge(&edit, [-0.5, 0.6, 0.25]);
+            desk.run("select_parts", [("parts", Value::List([far.write()].into()))]);
+            desk.run("select_nodes", [("nodes", Value::Text(cut.clone()))]);
+        }
+        let (nodes, apart) = (("nodes", Value::Text(cut)), ("spacing", 0.25.into()));
+        match way {
+            "pattern_over" => desk.run(way, [nodes, apart, ("row_spacing", 0.2.into())]),
+            _ => desk.run(way, [nodes, apart]),
+        };
+        shown(&desk, 5);
+        let edit = Edit::new(State::clone(&desk.now()));
+        let scene = &edit.state.scene;
+        let (_, made) = scene.nodes().iter().find(|(_, n)| &*n.kind == "pattern").unwrap();
+        let center = made.setting("center").and_then(Value::numbers::<3>).unwrap();
+        assert_eq!(center[2], 0.25, "{way} {picks}: it is on the top");
+        let shape = shape(&edit);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        // how many holes lie along X here, and how many along Y
+        let mut holes = |place: &dyn Fn(f64) -> V3| {
+            let free: Vec<bool> = (-500..=500)
+                .map(|i| probe.value(place(f64::from(i) * 0.002)) > 0.0)
+                .collect();
+            free.windows(2).filter(|two| !two[0] && two[1]).count()
+        };
+        let rows = [-0.4, 0.4].map(|y| holes(&|x| [x, y, 0.22]));
+        let column = holes(&|y| [-0.83, 0.59 * y, 0.22]);
+        assert_eq!((rows, column), wants, "{way}, an edge is picked: {picks}");
+    }
 }

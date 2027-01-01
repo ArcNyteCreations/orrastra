@@ -110,7 +110,7 @@ pub(super) fn list() -> Vec<Command> {
                 ensure!(spacing > 0.0, "The spacing has to be above 0");
                 let (tell, args) = (desk.clone(), args.clone());
                 super::parts::look(desk, state, &args.clone(), "Screws along Edges", move |among| {
-                    let asks: Vec<_> = super::face_lines::along(among, inset)?
+                    let asks: Vec<_> = super::face_lines::along(among, inset, None)?
                         .into_iter()
                         .map(|(face, lines, plane)| ask(among, face, &lines, plane, spacing, &args))
                         .collect::<Result<_>>()?;

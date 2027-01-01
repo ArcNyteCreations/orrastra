@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use orrastra_field::Shape;
@@ -603,7 +604,32 @@ fn in_view(desk: &Desk, state: &State, args: &Args) -> Result<Vec<Bare>> {
     })
 }
 
-/// Looks at the faces that are picked, in a job.
+/// Whether the view has the shapes of this very scene, and not still those of before the last change. A step that stays last, as a mirror
+/// does, has the same name before and after.
+fn is_shown(desk: &Desk, state: &State, time: Time) -> bool {
+    let results = desk.engine().results("view");
+    if results.version == 0 || results.done && results.scene.stamp() == state.scene.stamp() {
+        return true; // nothing better comes
+    }
+    let node = |object: &Name| state.scene.objects().get(object).and_then(|o| o.node().cloned());
+    state.picked.iter().filter_map(node).all(|node| {
+        let want = Want {
+            node: node.clone(),
+            facts: false,
+        };
+        let known = results
+            .all
+            .get(&want)
+            .is_some_and(|known| !known.old && known.data.is_some());
+        let key = |scene: &Scene| desk.engine().key(scene, time, &node);
+        known && key(&results.scene) == key(&state.scene)
+    })
+}
+
+/// How long it waits for shapes that are still being worked out.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Looks at the faces that are picked, in a job, as soon as the view has the shapes of this state.
 pub(super) fn look(
     desk: &Desk,
     state: &State,
@@ -611,21 +637,35 @@ pub(super) fn look(
     name: &'static str,
     does: impl FnOnce(&Among) -> Result<()> + Send + 'static,
 ) -> Result<()> {
-    let all = in_view(desk, state, args)?;
-    let (parts, hidden) = (state.parts.clone(), hidden_parts(&state.scene));
-    let (nets, tell) = (desk.nets().clone(), desk.clone());
+    look_from(desk, state.clone(), args.clone(), name, Instant::now(), does);
+    Ok(())
+}
+
+fn look_from<F>(desk: &Desk, state: State, args: Args, name: &'static str, began: Instant, does: F)
+where
+    F: FnOnce(&Among) -> Result<()> + Send + 'static,
+{
+    let (here, tell, time) = (desk.clone(), desk.clone(), desk.time(&state.scene));
     desk.jobs().start(
         "",
         name,
         Urgency::Hand,
-        move |job| does(&among(all, &parts, &hidden, |shape| nets.of(shape, job))?),
-        move |done| {
-            if let Err(why) = done {
-                tell.tell(&format!("{why:#}"), true);
+        move |job| {
+            if !is_shown(&here, &state, time) && began.elapsed() < PATIENCE {
+                std::thread::sleep(Duration::from_millis(3));
+                return Ok(Some((state, args, does))); // the worker may be needed for those shapes
             }
+            let all = in_view(&here, &state, &args)?;
+            let (nets, hidden) = (here.nets(), hidden_parts(&state.scene));
+            does(&among(all, &state.parts, &hidden, |shape| nets.of(shape, job))?)?;
+            Ok(None)
+        },
+        move |done| match done {
+            Ok(None) => {}
+            Ok(Some((state, args, does))) => look_from(&tell, state, args, name, began, does),
+            Err(why) => tell.tell(&format!("{why:#}"), true),
         },
     );
-    Ok(())
 }
 
 /// Has a rule worked out beside the window. `began`: what was picked when the rule was first asked.

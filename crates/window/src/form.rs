@@ -49,6 +49,10 @@ impl Form {
                 values.set(name, value.clone());
             }
         }
+        let is_face = |p: &orrastra_nodes::Anchor| p.handle.kind == orrastra_field::HandleKind::Face;
+        if command.id == "mirror_part" && now.parts.iter().any(is_face) {
+            values.set("across", "face".into());
+        }
         let saved = command.inputs.iter().any(|i| *i.id == *"name")
             && matches!(command.id, "select_saved" | "rename_selection" | "delete_selection");
         let names: Vec<Name> = if saved {
