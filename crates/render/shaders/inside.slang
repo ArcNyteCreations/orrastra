@@ -92,24 +92,25 @@ public struct Sides
     public float3 tint;              // for who goes through: of the lower one of the two. That of the other is in its surface
 };
 
-// `starts`: this is the first surface of a path from the eye, and the eye itself may be inside of something. It changes `spot` to what is
-// really there.
-public Sides sides_of(Subject* subject, uint2 in_, bool starts, float3 from, inout Spot spot)
+// It changes `spot` to what is really there. `only_around`: nothing but what is around the place `from`, as `beyond`.
+public Sides sides_of(Subject* subject, uint2 in_, bool only_around, float3 from, inout Spot spot)
 {
     Sides o = {};
     Clear* clear = subject.materials.clear;
     uint rank = rank_of(subject, spot.met.thing, spot.material);
-    o.before = starts ? around(subject, from, spot.time, NONE, in_) : in_;
+    o.before = in_;
     o.tint = 1.0;
     // whoever comes out was inside
-    if (rank != AIR && spot.inside && !holds(o.before, rank)) o.before = with(o.before, rank);
+    if (!only_around && rank != AIR && spot.inside && !holds(o.before, rank)) o.before = with(o.before, rank);
     uint here = top(o.before), there = here;
     o.beyond = o.before;
-    if (rank != AIR)
+    if (rank != AIR || only_around)
     {
         o.is_clear = true;
-        uint2 known = spot.inside ? without(o.before, rank) : with(o.before, rank);
-        o.beyond = around(subject, spot.at - spot.up * spot.off, spot.time, spot.met.thing, known);
+        uint2 known = only_around ? in_ : spot.inside ? without(o.before, rank) : with(o.before, rank);
+        float3 at = only_around ? from : spot.at - spot.up * spot.off;
+        o.beyond = around(subject, at, spot.time, only_around ? NONE : spot.met.thing, known);
+        if (only_around) return o;
         if (!spot.inside && clear[rank].by_list == 0 && !holds(o.beyond, rank)) o.beyond = with(o.beyond, rank);
         there = top(o.beyond);
         o.same = here == there;
