@@ -35,7 +35,8 @@ struct View
     float2 shift;               // the picture is taken so far beside, in pixels: see `mean`
     float share, hover_share;   // how much of `mean` this picture is, and its line around what a click would pick
     uint mean;                  // the light of all pictures of this view at rest, each with another `shift`; alpha: how much
-    uint no_use;                // of a pixel that line covers. ALONE: there is only this one picture
+    uint rendered;              // of a pixel that line covers. ALONE: there is only this one picture
+    uint2 rendered_size;        // `rendered`: what the picture engine makes of the view, ALONE without one
 };
 static const uint ALONE = 0xffffffff; // every smaller number can be an image, 0 as well
 // The rough picture has this much fewer pixels each way.
@@ -426,13 +427,15 @@ float lines(float2 p, float2 wide)
     return max(seen.x, seen.y);
 }
 
-[shader("fragment")]
-float4 behind(float4 at: SV_Position): SV_Target
+// Alpha where there is nothing but these.
+static const float NOTHING = 0.9;
+
+// The grid and the axes over a color.
+float3 ground(float2 at, float3 color)
 {
     View* v = told.view;
-    float3 color = lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255;
-    if ((v.grid & 3) == 0) return float4(color, 1);
-    Ray r = ray(at.xy - v.shift); // these lines are smooth by themselves
+    if ((v.grid & 3) == 0) return color;
+    Ray r = ray(at - v.shift); // these lines are smooth by themselves
     float3 across = float3(0.62, 0.27, 0.31), along = float3(0.36, 0.52, 0.18), z = float3(0.2, 0.42, 0.7);
     float upright = 0;
     if ((v.grid & 6) == 2 && dot(r.way.xy, r.way.xy) > 1e-9)
@@ -458,7 +461,7 @@ float4 behind(float4 at: SV_Position): SV_Target
     else
     {
         float far = (v.ground.z - r.from.z) / r.way.z;
-        if (r.way.z == 0 || far <= (v.flat_ != 0 ? -v.before : 0)) return float4(lerp(color, z, upright), 1);
+        if (r.way.z == 0 || far <= (v.flat_ != 0 ? -v.before : 0)) return lerp(color, z, upright);
         p = (r.from + r.way * far - v.ground).xy;
         // how far the next pixels are on the ground
         float wide = max(r.cone * (v.flat_ != 0 ? 1.0 : far), 1e-6);
@@ -476,7 +479,27 @@ float4 behind(float4 at: SV_Position): SV_Target
         color = lerp(color, across, axis.y);
         color = lerp(color, along, axis.x);
     }
-    return float4(lerp(color, z, upright), 1);
+    return lerp(color, z, upright);
+}
+
+[shader("fragment")]
+float4 behind(float4 at: SV_Position): SV_Target
+{
+    View* v = told.view;
+    // what one looks through goes over this
+    return float4(ground(at.xy, lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255), v.clear > 0 ? 1 : NOTHING);
+}
+
+// What the picture engine has there. While the view moves its picture has fewer pixels.
+float3 rendered(View* v, int2 at)
+{
+    Texture2D<float4> from = images[v.rendered];
+    if (all(v.rendered_size == uint2(v.size))) return from[at].rgb;
+    float2 there = (float2(at) + 0.5) / v.size * float2(v.rendered_size) - 0.5;
+    int2 low = int2(floor(there)), last = int2(v.rendered_size) - 1;
+    float2 part = there - float2(low);
+    int2 a = clamp(low, 0, last), b = clamp(low + 1, 0, last);
+    return lerp(lerp(from[a].rgb, from[int2(b.x, a.y)].rgb, part.x), lerp(from[int2(a.x, b.y)].rgb, from[b].rgb, part.x), part.y);
 }
 
 // Puts a line around what is picked, a white one twice as thick around the active object, a thin blue one around what a click
@@ -516,7 +539,12 @@ void finish(uint3 id: SV_DispatchThreadID)
         }
     }
     float3 color = here.rgb;
-    if (most - least > 0.06 && (v.mean == ALONE || v.share == 1))
+    if (v.rendered != ALONE)
+    {
+        color = rendered(v, at);
+        if (abs(here.a - NOTHING) < 0.01) color = ground(float2(at) + 0.5, color);
+    }
+    else if (most - least > 0.06 && (v.mean == ALONE || v.share == 1))
     {
         // along the edge, not across it
         float across = abs(dot(near[0].rgb - near[2].rgb, float3(0.33))), up = abs(dot(near[1].rgb - near[3].rgb, float3(0.33)));

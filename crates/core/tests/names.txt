@@ -943,6 +943,7 @@ set_work_plane
 set_work_plane.location m [0.0, 0.0, 0.0]
 set_work_plane.rotation ° [0.0, 0.0, 0.0]
 shade_color
+shade_rendered
 shade_solid
 shape_edges
 shape_faces

@@ -16,6 +16,7 @@ use orrastra_scene::{Turn, back};
 use orrastra_store::CardShare;
 
 use crate::choose::{COARSEST, Chooser, Chosen, Drawing, Drawn, MeshDrawn, Sight, Spots};
+use crate::engine::Rendering;
 use crate::parts::{Part, Parts};
 use crate::pool::{AT_ONCE, Pool, Wanted};
 
@@ -67,6 +68,9 @@ pub struct Shown {
     pub xray: Option<f32>,
     /// Objects this view leaves out.
     pub hidden: Arc<HashSet<Name>>,
+    /// The view shows what the picture engine makes of it. Until that has something, and for the lines around things, it is drawn as
+    /// always.
+    pub rendering: Option<Rendering>,
 }
 
 impl Shown {
@@ -83,6 +87,7 @@ impl Shown {
             && Arc::ptr_eq(&self.hidden, &o.hidden)
             && (self.eye, self.colors, self.grid) == (o.eye, o.colors, o.grid)
             && (self.axes, self.xray) == (o.axes, o.xray)
+            && self.rendering.is_some() == o.rendering.is_some()
     }
 }
 
@@ -139,7 +144,8 @@ struct View {
     share: f32,
     hover_share: f32,
     mean: u32,
-    no_use: u32,
+    rendered: u32,
+    rendered_size: [u32; 2],
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -328,6 +334,8 @@ struct Held {
     done: Image,
     /// What a click would pick, and where something picked is behind something else. Made when it is needed first.
     marks: Option<Image>,
+    /// There is something in them.
+    marked: bool,
     /// Whether `color` is what was drawn, or a rough picture, is known on the card only: this is how it finds out.
     gate: Option<View>,
     /// The light of all pictures of a view at rest together, each taken a part of a pixel beside the others. Made at the first rest.
@@ -727,6 +735,7 @@ impl Viewer {
                 depth: image(Format::Depth)?,
                 done: image(Format::Color)?,
                 marks: None,
+                marked: false,
                 gate: None,
                 mean: None,
                 many: 0,
@@ -1139,14 +1148,8 @@ impl Viewer {
         if some && held.marks.is_none() {
             held.marks = Some(Image::new(&self.card, size, Format::Color)?);
         }
-        let marks = held.marks.as_ref().filter(|_| some);
-        let View { most, rough, clock, .. } = held.gate.unwrap_or_default();
-        let view = Self::view(shown, size);
+        held.marked = some;
         let view = View {
-            from: held.color.number(),
-            to: held.done.number(),
-            grid: view.grid | u32::from(some) << 3,
-            marks: marks.map_or(0, Image::number),
             shift: shift(held.many.saturating_sub(1)),
             share,
             hover_share: 1.0 / held.hovered.max(1) as f32,
@@ -1155,20 +1158,56 @@ impl Viewer {
                 .as_ref()
                 .filter(|_| held.many > 0)
                 .map_or(ALONE, Image::number),
-            most,
-            rough,
-            clock,
-            ..view
+            ..Self::finished(shown, held)
         };
         let told = Told {
             view: work.put(&[view])?,
             things: list.things,
             field: Field::default(),
         };
-        if let Some(marks) = marks {
+        if let Some(marks) = held.marks.as_ref().filter(|_| some) {
             work.paint(marks, None, Some([0.0; 4]), |p| list.draw(p, &told, &self.marks));
         }
         work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
+        Ok(())
+    }
+
+    /// What `finish` needs of a picture and its marks, both drawn.
+    fn finished(shown: &Shown, held: &Held) -> View {
+        let View { most, rough, clock, .. } = held.gate.unwrap_or_default();
+        let marks = held.marks.as_ref().filter(|_| held.marked);
+        let view = Self::view(shown, held.color.size());
+        View {
+            from: held.color.number(),
+            to: held.done.number(),
+            grid: view.grid | u32::from(held.marked) << 3,
+            marks: marks.map_or(0, Image::number),
+            mean: ALONE,
+            rendered: ALONE,
+            most,
+            rough,
+            clock,
+            ..view
+        }
+    }
+
+    /// Puts this picture of the picture engine, of whatever size, in place of the colors of the view's last one: the grid shows where
+    /// nothing is, and the lines around things stay.
+    pub fn lay(&self, work: &mut Work, view: usize, shown: &Shown, picture: &Image) -> Result<()> {
+        let Some(held) = self.images.get(view).and_then(|i| i.last()) else {
+            return Ok(());
+        };
+        let told = View {
+            rendered: picture.number(),
+            rendered_size: picture.size(),
+            ..Self::finished(shown, held)
+        };
+        let told = Told {
+            view: work.put(&[told])?,
+            ..Told::default()
+        };
+        let [w, h] = held.color.size();
+        work.compute(&self.finish, &told, [w.div_ceil(8), h.div_ceil(8), 1]);
         Ok(())
     }
 

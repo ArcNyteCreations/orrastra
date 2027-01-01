@@ -296,6 +296,15 @@ impl Camera {
         canvas.read(&mut self.turns).unwrap()
     }
 
+    /// Draws a picture once, and gives how long until it wants to be drawn again.
+    pub fn once(&mut self, picture: &Picture, size: [f32; 2]) -> Option<Duration> {
+        let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();
+        let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
+        let again = self.pen.draw(&mut work, &canvas, picture).unwrap();
+        work.send().unwrap();
+        again
+    }
+
     /// The picture as it is once everything in it is drawn: shapes come over several pictures, and pixels in strips.
     pub fn whole(&mut self, picture: &Picture, size: [f32; 2]) -> Vec<u8> {
         let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();

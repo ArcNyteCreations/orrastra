@@ -33,7 +33,7 @@ pub use camera::{Bend, Part, Projection, Ray, View};
 pub use material::{KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};
 pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};
-pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
+pub use renderer::{Follows, Heard, OnCard, Order, Renderer, Shown};
 pub use screen::{Lay, ToScreen};
 pub use subject::{Form, Kind, Object, Rows, Subject, Sun, Thing};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
