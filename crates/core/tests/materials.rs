@@ -325,6 +325,131 @@ fn paint_lies_on_objects() {
     assert_eq!(nodes(), 4);
 }
 
+/// Layers are moved among each other, into a folder and out of it, copied with their masks, and deleted without the others.
+#[test]
+fn layers_are_moved_and_copied() {
+    let bench = Bench::new();
+    let on = |object: &str| ("objects", names(&[object]));
+    let picked = || bench.0.now().nodes.last().cloned().unwrap();
+    // from above, and what goes into one in brackets
+    let told = |object: &str| -> String {
+        fn row(scene: &orrastra_scene::Scene, mut at: Option<Name>) -> String {
+            let mut all = vec![];
+            while let Some(id) = at {
+                let into = |input: &str| scene.wires_in(&id).find(|w| *w.into == *input).map(|w| w.from.clone());
+                let is_mask = scene.nodes().get(&id).unwrap().kind.starts_with("mask");
+                let held = ["inside", if is_mask { "" } else { "mask" }].map(|i| row(scene, into(i)));
+                let held = held.into_iter().filter(|h| !h.is_empty()).map(|h| format!("({h})"));
+                all.push(scene.title(&id) + &held.collect::<String>());
+                at = into(if is_mask { "mask" } else { "layers" });
+            }
+            all.join(" ")
+        }
+        let now = bench.0.now();
+        row(&now.scene, now.scene.objects().get(object).unwrap().paint().cloned())
+    };
+    let mut ids = vec![];
+    for (layer, name) in [("fill", "A"), ("fill", "B"), ("folder", "F"), ("fill", "C")] {
+        bench.run("add_paint_layer", [on("a"), ("layer", layer.into())]);
+        bench.run("rename_nodes", [("label", name.into())]);
+        ids.push(picked());
+    }
+    let [a, b, f, c] = [0, 1, 2, 3].map(|i| &*ids[i]);
+    let go = |nodes: &[&str], place: &str, at: &str| {
+        bench.run(
+            "move_layers",
+            [("nodes", names(nodes)), ("where", place.into()), ("at", at.into())],
+        );
+    };
+    assert_eq!(told("a"), "C F B A");
+    go(&[a], "over", c);
+    assert_eq!(told("a"), "A C F B");
+    go(&[b, c], "inside", f);
+    assert_eq!(told("a"), "A F(C B)");
+    go(&[a], "under", b);
+    assert_eq!(told("a"), "F(C B A)");
+    go(&[f], "under", b);
+    assert_eq!(told("a"), "F(C B A)");
+    assert!(bench.0.notice().unwrap().text.contains("can't go into itself"));
+    go(&[c], "over", f);
+    assert_eq!(told("a"), "C F(B A)");
+
+    for (mask, name) in [("dust", "D"), ("edge wear", "E")] {
+        bench.run("add_mask", [("nodes", names(&[b])), ("mask", mask.into())]);
+        bench.run("rename_nodes", [("label", name.into())]);
+    }
+    assert_eq!(told("a"), "C F(B(E D) A)");
+    go(&[&picked()], "inside", c);
+    assert_eq!(told("a"), "C(E) F(B(D) A)");
+    // a new one goes right over what is picked, also when that is a mask on it
+    bench.run("select_nodes", [("nodes", names(&[b]))]);
+    bench.run("add_paint_layer", [on("a")]);
+    bench.run("rename_nodes", [("label", "N".into())]);
+    assert_eq!(told("a"), "C(E) F(N B(D) A)");
+
+    bench.run("duplicate_layers", [("nodes", names(&[b, f]))]);
+    assert_eq!(
+        told("a"),
+        "C(E) F(N B(D) A) F(N B(D) A)",
+        "what is inside goes along once"
+    );
+    bench.run("delete_layers", []);
+    assert_eq!(told("a"), "C(E) F(N B(D) A)");
+    bench.run("add_paint_layer", [on("b")]);
+    bench.run(
+        "copy_layers",
+        [("nodes", names(&[c, b])), ("objects", names(&["a", "b", "c"]))],
+    );
+    assert_eq!([told("b"), told("c")], ["C(E) B(D) Fill Layer", "C(E) B(D)"]);
+    let many = bench.0.now().scene.nodes().len();
+    bench.run("delete_layers", [("nodes", names(&[c, f]))]);
+    assert_eq!(
+        (told("a"), bench.0.now().scene.nodes().len()),
+        (String::new(), many - 7)
+    );
+}
+
+/// Two objects share a layer, and each has one of its own over it. A layer that is moved on one never leaves the other bare, and both ways
+/// to the same order end the same.
+#[test]
+fn a_shared_layer_is_moved_and_stays() {
+    for (own, first) in [(false, true), (false, false), (true, true), (true, false)] {
+        let bench = Bench::new();
+        let add = |on: &[&str], name: &str| {
+            bench.run("select_nodes", [("nodes", names(&[]))]);
+            bench.run("add_paint_layer", [("objects", names(on))]);
+            bench.run("rename_nodes", [("label", name.into())]);
+            bench.0.now().nodes.last().cloned().unwrap()
+        };
+        let ground = add(&["a", "b"], "Ground");
+        let rust = add(&["a"], "Rust");
+        if own {
+            add(&["b"], "Dust");
+        }
+        let (moved, place, at) = if first {
+            (&ground, "over", &rust)
+        } else {
+            (&rust, "under", &ground)
+        };
+        bench.run(
+            "move_layers",
+            [
+                ("nodes", names(&[moved])),
+                ("where", place.into()),
+                ("at", Value::Text(at.clone())),
+            ],
+        );
+        let scene = bench.0.now().scene.clone();
+        let told = ["a", "b"].map(|object| {
+            let top = scene.objects().get(object).unwrap().paint().unwrap();
+            let all = scene.steps(top, usize::MAX);
+            all.iter().map(|id| scene.title(id)).collect::<Vec<_>>().join(" ")
+        });
+        let b = if own { "Dust Ground Rust" } else { "Ground Rust" };
+        assert_eq!(told, ["Ground Rust", b], "{place}");
+    }
+}
+
 /// Layers that go into an asset stay on the objects that wear them: with the shape of one in it, alone, opened again and put back.
 #[test]
 fn an_asset_gives_paint() {

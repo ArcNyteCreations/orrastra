@@ -449,7 +449,7 @@ fn copies_lack_nothing_that_they_have() {
     assert!(subject.things.len() > 1);
 
     // and made once more it is the same for the engine, or a view would begin its picture anew
-    let (results, views) = (desk.engine().results("picture"), [Arc::default()]);
+    let (results, views) = (desk.engine().results("picture"), [(Arc::default(), true)]);
     let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
     let second = stage::next(&desk, &first, &parts, &scene, &results, &views);
     let [first, second] = [first, second].map(|s| s.get(&views[0]).unwrap().clone());

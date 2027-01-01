@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use orrastra_core::{Ask, Editor, Filter, Outliner, Row, RowKind, Sort, command, hidden_by};
+use orrastra_nodes::light::light_of;
 use orrastra_scene::{COLORS, Map, Name, Value};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
@@ -762,6 +763,7 @@ impl Inside {
             RowKind::Light => "outliner_ob_light",
             RowKind::Empty => "outliner_ob_empty",
             RowKind::Object if camera_of(&now.scene, &row.id).is_some() => "view_camera",
+            RowKind::Object if object.is_some_and(|o| light_of(&now.scene, o).is_some()) => "outliner_ob_light",
             RowKind::Object => "outliner_ob_mesh",
         };
         let color = match () {

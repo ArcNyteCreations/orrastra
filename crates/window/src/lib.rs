@@ -995,7 +995,8 @@ impl Inside {
     /// What the 3D view is worked out for: the scene, these results and meshes, whether shapes were held back long
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
-        let of = version_of((results, surfaces, held, &self.wanted.preview));
+        let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
+        let of = version_of((results, surfaces, held, &self.wanted.preview, views));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -1154,14 +1155,16 @@ impl Inside {
         } else {
             Urgency::Window
         };
+        let views = self.leave_out(false);
         self.parts
             .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
                 let (results, bench) = (engine.results("view"), engine.bench(job));
                 let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
-                match ahead {
-                    Some(parts) => Ok(parts),
-                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
-                }
+                let parts = match ahead {
+                    Some(parts) => parts,
+                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
+                };
+                parts.plainly(&views, &bench)
             });
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
@@ -1436,6 +1439,13 @@ impl Inside {
             && let Some(hold) = self.hold_of(self.now.picked.clone(), &rotate)()
         {
             args.0.set("pivot", hold.middle.into());
+        }
+        if command.inputs.iter().any(|i| *i.id == *"looks_at") {
+            let camera = &self.look.view().camera;
+            let axes = orrastra_scene::flipped(&camera.axes());
+            args.0.set("view_axes", orrastra_scene::Rotation::of(&axes).into());
+            args.0.set("looks_at", camera.target.into());
+            args.0.set("looks_wide", camera.half_at(camera.target).into());
         }
         if command.inputs.iter().any(|i| *i.id == *"stands_along") {
             let axes = orrastra_scene::flipped(&self.look.view().camera.axes());

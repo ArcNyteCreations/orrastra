@@ -40,6 +40,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/core` | The one list of tools, undo, Python, what the panels read. Knows no toolkit and no graphics card |
 | `crates/tools` | The frame around every tool: a tool is data around a command (`TOOLS`). Knows no window |
 | `crates/strokes` | Brushes, strokes and the dabs that come of a hand, for sculpting, paint and hair. Knows no shape, no window and no card |
+| `crates/paint` | What strokes of paint leave on a surface, in tiles that can be made again. Knows no recipe, no window and no card |
 | `crates/sculpt` | What a brush does to a shape: tiles of distances over the recipe. Knows no nodes, no window and no card |
 | `crates/mcp` | What stands between an AI and the app: the program AI programs start, and the walled-in Python for their scripts |
 | `crates/view` | The 3D view, drawn into an image. Knows no toolkit |

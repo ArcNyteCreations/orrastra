@@ -4,14 +4,16 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use orrastra_geometry::{Formula, ValueKind};
+use orrastra_geometry::{Bench, Formula, ValueKind};
 use orrastra_nodes::{self as nodes, Data, Layers, Results, Shader, Want, Wrong};
 use orrastra_render::{Column, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
 use orrastra_scene::{
     DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
 };
 
+use crate::coats::Coats;
 use crate::paint;
+use crate::parts::Source;
 
 // What the nodes let pass, the engine takes.
 const _: () = assert!(Shader::PARTS_MOST == Mixture::PARTS_MOST);
@@ -37,13 +39,21 @@ struct Made {
     numbers: Vec<(Vec<Column>, u32)>,
 }
 
+/// The topmost layer's node, and which shape the paint lies on where that makes a difference.
+type Worn = (Name, usize);
+
 /// Each once, however many things are made of it.
 pub(crate) struct Materials<'a> {
     pub all: Vec<Material>,
     /// What can't be drawn as it says, and why, in words.
     pub wrong: BTreeSet<String>,
     /// By what it is, and the paint on it.
-    known: HashMap<(Of, Option<Name>), usize>,
+    known: HashMap<(Of, Option<Worn>), usize>,
+    /// The paint on the object at hand.
+    worn: Option<Worn>,
+    paints: HashMap<Worn, Option<Layers>>,
+    pub coats: Coats,
+    old_coats: &'a Coats,
     /// Of each as the scene has it: what else its formulas ask for, and its number for each set of columns that forms have. The first is
     /// for none.
     made: Vec<Made>,
@@ -53,15 +63,53 @@ pub(crate) struct Materials<'a> {
 }
 
 impl<'a> Materials<'a> {
-    pub fn new(results: &'a Results) -> Materials<'a> {
+    /// `coats`: what strokes are known to leave, `old_coats` the same of the last time.
+    pub fn new(results: &'a Results, coats: Coats, old_coats: &'a Coats) -> Materials<'a> {
         Materials {
             all: vec![],
             wrong: BTreeSet::new(),
             known: HashMap::new(),
+            worn: None,
+            paints: HashMap::new(),
+            coats,
+            old_coats,
             made: vec![],
             results,
             gain: (-f64::from(results.scene.grade().exposure)).exp2(),
         }
+    }
+
+    /// Gets the paint of an object ready, which all that is asked after this has on it. Fails only when the work is to stop.
+    pub fn wears(&mut self, object: Option<&Object>, on: &Source, bench: &Bench) -> anyhow::Result<()> {
+        self.worn = None;
+        let Some(node) = object.and_then(|o| o.paint()) else {
+            return Ok(());
+        };
+        let layers = match layers(self.results, node) {
+            Ok(Some(layers)) => layers,
+            Ok(None) => return Ok(()),
+            Err(why) => {
+                self.wrong.insert(why);
+                return Ok(());
+            }
+        };
+        let has_strokes = layers.has_strokes();
+        let worn = (node.clone(), if has_strokes { on.key() } else { 0 });
+        if !self.paints.contains_key(&worn) {
+            let (coats, old) = (&mut self.coats, self.old_coats);
+            let laid = match has_strokes {
+                true => layers.on(&mut |strokes| coats.find(old, on, strokes, bench)),
+                false => Ok(layers.clone()),
+            };
+            bench.job.check()?;
+            let laid = laid.map_err(|why| {
+                let name = object.and_then(Object::label).map_or("Paint", |name| &**name);
+                self.wrong.insert(format!("{name}: {why:#}"))
+            });
+            self.paints.insert(worn.clone(), laid.ok());
+        }
+        self.worn = Some(worn);
+        Ok(())
     }
 
     /// What a part of this object is made of. `said`: what its shape says of that part, which counts where the object names none.
@@ -109,7 +157,7 @@ impl<'a> Materials<'a> {
 
     fn known_as(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> usize {
         let said = said.filter(|_| !object.is_some_and(|o| scene.has_material(o)));
-        let paint = object.and_then(|o| o.paint()).cloned();
+        let paint = self.worn.clone();
         match said.and_then(matter) {
             Some(of) => self.index((Of::Matter(of.id), paint), || Kept::new(of.name, of)),
             None => {
@@ -120,13 +168,12 @@ impl<'a> Materials<'a> {
         }
     }
 
-    fn index(&mut self, of: (Of, Option<Name>), make: impl FnOnce() -> Kept) -> usize {
+    fn index(&mut self, of: (Of, Option<Worn>), make: impl FnOnce() -> Kept) -> usize {
         if let Some(at) = self.known.get(&of) {
             return *at;
         }
         let kept = make();
-        let paint = of.1.as_ref().map(|node| layers(self.results, node));
-        let paint = paint.and_then(|paint| paint.map_err(|why| self.wrong.insert(why)).ok().flatten());
+        let paint = of.1.as_ref().and_then(|worn| self.paints.get(worn)?.as_ref());
         let name = kept.label().map_or("A material", |l| l).to_owned();
         let (mut material, (wrong, is_wrong)) = match by_nodes(&kept, self.results, self.gain) {
             Ok((bare, later)) => {

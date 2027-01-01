@@ -158,7 +158,7 @@ impl Strip {
             controls: kind
                 .settings
                 .iter()
-                .filter(|s| counts(&kind.id, s, |id| Some(value(kind.setting(id)?))))
+                .filter(|s| found.reads(&s.id) && counts(&kind.id, s, |id| Some(value(kind.setting(id)?))))
                 .map(|s| Control::plain(s, value(s)))
                 .collect(),
         })

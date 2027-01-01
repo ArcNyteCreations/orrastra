@@ -6,6 +6,7 @@
 mod body;
 mod camera;
 mod choose;
+mod coats;
 mod columns;
 mod engine;
 mod fall;
@@ -18,11 +19,12 @@ mod pick;
 mod pool;
 mod ray;
 mod small;
+mod solid;
 mod surfaces;
 mod viewer;
 
 pub use camera::through;
-pub use engine::{Rendering, Subjects};
+pub use engine::{Left, Rendering, Subjects};
 pub use fall::{Fall, Faller, Rest, Toward};
 pub use meet::Facet;
 pub use orrastra_render::{Projection, View};

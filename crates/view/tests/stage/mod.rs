@@ -3,7 +3,6 @@
 #![allow(dead_code)] // each uses some of it
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -14,8 +13,8 @@ use orrastra_geometry::Bench;
 use orrastra_gpu::Turns;
 use orrastra_nodes::{Results, Time};
 use orrastra_render::Subject;
-use orrastra_scene::{Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, Parts, Shown, Subjects, Surfaces, Viewer};
+use orrastra_scene::{Node, Object, Scene, Value, Wire};
+use orrastra_view::{Eye, Left, Parts, Shown, Subjects, Surfaces, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 pub fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -69,6 +68,25 @@ pub fn subject(desk: &Desk, parts: &Parts, scene: &Scene, results: &Arc<Results>
     in_a_job(desk, move |bench| parts.subject(&scene, &results, bench))
 }
 
+/// What the engine gets once the nodes that say how things look are worked out too.
+pub fn with_looks(desk: &Desk, scene: &Scene, parts: &Parts) -> (Subject, Vec<String>, Arc<Results>) {
+    static VERSION: AtomicU64 = AtomicU64::new(1);
+    let version = VERSION.fetch_add(1, Ordering::Relaxed);
+    let (engine, time) = (desk.engine(), Time::first(scene));
+    engine.want("picture", version, scene, time, Urgency::View, move |scene| {
+        Parts::default().looks(scene, time)
+    });
+    let results = loop {
+        let results = engine.results("picture");
+        if results.done && results.version == version {
+            break results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let (subject, wrong) = subject(desk, parts, scene, &results);
+    (subject, wrong, results)
+}
+
 /// [`Subjects::next`] in a job.
 pub fn next(
     desk: &Desk,
@@ -76,7 +94,7 @@ pub fn next(
     parts: &Parts,
     scene: &Scene,
     results: &Arc<Results>,
-    views: &[Arc<HashSet<Name>>],
+    views: &[Left],
 ) -> Subjects {
     let (old, parts, scene) = (old.clone(), parts.clone(), scene.clone());
     let (results, views) = (results.clone(), views.to_vec());

@@ -21,6 +21,8 @@ wrong way costs a reader more than no name at all.
 | node type, `scene::NodeKind` | What a kind of node is: sockets and settings | `scene::Kind` is the type of one setting |
 | object, `scene::Object` | A shape in a place, with an origin; or an empty, without a shape | The node that makes the shape |
 | id, label | What everything inside goes by, and never changes; what people call it. `name` in a function's inputs is an id | A file's name |
+| light, `nodes::light::Light` | An object that shines, and what its node says of it: color, watts and form (`Shines`). On screen always *Light*, as in Blender | `render::Lamp`, one that the picture engine asks |
+| reads, `Node::reads` | Of a setting: it changes something while the others are as they are. One that isn't read doesn't show | |
 | origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
@@ -70,6 +72,9 @@ wrong way costs a reader more than no name at all.
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
 | ground, `paint/ground.rs` | The surface in the object's own axes, with real lengths: what paint lies on | |
+| laid stroke, `paint::Laid` | A stroke with all its dabs worked out, ready to be put on a surface | `strokes::Stroke`, which is what is saved |
+| coat, `geometry::Coat` | What the strokes of one layer left on one shape, as formulas and the card read it. `paint::Gathered` is the same as it is worked on | A coat of lacquer: the channel `coat` |
+| `paint::Ground` | Where a surface is, asked by whoever lays paint | The ground of `paint/ground.rs`, which is for formulas |
 | grain, spots, drips, `geometry::RowMath` | The three kinds of chance that only paint uses | `Noise` and `Voronoi`, which are Blender's |
 | sample, `strokes::Sample` | Where the hand was at one moment, with pressure and tilt | One path of light for each pixel, in `render` |
 | share, `Dab::share` | What part of a stroke's strength falls to each dab, as they lie over each other | `store::Budget`'s |
@@ -322,7 +327,8 @@ wrong way costs a reader more than no name at all.
 | path, bounce, sample | Light followed from the eye; its way from one surface to the next; one path of a pixel, to its end |
 | `core::Rendered` | What a render did on the card in a while, for the performance log |
 | `view::Rendering`, `Subjects` | What the engine gets to render a view; those of all views, so that what did not change stays the same one |
-| `window::ViewPen`, `RenderPen` | Draws the 3D views on the thread that draws; has the engine make those that are rendered |
+| `window::ViewPen`, `RenderPen` | Gives the window's pictures of the 3D views, on the thread that draws; has the engine draw them |
+| `render::Plainly`, `Looks`, `Pane`, `Wanted` | A view without light: what it is of; how it looks; what the card holds for it; what a view shows from now on |
 | `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
@@ -331,7 +337,7 @@ wrong way costs a reader more than no name at all.
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Small`, `small()` | A small picture of what one node made, for its card. Made without the graphics card |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
-| `window::StepList`, `Made` | What one step list remembers; the steps of the active object, for all lists, and the one that made what was clicked on |
+| `window::StepList`, `Made` | What one step list remembers, which can also show the layers of paint; the steps and layers of the active object, for all lists, and the step that made what was clicked on |
 | `window::Nodes`, `Hit`, `Grab`, `Carry`, `Pull` | The node editor as it stands; what is under the mouse, and what it holds: cards, or the end of a wire |
 | `window::Canvases` | What all node editors share, and the scene with its node on show |
 | `window::Infos`, `Pictures`, `Drawn` | What the cards tell about results; their small pictures; the canvas as it looks from far away |

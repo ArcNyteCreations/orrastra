@@ -11,7 +11,7 @@ use std::time::Duration;
 use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
 use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
-use orrastra_nodes::{Data, Results, Time, Wrong};
+use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{HOLD, Parts, Region, Shown, Subjects, Surfaces, Viewer, reach, small};
 use stage::{PLACES, crowd, in_a_job, made, made_at, meshed, of, pixels, scene, seen, shape, wired};
@@ -1662,7 +1662,7 @@ fn nodes_say_how_a_material_looks() {
     assert!(scene.nodes().get("red").is_none());
 
     let (parts, _) = made(&desk, &scene, &Parts::default());
-    let (subject, wrong, results) = with_looks(&desk, &scene, &parts);
+    let (subject, wrong, results) = stage::with_looks(&desk, &scene, &parts);
     let of = |id: &str| {
         let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
         subject.materials[thing.unwrap().material as usize].clone()
@@ -1702,7 +1702,7 @@ fn nodes_say_how_a_material_looks() {
     assert_eq!(of("no picture").look, orrastra_render::Material::cannot().look, "pink");
 
     // formulas that are made once more are the same for the engine, and others are not
-    let views = [Arc::default()];
+    let views = [(Arc::default(), true)];
     let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
     let second = stage::next(&desk, &first, &parts, &scene, &results, &views);
     assert!(Arc::ptr_eq(
@@ -1719,23 +1719,6 @@ fn nodes_say_how_a_material_looks() {
         other
     };
     assert!(rough(2.0) == rough(2.0) && rough(2.0) != rough(3.0));
-}
-
-/// What the engine gets once the nodes that say how things look are worked out too.
-fn with_looks(desk: &Desk, scene: &Scene, parts: &Parts) -> (orrastra_render::Subject, Vec<String>, Arc<Results>) {
-    let (engine, time) = (desk.engine(), Time::first(scene));
-    engine.want("picture", 1, scene, time, Urgency::View, move |scene| {
-        Parts::default().looks(scene, time)
-    });
-    let results = loop {
-        let results = engine.results("picture");
-        if results.done && results.version == 1 {
-            break results;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    };
-    let (subject, wrong) = stage::subject(desk, parts, scene, &results);
-    (subject, wrong, results)
 }
 
 /// Paint lies over what an object is made of, in either model and on each part of a mixture, and only on that object.
@@ -1822,7 +1805,7 @@ fn paint_goes_to_the_engine_over_the_material() {
         scene.set_object(id, object);
     }
     let (parts, _) = made(&desk, &scene, &Parts::default());
-    let (subject, wrong, _) = with_looks(&desk, &scene, &parts);
+    let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
     let of = |id: &str| {
         let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
         subject.materials[thing.unwrap().material as usize].clone()

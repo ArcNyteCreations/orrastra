@@ -97,6 +97,7 @@ instance_set_transform 1 1e088302ba119058
 instance_split 1 07f9453df46a3e30
 instance_to_points 1 aeb5ea41bee8ac4c
 instance_transform 1 3887b72ccc0f0441
+light 1 ea8c10ad6b93fb7e
 line 1 6c29e0e2c08f96cc
 linked_scene 1 e9ddda72fefec0f6
 list_count 1 556c442baf246205
@@ -167,6 +168,8 @@ near_uv 1 5f5a27866c37bdd0
 paint_fill 1 46ba3d7b30753d04
 paint_filter 1 53beeb194adc5c84
 paint_folder 1 4cbbbe86963cb3f5
+paint_path 1 7d1e8f914403b938
+paint_strokes 1 5590671c6c1868f7
 particle_step 1 6e1f6f3ba262d89e
 point_code 1 cddc52dc54ce5748
 point_math 1 55c0a9576335e2b5

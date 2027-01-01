@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use orrastra_color::Colors;
 use orrastra_field::Written;
 use orrastra_geometry::{Bench, Geometry};
@@ -13,6 +13,7 @@ use orrastra_nodes::{Results, Time, Want};
 use orrastra_render::{Column, Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
 use orrastra_scene::{Matrix, Name, Scene};
 
+use crate::coats::Coats;
 use crate::columns;
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
@@ -25,7 +26,10 @@ use crate::viewer::Eye;
 pub struct Rendering {
     /// The same one as before means that nothing in it changed.
     pub subject: Arc<Subject>,
-    pub colors: Arc<Colors>,
+    /// What the subject was made of.
+    pub parts: Parts,
+    /// It follows light, and that is shown so. None for a plain view.
+    pub colors: Option<Arc<Colors>>,
 }
 
 impl Eye {
@@ -37,6 +41,7 @@ impl Eye {
                 half: self.half,
                 before: self.before,
             };
+            view.clip[0] = -self.before; // what is behind the eye is seen too
         }
         view
     }
@@ -45,40 +50,68 @@ impl Eye {
 /// What the engine gets for each view, made for the last [`Parts`]. What stays the same from one to the next is the same for the engine.
 #[derive(Clone, Default)]
 pub struct Subjects {
-    /// By what a view leaves out.
-    all: Vec<(Arc<HashSet<Name>>, Arc<Subject>)>,
+    all: Vec<(Left, Arc<Subject>)>,
     geometries: Geometries,
+    coats: Coats,
     /// What of the materials can't be drawn as it says, and why.
     pub wrong: Vec<String>,
 }
 
+/// What a view leaves out, and whether it follows light.
+pub type Left = (Arc<HashSet<Name>>, bool);
+
 impl Subjects {
-    /// Those for views that leave these out. For jobs only, see [`Parts::subject`].
+    /// Those for views that leave these out. There is none for a plain view of a scene that is too large or takes too
+    /// long. For jobs only, see
+    /// [`Parts::subject`].
     pub fn next(
         &self,
         parts: &Parts,
         scene: &Scene,
         results: &Results,
-        views: &[Arc<HashSet<Name>>],
+        views: &[Left],
         bench: &Bench,
     ) -> Result<Subjects> {
-        let mut geometries = Geometries::default();
-        let (mut all, mut wrong): (Vec<(_, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
-        for hidden in views {
+        let (mut geometries, mut coats) = (Geometries::default(), Coats::default());
+        let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
+        for (hidden, lit) in views {
+            if !lit && parts.takes_long(hidden) {
+                continue;
+            }
+            let before = (!lit).then(|| (geometries.clone(), coats.clone()));
             let gathered = Gathered {
-                room: Some([THINGS, CORNERS]),
+                room: Some(if *lit {
+                    [THINGS, CORNERS]
+                } else {
+                    [THINGS, PLAIN_CORNERS]
+                }),
                 old: self.geometries.clone(),
                 geometries: std::mem::take(&mut geometries),
                 ..Default::default()
             };
-            let (subject, why, used) = parts.gathered(scene, results, hidden, gathered, bench)?;
-            geometries = used;
+            let materials = Materials::new(results, std::mem::take(&mut coats), &self.coats);
+            let (subject, used);
+            (subject, used, geometries) = match (parts.gathered(scene, materials, hidden, gathered, bench), before) {
+                (Err(e), Some(before)) if e.is::<TooLarge>() => {
+                    (geometries, coats) = before; // what the others are made of stays known
+                    continue;
+                }
+                (gathered, _) => gathered?,
+            };
+            let why = used.wrong;
+            coats = used.coats;
             wrong.extend(why.into_iter().filter(|w| !wrong.contains(w)).collect::<Vec<_>>());
             let known = all.iter().chain(&self.all).map(|(_, s)| s).find(|s| s.same(&subject));
             let subject = known.cloned().unwrap_or_else(|| Arc::new(subject));
-            all.push((hidden.clone(), subject));
+            all.push(((hidden.clone(), *lit), subject));
         }
-        Ok(Subjects { all, geometries, wrong })
+        coats.remember(&self.coats);
+        Ok(Subjects {
+            all,
+            geometries,
+            coats,
+            wrong,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -86,8 +119,8 @@ impl Subjects {
     }
 
     /// The one for a view that leaves these out.
-    pub fn get(&self, hidden: &Arc<HashSet<Name>>) -> Option<&Arc<Subject>> {
-        let one = self.all.iter().find(|(h, _)| Arc::ptr_eq(h, hidden));
+    pub fn get(&self, (hidden, lit): &Left) -> Option<&Arc<Subject>> {
+        let one = self.all.iter().find(|((h, l), _)| Arc::ptr_eq(h, hidden) && l == lit);
         one.map(|(_, subject)| subject)
     }
 }
@@ -99,25 +132,28 @@ impl Parts {
     ///
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
     pub fn subject(&self, scene: &Scene, results: &Results, bench: &Bench) -> Result<(Subject, Vec<String>)> {
-        let (subject, wrong, _) = self.gathered(scene, results, &HashSet::new(), Gathered::default(), bench)?;
-        Ok((subject, wrong))
+        let (old, none) = (Coats::default(), HashSet::new());
+        let materials = Materials::new(results, Coats::default(), &old);
+        let (subject, used, _) = self.gathered(scene, materials, &none, Gathered::default(), bench)?;
+        Ok((subject, used.wrong.into_iter().collect()))
     }
 
-    fn gathered(
+    fn gathered<'a>(
         &self,
         scene: &Scene,
-        results: &Results,
+        mut materials: Materials<'a>,
         hidden: &HashSet<Name>,
         mut all: Gathered,
         bench: &Bench,
-    ) -> Result<(Subject, Vec<String>, Geometries)> {
-        let (mut objects, mut materials) = (vec![], Materials::new(results));
+    ) -> Result<(Subject, Materials<'a>, Geometries)> {
+        let mut objects = vec![];
         for (id, part) in self.all.iter().enumerate() {
             if hidden.contains(&part.object) {
                 objects.push(Object::default()); // the others keep their numbers
                 continue;
             }
             let object = scene.objects().get(&part.object).map(|o| &**o);
+            materials.wears(object, &part.shape.from, bench)?;
             let id = id as u32;
             let boxes = part.shape.bodies.iter().map(|b| b.bounds);
             let around = boxes.reduce(|[a, b], [c, d]| {
@@ -171,7 +207,7 @@ impl Parts {
             forms: all.forms,
             things: all.things,
             objects,
-            materials: materials.all,
+            materials: std::mem::take(&mut materials.all),
             lamps: vec![Lamp {
                 light: [2.2; 3],
                 kind: LampKind::Sun {
@@ -181,7 +217,16 @@ impl Parts {
             }],
             sky: [0.25; 3],
         };
-        Ok((subject, materials.wrong.into_iter().collect(), all.geometries))
+        Ok((subject, materials, all.geometries))
+    }
+
+    /// Whether the engine is too slow for what is seen to turn a view of it: a smooth surface took a thousand times as long as the same shape
+    /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured.
+    fn takes_long(&self, hidden: &HashSet<Name>) -> bool {
+        let is_slow = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.has_pieces());
+        let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
+        seen.into_iter()
+            .any(|part| part.shape.drawn().recipes.iter().any(is_slow))
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
@@ -278,14 +323,26 @@ struct Drawable {
 /// what is far away can only be plainer once the engine picks levels of detail (piece 10).
 const THINGS: u64 = 4 << 20;
 const CORNERS: u64 = 64 << 20;
+/// The same of corners for a plain view. With more, `Viewer` draws it, which takes levels of detail; that goes once the engine takes them too.
+const PLAIN_CORNERS: u64 = 1 << 18;
+
+/// There is no room for all of a scene.
+#[derive(Debug)]
+struct TooLarge;
+
+impl std::error::Error for TooLarge {}
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("This scene is too large for a rendered view. Hide a part of it, or go on in Solid")
+    }
+}
 
 impl Gathered {
     /// Takes so many out of what there is room for.
     fn takes(&mut self, what: usize, many: u64) -> Result<()> {
         let Some(room) = &mut self.room else { return Ok(()) };
-        let left = room[what].checked_sub(many);
-        room[what] =
-            left.context("This scene is too large for a rendered view. Hide a part of it, or go on in Solid")?;
+        room[what] = room[what].checked_sub(many).ok_or(TooLarge)?;
         Ok(())
     }
 

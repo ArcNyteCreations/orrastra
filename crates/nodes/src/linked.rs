@@ -14,9 +14,9 @@ use orrastra_scene::outside::{self, Print};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, Value};
 use orrastra_store::Sum;
 
-use crate::camera::CAMERA;
 use crate::channels::{at, places};
 use crate::engine::Broke;
+use crate::light::never_a_shape;
 use crate::plan::{Codes, Plan, Within};
 use crate::points::lost;
 use crate::shapes::to_mesh::{How, mesh};
@@ -213,10 +213,9 @@ fn inside(scene: &Scene, time: Time, links: &[Name]) -> Within {
 fn shown(scene: &Scene, time: Time) -> Vec<(&Name, &Arc<Object>)> {
     let (shows, blinks) = (scene.all_shown("render"), scene.all_driven(&["render"]));
     let now = at(time).object;
-    // a camera has no shape, and is only of use in its own scene
-    let is_camera = |node: &Name| scene.nodes().get(node).is_some_and(|node| *node.kind == *CAMERA);
+    // a camera is only of use in its own scene, and the lights of another one don't come along yet
     let all = scene.objects().iter();
-    let all = all.filter(|(_, object)| object.node().is_some_and(|node| !is_camera(node)));
+    let all = all.filter(|(_, object)| object.node().is_some_and(|node| !never_a_shape(scene, node)));
     all.filter(|(id, object)| match blinks(object.all()) {
         true => shows(&now(scene, id, object, time)),
         false => shows(object),
