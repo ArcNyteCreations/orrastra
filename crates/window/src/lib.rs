@@ -6,6 +6,7 @@ mod addons;
 mod ai;
 mod ai_eyes;
 mod bars;
+mod bevels;
 mod cameras;
 mod cutting;
 mod dragging;
@@ -232,6 +233,7 @@ struct Inside {
     to: Destination,
     /// The tool that runs in the view.
     drag: Option<dragging::Running>,
+    shorts: bevels::Shorts,
     picking: picking::Picking,
     grab: grab::Grab,
     strips: strip::Strips,
@@ -584,6 +586,7 @@ impl Window {
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
+                shorts: bevels::Shorts::default(),
                 picking: picking::Picking::default(),
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),

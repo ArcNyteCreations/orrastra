@@ -6,6 +6,7 @@
 //! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
 
 mod apart;
+mod bevel;
 mod deform;
 mod gauge;
 mod grid;
@@ -26,13 +27,14 @@ mod written;
 use anyhow::{Result, ensure};
 
 pub use apart::changed;
+pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
-    Bearing, Course, Eye, Handle, HandleKind, Kinds, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Reached, Rim,
-    RimSide, Rims, Sight, Standing, Twin, face_axes,
+    Bearing, Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint,
+    Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
 };
-pub use hang::{Stand, stand};
+pub use hang::{Stand, Stands, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
@@ -70,7 +72,7 @@ pub struct Step {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recipe {
     pub steps: Vec<Step>,
-    /// What [`Outline::Drawn`] and [`Outline::Tube`] go through.
+    /// What [`Outline::Drawn`], [`Outline::Tube`] and [`Outline::Bevel`] go through.
     pub points: Vec<Point>,
 }
 
@@ -137,6 +139,8 @@ impl Recipe {
                 Join::Keep if r > 0.0 => step.seam.both(v, c),
                 Join::Keep => v.max(c),
             };
+            // and one beside a bevel can be that much nearer than its value says
+            let c = c / step.solid.slope(&self.points);
             clear = match step.join {
                 // the foot of what is added lies within r of both surfaces, and at most r / 2 out of the nearer one
                 Join::Add => {
@@ -178,7 +182,9 @@ impl Recipe {
             (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
         }
         // how much faster than the distance the value can grow (`grown` in field.slang)
-        let grows = self.steps.iter().fold(1.0f32, |v, s| match s.seam {
+        let slopes = self.steps.iter().map(|s| s.solid.slope(&self.points));
+        let first = slopes.fold(1.0, f32::max);
+        let grows = self.steps.iter().fold(first, |v, s| match s.seam {
             Edge { size: 0.0, .. } => v,
             Edge { flat: true, .. } => v.max((v + 1.0) * std::f32::consts::FRAC_1_SQRT_2),
             _ => (v * v + 1.0).sqrt(),
@@ -231,12 +237,8 @@ impl Recipe {
 
     /// The points of a step's outline.
     fn drawn_by(&self, step: &Step) -> &[Point] {
-        match step.solid.outline {
-            Outline::Drawn { first, many } | Outline::Tube { first, many } => {
-                &self.points[first as usize..][..many as usize]
-            }
-            _ => &[],
-        }
+        let [first, many] = step.solid.outline.points();
+        &self.points[first as usize..][..many as usize]
     }
 
     /// A box round every spot where the surface can differ from `old`'s. None when nothing does.
@@ -275,6 +277,41 @@ impl Recipe {
             size,
             count,
         })
+    }
+
+    /// All lengths times `by`.
+    pub fn scale(&mut self, by: f32) {
+        let mut bevels = std::collections::HashSet::new();
+        for step in &mut self.steps {
+            let s = &mut step.solid;
+            let edges = [&mut s.corner.size, &mut s.low_edge.size, &mut s.high_edge.size];
+            let rest = [
+                &mut s.low,
+                &mut s.high,
+                &mut s.wall,
+                &mut s.spacing,
+                &mut step.seam.size,
+            ];
+            let all = s.place.at.iter_mut().chain(&mut s.half).chain(edges).chain(rest);
+            all.for_each(|x| *x *= by);
+            if let Outline::Bevel { first, many } = s.outline {
+                bevels.insert([first as usize, many as usize]);
+            }
+        }
+        let mut all = vec![[true; 4]; self.points.len()];
+        for [first, many] in bevels {
+            all[first..][..many]
+                .iter_mut()
+                .zip(bevel::lengths())
+                .for_each(|(a, b)| *a = b);
+        }
+        for (point, is_long) in self.points.iter_mut().zip(all) {
+            point
+                .iter_mut()
+                .zip(is_long)
+                .filter(|x| x.1)
+                .for_each(|(x, _)| *x *= by);
+        }
     }
 
     /// The steps as the graphics card reads them, and right behind them the points, padded to the length of a step.
@@ -345,13 +382,14 @@ impl Step {
             Outline::Box => 0,
             Outline::Circle => 1,
             Outline::Sides(n) => n.clamp(3, 64),
+            Outline::Bevel { .. } => 253,
             Outline::Drawn { .. } => 254,
             Outline::Tube { .. } => 255,
         };
         let [first, second] = match outline {
             Outline::Sides(_) => [half[0], (std::f32::consts::PI / sides as f32).cos()],
-            Outline::Drawn { first, many } | Outline::Tube { first, many } => [first as f32, many as f32],
-            _ => half,
+            Outline::Box | Outline::Circle => half,
+            other => other.points().map(|n| n as f32),
         };
         let bits = [
             self.join != Join::Add,

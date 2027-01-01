@@ -14,6 +14,7 @@ exr = { version = "1", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
 orrastra-color = { path = "../color" }
 orrastra-core = { path = "../core" }
+orrastra-denoise = { path = "../denoise" }
 orrastra-gpu = { path = "../gpu" }
 orrastra-nodes = { path = "../nodes" }
 orrastra-render = { path = "../render" }

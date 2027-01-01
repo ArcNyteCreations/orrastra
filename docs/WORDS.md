@@ -113,6 +113,8 @@ wrong way costs a reader more than no name at all.
 | video, `output::Video` | One file made of a final's pictures, or of pictures that are there. `output::Frame` is one of those pictures, read | The number on the time bar; `nodes::runs::Frame` |
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
+| grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |
+| `Grainy` in `render/shaders` | What is to be known of a pixel to take its grain out | |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
 | pass, `nodes::Step` | One small move of a world. A frame can take several | A step to undo; a step of a shape |
@@ -171,6 +173,7 @@ wrong way costs a reader more than no name at all.
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
+| bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |
 | ruler, `core::Ruler` | What a person measures between two places. It stays in the scene (`rulers`) | `nodes::Measure`: numbers of a shape, for formulas |
 | fault, `core::Fault` | One thing that Check Shapes found wrong, or the gap between two objects, which is none. A `Report` holds them | An error: something that could not be done |
 | tip, `core::Tip` | A place a ruler holds on to: its start, end or corner. A part of a shape by its handle, or a place | |

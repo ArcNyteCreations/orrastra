@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{
-    Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, line, link, output_now,
-    shown_settings, view_settings, with_ids, with_labels,
+    Addon, Args, Ask, BEVEL, Command, PanelRow, STEPS, Viewing, command, custom_values, is_left_over, line, link,
+    output_now, shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::light::light_of;
@@ -197,9 +197,9 @@ impl Line<'_> {
     }
 }
 
-/// What a new Bevel says of itself: edges can't be picked for it by hand yet.
-const NO_EDGES: &str = "It has no edges yet, so it changes nothing. Giving it edges by hand comes later. Until then, Corner Radius \
-                        of a Cube or Cylinder rounds all of its edges";
+/// What a new Bevel says of itself.
+const NO_EDGES: &str = "It has no edges yet, so it changes nothing. Pick edges with the Shape tool (Tab) and press Ctrl+B: that makes \
+                        a bevel that has them";
 
 /// Whether a setting that tools fill has nothing in it.
 fn is_empty_list(value: &Value) -> bool {
@@ -547,7 +547,7 @@ impl Inside {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
             let all = all
-                .filter(|s| !matches!(s.kind, Kind::Made) && node.reads(&s.id))
+                .filter(|s| s.is_shown() && node.reads(&s.id) && !is_left_over(s, node.setting(&s.id)))
                 .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
@@ -567,6 +567,11 @@ impl Inside {
                     }
                     about.push(Line::Note(text));
                 }
+                if let Some((object, _)) = object {
+                    let says = self.bevel_says(&scene, object, id);
+                    let lines = says.iter().flat_map(|said| fitted(ui, said, side.w - 36.0));
+                    about.extend(lines.collect::<Vec<_>>().into_iter().map(Line::Note));
+                }
                 about.extend(
                     told.simulations
                         .iter()
@@ -583,7 +588,11 @@ impl Inside {
                 } else if known.is_some_and(|k| k.settings.is_empty()) {
                     lines.all.push(Line::Note("It has no settings".into()));
                 }
-                if *node.kind == *"field_edge_bevel" && node.setting("edits").is_none_or(is_empty_list) {
+                if *node.kind == *BEVEL
+                    && ["edges", "edits"]
+                        .iter()
+                        .all(|id| node.setting(id).is_none_or(is_empty_list))
+                {
                     lines.all.push(Line::Note(NO_EDGES.into()));
                 }
             }

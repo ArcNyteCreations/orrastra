@@ -2,6 +2,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use crate::bevel::Bevel;
 use crate::deform::Deform;
 use crate::gauge::{Face, Gauge};
 use crate::handles::{Rims, Twin};
@@ -95,6 +96,8 @@ pub enum ShapeKind {
         flat: bool,
         outside: bool,
     },
+    /// What a bevel along an edge takes off, or fills in.
+    Bevel(Box<Bevel>),
     /// Between two shapes: `amount` 0 is `a`, 1 is `b`. `grown` moves the surface out.
     Between {
         a: Arc<Shape>,
@@ -489,7 +492,9 @@ impl Shape {
         if let Some((.., made)) = known().iter().find(|(f, at, _)| f == face && *at == asked) {
             return made.clone();
         }
-        let made = Twin::new(self).rims(face, rest, near).ok().flatten().map(Arc::new);
+        let made = Twin::new(self).rims(face, rest, near).ok().flatten();
+        // all of it is covered by something now
+        let made = made.filter(|rims| !rims.all.is_empty()).map(Arc::new);
         let mut all = known();
         if all.len() == KEPT {
             all.remove(0);

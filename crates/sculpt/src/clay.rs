@@ -96,19 +96,35 @@ pub(crate) type Page = (i32, I3);
 /// Makes the box larger by what of the shape is in this tile and outside of its old box. There the shape below is no part of it,
 /// so it is at most where the tile's own values are below zero. Between two corners they run straight: no place in a cell is past the
 /// farthest of its edges.
-fn rises(slot: Slot, tile: &Tile, room: &mut [P3; 2]) {
+fn rises(slot: Slot, tile: &Tile, probe: &mut Probe, room: &mut [P3; 2]) {
     const S: usize = Tiles::SIDE;
     // where no brush was they are zero, or next to it
     let none = (1e-3 * slot.cell()) as f32;
-    let values = tile.corners();
-    for (i, value) in values.iter().enumerate().filter(|(_, v)| **v < -none) {
+    let (values, weights, cell) = (tile.corners(), tile.weights(), slot.cell());
+    let mut value = |i: usize| {
+        let left = weights.map_or(1.0, |w| 1.0 - f64::from(w[i]) / f64::from(Tile::ALL));
+        f64::from(values[i])
+            + if left > 0.0 {
+                left * probe.value(slot.corner(i))
+            } else {
+                0.0
+            }
+    };
+    for (i, _) in values.iter().enumerate().filter(|(_, v)| **v < -none) {
         let at = slot.corner(i);
+        if (0..3).all(|k| room[0][k] <= at[k] - cell && at[k] + cell <= room[1][k]) {
+            continue;
+        }
+        let here = value(i);
+        if here >= 0.0 {
+            continue;
+        }
         let on = [i / (S * S), i / S % S, i % S];
         for (k, step) in [S * S, S, 1].into_iter().enumerate() {
-            // how much of the way to the next corner is in the shape
-            let goes = |next: f32| f64::from(value / (value - next.max(0.0))) * slot.cell();
-            let down = if on[k] > 0 { goes(values[i - step]) } else { 0.0 };
-            let up = if on[k] + 1 < S { goes(values[i + step]) } else { 0.0 };
+            // how much of the way to the next corner is in the shape, and a bit more: the shape below can be round
+            let mut goes = |next: usize| (here / (here - value(next).max(0.0)) + 0.02).min(1.0) * cell;
+            let down = if on[k] > 0 { goes(i - step) } else { 0.0 };
+            let up = if on[k] + 1 < S { goes(i + step) } else { 0.0 };
             room[0][k] = room[0][k].min(at[k] - down);
             room[1][k] = room[1][k].max(at[k] + up);
         }
@@ -177,10 +193,11 @@ impl Clay {
     pub fn change(&self, below: &Below) -> Change {
         let was = below.tight();
         let mut room = was;
+        let mut probe = below.probe();
         for (slot, tile) in self.tiles() {
             let (from, size) = (slot.low(), slot.size());
             if (0..3).any(|k| from[k] < was[0][k] || from[k] + size > was[1][k]) {
-                rises(slot, tile, &mut room);
+                rises(slot, tile, &mut probe, &mut room);
             }
         }
         let room = room.map(|p| std::array::from_fn(|k| p[k] / self.stretch[k]));

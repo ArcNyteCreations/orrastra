@@ -79,7 +79,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 1,
+        version: 2,
         ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {
@@ -154,7 +154,10 @@ pub(crate) const CODES: &[NodeCode] = &[
         let (depth, scale) = (call.number("amplitude"), call.number("scale"));
         change(call, Change::Relief { relief, depth, scale })
     }),
-    quick("field_edge_bevel", edges::bevels),
+    NodeCode {
+        version: 3,
+        ..quick("field_edge_bevel", edges::bevels)
+    },
     NodeCode {
         sort: Sort::Whole(filter::needs),
         version: 10,
@@ -258,6 +261,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     quick("field_wave", deforms::wave),
     NodeCode {
         sort: Sort::Whole(sculpt::needs),
+        version: 3,
         ..quick("sculpt_layer", sculpt::layer)
     },
 ];

@@ -823,11 +823,11 @@ impl Rule {
     fn weights(&self, all: &[Press], slot: Slot, own: &Block) -> Vec<f64> {
         let ends = !self.build_up && matches!(self.does, Does::Draw | Does::Inflate | Does::Randomize);
         let mut weights = Vec::with_capacity(MANY * all.len());
-        for i in 0..MANY {
+        for (i, laid) in own.laid.iter().enumerate() {
             let p = slot.corner(i);
             weights.extend(all.iter().map(|press| self.reach(press, p)));
             let here = weights.len() - all.len()..;
-            let lacks = |(press, weight): (&Press, &f64)| press.dab.strength * weight > f64::from(own.laid[i]);
+            let lacks = |(press, weight): (&Press, &f64)| press.dab.strength * weight > f64::from(*laid);
             if ends && !all.iter().zip(&weights[here.clone()]).any(lacks) {
                 weights[here].fill(0.0);
             }
