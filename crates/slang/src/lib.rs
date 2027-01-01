@@ -9,7 +9,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, fs};
+use std::sync::Mutex;
+use std::{env, fs, thread};
 
 use sha2::{Digest, Sha256};
 
@@ -48,63 +49,136 @@ const WINDOWS: Release = Release {
 /// Compiles each file into `OUT_DIR/NAME.spv` with every entry point it marks. `beside` are folders of other crates whose
 /// files these import.
 pub fn compile(files: &[&str], beside: &[&str]) {
-    all(files, beside, &[]);
+    compile_all(&[(&[], files)], beside);
 }
 
-/// The same files once more, with these names defined in all of them (`#ifdef`). The programs are called FILE_NAME, in small letters, with
-/// each name.
-pub fn compile_with(names: &[&str], files: &[&str], beside: &[&str]) {
-    all(files, beside, names);
-}
-
-fn all(files: &[&str], beside: &[&str], names: &[&str]) {
-    let compiler = compiler();
-    let called = names
-        .iter()
-        .map(|name| format!("_{}", name.to_lowercase()))
-        .collect::<String>();
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("run by a build script"));
-    for folder in beside {
-        println!("cargo::rerun-if-changed={folder}");
-    }
-    for file in files {
-        let from = Path::new(file);
-        println!("cargo::rerun-if-changed={}", from.parent().unwrap_or(from).display());
-        let mut run = Command::new(&compiler);
-        run.arg(from)
-            .args(["-target", "spirv", "-profile", "spirv_1_5", "-ignore-capabilities"])
-            // structs lie in memory as Rust's repr(C) lays them out
-            .args(["-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-O2"])
-            .args(["-warnings-as-errors", "all", "-o"])
-            .arg(out.join(format!(
-                "{}{called}.spv",
-                from.file_stem().expect("a file name").display()
-            )));
-        run.args(names.iter().map(|name| format!("-D{name}")));
-        for folder in beside {
-            run.args(["-I", folder]);
-        }
-        let done = run.output().expect("slangc starts");
-        assert!(
-            done.status.success(),
-            "{file}:\n{}",
-            String::from_utf8_lossy(&done.stderr)
-        );
-    }
-}
-
-/// The compiler, downloaded the first time.
-fn compiler() -> PathBuf {
-    let release = match env::consts::OS {
-        "windows" => WINDOWS,
-        "linux" => LINUX,
-        other => panic!("no Slang compiler is set up for {other}: add its release to crates/slang"),
-    };
+/// Several sets of files side by side, each with names that are defined in all of its files (`#ifdef`). The programs are called FILE_NAME,
+/// in small letters, with each name.
+///
+/// What was made before from the same words lies in `target/shaders` and is taken from there. So a build from nothing makes none of them
+/// again, and the automatic build makes them once for all its machines, on Linux for Windows too: a program for the card is the same on both.
+pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("run by a build script"));
     let target = out
         .ancestors()
         .find(|p| p.join("CACHEDIR.TAG").exists())
         .expect("OUT_DIR lies in the target folder");
+    let kept = target.join("shaders");
+    fs::create_dir_all(&kept).expect("the target folder can be written");
+    let owner = env::var("CARGO_PKG_NAME").expect("run by a build script");
+
+    let mut folders: Vec<_> = beside.iter().map(Path::new).collect();
+    for file in sets.iter().flat_map(|(_, files)| *files) {
+        folders.push(Path::new(file).parent().expect("a file in a folder"));
+    }
+    folders.sort();
+    folders.dedup();
+    let mut words = Sha256::new();
+    words.update(VERSION);
+    for folder in &folders {
+        println!("cargo::rerun-if-changed={}", folder.display());
+        add_words(folder, &mut words);
+    }
+
+    let mut missing = Vec::new();
+    for &(names, files) in sets {
+        for file in files {
+            let mut name = Path::new(file).file_stem().expect("a file name").display().to_string();
+            name.extend(names.iter().map(|n| format!("_{}", n.to_lowercase())));
+            let args = args(file, names, beside);
+            let mut sum = words.clone();
+            sum.update(args.join("\n"));
+            let (to, name) = (out.join(format!("{name}.spv")), format!("{owner}-{name}-"));
+            let from = kept.join(format!("{name}{}.spv", hex(&sum.finalize())));
+            if fs::copy(&from, &to).is_err() {
+                missing.push((args, name, from, to));
+            }
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let compiler = compiler(target);
+    let next = Mutex::new(missing.iter());
+    let many = thread::available_parallelism().map_or(1, usize::from);
+    thread::scope(|scope| {
+        for _ in 0..many.min(missing.len()) {
+            scope.spawn(|| {
+                loop {
+                    let one = next.lock().expect("nobody panics with it").next();
+                    let Some((args, name, from, to)) = one else { break };
+                    let done = Command::new(&compiler).args(args).arg("-o").arg(to).output();
+                    let done = done.expect("slangc starts");
+                    assert!(
+                        done.status.success(),
+                        "{}:\n{}",
+                        args[0],
+                        String::from_utf8_lossy(&done.stderr)
+                    );
+                    keep(&kept, name, from, to);
+                }
+            });
+        }
+    });
+}
+
+fn args(file: &str, names: &[&str], beside: &[&str]) -> Vec<String> {
+    let mut args = vec![file];
+    args.extend(["-target", "spirv", "-profile", "spirv_1_5", "-ignore-capabilities"]);
+    // structs lie in memory as Rust's repr(C) lays them out
+    args.extend(["-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-O2"]);
+    args.extend(["-warnings-as-errors", "all"]);
+    for folder in beside {
+        args.extend(["-I", folder]);
+    }
+    let names = names.iter().map(|name| format!("-D{name}"));
+    args.into_iter().map(String::from).chain(names).collect()
+}
+
+/// All Slang files of a folder, by name, as any of them may be imported.
+fn add_words(folder: &Path, words: &mut Sha256) {
+    let files = fs::read_dir(folder).unwrap_or_else(|e| panic!("{}: {e}", folder.display()));
+    let mut files: Vec<_> = files.map(|f| f.expect("it can be listed").path()).collect();
+    files.retain(|f| f.extension().is_some_and(|e| e == "slang"));
+    files.sort();
+    for file in files {
+        let text = fs::read(&file).expect("it can be read");
+        words.update(file.file_name().expect("a file has one").as_encoded_bytes());
+        words.update((text.len() as u64).to_le_bytes());
+        words.update(text);
+    }
+}
+
+/// Keeps a finished program in place of the one that was made from older words. Another build may be at the same, so it is moved there whole.
+fn keep(kept: &Path, name: &str, from: &Path, made: &Path) {
+    let fresh = from.with_extension(std::process::id().to_string());
+    fs::copy(made, &fresh).expect("the target folder can be written");
+    let _ = fs::rename(&fresh, from);
+    for old in fs::read_dir(kept).expect("just made").flatten() {
+        let other = old.path() != from;
+        // after the name comes the sum and nothing else
+        let ours = old
+            .file_name()
+            .to_str()
+            .and_then(|n| n.strip_prefix(name))
+            .is_some_and(|n| n.len() == 68);
+        if other && ours {
+            let _ = fs::remove_file(old.path());
+        }
+    }
+}
+
+fn hex(sum: &[u8]) -> String {
+    sum.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The compiler, downloaded the first time.
+fn compiler(target: &Path) -> PathBuf {
+    let release = match env::consts::OS {
+        "windows" => WINDOWS,
+        "linux" => LINUX,
+        other => panic!("no Slang compiler is set up for {other}: add its release to crates/slang"),
+    };
     let home = target.join(format!("slang-{VERSION}"));
     let program = home.join(release.program);
     if program.exists() {
@@ -122,8 +196,7 @@ fn compiler() -> PathBuf {
         .args(["-sSfL", "--retry", "3", "-o"])
         .arg(&packed)
         .arg(&url));
-    let sum = Sha256::digest(fs::read(&packed).expect("just downloaded"));
-    let sum: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+    let sum = hex(&Sha256::digest(fs::read(&packed).expect("just downloaded")));
     assert_eq!(sum, release.sha256, "{url} is not the file that was checked");
     // Windows has its own tar, which also reads zip; the one that comes with Git does not.
     let tar = env::var_os("SystemRoot").map_or("tar".into(), |w| Path::new(&w).join("System32").join("tar.exe"));

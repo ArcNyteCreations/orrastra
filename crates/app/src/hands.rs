@@ -164,6 +164,7 @@ impl Hands {
             down: self.down.clone(),
             push: self.push,
             events,
+            under: None,
         }
     }
 

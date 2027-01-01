@@ -4,7 +4,7 @@
 use orrastra_core::{Camera, Kinds, command};
 use orrastra_nodes::places;
 use orrastra_scene::{Name, V3};
-use orrastra_ui::{Button, Color, Face, Quad, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Button, Color, Face, Id, Quad, Rect, Ui, accesskit::Role, rect, theme as t};
 use orrastra_view::{Empty, Parts, UNLOADED};
 
 use crate::Inside;
@@ -73,6 +73,7 @@ impl Inside {
         let look = &self.look.views[i];
         let side = camera.is_from().unwrap_or(if camera.flat { "" } else { "User" });
         let kind = if camera.flat { "Orthographic" } else { "Perspective" };
+        let mut counts = false;
         let mut lines = vec![format!("{side} {kind}").trim().to_owned()];
         if i == self.look.at {
             lines.push(self.now.name());
@@ -88,11 +89,26 @@ impl Inside {
             lines.push(format!("Objects {} / {}", self.now.picked.len(), scene.objects().len()));
             lines.push(format!("Nodes {} / {}", self.now.nodes.len(), scene.nodes().len()));
             lines.push(format!("Frame {}", self.time().frame));
+            counts = i == self.look.at;
+        }
+        let sizes = i == self.look.at && look.sizes && look.overlays;
+        if counts {
+            let numbers = self.numbers_say(ui);
+            if !numbers.is_empty() {
+                let at = rect(
+                    area.x + 18.0,
+                    area.y + top + lines.len() as f32 * 17.0,
+                    200.0,
+                    numbers.len() as f32 * 17.0,
+                );
+                ui.say(Id::of("statistics"), Role::Label, &numbers.join(", "), at, |_| {});
+            }
+            lines.extend(numbers);
         }
         if let Some(node) = self.canvases.previewed() {
             lines.push(format!("Preview: {}", self.now.scene.title(node)));
         }
-        if i == self.look.at && look.sizes && look.overlays {
+        if sizes {
             lines.extend(self.sizes_say());
         }
         if i == self.look.at && self.grabs().is_some() {

@@ -25,6 +25,8 @@ const REST: Duration = Duration::from_millis(250);
 const LOOK: Duration = Duration::from_millis(500);
 /// How long a worker that was told to stop may take before it is ended. It loses nothing but the time since its last state.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How long the frames of a scene without a file are waited for. They may never come, when the disk takes no session.
+const SESSION: Duration = Duration::from_secs(5);
 /// So many ends in a row without a new frame, and it is not started again.
 const TRIES: usize = 3;
 
@@ -124,6 +126,21 @@ impl Desk {
     /// How it stands with simulations. Takes no time.
     pub fn simulating(&self) -> Simulating {
         lock(&self.shared.simulations.shown).clone()
+    }
+
+    /// Whether the frames of the scene that is open can be looked up. Right after it was opened they can't yet: until then a frame
+    /// that is not found says nothing.
+    pub(crate) fn has_frames(&self) -> bool {
+        let place = lock(&self.shared.simulations.place);
+        place.as_ref().is_some_and(|(of, _)| *of == self.now().opened)
+    }
+
+    /// Waits for that, or until `goes_on` says no.
+    pub(crate) fn wait_for_frames(&self, goes_on: impl Fn() -> bool) {
+        let began = Instant::now();
+        while !self.has_frames() && goes_on() && (self.now().place().is_some() || began.elapsed() < SESSION) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Which frames of a run are there.
@@ -288,9 +305,12 @@ impl Manager {
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            self.follow(); // first, for what comes now is about the scene that is open now
+            let all: Vec<_> = first.into_iter().chain(from.try_iter()).collect();
+            // Before it looks: what changes from here on is told anew, and nobody is left waiting for a scene it did not see.
+            self.desk.shared.simulations.asked.store(false, Ordering::Release);
+            self.follow(); // first, for what came is about the scene that is open now
             let mut news = false;
-            for message in first.into_iter().chain(from.try_iter().collect::<Vec<_>>()) {
+            for message in all {
                 match message {
                     Message::End(done) => {
                         self.end(from);
@@ -318,7 +338,6 @@ impl Manager {
         let runs = self.desk.engine().runs().clone();
         match message {
             Message::Look => {
-                self.desk.shared.simulations.asked.store(false, Ordering::Release);
                 for wish in runs.wishes() {
                     self.wish(wish);
                 }
@@ -609,10 +628,11 @@ impl Manager {
             self.desk.tell(&format!("Simulated frames can't be read: {e:#}"), true);
         }
         self.desk.store().use_shelf(Some(shelf.clone()));
-        *lock(&self.desk.shared.simulations.place) = Some((opened, shelf));
         self.folder = Some(folder);
         self.desk.engine().runs().news();
         self.desk.engine().try_again();
+        // last: whoever waits for the frames then finds no older answer
+        *lock(&self.desk.shared.simulations.place) = Some((opened, shelf));
     }
 
     /// Whether nobody needs what goes on now: the scene is another way, or the simulation is gone from it.

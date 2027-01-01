@@ -12,6 +12,7 @@ mod open;
 mod outside;
 mod play;
 mod registry;
+mod screen;
 #[cfg(windows)]
 mod shutdown;
 mod trouble;

@@ -71,6 +71,17 @@ pub(crate) enum Source {
     Geometry(Arc<Geometry>),
 }
 
+impl Bodies {
+    /// Whether this is what is drawn of it, and not of what it was before or is now.
+    pub fn is_of(&self, data: &Data) -> bool {
+        match (&self.from, data) {
+            (Source::Shape(own), Data::Field(shape)) => Arc::ptr_eq(own, shape),
+            (Source::Geometry(own), Data::Geometry(geometry)) => Arc::ptr_eq(own, geometry),
+            _ => false,
+        }
+    }
+}
+
 impl Source {
     /// Where it lies in memory.
     pub fn key(&self) -> usize {

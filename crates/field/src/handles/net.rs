@@ -67,6 +67,8 @@ pub struct NetFace {
     pub area: Option<f64>,
     /// Some places on it, and which way it faces there.
     pub spots: Vec<[P3; 2]>,
+    /// A round took all of it away, as on a ball, which is a round cylinder. Its place is on the round then.
+    pub covered: bool,
 }
 
 impl NetEdge {
@@ -117,7 +119,7 @@ struct Lies {
 pub struct NetPiece {
     edges: Vec<Run>,
     /// Points on the surface: the solid, its side, and the first of them ready to be named.
-    faces: Vec<(Side, Reached, Vec<[P3; 2]>)>,
+    faces: Vec<(Side, Reached, Vec<[P3; 2]>, bool)>,
     flush: Vec<[Side; 2]>,
 }
 
@@ -183,8 +185,8 @@ impl NetMaker {
                     route: solid.route.clone(),
                     side: *side,
                 };
-                if let Some((first, spots)) = self.twin.spots(&find, &mut real, solid, &side) {
-                    piece.faces.push((side, first, spots));
+                if let Some((first, spots, covered)) = self.twin.spots(&find, &mut real, solid, &side) {
+                    piece.faces.push((side, first, spots, covered));
                 }
             }
         }
@@ -202,7 +204,7 @@ impl NetMaker {
         let mut runs = vec![];
         let mut flush = vec![];
         for piece in pieces {
-            for (side, is, spots) in piece.faces {
+            for (side, is, spots, covered) in piece.faces {
                 known.insert((side.route.clone(), side.side), net.faces.len() as u32);
                 net.faces.push(NetFace {
                     is,
@@ -211,6 +213,7 @@ impl NetMaker {
                     flat: find.of.leaf(&side.route).is_flat(side.side) && find.of.is_straight(&side.route),
                     area: None,
                     spots,
+                    covered,
                 });
             }
             runs.extend(piece.edges);
@@ -242,6 +245,7 @@ impl NetMaker {
                         flat: find.of.leaf(&side.route).is_flat(side.side) && find.of.is_straight(&side.route),
                         area: None,
                         spots: vec![],
+                        covered: false,
                     });
                 }
                 let all = areas.entry(face).or_insert(Some(0.0));
@@ -388,18 +392,20 @@ struct Knot {
 }
 
 impl Twin {
-    /// Some places on a side where the shape has it as its surface, and what a hand gets there. None when there are none.
+    /// Some places on a side where the shape has it as its surface, and what a hand gets there. When a round took all of it away there are
+    /// none or only one, which is told too, and a hand gets it on the round. None when it isn't there at all.
     fn spots(
         &self,
         find: &Finder,
         real: &mut crate::gauge::Probe,
         solid: &Lies,
         side: &Side,
-    ) -> Option<(Reached, Vec<[P3; 2]>)> {
+    ) -> Option<(Reached, Vec<[P3; 2]>, bool)> {
         let leaf = find.of.leaf(&side.route);
         let [low, high] = leaf.bounds()[0];
         let endless = (0..3).any(|k| high[k] - low[k] >= 1e3);
         let mut first = None;
+        let mut outside = vec![];
         let mut spots = vec![];
         for i in 0..TRIES {
             // evenly spread, whatever the box: steps by the roots of x^4 = x + 1
@@ -415,7 +421,11 @@ impl Twin {
             let Some(p) = start.and_then(|p| find.meet(&[side], p, 4.0 * find.of.long())) else {
                 continue;
             };
-            if real.value(p).abs() > find.fine {
+            let off = real.value(p);
+            if off.abs() > find.fine {
+                if off > 0.0 {
+                    outside.push(p);
+                }
                 continue;
             }
             let Some(found) = self.face(real, p, find.fine).filter(|f| f.sides[0] == *side) else {
@@ -433,7 +443,48 @@ impl Twin {
                 break;
             }
         }
-        Some((first?, spots))
+        // the top of a ball is a place, but there is nothing flat around it
+        let wide = 3.0 * (2.0 * find.fine * find.of.long()).sqrt();
+        let is_flat = spots.len() > 1
+            || spots.first().is_some_and(|[at, out]: &[P3; 2]| {
+                let axis = (0..3)
+                    .min_by(|a, b| out[*a].abs().total_cmp(&out[*b].abs()))
+                    .unwrap_or(0);
+                let mut beside = [0.0; 3];
+                beside[axis] = 1.0;
+                let u = unit(sub(beside, scale(*out, out[axis])));
+                let v = [
+                    out[1] * u[2] - out[2] * u[1],
+                    out[2] * u[0] - out[0] * u[2],
+                    out[0] * u[1] - out[1] * u[0],
+                ];
+                (0..8).any(|i| {
+                    let (sin, cos) = (f64::from(i) * std::f64::consts::FRAC_PI_4).sin_cos();
+                    let p = add(*at, scale(add(scale(u, cos), scale(v, sin)), wide));
+                    real.value(p).abs() <= find.fine
+                })
+            });
+        let round = (!is_flat).then(|| {
+            outside
+                .into_iter()
+                .find_map(|p| self.on_the_round(real, p, find).filter(|f| f.sides[0] == *side))
+        });
+        let round = round.flatten();
+        let covered = round.is_some();
+        Some((first.or(round)?, spots, covered))
+    }
+
+    /// What a hand gets on the surface nearest to a place outside.
+    fn on_the_round(&self, real: &mut crate::gauge::Probe, p: P3, find: &Finder) -> Option<Reached> {
+        let mut p = p;
+        for _ in 0..32 {
+            let off = real.value(p);
+            if off.abs() <= find.fine {
+                return self.face(real, p, find.fine);
+            }
+            p = sub(p, scale(real.normal(p, find.fine), off));
+        }
+        None
     }
 }
 
