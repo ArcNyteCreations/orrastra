@@ -302,6 +302,7 @@ impl Dice {
         }
         let (a, b) = (0.3 * a, 0.3 * b);
         Sweep {
+            middles: vec![],
             stops,
             profile: match self.of(3) {
                 0 => Profile::Round(a),
