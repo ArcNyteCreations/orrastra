@@ -86,11 +86,8 @@ impl<'a> Beneath<'a> {
     pub fn lower(&self, of: &Arc<Shape>, faces: &[Moved]) -> Option<Vec<Moved>> {
         let lower = faces.iter().map(|face| {
             let was = face.beneath(self.base)?;
-            let look = || is_apart(of, &face.rims, &was.rims).then_some(1.0);
-            face.rims
-                .once([3, 0, 0, 0], || look().map(|one| vec![one]))
-                .is_none()
-                .then_some(was)
+            let look = || is_apart(of, &face.rims, &was.rims).then(Vec::new);
+            face.rims.once([3, 0, 0, 0], look).is_none().then_some(was)
         });
         lower.collect()
     }
