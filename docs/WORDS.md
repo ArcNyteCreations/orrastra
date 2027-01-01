@@ -72,6 +72,9 @@ wrong way costs a reader more than no name at all.
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
 | ground, `paint/ground.rs` | The surface in the object's own axes, with real lengths: what paint lies on | |
+| laid stroke, `paint::Laid` | A stroke with all its dabs worked out, ready to be put on a surface | `strokes::Stroke`, which is what is saved |
+| coat, `geometry::Coat` | What the strokes of one layer left on one shape, as formulas and the card read it. `paint::Gathered` is the same as it is worked on | A coat of lacquer: the channel `coat` |
+| `paint::Ground` | Where a surface is, asked by whoever lays paint | The ground of `paint/ground.rs`, which is for formulas |
 | grain, spots, drips, `geometry::RowMath` | The three kinds of chance that only paint uses | `Noise` and `Voronoi`, which are Blender's |
 | sample, `strokes::Sample` | Where the hand was at one moment, with pressure and tilt | One path of light for each pixel, in `render` |
 | share, `Dab::share` | What part of a stroke's strength falls to each dab, as they lie over each other | `store::Budget`'s |
@@ -287,6 +290,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
 | `sculpt::Clay`, `Sculpting`, `Strokes`, `Below` | What all strokes left on a shape; one stroke while it is laid; the strokes as a node has them; the shape below them, as it lies in the world |
+| `core::Sculpts` | Which brush the Sculpt tool has in the hand, and how each is set |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |

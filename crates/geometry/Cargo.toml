@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+half.workspace = true
 bytemuck.workspace = true
 libm = "0.2" # the same digits on every system, which the system's own maths doesn't give
 orrastra-field = { path = "../field" }

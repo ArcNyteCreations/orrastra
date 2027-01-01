@@ -17,6 +17,7 @@ libm = "0.2" # the same digits on every system
 orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
+orrastra-paint = { path = "../paint" }
 orrastra-scene = { path = "../scene" }
 orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }

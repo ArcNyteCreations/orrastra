@@ -13,6 +13,7 @@ use orrastra_nodes::{Results, Time, Want};
 use orrastra_render::{Column, Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
 use orrastra_scene::{Matrix, Name, Scene};
 
+use crate::coats::Coats;
 use crate::columns;
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
@@ -48,6 +49,7 @@ pub struct Subjects {
     /// By what a view leaves out.
     all: Vec<(Arc<HashSet<Name>>, Arc<Subject>)>,
     geometries: Geometries,
+    coats: Coats,
     /// What of the materials can't be drawn as it says, and why.
     pub wrong: Vec<String>,
 }
@@ -62,7 +64,7 @@ impl Subjects {
         views: &[Arc<HashSet<Name>>],
         bench: &Bench,
     ) -> Result<Subjects> {
-        let mut geometries = Geometries::default();
+        let (mut geometries, mut coats) = (Geometries::default(), Coats::default());
         let (mut all, mut wrong): (Vec<(_, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for hidden in views {
             let gathered = Gathered {
@@ -71,14 +73,23 @@ impl Subjects {
                 geometries: std::mem::take(&mut geometries),
                 ..Default::default()
             };
-            let (subject, why, used) = parts.gathered(scene, results, hidden, gathered, bench)?;
-            geometries = used;
+            let materials = Materials::new(results, std::mem::take(&mut coats), &self.coats);
+            let (subject, used);
+            (subject, used, geometries) = parts.gathered(scene, materials, hidden, gathered, bench)?;
+            let why = used.wrong;
+            coats = used.coats;
             wrong.extend(why.into_iter().filter(|w| !wrong.contains(w)).collect::<Vec<_>>());
             let known = all.iter().chain(&self.all).map(|(_, s)| s).find(|s| s.same(&subject));
             let subject = known.cloned().unwrap_or_else(|| Arc::new(subject));
             all.push((hidden.clone(), subject));
         }
-        Ok(Subjects { all, geometries, wrong })
+        coats.remember(&self.coats);
+        Ok(Subjects {
+            all,
+            geometries,
+            coats,
+            wrong,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -99,25 +110,28 @@ impl Parts {
     ///
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
     pub fn subject(&self, scene: &Scene, results: &Results, bench: &Bench) -> Result<(Subject, Vec<String>)> {
-        let (subject, wrong, _) = self.gathered(scene, results, &HashSet::new(), Gathered::default(), bench)?;
-        Ok((subject, wrong))
+        let (old, none) = (Coats::default(), HashSet::new());
+        let materials = Materials::new(results, Coats::default(), &old);
+        let (subject, used, _) = self.gathered(scene, materials, &none, Gathered::default(), bench)?;
+        Ok((subject, used.wrong.into_iter().collect()))
     }
 
-    fn gathered(
+    fn gathered<'a>(
         &self,
         scene: &Scene,
-        results: &Results,
+        mut materials: Materials<'a>,
         hidden: &HashSet<Name>,
         mut all: Gathered,
         bench: &Bench,
-    ) -> Result<(Subject, Vec<String>, Geometries)> {
-        let (mut objects, mut materials) = (vec![], Materials::new(results));
+    ) -> Result<(Subject, Materials<'a>, Geometries)> {
+        let mut objects = vec![];
         for (id, part) in self.all.iter().enumerate() {
             if hidden.contains(&part.object) {
                 objects.push(Object::default()); // the others keep their numbers
                 continue;
             }
             let object = scene.objects().get(&part.object).map(|o| &**o);
+            materials.wears(object, &part.shape.from, bench)?;
             let id = id as u32;
             let boxes = part.shape.bodies.iter().map(|b| b.bounds);
             let around = boxes.reduce(|[a, b], [c, d]| {
@@ -171,7 +185,7 @@ impl Parts {
             forms: all.forms,
             things: all.things,
             objects,
-            materials: materials.all,
+            materials: std::mem::take(&mut materials.all),
             lamps: vec![Lamp {
                 light: [2.2; 3],
                 kind: LampKind::Sun {
@@ -181,7 +195,7 @@ impl Parts {
             }],
             sky: [0.25; 3],
         };
-        Ok((subject, materials.wrong.into_iter().collect(), all.geometries))
+        Ok((subject, materials, all.geometries))
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.

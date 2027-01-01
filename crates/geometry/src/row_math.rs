@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use crate::coat::Coat;
 use crate::formula::Shared;
 use crate::grain::{self, Runs, SpotPart};
 use crate::noise;
@@ -64,6 +65,8 @@ pub enum RowMath {
     Table(Shared<[f32]>),
     /// The four numbers of a picture at u, v.
     Picture(Shared<Picture>, Wrap, bool),
+    /// What lies of this channel in paint, and how much of it: of a place and which way the surface faces there, in its own space.
+    Coat(Shared<Coat>, u32),
     Tiles(Shared<Tiles>, Wrap, bool),
     /// What only the picture engine knows, which has rays. Everywhere else it is as if nothing was around.
     Rays(Rays),
@@ -135,6 +138,10 @@ impl RowMath {
 
     pub fn picture(picture: Arc<Picture>, wrap: Wrap, smooth: bool) -> RowMath {
         RowMath::Picture(Shared(picture), wrap, smooth)
+    }
+
+    pub fn coat(coat: Arc<Coat>, channel: u32) -> RowMath {
+        RowMath::Coat(Shared(coat), channel)
     }
 
     pub fn tiles(tiles: Arc<Tiles>, wrap: Wrap, smooth: bool) -> RowMath {
@@ -220,6 +227,7 @@ impl RowMath {
             RowMath::Heat => three(heat(x[0])),
             RowMath::Table(all) => one(between(&all.0, x[0])),
             RowMath::Picture(picture, wrap, smooth) => picture.0.at([x[0], x[1]], *wrap, *smooth),
+            RowMath::Coat(coat, channel) => coat.0.at(*channel, [x[0], x[1], x[2]], [x[3], x[4], x[5]]),
             RowMath::Tiles(tiles, wrap, smooth) => tiles.0.at([x[0], x[1]], *wrap, *smooth),
             RowMath::Rays(rays) => rays.alone(x),
         }

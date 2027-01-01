@@ -97,6 +97,7 @@ impl Stage {
             alt: self.held[2],
             down: self.down.clone(),
             push: self.push,
+            path: vec![],
             events,
             under: self.under,
         };

@@ -8,6 +8,8 @@ pub const SHAPE: &str = "shape";
 
 /// The same for the tool that places the 3D cursor.
 pub const CURSOR: &str = "cursor";
+/// The tool that shapes with brushes.
+pub const SCULPT: &str = "sculpt";
 /// The tool that puts rulers into the scene.
 pub const MEASURE: &str = "measure";
 
