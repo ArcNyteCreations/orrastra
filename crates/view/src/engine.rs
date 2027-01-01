@@ -36,6 +36,8 @@ pub struct Rendering {
     pub parts: Parts,
     /// It follows light, and that is shown so. None for a plain view.
     pub colors: Option<Arc<Colors>>,
+    /// Then the grain is taken out while it moves.
+    pub denoise: bool,
     /// Where whoever draws it says how long it lags behind.
     pub lag: Arc<Lag>,
 }

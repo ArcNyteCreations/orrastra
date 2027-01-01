@@ -107,6 +107,8 @@ impl Asked {
 #[derive(Default)]
 struct Seen {
     asked: Option<Asked>,
+    /// Its grain is to be taken out.
+    calm: bool,
     /// Which change it shows, by [`RenderPen::changes`], when that was, and which was the first since it is rendered.
     change: u64,
     since: Option<Instant>,
@@ -146,6 +148,8 @@ impl Seen {
     fn samples(&self, colors: &Option<Arc<Colors>>) -> u32 {
         let Some((made, of)) = &self.made else { return 0 };
         let colored = colors.as_ref().is_some_and(|c| Arc::ptr_eq(c, &made.colors));
+        // one that began with its grain keeps it, and can't get rid of it any more
+        let colored = colored && (self.calm || made.calm != Some(true));
         match of.whole.filter(|_| colored && self.is_of(of)) {
             Some(all) if made.finished => all,
             Some(all) => (made.samples as u32).min(all - 1),
@@ -167,7 +171,7 @@ impl Seen {
         let Some((old, was)) = &self.made else { return true };
         match of.change.cmp(&was.change) {
             std::cmp::Ordering::Equal if of.whole.is_some() == was.whole.is_some() => {
-                made.samples >= old.samples || !Arc::ptr_eq(&made.colors, &old.colors)
+                made.samples >= old.samples || !Arc::ptr_eq(&made.colors, &old.colors) || made.calm != old.calm
             }
             std::cmp::Ordering::Equal => of.whole.is_some(),
             order => order.is_gt(),
@@ -200,6 +204,12 @@ impl RenderPen {
                 ready: load.ready,
                 slow: load.slow,
             }),
+            (Heard::NoRoomToCalm(why), Some(desk)) => {
+                desk.tell(
+                    &format!("A rendered view keeps its grain while it moves: {why:#}"),
+                    false,
+                );
+            }
             (Heard::Failed(order, why), desk) => {
                 tells.failed.store(order, Ordering::Release);
                 if let Some(desk) = desk {
@@ -247,6 +257,7 @@ impl RenderPen {
                 continue;
             };
             self.colors = Some(colors.clone());
+            seen.calm = rendering.denoise;
             let asked = Asked {
                 subject: rendering.subject.clone(),
                 view: shown.eye.view(),
@@ -311,10 +322,12 @@ impl RenderPen {
             };
             let failed = self.views.get(i).is_some_and(|s| s.failed == Some(s.change));
             let lit = rendering.colors.is_some() && !failed;
-            let subject = &rendering.subject;
+            let (subject, calm) = (&rendering.subject, rendering.denoise);
             let same = |p: &Plain| {
                 let of = &p.wanted;
-                p.shown.same(&shown) && Arc::ptr_eq(&of.plainly.subject, subject) && (of.size, of.lit) == (*size, lit)
+                p.shown.same(&shown)
+                    && Arc::ptr_eq(&of.plainly.subject, subject)
+                    && (of.size, of.lit, of.calm) == (*size, lit, calm)
             };
             if !held.as_ref().is_some_and(same) {
                 let mut looks = shown.looks(subject);
@@ -333,6 +346,7 @@ impl RenderPen {
                     },
                     size: *size,
                     lit,
+                    calm,
                 };
                 let number = self.renderer.view(i, Some(wanted.clone()));
                 if drawn.as_ref().is_some_and(|d| d.took < WAITS) && !lit {
@@ -650,6 +664,7 @@ impl Inside {
             subject: subject.clone(),
             parts: parts.clone(),
             colors: None,
+            denoise: false,
             lag: Arc::default(),
         };
         if !look.shows.shapes {
@@ -670,6 +685,7 @@ impl Inside {
                 subject: subject.clone(),
                 parts: made.0.clone(),
                 colors: Some(colors.clone()),
+                denoise: look.denoise,
                 lag: lag.cloned().unwrap_or_default(),
             });
         }
