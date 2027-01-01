@@ -30,6 +30,7 @@ mod places;
 mod planes;
 mod pull;
 mod renders;
+mod rulers;
 mod scripts;
 mod select;
 mod settings;
@@ -46,6 +47,7 @@ pub(crate) use hiding::switched;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
 pub use planes::kept_planes;
+pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub(crate) use select::pick_these;
@@ -659,6 +661,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         settings::list(),
         simulations::list(),
         renders::list(),
+        rulers::list(),
         scripts::list(),
         help::list(),
     ]
