@@ -1022,10 +1022,24 @@ impl Tracer {
         work.send()
     }
 
-    /// Takes the grain out of a picture with one sample of each pixel, as it was last shown. `subject` and `view` are those it was begun with.
-    pub fn calm(&mut self, calm: &mut Calm, subject: &Arc<Subject>, view: &View) -> Result<()> {
+    /// Takes the grain out of a picture with so many samples of each pixel, as it was last shown. `subject` and `view` are those it was begun
+    /// with. `again`: the last one that `calm` had is this one, when it had fewer.
+    pub fn calm(
+        &mut self,
+        calm: &mut Calm,
+        (subject, view): (&Arc<Subject>, &View),
+        samples: f32,
+        again: bool,
+    ) -> Result<()> {
         let (programs, grainy) = grainy(&self.rest, &self.pixels, &self.subject)?;
-        calm.clean(programs, &mut self.turns, &mut self.load, &grainy, (subject, view))
+        calm.clean(
+            programs,
+            &mut self.turns,
+            &mut self.load,
+            &grainy,
+            (subject, view),
+            (samples, again),
+        )
     }
 
     /// The cleaned picture as it looks on a screen, as [`Tracer::to_screen`]. At rest the plain mean of more and more samples takes its
@@ -1040,12 +1054,6 @@ impl Tracer {
         work.part("screen");
         self.to_screen.draw(&mut work, colors, calm.picture(), into)?;
         work.send()
-    }
-
-    /// Has the pictures after this one know what its samples say, as it was last shown.
-    pub fn keep(&mut self, calm: &mut Calm, samples: f32) -> Result<()> {
-        let (programs, grainy) = grainy(&self.rest, &self.pixels, &self.subject)?;
-        calm.keep(programs, &mut self.turns, &mut self.load, &grainy, samples)
     }
 
     /// The pixels of the picture as it was last shown, from this one on, so many, row by row. Waits for the card.

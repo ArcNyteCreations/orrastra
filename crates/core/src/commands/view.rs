@@ -623,7 +623,7 @@ fn shown() -> Vec<Command> {
             &["Alt+N"],
             "grain noise raw clean shading render cycles samples",
             0,
-            "In Rendered, take the grain out while something moves. At rest the plain samples take over, more and more. Off shows them at once",
+            "In Rendered, take the grain out while something moves, and after that until there are enough samples. Off shows the plain samples at once",
             |l, _| {
                 let view = l.view_mut();
                 view.denoise = !view.denoise;

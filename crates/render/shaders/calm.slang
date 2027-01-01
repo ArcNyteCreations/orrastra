@@ -34,7 +34,7 @@ struct Calms
     uint into;
     float most;                  // samples that what is known counts for at most
     uint changed;                // 1: something else than the eye did, 2: the light did
-    uint samples;
+    float samples;               // of each pixel, whose mean the picture is. At rest it is cleaned again and again, always from the same one before
 };
 
 struct Told { Calms* c; uint step; float share; };
@@ -282,7 +282,7 @@ void reuse(uint2 at : SV_DispatchThreadID)
         spread_ = all_ > 1.0 ? sqrt(max((squares + own * own) / (all_ + 1.0) - middle * middle, 0.0)) : own;
     }
     // one path that found a tiny bright thing would be a spot in many pictures
-    float b = bright(light), most = 12.0 * (1.0 + old.a) * max(around, bright(old.rgb)) + 1.0e-3;
+    float b = bright(light), most = 12.0 * (1.0 + old.a) * c.samples * max(around, bright(old.rgb)) + 1.0e-3;
     if ((all_ > 4.0 || !alone) && b > most) { light *= most / b; b = most; }
     if (old.a > 0.0 && c.changed != 0)
     {
@@ -300,15 +300,15 @@ void reuse(uint2 at : SV_DispatchThreadID)
         else if (other) old.a = 0.0;
     }
     float mirrors = k.mirror >= 2.0 ? 0.0 : k.mirror;
-    float many = min(old.a, lerp(c.most, 1.0, mirrors)), part = 1.0 / (many + 1.0);
-    float before = bright(old.rgb), square = lerp(apart * apart + before * before, b * b, part);
+    float many = min(old.a, lerp(c.most, 1.0, mirrors)), n = c.samples, part = n / (many + n);
+    // how far the samples are from each other: what is known of that, and how far these are from those before
+    float away = b - bright(old.rgb), square = lerp(apart * apart, away * away * n * many / (n + many), n > 1.0 ? 0.5 : 1.0 / (many + 1.0));
     light = lerp(old.rgb, light, part);
-    many += 1.0;
-    float middle = bright(light), off = max(square - middle * middle, 0.0);
-    c.mark[i] = marked(thing, sqrt(off));
-    off = many < 4.0 ? max(off, spread_ * spread_) : off * many / (many - 1.0);
-    c.light[i] = packed(float4(light, many));
-    c.other[i] = packed(float4(light, sqrt(off / many)));
+    if (many < 3.0) square = max(square, spread_ * spread_ * n);
+    c.mark[i] = marked(thing, sqrt(square));
+    if (many >= 3.0) square *= (many + 1.0) / many;
+    c.light[i] = packed(float4(light, many + n));
+    c.other[i] = packed(float4(light, sqrt(square / (many + n))));
 }
 
 // The pixels around. ------------------------------------------------------------------------------------------------------------------------
@@ -433,6 +433,30 @@ void spread_half(uint2 at : SV_DispatchThreadID)
 
 // Back to a picture. ------------------------------------------------------------------------------------------------------------------------
 
+// How much of a pixel at rest may be the plain mean already: where several surfaces or colors meet in it, as only the samples know how much it has of
+// each, and where the grain can't be seen any more.
+float plain(uint2 at, uint i, Here h, float3 white, float b)
+{
+    Calms* c = told.c;
+    bool edge = false;
+    float apart = apart_of(c.mark[i]);
+    for (int n = 0; n < 4; n++)
+    {
+        int2 off = int2(n < 2 ? 2 * n - 1 : 0, n < 2 ? 0 : 2 * n - 5), to = int2(at) + off;
+        if (any(to < 0) || any(to >= int2(c.size))) continue;
+        uint j = to.y * c.size.x + to.x, color = c.color[j];
+        float3 beside = (color & GLOWS) != 0 ? float3(1.0) : float3((uint3(color) >> uint3(0, 10, 20)) & 1023) / 510.0;
+        edge = edge || same(h, c.near[j], float2(off)) < 0.1 || any(abs(beside - white) > 0.1 * white + 0.01);
+        apart = max(apart, apart_of(c.mark[j]));
+    }
+    float grain = apart * bright(white) / sqrt(c.samples) / (b + 0.1), known = c.samples / (c.samples + 3.0 + 100.0 * grain);
+    return max(edge ? known : 0.0, saturate(SEEN / max(grain, 1.0e-9)));
+}
+
+static const float SEEN = 0.02;  // grain of this part of the light is not
+
+// `share` above 0: nothing for the picture, but what is known becomes as even as the picture was. For when the next one has more pixels: grain of
+// this one would be spots in it.
 [shader("compute")] [numthreads(8, 8, 1)]
 void colors(uint2 at : SV_DispatchThreadID)
 {
@@ -440,6 +464,7 @@ void colors(uint2 at : SV_DispatchThreadID)
     if (any(at >= c.size)) return;
     uint i = at.y * c.size.x + at.x, color = c.color[i];
     float3 light;
+    if (color == 0 && told.share > 0.0) return;
     if (color == 0) light = picture_at(at);
     else
     {
@@ -465,7 +490,10 @@ void colors(uint2 at : SV_DispatchThreadID)
             sum += w * l.rgb;
             whole += w;
         }
-        light = sum / whole * ((color & GLOWS) != 0 ? float3(1.0) : float3((uint3(color) >> uint3(0, 10, 20)) & 1023) / 510.0);
+        if (told.share > 0.0) { c.light[i] = packed(float4(sum / whole, samples)); return; }
+        float3 white = ((color & GLOWS) != 0 ? float3(1.0) : float3((uint3(color) >> uint3(0, 10, 20)) & 1023) / 510.0);
+        light = sum / whole * white;
+        if (c.samples > 1.0) light = lerp(light, picture_at(at), plain(at, i, h, white, bright(light)));
     }
     pictures[c.flat_][at] = float4(light, 1.0);
 }
@@ -521,7 +549,9 @@ void settle(uint2 at : SV_DispatchThreadID)
             float3 old = pressed(sharp(c.steady_before, from, float2(c.size_before)));
             mean /= all_;
             float3 wide = 1.25 * sqrt(max(squares / all_ - mean * mean, 0.0)) + 1.0e-4;
-            result = lerp(clamp(old, mean - wide, mean + wide), own, c.changed > 1 ? 0.7 : 0.15);
+            // one with fewer pixels would blur this one
+            float part = c.changed > 1 ? 0.7 : c.size_before.x * 5 < c.size.x * 4 ? 0.5 : 0.15;
+            result = lerp(clamp(old, mean - wide, mean + wide), own, 1.0 - (1.0 - part) / (1.0 + (c.samples - 1.0) / 16.0));
         }
     }
     pictures[c.steady][at] = float4(released(result), 1.0);
@@ -534,35 +564,4 @@ void mix(uint2 at : SV_DispatchThreadID)
     Calms* c = told.c;
     if (any(at >= c.size)) return;
     pictures[c.into][at] = float4(lerp(images[c.steady][at].rgb, images[c.picture][at].rgb, told.share), 1.0);
-}
-
-// What many samples of a picture at rest say is what the next one knows. Where the color changes within a pixel nobody can tell the light from
-// it, and what was there stays.
-[shader("compute")] [numthreads(8, 8, 1)]
-void keep(uint2 at : SV_DispatchThreadID)
-{
-    Calms* c = told.c;
-    if (any(at >= c.size)) return;
-    uint i = at.y * c.size.x + at.x;
-    pictures[c.steady][at] = float4(picture_at(at), 1.0);
-    Given g = c.given[i];
-    Near near = c.near[i];
-    if (g.thing == NONE || !(near.depth > 0.0) || (c.mark[i] & THINGS) != min(g.thing, THINGS)) return;
-    Seen k = seen(near);
-    float3 light = picture_at(at);
-    bool glows;
-    float3 color = color_of(g, light, glows);
-    if (glows != (k.mirror >= 2.0)) return;
-    Here h = here(c.view, at, k);
-    for (int n = 0; n < 9; n++)
-    {
-        int2 to = clamp(int2(at) + int2(n % 3, n / 3) - 1, int2(0), int2(c.size) - 1);
-        uint by = to.y * c.size.x + to.x;
-        bool other;
-        float3 beside = color_of(c.given[by], 0.0, other);
-        if (same(h, c.near[by], float2(to - int2(at))) < 0.1 || (!glows && any(abs(beside - color) > 0.1 * color + 0.01))) return;
-    }
-    float3 alone = without(light, color);
-    // how much the samples differ among each other is known from before
-    c.light[i] = packed(float4(alone, float(c.samples)));
 }

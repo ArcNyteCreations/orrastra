@@ -531,17 +531,18 @@ impl ViewThere {
         &mut self,
         card: &Arc<Card>,
         tracer: &mut Tracer,
-        number: u64,
-        order: &Order,
+        (number, order): (u64, &Order),
+        samples: f32,
         tell: &dyn Fn(Heard),
     ) -> Result<()> {
         let had = self.calm.take();
+        let again = had.as_ref().is_some_and(|(_, of)| *of == number);
         let made = match had {
             Some((calm, _)) => Ok(calm),
             None => Calm::new(card, order.size),
         };
         let cleaned = made.and_then(|mut calm| {
-            tracer.calm(&mut calm, &order.subject, &order.view)?;
+            tracer.calm(&mut calm, (&order.subject, &order.view), samples, again)?;
             Ok(calm)
         });
         match cleaned {
@@ -664,7 +665,6 @@ impl<'s> Making<'_, 's, '_> {
         self.changed = self.changed.max(state.stirred);
         drop(state);
         if rests {
-            self.keeps(tracer)?;
             self.order = None;
             self.tells(tracer);
         }
@@ -693,7 +693,6 @@ impl<'s> Making<'_, 's, '_> {
             return Ok(true);
         }
         if let Some((number, (place, order))) = newer {
-            self.keeps(tracer)?;
             self.place = place;
             self.begins(tracer, number, order, kept)?;
             return Ok(true);
@@ -944,18 +943,6 @@ impl<'s> Making<'_, 's, '_> {
         shows.is_some_and(|shows| shows != (wants && has))
     }
 
-    /// Before the picture that is there goes: what it knows helps those that move after it.
-    fn keeps(&mut self, tracer: &mut Tracer) -> Result<()> {
-        let (Some((number, order)), Some((_, samples, _))) = (&self.order, self.shown) else {
-            return Ok(());
-        };
-        let there = self.place.and_then(|i| self.views.get_mut(&i));
-        if let Some((calm, _)) = there.and_then(|v| v.calm.as_mut()).filter(|(_, of)| of == number) {
-            tracer.keep(calm, each(samples, order.size))?;
-        }
-        Ok(())
-    }
-
     fn tells(&mut self, tracer: &mut Tracer) {
         let (load, done) = (tracer.load(), tracer.done());
         if load.works > 0 {
@@ -1001,9 +988,14 @@ impl<'s> Making<'_, 's, '_> {
                     Some(old) => old.image,
                     None => Image::new(self.card, order.size, format)?,
                 };
-                let cleans = there.calms(order.size) && samples == pixels_of(order.size);
-                if cleans && there.calm.as_ref().is_none_or(|(_, of)| of != number) {
-                    there.cleans(self.card, tracer, *number, order, self.tell)?;
+                let cleans = there.calms(order.size)
+                    && match &there.calm {
+                        Some((calm, of)) if of == number => calm.is_old(samples_each),
+                        // each pixel has to have one
+                        _ => order.follows != Follows::None && samples >= pixels_of(order.size),
+                    };
+                if cleans {
+                    there.cleans(self.card, tracer, (*number, order), samples_each, self.tell)?;
                 }
                 let calm = there.calm.as_mut().filter(|(_, of)| wanted.calm && of == number);
                 let is_calm = (!Calm::is_plain(samples_each)).then_some(calm.is_some());
