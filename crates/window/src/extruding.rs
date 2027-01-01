@@ -9,6 +9,7 @@ use orrastra_nodes::{Anchor, face_room};
 use orrastra_scene::{Map, Value};
 use orrastra_tools::{Drag, Hold, tool};
 use orrastra_ui::Ui;
+use orrastra_view::Parts;
 
 use crate::Inside;
 use crate::grab::{Found, Grip, part_of};
@@ -17,6 +18,9 @@ use crate::side::shown_unit;
 
 /// How deep an inset goes that was never used before: some is needed, or there would be nothing to see of it.
 const DEPTH: f64 = -0.01;
+
+/// The depth of the last inset is used again only up to this part of the smallest side of what is held.
+const MOST_KEPT: f64 = 0.25;
 
 /// How wide a rim can get around what is held, and how deep it can go where that is the whole end of a part. In the world.
 type Most = (f64, Option<f64>);
@@ -72,7 +76,12 @@ impl Inside {
         given.set("new", new.unwrap_or(Value::Null));
         if id == "inset_faces" {
             let kept = self.chosen.of_tool(id).get("depth").cloned();
-            given.set("depth", kept.unwrap_or_else(|| DEPTH.into()));
+            // one that went far into another part, or through it, would do harm to this one before the hand moves
+            let least = Parts::bounds(std::iter::once(on)).map_or(0.0, |(low, high)| {
+                (0..3).map(|i| high[i] - low[i]).fold(f64::MAX, f64::min)
+            });
+            let fits = |v: &Value| v.number().is_some_and(|d| d.abs() <= least * MOST_KEPT);
+            given.set("depth", kept.filter(fits).unwrap_or_else(|| DEPTH.into()));
         }
         let hold = Hold {
             given,
@@ -104,6 +113,16 @@ impl Inside {
                 self.desk.tell(why, true);
             }
             self.face_room = found.map_or(FaceRoom::Unasked, |most| FaceRoom::Known(*of, most));
+        }
+    }
+
+    /// What to show of a number while it changes: a rim grows no further than to its stop, however far the hand goes.
+    pub(crate) fn up_to_its_stop(&self, drag: &Drag, input: &str, went: f64) -> f64 {
+        let rim = [("extrude", "inset"), ("inset_faces", "width")].contains(&(drag.tool().command.id, input));
+        let outset = drag.asked().and_then(|a| a.get("outset")) == Some(&true.into());
+        match self.face_room {
+            FaceRoom::Known(of, (most, _)) if rim && !outset && of == drag.number() => went.min(most),
+            _ => went,
         }
     }
 
