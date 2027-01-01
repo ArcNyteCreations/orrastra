@@ -204,10 +204,22 @@ impl Ui {
         let icons = all.iter().any(|i| i.icon.is_some() || i.on.is_some());
         let before = if icons { 30.0 } else { 12.0 };
         let w = (widest + before + 16.0).max(by.w).max(120.0);
-        let lines = all.iter().filter(|i| i.line).count() as f32;
         let head = if find { 36.0 } else { 0.0 };
-        let h = all.len().max(1) as f32 * t::ROW + lines * 9.0 + 8.0 + head;
         let [ww, wh] = self.input.size;
+        // One that is longer than the window goes on beside itself, a part with the next, as long as that has room.
+        let room = if by.h == 0.0 {
+            wh - 8.0
+        } else {
+            (wh - by.bottom()).max(by.y) - 4.0
+        };
+        let one = columns(all, f32::INFINITY);
+        let (places, tall) = match columns(all, room - 8.0 - head) {
+            (places, tall) if places.last().is_some_and(|p| (p.0 + 1) as f32 * w < ww - 8.0) => (places, tall),
+            _ => one,
+        };
+        let many = places.last().map_or(1, |p| p.0 + 1);
+        let (one, w) = (w, w * many as f32);
+        let h = tall.max(t::ROW) + 8.0 + head;
         let x = by.x.min(ww - w - 4.0).max(4.0);
         // Where it doesn't fit it is scrolled: never over what opened it, which leads to the menus beside it.
         let (below, above) = (wh - by.bottom() - 4.0, by.y - 4.0);
@@ -232,8 +244,7 @@ impl Ui {
                     }
                 }
                 row = Some(at);
-                let lines = all[..=at].iter().filter(|i| i.line).count() as f32;
-                let y = at as f32 * t::ROW + lines * 9.0;
+                let y = places[at].1;
                 let seen = rect(0.0, 0.0, 0.0, area.h - 2.0 - head);
                 self.scroll_to(id.and("menu"), seen, y, y + t::ROW + 6.0);
             }
@@ -263,14 +274,12 @@ impl Ui {
             }
             ui.group(id.and("menu"), Role::Menu, "", area, |ui| {
                 ui.scroll(id.and("menu"), inner, h - 2.0 - head, |ui, top| {
-                    let mut y = top + 3.0;
-                    for (i, item) in all.iter().enumerate() {
-                        if item.line {
-                            ui.fill(rect(area.x + 8.0, y + 4.0, w - 16.0, 1.0), t::EDGE, 0.0);
-                            y += 9.0;
+                    for (i, (item, (column, y))) in all.iter().zip(&places).enumerate() {
+                        let (x, y) = (area.x + *column as f32 * one, top + 3.0 + y);
+                        if item.line && places[i].1 > 0.0 {
+                            ui.fill(rect(x + 8.0, y - 5.0, one - 16.0, 1.0), t::EDGE, 0.0);
                         }
-                        let r = rect(area.x + 4.0, y, w - 8.0, t::ROW);
-                        y += t::ROW;
+                        let r = rect(x + 4.0, y, one - 8.0, t::ROW);
                         let me = id.and(i);
                         let touch = ui.touch(me, r);
                         let over = ui.over(r);
@@ -394,4 +403,28 @@ impl Ui {
         let by = self.scrolls.entry(id).or_default();
         *by = by.min(from).max(to - r.h);
     }
+}
+
+/// In which column each line of a menu is and how far down, and how tall the tallest column gets. A part stays together if it can.
+fn columns(all: &[Item], room: f32) -> (Vec<(usize, f32)>, f32) {
+    const GAP: f32 = 9.0;
+    let (mut column, mut y, mut tallest) = (0, 0.0f32, 0.0f32);
+    let mut places = Vec::with_capacity(all.len());
+    for (i, item) in all.iter().enumerate() {
+        if item.line && y > 0.0 {
+            let part = 1 + all[i + 1..].iter().take_while(|i| !i.line).count();
+            let part = part as f32 * t::ROW;
+            y += GAP;
+            if y + part > room && part <= room {
+                (column, y) = (column + 1, 0.0);
+            }
+        }
+        if y + t::ROW > room && y > 0.0 {
+            (column, y) = (column + 1, 0.0);
+        }
+        places.push((column, y));
+        y += t::ROW;
+        tallest = tallest.max(y);
+    }
+    (places, tallest)
 }

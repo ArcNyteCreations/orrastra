@@ -168,11 +168,19 @@ impl Use {
 
     /// The first corner after what the tool does.
     fn moved(&self, state: &State) -> V3 {
+        self.all_moved(state)[0]
+    }
+
+    fn all_moved(&self, state: &State) -> Vec<V3> {
+        carried(self.drag.tool(), &self.after(state))
+    }
+
+    fn after(&self, state: &State) -> State {
         let ask = self.ask.as_ref().expect("it asked for something");
         let mut edit = Edit::new(state.clone());
         let args = command(&ask.id).unwrap().ready(&ask.args);
         change(&mut edit, &ask.id, &args).unwrap_or_else(|e| panic!("{}: {e:#}", ask.id));
-        carried(self.drag.tool(), &edit.state)[0]
+        edit.state
     }
 }
 
@@ -255,6 +263,77 @@ fn every_tool_lands_where_the_dot_is() {
             }
             other => panic!("{name}: {other:?}"),
         }
+    }
+}
+
+/// Turned and sized with "Closest", a corner lands on the dot, wherever the hand has hold of it. With a number typed nothing lands.
+#[test]
+fn without_a_base_the_nearest_corner_lands() {
+    let (camera, state) = (camera(), scene());
+    let place = place();
+    let on = place.point([HALF[0], -HALF[1], HALF[2]]);
+    let to = landing(&camera, on, &[Target::Point], None);
+    for id in ["rotate", "scale"] {
+        let mut drag = begin(&tool(id).unwrap(), &state, &camera, |_| {});
+        let middle = drag.drag.seeks().unwrap().1;
+        // it began in the middle of an edge
+        let [a, b] = [corners(&state)[0], corners(&state)[1]];
+        let from = pointer(&camera, plus(a, b).map(|x| x / 2.0), 0.0);
+        drag.take(Input::Here(from), &camera);
+        drag.take(Input::Pointer(pointer(&camera, on, 3e-3)), &camera);
+        let by_hand = drag.all_moved(&state);
+        drag.take(Input::Snap(Some(to.clone())), &camera);
+        // turned: in the plane it turns in, seen from the middle. Sized: as far from the middle
+        let about = (0..3).max_by(|a, b| {
+            let much = |i: &usize| camera.axes()[2][*i].abs();
+            much(a).total_cmp(&much(b))
+        });
+        let off = |p: V3| {
+            let [p, to] = [p, on].map(|p| minus(p, middle));
+            if id == "scale" {
+                return (dot(p, p).sqrt() - dot(to, to).sqrt()).abs();
+            }
+            let i = about.unwrap();
+            let [a, b, c, d] = [p[(i + 1) % 3], p[(i + 2) % 3], to[(i + 1) % 3], to[(i + 2) % 3]];
+            (a * d - b * c).atan2(a * c + b * d).abs()
+        };
+        let nearest = (0..8).min_by(|a, b| far(by_hand[*a], on).total_cmp(&far(by_hand[*b], on)));
+        let landed = drag.all_moved(&state)[nearest.unwrap()];
+        assert!(off(landed) < 1e-9, "{id}: {:e} beside the dot", off(landed));
+        let lands = |drag: &Use| drag.drag.guides().iter().any(|g| matches!(g, Guide::Landing(_)));
+        assert!(lands(&drag));
+        drag.take(Input::Typed(0, Some(2.0)), &camera);
+        assert!(!lands(&drag), "{id}: the dot stays while a number is typed");
+    }
+}
+
+/// What turns to stand on a face says how far its origin went, not how far the tool moved it.
+#[test]
+fn numbers_say_how_far_it_went() {
+    let (camera, state) = (camera(), scene());
+    let on = place().point([0.0, 0.0, HALF[2]]);
+    let to = landing(&camera, on, &[Target::Face], None);
+    assert!(to.out.is_some());
+    let stood = |state: &State| {
+        places(&state.scene, Time::default())
+            .frame(&state.picked[0])
+            .unwrap()
+            .at
+    };
+    for lock in [None, Some(Lock::Plane(2))] {
+        let mut drag = begin(&tool("move").unwrap(), &state, &camera, |h| {
+            (h.snapping.align, h.pivot) = (true, Pivot::Active);
+        });
+        lock.map(|lock| drag.take(Input::Lock(lock), &camera));
+        drag.take(Input::Base(corners(&state)[0]), &camera);
+        drag.take(Input::Pointer(pointer(&camera, on, 3e-3)), &camera);
+        drag.take(Input::Snap(Some(to.clone())), &camera);
+        let went = minus(stood(&drag.after(&state)), stood(&state));
+        let (said, by) = (drag.drag.went(0), drag.drag.numbers(0));
+        for (_, i) in drag.drag.slots() {
+            assert!((said[i] - went[i]).abs() < 1e-9, "{lock:?}: {said:?} is not {went:?}");
+        }
+        assert!((0..3).any(|i| (said[i] - by[i]).abs() > 1e-3), "the turn moved nothing");
     }
 }
 
