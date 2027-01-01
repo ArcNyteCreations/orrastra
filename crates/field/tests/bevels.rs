@@ -625,3 +625,96 @@ fn a_bevel_ends_where_its_wall_does() {
     }
     assert!(many > 1000 && wrong.is_empty(), "{} of {many}: {wrong:?}", wrong.len());
 }
+
+/// Edges that go around a corner that is round already took the size of a bevel that wasn't there, and tore all four corners.
+#[test]
+fn a_rim_goes_around_corners_that_are_round_already() {
+    let r = 0.006;
+    let pocket = Pulled {
+        at: [0.0, 0.0, 0.05],
+        corner: Bend {
+            size: 0.02,
+            flat: false,
+        },
+        ..block([0.07, 0.08, 0.04])
+    };
+    let plate = cube([0.0; 3], [0.2, 0.13, 0.04], "plate");
+    let pocket = named(ShapeKind::Pulled(pocket), "pocket");
+    let shape = joined(&plate, vec![pocket], Operation::Subtract, "cut");
+    let twin = Arc::new(Twin::new(&shape));
+    let make = NetMaker::new(&twin);
+    let net = make.join((0..make.many()).map(|i| make.piece(i)).collect());
+    let of_pocket = |up: bool| {
+        let edges = net.edges.iter().map(|e| &e.is);
+        let edges = edges.filter(move |e| {
+            e.at[0].abs() < 0.1
+                && (if up {
+                    e.at[2] < 0.039 && e.at[2] > 0.011
+                } else {
+                    e.at[2] > 0.039
+                })
+        });
+        edges.map(|e| (&e.handle, e.on, e.rest)).collect::<Vec<_>>()
+    };
+    let (rim, upright) = (of_pocket(false), of_pocket(true));
+    assert!(
+        rim.len() >= 4 && upright.len() == 4,
+        "{} and {}",
+        rim.len(),
+        upright.len()
+    );
+    let alone = put_on(&shape, &twin.bevels(&rim, round(r)), "bevel");
+    let both = twin.bevels(&[rim, upright].concat(), round(r));
+    assert!(both.without.iter().all(|(_, why)| *why == Unbeveled::Already) && both.without.len() == 4);
+    let [alone, both] = [alone, put_on(&shape, &both, "bevel")].map(|s| Gauge::new(&s));
+    let (mut alone, mut both, mut dice) = (alone.probe(), both.probe(), Dice(5));
+    for _ in 0..20_000 {
+        let p = add([0.064, 0.074, 0.037], dice.place(0.012));
+        let (a, b) = (alone.value(p), both.value(p));
+        assert!((a - b).abs() < 1e-9, "{a} alone and {b} together at {p:?}");
+        // a ball of this size rolls around the rim: how far it is from the corner's middle says where the surface is
+        let (x, y, z) = (p[0] - 0.05, p[1] - 0.06, p[2] - 0.04 + r);
+        let far = x.hypot(y) - 0.02 - r;
+        if x > 0.0 && y > 0.0 && z > 0.0 && far < 0.0 && b.abs() < 1e-3 {
+            let ball = far.hypot(z) - r;
+            assert!(
+                (ball > 0.0) == (b > 0.0) || ball.abs() < 1e-6,
+                "{ball} and {b} at {p:?}"
+            );
+        }
+    }
+}
+
+/// Where two floors are as high, an edge on them can be called after either. Both names are the same edge, or a saved bevel would lose
+/// it.
+#[test]
+fn an_edge_on_two_floors_is_found_by_either() {
+    let pocket = |x: f64, y: f64, by| vec![cube([x, 0.0, 0.05], [0.07, y, 0.04], by)];
+    let shape = joined(
+        &cube([0.0; 3], [0.2, 0.13, 0.04], "plate"),
+        pocket(-0.03, 0.08, "one"),
+        Operation::Subtract,
+        "cut 1",
+    );
+    let shape = joined(&shape, pocket(0.03, 0.06, "other"), Operation::Subtract, "cut 2");
+    let boss = cube([0.0, 0.0, 0.02], [0.06, 0.03, 0.03], "boss");
+    let shape = joined(&shape, vec![boss], Operation::Union, "on");
+    let twin = Twin::new(&shape);
+    let found = edge(&twin, [0.0, 0.03, 0.01], [0.0, 0.1, 0.1]);
+    let mut other = found.handle.clone();
+    for face in &mut other.of {
+        face.by = match &*face.by {
+            "one" => "other".into(),
+            "other" => "one".into(),
+            _ => face.by.clone(),
+        };
+    }
+    other.of.sort();
+    assert!(other != found.handle);
+    let [a, b] = [&found.handle, &other].map(|name| {
+        let made = twin.bevels(&[(name, found.on, found.rest)], round(0.004));
+        assert!(made.without.is_empty() && made.all.len() == 1, "{made:?}");
+        made.all[0].stops.clone()
+    });
+    assert!(a == b, "{a:?} and {b:?}");
+}

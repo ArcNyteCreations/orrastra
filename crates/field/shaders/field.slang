@@ -193,6 +193,7 @@ float3 slope<let BEVELS: int>(Field f, Cell* cell, float3 p, float3 way, float c
     const float H = BEVELS != 0 ? max(0.02, 2.0 * close) : 0.02;
     float2 k = float2(1.0, -1.0);
     looks += 4;
+    if (BEVELS != 0) to_sides = 2.0 * H;
     float3 to[4] = { k.xyy, k.yyx, k.yxy, k.xxx };
     float2 start = cell.start, four[4] = { start, start, start, start };
     for (uint w = 0; w < WORDS; w++)
@@ -205,6 +206,7 @@ float3 slope<let BEVELS: int>(Field f, Cell* cell, float3 p, float3 way, float c
             else // four times the code of a bevel would be slower than going round
                 for (uint i = 0; i < 4; i++) four[i] = join(s, four[i], solid<1>(f, s, p + to[i] * H), 1.0);
         }
+    if (BEVELS != 0) to_sides = 0.0;
     solid_ = BEVELS == 0 || min(min(four[0].x, four[1].x), min(four[2].x, four[3].x)) < 0.0;
     float3 up = to[0] * four[0].x + to[1] * four[1].x + to[2] * four[2].x + to[3] * four[3].x;
     return dot(up, up) > 1.0e-8 ? normalize(up) : -way;

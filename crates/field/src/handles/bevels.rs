@@ -7,10 +7,11 @@
 //! touches them they must still be there.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::{Finder, Handle, Reached, Side, Standing, Twin, meet};
 use crate::bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall, on_around, triangle};
-use crate::gauge::{Face, Gone, Probe, Which};
+use crate::gauge::{Face, Gauge, Gone, Probe, Which};
 use crate::shape::{Bend, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
@@ -23,6 +24,14 @@ const ACROSS: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// Places along one edge at most.
 const PLACES: usize = 1024;
 const STOPS: usize = 64;
+/// An edge shorter than this many sizes of its bevel has the same size all along.
+const SHORT: f64 = 5.0;
+/// Where there is no room at an end, this part of the size is left: nobody sees it.
+const NOTHING: f64 = 0.02;
+/// How often the end of a bevel gets smaller before there is none.
+const SHRINKS: usize = 4;
+/// A wall of a bevel that stands this much in the open, in parts of its size, is not let through.
+const MUCH: f64 = 0.08;
 
 /// What is wanted of a bevel.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +58,8 @@ pub enum Unbeveled {
     Smooth,
     /// Another wall is so near that a bevel would be held back to nothing.
     NoRoom,
+    /// Its solid or its step has a bevel there that is as large, so nothing would be left to cut off or fill in.
+    Already,
 }
 
 /// What came of the bevels that were wanted.
@@ -73,6 +84,10 @@ struct Piece {
     third: [Third; 2],
     /// How far the other bevels go that end there, those of this step as large as they are wanted.
     beside: [[[f64; 2]; 2]; 2],
+    /// How far the bevel goes that the shape has there of itself.
+    own: [f64; 2],
+    /// How fast its size changes along the edge, at most.
+    steep: f64,
     stops: Vec<BevelStop>,
     /// How far it is around the box of the shape.
     far: f64,
@@ -116,9 +131,14 @@ fn is_held(size: f64, asked: f64) -> bool {
 }
 
 impl Bevel {
-    /// The smallest it is anywhere, when that is less than was asked for.
+    /// The smallest it is anywhere, when that is less than was asked for, and 0 where it goes down to nothing.
     pub fn held_to(&self) -> Option<f64> {
         let least = self.stops.iter().map(|s| s.size).fold(f64::INFINITY, f64::min);
+        let least = if least <= 1.01 * NOTHING * self.asked {
+            0.0
+        } else {
+            least
+        };
         is_held(least, self.asked).then_some(least)
     }
 }
@@ -156,7 +176,25 @@ impl Twin {
         if want.size <= 0.0 {
             return made;
         }
-        let mut held = vec![false; edges.len()];
+        for piece in &mut pieces {
+            piece.own = bend(&self.real.shape, &find, &piece.sides[0], &piece.sides[1]);
+        }
+        let mut already = vec![];
+        pieces.retain(|p| {
+            let stop = BevelStop {
+                at: p.line[0],
+                size: want.size,
+            };
+            let adds = p.adds(&stop, want);
+            if !adds {
+                already.push(p.edge);
+            }
+            adds
+        });
+        already.dedup();
+        already.retain(|i| !pieces.iter().any(|p| p.edge == *i));
+        made.without
+            .extend(already.into_iter().map(|i| (i, Unbeveled::Already)));
         let mut endings: Vec<Ending> = vec![];
         before(&self.real.shape, &mut endings);
         let mut others = made_before(&self.real.shape);
@@ -174,7 +212,6 @@ impl Twin {
             }
         }
         for piece in &mut pieces {
-            let asked = want.size;
             if !piece.closed {
                 piece.third = [0, 1].map(|i| find.third(piece, i));
                 piece.beside = [0, 1].map(|i| self.beside(&find, piece, i, &wanted));
@@ -189,35 +226,43 @@ impl Twin {
                 }
             }
             find.stops(piece, want, &others, &self.real.shape);
-            let least = piece.stops.iter().min_by(|a, b| a.size.total_cmp(&b.size));
-            if let Some(least) = least.filter(|s| is_held(s.size, asked)) {
-                held[piece.edge] = true;
-                if made.least.is_none_or(|(_, size)| least.size < size) {
-                    made.least = Some((least.at, least.size));
-                }
-            }
         }
-        let mut most = vec![None; edges.len()];
-        for piece in &pieces {
-            let size = piece.stops.iter().map(|s| s.size).fold(0.0, f64::max);
-            most[piece.edge] = Some(size.max(most[piece.edge].unwrap_or(0.0)));
-        }
-        for (i, most) in most.into_iter().enumerate() {
-            if most == Some(0.0) {
-                held[i] = false;
-                made.without.push((i, Unbeveled::NoRoom));
+        let mut left: Vec<usize> = pieces.iter().map(|p| p.edge).collect();
+        pieces.retain(|p| p.stops.iter().any(|s| s.size > 0.0 && p.adds(s, want)));
+        made.all = self.fitting(&mut find, &mut pieces, want, &endings);
+        let mut held = vec![false; edges.len()];
+        for bevel in &made.all {
+            let least = bevel.stops.iter().min_by(|a, b| a.size.total_cmp(&b.size));
+            let Some(least) = least.filter(|s| is_held(s.size, want.size)) else {
+                continue;
+            };
+            held[bevel.edge] = true;
+            if made.least.is_none_or(|(_, size)| least.size < size) {
+                made.least = Some((least.at, least.size));
             }
         }
         made.limited = held.into_iter().filter(|h| *h).count();
-        pieces.retain(|p| p.stops.iter().any(|s| s.size > 0.0));
-        for piece in pieces.iter().filter(|p| !p.closed) {
-            for stop in [&piece.stops[0], &piece.stops[piece.stops.len() - 1]] {
-                endings.push(ending(&piece.walls, stop, want.flat, want.ratio));
+        left.retain(|i| !made.all.iter().any(|b| b.edge == *i));
+        left.dedup();
+        made.without.extend(left.into_iter().map(|i| (i, Unbeveled::NoRoom)));
+        made
+    }
+
+    /// The bevels, each end as large as it fits. Where the walls around a corner are not what the formulas for it know, the end of a
+    /// bevel would stand in the open as a slab or a slot: there it gets smaller, down to nothing.
+    fn fitting(&self, find: &mut Finder, pieces: &mut [Piece], want: Bevels, before: &[Ending]) -> Vec<Bevel> {
+        let make = |find: &Finder, pieces: &[Piece]| -> Vec<Bevel> {
+            let mut endings = before.to_vec();
+            for piece in pieces.iter().filter(|p| !p.closed) {
+                for stop in [&piece.stops[0], &piece.stops[piece.stops.len() - 1]] {
+                    let mut ending = ending(&piece.walls, stop, want.flat, want.ratio);
+                    if !piece.adds(stop, want) {
+                        ending.on = piece.own;
+                    }
+                    endings.push(ending);
+                }
             }
-        }
-        for piece in &pieces {
-            let ends = (!piece.closed).then(|| [0, 1].map(|i| self.end(&find, piece, i, want, &endings)));
-            made.all.push(Bevel {
+            let one = |piece: &Piece| Bevel {
                 outside: piece.outside,
                 edge: piece.edge,
                 asked: want.size,
@@ -225,10 +270,63 @@ impl Twin {
                 flat: want.flat,
                 ratio: want.ratio,
                 stops: piece.stops.clone(),
-                ends,
-            });
+                ends: (!piece.closed).then(|| [0, 1].map(|i| self.end(find, piece, i, want, &endings))),
+            };
+            pieces.iter().map(one).collect()
+        };
+        // with no size at all at an end, nothing would say how far the bevel is from the places around it
+        let least = NOTHING * want.size;
+        for stop in pieces.iter_mut().flat_map(|p| &mut p.stops) {
+            if stop.size <= 1e-6 * want.size {
+                stop.size = least;
+            }
         }
-        made
+        let mut all = make(find, pieces);
+        if !want.held {
+            return all;
+        }
+        let tips: Vec<(usize, usize, P3)> = (0..pieces.len())
+            .filter(|i| !pieces[*i].closed)
+            .flat_map(|i| [0, 1].map(|which| (i, which, pieces[i].tip(which).0)))
+            .collect();
+        let mut ask = vec![true; tips.len()];
+        for round in 0..SHRINKS {
+            let of: Vec<Of> = (0..tips.len())
+                .filter(|k| ask[*k])
+                .map(|k| (tips[k].0, Some(tips[k].1)))
+                .collect();
+            let open = all_open(&self.real, &all, &of, 0.0, find.fine);
+            let mut open = open.into_iter();
+            let wrong: Vec<usize> = (0..tips.len())
+                .filter(|k| ask[*k] && open.next() == Some(true))
+                .collect();
+            if wrong.is_empty() {
+                break;
+            }
+            ask.fill(false);
+            for k in wrong {
+                let (i, which, at) = tips[k];
+                let piece = &mut pieces[i];
+                let now = piece.stops[if which == 0 { 0 } else { piece.stops.len() - 1 }].size;
+                let small = round + 1 >= SHRINKS || now < 0.2 * want.size;
+                piece.shrink(which, if small { least } else { 0.5 * now });
+                if small {
+                    // and it ends squarely, so that nothing of the corner is its own either
+                    piece.third[which] = Third::None { goes_on: false };
+                }
+                for (ask, (k, _, p)) in ask.iter_mut().zip(&tips) {
+                    *ask |= *k == i || long(sub(*p, at)) < 2.0 * want.size;
+                }
+            }
+            all = make(find, pieces);
+        }
+        // and where no end helps, there is none rather than a slab in the open
+        let of: Vec<Of> = (0..all.len()).map(|i| (i, None)).collect();
+        let open = all_open(&self.real, &all, &of, MUCH * want.size, find.fine);
+        let mut open = open.into_iter();
+        all.retain(|_| open.next() == Some(false));
+        all.retain(|b| b.stops.iter().any(|s| s.size > 0.0));
+        all
     }
 
     /// The edges a name means: one, or where it says every copy, one on each.
@@ -315,6 +413,17 @@ impl Twin {
                     let large = all.into_iter().filter(|(size, ..)| *size >= (1.0 - 1e-4) * most);
                     large.min_by(|x, y| x.1.cmp(&y.1)).expect("one is the largest").2
                 };
+            }
+            // two flat ones go around over a round one between their walls
+            let all = [own, others[0], others[1]];
+            let is_flat = all.map(|[x, y]| x < 0.0 && x == y);
+            for (i, kind) in [Corner::Over, Corner::OverFirst, Corner::OverSecond]
+                .into_iter()
+                .enumerate()
+            {
+                if all[i][0] > 0.0 && is_flat[(i + 1) % 3] && is_flat[(i + 2) % 3] {
+                    end.corner = kind;
+                }
             }
             end.triangle = triangle(at, [ways[0], ways[1], c], own, others);
         }
@@ -431,6 +540,48 @@ fn ending(walls: &[Wall; 2], stop: &BevelStop, flat: bool, ratio: f64) -> Ending
 }
 
 impl Piece {
+    /// Makes one end no larger than this, and what is beside it so that it doesn't show as a step.
+    fn shrink(&mut self, which: usize, size: f64) {
+        if which == 1 {
+            self.stops.reverse();
+        }
+        let (mut gone, mut before, mut all) = (0.0, None::<(f64, BevelStop)>, vec![]);
+        for stop in std::mem::take(&mut self.stops) {
+            if let Some((t, last)) = before {
+                let far = long(sub(stop.at, last.at));
+                let (a, b) = (
+                    size + self.steep * t - last.size,
+                    size + self.steep * (t + far) - stop.size,
+                );
+                if a < 0.0 && b > 0.0 {
+                    let part = a / (a - b);
+                    let (at, _) = self.onto(add(last.at, scale(sub(stop.at, last.at), part)));
+                    let size = last.size + (stop.size - last.size) * part;
+                    all.push(BevelStop { at, size });
+                }
+                gone = t + far;
+            }
+            before = Some((gone, stop));
+            all.push(BevelStop {
+                size: stop.size.min(size + self.steep * gone),
+                ..stop
+            });
+        }
+        if which == 1 {
+            all.reverse();
+        }
+        self.stops = all;
+    }
+
+    /// Whether a bevel of this size goes farther than what the shape has there of itself.
+    fn adds(&self, stop: &BevelStop, want: Bevels) -> bool {
+        let Ending { ways, on, .. } = ending(&self.walls, stop, want.flat, want.ratio);
+        let c = dot(ways[0], ways[1]);
+        let far = ((1.0 - c) / (1.0 + c).max(1e-9)).sqrt();
+        let touch = |on: f64| if on < 0.0 { -on } else { on * far };
+        (0..2).any(|i| touch(on[i]) > (1.0 + 1e-6) * touch(self.own[i]))
+    }
+
     /// The one end of its line or the other, and which way that looks.
     fn tip(&self, which: usize) -> (P3, P3) {
         let n = self.line.len();
@@ -485,6 +636,117 @@ impl Piece {
         }
         p
     }
+}
+
+/// Where a bevel changes anything, and how it is read.
+type Rows = ([P3; 2], Vec<[f64; 4]>);
+/// A bevel and one of its ends, or all along it.
+type Of = (usize, Option<usize>);
+
+/// Which of these stand in the open, see [`stands_open`]. It looks at thousands of places, so several threads share them.
+fn all_open(real: &Gauge, all: &[Bevel], of: &[Of], much: f64, fine: f64) -> Vec<bool> {
+    let rows: Vec<Rows> = all.iter().map(|b| (b.bounds(), b.rows([0.0; 3], 1.0))).collect();
+    let next = AtomicUsize::new(0);
+    let open: Vec<AtomicBool> = of.iter().map(|_| AtomicBool::new(false)).collect();
+    let work = || {
+        let mut probe = real.probe();
+        while let Some(at) = of.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if stands_open(&mut probe, all, &rows, *at, much, fine) {
+                let i = of.iter().position(|o| o == at).expect("it came from there");
+                open[i].store(true, Ordering::Relaxed);
+            }
+        }
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(of.len())
+        .min(8);
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            scope.spawn(work);
+        }
+        work();
+    });
+    open.into_iter().map(AtomicBool::into_inner).collect()
+}
+
+/// Whether a bevel shows more than its round or flat: a wall where it was only stopped. Looks at one end of it, or all along.
+/// `rows` is how all of them are read, `much` how far such a wall has to stand out.
+fn stands_open(probe: &mut Probe, all: &[Bevel], rows: &[Rows], (i, which): Of, much: f64, fine: f64) -> bool {
+    const LOOKS: u32 = 12_000;
+    let bevel = &all[i];
+    let stops = match which {
+        Some(0) => &bevel.stops[..1],
+        Some(_) => &bevel.stops[bevel.stops.len() - 1..],
+        None => &bevel.stops[..],
+    };
+    let most = stops.iter().fold(0.0, |a: f64, s| a.max(s.size));
+    if most <= 0.0 {
+        return false;
+    }
+    let of = &rows[i].1;
+    let wide = of[1][0] * most + of[1][1]; // as far as it changes anything
+    let fine = 0.02 * most + 10.0 * fine;
+    let sign = if bevel.outside { 1.0 } else { -1.0 };
+    let look = |k: usize, p: P3| crate::bevel::value_and_done(&rows[k].1, p);
+    let mut seen = 0;
+    for n in 0..LOOKS {
+        if n == LOOKS / 4 && seen == 0 {
+            return false;
+        }
+        // evenly all around, and the same ones each time
+        let by = |k: f64| ((f64::from(n) + 0.5) * k).fract();
+        let along = by(0.856_674_883_854_502_9) * (stops.len() - 1) as f64;
+        let (a, b) = (
+            stops[along as usize].at,
+            stops[(along as usize + 1).min(stops.len() - 1)].at,
+        );
+        let middle = add(a, scale(sub(b, a), along.fract()));
+        let around = [0.733_891_856_627_126, 0.628_706_721_030_877, 0.538_597_254_204_801_7];
+        let mut p: P3 = std::array::from_fn(|k| middle[k] + wide * (2.0 * by(around[k]) - 1.0));
+        let (mut v, done) = look(i, p);
+        if v.abs() > 0.25 * wide || done < -1.5 * v.abs() {
+            continue;
+        }
+        // down to its surface, along the way it changes most
+        if v.abs() > 0.1 * fine {
+            let h = 1e-4 * most;
+            let g: P3 = std::array::from_fn(|k| {
+                let mut q = p;
+                q[k] += h;
+                (look(i, q).0 - v) / h
+            });
+            let mut by = scale(g, -v / dot(g, g).max(1e-6));
+            for _ in 0..3 {
+                p = add(p, by);
+                let now = look(i, p).0;
+                let slope = (v - now) / v;
+                v = now;
+                if v.abs() < 0.1 * fine || slope < 0.1 {
+                    break;
+                }
+                by = scale(by, (1.0 - slope) / slope);
+            }
+        }
+        if v.abs() > 0.2 * fine || look(i, p).1 < fine || probe.value(p) * sign > -much.max(fine) {
+            continue;
+        }
+        // another one may go on there
+        let goes_on = (0..all.len()).any(|k| {
+            let [low, high] = rows[k].0;
+            k != i
+                && all[k].outside == bevel.outside
+                && (0..3).all(|a| p[a] > low[a] && p[a] < high[a])
+                && look(k, p).0 < fine
+        });
+        if !goes_on {
+            seen += 1;
+            if seen > 2 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 impl Finder<'_> {
@@ -737,6 +999,8 @@ impl Finder<'_> {
                 closed,
                 third: [const { Third::None { goes_on: false } }; 2],
                 beside: [[[0.0; 2]; 2]; 2],
+                own: [0.0; 2],
+                steep: 0.25,
                 stops: vec![],
                 far: self.of.long(),
             });
@@ -1101,6 +1365,11 @@ impl Finder<'_> {
                 (places[0].1, places[n - 1].1) = (least, least);
             }
         }
+        // on a short edge it has one size, rather than one that changes in view
+        let least = places.iter().fold(f64::INFINITY, |a, p| a.min(p.1));
+        if whole < SHORT * want.size && least >= 0.5 * want.size {
+            places.iter_mut().for_each(|p| p.1 = least);
+        }
         let all: Vec<BevelStop> = places
             .iter()
             .map(|(t, size)| BevelStop {
@@ -1125,6 +1394,7 @@ impl Finder<'_> {
             }
             if stops.len() <= STOPS || exact > 1.0 {
                 piece.stops = stops.into_iter().map(|i| all[i]).collect();
+                piece.steep = steep;
                 if piece.closed {
                     piece.stops.pop();
                 }

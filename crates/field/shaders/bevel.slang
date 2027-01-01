@@ -156,8 +156,15 @@ float deep_(Seen a, Seen b, float on) { return on < 0.0 ? -on : on * (1.0 - dot(
 // Where an edge turns inward: how far along the next one its bevel has its say. `turn`: the round there.
 float on_around(float own, float turn, float next) { return max(max(abs(own), abs(turn)), 2.0 * abs(own - next)); }
 
+// Set by what asks which way a surface faces, from places so far beside it. Where a bevel begins it lies less than that below its walls,
+// and past these its value turns around at once. Those places then have to see it go on, or a light or dark line shows there.
+public static float to_sides = 0.0;
+
 // Past the walls it goes three times as far as the bevel lies below them.
-float over_round(float before, float done) { return 4.0 / 3.0 * before - done; }
+float over_round(float before, float done)
+{
+    return 4.0 / 3.0 * (before - clamp(min(to_sides, 30.0 * (done - before)), 0.0, max(before, 0.0))) - done;
+}
 
 // How far a place is from what a bevel changes, below 0 inside. Farther away than `deep` it says only how far that is at least.
 public float bevel(float4* rows, float3 p, float deep)

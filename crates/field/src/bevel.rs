@@ -465,6 +465,11 @@ fn or_third<T: Real>([a, b, c]: [Seen<T>; 3], ab: [T; 2], ac: [T; 2], bc: [T; 2]
 
 /// How far a place is from what a bevel changes, below 0 inside. `rows` is what [`Bevel::rows`] gives.
 pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
+    value_and_done(rows, p).0
+}
+
+/// And how far it is from the finished corner, above 0 where that leaves nothing.
+pub(crate) fn value_and_done<T: Real>(rows: &[Row<T>], p: [T; 3]) -> (T, T) {
     let (none, half) = (T::of(0.0), T::of(0.5));
     let xyz = |r: &Row<T>| [r[0], r[1], r[2]];
     let stops = &rows[HEAD..];
@@ -484,7 +489,7 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
     }
     let beside = near.sqrt() - rows[1][0] * size - rows[1][1];
     if size <= none {
-        return beside.max(T::of(1e-6));
+        return (beside.max(T::of(1e-6)), none);
     }
     let walls = [2, 4].map(|i| [rows[i], rows[i + 1]]);
     let is_round = walls.iter().any(|w| w[1][3] != none);
@@ -523,7 +528,7 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
     if closed {
         let done = both(a, b, own).real;
         let all = x.max(y).max(none - done).max(over_round(a.real.max(b.real), done));
-        return all.min(beside.max(none) + half * size).max(beside);
+        return (all.min(beside.max(none) + half * size).max(beside), done);
     }
     // What stands there with sharp edges, and the finished corner of each end. Both ends count everywhere, so nothing jumps between them.
     let (mut sharp, mut ends) = ([x, y, T::of(-1e30)], [(none, false); 2]);
@@ -584,7 +589,7 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
         .into_iter()
         .fold(all, |all, (w, most)| all.max(none - w.v.max(w.real) - most));
     // far away it is enough to know how far it is at least
-    all.min(beside.max(none) + half * size).max(beside)
+    (all.min(beside.max(none) + half * size).max(beside), done)
 }
 
 /// How far below the one wall a bevel between two reaches: it lies there on the other wall, so far from the edge.

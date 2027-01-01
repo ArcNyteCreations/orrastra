@@ -203,9 +203,10 @@ impl Inside {
                 format!("{many} edges")
             }
         };
-        let limited = short
-            .limited
-            .map(|(many, least)| format!("Limited to {} on {}", size(least), on(many)));
+        let limited = short.limited.map(|(many, least)| {
+            let least = if least > 0.0 { size(least) } else { "nothing".to_owned() };
+            format!("Limited on {}, down to {least} in one place", on(many))
+        });
         let without = short.without.as_ref().map(|(many, why)| {
             let why = match why {
                 Unbeveled::Gone(_) => "what made it is gone",
@@ -213,6 +214,7 @@ impl Inside {
                 Unbeveled::Several => "it can't be told from another one any more",
                 Unbeveled::Smooth => "its two faces make no corner there",
                 Unbeveled::NoRoom => "another face is too near",
+                Unbeveled::Already => "it is as round already",
                 Unbeveled::Bent => "only flat, cylinder and cone faces can have one so far",
             };
             format!("{} without a bevel: {why}", on(*many))

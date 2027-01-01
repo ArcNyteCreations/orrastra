@@ -366,7 +366,7 @@ fn a_picked_edge_is_beveled_by_pulling() {
         let all = &s.tree.as_ref().unwrap().nodes;
         all.iter().any(|n| n.1.label().is_some_and(|l| l.contains(what)))
     };
-    while !says(&s, "Limited to") {
+    while !says(&s, "Limited on") {
         s.step(vec![]);
         assert!(began.elapsed().as_secs() < 30, "it says where it is held back");
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -389,7 +389,7 @@ fn a_picked_edge_is_beveled_by_pulling() {
         assert!(began.elapsed().as_secs() < 20, "it says what it can't read");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(says(&s, "Limited to"));
+    assert!(says(&s, "Limited on"));
 }
 
 #[test]

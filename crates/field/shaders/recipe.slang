@@ -1153,6 +1153,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
     if (c.many == 0) return -way;
     uint64_t picks = 0;
     float3 all_ = 0.0;
+    if (THERE_ARE_PIECES) to_sides = 2.0 * APART;
     for (uint i = 0; i <= AROUND; i++)
     {
         float3 beside = i == 0 ? 0.0 : corner_of(i - 1);
@@ -1163,6 +1164,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks);
         all_ += beside * v;
     }
+    if (THERE_ARE_PIECES) to_sides = 0.0;
     return upward(all_, way);
 }
 
