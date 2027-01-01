@@ -1014,7 +1014,7 @@ impl Plan {
                 for (s, of) in settings.iter().zip(kind.settings.iter()) {
                     // that only says sooner what comes of the others
                     if !matches!(of.kind, Kind::Made) {
-                        key.text(&s.write_short());
+                        key.value(s);
                     }
                 }
             }

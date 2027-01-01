@@ -19,6 +19,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
+| `paint` | What strokes leave on a surface, in tiles | shapes (only where a surface is), the card, windows |
 | `sculpt` | What a brush does to a shape, and what it leaves there | nodes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
@@ -121,8 +122,6 @@ can show one node, each with its own place and origin.
   (`window/mirror.rs`) and waits for X, Y or Z.
 - **In line and spread out** (`core/commands/lines.rs`) need the real ends of shapes, so they are worked out beside the scene like a drop and end
   in the same `put_down`. The view knows the ends (`FinishedShapes`, `window/drops.rs`). What hangs on an object counts as part of it.
-- **Face to face** (`core/commands/facing.rs`): two clicks (`Aim::Side`, `Aim::OtherSide`) give `lay_on` a spot, a way out and an edge of each side.
-  The second click is taken when the button is let go of: after the first try the thing that moved would lie under the pointer.
 - **Changes with a choice of whom:** *Only Places* (`only_places`) leaves turn and size of each object as they are, *Leave Children*
   (`only_parents`) works the children's `kept` out anew, so they stand still.
 - **Parting** (`core/commands/separate.rs`). *What Was Joined* goes down to the last join; each part gets its own copy of the steps above it.
@@ -847,7 +846,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 ## Paint
 
-`crates/nodes/src/paint`. Strokes as a layer come next (docs/STAGE4.md, piece 20).
+`crates/nodes/src/paint`, and `crates/paint` for what brushes laid.
 
 - **A layer is a node, and a stack is a row of them.** A layer paints some channels (color, roughness, metal and so on) and leaves the others. What a stack does is asked with the look below it, `Layers::over`, and is that look's formulas with more around them. So nothing is baked: a layer far below can be changed at any time, and no layer loses what is under it.
 - **An object names its paint** as it names its shape: `paint` is the id of the topmost layer's node, and the layers below hang on that by their wires. Objects can share it. It lies over whatever material the object has, each part's own included, and `view/paint.rs` lays it there: on both models, and on each surface of a mixture. A node that is gone counts as no paint; paint that can't be worked out is told, and the object is seen without it. Copying an object, or a piece of a scene, copies or brings its layers. A layer that is deleted leaves the ones below it. An asset can give paint: its first output of layers is what objects wear, beside the shape or alone. Older builds keep the field and show the object bare, so the form of the file stays 3. In an old scene with two *Paint Surface* in a row the upper one is the object's paint; the lower stays in the shape and isn't drawn.
@@ -856,8 +855,12 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Everything is measured on the ground** (`paint/ground.rs`): the object's own axes with real lengths. Paint moves and turns with its object, and 2 cm stay 2 cm when that is made larger or when a layer is copied to an object of another size.
 - **Folders:** *Pass Through* lays its layers on what is below and shows the outcome in part. Any other blend puts the folder together by itself first and blends it as one layer, by the W3C's *Compositing and Blending*, so holes in it stay holes.
 - **Blend modes** are those of the Mix node, one code for both, and Detail, which adds what is above the middle and takes away what is below. Ways along the surface have no sign, so they are turned to the nearer side first.
-- **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is read as the attributes `sh_curvature`, `sh_cavity`, `sh_open` and `sh_thick`. Nothing measures them yet; without them a surface counts as flat, open and thick, and rules that need them show nothing.
+- **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is found by rays of the picture engine on the object's own surface (`paint/ground.rs`), with the old app's formulas and widths: 1 cm for an edge, 3 mm for a crack, a fifth of the object for what is open, a twentieth for what is thick. Curvature sends four rays to where it is half the width to each side; where one goes past the end of the surface, that has turned all the way. So nothing is measured beforehand and a cut has its worn edges at once. A surface that says `sh_curvature`, `sh_cavity`, `sh_open` or `sh_thick` itself is believed. Without rays (*Solid*, *Store*) it is flat, open and thick.
 - **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. `render/shaders/grain.slang` is the same once more for the card, and a test holds the two together.
+- **Strokes are a layer** (`paint_strokes`, and `paint_path` for one line of dabs): a map of id to stroke, in the order laid, as for sculpting. What a dab paints is the brush's setting `paint`. The node gives the strokes as they are; only `view/coats.rs`, which knows each object's shape, lays them on it. Objects of other shapes share the strokes and not the coat.
+- **A coat** (`paint::Gathered`, as words for the card `geometry::Coat`) is what all strokes of a layer left: tiles along the surface, each as fine as the finest brush there needs. How many strokes lie over each other makes no difference to the picture. One more stroke, or one that is taken back, works out only the tiles it touches, and below the limit told further on the same strokes give the same coat whatever came before. Nothing of it is saved. Its states are written one behind the other on the same pages (`geometry::Words`), so the card is only sent what is new; once most of the pages is of states that are gone, a new set begins. Above 131,072 tiles the finest strokes get cells twice as large, again and again, and with them softer rims: a hard line with a radius of 1 mm and 1 m long would take 9 GB. From there on the coat can depend on what came before, until the scene is opened again: where a stroke was taken away, the others keep the larger cells. Where the cells can't be any larger, twice as many tiles are let through, and what needs more is refused in words.
+- **Each tile knows the six sides** a surface can face, so paint on one side of a thin wall doesn't show on the other. Strokes of the old app knew no side and lie on all.
+- A shape that changes gets its strokes laid anew, at the same places in the object's own space. After a cut that is done only in the box where the two shapes can differ (`field::changed`). They don't go with a face yet that is pulled elsewhere.
 - Blur and Sharpen need the paint around a place, which formulas can't read. They say so.
 
 ## Sculpting

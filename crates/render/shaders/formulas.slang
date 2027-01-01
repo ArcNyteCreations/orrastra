@@ -6,6 +6,7 @@ import cost;
 import textures;
 import radial;
 import grain;
+import coat;
 
 public static const uint REGISTERS = 256;    // the look's numbers first, then those in the making
 
@@ -33,6 +34,7 @@ public static const uint RAYS = 19;          // that a material sends: see probe
 static const uint GRAIN = 20;           // the chance that paint goes by
 static const uint SPOTS = 21;
 static const uint DRIPS = 22;
+static const uint COAT = 23;             // paint that lies on a surface: see coat.slang
 
 // A picture's points, row after row from the bottom.
 public struct Picture
@@ -94,6 +96,7 @@ public void work(Step s, uint* more, float* constants, Picture* pictures)
     case GRAIN: made.x = grain({ x[0], x[1], x[2] }, more[0]); break;
     case SPOTS: made.x = spots({ x[1], x[2], x[3] }, x[0], more[0], s.kind); break;
     case DRIPS: made.x = drips({ x[4], x[5], x[6] }, { x[7], x[8] }, { x[0], x[1], x[2], x[3] }, more[0]); break;
+    case COAT: made = coat_at((uint*)pictures[more[0]].dots, s.kind, { x[0], x[1], x[2] }, { x[3], x[4], x[5] }); break;
     default: break;
     }
 }

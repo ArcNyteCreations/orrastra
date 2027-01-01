@@ -195,8 +195,8 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    // cut.rs and objects.rs beside this look at the first two; crates/view/tests/picture.rs, like_cycles.rs, simulations.rs, copies.rs, linked.rs and
-    // sculpt.rs look at these
+    // cut.rs and objects.rs beside this look at the first two; crates/view/tests/picture.rs, like_cycles.rs, simulations.rs, copies.rs,
+    // linked.rs, sculpt.rs and strokes.rs look at these
     let others = [
         "cut",
         "object_shape",
@@ -207,6 +207,8 @@ fn nodes_answer_as_the_old_app() {
         "linked_scene",
         "sculpt_layer",
         "look_normal_map",
+        "paint_path",
+        "paint_strokes",
     ];
     seen.extend(others.map(String::from));
     here.iter()
