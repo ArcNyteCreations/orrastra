@@ -225,6 +225,34 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     assert!(!Arc::ptr_eq(now, all), "it does not show the move");
     assert!(now.forms.iter().zip(&all.forms).all(|(a, b)| Arc::ptr_eq(a, b)));
     assert!(Arc::ptr_eq(third.get(&bar).unwrap(), first.get(&bar).unwrap()));
+
+    // a light that is dragged shows in what follows light, and no plain view begins anew for it
+    let plain = (Arc::default(), false);
+    let views = [everything.clone(), plain.clone()];
+    brighter.set_node("lamp", shape("light", "{}"));
+    brighter.set_object("lamp", Object::new("lamp", Some("lamp")));
+    let (mut parts, mut before) = (parts, third);
+    let mut plains = vec![];
+    for high in 1..4 {
+        let mut lamp = Object::new("lamp", Some("lamp"));
+        lamp.set("location", [0.0, 0.0, f64::from(high)].into());
+        brighter.set_object("lamp", lamp);
+        parts = made(&desk, &brighter, &parts).0;
+        let next = stage::next(&desk, &before, &parts, &brighter, &none, &views);
+        let lit = next.get(&everything).unwrap();
+        assert!(before.get(&everything).is_none_or(|b| !Arc::ptr_eq(b, lit)));
+        plains.push(next.get(&plain).unwrap().clone());
+        before = next;
+    }
+    assert!(Arc::ptr_eq(&plains[1], &plains[2]), "a plain view has no lights");
+    brighter.remove_object("lamp");
+    let sun = |scene: &Scene| made(&desk, scene, &Parts::default()).0;
+    let bare = stage::next(&desk, &before, &sun(&brighter), &brighter, &none, &views);
+    assert_eq!(
+        bare.get(&everything).unwrap().lamps.len(),
+        1,
+        "without a light there is one sun"
+    );
 }
 
 /// Points that say how wide they are come as balls of that size, and the others as dots.

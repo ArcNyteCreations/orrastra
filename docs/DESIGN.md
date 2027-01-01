@@ -159,7 +159,8 @@ A light is an object that shows a node of the type `light` (`nodes/light.rs`), a
 - **In the view** it is an `Empty` with its light in it. An area has its real size and a cone its real width.
 - **The picture engine gets them** in `Parts::gathered`, from the lights a view or a render shows. A scene that has no light stands in one sun. As soon as it has one of its own, hidden or not, that sun is gone; the even sky stays until the world comes.
 - **Not in assets:** nothing looks for a light or a camera there, so *Make an Asset* refuses a group with one that an object shows.
-- **Not yet:** lamps of older scenes are still read from `lighting` and only listed.
+- **Lumens, candela, nits and lux** are ways to show and type the strength, and the file keeps watts whatever the unit (`Measure` in `nodes/light.rs`, `Unit::more` for the field). A watt of white light has 683 lumens, and a colored light counts as bright as it looks. Of a spot only what leaves the cone is counted. Each unit can be typed at any time: `800 lm`. What *Exposure* adds is on top.
+- **Lamps of scenes from the old app** stay in `lighting.lights` as they are. Nothing reads them: such a scene stands in the sun of the program until somebody lights it here.
 
 ## Materials of objects
 

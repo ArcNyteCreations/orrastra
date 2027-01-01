@@ -11,6 +11,7 @@ use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, U
 
 use crate::Inside;
 use crate::messages::wrapped;
+use crate::side::shown_unit;
 use crate::strip::turned;
 
 pub struct Form {
@@ -267,7 +268,14 @@ impl Inside {
                 }
                 match &input.kind {
                     Kind::Switch | Kind::Number(_) | Kind::Numbers(_) => {
-                        if let Some(turn) = turned(ui, me, row, input, form.values.get(&input.id), &units) {
+                        if let Some(turn) = turned(
+                            ui,
+                            me,
+                            row,
+                            input,
+                            form.values.get(&input.id),
+                            shown_unit(&units, &input.unit),
+                        ) {
                             form.values.set(&input.id, turn.value);
                         }
                     }
