@@ -185,6 +185,36 @@ fn what_is_dropped_goes_when_the_card_is_done() {
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }
 
+/// Steps that are kept go to the card together, in their order, whoever asks for them: the next work, or one that waits.
+#[test]
+fn kept_steps_go_together() {
+    let card = card();
+    let mut turns = Turns::new(&card).unwrap();
+    let sent = || card.works().unwrap()[0];
+    let (there, back) = (Buffer::new(&card, 400, Memory::Card).unwrap(), |n| {
+        Buffer::new(&card, n, Memory::Read).unwrap()
+    });
+    let before = sent();
+    let all = back(400);
+    for i in 0..100u32 {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        work.write(&i.to_le_bytes(), &there, u64::from(i) * 4).unwrap();
+        work.copy(&there, 0, &all, 0, 400);
+        work.keep().unwrap();
+    }
+    // one that breaks off takes nothing with it
+    drop(turns.begin(Duration::MAX).unwrap().unwrap());
+    turns.finish().unwrap();
+    assert_eq!(all.read::<u32>(), (0..100).collect::<Vec<_>>());
+    assert_eq!(sent() - before, 2, "so many only hold on to so much");
+    // one that is never handed over holds nothing back
+    let mut left = Turns::new(&card).unwrap();
+    left.begin(Duration::MAX).unwrap().unwrap().keep().unwrap();
+    drop((left, turns, there, all));
+    assert_eq!(card.memory_used(), 0);
+    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+}
+
 /// The driver's own store can be full, so Orrastra keeps its programs itself. A damaged file must not hurt: drivers trust it.
 /// (Mesa's software driver puts nothing but its name in the data. Whether it saves time shows only on a real card.)
 #[test]

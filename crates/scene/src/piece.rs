@@ -758,8 +758,13 @@ fn maker(value: &Value, how: How) -> Option<Value> {
 }
 
 /// The face of a part, `{"shape": "plate", "face": "+z", "copies": [["row", 3]]}`: only ids stand in `shape` and at the start of
-/// each of `copies`. None when it is something else or all stays.
+/// each of `copies`. Or `{"step": "cut"}`, a step that another one repeats. None when it is something else or all stays.
 fn face(all: &Map, how: How) -> Option<Map> {
+    if let Some(step) = all.get("step").filter(|_| all.iter().count() == 1) {
+        let mut new = all.clone();
+        new.set("step", maker(step, how)?);
+        return Some(new);
+    }
     let (shape, _) = all.get("shape").zip(all.text("face"))?;
     let mut new = None;
     if let Some(shape) = maker(shape, how) {

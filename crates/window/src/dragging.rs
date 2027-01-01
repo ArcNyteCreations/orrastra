@@ -14,6 +14,7 @@ use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reck
 use orrastra_view::Parts;
 
 use crate::Inside;
+use crate::left::Left;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
@@ -480,6 +481,9 @@ impl Inside {
         }
         if !run.typing.sums() {
             for (i, axis) in LETTERS.into_iter().enumerate() {
+                if run.drag.keys().contains(&axis) {
+                    continue; // the tool has it for something else
+                }
                 for (key, lock) in [
                     (axis.to_owned(), Lock::Axis(i)),
                     (format!("Shift+{axis}"), Lock::Plane(i)),
@@ -522,6 +526,16 @@ impl Inside {
                     });
                     self.told(&mut run, input, &camera);
                 }
+            }
+        }
+        let space = run.drag.tool().command.id == "draw_cut"
+            && self.cuts_as_in_boxcutter()
+            && !run.typing.sums()
+            && ui.key("Space");
+        if space {
+            ui.letters(); // it is no part of a number
+            if run.drag.draws() || run.drag.follows() == Some(Follows::Across) {
+                self.told(&mut run, Input::Through, &camera);
             }
         }
         type_into(ui, &mut run, &self.units);
@@ -570,7 +584,7 @@ impl Inside {
         }
         let next = !run.pressed && ui.pressed(Button::Left);
         let let_go = run.pressed && view.is_some() && !ui.held(Button::Left);
-        let enter = ui.key("Return");
+        let enter = space || ui.key("Return");
         if !fresh
             && stays.is_none()
             && (next || let_go || enter)
@@ -602,8 +616,12 @@ impl Inside {
                 if ends || run.drag.is_last() {
                     return self.end(ui, run, Input::Keep);
                 }
+                let draws = run.drag.draws() || run.drag.follows() == Some(Follows::Across);
                 if self.told(&mut run, Input::Next, &camera) {
                     return ui.again(0.0);
+                }
+                if draws && self.cuts_at_once(&run) {
+                    return self.end(ui, run, Input::Keep);
                 }
                 (run.pressed, run.typing) = (false, Typing::default());
                 self.drag = Some(run);
@@ -736,9 +754,13 @@ impl Inside {
         }
     }
 
-    fn end(&mut self, ui: &mut Ui, mut run: Running, how: Input) {
+    pub(crate) fn end(&mut self, ui: &mut Ui, mut run: Running, how: Input) {
+        let keeps = matches!(how, Input::Keep);
         let camera = self.look.view().camera;
         self.told(&mut run, how, &camera);
+        if keeps && run.drag.tool().command.id == "draw_cut" {
+            self.left = Left::Asked;
+        }
         self.forget_snaps();
         ui.again(0.0);
     }

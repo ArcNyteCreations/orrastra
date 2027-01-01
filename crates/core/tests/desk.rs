@@ -675,6 +675,31 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
                 ("location", [0.0, 0.0, 50.0].into()),
                 ("size", [200.0, 200.0].into()),
                 ("until", "through".into()),
+                ("new", HOLE.into()),
+            ]),
+        ),
+        (
+            "pattern",
+            args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),
+        ),
+        (
+            "leave_out_copies",
+            args([("node", ROW.into()), ("copies", "1, 2".into())]),
+        ),
+        (
+            "change_copies",
+            args([("node", ROW.into()), ("copies", "3".into()), ("turn", 45.0.into())]),
+        ),
+        (
+            "bring_back_copies",
+            args([("node", ROW.into()), ("copies", "2".into())]),
+        ),
+        (
+            "draw_cut",
+            args([
+                ("location", [0.0, 0.0, 50.0].into()),
+                ("size", [200.0, 200.0].into()),
+                ("until", "through".into()),
                 ("mode", "extract".into()),
             ]),
         ),
@@ -738,6 +763,8 @@ const GROUP: &str = "~00000000000000000000070000";
 const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
 
+const HOLE: &str = "~00000000000000000000120000";
+const ROW: &str = "~00000000000000000000110000";
 const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
 const LIFT: &str = "~000000000000000000000c0000";
@@ -2916,6 +2943,7 @@ fn every_tool_can_be_found_on_screen() {
         ("copies", "Duplicate"),
         ("copies", "Add Array"),
         ("row", "Add Array"),
+        ("row", "Pattern..."),
         ("grab", "Move"),
         ("resize", "Scale"),
         ("knife", "Cut Point by Point"),
@@ -2924,7 +2952,7 @@ fn every_tool_can_be_found_on_screen() {
         ("bend", "Add Simple Deform"),
         ("screenshot", "Render View"),
     ] {
-        let first: Vec<Name> = search(words, &none).iter().take(7).map(|f| f.1.name.clone()).collect();
+        let first: Vec<Name> = search(words, &none).iter().take(8).map(|f| f.1.name.clone()).collect();
         assert!(
             first.iter().any(|n| **n == *name),
             "searching {words} finds {first:?}, and not {name}"

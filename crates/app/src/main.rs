@@ -37,7 +37,7 @@ use winit::window::WindowId;
 
 use devices::Puck;
 use open::{Open, Shared};
-use play::Player;
+use play::{Player, With};
 
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
@@ -60,6 +60,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
+    // `--trial --cuts` plays how well cuts follow the hand on the practice panel instead.
     // `--factory` starts as if the person had no preferences and never moved a panel, and leaves theirs alone. So does the trial.
     // `--safe` leaves out add-ons and scripts that run by themselves, `--offline` keeps add-ons from going online.
     let (options, files): (Vec<_>, Vec<_>) = std::env::args_os()
@@ -118,7 +119,11 @@ fn run() -> Result<()> {
         stopping: vec![],
         failed: None,
         left: false,
-        trial: trial.then_some(file),
+        trial: trial.then(|| match file {
+            _ if has("--cuts") => With::Cuts,
+            Some(file) => With::Scene(file),
+            None => With::Hall,
+        }),
         trial_failed: false,
     };
     let ran = events.run_app(&mut app);
@@ -188,7 +193,7 @@ struct App {
     /// The person closed it when it could not ask whether to save.
     left: bool,
     /// It was started only to play the speed trial.
-    trial: Option<Option<String>>, // and its scene
+    trial: Option<With>,
     trial_failed: bool,
 }
 

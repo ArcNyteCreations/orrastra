@@ -257,6 +257,32 @@ app.cut_with(objects="Cube", collection="Cutters")
     });
 }
 
+/// What fills a hole later is cut as well, when the hole stays last.
+#[test]
+fn a_cut_that_stays_last_cuts_what_is_joined_on_later() {
+    for (stays, join) in [(false, "join"), (true, "join"), (true, "join_with")] {
+        let mut edit = scene();
+        let hole = [
+            ("objects", "Part".into()),
+            ("location", [0.5, 0.0, 1.0].into()),
+            ("size", [0.2, 0.2].into()),
+            ("until", "through".into()),
+            ("keep_last", stays.into()),
+        ];
+        go(&mut edit, "draw_cut", hole);
+        let node = |edit: &Edit| {
+            let scene = &edit.state.scene;
+            scene.objects().get(&id(scene, "Part")).unwrap().node().unwrap().clone()
+        };
+        let cut = node(&edit);
+        put(&mut edit, "Ball", [0.5, 0.0, 0.5]);
+        pick(&mut edit, "Ball,Part");
+        go(&mut edit, join, []);
+        assert_eq!(is_there(&edit.state.scene, "Part", [0.5, 0.0, 0.5]), !stays, "{join}");
+        assert_eq!(node(&edit) == cut, stays, "{join}");
+    }
+}
+
 /// What lands in an empty scene when these are copied and pasted there.
 fn taken(scene: &Scene, objects: &str) -> Scene {
     let desk = Desk::open(|| {});

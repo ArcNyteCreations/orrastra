@@ -39,6 +39,7 @@ mod paint;
 mod panels;
 mod parents;
 mod parts;
+mod patterns;
 mod places;
 mod planes;
 mod pull;
@@ -68,6 +69,8 @@ pub use nearby::nearby;
 pub(crate) use parents::hold;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
+pub use patterns::copies_now;
+pub(crate) use patterns::forget;
 pub(crate) use places::set_origin;
 pub use planes::kept_planes;
 pub(crate) use rulers::looked_at as rulers_on;
@@ -698,6 +701,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cut::list(),
         pull::list(),
         extrude::list(),
+        patterns::list(),
         move_faces::list(),
         remove_parts::list(),
         frames::list(),
