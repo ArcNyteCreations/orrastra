@@ -507,6 +507,8 @@ The old app's 15 commands for lights and world work. A missing sky picture or IE
 
 *Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say; an old scene's lamps open with the same numbers.
 
+It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread ([DESIGN.md](DESIGN.md), *Lights*). **Still to come, in this order:** the engine shines them, once it draws all views (piece 4); the lamps of older scenes become such objects; then units, factors, shadows and who sees a light, gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
+
 ### 10. Huge scenes
 
 *A person can* render a town that does not fit on the card, with mirrors and shadows right, and fly through it.
