@@ -1207,7 +1207,6 @@ impl Desk {
 
     /// Ends it all. `done` says that the person needs what is not saved no more. False when the journal is not on disk.
     pub(crate) fn finish(&self, done: bool) -> bool {
-        self.scripts().end(); // first, as the rest can take seconds: who starts again meanwhile finds their pages
         let (over, ended) = channel();
         if self.to.send(Message::Over(over)).is_ok() {
             let _ = ended.recv(); // a save that was just asked for is a job by now
@@ -1218,6 +1217,7 @@ impl Desk {
         self.python().host().end();
         self.shared.simulations.end();
         self.jobs().end();
+        self.scripts().end(); // after the jobs: one may be saving a page, and the page then says so
         let kept = self.journal().is_none_or(|j| j.end(done));
         self.addons().end();
         // One that was just about to begin is ended too, and the start takes its mark away.
