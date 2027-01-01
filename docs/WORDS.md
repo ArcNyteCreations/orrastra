@@ -189,6 +189,7 @@ wrong way costs a reader more than no name at all.
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
 | levels, `levels::Levels` | A geometry in many degrees of detail, as a tree of patches | |
 | patch, `levels::Patch` | One branch of that tree: a box, a mesh, and how far it is from the real surface | A part of a shape: that is a face |
+| sheet, `nurbs::Sheet` | A part of a smooth surface that is one formula and only a little bent | A flat piece of cloth or metal |
 | hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |

@@ -46,6 +46,15 @@ fn the_picture_engine_shows_the_same() {
     bent.set("location", [1.5, -1.5, 1.5].into());
     both.set_object("bent", bent);
     // and one that it has no steps for comes as the mesh that the view has
+    both.set_node("block", shape("field_box", r#"{"size": [1, 1, 1]}"#));
+    both.set_node(
+        "rounded",
+        shape("field_filter", r#"{"filter": "round", "radius": 0.2, "cell": 0.05}"#),
+    );
+    both.add_wire(Wire::new("block", "field", "rounded", "field"));
+    let mut rounded = Object::new("rounded", Some("rounded"));
+    rounded.set("location", [1.5, 1.5, 1.5].into());
+    both.set_object("rounded", rounded);
     both.set_node("smooth", shape("field_nurbs_surface", "{}"));
     let mut smooth = Object::new("smooth", Some("smooth"));
     smooth.set("location", [-1.5, -1.5, 1.5].into());
@@ -63,7 +72,7 @@ fn the_picture_engine_shows_the_same() {
         let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         let marched = subject.forms.iter().filter(|f| marched(f)).count();
-        let (forms, of_steps) = if name == "faces" { (3, 1) } else { (1, 0) };
+        let (forms, of_steps) = if name == "faces" { (4, 2) } else { (1, 0) };
         assert_eq!((subject.forms.len(), marched), (forms, of_steps), "{name}");
         for (distance, flat) in [(9.0, false), (1.0, false), (9.0, true)] {
             let camera = Camera {
