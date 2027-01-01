@@ -166,6 +166,10 @@ fn fits(rim: &Rim, bow: &Bow) -> bool {
         if is_kept {
             return far(a, center).max(far(b, center)) <= (1.0 + OFF) * radius;
         }
+        // most lie far off along X or Y alone
+        if (0..2).any(|k| a[k].min(b[k]) > center[k] + radius || a[k].max(b[k]) < center[k] - radius) {
+            return true;
+        }
         let to = less(b, a);
         let on =
             ((center[0] - a[0]) * to[0] + (center[1] - a[1]) * to[1]) / (to[0] * to[0] + to[1] * to[1]).max(1e-300);
