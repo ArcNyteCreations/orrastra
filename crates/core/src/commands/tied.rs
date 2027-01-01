@@ -313,8 +313,12 @@ fn tie_to(edit: &mut Edit, main: &Name, others: &[Name], collection: Option<&Nam
     let step = edit.add_node("field_boolean", [x + STEP, y])?;
     edit.set(&step, "mode", if mode == "slice" { "subtract" } else { mode }.into())?;
     edit.connect(&shape, &out, &step, "a")?;
-    for reader in &made {
-        edit.connect(reader, "field", &step, "b")?;
+    let mut given: Vec<(Name, Name)> = made.iter().map(|r| (r.clone(), "field".into())).collect();
+    if mode == "intersect" {
+        given = as_one(edit, &made[0], given)?; // what lies in any of them stays, as with a collection
+    }
+    for (node, out) in &given {
+        edit.connect(node, out, &step, "b")?;
     }
     let users: Vec<Name> = edit.state.scene.objects_of(&shape).cloned().collect();
     for user in &users {

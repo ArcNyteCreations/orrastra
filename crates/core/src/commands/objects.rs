@@ -388,6 +388,7 @@ fn among(object: &mut Object, copies: &HashMap<Name, Name>) {
 
 /// Copies these, once each. Which copy is whose. They stand where the originals do, and nothing is picked yet.
 pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<HashMap<Name, Name>> {
+    let was = edit.state.scene.clone();
     let copies: HashMap<Name, Name> = all.iter().map(|o| Ok((o.clone(), edit.id()?))).collect::<Result<_>>()?;
     let mut nodes = HashMap::new();
     for old in all {
@@ -418,6 +419,7 @@ pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<Ha
         edit.put_object(&copies[old], object);
     }
     super::tied::among(edit, &copies, &nodes)?;
+    super::tied::stays_open(edit, &was)?; // a part may lie in the collection it is cut with, but not two that share it
     Ok(copies)
 }
 

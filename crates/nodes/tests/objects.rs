@@ -122,6 +122,22 @@ fn a_cutter_with_keys_cuts_elsewhere_at_each_frame() {
     }
 }
 
+/// At the frame that was made before, it stands where it stood without keys.
+#[test]
+fn a_cutter_that_gets_keys_where_it_stands_cuts_elsewhere_later() {
+    let (works, scene) = (Works::new(4, 1 << 30, &[]), scene());
+    let text = scene.write().replacen(
+        "\"objects\"",
+        r#""actions": {"goes": {"channels": {"location.z": [[0, 0.5], [10, 0.0]]}}}, "objects""#,
+        1,
+    );
+    let mut scene = Scene::read(&text).unwrap();
+    let top = |scene: &Scene, frame| is_there(&works, scene, frame, [5.0, 1.0, 0.45]);
+    assert!(!top(&scene, 0.0));
+    change(&mut scene, "cutter", &[("action", "goes".into())]);
+    assert_eq!([0.0, 10.0].map(|f| top(&scene, f)), [false, true]);
+}
+
 #[test]
 fn two_parts_that_cut_each_other_say_so() {
     let (works, mut scene) = (Works::new(4, 1 << 30, &[]), scene());

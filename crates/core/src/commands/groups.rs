@@ -18,6 +18,9 @@ use crate::canvas::names;
 use crate::graph::{self, FRAMES, Item, NOTES, item, map};
 use crate::keyed::Keyed;
 
+const READS_OTHERS: &str =
+    "It has a step that reads other objects, and an asset can't take those along. Use Stop Following Cutters first";
+
 pub(super) fn list() -> Vec<Command> {
     let (change, answer) = (Run::Change, Run::Answer);
     vec![
@@ -166,7 +169,7 @@ pub(super) fn list() -> Vec<Command> {
                         .ok_or_else(|| anyhow!("Put the nodes into a group first"))?;
                     ensure!(
                         !super::tied::has_reader(&e.state.scene, &e.state.scene.nodes_within(&group)),
-                        "It has a step that reads other objects, and an asset can't take those along. Use Stop Following Cutters first"
+                        READS_OTHERS
                     );
                     let name = a.text("name").trim();
                     let words = name.to_lowercase();
@@ -1469,6 +1472,10 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
     let newest = scene.assets().into_iter().find(|a| a.kind.id == kind);
     let newest = newest.ok_or_else(|| anyhow!("The asset {kind} is gone"))?;
     let back = args.is("back");
+    ensure!(
+        back || !super::tied::has_reader(scene, &scene.nodes_within(&group)),
+        READS_OTHERS
+    );
     let old = was.get("version").and_then(Value::number).unwrap_or(1.0) as i64;
     let version = if back { old } else { newest.version + 1 };
     let (name, help) = (newest.kind.name.clone(), newest.help.clone());

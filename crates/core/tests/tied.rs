@@ -272,7 +272,11 @@ fn taken(scene: &Scene, objects: &str) -> Scene {
 /// What keeps all that lies in one of several keeps it also when these are taken apart.
 #[test]
 fn several_stay_as_one() {
-    for (command, label) in [("keep_inside", "Part"), ("slice_with", "Part Piece")] {
+    for (command, label, picked) in [
+        ("keep_inside", "Part", false),
+        ("keep_inside", "Part", true),
+        ("slice_with", "Part Piece", false),
+    ] {
         let mut edit = scene();
         put(&mut edit, "Ball", [0.6, 0.0, 1.0]);
         go(&mut edit, "duplicate", [("objects", "Ball".into())]);
@@ -282,8 +286,13 @@ fn several_stay_as_one() {
             "group",
             [("objects", "Ball,Ball.001".into()), ("label", "Balls".into())],
         );
-        let given = [("objects", "Part".into()), ("collection", "Balls".into())];
-        go(&mut edit, command, given);
+        if picked {
+            pick(&mut edit, "Ball,Ball.001,Part");
+            go(&mut edit, command, []);
+        } else {
+            let given = [("objects", "Part".into()), ("collection", "Balls".into())];
+            go(&mut edit, command, given);
+        }
         let holds = |scene: &Scene, how: &str| {
             let at = [[0.6, 0.0, 0.9], [-0.6, 0.0, 0.9], [0.9, 0.9, -0.9]].map(|p| is_there(scene, label, p));
             assert_eq!(at, [true, true, false], "{command} {how}");
@@ -364,4 +373,17 @@ fn what_can_not_be_is_refused() {
         [("nodes", Value::List(steps.into_iter().map(Value::Text).collect()))],
     );
     assert!(refused(&edit, "create_asset", [("name", "Part".into())]).contains("Stop Following Cutters"));
+}
+
+/// A part skips itself in the collection it is cut with. A copy there would read the part, and the part the copy.
+#[test]
+fn a_part_in_its_own_collection_is_not_copied_into_a_circle() {
+    let mut edit = scene();
+    let given = [("objects", "Ball".into()), ("label", "All".into())];
+    go(&mut edit, "group", given);
+    let given = [("objects", "Part".into()), ("collection", "All".into())];
+    go(&mut edit, "cut_with", given.clone());
+    go(&mut edit, "move_to_collection", given);
+    assert!(!is_there(&edit.state.scene, "Part", TOP));
+    assert!(refused(&edit, "duplicate", [("objects", "Part".into())]).contains("circle"));
 }

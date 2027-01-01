@@ -329,8 +329,17 @@ impl Plan {
             let all = std::mem::take(&mut self.readers);
             for (name, found) in all {
                 let at = |frame: &u64| self.within.time.at(f64::from_bits(*frame));
+                // one that has begun to move may still stand where it stood at this frame
+                let rests = |scene: &Scene| {
+                    let node = scene.nodes().get(&name);
+                    node.is_some_and(|n| rest(scene, |id| n.setting(id).unwrap_or(&Value::Null)))
+                };
+                let same_pace = rests(before) == rests(scene);
                 // after a flight through many frames it is quicker to begin anew than to compare them all
-                if found.len() <= 8 && found.iter().all(|(frame, was)| others(scene, &name, at(frame)) == *was) {
+                if found.len() <= 8
+                    && same_pace
+                    && found.iter().all(|(frame, was)| others(scene, &name, at(frame)) == *was)
+                {
                     self.readers.insert(name, found);
                 } else {
                     changed.push(name);
