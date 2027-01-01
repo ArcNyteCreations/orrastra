@@ -5,6 +5,7 @@ module formulas;
 import cost;
 import textures;
 import radial;
+import grain;
 
 public static const uint REGISTERS = 256;    // the look's numbers first, then those in the making
 
@@ -29,6 +30,9 @@ static const uint TABLE = 16;
 static const uint PICTURE = 17;
 static const uint TILES = 18;
 public static const uint RAYS = 19;          // that a material sends: see probes.slang
+static const uint GRAIN = 20;           // the chance that paint goes by
+static const uint SPOTS = 21;
+static const uint DRIPS = 22;
 
 // A picture's points, row after row from the bottom.
 public struct Picture
@@ -64,7 +68,7 @@ public void put(uint* words, Step s)
     for (uint k = 0; k < s.gives; k++) v[(words[1 + k / 2] >> (16 * (k & 1))) & (REGISTERS - 1)] = made[k];
 }
 
-public uint words_of(Step s) { return 1 + (s.gives + s.gets + 1) / 2 + (s.does == BRICK || s.does == HEAT || s.does == TABLE ? 2 : s.does == PICTURE ? 1 : s.does == TILES ? s.kind >> 3 : 0); }
+public uint words_of(Step s) { return 1 + (s.gives + s.gets + 1) / 2 + (s.does == BRICK || s.does == HEAT || s.does == TABLE ? 2 : s.does == PICTURE || s.does >= GRAIN ? 1 : s.does == TILES ? s.kind >> 3 : 0); }
 
 // Works out what isn't asked of the surface itself. `more` are the words behind the places.
 public void work(Step s, uint* more, float* constants, Picture* pictures)
@@ -87,6 +91,9 @@ public void work(Step s, uint* more, float* constants, Picture* pictures)
     case TABLE: made.x = between(constants + more[0], more[1], x[0]); break;
     case PICTURE: made = dot_of(pictures[more[0]], float2(x[0], x[1]), s.kind & 3, (s.kind & 4) != 0); break;
     case TILES: made = tiles_of(pictures, more, s.kind >> 3, float2(x[0], x[1]), s.kind & 3, (s.kind & 4) != 0); break;
+    case GRAIN: made.x = grain({ x[0], x[1], x[2] }, more[0]); break;
+    case SPOTS: made.x = spots({ x[1], x[2], x[3] }, x[0], more[0], s.kind); break;
+    case DRIPS: made.x = drips({ x[4], x[5], x[6] }, { x[7], x[8] }, { x[0], x[1], x[2], x[3] }, more[0]); break;
     default: break;
     }
 }
