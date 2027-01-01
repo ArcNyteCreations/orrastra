@@ -454,6 +454,53 @@ fn a_model_comes_in_by_the_menu_and_by_dropping_it() {
     look(&mut s, "model");
 }
 
+/// The materials of a model are there by their names, and each can be looked at and given to something else.
+#[test]
+fn the_materials_of_a_model_can_be_changed() {
+    let folder = Folder::new("painted");
+    let file = folder.file("Flag.gltf");
+    let red_green_blue_white = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
+    let text = r#"{"asset": {"version": "2.0"}, "nodes": [{"mesh": 0}], "buffers": [{"uri": "flag.bin", "byteLength": 60}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}, {"attributes": {"POSITION": 0}, "material": 1}]}],
+        "materials": [{"name": "Cloth", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0}},
+            {"name": "Pole", "pbrMetallicRoughness": {"roughnessFactor": 0.25}}],
+        "textures": [{"source": 0}], "images": [{"name": "Colors", "uri": "URI"}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "type": "VEC3", "count": 3}, {"bufferView": 1, "componentType": 5126, "type": "VEC2", "count": 3}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 24}]}"#;
+    std::fs::write(&file, text.replace("URI", red_green_blue_white)).unwrap();
+    let numbers = [
+        0.0f32, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0,
+    ];
+    let numbers: Vec<u8> = numbers.iter().flat_map(|x| x.to_le_bytes()).collect();
+    std::fs::write(folder.file("flag.bin"), numbers).unwrap();
+
+    let mut s = at_home(&folder);
+    s.window.dropped(&file);
+    s.until(|n| n.picked.len() == 1);
+    s.until(|_| true);
+    let to = s.place("Filter settings");
+    s.click(to);
+    s.write("material");
+    s.step(vec![]);
+    look(&mut s, "painted");
+    assert!(s.says("Material for Cloth") && s.says("Material for Pole"));
+    // the picture is found in the file
+    let now = s.now();
+    let image = now.scene.nodes().iter().find(|(_, n)| *n.kind == *"value_image");
+    let results = s.window.desk().engine().results("view");
+    assert!(!results.wrong.contains_key(image.unwrap().0), "{:?}", results.wrong);
+
+    s.click_on("Pole");
+    s.click_on("Material for Pole");
+    look(&mut s, "pole");
+    s.click_on("Default (Plastic)");
+    s.until(|n| {
+        let object = n.scene.objects().get(&n.picked[0]).unwrap();
+        let (_, _, slots) = n.scene.material_slots(object).remove(0);
+        slots.text("Pole").is_some_and(|id| id.is_empty()) && slots.text("Cloth").is_some_and(|id| !id.is_empty())
+    });
+}
+
 #[test]
 fn the_view_names_the_nodes_that_are_not_here_yet() {
     let mut s = Stage::new();

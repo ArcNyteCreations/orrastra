@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use orrastra_exchange::{Form, Model, Piece};
+use orrastra_exchange::{Form, Model, Outside, Piece, SeeThrough, picture};
 use serde_json::{Value, json};
 
 /// A file in the making: what each list of numbers says of itself is kept in `json`.
@@ -293,4 +293,62 @@ fn a_file_that_cannot_be_read_says_why() {
         let said = says(&made.text(uri, &folder.join("model")));
         assert!(said.contains("folder"), "{uri}: {said}");
     }
+}
+
+#[test]
+fn a_material_comes_with_its_numbers_and_pictures() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut made = triangle();
+    let at = made.bytes.len();
+    made.bytes.extend(b"rust and worn");
+    let views = made.json["bufferViews"].as_array_mut().unwrap();
+    views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": 4}));
+    views.push(json!({"buffer": 0, "byteOffset": at + 9, "byteLength": 4}));
+    made.json["images"] = json!([
+        {"bufferView": 2, "name": "Hull"}, {"bufferView": 3, "name": "Hull"}, {"uri": "normal%20map.png"}, {"uri": "../out.png"},
+    ]);
+    made.json["samplers"] = json!([{"wrapS": 33071}]);
+    made.json["textures"] = json!([{"source": 0}, {"source": 1, "sampler": 0}, {"source": 2}, {"source": 3}]);
+    made.json["materials"] = json!([
+        {"name": "Hull", "alphaMode": "MASK", "emissiveFactor": [1, 0.5, 0], "normalTexture": {"index": 2, "scale": 0.5},
+            "emissiveTexture": {"index": 3}, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 8}},
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}, "roughnessFactor": 0.25}},
+        {"name": "Hull", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 0.5], "metallicFactor": 0}},
+    ]);
+    let path = made.glb("hull.glb", folder.path());
+    let model = Model::open(&path, 24.0).unwrap();
+    let [hull, pane] = &model.materials[..] else { panic!() };
+    assert_eq!((&*hull.name, &*pane.name), ("Hull", "Hull.001"));
+    assert_eq!(
+        (hull.see_through, hull.glow, hull.glow_strength),
+        (SeeThrough::Cut(0.5), [1.0, 0.5, 0.0], 8.0)
+    );
+    assert_eq!((hull.metallic, hull.roughness, hull.bump), (1.0, 0.25, 0.5));
+    assert_eq!(
+        (pane.see_through, pane.opacity, pane.metallic),
+        (SeeThrough::Mixed, 0.5, 0.0)
+    );
+
+    let inside = |shown: &Option<orrastra_exchange::Shown>| {
+        let shown = shown.as_ref().unwrap();
+        (
+            picture(&shown.file, shown.inside.as_ref().unwrap()).unwrap(),
+            shown.outside,
+        )
+    };
+    assert_eq!(inside(&hull.color_picture), (b"rust".to_vec(), Outside::Repeat));
+    assert_eq!(inside(&hull.rough_picture), (b"worn".to_vec(), Outside::Hold));
+    let normal = hull.normal_picture.as_ref().unwrap();
+    assert_eq!(
+        (&normal.file, &normal.inside),
+        (&folder.path().join("normal map.png"), &None)
+    );
+    assert!(hull.glow_picture.is_none(), "it lies outside the folder");
+    assert_eq!(model.left_out, ["pictures outside the folder of the model"]);
+    assert_eq!(picture(&path, "").unwrap(), b"rust");
+    let gone = format!("{:#}", picture(&path, "Paint").unwrap_err());
+    assert_eq!(
+        gone,
+        "No picture can be read from hull.glb: there is no picture Paint in it any more"
+    );
 }

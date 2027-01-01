@@ -509,6 +509,7 @@ pub(crate) fn takes(input: &Setting) -> String {
         Kind::Object => "an object, by its id or its name".into(),
         Kind::Collection => "a collection, by its id or its name".into(),
         Kind::Strokes => "strokes of brushes, by their ids".into(),
+        Kind::Materials => "a map with the id of a material for each name in the file".into(),
         Kind::Made => "nothing: Orrastra writes it".into(),
         Kind::Switch => "True or False".into(),
         Kind::Switches => "3 times True or False".into(),

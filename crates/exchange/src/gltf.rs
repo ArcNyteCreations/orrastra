@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
@@ -11,7 +12,7 @@ use serde_json::Value;
 
 use crate::place::{NONE, Place, UPRIGHT, V3, for_normals, placed, stands, turned, unit, volume, within};
 use crate::track::{How, Track};
-use crate::{Form, Material, Model, Piece, Size, Thing, in_folder};
+use crate::{Form, Material, Model, Outside, Piece, SeeThrough, Shown, Size, Thing, in_folder};
 
 const MAGIC: [u8; 4] = *b"glTF";
 /// Longer ones are a mistake in the file.
@@ -48,6 +49,25 @@ enum Bytes {
     Here(Vec<u8>),
     /// The file is missing.
     Gone(String),
+}
+
+impl Bytes {
+    fn read(&self, at: u64, many: u64) -> Result<Vec<u8>> {
+        let is_short = || anyhow!("it is cut short");
+        let end = at.checked_add(many).ok_or_else(is_short)?;
+        match self {
+            Bytes::In { path, from, many: most } => {
+                ensure!(end <= *most, is_short());
+                let mut file = std::fs::File::open(path)?;
+                file.seek(SeekFrom::Start(from + at))?;
+                let mut bytes = vec![0; many as usize];
+                file.read_exact(&mut bytes).map_err(|_| is_short())?;
+                Ok(bytes)
+            }
+            Bytes::Here(held) => Ok(held.get(at as usize..end as usize).ok_or_else(is_short)?.to_vec()),
+            Bytes::Gone(name) => bail!("{name}, which has its points, is missing beside it"),
+        }
+    }
 }
 
 struct Node {
@@ -132,10 +152,41 @@ pub(crate) fn open(path: &Path, fps: f64) -> Result<Model> {
         bail!("its shapes are packed with {how} compression. Export it again without compression");
     }
 
+    let (buffers, files) = buffers(path, &json, inside)?;
+    let own = json.get("extras").filter(|e| e.get("fps").is_some());
+    let mut file = File {
+        buffers,
+        meshes: vec![],
+        skins: vec![],
+        nodes: vec![],
+        fps: fps.max(1e-6), // a scene can say 0
+        start: own.map_or(0.0, |e| number(e, "start_frame", 0.0)),
+        json,
+    };
+    let mut left_out = Left::default();
+    left_out.look(&file.json);
+    for mesh in list(&file.json, "meshes") {
+        let parts = list(mesh, "primitives").iter().map(|p| file.part(p, &mut left_out));
+        let parts = parts.collect::<Result<_>>()?;
+        file.meshes.push(parts);
+    }
+    let materials = materials(path, &file.json, &mut left_out)?;
+    let (things, frames) = file.tree(&mut left_out)?;
+    Ok(Model {
+        things,
+        materials,
+        left_out: left_out.said(),
+        files,
+        frames,
+        file,
+    })
+}
+
+/// Where the numbers of a file are, and the files: itself, and those beside it.
+fn buffers(path: &Path, json: &Value, mut inside: Option<Bytes>) -> Result<(Vec<Bytes>, Vec<PathBuf>)> {
     let mut files = vec![path.to_path_buf()];
     let mut buffers = vec![];
-    let mut inside = inside;
-    for buffer in list(&json, "buffers") {
+    for buffer in list(json, "buffers") {
         buffers.push(match buffer.get("uri").and_then(Value::as_str) {
             Some(uri) => match uri.strip_prefix("data:") {
                 Some(data) => Bytes::Here(written(data)?),
@@ -156,34 +207,54 @@ pub(crate) fn open(path: &Path, fps: f64) -> Result<Model> {
             None => inside.take().context("its numbers are missing")?,
         });
     }
+    Ok((buffers, files))
+}
 
-    let own = json.get("extras").filter(|e| e.get("fps").is_some());
-    let mut file = File {
-        buffers,
-        meshes: vec![],
-        skins: vec![],
-        nodes: vec![],
-        fps: fps.max(1e-6), // a scene can say 0
-        start: own.map_or(0.0, |e| number(e, "start_frame", 0.0)),
-        json,
+/// A picture in the file by its name, as it was packed: PNG, JPEG or WebP.
+pub(crate) fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
+    let (json, inside) = head(path)?;
+    let names = pictures(&json);
+    let at = match name.trim() {
+        "" => 0,
+        name => (names.iter().position(|n| **n == *name))
+            .with_context(|| format!("there is no picture {name} in it any more"))?,
     };
-    let mut left_out = Left::default();
-    left_out.look(&file.json);
-    for mesh in list(&file.json, "meshes") {
-        let parts = list(mesh, "primitives").iter().map(|p| file.part(p, &mut left_out));
-        let parts = parts.collect::<Result<_>>()?;
-        file.meshes.push(parts);
+    let of = list(&json, "images").get(at).context("there is no picture in it")?;
+    if let Some(uri) = of.get("uri").and_then(Value::as_str) {
+        return match uri.strip_prefix("data:") {
+            Some(data) => written(data),
+            None => Ok(std::fs::read(in_folder(path, &plain(uri))?)?),
+        };
     }
-    let materials = materials(&file.json);
-    let (things, frames) = file.tree(&mut left_out)?;
-    Ok(Model {
-        things,
-        materials,
-        left_out: left_out.said(),
-        files,
-        frames,
-        file,
-    })
+    let is_damaged = "it is damaged: a picture is missing";
+    let view = index(of, "bufferView").and_then(|v| list(&json, "bufferViews").get(v));
+    let view = view.context(is_damaged)?;
+    let (buffers, _) = buffers(path, &json, inside)?;
+    let buffer = index(view, "buffer").and_then(|b| buffers.get(b)).context(is_damaged)?;
+    buffer.read(
+        whole(view, "byteOffset").unwrap_or(0),
+        whole(view, "byteLength").unwrap_or(0),
+    )
+}
+
+/// What its pictures are called: each otherwise.
+fn pictures(json: &Value) -> Vec<Arc<str>> {
+    let mut known = BTreeSet::new();
+    let all = list(json, "images").iter();
+    all.map(|image| free(&mut known, called(image).unwrap_or("picture")))
+        .collect()
+}
+
+/// The name, or one with a number behind it when it is taken.
+fn free(known: &mut BTreeSet<Arc<str>>, name: &str) -> Arc<str> {
+    let numbered = (1..).map(|i| format!("{name}.{i:03}"));
+    let mut names = std::iter::once(name.to_owned()).chain(numbered);
+    let name: Arc<str> = names
+        .find(|n| !known.contains(&**n))
+        .expect("there is always one more")
+        .into();
+    known.insert(name.clone());
+    name
 }
 
 pub(crate) fn beside(path: &Path) -> Result<Vec<PathBuf>> {
@@ -272,21 +343,71 @@ fn plain(uri: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn materials(json: &Value) -> Vec<Material> {
+fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>> {
     let mut known = BTreeSet::new();
-    let each = list(json, "materials").iter().map(|m| {
-        let usual = called(m).unwrap_or("material");
-        let numbered = (1..).map(|i| format!("{usual}.{i:03}"));
-        let mut names = std::iter::once(usual.to_owned()).chain(numbered);
-        let name = names.find(|n| !known.contains(n)).expect("there is always one more");
-        known.insert(name.clone());
-        let surface = m.get("pbrMetallicRoughness").unwrap_or(&Value::Null);
-        Material {
-            name: name.into(),
-            color: numbers(surface, "baseColorFactor", [1.0; 3]).map(|x| x as f32),
-        }
-    });
-    each.collect()
+    let names = pictures(json);
+    let mut shown = |of: Option<&Value>| -> Result<Option<Shown>> {
+        let Some(texture) = of.and_then(|of| list(json, "textures").get(index(of, "index")?)) else {
+            return Ok(None);
+        };
+        let webp = extension(texture, "EXT_texture_webp").and_then(|t| index(t, "source"));
+        let Some(image) = webp.or(index(texture, "source")) else {
+            left.others.insert("pictures packed for a graphics card (KTX2)");
+            return Ok(None);
+        };
+        let of = list(json, "images").get(image);
+        let of = of.context("it is damaged: a picture is missing")?;
+        let uri = of
+            .get("uri")
+            .and_then(Value::as_str)
+            .filter(|uri| !uri.starts_with("data:"));
+        let Ok(file) = uri.map_or(Ok(path.into()), |uri| in_folder(path, &plain(uri))) else {
+            left.others.insert("pictures outside the folder of the model");
+            return Ok(None);
+        };
+        let sampler = index(texture, "sampler").and_then(|s| list(json, "samplers").get(s));
+        Ok(Some(Shown {
+            file,
+            inside: uri.is_none().then(|| names[image].clone()),
+            outside: match sampler.and_then(|s| whole(s, "wrapS")) {
+                Some(33071) => Outside::Hold,
+                Some(33648) => Outside::Mirror,
+                _ => Outside::Repeat,
+            },
+        }))
+    };
+    let mut all = vec![];
+    for m in list(json, "materials") {
+        let none = &Value::Null;
+        let surface = m.get("pbrMetallicRoughness").unwrap_or(none);
+        let more = |name: &str| extension(m, name).unwrap_or(none);
+        let coat = more("KHR_materials_clearcoat");
+        let [r, g, b, opacity] = numbers(surface, "baseColorFactor", [1.0; 4]);
+        all.push(Material {
+            name: free(&mut known, called(m).unwrap_or("material")),
+            color: [r, g, b].map(|x| x as f32),
+            opacity,
+            see_through: match m.get("alphaMode").and_then(Value::as_str) {
+                Some("BLEND") => SeeThrough::Mixed,
+                Some("MASK") => SeeThrough::Cut(number(m, "alphaCutoff", 0.5)),
+                _ => SeeThrough::No,
+            },
+            metallic: number(surface, "metallicFactor", 1.0),
+            roughness: number(surface, "roughnessFactor", 1.0),
+            ior: number(more("KHR_materials_ior"), "ior", 1.5),
+            clear: number(more("KHR_materials_transmission"), "transmissionFactor", 0.0),
+            coat: number(coat, "clearcoatFactor", 0.0),
+            coat_roughness: number(coat, "clearcoatRoughnessFactor", 0.0),
+            glow: numbers(m, "emissiveFactor", [0.0; 3]).map(|x| x as f32),
+            glow_strength: number(more("KHR_materials_emissive_strength"), "emissiveStrength", 1.0),
+            bump: m.get("normalTexture").map_or(1.0, |n| number(n, "scale", 1.0)),
+            color_picture: shown(surface.get("baseColorTexture"))?,
+            rough_picture: shown(surface.get("metallicRoughnessTexture"))?,
+            normal_picture: shown(m.get("normalTexture"))?,
+            glow_picture: shown(m.get("emissiveTexture"))?,
+        });
+    }
+    Ok(all)
 }
 
 /// What of a file nobody gets to see.
@@ -603,19 +724,9 @@ impl File {
             .checked_mul(step)
             .and_then(|all| all.checked_add(long))
             .ok_or_else(is_short)?;
-        let end = at.checked_add(all).ok_or_else(is_short)?;
-        let bytes = match buffer.context("it is damaged: a list of numbers is missing")? {
-            Bytes::In { path, from, many } => {
-                ensure!(end <= *many, is_short());
-                let mut file = std::fs::File::open(path)?;
-                file.seek(SeekFrom::Start(from + at))?;
-                let mut bytes = vec![0; all as usize];
-                file.read_exact(&mut bytes).map_err(|_| is_short())?;
-                bytes
-            }
-            Bytes::Here(held) => held.get(at as usize..end as usize).ok_or_else(is_short)?.to_vec(),
-            Bytes::Gone(name) => bail!("{name}, which has its points, is missing beside it"),
-        };
+        let bytes = buffer
+            .context("it is damaged: a list of numbers is missing")?
+            .read(at, all)?;
         Ok((bytes, step as usize))
     }
 
@@ -664,7 +775,10 @@ impl File {
                 all
             }
             None => {
-                ensure!(many <= MOST_NOTHING, "it is damaged: a list of numbers is too long");
+                ensure!(
+                    many.saturating_mul(wide as u64) <= MOST_NOTHING,
+                    "it is damaged: a list of numbers is too long"
+                );
                 vec![T::default(); many as usize * wide]
             }
         };

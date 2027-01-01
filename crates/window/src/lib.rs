@@ -288,6 +288,8 @@ struct Inside {
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
+    /// Which material of a model file is open in the settings: the node that reads it, and its name there.
+    slot: Option<(Name, Name)>,
     /// Those of what is picked, for Statistics.
     numbers: Worked<numbers::Numbers>,
     /// The objects a field that takes one offers, for a version and a query.
@@ -729,6 +731,7 @@ impl Window {
                 units: now.scene.units(),
                 same: Worked::default(),
                 weighed: Worked::default(),
+                slot: None,
                 numbers: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),

@@ -522,6 +522,7 @@ impl Inside {
                     | Kind::Collection
                     | Kind::Parts
                     | Kind::Strokes
+                    | Kind::Materials
                     | Kind::Made
             )
         {

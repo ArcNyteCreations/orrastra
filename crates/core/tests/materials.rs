@@ -658,3 +658,89 @@ fn a_picture_named_like_a_normal_map_holds_numbers() {
     pick("/maps/BrickWall_2K_Color.png");
     assert_eq!(holds().as_deref(), Some("colour"));
 }
+
+/// Two of one file share its materials, and one that is gone comes back when it is asked for.
+#[test]
+fn a_model_brings_its_materials() {
+    let bench = Bench::new();
+    let before = bench.many();
+    let file = r#"{"Hull": {"look": {"base_color": [1, 0.5, 0.5], "alpha": 0.5}, "see_through": true, "cut": 0.3,
+            "pictures": {"color": {"image": "/m/ship.glb", "inside": "Rust", "outside": "mirror"},
+                "rough": {"image": "/m/ship.glb", "inside": "Worn", "roughness": 0.5, "metallic": 1},
+                "normal": {"image": "/m/up.png", "strength": 2}}},
+        "Lamp": {"look": {"emission_color": [0, 1, 0], "emission_strength": 5}}}"#;
+    let materials = || Value::read(file).unwrap();
+    let add = || {
+        bench.run(
+            "add_model",
+            [("path", "/m/ship.glb".into()), ("materials", materials())],
+        );
+        let now = bench.0.now();
+        let scene = &now.scene;
+        let (node, _, slots) = scene
+            .material_slots(scene.objects().get(&now.picked[0]).unwrap())
+            .remove(0);
+        (node, slots)
+    };
+    let (node, slots) = add();
+    assert_eq!(bench.many(), before + 2);
+    let now = bench.0.now();
+    let scene = &now.scene;
+    let of = |name: &str| scene.materials().get(slots.text(name).unwrap()).unwrap();
+    let lamp = |path: &str| of("Lamp").setting(path).unwrap().number();
+    assert_eq!(lamp("principled.emission_strength"), Some(5.0));
+    assert_eq!(of("Lamp").feeds().count(), 0);
+
+    // what comes into the surface, by the kinds of nodes it goes through
+    let (surface, _) = of("Hull").fed("surface").unwrap();
+    let mut comes: Vec<String> = vec![];
+    for wire in scene.wires_in(surface) {
+        let (mut said, mut at) = (format!("{}:", wire.into), wire.clone());
+        loop {
+            said += &format!(" {}.{}", scene.nodes().get(&at.from).unwrap().kind, at.out);
+            let next = scene.wires_in(&at.from).next().cloned();
+            match next {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        comes.push(said);
+    }
+    comes.sort();
+    assert_eq!(
+        comes,
+        [
+            "colour: value_mix.value value_image.colour",
+            "metallic: value_separate.z value_image.colour",
+            "normal: look_normal_map.normal value_image.colour",
+            "opacity: value_math.value value_math.value value_image.alpha",
+            "roughness: value_math.value value_separate.y value_image.colour",
+        ]
+    );
+    let pictures = scene.nodes().iter().filter(|(_, n)| *n.kind == *"value_image");
+    let mut pictures: Vec<_> = pictures
+        .map(|(_, n)| ["inside", "holds", "outside"].map(|s| n.setting(s).unwrap().text().unwrap().to_owned()))
+        .collect();
+    pictures.sort();
+    let all = [
+        ["", "data", "repeat"],
+        ["Rust", "colour", "mirror"],
+        ["Worn", "data", "repeat"],
+    ];
+    assert_eq!(pictures, all);
+
+    assert_eq!(add().1, slots);
+    assert_eq!(bench.many(), before + 2);
+    bench.run(
+        "remove_material",
+        [(
+            "material",
+            slots.text("Lamp").map(|id| Value::Text(id.clone())).unwrap(),
+        )],
+    );
+    bench.run(
+        "add_materials",
+        [("node", Value::Text(node)), ("materials", materials())],
+    );
+    assert_eq!(bench.many(), before + 2);
+}

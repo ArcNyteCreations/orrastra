@@ -3,14 +3,28 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, ensure};
-use orrastra_exchange::{ENDINGS, Form, Model, is_model};
-use orrastra_scene::{Object, outside};
+use anyhow::{Result, anyhow, ensure};
+use orrastra_exchange::{ENDINGS, Form, Material as Theirs, Model, Outside, SeeThrough, Shown, is_model};
+use orrastra_scene::{Kind, Map, Material, Name, Node, Object, Setting, Value, matter, outside};
 
-use super::{Args, Command, Run, collections, new, plain, text};
+use super::{Args, Command, Run, collections, materials, maybe, new, nodes, plain, text};
+use crate::edit::checked;
 use crate::{Desk, Edit, State, Urgency};
 
 const NODE: &str = "file_geometry";
+/// Its setting with the materials of the scene that stand for those of the file.
+const SLOTS: &str = "materials";
+
+fn described() -> Setting {
+    Setting {
+        id: "materials".into(),
+        name: "Materials".into(),
+        help: "What the file says of each of its materials, by their names".into(),
+        unit: "".into(),
+        kind: Kind::Made,
+        default: Value::Map(Map::default()),
+    }
+}
 
 pub(super) fn list() -> Vec<Command> {
     let path = || text("path", "File", "The model file");
@@ -22,13 +36,14 @@ pub(super) fn list() -> Vec<Command> {
                 "import_scene",
                 "Import Model...",
                 ("File", 3),
-                "Show a model file of another program as an object. It follows its file: what is changed there changes here",
+                "Show a model file of another program as an object, with its materials and pictures. It follows its file: what is changed there changes here",
                 Run::Outside(import),
             )
         },
         Command {
             menu: None, // what Import Model ends with
-            inputs: vec![path(), new()],
+            long: true, // it looks for the same file among all nodes
+            inputs: vec![path(), maybe(described()), new()],
             ..plain(
                 "add_model",
                 "Import Model",
@@ -37,12 +52,39 @@ pub(super) fn list() -> Vec<Command> {
                 Run::Change(add),
             )
         },
+        Command {
+            words: "gltf glb load textures pictures new",
+            inputs: vec![nodes()],
+            ..plain(
+                "import_materials",
+                "Import Materials of Models",
+                ("Object", 6),
+                "Make the materials that the model files of what is picked have and this scene hasn't yet",
+                Run::Outside(import_materials),
+            )
+        },
+        Command {
+            menu: None, // what Import Materials of Models ends with
+            inputs: vec![text("node", "Node", "A File Geometry"), described(), new()],
+            ..plain(
+                "add_materials",
+                "Import Materials of Models",
+                ("", 0),
+                "Make materials of the scene for those of a model file that have none yet",
+                Run::Change(|edit, args| {
+                    let node = Name::from(args.text("node"));
+                    ensure!(*edit.node(&node)?.kind == *NODE, "Which File Geometry?");
+                    materials_for(edit, &node, args)
+                }),
+            )
+        },
     ]
 }
 
 /// What can be told of a model once all of it was read.
 #[derive(Default)]
 struct Found {
+    materials: Map,
     triangles: u64,
     lines: u64,
     dots: u64,
@@ -97,12 +139,15 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
                 "There is nothing to show in {}: no triangles, lines or points",
                 model.name()
             );
+            found.materials = model.materials.iter().map(described_as).collect();
             found.left_out = model.left_out;
             Ok(found)
         },
         move |found| match found {
             Ok(found) => {
-                desk.run("add_model", [("path", path.to_string_lossy().as_ref().into())]);
+                let path = path.to_string_lossy();
+                let materials = Value::Map(found.materials.clone());
+                desk.run("add_model", [("path", path.as_ref().into()), ("materials", materials)]);
                 desk.tell(&said(&name, &found), false);
             }
             Err(e) => desk.tell(&format!("{e:#}"), true),
@@ -145,13 +190,271 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
     let object = edit.id()?;
     let below = edit.state.scene.nodes().len() as f64 * 62.0;
     let node = edit.add_node(NODE, [0.0, below])?;
+    // the same file again has the materials it had
+    let slots = {
+        let of = |n: &Node, id: &str| n.setting(id).cloned();
+        let mut all = edit.state.scene.nodes().iter().map(|(_, n)| n);
+        all.find_map(|n| {
+            let same = *n.kind == *NODE && of(n, "path")? == path.into();
+            of(n, SLOTS).filter(|all| same && all.map().is_some_and(|all| !all.is_empty()))
+        })
+    };
     let mut settings = edit.bare_node(&node)?;
+    if let Some(slots) = slots {
+        settings.set(SLOTS, slots);
+    }
     settings.set("path", path.into());
     edit.put_node(&node, settings);
     let mut record = Object::new(&edit.state.scene.free_label(&stem), Some(&node));
     record.set("location", edit.state.scene.cursor().unwrap_or_default().0.into());
     collections::into_active(edit, &mut record);
     edit.put_object(&object, record);
+    materials_for(edit, &node, args)?;
     edit.pick(vec![object]);
+    Ok(())
+}
+
+/// What a file says of a material: the settings that are not as usual, and its pictures.
+fn described_as(of: &Theirs) -> (Name, Value) {
+    let mut look = Map::default();
+    let numbers = [
+        ("metallic", if of.rough_picture.is_none() { of.metallic } else { 0.0 }),
+        ("roughness", if of.rough_picture.is_none() { of.roughness } else { 0.5 }),
+        ("ior", of.ior),
+        ("transmission_weight", of.clear),
+        ("coat_weight", of.coat),
+        ("coat_roughness", of.coat_roughness),
+    ];
+    let color = |c: [f32; 3]| Value::from(c.map(f64::from));
+    look.set("base_color", color(of.color));
+    numbers.into_iter().for_each(|(name, x)| look.set(name, x.into()));
+    if of.glow != [0.0; 3] && of.glow_strength > 0.0 {
+        look.set("emission_color", color(of.glow));
+        look.set("emission_strength", of.glow_strength.into());
+    }
+    let mut all = Map::default();
+    let opacity = match of.see_through {
+        SeeThrough::No => 1.0,
+        SeeThrough::Mixed => of.opacity,
+        SeeThrough::Cut(least) if of.color_picture.is_some() => {
+            all.set("cut", least.into());
+            of.opacity
+        }
+        SeeThrough::Cut(least) => f64::from(of.opacity >= least),
+    };
+    look.set("alpha", opacity.into());
+    all.set("look", Value::Map(look));
+    if of.see_through != SeeThrough::No {
+        all.set("see_through", true.into());
+    }
+
+    let mut pictures = Map::default();
+    let mut shown = |name: &str, shown: &Option<Shown>, more: &[(&str, f64)]| {
+        let Some(shown) = shown else { return };
+        let mut one = Map::default();
+        one.set("image", shown.file.to_string_lossy().as_ref().into());
+        if let Some(inside) = &shown.inside {
+            one.set("inside", (**inside).into());
+        }
+        let outside = match shown.outside {
+            Outside::Repeat => "repeat",
+            Outside::Hold => "hold the edge",
+            Outside::Mirror => "mirror",
+        };
+        one.set("outside", outside.into());
+        more.iter().for_each(|(name, x)| one.set(name, (*x).into()));
+        pictures.set(name, Value::Map(one));
+    };
+    shown("color", &of.color_picture, &[]);
+    shown(
+        "rough",
+        &of.rough_picture,
+        &[("roughness", of.roughness), ("metallic", of.metallic)],
+    );
+    shown("normal", &of.normal_picture, &[("strength", of.bump)]);
+    if of.glow != [0.0; 3] {
+        shown("glow", &of.glow_picture, &[]);
+    }
+    if !pictures.is_empty() {
+        all.set("pictures", Value::Map(pictures));
+    }
+    ((&*of.name).into(), Value::Map(all))
+}
+
+/// Makes a material of the scene for each that is described and that the node has none for.
+fn materials_for(edit: &mut Edit, node: &Name, args: &Args) -> Result<()> {
+    let Some(described) = args.0.get("materials").and_then(Value::map) else {
+        return Ok(());
+    };
+    let now = edit.node(node)?;
+    let mut slots = now.setting(SLOTS).and_then(Value::map).cloned().unwrap_or_default();
+    let known = |edit: &Edit, slots: &Map, name: &str| {
+        let id = slots.text(name);
+        id.is_some_and(|id| edit.state.scene.materials().get(id).is_some())
+    };
+    for (name, of) in described.iter() {
+        if let Some(of) = of.map().filter(|_| !known(edit, &slots, name)) {
+            slots.set(name, Value::Text(material(edit, name, of)?));
+        }
+    }
+    edit.set(node, SLOTS, Value::Map(slots))
+}
+
+fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
+    let none = Map::default();
+    let look = of.map("look").unwrap_or(&none);
+    let number = |of: &Map, name: &str, usual: f64| of.get(name).and_then(Value::number).unwrap_or(usual);
+    // the file doesn't say what it is made of, and that says what it weighs
+    let stuff = match () {
+        () if number(look, "transmission_weight", 0.0) > 0.5 => "glass",
+        () if number(look, "metallic", 0.0) > 0.5 => "steel",
+        () => "plastic",
+    };
+    let label = edit.state.scene.free_material_label(name);
+    let mut made = Material::new(&label, matter(stuff).expect("it is in the table"));
+    for (name, value) in look.iter() {
+        let id = format!("principled.{name}");
+        let setting = orrastra_scene::material_setting(&id);
+        let setting = setting.ok_or_else(|| anyhow!("A material has no setting {id}"))?;
+        made.set(&id, checked(setting, value.clone())?);
+    }
+    let id = edit.id()?;
+    edit.put_material(&id, made);
+    let Some(pictures) = of.map("pictures").filter(|all| !all.is_empty()) else {
+        return Ok(id);
+    };
+
+    let picked = edit.state.nodes.clone();
+    let mut y = edit.state.scene.nodes().len() as f64 * 62.0;
+    materials::by_node(edit, &id)?;
+    let surface = edit.state.nodes.last().cloned().expect("it was made just now");
+    edit.state.nodes = picked;
+    let see_through = of.get("see_through") == Some(&Value::Bool(true));
+    // what comes out of the picture, times a number where that changes it
+    let times = |edit: &mut Edit, from: &Name, out: &str, by: f64, y: f64| -> Result<(Name, &'static str)> {
+        let math = edit.add_node("value_math", [-280.0, y])?;
+        edit.set(&math, "operation", "multiply".into())?;
+        edit.set(&math, "b", by.into())?;
+        edit.connect(from, out, &math, "a")?;
+        Ok((math, "value"))
+    };
+    for (what, one) in pictures.iter() {
+        let Some(one) = one.map() else { continue };
+        let image = edit.add_node("value_image", [-840.0, y])?;
+        for setting in ["image", "inside", "outside"] {
+            if let Some(value) = one.get(setting) {
+                edit.set(&image, setting, value.clone())?;
+            }
+        }
+        let is_color = ["color", "glow"].contains(&&**what);
+        edit.set(&image, "holds", if is_color { "colour" } else { "data" }.into())?;
+        if !(see_through && **what == *"color") {
+            edit.set(&image, "alpha", "none".into())?;
+        }
+        match &**what {
+            "color" | "glow" => {
+                let (setting, into) = if **what == *"color" {
+                    ("base_color", "colour")
+                } else {
+                    ("emission_color", "glow_colour")
+                };
+                let by = look.get(setting).cloned().unwrap_or_else(|| [1.0; 3].into());
+                let mut from = image.clone();
+                if by != [1.0; 3].into() {
+                    from = edit.add_node("value_mix", [-280.0, y])?;
+                    edit.set(&from, "mode", "multiply".into())?;
+                    edit.set(&from, "factor", 1.0.into())?;
+                    edit.set(&from, "colour_b", by)?;
+                    edit.connect(&image, "colour", &from, "a")?;
+                }
+                let out = if from == image { "colour" } else { "value" };
+                edit.connect(&from, out, &surface, into)?;
+                if see_through && into == "colour" {
+                    let (mut from, mut out) = (image.clone(), "alpha");
+                    let opacity = number(look, "alpha", 1.0);
+                    if opacity != 1.0 {
+                        (from, out) = times(edit, &from, out, opacity, y + 62.0)?;
+                    }
+                    if let Some(least) = of.get("cut").and_then(Value::number) {
+                        let cut = edit.add_node("value_math", [-280.0, y + 124.0])?;
+                        edit.set(&cut, "operation", "greater_than".into())?;
+                        edit.set(&cut, "b", least.into())?;
+                        edit.connect(&from, out, &cut, "a")?;
+                        (from, out) = (cut, "value");
+                    }
+                    edit.connect(&from, out, &surface, "opacity")?;
+                }
+            }
+            "rough" => {
+                let parts = edit.add_node("value_separate", [-560.0, y])?;
+                edit.set(&parts, "as", "rgb".into())?;
+                edit.connect(&image, "colour", &parts, "value")?;
+                for (i, (out, into)) in [("y", "roughness"), ("z", "metallic")].into_iter().enumerate() {
+                    let by = number(one, into, 1.0);
+                    let (from, out) = match by == 1.0 {
+                        true => (parts.clone(), out),
+                        false => times(edit, &parts, out, by, y + 62.0 * i as f64)?,
+                    };
+                    edit.connect(&from, out, &surface, into)?;
+                }
+            }
+            "normal" => {
+                let normal = edit.add_node("look_normal_map", [-560.0, y])?;
+                edit.set(&normal, "strength", number(one, "strength", 1.0).into())?;
+                edit.connect(&image, "colour", &normal, "colour")?;
+                edit.connect(&normal, "normal", &surface, "normal")?;
+            }
+            _ => {}
+        }
+        y += 186.0;
+    }
+    Ok(id)
+}
+
+/// Looks into the model files of what is picked for materials that are new.
+fn import_materials(desk: &Desk, state: &State, args: &Args) -> Result<()> {
+    let scene = &state.scene;
+    let given = args.nodes(state)?;
+    let mut all: Vec<Name> = vec![];
+    for id in state.picked.iter() {
+        let node = scene.objects().get(id).and_then(|o| o.node());
+        all.extend(node.into_iter().flat_map(|node| scene.steps(node, 200)));
+    }
+    let mut files = vec![];
+    for id in given.iter().chain(&all) {
+        let Some(node) = scene.nodes().get(id).filter(|n| *n.kind == *NODE) else {
+            continue;
+        };
+        let path = node.setting("path").and_then(Value::text).unwrap_or_default();
+        if !path.trim().is_empty() && !files.iter().any(|(other, _)| other == id) {
+            files.push((id.clone(), Name::from(path)));
+        }
+    }
+    ensure!(!files.is_empty(), "Pick an object that shows a model file");
+    let (to, fps) = (desk.clone(), scene.fps());
+    desk.jobs().start(
+        "import materials",
+        ("Importing", "materials"),
+        Urgency::Hand,
+        move |job| {
+            let read = |(id, path): (Name, Name)| {
+                job.check()?;
+                let model = Model::open(Path::new(path.trim()), fps)?;
+                Ok((id, model.materials.iter().map(described_as).collect::<Map>()))
+            };
+            files.into_iter().map(read).collect::<Result<Vec<_>>>()
+        },
+        move |found| match found {
+            Ok(found) => {
+                for (node, materials) in found {
+                    to.run(
+                        "add_materials",
+                        [("node", Value::Text(node)), ("materials", Value::Map(materials))],
+                    );
+                }
+            }
+            Err(e) => to.tell(&format!("{e:#}"), true),
+        },
+    );
     Ok(())
 }

@@ -76,6 +76,8 @@ pub enum Kind {
     Parts,
     /// What brushes laid: a map with one text for each stroke, in their order. The old app had one text for all.
     Strokes,
+    /// The scene's materials that stand for those of a file, by their names there. The panel of materials shows them.
+    Materials,
     /// What a node made and the file keeps, so that it isn't made again. Shown nowhere.
     Made,
 }
@@ -156,6 +158,12 @@ impl Setting {
                 };
                 (!fits).then(|| format!("{} takes a map with a text for each stroke", self.name))
             }
+            Kind::Materials => {
+                let fits = value
+                    .map()
+                    .is_some_and(|all| all.iter().all(|(_, id)| id.text().is_some()));
+                (!fits).then(|| format!("{} takes a map of names and materials", self.name))
+            }
             Kind::Made => {
                 (!matches!(value, Value::Map(_))).then(|| format!("{} is written by Orrastra itself", self.name))
             }
@@ -215,7 +223,8 @@ impl NodeKind {
 impl Setting {
     /// Whether a person is to see it among the others. Not what is written along with something else.
     pub fn is_shown(&self) -> bool {
-        !(matches!(self.kind, Kind::Made) || matches!(self.kind, Kind::Parts) && self.default.map().is_some())
+        !(matches!(self.kind, Kind::Made | Kind::Materials)
+            || matches!(self.kind, Kind::Parts) && self.default.map().is_some())
     }
 
     /// How many numbers or switches stand beside each other in its value. One for a single one.
@@ -387,6 +396,8 @@ pub fn read_setting(id: &Name, m: &Map) -> Option<Setting> {
         Kind::Parts
     } else if yes("strokes") {
         Kind::Strokes
+    } else if yes("materials") {
+        Kind::Materials
     } else if yes("made") {
         Kind::Made
     } else {
