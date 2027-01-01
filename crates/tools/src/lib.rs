@@ -165,7 +165,15 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             key,
         }]
     };
+    let pull = |id, input, follows| Tool {
+        id,
+        command: command("pull").expect("it is in the list"),
+        numbers: drawn(input, follows),
+        ..of_objects("move", follows, 0.0)
+    };
     let all = [
+        pull("pull_face", "distance", Follows::Out),
+        pull("pull_part", "by", Follows::Place),
         cut("cut_box", "box", drawn("size", Follows::Across)),
         cut("cut_circle", "circle", drawn("size", Follows::Across)),
         cut("cut_sides", "ngon", drawn("size", Follows::Across)),

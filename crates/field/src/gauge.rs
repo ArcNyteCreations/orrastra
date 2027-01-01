@@ -15,7 +15,7 @@ use anyhow::{Result, ensure};
 use crate::deform::{Deform, Deformed};
 use crate::leaf::Leaf;
 use crate::nurbs::Smooth;
-use crate::shape::{Change, Inside, Material, Operation, Relief, Seam, SeamKind, Shape, ShapeKind, Spot};
+use crate::shape::{Change, Inside, Material, Operation, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot};
 use crate::solid::both;
 use crate::sweep::{Swept, beside, outward};
 use crate::tiles::{Tiles, Within};
@@ -44,6 +44,8 @@ pub struct Gauge {
     users: Vec<u32>,
     pub(crate) root: usize,
     leaves: Vec<Arc<str>>,
+    /// Where the middle of each lies from the axes it is told by.
+    offs: Vec<P3>,
     /// The node of each.
     places: Vec<u32>,
     materials: Vec<Arc<Material>>,
@@ -287,6 +289,7 @@ impl Gauge {
             users: vec![],
             root: 0,
             leaves: vec![],
+            offs: vec![],
             places: vec![],
             materials: vec![],
             copied: vec![],
@@ -447,6 +450,10 @@ impl Gauge {
             let [said, hold] = leaf.bounds();
             let id = gauge.leaves.len() as u32;
             gauge.leaves.push(shape.by.clone());
+            gauge.offs.push(match &shape.kind {
+                ShapeKind::Pulled(Pulled { off, .. }) | ShapeKind::Cone { off, .. } => *off,
+                _ => [0.0; 3],
+            });
             let mut node = gauge.put(Node::Leaf(id, Box::new(leaf)));
             gauge.places.push(node as u32);
             if f.at != whole.at || f.axes != whole.axes {
@@ -478,7 +485,7 @@ impl Gauge {
                 let grows = made.grows();
                 leaf(self, made, f, grows)
             }
-            ShapeKind::Cone { at, degrees, size } => leaf(self, Leaf::Cone(*size), frame(at, degrees, 1.0), 1.0),
+            ShapeKind::Cone { at, degrees, size, .. } => leaf(self, Leaf::Cone(*size), frame(at, degrees, 1.0), 1.0),
             ShapeKind::Torus { at, degrees, size } => leaf(self, Leaf::Torus(*size), frame(at, degrees, 1.0), 1.0),
             ShapeKind::HalfSpace { normal, offset } => leaf(self, Leaf::HalfSpace(unit(*normal), *offset), whole, 1.0),
             ShapeKind::Revolved(points) => leaf(self, Leaf::Revolved(points.clone()), whole, 1.0),

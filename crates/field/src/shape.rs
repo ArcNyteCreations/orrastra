@@ -36,6 +36,8 @@ pub enum ShapeKind {
         at: [f64; 3],
         degrees: [f64; 3],
         size: [f64; 3],
+        /// As [`Pulled::off`].
+        off: [f64; 3],
     },
     /// Ring and tube.
     Torus {
@@ -295,8 +297,12 @@ pub struct Inside {
 /// An outline pulled along Z, up and down from its middle.
 #[derive(Clone, Debug)]
 pub struct Pulled {
+    /// Where its middle is.
     pub at: [f64; 3],
     pub degrees: [f64; 3],
+    /// Where its middle lies from its own axes, along them. A side that is pulled moves the middle and leaves the axes where they
+    /// are, and a place on another side is told from them: so what hangs there stays.
+    pub off: [f64; 3],
     pub outline: Contour,
     /// Half the width and height of a box. The others use the first, from the middle to a corner.
     pub half: [f64; 2],

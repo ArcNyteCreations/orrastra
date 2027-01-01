@@ -47,7 +47,7 @@ pub(crate) struct Running {
     pub pressed: bool,
     pub typing: Typing,
     /// What it works on, with all it holds.
-    held: Arc<HashSet<Name>>,
+    pub(crate) held: Arc<HashSet<Name>>,
     /// The next click says which place lands, or what it turns about.
     chooses: Option<Chooses>,
     /// It is done, but what lies under the pointer isn't known yet: from there and since then.
@@ -802,7 +802,9 @@ impl Inside {
             true => "Ctrl: don't snap   B: what lands   A: land between",
             false => "Ctrl: snap, steps",
         };
-        let keys = if let Some(chooses) = run.chooses {
+        let keys = if let Some(keys) = self.pull_says(&run.drag, run.pressed, !run.typing.is_empty()) {
+            keys
+        } else if let Some(chooses) = run.chooses {
             match chooses {
                 Chooses::Base => "Click the place that is to land   B: leave it   Escape: back".into(),
                 Chooses::Pivot => "Click what to turn about   V: leave it   Escape: back".into(),

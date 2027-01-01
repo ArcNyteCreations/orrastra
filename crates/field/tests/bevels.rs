@@ -289,6 +289,11 @@ fn rounds_of_pins_and_holes_are_those_of_a_ball() {
     check(&shape, &[up([-0.02, 0.01, 0.03])], 0.002);
     check(&shape, &[up([-0.02, 0.01, 0.01])], 0.002);
     check(&shape, &[up([0.02, 0.01, 0.01])], 0.002);
+    // three times as large all of it, by a step after
+    let change = Change::Matrix([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0], [0.0; 3]]);
+    let large = named(ShapeKind::Changed { of: shape, change }, "larger");
+    check(&large, &[up([-0.06, 0.03, 0.09])], 0.006);
+    check(&large, &[up([0.06, 0.03, 0.03])], 0.006);
     let hole = pin([0.02, 0.0, 0.0], [10.0, 15.0, 0.0], 0.01, 0.05, "hole");
     let shape = joined(&plate, vec![hole.clone()], Operation::Subtract, "cut");
     let [x, _, axis] = turned([10.0, 15.0, 0.0]);

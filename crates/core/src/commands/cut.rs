@@ -19,7 +19,7 @@ const CUT: &str = "cut";
 
 pub(super) fn list() -> Vec<Command> {
     let own = kind(CUT).expect("it is in the list");
-    let given = |s: &&Setting| !["center", "rotation", "on", "stays"].contains(&&*s.id);
+    let given = |s: &&Setting| !["center", "rotation", "off", "on", "stays"].contains(&&*s.id);
     let settings = own.settings.iter().filter(given).cloned().map(|mut s| {
         // what is drawn to the left or down, and what is drawn out of the face, is below 0
         if let ("size" | "depth", Kind::Number(range) | Kind::Numbers(range)) = (&*s.id, &mut s.kind) {

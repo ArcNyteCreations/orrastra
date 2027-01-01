@@ -760,13 +760,26 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 - **A cut is one step, the node `cut`** (`nodes/shapes/cut.rs`): what comes in, less, with or only inside its outline. The way of cutting, the outline and the depth are settings of it, so all can be changed later without other nodes. *Through* is kept as a word: it still goes through when the part gets thicker.
 - **It rides on its face.** `on` names the face as a pick does, with the place where it lay (`Anchor`, now with its axes). The node asks the shape for that face as it is now (`field::stand`) and goes along with what changed since. `stand` leaves out of the shape all that can't hold the face, so 500 cuts before it cost little. A face that is gone leaves the cut
-  where it stood; *Stay Put* does so always. A place on the wall of a pocket is counted from the middle of that pocket's solid, so it goes half the way when the pocket gets deeper.
+  where it stood; *Stay Put* does so always. A place on the wall of a pocket is counted from the mouth of that pocket, so it stays when the pocket gets deeper.
 - **`draw_cut` takes the outline in the world** and gives each object it reaches a step of its own, in the space of that object, at the end of its steps. Objects that share a shape are cut once. A depth below 0 turns a cut into something put on.
 - **Five tools give that one command** (`tools::Tool::id`, `always`): one for each outline. The hand draws, then sets the depth. The other lengths are numbers with a key (`Number::key`): the key gives them to the hand and gives the hand back. A point by point outline takes clicks in place of numbers (`Follows::Drawn`, `tools/outline.rs`).
 - **Where it will lie is seen before the press** (`window/cutting.rs`): a job finds the face under the pointer and its axes, and a press waits for the answer of its own place. While it is drawn it lands only on what was there before it: the cut would else land on itself.
 - **The picture comes the short way** also for a step that the drag makes: once the view has the new step, only its settings change (`window/sooner.rs`). With several objects it goes the long way.
 - **What the last cut was set to is kept on this PC** (`Kept::Tools`), once a cut is kept. Bevels and corners wait for their key.
 - **A drawn outline with round corners** is the line pushed outward by the corner's size. The card does so too (`solid` in `field.slang`), and the grid of its sides reaches so much farther. *Keep inside* still goes through a mesh.
+
+## Pulling
+
+- **A pull changes the step that made the part** (`core/commands/pull.rs`): a size, a radius, a depth or a point of a drawn outline. So nothing new is in the steps, and the numbers stay changeable. One command, `pull`, does it for faces, edges and points, of any step of the object, also of walls and floors of cuts.
+- **The other sides stay where they are.** A solid that gets longer on one side has its middle elsewhere, and that is written in `off`: where the middle lies from the solid's own axes. The axes, which `center` and `rotation` place, don't move. All that hangs on a side is told from these axes (`Anchor::rest`), so it stays too.
+- **What lies between the hand and the numbers** (copies, mirrors, uneven sizes, bends) is in the part itself: `Anchor::axes` says where a meter along the solid's own axes goes there. `Anchor::out` says which side is the material, since the wall of a pocket faces the other way.
+- **Two tools give the command.** With faces alone the hand moves one distance out of the shape, for each face its own way. With points and edges it moves in the plane that is seen best: the side of a corner that faces the person, or the plane across an edge (`window/pulling.rs`).
+- **A size with keys isn't pulled by one side:** the key holds for one frame, and the middle would move at all of them.
+- **The shape counts the sides of an outline without names its own way round,** and twice where corners are cut flat. `nodes::drawn_names` says which point of the written list each is.
+- **A drawn outline stops a millimeter before it would go through itself,** and the end of a side goes along the side beside it only while that is at most three times as far.
+- **A face seen straight from the front goes with the hand up and down.**
+- **What can't be pulled says so before the drag begins:** the command is tried once on a copy of the scene. A locked setting or one that an expression says is never changed by a pull.
+- **Picked parts are found anew before a pull**, because the shape may have changed since they were picked (`Mark::now`).
 
 ## Brushes and strokes
 

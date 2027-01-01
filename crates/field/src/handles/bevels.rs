@@ -522,7 +522,7 @@ impl Finder<'_> {
         if is(&flat) {
             return Some(flat);
         }
-        let axis = super::axes(self.of, &s.route, at, self.fine)[2];
+        let axis = unit(super::axes(self.of, &s.route, at, self.fine)[2]);
         let foot = self.forth(&s.route, [0.0; 3], None)?;
         let up = dot(sub(on, foot), axis);
         let middle = add(foot, scale(axis, up));
