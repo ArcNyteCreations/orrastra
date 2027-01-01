@@ -315,6 +315,26 @@ fn a_step_that_lost_its_face_says_so_and_is_attached_again() {
     assert!(!lost(&edit, &hole));
     // up to the face it was given to, where it was across it
     assert_eq!(setting(&edit, &hole, "center"), Value::from([0.0, 0.0, 0.5]));
+
+    // a hole from below that only lost what it goes up to stays where it is, and goes up to what is picked
+    let pocket = cut(&mut edit, 1.0, 0.6, face(&solid, "+z", 0.5));
+    let below = [
+        ("location", [0.0, 0.0, 0.0].into()),
+        ("rotation", [180.0, 0.0, 0.0].into()),
+        ("size", [0.1, 0.1].into()),
+        ("until", "face".into()),
+        ("up_to", face(&pocket, "-z", -0.2)),
+    ];
+    go(&mut edit, "draw_cut", args(below));
+    let below = edit.state.nodes.last().unwrap().clone();
+    assert!(!lost(&edit, &below));
+    go(&mut edit, "delete_steps", args([("nodes", Value::Text(pocket))]));
+    assert!(lost(&edit, &below));
+    let was = setting(&edit, &below, "center");
+    let to = args([("node", Value::Text(below.clone())), ("on", face(&solid, "+z", 0.5))]);
+    go(&mut edit, "attach_step", to);
+    assert!(!lost(&edit, &below));
+    assert_eq!(setting(&edit, &below, "center"), was);
 }
 
 /// What is still there is never called lost: a hole, a bevel and an extrude after the box they are on is made larger.

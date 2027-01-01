@@ -154,7 +154,14 @@ fn attach(edit: &mut Edit, args: &Args) -> Result<()> {
     };
     let node = scene.nodes().get(&step).ok_or_else(|| anyhow!("{title} is no step"))?;
     let mut new = Node::clone(node);
-    if node.setting("on").is_some() {
+    let lost = lost_parts(&scene, &step, edit.time());
+    if !lost.is_empty() && lost.iter().all(|(setting, _)| *setting == "up_to") {
+        // it is where it was, and only what it goes up to is gone
+        let face = there("face").pop();
+        let face = face
+            .ok_or_else(|| anyhow!("Pick the face that {title} is to go up to, one that is there before it is done"))?;
+        new.set("up_to", Value::List([face.write()].into()));
+    } else if node.setting("on").is_some() {
         let face = there("face").pop();
         let face = face.ok_or_else(|| anyhow!("Pick a face that is there before {title} is done"))?;
         let out = face.out.ok_or_else(|| anyhow!("That face has no way out of it"))?;
@@ -173,7 +180,6 @@ fn attach(edit: &mut Edit, args: &Args) -> Result<()> {
         new.set("on", Value::List([face.write()].into()));
         new.set("stays", false.into());
     } else {
-        let lost = lost_parts(&scene, &step, edit.time());
         ensure!(!lost.is_empty(), "Nothing {title} hangs on is gone");
         for setting in ["faces", "edges"] {
             let gone: Vec<&Anchor> = lost.iter().filter(|(s, _)| *s == setting).map(|(_, a)| a).collect();
