@@ -5,10 +5,12 @@
 #[path = "../../nodes/tests/works/mod.rs"]
 mod works;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Args, Desk, Edit, State, change, command};
-use orrastra_nodes::{Data, Time, places};
+use orrastra_field::{Shape, Standing, Twin};
+use orrastra_nodes::{Anchor, Data, Time, places};
 use orrastra_scene::{Name, Scene, V3, Value};
 use works::{Works, want};
 
@@ -33,8 +35,8 @@ fn id(scene: &Scene, label: &str) -> Name {
     found.unwrap_or_else(|| panic!("no {label}")).clone()
 }
 
-/// Whether an object is there at a place of the world.
-fn is_there(scene: &Scene, label: &str, p: V3) -> bool {
+/// The solid of an object, in its own space.
+fn solid(scene: &Scene, label: &str) -> Arc<Shape> {
     let (works, id) = (Works::new(2, 1 << 28, &[]), id(scene, label));
     let node = scene.objects().get(&id).unwrap().node().unwrap();
     let results = works.work(scene, [&**node]);
@@ -43,8 +45,13 @@ fn is_there(scene: &Scene, label: &str, p: V3) -> bool {
     let Data::Field(shape) = &data[0] else {
         panic!("no solid")
     };
-    let world = places(scene, Time::first(scene)).world(&id).unwrap();
-    orrastra_field::Gauge::new(shape)
+    shape.clone()
+}
+
+/// Whether an object is there at a place of the world.
+fn is_there(scene: &Scene, label: &str, p: V3) -> bool {
+    let world = places(scene, Time::first(scene)).world(&id(scene, label)).unwrap();
+    orrastra_field::Gauge::new(&solid(scene, label))
         .probe()
         .value(world.back().unwrap().point(p))
         < 0.0
@@ -378,6 +385,73 @@ fn a_part_with_a_pulled_face_keeps_both_when_it_is_copied() {
         assert!(!is_there(&edit.state.scene, label, [0.0, 1.4, 0.0]), "{label}");
         assert!(is_there(&edit.state.scene, label, TOP), "{label}");
     }
+}
+
+/// Paint drawn on a part and into its hole stays on both, whatever becomes of the part, of its copies and of the cutter.
+#[test]
+fn paint_stays_in_the_hole() {
+    const PLACES: [V3; 2] = [[0.9, 0.9, 1.0], [0.0, 0.0, 0.5]];
+    let holds = |scene: &Scene, label: &str| {
+        let twin = Twin::new(&solid(scene, label));
+        let paint = scene.objects().get(&id(scene, label)).unwrap().paint().unwrap();
+        let on = scene.nodes().get(paint).unwrap().setting("on").unwrap().clone();
+        for (stroke, place) in on.map().unwrap().iter().zip(PLACES) {
+            let on = Anchor::read(&stroke.1.list().unwrap()[0]).unwrap();
+            let Standing::Here(now) = twin.stands(&on.handle, on.on, on.rest) else {
+                panic!("{label}: the paint at {place:?} hangs on nothing: {on:?}")
+            };
+            let far = now.at.iter().zip(place).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            assert!(far < 1e-3, "{label}: {:?} instead of {place:?}", now.at);
+        }
+    };
+    let painted = || {
+        let mut edit = scene();
+        pick(&mut edit, "Ball,Part");
+        go(&mut edit, "cut_with", []);
+        let twin = Twin::new(&solid(&edit.state.scene, "Part"));
+        let on = PLACES.iter().enumerate().map(|(i, place)| {
+            let Some(at) = twin.face_at(*place, 0.01) else {
+                panic!("no face at {place:?}")
+            };
+            let anchor = Anchor {
+                object: None,
+                handle: at.handle,
+                on: 0,
+                rest: at.rest,
+                at: at.at,
+                axes: None,
+                out: None,
+            };
+            (format!("s{i}").as_str().into(), Value::List([anchor.write()].into()))
+        });
+        let on = Value::Map(on.collect());
+        go(&mut edit, "add_node", [("type", "paint_strokes".into())]);
+        let layer = edit.state.nodes[0].clone();
+        let set = [("node", (&*layer).into()), ("param", "on".into()), ("value", on)];
+        go(&mut edit, "set_node_param", set);
+        go(
+            &mut edit,
+            "show_paint",
+            [("objects", "Part".into()), ("node", (&*layer).into())],
+        );
+        holds(&edit.state.scene, "Part");
+        edit
+    };
+    // copied alone and with its cutter, here and into another scene
+    for all in ["Part", "Part,Ball"] {
+        let mut edit = painted();
+        holds(&taken(&edit.state.scene, all), "Part");
+        go(&mut edit, "duplicate", [("objects", all.into())]);
+        holds(&edit.state.scene, "Part");
+        holds(&edit.state.scene, "Part.001");
+    }
+    // taken apart: the hole is made by a copy of the ball now
+    let mut edit = painted();
+    go(&mut edit, "duplicate", [("objects", "Part".into())]);
+    go(&mut edit, "untie", [("objects", "Part".into())]);
+    put(&mut edit, "Ball", [0.0, 0.0, 9.0]);
+    assert!(!is_there(&edit.state.scene, "Part", TOP));
+    holds(&edit.state.scene, "Part");
 }
 
 /// Ids of the old app are plain words, and nothing but the setting says that they are ids.

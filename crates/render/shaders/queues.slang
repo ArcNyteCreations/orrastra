@@ -9,6 +9,7 @@ import material;
 import subject;
 import camera;
 import engine;
+import grainy;
 
 [[vk::push_constant]] Told told;
 
@@ -101,4 +102,32 @@ void show(uint2 at : SV_DispatchThreadID)
         light += float3(number(s.all[0]), number(s.all[1]), number(s.all[2]));
     }
     pictures[e.picture][at] = float4(min(light / float(many), 65000.0), 1.0); // more does not fit its halves
+}
+
+struct Sees { Engine* engine; Grainy* into; };
+[[vk::push_constant]] Sees sees;
+
+// What is to be known of every pixel before its grain is taken out. Of pictures that are finished.
+[shader("compute")] [numthreads(64, 1, 1)]
+void see(uint3 group : SV_GroupID, uint at : SV_GroupIndex)
+{
+    Pixels* p = &sees.engine.pixels;
+    uint i = (group.y * 1024 + group.x) * 64 + at;
+    if (i >= p.size.x * p.size.y) return;
+    float3 light = 0.0, other = 0.0;
+    for (uint k = 0; k < SUMS; k++)
+    {
+        if (uint64_t(p.sums[k]) == 0) continue;
+        Sum* s = p.sums[k] + i;
+        light += float3(number(s.all[0]), number(s.all[1]), number(s.all[2]));
+        other += float3(number(s.half_[0]), number(s.half_[1]), number(s.half_[2]));
+    }
+    uint many = p.samples[i];
+    light /= float(max(many, 1));
+    other /= float(max(many / 2, 1));
+    Given given = p.given[i];
+    // what is white both ways gives back no more than all
+    uint3 color = min((uint3(given.color) >> uint3(0, 8, 16) & 255) + (uint3(given.shine) >> uint3(0, 8, 16) & 255), 255);
+    float off = many < 2 ? UNKNOWN : dot(other - light, float3(0.212671, 0.715160, 0.072169));
+    sees.into[i] = { light, off, given.thing == NONE ? NO_WAY : given.facing, color.x | (color.y << 8) | (color.z << 16) };
 }

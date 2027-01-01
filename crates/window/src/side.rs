@@ -546,9 +546,7 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
-            let all = all
-                .filter(|s| !matches!(s.kind, Kind::Made) && node.reads(&s.id))
-                .collect();
+            let all = all.filter(|s| s.is_shown() && node.reads(&s.id)).collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
             // what a camera is asked for most

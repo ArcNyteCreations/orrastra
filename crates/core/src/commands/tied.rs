@@ -2,13 +2,14 @@
 //! Cutting, joining and slicing with objects that stay objects: the shape follows when one of them moves or changes. A step says
 //! which object it reads, and from where it is seen.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Matrix, Name, Node, OF_OBJECTS, Scene, Value, Wire};
 
 use super::nodes::STEP;
-use super::objects::{copy_shape, delete_unused, solid};
+use super::objects::{copy_shape, delete_unused, hung_on, paint_goes_along, solid};
 use super::{
     Args, Command, PICKED, Run, Unseen, Where, collection, find_object, maybe, new, objects, one_of, places, plain,
     text,
@@ -410,14 +411,21 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
         Some(_) => edit.world(&from).back(),
         None => from.is_empty().then_some(Matrix::NONE),
     };
-    let mut made = vec![];
+    let (mut made, mut new, mut twice) = (vec![], HashMap::new(), HashSet::new());
     for id in here.iter().flat_map(|_| &read) {
         let (here, there) = (here.expect("looked at above"), edit.world(id));
         if there.back().is_none() {
             continue;
         }
         let (node, out) = solid(edit, id)?;
-        let node = copy_shape(edit, &node, &mut HashMap::new())?;
+        let mut copies = HashMap::new();
+        let node = copy_shape(edit, &node, &mut copies)?;
+        for (old, copy) in copies {
+            match new.entry(old) {
+                Entry::Occupied(one) => drop(twice.insert(one.key().clone())),
+                Entry::Vacant(none) => drop(none.insert(copy)),
+            }
+        }
         made.push(places::put_shape(edit, &node, &out, &here.of(&there), &edit.label(id))?);
     }
     if made.is_empty() {
@@ -425,6 +433,7 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
         return Ok(());
     }
     let made = as_one(edit, reader, made)?;
+    let users = shown_by(&edit.state.scene, reader);
     let goes: Vec<Wire> = edit.state.scene.wires_out(reader).map(|w| Wire::clone(w)).collect();
     for wire in &goes {
         edit.wires_into(&wire.to, |all| {
@@ -437,6 +446,32 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
         });
     }
     edit.remove_node(reader);
+    new.retain(|old, _| !twice.contains(old)); // which of two copies was meant can't be told
+    let steps = goes.into_iter().map(|w| w.to).collect();
+    hang_on(edit, steps, &users, &new)
+}
+
+/// What hung on faces of other objects hangs on those of these copies from now on: these steps and those after them,
+/// and the paint and the rulers of the objects that show them.
+fn hang_on(edit: &mut Edit, steps: Vec<Name>, users: &[Name], copies: &HashMap<Name, Name>) -> Result<()> {
+    let (mut next, mut seen) = (steps, HashSet::new());
+    while let Some(at) = next.pop() {
+        if let Some(node) = hung_on(&edit.state.scene, &at, copies) {
+            edit.put_bare_node(&at, node);
+        }
+        let on = edit.state.scene.wires_out(&at).map(|w| w.to.clone());
+        next.extend(on.filter(|to| seen.insert(to.clone())));
+    }
+    for user in users {
+        let mut object = edit.bare_object(user)?;
+        let had = object.paint().cloned();
+        paint_goes_along(edit, &mut object, copies)?;
+        if object.paint() != had.as_ref() {
+            edit.put_bare_object(user, object);
+            had.into_iter().for_each(|paint| delete_unused(edit, paint));
+        }
+        crate::rulers::own_copy(edit, user, copies);
+    }
     Ok(())
 }
 
