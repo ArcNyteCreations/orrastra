@@ -394,7 +394,7 @@ fn old_meshes_and_pictures_leave_the_card() {
     subject.things = things.collect();
     let colored = |bright: u8| {
         let dots = Dots::Bytes {
-            all: vec![[bright; 4]; 1 << 20],
+            all: vec![[bright; 4]; 1 << 20].into(),
             screen: false,
         };
         let place = Formula::attribute("P", ValueKind::Vector, [0.0; 3]);

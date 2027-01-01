@@ -4,6 +4,7 @@
 use std::sync::{Arc, LazyLock};
 
 use crate::formula::Shared;
+use crate::grain::{self, Runs, SpotPart};
 use crate::noise;
 use crate::picture::{Picture, Tiles, Wrap};
 use crate::radial::radial;
@@ -50,6 +51,13 @@ pub enum RowMath {
     /// Of time, layers, seed and a place of 3: one number, or three whose seeds are some way apart.
     PointNoise,
     PointCurl,
+    /// The chance of paint, each with its seed: smooth, 0 to 1, of a place.
+    Grain(u32),
+    /// Of how much is left to chance, and a place.
+    Spots(SpotPart, u32),
+    /// Of how many there are, how far they sway, length, width, a place that is across, across and down, and which way the wall
+    /// faces across.
+    Drips(u32),
     /// The color that something glows in, by kelvin.
     Heat,
     /// Straight lines between numbers at even steps from 0 to 1.
@@ -198,6 +206,17 @@ impl RowMath {
             RowMath::PointRandom(k) => one(noise::rand(&x[1..], x[0], *k)),
             RowMath::PointNoise => unreachable!("done for many rows at once"),
             RowMath::PointCurl => three(noise::curl([x[3], x[4], x[5]], x[0], x[1], x[2])),
+            RowMath::Grain(seed) => one(grain::grain([x[0], x[1], x[2]], *seed)),
+            RowMath::Spots(gives, seed) => one(grain::spots([x[1], x[2], x[3]], x[0], *seed, *gives)),
+            RowMath::Drips(seed) => {
+                let runs = Runs {
+                    amount: x[0],
+                    wander: x[1],
+                    length: x[2],
+                    width: x[3],
+                };
+                one(grain::drips([x[4], x[5], x[6]], [x[7], x[8]], &runs, *seed))
+            }
             RowMath::Heat => three(heat(x[0])),
             RowMath::Table(all) => one(between(&all.0, x[0])),
             RowMath::Picture(picture, wrap, smooth) => picture.0.at([x[0], x[1]], *wrap, *smooth),

@@ -152,7 +152,7 @@ fn from_hsl(hsl: &Formula) -> Formula {
 }
 
 /// Two colors put together as Blender's Mix does it.
-pub(super) fn blend(mode: &str, a: &Formula, b: &Formula, t: &Formula) -> Result<Formula> {
+pub(crate) fn blend(mode: &str, a: &Formula, b: &Formula, t: &Formula) -> Result<Formula> {
     let left = 1.0 - t;
     let (zero, one) = (Formula::number(0.0), Formula::number(1.0));
     // with the hue, saturation or value of b

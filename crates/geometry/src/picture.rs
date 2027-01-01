@@ -22,7 +22,7 @@ pub struct Picture {
 /// As few bytes as the file had.
 pub enum Dots {
     /// 0 to 255. `screen`: the colors are as a screen gets them, and count as the light it gives.
-    Bytes { all: Vec<[u8; 4]>, screen: bool },
+    Bytes { all: Arc<Vec<[u8; 4]>>, screen: bool },
     /// The light itself, or any numbers.
     Reals(Vec<[f32; 4]>),
 }
@@ -90,6 +90,15 @@ impl Picture {
         };
         assert!(wide > 0 && many > 0 && many.is_multiple_of(wide), "full rows of dots");
         Picture { wide, dots }
+    }
+
+    /// The same dots, read as plain numbers. None for one that keeps no bytes.
+    pub fn plain(&self) -> Option<Picture> {
+        let Dots::Bytes { all, .. } = &self.dots else {
+            return None;
+        };
+        let (all, screen) = (all.clone(), false);
+        Some(Picture::new(self.wide, Dots::Bytes { all, screen }))
     }
 
     pub fn dots(&self) -> &Dots {

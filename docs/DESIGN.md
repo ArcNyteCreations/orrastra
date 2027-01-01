@@ -709,7 +709,9 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **When the view moves under a tool** the window says so: `Input::Pointer` with the camera from before, for how far it came, then `Input::Here` with the new one.
 - **The Shape tool** (`window/grab.rs`, Tab over the view) is the one tool without a command. With it points, edges and faces come first in the list of what is under the pointer, so hover, click and the next one behind need nothing of their own. *Alt+click* and *Ctrl+Alt+click* pick a loop and a ring there.
   They are named by `field::Twin`; a twin is made in a job, one for each shape, and the last 16 are kept. How a pick is drawn is worked out in a job too (`Mark`), in the space of the shape, so it stays on the shape while the view turns:
-  the whole edge, also where something hides it; a face as slanted lines where it is seen, made anew when the view rests. A pick that is no longer there is a gray ring where it was.
+  the whole edge, faint where its own shape hides it; a face as slanted lines where it is seen, made anew when the view rests. A pick that is no longer there is a gray ring where it was.
+  With more than 200 parts picked, only the active one is drawn so; the rest get plain lines and dots in one go (`window/many_marks.rs`), up to 60,000 of them (about 10 ms a picture), evenly left out beyond that, and the corner of the view says so.
+- **With parts picked, a click stays on their object** only while something of that object is under the pointer. Else it goes on with the object that is.
 - **Many parts at once** (`core/picks.rs`, `window/many.rs`). `field::Net` is all points, edges and faces of a shape with their neighbors. It is worked out in a job the first time something asks for it (about a second for 2,070 pockets in a plate),
   and the last ones are kept, up to 32 shapes and 400,000 parts (`core::Nets`). A rule is a function over them (`picks::Rule`): it gets what is picked and gives what is to be picked, on several objects at once. A command that is a rule (`Run::Picks`) makes no step to undo.
   By hand it runs in a job, a script waits for it. Rules by hand go one after the other, so a key pressed twice counts twice, and one that was overtaken by another pick, an undo or another scene changes nothing, nor does what was to go on from it. A click takes the place of a rule at once, unless Hide or another step waits for that rule: then it waits after them. Its settings stay in the strip until something else is picked or done, and each change begins again with what was picked before the rule.
@@ -754,13 +756,26 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 - **A cut is one step, the node `cut`** (`nodes/shapes/cut.rs`): what comes in, less, with or only inside its outline. The way of cutting, the outline and the depth are settings of it, so all can be changed later without other nodes. *Through* is kept as a word: it still goes through when the part gets thicker.
 - **It rides on its face.** `on` names the face as a pick does, with the place where it lay (`Anchor`, now with its axes). The node asks the shape for that face as it is now (`field::stand`) and goes along with what changed since. `stand` leaves out of the shape all that can't hold the face, so 500 cuts before it cost little. A face that is gone leaves the cut
-  where it stood; *Stay Put* does so always. A place on the wall of a pocket is counted from the middle of that pocket's solid, so it goes half the way when the pocket gets deeper.
+  where it stood; *Stay Put* does so always. A place on the wall of a pocket is counted from the mouth of that pocket, so it stays when the pocket gets deeper.
 - **`draw_cut` takes the outline in the world** and gives each object it reaches a step of its own, in the space of that object, at the end of its steps. Objects that share a shape are cut once. A depth below 0 turns a cut into something put on.
 - **Five tools give that one command** (`tools::Tool::id`, `always`): one for each outline. The hand draws, then sets the depth. The other lengths are numbers with a key (`Number::key`): the key gives them to the hand and gives the hand back. A point by point outline takes clicks in place of numbers (`Follows::Drawn`, `tools/outline.rs`).
 - **Where it will lie is seen before the press** (`window/cutting.rs`): a job finds the face under the pointer and its axes, and a press waits for the answer of its own place. While it is drawn it lands only on what was there before it: the cut would else land on itself.
 - **The picture comes the short way** also for a step that the drag makes: once the view has the new step, only its settings change (`window/sooner.rs`). With several objects it goes the long way.
 - **What the last cut was set to is kept on this PC** (`Kept::Tools`), once a cut is kept. Bevels and corners wait for their key.
 - **A drawn outline with round corners** is the line pushed outward by the corner's size. The card does so too (`solid` in `field.slang`), and the grid of its sides reaches so much farther. *Keep inside* still goes through a mesh.
+
+## Pulling
+
+- **A pull changes the step that made the part** (`core/commands/pull.rs`): a size, a radius, a depth or a point of a drawn outline. So nothing new is in the steps, and the numbers stay changeable. One command, `pull`, does it for faces, edges and points, of any step of the object, also of walls and floors of cuts.
+- **The other sides stay where they are.** A solid that gets longer on one side has its middle elsewhere, and that is written in `off`: where the middle lies from the solid's own axes. The axes, which `center` and `rotation` place, don't move. All that hangs on a side is told from these axes (`Anchor::rest`), so it stays too.
+- **What lies between the hand and the numbers** (copies, mirrors, uneven sizes, bends) is in the part itself: `Anchor::axes` says where a meter along the solid's own axes goes there. `Anchor::out` says which side is the material, since the wall of a pocket faces the other way.
+- **Two tools give the command.** With faces alone the hand moves one distance out of the shape, for each face its own way. With points and edges it moves in the plane that is seen best: the side of a corner that faces the person, or the plane across an edge (`window/pulling.rs`).
+- **A size with keys isn't pulled by one side:** the key holds for one frame, and the middle would move at all of them.
+- **The shape counts the sides of an outline without names its own way round,** and twice where corners are cut flat. `nodes::drawn_names` says which point of the written list each is.
+- **A drawn outline stops a millimeter before it would go through itself,** and the end of a side goes along the side beside it only while that is at most three times as far.
+- **A face seen straight from the front goes with the hand up and down.**
+- **What can't be pulled says so before the drag begins:** the command is tried once on a copy of the scene. A locked setting or one that an expression says is never changed by a pull.
+- **Picked parts are found anew before a pull**, because the shape may have changed since they were picked (`Mark::now`).
 
 ## Brushes and strokes
 
@@ -776,6 +791,20 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
 - **In a file** a stroke is a map: `made` (the version of the code that makes its dabs, which it keeps; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
 - `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
+
+## Paint
+
+`crates/nodes/src/paint`. The nodes are there; that an object carries paint, and strokes as a layer, come next (docs/STAGE4.md, piece 20).
+
+- **A layer is a node, and a stack is a row of them.** A layer paints some channels (color, roughness, metal and so on) and leaves the others. What a stack does is asked with the look below it, `Layers::over`, and is that look's formulas with more around them. So nothing is baked: a layer far below can be changed at any time, and no layer loses what is under it.
+- **A mask is one number, 0 to 1,** which each mask node puts together with the one before it. Rules such as edge wear are masks made of what was measured of the surface and of chance.
+- **A texture knows what it is for** (`nodes::Texture`): marks of a tool are a height for roughness, a bend for the normal, a direction for the brushing. A picture is a color for the color and plain numbers for the rest. As a mask it counts by how bright it is.
+- **Everything is measured on the ground** (`paint/ground.rs`): the object's own axes with real lengths. Paint moves and turns with its object, and 2 cm stay 2 cm when that is made larger or when a layer is copied to an object of another size.
+- **Folders:** *Pass Through* lays its layers on what is below and shows the outcome in part. Any other blend puts the folder together by itself first and blends it as one layer, by the W3C's *Compositing and Blending*, so holes in it stay holes.
+- **Blend modes** are those of the Mix node, one code for both, and Detail, which adds what is above the middle and takes away what is below. Ways along the surface have no sign, so they are turned to the nearer side first.
+- **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is read as the attributes `sh_curvature`, `sh_cavity`, `sh_open` and `sh_thick`. Nothing measures them yet; without them a surface counts as flat, open and thick, and rules that need them show nothing.
+- **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. The picture engine doesn't have it yet, and says so.
+- Blur and Sharpen need the paint around a place, which formulas can't read. They say so.
 
 ## Measuring the window
 

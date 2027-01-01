@@ -122,7 +122,13 @@ impl Spec {
     /// Whether it goes on without what can't be made and comes into this input, and tells what is missing there.
     pub fn keeps_places(&self, into: usize) -> bool {
         match &self.how {
-            How::Code { kind, muted: false, .. } => kind.inputs.get(into).is_some_and(|i| i.keeps_places()),
+            How::Code { kind, muted: false, .. } => {
+                // a shape goes on without its paint, but knows that there is some
+                let is_paint = |id: &str| *kind.id == *"field_paint" && id == "layers";
+                kind.inputs
+                    .get(into)
+                    .is_some_and(|i| i.keeps_places() || is_paint(&i.id))
+            }
             How::Through => into > 0, // the first output is what an object shows, whatever is wrong with the others
             _ => false,
         }

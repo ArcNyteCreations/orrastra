@@ -10,6 +10,7 @@ mod evaluator;
 mod formula;
 #[allow(clippy::module_inception)]
 mod geometry;
+mod grain;
 mod held;
 mod lines;
 mod look;
@@ -38,6 +39,7 @@ pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
 pub use evaluator::{Evaluator, Line, Numbers, Source, What};
 pub use formula::{Compare, Formula, Math, MathTwo, Shared, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
+pub use grain::SpotPart;
 pub use held::{Edges, Held};
 pub use lines::{Between, Lines};
 pub use look::{First, Here, Loaded, Look};

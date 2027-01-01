@@ -17,6 +17,7 @@ mod grab;
 mod layout;
 mod list;
 mod many;
+mod many_marks;
 mod material;
 mod memory;
 mod messages;
@@ -27,6 +28,7 @@ mod panels;
 mod pen;
 mod picking;
 mod preferences;
+mod pulling;
 mod recover;
 mod rendering;
 mod renders;
@@ -243,6 +245,8 @@ struct Inside {
     number_area: Rect,
     report: Option<String>,
     form: Option<Form>,
+    /// What was asked for with the last form, until it is done.
+    sent: Option<Form>,
     file: Option<File>,
     files: Files,
     pastes: bool,
@@ -587,6 +591,7 @@ impl Window {
                 took: vec![],
                 report: None,
                 form: None,
+                sent: None,
                 file: None,
                 files: Files::default(),
                 pastes: false,
@@ -1268,6 +1273,9 @@ impl Inside {
             self.ring.used(command.id);
         }
         match (command.id, command.run) {
+            ("pull", _) => self.pulls_picked(ui),
+            // with points, edges and faces in the hand its key takes those
+            ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),

@@ -61,6 +61,12 @@ wrong way costs a reader more than no name at all.
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
 | dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
+| layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
+| mask | Where a layer of paint shows, 0 to 1. A value like any other | |
+| channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
+| texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
+| ground, `paint/ground.rs` | The surface in the object's own axes, with real lengths: what paint lies on | |
+| grain, spots, drips, `geometry::RowMath` | The three kinds of chance that only paint uses | `Noise` and `Voronoi`, which are Blender's |
 | sample, `strokes::Sample` | Where the hand was at one moment, with pressure and tilt | One path of light for each pixel, in `render` |
 | share, `Dab::share` | What part of a stroke's strength falls to each dab, as they lie over each other | `store::Budget`'s |
 | strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
@@ -147,6 +153,7 @@ wrong way costs a reader more than no name at all.
 | weight, weigh | Kilograms, worked out from volume and density each time | How much a point follows a bone |
 | handle, `field::Handle` | A point, an edge or a face of a shape that a hand can grab, named by the sides that make it | What a window system gives for a window; a handle of a key's curve |
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
+| `off` | Where the middle of a solid or an outline lies from its own axes, along them. A pulled side moves the middle, never the axes | How far away: that is *far* |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
 | net, `field::Net` | All points, edges and faces of a shape, each with its neighbors | A network of computers |
