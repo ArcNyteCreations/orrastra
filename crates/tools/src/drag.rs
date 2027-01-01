@@ -7,10 +7,11 @@ use std::sync::Arc;
 use orrastra_core::{
     Args, Ask, Axes, Base, Camera, Handling, Pivot, Pointer, Snapping, State, Targets, round_to, way_of,
 };
+use orrastra_field::outline::{LinePoint, in_pieces};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{
-    Delta, Kind, Map, Name, Order, Range, Rotation, STILL, Setting, Turn, V3, Value, after, flipped, minus, onto, plus,
-    turned, way,
+    Delta, Kind, Map, Name, Order, OutlinePoint, Range, Rotation, STILL, Setting, Turn, V3, Value, after, flipped,
+    minus, onto, plus, turned, way,
 };
 
 use crate::outline::{Drawing, beside};
@@ -71,6 +72,8 @@ pub struct Hold {
     /// How large the part is that is drawn on, and how far it goes on below the face.
     pub wide: f64,
     pub deep: f64,
+    /// On a round wall: which way goes around it in the world, and its radius, below 0 in a hole.
+    pub round: Option<(V3, f64)>,
     /// A cut goes through unless it is told otherwise, whatever the last one did.
     pub through: bool,
     /// The places of it that can land on something. None: where it has hold of it.
@@ -92,6 +95,7 @@ impl Default for Hold {
             snapping: Snapping::default(),
             wide: 1.0,
             deep: 1.0,
+            round: None,
             through: false,
             bases: vec![],
             stands: None,
@@ -262,6 +266,8 @@ pub enum Input {
     Ball,
     /// The other side of the line that is drawn.
     Flip,
+    /// The next side of an outline is a part of a circle, or straight again.
+    Arc,
     /// The arrow keys: one step this way in the view, or a tenth of it.
     Nudge([f64; 2], bool),
     /// Takes the last click back, not a step of the scene.
@@ -705,6 +711,7 @@ impl Drag {
                 Some(side) => *side = -*side,
                 None => return refused("There is no line to turn round"),
             },
+            Input::Arc => self.drawing.arc = !self.drawing.arc,
             Input::Back if matches!(self.follows(), Some(Follows::Drawn { free: false })) && self.drawing.back() => {}
             Input::Back => {
                 let before = (0..self.at).rev().find(|i| self.next_by_hand(*i) == *i);
@@ -878,13 +885,18 @@ impl Drag {
     pub fn keys(&self) -> Vec<&'static str> {
         let numbers = self.tool.numbers.iter().filter_map(|n| n.key);
         let side = self.drawing.side.map(|_| "E");
-        numbers.chain(self.tool.keys.iter().map(|k| k.0)).chain(side).collect()
+        let arc = self.draws_points().then_some("A");
+        let others = self.tool.keys.iter().map(|k| k.0).filter(|k| Some(*k) != arc);
+        numbers.chain(others).chain(side).chain(arc).collect()
     }
 
     /// What this key turns on now: the setting's next choice, or on and off. Or the number it gives to the hand.
     pub fn key(&self, key: &str) -> Option<Input> {
         if key == "E" && self.drawing.side.is_some() {
             return Some(Input::Flip);
+        }
+        if key == "A" && self.draws_points() {
+            return Some(Input::Arc);
         }
         let counts = |s: &&Setting| crate::strip::counts(self.tool.command.id, s, |id| self.setting_now(id));
         if let Some(i) = self.tool.numbers.iter().position(|n| n.key == Some(key)) {
@@ -1598,7 +1610,10 @@ impl Drag {
             .iter()
             .filter(|s| self.hold.given.get(&s.id).is_none() || self.number_of(s).is_some())
             .filter(|s| ![AXES, FACING, BASE].contains(&&*s.id))
-            .filter(|s| self.drawing.side.is_none() || !["turn", "corner", "band", "lift"].contains(&&*s.id))
+            .filter(|s| {
+                self.drawing.side.is_none() || !["turn", "corner", "band", "lift", "taper", "wedge"].contains(&&*s.id)
+            })
+            .filter(|s| *s.id != *"wrap" || self.hold.round.is_some())
             .filter(|s| !self.tool.always.iter().any(|(id, _)| **id == *s.id));
         let control = |s: &Setting| {
             let number = self.number_of(s);
@@ -1648,6 +1663,7 @@ impl Drag {
         let size = named("size").and_then(|v| v.numbers::<2>()).unwrap_or_default();
         let mut middle = [0.0; 2];
         let mut open = false;
+        let mut holes: Vec<Vec<[f64; 2]>> = vec![];
         let points: Vec<[f64; 2]> = match &*shape {
             "circle" | "ngon" => {
                 let r = match (is(ACROSS), is(CENTERED)) {
@@ -1677,33 +1693,48 @@ impl Drag {
             }
             _ => {
                 let drawn = self.tool.numbers.iter().find(|n| n.follows.draws());
+                let pieces = |line: &[LinePoint]| in_pieces(line, std::f64::consts::TAU / f64::from(ROUND));
                 let points = match drawn {
                     Some(n) => {
                         open = !self.drawing.is_closed() && n.follows != Follows::Side;
-                        self.drawing.points(n.follows == Follows::Drawn { free: true })
+                        pieces(&self.drawing.points(n.follows == Follows::Drawn { free: true }))
                     }
                     None => {
                         let all = Value::read(&text("points")).ok();
-                        let all = all.as_ref().and_then(Value::list).unwrap_or_default();
-                        all.iter().filter_map(|p| Some(p.outline_point()?.0)).collect()
+                        let lines = all.as_ref().and_then(Value::outline).unwrap_or_default();
+                        let number = |p: &OutlinePoint| [p.at[0], p.at[1], p.bend];
+                        let mut lines = lines
+                            .iter()
+                            .map(|line| pieces(&line.iter().map(number).collect::<Vec<_>>()));
+                        let first = lines.next().unwrap_or_default();
+                        holes = lines.collect();
+                        first
                     }
                 };
-                let end = |k: usize, f: fn(f64, f64) -> f64| points.iter().map(|p| p[k]).reduce(f).unwrap_or(0.0);
+                let end = |k: usize, f: fn(f64, f64) -> f64| {
+                    let all = points.iter().chain(holes.iter().flatten()).map(|p| p[k]);
+                    all.reduce(f).unwrap_or(0.0)
+                };
                 middle = [0, 1].map(|k| 0.5 * (end(k, f64::min) + end(k, f64::max)));
-                points
-                    .into_iter()
-                    .map(|p| [p[0] - middle[0], p[1] - middle[1]])
-                    .collect()
+                let less = |p: [f64; 2]| [p[0] - middle[0], p[1] - middle[1]];
+                holes.iter_mut().flatten().for_each(|p| *p = less(*p));
+                points.into_iter().map(less).collect()
             }
         };
         let (sin, cos) = number("turn").to_radians().sin_cos();
-        let place = |[x, y]: [f64; 2]| {
+        let wrap = self.hold.round.filter(|_| is("wrap"));
+        // so far in from the face
+        let place = |[x, y]: [f64; 2], deep: f64| {
+            let (u, v, out) = (self.hold.axis(0), self.hold.axis(1), self.hold.axis(2));
             let on = [middle[0] + x * cos - y * sin, middle[1] + x * sin + y * cos];
-            along(
-                along(self.hold.middle, self.hold.axis(0), on[0]),
-                self.hold.axis(1),
-                on[1],
-            )
+            let flat = along(along(self.hold.middle, u, on[0]), v, on[1]);
+            let Some((way, radius)) = wrap else {
+                return along(flat, out, -deep);
+            };
+            let far = dot(minus(flat, self.hold.middle), way);
+            let (sin, cos) = (far / radius).sin_cos();
+            let goes = (radius - deep) * sin - far;
+            along(along(flat, way, goes), out, (radius - deep) * cos - radius)
         };
         let way = Name::from(way_of(&text("mode"), &text("until"), number("depth")));
         let line = |ends: [V3; 2], far: bool| Guide::Cutter {
@@ -1713,23 +1744,11 @@ impl Drag {
         };
         // a band has two lines
         let band = if open { 0.0 } else { number("band") };
-        let [one, other] = match &*text("band_side") {
-            _ if band <= 0.0 => [Some(points), None],
-            "middle" => [0.5 * band, -0.5 * band].map(|by| beside(&points, by)),
-            side => {
-                let other = beside(&points, if side == "outside" { band } else { -band });
-                [Some(points), other]
-            }
-        };
-        let in_world = |points: Option<Vec<[f64; 2]>>| points.unwrap_or_default().into_iter().map(place);
-        let (points, second): (Vec<V3>, Vec<V3>) = (in_world(one).collect(), in_world(other).collect());
         let around = |points: &[V3], far: bool| -> Vec<Guide> {
             let next = points.iter().cycle().skip(1);
             let lines = points.iter().zip(next).map(|(a, b)| line([*a, *b], far));
             lines.take(points.len() - usize::from(open).min(points.len())).collect()
         };
-        let mut all = around(&points, false);
-        all.extend(around(&second, false));
         // drawn it has a floor. Above 0 it lies in the part
         let depth = number("depth")
             * if ["add", "make"].contains(&&*text("mode")) {
@@ -1738,31 +1757,74 @@ impl Drag {
                 1.0
             };
         let floor = match &*text("until") {
-            _ if self.draws() && self.follows() != Some(Follows::Side) => return all,
-            "through" => self.hold.deep,
-            "wall" | "face" => return all, // only the scene knows how deep that is
-            _ => depth,
+            _ if self.draws() && self.follows() != Some(Follows::Side) => None,
+            "through" => Some(self.hold.deep),
+            "wall" | "face" => None, // only the scene knows how deep that is
+            _ => Some(depth),
         };
-        let out = self.hold.axis(2);
-        let below: Vec<V3> = points.iter().map(|p| along(*p, out, -floor)).collect();
-        if *text("until") == *"both" {
-            let above: Vec<V3> = points.iter().map(|p| along(*p, out, floor)).collect();
-            all.extend(around(&above, true));
+        // the floor of walls that lean is smaller or larger, and one that slopes is deeper on one side
+        let (narrows, wedge) = (number("taper").to_radians().tan(), number("wedge"));
+        let (axis, sign) = match &*text("wedge_side") {
+            "+y" => (1, 1.0),
+            "-x" => (0, -1.0),
+            "-y" => (1, -1.0),
+            _ => (0, 1.0),
+        };
+        let on = points.iter().map(|p| sign * p[axis]);
+        let [low, high] = on.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+        let down = |line: &[[f64; 2]], depth: f64, wedge: f64| -> Vec<V3> {
+            let ends = [depth, depth + wedge].map(|deep| match narrows == 0.0 {
+                true => Some(line.to_vec()),
+                false => beside(line, -narrows * deep * floor.map_or(1.0, f64::signum)),
+            });
+            let [Some(near), Some(far)] = ends else { return vec![] };
+            let all = near.iter().zip(&far).zip(line);
+            all.map(|((a, b), p)| {
+                let share = (sign * p[axis] - low) / (high - low).max(1e-12);
+                let at = [0, 1].map(|k| a[k] + share * (b[k] - a[k]));
+                place(at, depth + share * wedge)
+            })
+            .collect()
+        };
+        let mut all = vec![];
+        for (i, points) in std::iter::once(points).chain(holes).enumerate() {
+            // a hole goes the other way
+            let band = if i == 0 { band } else { -band };
+            let [one, other] = match &*text("band_side") {
+                _ if band == 0.0 => [Some(points), None],
+                "middle" => [0.5 * band, -0.5 * band].map(|by| beside(&points, by)),
+                side => {
+                    let other = beside(&points, if side == "outside" { band } else { -band });
+                    [Some(points), other]
+                }
+            };
+            let lines = [one, other].map(Option::unwrap_or_default);
+            let on_face = |line: &Vec<[f64; 2]>| line.iter().map(|p| place(*p, 0.0)).collect::<Vec<V3>>();
+            lines.iter().for_each(|line| all.extend(around(&on_face(line), false)));
+            let Some(floor) = floor else { continue };
+            let slopes = if *text("until") == *"through" {
+                0.0
+            } else {
+                wedge * floor.signum()
+            };
+            if *text("until") == *"both" {
+                all.extend(around(&down(&lines[0], -floor, 0.0), true));
+            }
+            let [below, under] = lines.each_ref().map(|line| down(line, floor, slopes));
+            all.extend(around(&below, true));
+            all.extend(around(&under, true));
+            let points = on_face(&lines[0]);
+            let every = points.len().div_ceil(WALLS).max(1);
+            all.extend(
+                points
+                    .iter()
+                    .zip(&below)
+                    .step_by(every)
+                    .map(|(a, b)| line([*a, *b], true)),
+            );
         }
-        all.extend(around(&below, true));
-        let under: Vec<V3> = second.iter().map(|p| along(*p, out, -floor)).collect();
-        all.extend(around(&under, true));
-        let every = points.len().div_ceil(WALLS).max(1);
-        all.extend(
-            points
-                .iter()
-                .zip(&below)
-                .step_by(every)
-                .map(|(a, b)| line([*a, *b], true)),
-        );
-        if self.follows() == Some(Follows::In) {
-            let from = place([0.0; 2]);
-            all.push(line([from, along(from, out, -floor)], false));
+        if let Some(floor) = floor.filter(|_| self.follows() == Some(Follows::In)) {
+            all.push(line([0.0, floor].map(|deep| place([0.0; 2], deep)), false));
         }
         all
     }

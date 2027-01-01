@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::{
-    Bend, Contour, Face, Gauge, Operation, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, scale, sub,
+    Bend, Contour, Face, Gauge, Operation, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, outline, scale, sub,
 };
 
 use super::cut::{OFF, OVER};
-use super::outline::{corner_limit, inset};
+use super::outline::corner_limit;
 use super::{P3, shape, straight};
 use crate::{Anchor, Call, Data};
 
@@ -307,12 +307,9 @@ impl One<'_> {
                 straight(Contour::Circle, [r; 2], 0.0, none)
             }
             None => {
-                let size = rim.corner.min(corner_limit(&rim.points, true));
-                let points = if size > 0.0 {
-                    inset(&rim.points, size)
-                } else {
-                    rim.points.clone()
-                };
+                let line = outline::straight_line(rim.points.iter().copied());
+                let size = rim.corner.min(corner_limit(&line, true));
+                let points = if size > 0.0 { outline::moved(&line, size) } else { line };
                 let mut made = straight(Contour::Drawn(points), [0.0; 2], 0.0, none);
                 made.corner.size = size;
                 made.names = rim.sides.iter().map(|s| s.name.clone()).collect();

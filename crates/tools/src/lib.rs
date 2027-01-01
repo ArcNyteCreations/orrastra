@@ -155,6 +155,8 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 number("turn", Follows::Around(2), 0.0, Some("R")),
                 number("band", Follows::Away, 0.0, Some("I")),
                 number("lift", Follows::Out, 0.0, Some("O")),
+                number("taper", Follows::Around(2), 0.0, Some("P")),
+                number("wedge", Follows::In, 0.0, Some("W")),
             ]);
         }
         numbers.extend([
@@ -164,6 +166,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         let mut keeps = vec!["bevel", "bevel_style", "gap"];
         if id != "cut_side" {
             keeps.extend(["depth", "until", "floor", "floor_style", "band", "band_side"]);
+            keeps.extend(["taper", "wedge", "wedge_side", "wrap"]);
         }
         if id == "cut_again" {
             // it is as it was, all of it
@@ -187,13 +190,18 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 _ => vec![("shape", shape)],
             },
             keys: vec![
-                ("C", "mode", &["cut", "add", "intersect", "slice", "extract", "make"]),
+                (
+                    "C",
+                    "mode",
+                    &["cut", "add", "intersect", "slice", "extract", "make", "mark"],
+                ),
                 ("S", "mode", &["slice", "cut"]),
                 ("T", "until", &["depth", "through", "both", "wall"]),
                 ("Shift+B", "bevel_style", ROUND),
                 ("Shift+F", "floor_style", ROUND),
                 ("Shift+Q", "corner_style", ROUND),
                 ("Shift+I", "band_side", &["inside", "middle", "outside"]),
+                ("Shift+W", "wedge_side", &["+x", "+y", "-x", "-y"]),
             ],
             keeps,
             leaves: false,

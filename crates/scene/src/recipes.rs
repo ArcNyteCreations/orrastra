@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use crate::matrix::{Matrix, V3, stretched, turned};
 use crate::motion::pivoted;
-use crate::{Map, Name, Scene, Value, kind};
+use crate::{Map, Name, OutlinePoint, Scene, Value, kind};
 
 /// Nodes that only put a shape somewhere else. The last can mirror it and make it lean too.
 pub(crate) const PLACES: [&str; 3] = ["field_transform", "transform_geometry", "field_stretch"];
@@ -206,8 +206,8 @@ pub(crate) trait Recipes {
             "field_outline" if self.word(node, "copies") == "none" && self.word(node, "mirror") == "none" => {
                 let size = self.three(node, "size").map(|s| s / 2.0);
                 let points = Value::read(self.word(node, "points")).ok();
-                let points = points.as_ref().and_then(Value::list).unwrap_or_default();
-                let points: Vec<[f64; 2]> = points.iter().filter_map(|p| Some(p.outline_point()?.0)).collect();
+                let lines = points.as_ref().and_then(Value::outline).unwrap_or_default();
+                let points: Vec<[f64; 2]> = lines.iter().flat_map(|line| around(line)).collect();
                 if self.word(node, "shape") != "lasso" || points.is_empty() {
                     both(size)
                 } else {
@@ -232,6 +232,32 @@ pub(crate) trait Recipes {
         let own = own.of(&Matrix::moved(self.three(node, "off")));
         Some(round(&own, low, high))
     }
+}
+
+/// Places that a line goes between: its points, and where a side is round some on a slightly larger circle.
+fn around(line: &[OutlinePoint]) -> Vec<[f64; 2]> {
+    const PIECES: u32 = 32;
+    let mut all = vec![];
+    for (p, next) in line.iter().zip(line.iter().cycle().skip(1)) {
+        all.push(p.at);
+        if p.bend == 0.0 {
+            continue;
+        }
+        let (a, to) = (p.at, [next.at[0] - p.at[0], next.at[1] - p.at[1]]);
+        let half = 2.0 * p.bend.atan();
+        for i in 1..PIECES {
+            let t = f64::from(i) / f64::from(PIECES);
+            let (sin, cos) = ((t - 1.0) * half).sin_cos();
+            let long = (t * half).sin() / half.sin();
+            let more = to[0].hypot(to[1]) / half.sin().abs() / 2.0 * (1.0 / (half / f64::from(PIECES)).cos() - 1.0);
+            let at = [
+                a[0] + long * (to[0] * cos - to[1] * sin),
+                a[1] + long * (to[0] * sin + to[1] * cos),
+            ];
+            all.extend([[-more, -more], [more, more]].map(|by| [at[0] + by[0], at[1] + by[1]]));
+        }
+    }
+    all
 }
 
 fn both(half: V3) -> (V3, V3) {

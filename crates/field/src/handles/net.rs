@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use super::{Finder, HandleKind, Reached, Side, Twin, slopes};
 use crate::gauge::Route;
+use crate::outline::{LinePoint, bounds, fitted, with_ways};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 pub use rims::{Rim, RimSide, Rims, face_axes};
@@ -91,6 +92,107 @@ impl NetEdge {
     /// The face on its other side.
     pub fn across(&self, face: u32) -> u32 {
         self.faces[usize::from(self.faces[0] == face)]
+    }
+}
+
+/// The line around a flat face and those around its holes, on its own plane.
+#[derive(Debug)]
+pub struct FaceOutline {
+    /// Its middle, and a meter to the right, up and out from there.
+    pub plane: [P3; 4],
+    pub lines: Vec<Vec<LinePoint>>,
+}
+
+impl Net {
+    /// The outline of a flat face, with those that go on in the same plane. What is round in it is so, no more than `fine` off. `place`
+    /// says where a place of the shape is seen. None of a round face, and where an edge just stops, as at a mirror.
+    pub fn outline(&self, face: u32, fine: f64, place: impl Fn(P3) -> P3) -> Option<FaceOutline> {
+        let first = self.faces.get(face as usize).filter(|f| f.flat)?;
+        let mut all = vec![face];
+        let mut at = 0;
+        while let Some(one) = all.get(at) {
+            for next in &self.faces[*one as usize].flush {
+                if !all.contains(next) {
+                    all.push(*next);
+                }
+            }
+            at += 1;
+        }
+        let out = unit(*first.is.out.first()?);
+        // along that axis of its solid that lies most in it
+        let along = first
+            .is
+            .axes
+            .map(unit)
+            .into_iter()
+            .min_by(|a, b| dot(*a, out).abs().total_cmp(&dot(*b, out).abs()))?;
+        let right = unit(sub(along, scale(out, dot(along, out))));
+        let from = place(first.is.at);
+        let way = |way: P3| sub(place(add(first.is.at, way)), from);
+        let (right, high) = (unit(way(right)), way(cross(out, right)));
+        let plane = unit(cross(right, high));
+        let out = if dot(plane, way(out)) < 0.0 {
+            scale(plane, -1.0)
+        } else {
+            plane
+        }; // seen in a mirror
+        let up = cross(out, right);
+        let flat = |p: &P3| {
+            let by = sub(place(*p), from);
+            [dot(by, right), dot(by, up)]
+        };
+        let edges = all
+            .iter()
+            .flat_map(|f| &self.faces[*f as usize].edges)
+            .map(|e| &self.edges[*e as usize]);
+        let mut left: Vec<&NetEdge> = edges.filter(|e| !e.faces.iter().all(|f| all.contains(f))).collect();
+        let far_out = left.iter().flat_map(|e| &e.line).map(|p| long(sub(place(*p), from)));
+        let hair = 1e-5 * far_out.fold(0.0, f64::max);
+        let mut lines = vec![];
+        while let Some(edge) = left.pop() {
+            if edge.closed {
+                let mut round: Vec<_> = edge.line.iter().map(flat).collect();
+                if edge.line.first() == edge.line.last() {
+                    round.pop();
+                }
+                let mut curve = with_ways(&round, true);
+                curve.push(*curve.first()?);
+                lines.push(fitted(&curve, fine));
+                continue;
+            }
+            let side = |edge: &NetEdge, turned: bool| {
+                let mut line: Vec<_> = edge.line.iter().map(flat).collect();
+                if turned {
+                    line.reverse();
+                }
+                fitted(&with_ways(&line, false), fine)
+            };
+            // by place, as there is no point where a round side goes on smoothly
+            let ends = |edge: &NetEdge| [flat(&edge.line[0]), flat(&edge.line[edge.line.len() - 1])];
+            let far = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+            let mut line = side(edge, false);
+            let [begin, mut end] = ends(edge);
+            while far(begin, end) > hair {
+                let next = left.iter().position(|e| ends(e).iter().any(|p| far(*p, end) <= hair))?;
+                let edge = left.swap_remove(next);
+                let turned = far(ends(edge)[0], end) > hair;
+                line.extend(side(edge, turned));
+                end = ends(edge)[usize::from(!turned)];
+            }
+            lines.push(line);
+        }
+        let box_of = lines.iter().map(|line| bounds(line));
+        let [low, high] =
+            box_of.reduce(|[a, b], [c, d]| [[a[0].min(c[0]), a[1].min(c[1])], [b[0].max(d[0]), b[1].max(d[1])]])?;
+        let middle = [0.5 * (low[0] + high[0]), 0.5 * (low[1] + high[1])];
+        for p in lines.iter_mut().flatten() {
+            (p[0], p[1]) = (p[0] - middle[0], p[1] - middle[1]);
+        }
+        let at = add(from, add(scale(right, middle[0]), scale(up, middle[1])));
+        Some(FaceOutline {
+            plane: [at, right, up, out],
+            lines,
+        })
     }
 }
 
@@ -859,6 +961,46 @@ impl Finder<'_> {
             if two.contains(&s) {
                 continue;
             }
+            // a side that goes on smoothly in the next touches it all along, so the place where they meet says it
+            let own = two.iter().filter(|t| t.route == s.route);
+            let joint = |z: f64| {
+                own.clone()
+                    .find_map(|t| self.of.leaf(&t.route).joint(t.side, s.side, z))
+            };
+            let past = |p: P3| {
+                let own = self.of.back(&s.route, p).at;
+                let [at, way] = joint(own[2]).expect("only asked where there is one");
+                [
+                    (own[0] - at[0]) * way[0] + (own[1] - at[1]) * way[1],
+                    (own[0] - at[0]).hypot(own[1] - at[1]),
+                ]
+            };
+            if joint(0.0).is_some() {
+                let place = |t: f64| {
+                    let about = add(p, scale(to, t * far));
+                    self.meet(&two, about, 0.2 * far + self.fine).unwrap_or(about)
+                };
+                let (mut low, mut high) = (0.0, 1.0);
+                let sign = past(p)[0].signum();
+                if past(q)[0].signum() != sign {
+                    for _ in 0..50 {
+                        let middle = 0.5 * (low + high);
+                        match past(place(middle))[0].signum() == sign {
+                            true => low = middle,
+                            false => high = middle,
+                        }
+                    }
+                    let at = place(high);
+                    if past(at)[1] <= 1e-3 * far.max(past(p)[1]) {
+                        knots.push(Knot {
+                            on: (i, on(at)),
+                            at,
+                            crossed: true,
+                        });
+                    }
+                }
+                continue;
+            }
             let along = |t: f64| self.value(s, add(p, scale(to, t * far)));
             let (a, b) = (along(0.0), along(1.0));
             let mut put = |at: P3| {
@@ -964,7 +1106,11 @@ impl Finder<'_> {
             return Some(0.5 * all.sum::<f64>() + round.sum::<f64>());
         }
         leaf.radius(side.side)?;
-        let own: Vec<P3> = line.iter().map(|p| self.of.back(&side.route, *p).at).collect();
+        let [x, y] = leaf.middle_line(side.side);
+        let own: Vec<P3> = line
+            .iter()
+            .map(|p| sub(self.of.back(&side.route, *p).at, [x, y, 0.0]))
+            .collect();
         // unrolled: how far round, by how high
         let all = own.windows(2).map(|w| {
             let turn = (w[0][0] * w[1][1] - w[0][1] * w[1][0]).atan2(w[0][0] * w[1][0] + w[0][1] * w[1][1]);

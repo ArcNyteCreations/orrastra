@@ -6,9 +6,11 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::HandleKind;
+use orrastra_field::outline::{self, LinePoint};
 use orrastra_nodes::{Anchor, drawn_names};
 use orrastra_scene::{
-    Kind, Name, Node, NodeKind, Setting, V3, Value, after, back, flipped, minus, neat, turned, unit, way,
+    Kind, Name, Node, NodeKind, OutlinePoint, Setting, V3, Value, after, back, flipped, minus, neat, turned, unit, way,
+    write_outline,
 };
 
 use super::extrude::{EXTRUDE, pulled};
@@ -16,6 +18,7 @@ use super::move_faces::{self, MOVE};
 use super::settings::free;
 use super::{Args, Command, Run, expressions::is_said, places, plain, three};
 use crate::Edit;
+use crate::cutters::{Lines, one_line, read_lines};
 
 /// A cut that is pushed shut keeps this much depth, in meters: so its floor is still there to be pulled again.
 const SHALLOW: f64 = 1e-5;
@@ -175,7 +178,7 @@ impl Pulled {
             // what is cut out faces the other way
             let in_shape = way(&axes, faces);
             let is_out = part.out.map_or(!solid.is_taken_out(), |out| dot(in_shape, out) > 0.0);
-            let far = distance * apart * if is_out { 1.0 } else { -1.0 };
+            let far = distance * apart / solid.lean(&sides[0]) * if is_out { 1.0 } else { -1.0 };
             goes = std::array::from_fn(|i| goes[i] + far * faces[i]);
         }
         Ok(Pulled { step, sides, goes })
@@ -449,7 +452,9 @@ impl<'a> Solid<'a> {
             }
             (_, Some("drawn")) => {
                 let points = self.points()?;
-                let (_, out) = points.side(side)?;
+                let (off, [u, v, _]) = (self.list("off"), self.ways());
+                let at = [u, v].map(|i| self.rest[i] - off.get(i).copied().unwrap_or_default());
+                let out = points.faces(side, at)?;
                 self.own([out[0], out[1], 0.0])
             }
             _ => self.away(),
@@ -581,6 +586,7 @@ impl<'a> Solid<'a> {
                 continue;
             }
             let side = side.to_string();
+            let goes = self.upright(&side, goes);
             let far = |solid: &Solid| Ok::<f64, anyhow::Error>(dot(solid.faces(&side)?, goes));
             match (&*kind, along(&side)) {
                 (EXTRUDE | MOVE, _) => {
@@ -681,7 +687,7 @@ impl<'a> Solid<'a> {
                 }
                 ("cut" | "field_outline", _) if self.outline() == Some("drawn") => {
                     let mut points = self.points()?;
-                    let was = points.at.clone();
+                    let was = points.clone();
                     if side.starts_with('p') {
                         points.pull_point(&side, [goes[u], goes[v]])?;
                     } else {
@@ -712,21 +718,40 @@ impl<'a> Solid<'a> {
         Ok(())
     }
 
+    /// How much of what a side goes along the outline, or the floor up or down, it goes square to itself: 1 unless it leans.
+    fn lean(&self, side: &str) -> f64 {
+        match along(side) {
+            _ if *self.node.kind != *"cut" => 1.0,
+            Some((2, _)) => self.out.map_or(1.0, |[_, _, z]| z.abs().max(0.1)),
+            _ => libm::cos(self.number("taper").to_radians()),
+        }
+    }
+
+    /// A face of a cut that leans goes square to itself: how far its walls go along the outline then, and its floor up or down.
+    fn upright(&self, side: &str, goes: V3) -> V3 {
+        let leans = *self.node.kind == *"cut" && self.handle == HandleKind::Face;
+        let [x, y, z] = goes;
+        let (all, flat) = (dot(goes, goes), x * x + y * y);
+        match along(side) {
+            _ if !leans || z == 0.0 || flat == 0.0 => goes,
+            Some((2, _)) => [0.0, 0.0, all / z],
+            _ => [x * all / flat, y * all / flat, 0.0],
+        }
+    }
+
     fn points(&self) -> Result<Points> {
-        let all = Value::read(&self.word("points")).ok();
-        let all = all.as_ref().and_then(Value::list).map(<[_]>::to_vec);
-        let all = all.ok_or_else(|| anyhow!("The points of {} can't be read", self.title))?;
-        let read = |p: &Value| p.outline_point().map(|(at, _)| at);
-        let at: Option<Vec<[f64; 2]>> = all.iter().map(read).collect();
-        let at = at.filter(|at| at.len() > 2);
-        let at = at.ok_or_else(|| anyhow!("The points of {} can't be read", self.title))?;
-        Ok(Points { all, at })
+        let lines = read_lines(&self.word("points")).filter(|lines| lines.iter().all(|line| line.len() > 1));
+        let lines = lines.ok_or_else(|| anyhow!("The points of {} can't be read", self.title))?;
+        let at = lines.iter().flatten().map(|p| p.at).collect();
+        Ok(Points { lines, at })
     }
 }
 
 /// A drawn outline as it is written down.
+#[derive(Clone)]
 struct Points {
-    all: Vec<Value>,
+    lines: Lines,
+    /// Where the points of all lines are, one after the other.
     at: Vec<[f64; 2]>,
 }
 
@@ -738,15 +763,71 @@ impl Points {
         } else {
             name
         };
-        let is = |p: &Value| {
-            p.outline_point()
-                .is_some_and(|(_, own)| own.is_some_and(|own| *own == *id))
-        };
-        let by_id = self.all.iter().position(is);
+        let is = |p: &OutlinePoint| p.id.as_deref() == Some(id);
+        let by_id = self.lines.iter().flatten().position(is);
         let found = by_id.or_else(|| id.parse().ok().filter(|i| *i < self.at.len()));
         found.ok_or_else(|| {
             anyhow!("The outline has no point {id} any more. It may be the end of a corner that was cut flat")
         })
+    }
+
+    /// One line of straight sides.
+    fn is_plain(&self) -> bool {
+        self.lines.len() == 1 && self.lines[0].iter().all(|p| p.bend == 0.0)
+    }
+
+    /// The line as shapes take it, and there the number of a point.
+    fn line(&self, i: usize) -> (Vec<LinePoint>, usize) {
+        let (mut first, mut before) = (0, 0);
+        for (k, line) in self.lines.iter().enumerate() {
+            if i < first + line.len() {
+                break;
+            }
+            (first, before) = (first + line.len(), k + 1);
+        }
+        (one_line(&self.lines), i + before)
+    }
+
+    /// Which way a side faces at a place on it.
+    fn faces(&self, name: &str, at: [f64; 2]) -> Result<[f64; 2]> {
+        if self.is_plain() {
+            return Ok(self.side(name)?.1);
+        }
+        let (line, i) = self.line(self.find(name)?);
+        let (ends, bend) = outline::side(&line, i);
+        let [x, y] = match outline::circle(ends, bend) {
+            Some((middle, _)) => {
+                let to = less(at, middle);
+                [to[0] * bend.signum(), to[1] * bend.signum()]
+            }
+            None => {
+                let to = less(ends[1], ends[0]);
+                [to[1], -to[0]]
+            }
+        };
+        let long = libm::hypot(x, y) * if self.has_inside_left(&line, i) { 1.0 } else { -1.0 };
+        ensure!(long != 0.0, "This side of the outline has no length");
+        Ok([x / long, y / long])
+    }
+
+    fn has_inside_left(&self, line: &[LinePoint], i: usize) -> bool {
+        let (ends, bend) = outline::side(line, i);
+        let [at, way] = outline::along(ends, bend, 0.5);
+        let off = 1e-6 * outline::long(ends, bend);
+        outline::is_inside(line, [at[0] - off * way[1], at[1] + off * way[0]])
+    }
+
+    /// As [`Points::pull_side`], where sides are round or there are holes.
+    fn pull_round(&mut self, name: &str, by: f64) -> Result<()> {
+        let (line, i) = self.line(self.find(name)?);
+        let by = if self.has_inside_left(&line, i) { by } else { -by };
+        let moved = outline::pulled(&line, i, by);
+        let moved: Vec<_> = moved.into_iter().filter(|p| !outline::is_lifted(p[2])).collect();
+        for (p, [x, y, bend]) in self.lines.iter_mut().flatten().zip(&moved) {
+            (p.at, p.bend) = ([*x, *y], *bend);
+        }
+        self.at = moved.iter().map(|[x, y, _]| [*x, *y]).collect();
+        Ok(())
     }
 
     /// The point a side begins at, and which way it faces.
@@ -768,11 +849,17 @@ impl Points {
     fn pull_point(&mut self, name: &str, by: [f64; 2]) -> Result<()> {
         let i = self.find(name)?;
         self.at[i] = [0, 1].map(|k| self.at[i][k] + by[k]);
+        for (p, at) in self.lines.iter_mut().flatten().zip(&self.at) {
+            p.at = *at;
+        }
         Ok(())
     }
 
     /// Its ends go along the sides beside it, so these keep the way they face, unless they are too steep for that.
     fn pull_side(&mut self, name: &str, by: f64) -> Result<()> {
+        if !self.is_plain() {
+            return self.pull_round(name, by);
+        }
         let ((i, out), n) = (self.side(name)?, self.at.len());
         let end = |p: usize, beside: usize| {
             let (p, q) = (self.at[p], self.at[beside]);
@@ -793,7 +880,11 @@ impl Points {
 
     /// Goes from `was` only as far as no point comes onto another side, so the outline never crosses itself or loses a side. Says
     /// whether it stopped.
-    fn stop(&mut self, was: &[[f64; 2]]) -> bool {
+    fn stop(&mut self, before: &Points) -> bool {
+        if !self.is_plain() {
+            return self.stop_round(before);
+        }
+        let was = &before.at[..];
         let n = was.len();
         if crosses(was) {
             return false; // it may well be on its way to get sound again
@@ -835,13 +926,46 @@ impl Points {
         true
     }
 
-    fn write(&self) -> Value {
-        let one = |(p, at): (&Value, &[f64; 2])| {
-            let rest = p.list().unwrap_or_default().iter().skip(2).cloned();
-            Value::List(at.map(|x| neat(x).into()).into_iter().chain(rest).collect())
+    /// The same where sides are round or there are holes: the last step that leaves it sound, looked for by halves.
+    fn stop_round(&mut self, before: &Points) -> bool {
+        let sound = |points: &Points| {
+            let ends = |line: &Vec<OutlinePoint>| {
+                let pieces = outline::in_pieces(&one_line(&vec![line.clone()]), 0.2);
+                let next = pieces.iter().cycle().skip(1);
+                pieces.iter().zip(next).map(|(a, b)| (*a, *b)).collect::<Vec<_>>()
+            };
+            let all: Vec<_> = points.lines.iter().flat_map(ends).collect();
+            all.iter()
+                .all(|(a, b)| libm::hypot(b[0] - a[0], b[1] - a[1]) > 0.1 * APART)
+                && !(0..all.len()).any(|i| (0..i).any(|k| cross(all[i], all[k])))
         };
-        let all: Vec<Value> = self.all.iter().zip(&self.at).map(one).collect();
-        Value::List(all.into()).write_short().as_str().into()
+        if !sound(before) || sound(self) {
+            return false;
+        }
+        let there = |t: f64| {
+            let mut lines = before.lines.clone();
+            for (p, to) in lines.iter_mut().flatten().zip(self.lines.iter().flatten()) {
+                p.at = [0, 1].map(|k| p.at[k] + t * (to.at[k] - p.at[k]));
+                p.bend += t * (to.bend - p.bend);
+            }
+            let at = lines.iter().flatten().map(|p| p.at).collect();
+            Points { lines, at }
+        };
+        let (mut fits, mut most) = (0.0, 1.0);
+        for _ in 0..20 {
+            let half = 0.5 * (fits + most);
+            *(if sound(&there(half)) { &mut fits } else { &mut most }) = half;
+        }
+        *self = there(fits);
+        true
+    }
+
+    fn write(&self) -> Value {
+        let mut lines = self.lines.clone();
+        for (p, at) in lines.iter_mut().flatten().zip(&self.at) {
+            p.at = at.map(neat);
+        }
+        write_outline(&lines).write_short().as_str().into()
     }
 }
 
@@ -856,10 +980,14 @@ fn turn(a: [f64; 2], b: [f64; 2]) -> f64 {
 /// Whether two sides of an outline cross.
 fn crosses(at: &[[f64; 2]]) -> bool {
     let side = |i: usize| (at[i], at[(i + 1) % at.len()]);
+    (0..at.len()).any(|i| (0..i).any(|j| cross(side(i), side(j))))
+}
+
+fn cross(one: ([f64; 2], [f64; 2]), other: ([f64; 2], [f64; 2])) -> bool {
     let apart = |(a, b): ([f64; 2], [f64; 2]), (c, d): ([f64; 2], [f64; 2])| {
         turn(less(b, a), less(c, a)) * turn(less(b, a), less(d, a)) < 0.0
     };
-    (0..at.len()).any(|i| (0..i).any(|j| apart(side(i), side(j)) && apart(side(j), side(i))))
+    apart(one, other) && apart(other, one)
 }
 
 /// The smallest gap between a point of an outline and a side that doesn't end there.

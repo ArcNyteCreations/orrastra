@@ -4,23 +4,21 @@
 
 mod stage;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
-use orrastra_core::{Camera, Desk, Urgency};
+use orrastra_core::{Camera, Desk};
 use orrastra_field::{
-    Bend, Contour, Ends, Join, Operation, Outline, Place, Pulled, Recipe, Seam, SeamKind, Shape, ShapeKind, Solid,
-    Spot, Step,
+    Bend, Contour, Ends, Join, Lean, Operation, Outline, Place, Pulled, Recipe, Seam, SeamKind, Shape, ShapeKind,
+    Solid, Spot, Step,
 };
 use orrastra_gpu::{Card, Format, Image, Turns};
-use orrastra_nodes::{Data, Results, Time};
+use orrastra_nodes::Results;
 use orrastra_render::judge::{Limits, Picture, flip, write_png};
 use orrastra_render::{Limits as Works, Pane, Tracer};
 use orrastra_scene::{Map, Scene, Value};
-use orrastra_view::{Parts, Shown};
-use stage::{meshed, of, seen, wired};
+use orrastra_view::Shown;
+use stage::{parts, seen};
 
 const SIZE: [u32; 2] = [640, 360];
 
@@ -52,6 +50,7 @@ fn solids(solid: &Solid) -> Vec<Arc<Shape>> {
             low: bend(solid.low_edge),
             high: bend(solid.high_edge),
             turn: 0.0,
+            lean: Lean::default(),
             ends: Ends::Edged,
             wall: 0.0,
             names: vec![],
@@ -202,31 +201,6 @@ fn cases() -> Vec<(String, Camera, Recipe)> {
         (case.text("name").unwrap().to_string(), camera, recipe)
     };
     list("cases").iter().map(case).collect()
-}
-
-/// What an object shows whose node made this shape.
-fn parts(desk: &Desk, shape: Arc<Shape>) -> Parts {
-    let scene: Scene = wired(&[("part", "field_box", "{}")], &[]);
-    let time = Time::first(&scene);
-    let engine = desk.engine();
-    engine.want("view", 1, &scene, time, Urgency::View, move |s| Parts::wants(s, time));
-    let results = loop {
-        let results = engine.results("view");
-        if results.done && results.version == 1 {
-            break results;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    };
-    let mut all = HashMap::clone(&results.all);
-    all.values_mut()
-        .for_each(|o| o.data = Some([Data::Field(shape.clone())].into()));
-    let results = Arc::new(Results {
-        all: Arc::new(all),
-        ..Results::clone(&results)
-    });
-    meshed(desk, true, |surfaces| {
-        of(desk, &scene, 1, time, &results, surfaces, &Parts::default())
-    })
 }
 
 /// As it is drawn while a hand moves, and once it rests.

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::gauge::{Face, Gauge, Gone, Route};
 use crate::handles::{Finder, Handle, HandleKind, Reached, Standing, Twin};
 use crate::shape::{Operation, Seam, Shape, ShapeKind};
-use crate::vec3::{long, sub};
+use crate::vec3::{add, cross, long, scale, sub, unit};
 
 type P3 = [f64; 3];
 
@@ -24,6 +24,25 @@ pub struct Stand {
     pub flat: bool,
     /// Of a round wall, as it is here.
     pub radius: Option<f64>,
+}
+
+/// Which way goes around a round wall from where it stands, and its radius: below 0 where the middle line lies out of it, as in a hole.
+pub fn goes_round(shape: &Arc<Shape>, face: &Stand) -> Option<(P3, f64)> {
+    let radius = face.radius?;
+    let round = unit(cross(unit(face.axes[2]), face.out));
+    let gauge = Gauge::new(shape);
+    let mut probe = gauge.probe();
+    // a little further round the wall has gone to the side where its middle is
+    let (beside, sinks) = (0.1 * radius, radius * (1.0 - 0.99f64.sqrt()));
+    let mut off = |by: f64| {
+        let mut at = |x: f64| {
+            probe
+                .value(add(add(face.at, scale(round, x)), scale(face.out, by)))
+                .abs()
+        };
+        at(beside).min(at(-beside))
+    };
+    Some((round, if off(sinks) < off(-sinks) { -radius } else { radius }))
 }
 
 /// Where a face is, at the place that its solid has at `rest`. When the name fits more than once, the one nearest to `near`.

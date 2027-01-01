@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
-    Bend, Bevel, BevelEnd, BevelStop, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Operation, Pattern,
+    Bend, Bevel, BevelEnd, BevelStop, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Lean, Operation, Pattern,
     Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Wall, Within, add,
     cross, dot, scale, sub, unit,
 };
@@ -30,6 +30,40 @@ impl Dice {
 
     pub fn place(&mut self, far: f64) -> P3 {
         [0; 3].map(|_| self.roll(-far, far))
+    }
+
+    /// An outline pulled up whose sides and ends lean.
+    pub fn leaning(&mut self) -> Pulled {
+        let [a, b, tall] = [0; 3].map(|_| self.roll(0.2, 0.8));
+        // the last side is round
+        let line = vec![
+            [a, -b, 0.0],
+            [0.9, 0.1, 0.0],
+            [0.4, 0.2, 0.0],
+            [0.3, b, 0.0],
+            [-0.5, 0.3, 0.3],
+        ];
+        let rate = self.roll(-1.0, 1.0);
+        let ends = [0; 2].map(|_| match self.of(2) {
+            0 => [0.0; 2],
+            _ => [self.roll(-0.4, 0.4), self.roll(-0.4, 0.4)],
+        });
+        Pulled {
+            at: self.place(0.3),
+            degrees: self.place(180.0),
+            outline: match self.of(4) {
+                0 => Contour::Box,
+                1 => Contour::Circle,
+                2 => Contour::Sides(3 + self.of(6)),
+                _ => Contour::Drawn(line),
+            },
+            lean: Lean {
+                rate,
+                level: self.roll(-tall, tall),
+                ends,
+            },
+            ..block([a, b, tall])
+        }
     }
 
     fn bend(&mut self, most: f64) -> Bend {
@@ -108,7 +142,10 @@ impl Dice {
                 let outline = match self.of(4) {
                     0 => Contour::Circle,
                     1 => Contour::Sides(3 + self.of(5)),
-                    2 => Contour::Drawn(line),
+                    2 => {
+                        let bends = [0.0, 0.35, 1.2, -0.3];
+                        Contour::Drawn(line.iter().zip(bends).map(|([x, y], bend)| [*x, *y, bend]).collect())
+                    }
                     _ => Contour::Box,
                 };
                 let (size, flat) = (self.roll(-0.1, 0.1), self.of(2) == 0);
@@ -430,6 +467,7 @@ pub fn block([a, b, tall]: P3) -> Pulled {
         low: Bend::default(),
         high: Bend::default(),
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use orrastra_core::{Among, Args, Body, Desk, Item, Known, LineKind, PickParts, Run, command};
 use orrastra_field::{
-    Bend, Change, Contour, Ends, HandleKind, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin,
+    Bend, Change, Contour, Ends, HandleKind, Lean, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin,
 };
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Matrix, Value};
@@ -76,6 +76,7 @@ fn part(seed: u64) -> (Arc<Shape>, Vec<Tool>) {
             low: none,
             high: none,
             turn: 0.0,
+            lean: Lean::default(),
             ends: Ends::Edged,
             wall: 0.0,
             names: vec![],
@@ -329,6 +330,7 @@ fn solid(outline: Contour, at: [f64; 3], half: [f64; 2], tall: f64) -> Arc<Shape
         low: none,
         high: none,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

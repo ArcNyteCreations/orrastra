@@ -16,6 +16,7 @@ mod inset;
 mod leaf;
 mod mesh;
 pub mod nurbs;
+pub mod outline;
 mod shape;
 mod solid;
 mod sweep;
@@ -24,6 +25,8 @@ mod tree;
 mod vec3;
 mod written;
 
+use std::collections::HashSet;
+
 use anyhow::{Result, ensure};
 
 pub use apart::changed;
@@ -31,14 +34,14 @@ pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
-    Bearing, Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint,
-    Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
+    Bearing, Bevels, Course, Eye, FaceOutline, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker,
+    NetPiece, NetPoint, Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
 };
-pub use hang::{Ground, Stand, Stands, stand};
+pub use hang::{Ground, Stand, Stands, goes_round, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
-    Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
-    ShapeKind, Spot, turned,
+    Bar, Bend, Change, Contour, Ends, Inside, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind,
+    Shape, ShapeKind, Spot, turned,
 };
 pub use solid::{Edge, Outline, Place, Point, Solid};
 pub use sweep::{Profile, Stop, Sweep};
@@ -277,7 +280,7 @@ impl Recipe {
 
     /// All lengths times `by`.
     pub fn scale(&mut self, by: f32) {
-        let mut bevels = std::collections::HashSet::new();
+        let (mut bevels, mut lines) = (HashSet::new(), HashSet::new());
         for step in &mut self.steps {
             let s = &mut step.solid;
             let edges = [&mut s.corner.size, &mut s.low_edge.size, &mut s.high_edge.size];
@@ -290,8 +293,10 @@ impl Recipe {
             ];
             let all = s.place.at.iter_mut().chain(&mut s.half).chain(edges).chain(rest);
             all.for_each(|x| *x *= by);
-            if let Outline::Bevel { first, many } = s.outline {
-                bevels.insert([first as usize, many as usize]);
+            match s.outline {
+                Outline::Bevel { first, many } => _ = bevels.insert([first as usize, many as usize]),
+                Outline::Drawn { first, many } => _ = lines.insert([first as usize, many as usize]),
+                _ => {}
             }
         }
         let mut all = vec![[true; 4]; self.points.len()];
@@ -300,6 +305,9 @@ impl Recipe {
                 .iter_mut()
                 .zip(bevel::lengths())
                 .for_each(|(a, b)| *a = b);
+        }
+        for [first, many] in lines {
+            all[first..][..many].iter_mut().for_each(|a| a[3] = false); // how a side is bent
         }
         for (point, is_long) in self.points.iter_mut().zip(all) {
             point

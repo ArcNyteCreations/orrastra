@@ -12,6 +12,7 @@ mod commands;
 mod complete;
 mod cutters;
 mod desk;
+mod drawings;
 mod edit;
 mod events;
 mod family;

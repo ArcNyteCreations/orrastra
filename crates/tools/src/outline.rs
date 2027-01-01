@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! An outline drawn on a plane, point by point or in one go with the button held down. In meters from where it began.
 
+use orrastra_field::outline::{self, LinePoint};
 use orrastra_scene::Value;
 
 type P2 = [f64; 2];
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Drawing {
-    points: Vec<P2>,
+    points: Vec<LinePoint>,
     /// Where the pointer is: the next point, if a click comes.
     now: P2,
     closed: bool,
+    /// The next side is a part of a circle.
+    pub arc: bool,
     /// The outline is all that lies on the left of a line, as far as this. Below 0: on its right.
     pub side: Option<f64>,
+}
+
+fn flat(p: &LinePoint) -> P2 {
+    [p[0], p[1]]
+}
+
+fn has_surface(points: &[LinePoint]) -> bool {
+    points.len() > 1 && outline::area(points).abs() > 1e-12
 }
 
 fn far(a: P2, b: P2) -> f64 {
@@ -25,7 +36,33 @@ impl Drawing {
     }
 
     pub fn last(&self) -> Option<P2> {
-        self.points.last().copied()
+        self.points.last().map(flat)
+    }
+
+    /// How much the next side bends on its way there: it goes on smoothly from the one before. The first is a quarter of a circle.
+    fn bend(&self, to: P2) -> f64 {
+        let (Some(last), true) = (self.last(), self.arc) else {
+            return 0.0;
+        };
+        let many = self.points.len();
+        if many < 2 {
+            return std::f64::consts::FRAC_PI_8.tan();
+        }
+        let (ends, bend) = outline::side(&self.points, many - 2);
+        let [_, way] = outline::along(ends, bend, 1.0);
+        let goes = [to[0] - last[0], to[1] - last[1]];
+        let turns = (way[0] * goes[1] - way[1] * goes[0]).atan2(way[0] * goes[0] + way[1] * goes[1]);
+        let most = 0.95 * std::f64::consts::PI; // straight back would be a circle without an end
+        let bend = (0.5 * turns.clamp(-most, most)).tan();
+        if bend.abs() < 1e-6 { 0.0 } else { bend }
+    }
+
+    /// Ends the last side there.
+    fn ends(&mut self, to: P2) {
+        let bend = self.bend(to);
+        if let Some(last) = self.points.last_mut() {
+            last[2] = bend;
+        }
     }
 
     /// The pointer went on. `every`: it leaves a point behind whenever it has gone so far.
@@ -35,74 +72,91 @@ impl Drawing {
             return;
         }
         if every.is_some_and(|step| self.last().is_none_or(|last| far(last, to) >= step)) {
-            self.points.push(to);
+            self.points.push([to[0], to[1], 0.0]);
         }
     }
 
     /// A click. On the first point, or twice on the last, it closes the outline. True when it is closed.
     pub fn click(&mut self, near: f64) -> bool {
-        let on = |p: Option<&P2>| p.is_some_and(|p| far(*p, self.now) <= near);
-        if on(self.points.last()) || self.points.len() > 2 && on(self.points.first()) {
+        let on = |p: Option<&LinePoint>| p.is_some_and(|p| far(flat(p), self.now) <= near);
+        let least = if self.points.iter().any(|p| p[2] != 0.0) || self.arc {
+            1
+        } else {
+            2
+        };
+        if on(self.points.last()) || self.points.len() > least && on(self.points.first()) {
             return self.close();
         }
-        self.points.push(self.now);
+        self.ends(self.now);
+        self.points.push([self.now[0], self.now[1], 0.0]);
         false
     }
 
     /// False when there is too little to close.
     pub fn close(&mut self) -> bool {
         if self.side.is_some() {
-            self.points.push(self.now);
-            self.closed = far(self.points[0], self.now) > 0.0;
+            self.points.push([self.now[0], self.now[1], 0.0]);
+            self.closed = far(flat(&self.points[0]), self.now) > 0.0;
             return self.closed;
         }
-        self.closed = area(&self.points).abs() > 0.0;
+        if let Some(first) = self.points.first().map(flat) {
+            self.ends(first);
+        }
+        self.closed = has_surface(&self.points);
         self.closed
     }
 
     /// One in one go: only the points that say how it goes, no more than `off` beside it.
     pub fn close_free(&mut self, off: f64) -> bool {
         // from the point farthest away on: the first one is as good as any other
-        let first = self.points.first().copied().unwrap_or_default();
-        let most = (0..self.points.len()).max_by(|a, b| {
-            let [a, b] = [a, b].map(|i| far(self.points[*i], first));
+        let line: Vec<P2> = self.points.iter().map(flat).collect();
+        let first = line.first().copied().unwrap_or_default();
+        let most = (0..line.len()).max_by(|a, b| {
+            let [a, b] = [a, b].map(|i| far(line[*i], first));
             a.total_cmp(&b)
         });
-        let Some(half) = most.filter(|_| self.points.len() > 2) else {
+        let Some(half) = most.filter(|_| line.len() > 2) else {
             return false;
         };
-        let mut all = self.points.clone();
+        let mut all = line;
         all.push(first);
         let mut kept = vec![];
         for part in [&all[..=half], &all[half..]] {
             thin(part, off, &mut kept);
         }
-        self.points = kept;
+        self.points = kept.into_iter().map(|[x, y]| [x, y, 0.0]).collect();
         self.close()
     }
 
     /// Takes the last point back. False when there is none.
     pub fn back(&mut self) -> bool {
         self.closed = false;
-        self.points.pop().is_some()
+        let gone = self.points.pop().is_some();
+        if let Some(last) = self.points.last_mut() {
+            last[2] = 0.0; // its side is open again
+        }
+        gone
     }
 
     /// As it would be if it were closed now.
-    pub fn points(&self, free: bool) -> Vec<P2> {
-        if let (Some(goes), Some(a)) = (self.side, self.points.first()) {
-            let b = if self.closed { self.points[1] } else { self.now };
-            let long = far(*a, b);
+    pub fn points(&self, free: bool) -> Vec<LinePoint> {
+        if let (Some(goes), Some(a)) = (self.side, self.points.first().map(flat)) {
+            let b = if self.closed { flat(&self.points[1]) } else { self.now };
+            let long = far(a, b);
             if long <= 0.0 {
                 return vec![];
             }
             let [x, y] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
             let most = goes.abs();
-            let at = |on: f64, off: f64| [a[0] + on * x - off * y, a[1] + on * y + off * x];
+            let at = |on: f64, off: f64| [a[0] + on * x - off * y, a[1] + on * y + off * x, 0.0];
             return vec![at(-most, 0.0), at(most, 0.0), at(most, goes), at(-most, goes)];
         }
         let mut all = self.points.clone();
-        if !self.closed && !free && !all.contains(&self.now) {
-            all.push(self.now);
+        if !self.closed && !free && !all.iter().any(|p| flat(p) == self.now) {
+            if let Some(last) = all.last_mut() {
+                last[2] = self.bend(self.now);
+            }
+            all.push([self.now[0], self.now[1], 0.0]);
         }
         all
     }
@@ -111,11 +165,15 @@ impl Drawing {
     /// surface in it.
     pub fn value(&self, free: bool) -> Option<Value> {
         let all = self.points(free);
-        if area(&all).abs() <= 1e-12 {
+        if !has_surface(&all) {
             return None;
         }
         let neat = |x: f64| Value::from((x * 1e7).round() / 1e7);
-        let one = |(i, [x, y]): (usize, P2)| Value::List([neat(x), neat(y), format!("p{i}").as_str().into()].into());
+        let one = |(i, [x, y, bend]): (usize, LinePoint)| {
+            let mut point = vec![neat(x), neat(y), format!("p{i}").as_str().into()];
+            point.extend((bend != 0.0).then(|| Value::from(bend)));
+            Value::List(point.into())
+        };
         let all: Vec<Value> = all.into_iter().enumerate().map(one).collect();
         Some(Value::List(all.into()).write_short().as_str().into())
     }

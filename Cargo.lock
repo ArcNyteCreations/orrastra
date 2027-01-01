@@ -2807,6 +2807,7 @@ dependencies = [
  "orrastra-store",
  "orrastra-strokes",
  "tempfile",
+ "usvg",
  "windows-sys 0.61.2",
  "zip",
 ]

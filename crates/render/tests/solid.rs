@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What each pixel sees first, for plain views. The programs of light are not made for this.
 
+#[allow(dead_code)]
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;

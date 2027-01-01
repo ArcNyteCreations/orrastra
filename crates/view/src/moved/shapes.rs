@@ -463,7 +463,7 @@ fn shapes_are_moved() {
 #[test]
 fn a_thin_sheet_stays() {
     use super::Moves;
-    use orrastra_field::{Bend, Contour, Ends, Pulled};
+    use orrastra_field::{Bend, Contour, Ends, Lean, Pulled};
     use orrastra_geometry::{Formula, ValueKind};
     use orrastra_render::Object;
     let (bench, _all) = super::bench();
@@ -481,6 +481,7 @@ fn a_thin_sheet_stays() {
             low: none,
             high: none,
             turn: 0.0,
+            lean: Lean::default(),
             ends: Ends::Edged,
             wall: 0.0,
             names: vec![],
@@ -516,7 +517,7 @@ fn a_thin_sheet_stays() {
 #[test]
 fn a_plate_on_a_large_block_stays() {
     use super::Moves;
-    use orrastra_field::{Bend, Contour, Ends, Operation, Pulled, Seam};
+    use orrastra_field::{Bend, Contour, Ends, Lean, Operation, Pulled, Seam};
     use orrastra_geometry::{Formula, ValueKind};
     use orrastra_render::Object;
     let (bench, _all) = super::bench();
@@ -534,6 +535,7 @@ fn a_plate_on_a_large_block_stays() {
             low: none,
             high: none,
             turn: 0.0,
+            lean: Lean::default(),
             ends: Ends::Edged,
             wall: 0.0,
             names: vec![],

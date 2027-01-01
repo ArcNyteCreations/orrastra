@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_field::{Bend, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind};
+use orrastra_field::{Bend, Contour, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{STILL, Turn, Value, sized};
 use orrastra_sculpt::{Below, Clay, Sculpting, brushes, play};
@@ -47,6 +47,7 @@ fn block(half: [f64; 2], tall: f64, round: f64) -> Arc<Shape> {
         low: bend,
         high: bend,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
@@ -284,6 +285,7 @@ fn grab_takes_thin_parts_whole_and_old_strokes_as_they_were() {
         low: bend,
         high: bend,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

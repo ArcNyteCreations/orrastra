@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
+use orrastra_field::outline;
 use orrastra_field::{Cells, Edge, Join, Outline, Place, Point, Recipe, Solid, Step, V3, add, dot, scale, sub, unit};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Memory, Turns};
 
@@ -139,6 +140,24 @@ impl Dice {
             let far = self.roll(0.4, 1.0);
             points.push([cos * far * half[0], sin * far * half[1], 0.0, 0.0]);
         }
+        let mut own = Dice(self.0 ^ 77); // so the rest stays the shape it was
+        if own.one_in(2) {
+            for point in &mut points[first as usize..] {
+                point[3] = if own.one_in(2) { own.roll(-0.5, 1.0) } else { 0.0 };
+            }
+        }
+        if own.one_in(3) {
+            // and a round hole in the middle
+            let start = points[first as usize];
+            points.push([start[0], start[1], 0.0, outline::LIFTED as f32]);
+            let r = 0.2 * half[0].min(half[1]);
+            points.extend([
+                [r, 0.0, 0.0, -1.0],
+                [-r, 0.0, 0.0, -1.0],
+                [r, 0.0, 0.0, outline::LIFTED as f32],
+            ]);
+        }
+        let many = points.len() as u32 - first;
         Outline::Drawn { first, many }
     }
 

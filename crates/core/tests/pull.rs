@@ -177,6 +177,15 @@ fn now(twin: &Twin, r: &Reached) -> Option<Reached> {
     }
 }
 
+/// Where it is now, also when something else is there.
+fn went_to(bench: &Bench, r: &Reached) -> V3 {
+    match Twin::new(&bench.shape()).stands(&r.handle, r.on, r.rest) {
+        Standing::Here(now) => now.at,
+        Standing::Covered(at) => at,
+        other => panic!("{:?} is {other:?}", r.handle),
+    }
+}
+
 const DRAWN: &str = r#"[[-0.5, -0.4, "a"], [0.6, -0.4, "b"], [0.6, 0.1, "c"], [0.1, 0.5, "d"], [-0.5, 0.5, "e"]]"#;
 
 /// Every face of every solid goes as far as it was told to, along the way it faces in the scene, and no other flat face goes at all.
@@ -437,11 +446,7 @@ fn what_hangs_on_a_side_rides_along() {
         let was = bench.edit.state.clone();
         for r in all {
             bench.pull(&[r], ("distance", 0.01.into())).unwrap();
-            let to = match Twin::new(&bench.shape()).stands(&r.handle, r.on, r.rest) {
-                Standing::Here(now) => now.at,
-                Standing::Covered(at) => at,
-                other => panic!("{settings}: {:?} is {other:?}", r.handle),
-            };
+            let to = went_to(&bench, r);
             // held in a corner it faces half another way, so only how far it went counts
             let went = minus(to, r.at);
             let far = dot(went, went).sqrt() * dot(went, r.out[0]).signum();
@@ -449,6 +454,25 @@ fn what_hangs_on_a_side_rides_along() {
             bench.edit = Edit::new(was.clone());
         }
     }
+
+    // walls and a floor that lean go square to themselves
+    for shape in [r#""box""#, r#""circle""#, r#""ngon", "sides": 5"#] {
+        bench.sets(&format!(
+            r#"{{"mode": "cut", "corner": 0, "depth": 0.05, "taper": 20, "wedge": 0.01, "shape": {shape}}}"#
+        ));
+        let was = bench.edit.state.clone();
+        let all = handles(&bench.shape(), 12);
+        let of_cut = |r: &&Reached| r.handle.kind == HandleKind::Face && *r.handle.of[0].by == *cut;
+        assert!(all.iter().filter(of_cut).count() > 1, "{shape}");
+        for r in all.iter().filter(of_cut) {
+            bench.pull(&[r], ("distance", 0.005.into())).unwrap();
+            let to = went_to(&bench, r);
+            let far = dot(minus(to, r.at), r.out[0]);
+            assert!((far - 0.005).abs() < 1e-6, "{shape}: {:?} went {far}", r.handle);
+            bench.edit = Edit::new(was.clone());
+        }
+    }
+    bench.sets(r#"{"taper": 0, "wedge": 0}"#);
 
     // the floor of one that goes up to a face keeps its distance to that
     bench.sets(r#"{"mode": "cut", "shape": "box", "until": "face", "past": -0.1}"#);
@@ -541,6 +565,50 @@ fn an_outline_moves_what_was_held_however_it_is_written() {
     }
 }
 
+/// Round sides, and those of a hole: each goes as far as it is pulled, and what ran on smoothly still does.
+#[test]
+fn a_round_side_is_pulled() {
+    // a slot with a round hole, a plate with two round corners, and half a disc
+    let slot = r#"[[[-0.3, -0.2, "a"], [0.3, -0.2, "b", 1], [0.3, 0.2, "c"], [-0.3, 0.2, "d", 1]], [[-0.1, 0, "e", 1], [0.1, 0, "f", 1]]]"#;
+    let plate = r#"[[-0.4, -0.3], [0.4, -0.3], [0.4, 0.2, 0.41421356237309503], [0.3, 0.3], [-0.3, 0.3, 0.41421356237309503], [-0.4, 0.2]]"#;
+    let half = r#"[[-0.4, 0], [0.4, 0, 1]]"#;
+    // inwards at the plate: outwards its corners get too small to be seen
+    for (points, sharp, by) in [(slot, 0, 0.03), (plate, 2, -0.03), (half, 2, 0.03)] {
+        let text = Value::from(points).write_short();
+        let settings = format!(r#"{{"shape": "lasso", "size": [1, 1, 0.4], "points": {text}}}"#);
+        let mut bench = Bench::new("field_outline", &settings, [1.0; 3]);
+        let start = bench.edit.state.clone();
+        let mut went = std::collections::HashSet::new();
+        for held in handles(&bench.shape(), 8) {
+            let name = held.handle.of[0].side.clone();
+            if held.handle.kind != HandleKind::Face || name.contains('z') {
+                continue;
+            }
+            bench.edit = Edit::new(start.clone());
+            bench.pull(&[&held], ("distance", by.into())).unwrap();
+            let text = bench.setting("points");
+            let lines = Value::read(text.text().unwrap()).unwrap().outline().unwrap();
+            let line: Vec<[f64; 3]> = lines[0].iter().map(|p| [p.at[0], p.at[1], p.bend]).collect();
+            let corners = (0..line.len()).filter(|i| {
+                let [a, b] = orrastra_field::outline::ways(&line, *i);
+                a[0] * b[0] + a[1] * b[1] < 0.9999
+            });
+            assert_eq!(corners.count(), sharp, "{name}: {text:?}");
+            let now = match Twin::new(&bench.shape()).stands(&held.handle, held.on, held.rest) {
+                Standing::Here(now) => now,
+                // taken hold of at its very end, and the straight side is longer now
+                Standing::Covered(_) if held.radius.is_some() => continue,
+                other => panic!("{points} {name}: {other:?}"),
+            };
+            // in its middle it went just so far, and nowhere farther
+            let far = dot(minus(now.at, held.at), held.out[0]) * f64::signum(by);
+            assert!(far > 0.005 && far < 0.03 + 1e-6, "{points} {name} went {far}");
+            went.insert(name);
+        }
+        assert!(went.len() >= if points == half { 2 } else { 5 }, "{points}: {went:?}");
+    }
+}
+
 /// A side beside one that goes nearly the same way throws no point far off, and an outline stops before it goes through itself.
 #[test]
 fn an_outline_never_goes_through_itself() {
@@ -550,11 +618,7 @@ fn an_outline_never_goes_through_itself() {
     let straight = r#"[[0, 0], [0.5, 0], [1, 0], [1, 1], [0, 1]]"#;
     let numbers = |bench: &Bench| -> Vec<[f64; 2]> {
         let all = Value::read(bench.setting("points").text().unwrap()).unwrap();
-        all.list()
-            .unwrap()
-            .iter()
-            .map(|p| p.outline_point().unwrap().0)
-            .collect()
+        all.outline().unwrap()[0].iter().map(|p| p.at).collect()
     };
     let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     for points in [DRAWN, triangle, steep, straight] {

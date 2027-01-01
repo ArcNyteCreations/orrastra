@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use orrastra_field::{
-    Change, Deform, Gauge, Operation, Pattern, Seam, SeamKind, Shape, ShapeKind, Spot, add, scale, sub, unit,
+    Bend, Change, Deform, Gauge, Operation, Pattern, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, add, scale, sub,
+    unit,
 };
 
 use super::*;
@@ -336,13 +337,37 @@ fn numbered(from: &str) -> Vec<(&'static str, u32)> {
     list.split_once(';').unwrap().0.split(',').map(one).collect()
 }
 
+/// Sides and ends that lean, alone and as what a cut takes away.
+fn leaning_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(33);
+    let mut leans = || {
+        let bend = Bend {
+            size: 0.05,
+            flat: dice.of(2) == 0,
+        };
+        shape(ShapeKind::Pulled(Pulled {
+            low: bend,
+            high: bend,
+            ..dice.leaning()
+        }))
+    };
+    let one = |i| match i % 2 {
+        0 => leans(),
+        _ => trials::cut(trials::block([1.0, 0.9, 0.5]), vec![leans()]),
+    };
+    (0..40).map(one).collect()
+}
+
 /// However a shape is put together, the card meets the surface where the gauge does.
 #[test]
 fn chance_shapes_are_met_where_they_are() {
     let mut bench = Bench::new();
     let (mut bad, mut seen) = (vec![], HashSet::new());
-    for seed in 0..3 {
-        let recipes: Vec<_> = (0..100).map(|i| chance_shape(1000 * seed + i)).collect();
+    for seed in 0..4 {
+        let (recipes, rays) = match seed {
+            3 => (leaning_shapes(), 300),
+            _ => ((0..100).map(|i| chance_shape(1000 * seed + i)).collect(), 40),
+        };
         for step in recipes
             .iter()
             .flat_map(|r| Written::all(&Gauge::new(r)).0)
@@ -353,7 +378,7 @@ fn chance_shapes_are_met_where_they_are() {
             seen.insert(("joint", bits >> 8 & 7));
             seen.insert(("seam", bits >> 11 & 15));
         }
-        let wrong = compare(&mut bench, &recipes, 40, &mut Dice(seed)).1;
+        let wrong = compare(&mut bench, &recipes, rays, &mut Dice(seed)).1;
         bad.extend(wrong.into_iter().map(|one| format!("{seed}/{one}")));
     }
     // Found among thousands: bent and then made thicker. Cells near the middle of the bend had forgotten a part, for few rays to see
