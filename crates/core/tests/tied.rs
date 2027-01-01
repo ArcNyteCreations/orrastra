@@ -299,6 +299,27 @@ fn several_stay_as_one() {
         };
         holds(&edit.state.scene, "made");
         holds(&taken(&edit.state.scene, label), "taken to another scene");
+        // one that goes leaves the other, whether they were made one from the start or when their collection went
+        for apart in [false, true] {
+            let mut edit = Edit::new(edit.state.clone());
+            if apart && !picked {
+                go(&mut edit, "delete_collection", [("collections", "Balls".into())]);
+            }
+            for (gone, left) in [
+                ("Ball", [false, true, false]),
+                ("Ball.001", [true, false, false]),
+                ("Ball,Ball.001", [command == "keep_inside"; 3]),
+            ] {
+                if gone.contains(',') && command != "keep_inside" {
+                    continue; // nothing is left of the slice
+                }
+                let mut then = Edit::new(edit.state.clone());
+                go(&mut then, "delete", [("objects", gone.into())]);
+                let scene = &then.state.scene;
+                let at = [[0.6, 0.0, 0.9], [-0.6, 0.0, 0.9], [0.9, 0.9, -0.9]].map(|p| is_there(scene, label, p));
+                assert_eq!(at, left, "{command}, {gone} deleted");
+            }
+        }
         for (id, what) in [
             ("untie", ("objects", label)),
             ("delete_collection", ("collections", "Balls")),

@@ -411,8 +411,13 @@ fn about(pivot: P3, degrees: P3, size: f64, by: P3) -> P3 {
 }
 
 fn boolean(call: &Call) -> Result<Vec<Data>> {
-    let a = call.shape("a")?;
-    let b: Vec<Arc<Shape>> = call.shapes("b").cloned().collect();
+    let mut b: Vec<Arc<Shape>> = call.shapes("b").cloned().collect();
+    let a = match call.is_gone("a") {
+        false => call.shape("a")?,
+        // joined with others it leaves these, and of nothing nothing is left
+        true if call.word("mode") == "union" && !b.is_empty() => b.remove(0),
+        true => return Ok(vec![Data::Nothing]),
+    };
     if b.is_empty() {
         return Ok(vec![Data::Field(a)]);
     }

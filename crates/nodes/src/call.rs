@@ -241,6 +241,12 @@ impl Call<'_> {
         here.map(|(_, data)| data).filter(|data| !matches!(data, Data::Nothing))
     }
 
+    /// Whether something is wired into it, and nothing comes: the object that it was is gone.
+    pub fn is_gone(&self, input: &str) -> bool {
+        let i = self.kind.inputs.iter().position(|s| *s.id == *input);
+        self.all(input).next().is_none() && self.inputs.iter().any(|(to, _)| Some(*to) == i)
+    }
+
     /// A value that is wired in, as this kind. A matrix is no number: only its rotation can be used as one.
     pub fn wired(&self, input: &str, kind: ValueKind) -> Option<Formula> {
         match self.all(input).next() {
