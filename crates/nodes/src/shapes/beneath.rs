@@ -132,7 +132,7 @@ fn beside<'f>(solid: &'f Shape, faces: &'f [Moved]) -> impl Iterator<Item = (&'f
     let up = move |face: &Moved| {
         let (axis, ends) = axis?;
         let up = dot(axis, face.rims.at.axes[2]);
-        (up > UP || up < -UP && ends == Ends::Through).then_some(up)
+        (up > UP || up < -UP && matches!(ends, Ends::Open([air, _]) if air > 0.0)).then_some(up)
     };
     faces.iter().filter(is_beside).map(move |face| (face, up(face)))
 }
@@ -193,8 +193,6 @@ fn beveled(shape: Arc<Shape>, by: &Arc<str>, all: &[&Bevel], faces: &[Moved]) ->
     let places: Vec<_> = edges.iter().map(|(_, e)| (&e.handle, e.on, e.rest)).collect();
     let mut made = twin.bevels(&places, want).all;
     made.iter_mut().for_each(|bevel| bevel.edge = edges[bevel.edge].0);
-    for (_, e) in &edges {}
-    for b in &made {}
     put_on(shape, by, solids(made, by))
 }
 
