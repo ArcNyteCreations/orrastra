@@ -1211,16 +1211,16 @@ fn told(engine: &Option<Buffer>) -> Result<Told> {
 }
 
 /// What one program does for every pixel in strips, when nobody knows yet how long it takes.
-struct Strips {
+pub(crate) struct Strips {
     size: [u32; 2],
     /// In milliseconds.
     work: f32,
-    from: u32,
+    pub from: u32,
     rows: u32,
 }
 
 impl Strips {
-    fn new(size: [u32; 2], work: f32) -> Strips {
+    pub fn new(size: [u32; 2], work: f32) -> Strips {
         Strips {
             size,
             work,
@@ -1231,7 +1231,7 @@ impl Strips {
 
     /// From which row on, and how many, in this work; and the groups of 8 by 8 pixels for that. No row is in two works. `took` is the time of
     /// an earlier one.
-    fn next(&mut self, took: Option<f32>) -> ([u32; 2], [u32; 3]) {
+    pub fn next(&mut self, took: Option<f32>) -> ([u32; 2], [u32; 3]) {
         let [width, high] = self.size;
         if let Some(took) = took {
             let rows = self.rows;
@@ -1274,7 +1274,7 @@ pub(crate) fn begun_beside<'a>(turns: &'a mut Turns, load: &mut Load) -> Result<
     Ok(work)
 }
 
-fn begun(turns: &mut Turns) -> Result<Work<'_>> {
+pub(crate) fn begun(turns: &mut Turns) -> Result<Work<'_>> {
     turns.begin(Duration::MAX)?.context("the graphics card did not finish")
 }
 

@@ -74,6 +74,14 @@ pub struct Plain {
     pub(crate) columns: Arc<[V3]>,
 }
 
+impl Plain {
+    /// Where its points and corners are. What columns say moves nothing.
+    pub(crate) fn same(&self, other: &Plain) -> bool {
+        (Arc::ptr_eq(&self.points, &other.points) || self.points == other.points)
+            && (Arc::ptr_eq(&self.corners, &other.corners) || self.corners == other.corners)
+    }
+}
+
 impl Kind {
     /// What it is made of, unless it is marched.
     fn plain(&self) -> Option<&Plain> {
