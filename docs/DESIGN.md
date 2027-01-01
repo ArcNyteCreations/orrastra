@@ -826,6 +826,9 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **A rim is as wide everywhere** (`Rims::moved`): sides are moved along themselves, short ones go, and all stop before lines would cross.
 - **No skin is left and no gap** where walls would lie right in each other. What is pulled out begins as far under the face as its rounding goes. What is pushed in begins over the face, and where the part ends beside it goes out over that edge, as far and as deep as nothing else is there. Holes in the face go on: a pocket as a pocket, a block from its top, and of pockets with several floors in one those over the new face go down with it.
 - **Faces that go together** have no rim between them, and each grows into the corner between them. At a sharp angle each ends where the other one does.
+- **An edge of a box that goes alone** makes a drawn outline of the box, in the same node and with the same names of its sides (`Solid::draw` in `pull.rs`). `along` says which of its own axes the outline is pulled along, so the axes themselves stay, and all that hangs on a side stays too.
+- **Offset and tilt are one step as well** (`nodes/shapes/move_faces.rs`, node `move_faces`): a distance, two angles about the face's own axes, and the line that stays. What lies over the new plane is cut off, what lies under it is filled in, both only as far as the walls beside the face carry on, and the new planes of faces that go too. So slanted walls stay slanted and holes stay open. All of it goes by one plane, which gives the new face its name.
+- **With faces picked, keys for objects mean the faces:** *G* pulls, *R* tilts, *Alt+S* moves them out or in, *I* insets.
 - **A face drawn from a round wall is made of many short sides**, each turning less than half a degree, so that no edge shows; a full circle stays one. A sliver of a round wall that only just comes through a side can be left out.
 
 ## Brushes and strokes

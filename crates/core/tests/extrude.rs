@@ -232,6 +232,16 @@ fn faces_move_and_tilt_as_they_are() {
             }
         }
     }
+    // held beside its middle, tilted, and on from there
+    let mut edit = cube([1.0; 3], &["+z"]);
+    let mut parts = edit.state.parts.to_vec();
+    (parts[0].rest, parts[0].at) = ([0.35, -0.35, 0.5], [0.35, -0.35, 0.5]);
+    edit.state.parts = parts.into();
+    go(&mut edit, "tilt_faces", &[("tilt_y", 12.0.into())]).unwrap();
+    here(&edit);
+    go(&mut edit, "offset_faces", &[("distance", 0.2.into())]).unwrap();
+    here(&edit);
+
     let mut edit = cube([1.0, 1.0, 4.0], &["+z"]);
     let why = go(&mut edit, "tilt_faces", &[("tilt_x", 9.0.into())]).unwrap_err();
     assert!(why.to_string().contains("Apply > Scale"), "{why}");

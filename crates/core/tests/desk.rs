@@ -317,6 +317,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("cut", args([])),
         ("extrude", args([("parts", top()), ("distance", 0.25.into())])),
         ("inset_faces", args([("parts", top()), ("width", 0.1.into())])),
+        ("offset_faces", args([("parts", top()), ("distance", 0.1.into())])),
+        ("tilt_faces", args([("parts", top()), ("tilt_x", 5.0.into())])),
         ("clear_location", args([])),
         ("clear_rotation", args([])),
         ("clear_scale", args([])),
