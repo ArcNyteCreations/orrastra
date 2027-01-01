@@ -764,7 +764,7 @@ impl Tracer {
         let mut strips = Strips::new(size, self.limits.work);
         while strips.from < size[1] {
             let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-            let (rows, groups) = strips.next(&work, "glance");
+            let (rows, groups) = strips.next(took(&work, "glance"));
             work.part("glance");
             let mut told = told(&self.engine)?;
             told.rows = rows;
@@ -1037,7 +1037,7 @@ impl Tracer {
                     return Ok(None);
                 }
                 let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-                let (rows, groups) = strips.next(&work, "learn");
+                let (rows, groups) = strips.next(took(&work, "learn"));
                 work.part("learn");
                 work.compute(
                     learn,
@@ -1229,14 +1229,15 @@ impl Strips {
         }
     }
 
-    /// From which row on, and how many, in this work; and the groups of 8 by 8 pixels for that. `name` is what it was called in those before.
-    fn next(&mut self, work: &Work, name: &str) -> ([u32; 2], [u32; 3]) {
+    /// From which row on, and how many, in this work; and the groups of 8 by 8 pixels for that. No row is in two works. `took` is the time of
+    /// an earlier one.
+    fn next(&mut self, took: Option<f32>) -> ([u32; 2], [u32; 3]) {
         let [width, high] = self.size;
-        if let Some(took) = took(work, name) {
+        if let Some(took) = took {
             let rows = self.rows;
             self.rows = if took < self.work / 3.0 { rows * 2 } else { rows };
             self.rows = if took > self.work { rows / 2 } else { self.rows };
-            self.rows = self.rows.clamp(8, (GLANCES / width / 8 * 8).max(8));
+            self.rows = (self.rows / 8 * 8).clamp(8, (GLANCES / width / 8 * 8).max(8));
         }
         let rows = [self.from, self.rows];
         let groups = [width.div_ceil(8), self.rows.min(high - self.from).div_ceil(8), 1];
@@ -1282,4 +1283,24 @@ pub(crate) fn took(work: &Work, name: &str) -> Option<f32> {
     let mut all = work.times().iter().filter(|t| t.0 == name).map(|t| t.1).peekable();
     all.peek()?;
     Some(all.sum())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Strips;
+
+    /// What `learn` adds up would count twice in a row that two works have.
+    #[test]
+    fn strips_have_every_row_once() {
+        for size in [[1280, 720], [1920, 1080], [3840, 2160]] {
+            let (mut strips, mut from) = (Strips::new(size, 10.0), 0);
+            // quick until the strips are as large as they get, then too slow
+            while from < size[1] {
+                let took = if from < 400 { 1.0 } else { 20.0 };
+                let (rows, groups) = strips.next(Some(took));
+                assert_eq!(rows[0], from);
+                from += groups[1] * 8;
+            }
+        }
+    }
 }
