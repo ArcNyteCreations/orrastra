@@ -43,7 +43,7 @@ pub struct Stands<'a> {
 struct Ways {
     of: Arc<Gauge>,
     routes: Vec<Arc<Route>>,
-    sides: Vec<u32>,
+    sides: Vec<Vec<u32>>,
 }
 
 impl Stands<'_> {
@@ -68,8 +68,8 @@ impl Stands<'_> {
         let find = Finder::new(&ways.of, 1e-6);
         let mut best: Option<(f64, Stand)> = None;
         for route in &ways.routes {
-            for side in &ways.sides {
-                if let Some(found) = find.stand(route, *side, rest, near) {
+            for side in ways.of.leaf(route).meant(&ways.sides, rest) {
+                if let Some(found) = find.stand(route, side, rest, near) {
                     let far = long(sub(found.at, near));
                     if best.as_ref().is_none_or(|(least, _)| far < *least) {
                         best = Some((far, found));

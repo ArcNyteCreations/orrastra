@@ -515,7 +515,14 @@ impl Inside {
         if fixed
             || matches!(
                 s.kind,
-                Kind::Text | Kind::Drawn(_) | Kind::Switches | Kind::Object | Kind::Parts | Kind::Strokes | Kind::Made
+                Kind::Text
+                    | Kind::Drawn(_)
+                    | Kind::Switches
+                    | Kind::Object
+                    | Kind::Parts
+                    | Kind::Strokes
+                    | Kind::Cage
+                    | Kind::Made
             )
         {
             return None;

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
-    Bend, Change, Contour, Deform, Ends, Gauge, Heights, Operation, Pattern, Profile, Pulled, Relief, Seam, SeamKind,
-    Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Within, add, cross, scale, sub, unit,
+    Bend, Cage, Change, Contour, Deform, Ends, Gauge, Heights, Operation, Pattern, Profile, Pulled, Relief, Seam,
+    SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Within, add, cross, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -102,6 +102,7 @@ impl Dice {
                 flat: self.of(2) == 0,
                 outside: self.of(2) == 0,
             },
+            10 => ShapeKind::Cage(Arc::new(self.cage([a, b, c], at))),
             _ => {
                 let outline = match self.of(4) {
                     0 => Contour::Circle,
@@ -128,6 +129,26 @@ impl Dice {
                 })
             }
         })
+    }
+
+    /// A box with some corners pulled anywhere, often through its other side.
+    pub fn cage(&mut self, half: P3, at: P3) -> Cage {
+        let (mut points, mut faces) = Cage::block(half, at);
+        // often from one line of a grid to another, so that faces lie in one plane and edges on each other
+        let grid = self.of(2) == 0;
+        for _ in 0..1 + self.of(4) {
+            let i = self.of(8) as usize;
+            points[i].at = add(points[i].at, self.place(1.5));
+        }
+        if grid {
+            points
+                .iter_mut()
+                .for_each(|p| p.at = p.at.map(|x| (2.0 * x).round() / 2.0));
+        }
+        for face in &mut faces {
+            face.fold(&points, self.of(2) == 0);
+        }
+        Cage::new(points, faces)
     }
 
     /// Along a line that can turn any way at each stop.

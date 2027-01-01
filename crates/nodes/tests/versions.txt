@@ -9,6 +9,7 @@ bundle_join 1 af6a069910cd9036
 bundle_names 1 3306bdb1acbb9f6a
 bundle_put 1 af6a069910cd9036
 bundle_take 1 562d46a787825a29
+cage 2 81f5e63300c05bd1
 camera_body 1 b621ceeaf7c6a581
 camera_focus 1 8ad9b8011d618bbd
 camera_impact 1 8dcd4c1fc5344b2a

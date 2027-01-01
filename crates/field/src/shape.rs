@@ -2,6 +2,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use crate::cage::Cage;
 use crate::deform::Deform;
 use crate::gauge::{Face, Gauge};
 use crate::handles::{Rims, Twin};
@@ -50,6 +51,7 @@ pub enum ShapeKind {
         degrees: [f64; 3],
         size: [f64; 2],
     },
+    Cage(Arc<Cage>),
     Placed(Spot, Arc<Shape>),
     /// All of `b`, one after the other.
     Joined {

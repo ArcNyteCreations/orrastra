@@ -46,7 +46,7 @@ public static const bool THERE_ARE_PIECES = false;
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
-    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15;
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, FACET = 17;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
@@ -552,6 +552,36 @@ public bool is_past(Step* s, uint how, float3 p, float d, float far)
     return THERE_ARE_PIECES && kind_of(s) == SHEETS && (how == UNION || how == NEAREST) && seam_of(s) == SHARP && length(own(s, p)) - s.f - d > far;
 }
 
+// Whether a triangle counts as its whole plane: beside a place on the surface, where it only says which way that faces. Else the line between
+// two triangles of one flat face would show.
+static bool on_planes = false;
+
+// A triangle of a cage. Past its border the nearest place is on a side or a corner, and what faces there says which way is out.
+float facet(Recipe* r, Step* s, float3 l)
+{
+    float2 corners[3] = { float2(s.f, s.g), float2(s.b, s.c), float2(s.d, s.e) };
+    float3 off = float3(0.0, 0.0, l.z - s.h);
+    if (on_planes) return off.z;
+    float least = FAR;
+    uint out_ = 0;
+    bool past = false;
+    for (uint i = 0; i < 3; i++)
+    {
+        uint next = i == 2 ? 0 : i + 1;
+        float2 to = corners[next] - corners[i], q = l.xy - corners[i];
+        past = past || to.x * q.y < to.y * q.x;
+        float on = dot(q, to) / dot(to, to);
+        q -= to * saturate(on);
+        float far = dot(q, q);
+        if (far >= least) continue;
+        least = far;
+        off.xy = q;
+        out_ = on <= 0.0 ? 3 + i : on >= 1.0 ? 3 + next : i;
+    }
+    if (!past) return off.z;
+    return dot(off, r.data[uint(s.a) + out_].xyz) < 0.0 ? -length(off) : length(off);
+}
+
 // How far a place is from a solid, below 0 inside.
 public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
 {
@@ -579,6 +609,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
             return to_smooth(r, r.lists, 1, uint((uint64_t(s) - uint64_t(r.steps)) / sizeof(Step)), p, false, owner);
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
+        case FACET: return facet(r, s, l);
         default: return lattice(s, kind, l);
     }
 }
@@ -667,7 +698,7 @@ public Value joined(Step* s, uint how, Value a, Value b, out bool takes)
         float v = (1.0 - s.a) * a.v + s.a * b.v - s.b;
         return sure(v, 0.0, max((1.0 - s.a) * a.grows + s.a * b.grows, 1.0), jump, (1.0 - s.a) * low_a + s.a * low_b - s.b);
     }
-    if (THERE_ARE_PIECES && how == NEAREST)
+    if (how == NEAREST)
     {
         takes = abs(b.v) < abs(a.v);
         if (takes) a = b;
@@ -1407,6 +1438,12 @@ Value simple(Recipe* r, uint first, uint many, float3 p, out uint owner)
         else
         {
             if (how == SUBTRACT) one = opposite(one);
+            if (how == NEAREST)
+            {
+                takes = abs(one.v) < abs(now.v);
+                if (takes) { now = one; owner = i; }
+                continue;
+            }
             bool adds = how == UNION;
             takes = adds ? one.v < now.v : one.v > now.v;
             if (takes) now.v = one.v;
@@ -1540,7 +1577,12 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
                 b = to_smooth(r, r.lists + first + k, steps, i, p, !notes, owner);
                 k += steps - 1;
             }
-            else b = solid<DEEP != 1>(r, s, p);
+            else
+            {
+                on_planes = !asks;
+                b = solid<DEEP != 1>(r, s, p);
+                on_planes = false;
+            }
             if (how == BEGINS)
             {
                 if (!SOLIDS && k + 1 > steps && up < UP) aside[up] = now;
@@ -1549,7 +1591,7 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
                 continue;
             }
             if (how == BETWEEN) { now = (1.0 - s.a) * a + s.a * b - s.b; continue; }
-            if (THERE_ARE_PIECES && how == NEAREST)
+            if (how == NEAREST)
             {
                 if (asks) second = abs(b) < abs(a);
                 now = second ? b : a;

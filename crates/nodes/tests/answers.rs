@@ -196,8 +196,9 @@ fn nodes_answer_as_the_old_app() {
         _ => None,
     }));
     // cut.rs, extrude.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
-    // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, and crates/core/tests/lights.rs at lights
+    // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, crates/core/tests/lights.rs at lights and pull.rs there at cages
     let others = [
+        "cage",
         "cut",
         "extrude_faces",
         "move_faces",

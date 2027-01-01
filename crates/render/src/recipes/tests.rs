@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use orrastra_field::{
-    Change, Deform, Gauge, Operation, Pattern, Seam, SeamKind, Shape, ShapeKind, Spot, add, scale, sub, unit,
+    Change, Deform, Gauge, Operation, Pattern, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, add, scale, sub, unit,
 };
 
 use super::*;
@@ -639,6 +639,43 @@ fn smooth_surfaces_are_met() {
     }
     let mut bench = Bench::new();
     let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut dice);
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// Cages of chance, many of which go through themselves, alone and where they meet others.
+#[test]
+fn cages_are_met() {
+    let mut dice = Dice(31);
+    let mut shapes: Vec<Arc<Shape>> = vec![];
+    for i in 0..60 {
+        let half = [0; 3].map(|_| dice.roll(0.3, 1.0));
+        let cage = dice::shape(ShapeKind::Cage(Arc::new(dice.cage(half, [0.0; 3]))));
+        let (other, kind) = (dice.place(0.5), [SeamKind::Sharp, SeamKind::Round][i / 2 % 2]);
+        let other = dice::shape(ShapeKind::Pulled(Pulled {
+            at: other,
+            ..dice::block([0.2, 0.3, 1.5])
+        }));
+        let (a, b, how) = match i % 5 {
+            0 => (cage, other, Operation::Subtract),
+            1 => (other, cage, Operation::Subtract),
+            2 => (cage, other, Operation::Intersect),
+            _ => {
+                shapes.push(cage);
+                continue;
+            }
+        };
+        let (size, steps) = (0.05, 0);
+        let seam = Seam { kind, size, steps };
+        shapes.push(dice::shape(ShapeKind::Joined {
+            a,
+            b: vec![b],
+            how,
+            seam,
+        }));
+    }
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &shapes, 300, &mut dice);
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
     assert_eq!(bench.card.mistakes(), 0);
 }

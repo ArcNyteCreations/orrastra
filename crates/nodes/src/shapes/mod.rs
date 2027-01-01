@@ -2,6 +2,7 @@
 //! Nodes that make shapes. Most only add their step and work nothing out.
 
 mod between;
+pub(crate) mod cage;
 mod curves;
 mod cut;
 mod deforms;
@@ -107,6 +108,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ],
         ..rows("text_shape", text::shape)
     },
+    quick("cage", cage::cage),
     quick("field_array", array),
     quick("field_boolean", boolean),
     quick("field_box", |call| {
