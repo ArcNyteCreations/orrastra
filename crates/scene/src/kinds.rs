@@ -69,6 +69,8 @@ pub enum Kind {
     Drawn(DrawnAs),
     /// Another object, by its id. Empty for none.
     Object,
+    /// A collection, the same way.
+    Collection,
     /// Points, edges and faces of a shape by their lasting names, as a list. Or a map of such lists, for what has many things that
     /// hang on them.
     Parts,
@@ -135,7 +137,7 @@ impl Setting {
                 let fits = all.is_some_and(|l| l.iter().all(|v| matches!(v, Value::Bool(_))));
                 (!fits).then(|| format!("{} takes a list of on and off", self.name))
             }
-            Kind::Text | Kind::Drawn(_) | Kind::Object => {
+            Kind::Text | Kind::Drawn(_) | Kind::Object | Kind::Collection => {
                 value.text().is_none().then(|| format!("{} takes text", self.name))
             }
             Kind::Parts => {
@@ -363,6 +365,10 @@ pub fn read_setting(id: &Name, m: &Map) -> Option<Setting> {
         Kind::Switch
     } else if yes("text") {
         Kind::Text
+    } else if yes("object") {
+        Kind::Object
+    } else if yes("collection") {
+        Kind::Collection
     } else if yes("parts") {
         Kind::Parts
     } else if yes("strokes") {

@@ -151,7 +151,13 @@ pub(super) fn copy(
 /// These objects as a piece. One whose parent stays behind goes from it and stays in its place.
 pub(super) fn of(state: &State, objects: &[Name], collections: &[Name]) -> Result<Scene> {
     let mut edit = Edit::new(state.clone());
+    // with what they are cut with, or there would be no hole
+    let cutters = super::tied::cutters_of(&state.scene, objects);
+    let objects = &[objects, &cutters].concat()[..];
+    edit.begin(&orrastra_scene::new_id(super::chance()))?;
+    super::tied::each_apart(&mut edit, |c| !collections.contains(c))?;
     let all: std::collections::HashSet<&Name> = objects.iter().collect();
+    super::tied::let_go(&mut edit, |id| !all.contains(id))?;
     for id in objects {
         let object = edit.state.scene.objects().get(id);
         if object.and_then(|o| o.parent()).is_some_and(|p| !all.contains(p)) {

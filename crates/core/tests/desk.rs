@@ -425,6 +425,21 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("remove_rulers", args([])),
         ("unlock_all", args([])),
+        ("add_cube", args([("new", TIED.into())])),
+        ("select", objects("Torus")),
+        ("cut_with", args([("objects", format!("{TIED},Torus").as_str().into())])),
+        ("select", objects("Torus")),
+        ("swap_cutter", args([])),
+        ("swap_cutter", args([])),
+        ("untie", args([])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("join_with", args([("cutters", "solid".into())])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("keep_inside", args([("cutters", "hidden".into())])),
+        ("untie", args([])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("slice_with", args([])),
+        ("delete", objects(&format!("{TIED},Torus Piece"))),
         ("select", objects("Cone,Torus")),
         ("join", args([])),
         ("separate_joined", args([])),
@@ -727,6 +742,7 @@ const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
+const TIED: &str = "~000000000000000000000c0001";
 const LOW: &str = "~000000000000000000000f0000";
 const HIGH: &str = "~00000000000000000000100000";
 const TILT: &str = "~00000000000000000000110000";
