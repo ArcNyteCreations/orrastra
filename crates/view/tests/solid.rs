@@ -9,7 +9,7 @@ use orrastra_core::{Camera, Desk};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Results;
 use orrastra_render::{Limits, Pane, Tracer};
-use orrastra_scene::{Name, Object, Scene, Wire};
+use orrastra_scene::{Material, Name, Object, SURFACE, Scene, Wire, matter};
 use orrastra_view::{Parts, Viewer};
 use stage::{made, pixels, seen, shape};
 
@@ -126,4 +126,81 @@ fn what_is_picked_wins_in_the_face_of_another() {
     let other = tied.iter().zip(&before).filter(|(a, b)| a != b).count();
     assert!(line > 200, "{line}");
     assert!(other < line / 10, "{other} pixels of {line} are others");
+}
+
+/// By material a shape has the one color of what it is made of, whoever says it: its own material, the node that gives that one's surface, the
+/// shape itself, or the scene for all. Where a picture or a pattern gives the color it is gray.
+#[test]
+fn shapes_have_the_color_of_their_material() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let mut scene = Scene::new();
+    scene.set_node("box", shape("field_box", "{}"));
+    scene.set_node("steel", shape("field_material", r#"{"material": "steel"}"#));
+    scene.add_wire(Wire::new("box", "field", "steel", "field"));
+    scene.set_node("red", shape("look_surface", r#"{"colour": [0.8, 0.1, 0.05]}"#));
+    scene.set_node("pattern", shape("look_surface", r#"{"colour": [0.8, 0.1, 0.05]}"#));
+    scene.set_node("spots", shape("value_noise", "{}"));
+    scene.add_wire(Wire::new("spots", "value", "pattern", "colour"));
+    for (id, of, node) in [
+        ("gold", "gold", None),
+        ("oak", "oak", None),
+        ("noded", "plastic", Some("red.shader")),
+        ("spotted", "plastic", Some("pattern.shader")),
+    ] {
+        let mut material = Material::new(id, matter(of).unwrap());
+        material.feed(SURFACE, node.and_then(|n: &str| n.split_once('.')));
+        scene.set_material(id, Some(material));
+    }
+    scene.set_default_material(Some("oak"));
+    let color = |id: &str| matter(id).unwrap().color().map(|x| x as f32);
+    let wanted = [
+        ("box", Some("gold"), color("gold")),
+        ("steel", None, color("steel")),
+        ("box", None, color("oak")),
+        ("box", Some("noded"), [0.8, 0.1, 0.05]),
+        ("box", Some("spotted"), [0.62, 0.62, 0.63]),
+    ];
+    for (i, (node, material, _)) in wanted.iter().enumerate() {
+        let name = format!("t{i}");
+        let mut object = Object::new(&name, Some(node));
+        object.set("location", [(i as f64 - 2.0) * 2.0, 0.0, 0.0].into());
+        object.set("material", material.map_or(orrastra_scene::Value::Null, |m| m.into()));
+        scene.set_object(&name, object);
+    }
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let hidden = Arc::new(std::collections::HashSet::new());
+    let of = (scene, hidden.clone());
+    let parts = stage::in_a_job(&desk, move |bench| parts.plainly(&of.0, &[of.1], bench));
+    let mut camera = Camera {
+        target: [0.0; 3],
+        distance: 2.0,
+        flat: true,
+        ..Camera::FIRST
+    };
+    camera.from(-90.0, 0.0);
+    let mut shown = seen(&parts, &camera);
+    (shown.colors, shown.by_material) = (true, true);
+    let size = [800, 100];
+    let (mut pane, into) = (
+        Pane::new(&card, size).unwrap(),
+        Image::new(&card, size, Format::Color).unwrap(),
+    );
+    let subject = parts.plain.get(&(hidden, false)).unwrap();
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    tracer.plain(&mut pane, &shown.plainly(subject), None, &into).unwrap();
+    let dots = into.read(&mut turns).unwrap();
+    // the middle of each, from left to right
+    let row: Vec<&[u8]> = dots.chunks(4).skip(50 * 800).take(800).collect();
+    let things = row.chunk_by(|a, b| (*a == row[0]) == (*b == row[0]));
+    let middles: Vec<_> = things.filter(|t| t[0] != row[0]).map(|t| t[t.len() / 2]).collect();
+    assert_eq!(middles.len(), wanted.len());
+    // all face the same way, so they get the same light: what the gray one shows of it
+    let light = (f32::from(middles[4][0]) / 255.0).powi(2) / 0.62;
+    for (i, (dot, (.., own))) in middles.iter().zip(&wanted).enumerate() {
+        let should = own.map(|x| (x * light).sqrt() * 255.0);
+        let near = (0..3).all(|k| (f32::from(dot[k]) - should[k]).abs() < 4.0);
+        assert!(near, "{i}: {dot:?} should be {should:?}");
+    }
+    assert_eq!(card.mistakes(), 0);
 }

@@ -554,9 +554,13 @@ public bool is_past(Step* s, uint how, float3 p, float d, float far)
     return THERE_ARE_PIECES && kind_of(s) == SHEETS && (how == UNION || how == NEAREST) && seam_of(s) == SHARP && length(own(s, p)) - s.f - d > far;
 }
 
+static const float APART = 0.02;
+
 // Whether a triangle counts as its whole plane: beside a place on the surface, where it only says which way that faces. Else the line between
 // two triangles of one flat face would show.
 static bool on_planes = false;
+// Whether the last triangle asked was so far from a place past its border that a side or a corner of it is what is near. Then that is round.
+static bool is_beside = false;
 
 // A triangle of a cage. Past its border the nearest place is on a side or a corner, and what faces there says which way is out.
 float facet(Recipe* r, Step* s, float3 l)
@@ -580,6 +584,7 @@ float facet(Recipe* r, Step* s, float3 l)
         off.xy = q;
         out_ = on <= 0.0 ? 3 + i : on >= 1.0 ? 3 + next : i;
     }
+    is_beside = past && dot(off, off) > 64.0 * APART * APART;
     if (!past) return off.z;
     return dot(off, r.data[uint(s.a) + out_].xyz) < 0.0 ? -length(off) : length(off);
 }
@@ -1548,7 +1553,7 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
 // for the first steps which it is, or goes by what was noted: `picks`, of which there are BITS.
 static const uint BITS = 64;
 
-float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, float3 p, bool notes, inout uint64_t picks)
+float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, float3 p, bool notes, inout uint64_t picks, inout uint64_t sides)
 {
     const bool SOLIDS = DEEP == 1;
     looks++;
@@ -1584,9 +1589,11 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
             }
             else
             {
-                on_planes = !asks;
+                on_planes = !asks && (sides & bit) == 0;
+                is_beside = false;
                 b = solid<DEEP != 1>(r, s, p);
                 on_planes = false;
+                if (notes && k < BITS && is_beside) sides |= bit;
             }
             if (how == BEGINS)
             {
@@ -1640,7 +1647,6 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
 
 // Four places around one, for how a value changes there.
 static const uint AROUND = 4;
-static const float APART = 0.02;
 
 float3 corner_of(uint i) { return float3(i == 0 || i == 3 ? 1 : -1, i == 2 || i == 3 ? 1 : -1, i == 1 || i == 3 ? 1 : -1); }
 
@@ -1657,7 +1663,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
 {
     Place c = place_at(r, p);
     if (c.many == 0) return -way;
-    uint64_t picks = 0;
+    uint64_t picks = 0, sides = 0;
     float3 all_ = 0.0;
     if (THERE_ARE_PIECES) to_sides = 2.0 * APART;
     near_step = NUMBER;
@@ -1668,8 +1674,8 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         float3 at = p + APART * beside;
         float v;
         // a list that is SIMPLE needs next to no memory for it
-        if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks);
-        else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks);
+        if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks, sides);
+        else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks, sides);
         all_ += beside * v;
     }
     if (THERE_ARE_PIECES) to_sides = 0.0;

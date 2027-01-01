@@ -614,11 +614,9 @@ impl Parts {
     }
 
     /// The same, with what the picture engine needs for plain views that leave these out. For jobs only, see [`Parts::subject`].
-    pub fn plainly(mut self, views: &[Arc<HashSet<Name>>], bench: &Bench) -> Result<Parts> {
+    pub fn plainly(mut self, scene: &Scene, views: &[Arc<HashSet<Name>>], bench: &Bench) -> Result<Parts> {
         let views: Vec<_> = views.iter().map(|hidden| (hidden.clone(), false)).collect();
-        let next = self
-            .plain
-            .next(&self, &Scene::new(), &Results::default(), &views, bench)?;
+        let next = self.plain.next(&self, scene, &Results::default(), &views, bench)?;
         self.plain = Arc::new(next);
         Ok(self)
     }

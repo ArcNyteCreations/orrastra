@@ -46,10 +46,10 @@ pub(crate) struct Picking {
     /// A click that is still being told apart from what is picked. Nothing more is done before it.
     pub telling: Option<Receiver<()>>,
     /// What is under the pointer, as it was found last, and what is being found.
-    under: Option<(Spot, Arc<[Found]>)>,
+    pub under: Option<(Spot, Arc<[Found]>)>,
     finds: Option<(Spot, Receiver<Vec<Found>>)>,
-    /// Where the button went down with nothing else held. A drag from there moves what is picked, when it is on that.
-    pressed: Option<Spot>,
+    /// Where the button went down with nothing else held. A drag from there takes along what it is on, if that is picked or lights up.
+    pub pressed: Option<Spot>,
     /// The last plain click, and how many things it went behind the first.
     pub deep: Option<(Spot, usize)>,
     /// What the list under the pointer shows.
@@ -126,7 +126,7 @@ impl Spot {
     }
 
     /// Whether a click here, after one there, goes on to what lies behind.
-    fn goes_on(&self, o: &Spot) -> bool {
+    pub fn goes_on(&self, o: &Spot) -> bool {
         self.same_place(o) && self.kinds == o.kinds
     }
 
@@ -648,7 +648,7 @@ impl Inside {
         if touch.pressed && ui.held(Button::Left) {
             self.grab.under_hand = self.picking.hover.clone();
             self.picking.start = Some(mouse);
-            let alone = !ui.input.ctrl && !ui.input.shift && self.look.tool.is_none();
+            let alone = !ui.input.ctrl && !ui.input.shift && self.look.tool.is_none_or(|t| t == SHAPE);
             self.picking.pressed = alone.then(|| self.spot(ui, view, mouse, parts));
             if let Some(spot) = self.picking.pressed.clone()
                 && !self.picking.under.as_ref().is_some_and(|(known, _)| known.same(&spot))
@@ -707,6 +707,9 @@ impl Inside {
             let Some(Ok(objects)) = objects else { return };
             self.on = objects;
             return self.begin_tool(ui, tool, Some(start));
+        }
+        if went && self.look.tool == Some(SHAPE) && self.look.outline.is_none() && self.hand.boxes.is_none() {
+            self.says_why_a_box(parts);
         }
         self.picking.by_ctrl &= ui.input.ctrl;
         let low = [start[0].min(mouse[0]), start[1].min(mouse[1])];

@@ -19,11 +19,14 @@ pub(super) fn cage(call: &Call) -> Result<Vec<Data>> {
 /// The points and faces of a free shape as a scene keeps them: `points` as `[x, y, z, "id"]`, and `faces` with an `id`, their `points` by
 /// id, and the same for their `flats` where they are folded.
 pub fn read_cage(value: &Value) -> Result<(Vec<CagePoint>, Vec<CageFace>)> {
-    let all = value.map().cloned().unwrap_or_default();
-    let list = |name: &str| all.get(name).and_then(Value::list).unwrap_or_default();
+    let all = value.map().context("This free shape has no points and faces")?;
+    let list = |name: &str| {
+        let list = all.get(name).and_then(Value::list);
+        list.with_context(|| format!("This free shape has no list of {name}"))
+    };
     let mut points = vec![];
     let mut places = HashMap::new();
-    for point in list("points") {
+    for point in list("points")? {
         let [x, y, z, id] = point.list().unwrap_or_default() else {
             return Err(anyhow!("A point of this free shape can't be read"));
         };
@@ -39,7 +42,7 @@ pub fn read_cage(value: &Value) -> Result<(Vec<CagePoint>, Vec<CageFace>)> {
     }
     let mut names = HashSet::new();
     let mut faces = vec![];
-    for face in list("faces") {
+    for face in list("faces")? {
         let id = face.map().and_then(|f| f.text("id"));
         let id = id.context("A face of this free shape has no id")?.clone();
         ensure!(
