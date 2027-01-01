@@ -157,6 +157,7 @@ pub(super) fn of(state: &State, objects: &[Name], collections: &[Name]) -> Resul
     edit.begin(&orrastra_scene::new_id(super::chance()))?;
     super::tied::each_apart(&mut edit, |c| !collections.contains(c))?;
     let all: std::collections::HashSet<&Name> = objects.iter().collect();
+    super::tied::let_go(&mut edit, |id| !all.contains(id))?;
     for id in objects {
         let object = edit.state.scene.objects().get(id);
         if object.and_then(|o| o.parent()).is_some_and(|p| !all.contains(p)) {

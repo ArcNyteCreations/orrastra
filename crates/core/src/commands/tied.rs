@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Matrix, Name, Node, Scene, Value, Wire};
+use orrastra_scene::{Matrix, Name, Node, OF_OBJECTS, Scene, Value, Wire};
 
 use super::nodes::STEP;
 use super::objects::{copy_shape, delete_unused, solid};
@@ -14,9 +14,6 @@ use super::{
     text,
 };
 use crate::{Edit, State};
-
-/// The step whose shape is that of other objects.
-const READER: &str = "object_shape";
 
 pub(super) fn list() -> Vec<Command> {
     let all = [
@@ -132,7 +129,7 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 fn is_reader(scene: &Scene, node: &str) -> bool {
-    scene.nodes().get(node).is_some_and(|n| *n.kind == *READER)
+    scene.nodes().get(node).is_some_and(|n| *n.kind == *OF_OBJECTS)
 }
 
 fn word<'a>(scene: &'a Scene, node: &str, setting: &str) -> &'a str {
@@ -173,7 +170,7 @@ fn goes_round(scene: &Scene, node: &Name) -> bool {
 
 /// Names a person or a script wrote into such a step become ids.
 pub(super) fn by_name(edit: &Edit, old: &Node, new: &mut Node) -> Result<()> {
-    if *new.kind != *READER {
+    if *new.kind != *OF_OBJECTS {
         return Ok(());
     }
     for (setting, find) in [
@@ -201,6 +198,26 @@ pub(super) fn ends(edit: &Edit, node: &Name) -> Result<()> {
         "What it would read is made with it, so it would go round in a circle"
     );
     Ok(())
+}
+
+/// Refuses what puts an object into a collection that is cut with a collection it is in. `was` is the scene before.
+pub(super) fn stays_open(edit: &Edit, was: &Scene) -> Result<()> {
+    let scene = &edit.state.scene;
+    let reads_many = |id: &&Name| !word(scene, id, "collection").is_empty();
+    let closed = scene.nodes_of_objects().filter(reads_many);
+    let closed = closed.filter(|id| goes_round(scene, id) && !goes_round(was, id));
+    if let Some(user) = closed.flat_map(|id| shown_by(scene, id)).next() {
+        bail!(
+            "{} is made with what is in this collection, so it can't be in it: it would go round in a circle",
+            edit.label(&user)
+        );
+    }
+    Ok(())
+}
+
+/// Whether one of these nodes reads other objects, which an asset can't take along.
+pub(super) fn has_reader(scene: &Scene, nodes: &[Name]) -> bool {
+    nodes.iter().any(|n| is_reader(scene, n))
 }
 
 /// What an object is cut with, in the order of the steps nearest first: objects, and what they are cut with in turn.
@@ -276,7 +293,7 @@ fn tie_to(edit: &mut Edit, main: &Name, others: &[Name], collection: Option<&Nam
     let readers: Vec<_> = readers.chain(collection.map(|c| ("collection", c))).collect();
     let mut made = vec![];
     for (i, (what, of)) in readers.into_iter().enumerate() {
-        let reader = edit.add_node(READER, [x, y + 140.0 * (i + 1) as f64])?;
+        let reader = edit.add_node(OF_OBJECTS, [x, y + 140.0 * (i + 1) as f64])?;
         edit.set(&reader, what, Value::Text(of.clone()))?;
         edit.set(&reader, "from", Value::Text(main.clone()))?;
         made.push(reader);
@@ -399,6 +416,7 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
         let node = copy_shape(edit, &node, &mut HashMap::new())?;
         made.push(places::put_shape(edit, &node, &out, &here.of(&there), &edit.label(id))?);
     }
+    let made = as_one(edit, reader, made)?;
     let goes: Vec<Wire> = edit.state.scene.wires_out(reader).map(|w| Wire::clone(w)).collect();
     for wire in &goes {
         edit.wires_into(&wire.to, |all| {
@@ -414,21 +432,34 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
     Ok(())
 }
 
-/// Before these objects go: what was seen from one of them gets another place to be seen from, or stays as it is now. What was made
+/// Several as the one shape a step gave, for a step that keeps what lies in all it is given.
+fn as_one(edit: &mut Edit, reader: &Name, all: Vec<(Name, Name)>) -> Result<Vec<(Name, Name)>> {
+    if all.len() < 2 {
+        return Ok(all);
+    }
+    let one = edit.add_node("field_boolean", edit.place(reader))?;
+    edit.set(&one, "mode", "union".into())?;
+    for (i, (node, out)) in all.iter().enumerate() {
+        edit.connect(node, out, &one, if i == 0 { "a" } else { "b" })?;
+    }
+    Ok(vec![(one, "field".into())])
+}
+
+/// Before some objects go, or stay behind: what was seen from one of them gets another place to be seen from, or stays as it is now. What was made
 /// with one goes on without, and that is said.
-pub(super) fn let_go(edit: &mut Edit, gone: &HashSet<&Name>) -> Result<()> {
+pub(super) fn let_go(edit: &mut Edit, gone: impl Fn(&Name) -> bool) -> Result<()> {
     let scene = &edit.state.scene;
-    let is_gone = |id: &str| gone.contains(&Name::from(id));
-    let readers = scene.nodes().iter().filter(|(_, n)| *n.kind == *READER);
-    let readers: Vec<Name> = readers
-        .map(|(id, _)| id.clone())
+    let is_gone = |id: &str| !id.is_empty() && gone(&Name::from(id));
+    let readers: Vec<Name> = scene
+        .nodes_of_objects()
         .filter(|id| is_gone(word(scene, id, "from")) || is_gone(word(scene, id, "object")))
+        .cloned()
         .collect();
     let (mut without, mut stays) = (vec![], vec![]);
     for reader in readers {
         let scene = &edit.state.scene;
         let mut users = shown_by(scene, &reader);
-        users.retain(|id| !gone.contains(id));
+        users.retain(|id| !gone(id));
         let Some(user) = users.first().cloned() else {
             continue; // it goes along, or nobody sees it
         };
@@ -436,7 +467,7 @@ pub(super) fn let_go(edit: &mut Edit, gone: &HashSet<&Name>) -> Result<()> {
             without.push(user.clone());
         }
         let from = Name::from(word(scene, &reader, "from"));
-        if gone.contains(&from) {
+        if is_gone(&from) {
             let place = edit.world(&from);
             match users.iter().find(|id| edit.world(id).same(&place, 1.0)) {
                 Some(other) => edit.set(&reader, "from", Value::Text(other.clone()))?,
@@ -499,8 +530,7 @@ pub(super) fn among(edit: &mut Edit, objects: &HashMap<Name, Name>, nodes: &Hash
 /// Before some collections go, or stay behind: what reads all in one reads each object of it instead.
 pub(super) fn each_apart(edit: &mut Edit, goes: impl Fn(&Name) -> bool) -> Result<()> {
     let scene = &edit.state.scene;
-    let readers = scene.nodes().iter().filter(|(_, n)| *n.kind == *READER);
-    let readers = readers.map(|(id, _)| id.clone());
+    let readers = scene.nodes_of_objects().cloned();
     let of = |id: &Name| Name::from(word(scene, id, "collection"));
     let readers: Vec<Name> = readers.filter(|id| !of(id).is_empty() && goes(&of(id))).collect();
     for reader in readers {
@@ -510,16 +540,24 @@ pub(super) fn each_apart(edit: &mut Edit, goes: impl Fn(&Name) -> bool) -> Resul
         let at = edit.place(&reader);
         edit.set(&reader, "collection", "".into())?;
         edit.set(&reader, "object", "".into())?;
+        let mut made = vec![];
         for (i, other) in read.into_iter().enumerate() {
             let mut one = reader.clone();
             if i > 0 {
-                one = edit.add_node(READER, [at[0], at[1] + 140.0 * i as f64])?;
+                one = edit.add_node(OF_OBJECTS, [at[0], at[1] + 140.0 * i as f64])?;
                 edit.set(&one, "from", Value::Text(from.clone()))?;
-                for wire in &to {
-                    edit.connect(&one, &wire.out, &wire.to, &wire.into)?;
-                }
             }
             edit.set(&one, "object", Value::Text(other))?;
+            made.push((one, Name::from("field")));
+        }
+        if made.len() > 1 {
+            let (one, out) = as_one(edit, &reader, made)?.remove(0);
+            for wire in &to {
+                edit.wires_into(&wire.to, |all| {
+                    let here = all.iter_mut().filter(|w| *w == wire);
+                    here.for_each(|w| *w = Wire::new(&one, &out, &wire.to, &wire.into));
+                });
+            }
         }
     }
     Ok(())

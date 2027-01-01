@@ -249,3 +249,119 @@ app.cut_with(objects="Cube", collection="Cutters")
             .any(|m| m.text.contains("Cube: cut or joined with what is deleted"))
     });
 }
+
+/// What lands in an empty scene when these are copied and pasted there.
+fn taken(scene: &Scene, objects: &str) -> Scene {
+    let desk = Desk::open(|| {});
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("from.orrun");
+    std::fs::write(&path, scene.write()).unwrap();
+    desk.begin_here(|d| d.open_now(&path).unwrap());
+    until(|| desk.now().scene.objects().len() == scene.objects().len());
+    desk.run("copy", [("objects", objects.into())]);
+    let mut copied = None;
+    until(|| {
+        copied = desk.take_copied();
+        copied.is_some()
+    });
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "paste", [("piece", copied.unwrap().piece.as_str().into())]);
+    edit.state.scene
+}
+
+/// What keeps all that lies in one of several keeps it also when these are taken apart.
+#[test]
+fn several_stay_as_one() {
+    for (command, label) in [("keep_inside", "Part"), ("slice_with", "Part Piece")] {
+        let mut edit = scene();
+        put(&mut edit, "Ball", [0.6, 0.0, 1.0]);
+        go(&mut edit, "duplicate", [("objects", "Ball".into())]);
+        put(&mut edit, "Ball.001", [-0.6, 0.0, 1.0]);
+        go(
+            &mut edit,
+            "group",
+            [("objects", "Ball,Ball.001".into()), ("label", "Balls".into())],
+        );
+        let given = [("objects", "Part".into()), ("collection", "Balls".into())];
+        go(&mut edit, command, given);
+        let holds = |scene: &Scene, how: &str| {
+            let at = [[0.6, 0.0, 0.9], [-0.6, 0.0, 0.9], [0.9, 0.9, -0.9]].map(|p| is_there(scene, label, p));
+            assert_eq!(at, [true, true, false], "{command} {how}");
+        };
+        holds(&edit.state.scene, "made");
+        holds(&taken(&edit.state.scene, label), "taken to another scene");
+        for (id, what) in [
+            ("untie", ("objects", label)),
+            ("delete_collection", ("collections", "Balls")),
+        ] {
+            let mut then = Edit::new(edit.state.clone());
+            go(&mut then, id, [(what.0, what.1.into())]);
+            holds(&then.state.scene, id);
+        }
+    }
+}
+
+/// A copy and a slice see the cutter from where the first part stands, which may stay behind.
+#[test]
+fn a_copy_alone_keeps_its_hole_in_another_scene() {
+    let mut edit = scene();
+    pick(&mut edit, "Ball,Part");
+    go(&mut edit, "slice_with", []);
+    go(&mut edit, "duplicate", [("objects", "Part".into())]);
+    for (label, hole) in [("Part", true), ("Part.001", true), ("Part Piece", false)] {
+        let there = taken(&edit.state.scene, label);
+        assert_eq!(is_there(&there, label, TOP), !hole, "{label}");
+        assert_eq!(is_there(&there, label, [0.9, 0.9, 0.9]), hole, "{label}");
+    }
+}
+
+/// Ids of the old app are plain words, and nothing but the setting says that they are ids.
+#[test]
+fn old_ids_are_renamed_with_the_rest() {
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {"nodes": {
+        "box": {"type": "field_box", "params": {"size": [2, 2, 2]}},
+        "round": {"type": "field_sphere", "params": {"radius": 0.5}}},
+        "objects": {"part": {"node": "box", "label": "Part"},
+        "ball": {"node": "round", "label": "Ball", "location": [0, 0, 1]}}}}"#;
+    let mut edit = Edit::new(State {
+        scene: Scene::read(old).unwrap(),
+        ..State::default()
+    });
+    pick(&mut edit, "Ball,Part");
+    go(&mut edit, "cut_with", []);
+    assert!(!is_there(&edit.state.scene, "Part", TOP));
+    assert!(!is_there(&taken(&edit.state.scene, "Part"), "Part", TOP));
+}
+
+/// Nothing is cut with itself, also not by way of a collection, and an asset can't take along what a step in it reads.
+#[test]
+fn what_can_not_be_is_refused() {
+    let mut edit = scene();
+    go(
+        &mut edit,
+        "group",
+        [("objects", "Ball".into()), ("label", "Cutters".into())],
+    );
+    go(
+        &mut edit,
+        "cut_with",
+        [("objects", "Part".into()), ("collection", "Cutters".into())],
+    );
+    go(&mut edit, "add_cube", []);
+    go(&mut edit, "rename", [("label", "Other".into())]);
+    // what is cut with the part can't cut it
+    pick(&mut edit, "Part,Other");
+    go(&mut edit, "cut_with", []);
+    let given = [("objects", "Other".into()), ("collection", "Cutters".into())];
+    assert!(refused(&edit, "move_to_collection", given).contains("circle"));
+
+    let scene = &edit.state.scene;
+    let node = scene.objects().get(&id(scene, "Part")).unwrap().node().unwrap();
+    let steps: Vec<Name> = scene.steps(node, 9);
+    go(
+        &mut edit,
+        "group_nodes",
+        [("nodes", Value::List(steps.into_iter().map(Value::Text).collect()))],
+    );
+    assert!(refused(&edit, "create_asset", [("name", "Part".into())]).contains("Stop Following Cutters"));
+}

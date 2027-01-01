@@ -437,6 +437,7 @@ fn with_sets(object: &Object, sets: Vec<Name>) -> Object {
 }
 
 fn put_in(edit: &mut Edit, all: &[Name], to: &str, leave: &Leave) -> Result<()> {
+    let was = edit.state.scene.clone();
     edit.change_objects(all, |object| {
         let one = |from: &Name| object.collections().any(|c| *c == **from);
         let stays = |c: &&str| match leave {
@@ -451,6 +452,7 @@ fn put_in(edit: &mut Edit, all: &[Name], to: &str, leave: &Leave) -> Result<()> 
         }
         Some(with_sets(object, sets))
     });
+    super::tied::stays_open(edit, &was)?;
     let hidden = edit.state.scene.collection_line(to).find(|(_, c)| !c.lets("view"));
     if let Some((id, _)) = hidden.map(|(id, c)| (id.clone(), c)) {
         edit.say(format!("{} is hidden, and what is in it too", label_of(edit, &id)));
@@ -560,11 +562,13 @@ fn move_collections(edit: &mut Edit, args: &Args) -> Result<()> {
     let these: HashSet<&Name> = all.iter().filter(alone).collect();
     let now = scene.collections().in_order().into_iter().map(|(id, _)| id);
     let now: Vec<Name> = now.filter(|id| these.contains(id)).cloned().collect();
+    let was = scene.clone();
     for id in &now {
         let mut one = edit.collection(id)?;
         one.set("parent", if inside.is_empty() { Value::Null } else { inside.into() });
         edit.put_collection(id, one);
     }
+    super::tied::stays_open(edit, &was)?;
     let there = stand_before(
         &edit.state.scene.collections().in_order(),
         |id| these.contains(id),

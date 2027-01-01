@@ -496,7 +496,7 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
         }
     }
     say_who_followed(edit, &gone);
-    super::tied::let_go(edit, &gone)?;
+    super::tied::let_go(edit, |id| gone.contains(id))?;
     for id in all {
         let object = edit.object(id)?;
         edit.remove_object(id);

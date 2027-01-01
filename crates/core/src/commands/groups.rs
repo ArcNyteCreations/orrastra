@@ -164,6 +164,10 @@ pub(super) fn list() -> Vec<Command> {
                     let group = given
                         .or_else(picked)
                         .ok_or_else(|| anyhow!("Put the nodes into a group first"))?;
+                    ensure!(
+                        !super::tied::has_reader(&e.state.scene, &e.state.scene.nodes_within(&group)),
+                        "It has a step that reads other objects, and an asset can't take those along. Use Stop Following Cutters first"
+                    );
                     let name = a.text("name").trim();
                     let words = name.to_lowercase();
                     let words = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
