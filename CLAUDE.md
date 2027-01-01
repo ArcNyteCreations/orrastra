@@ -104,6 +104,8 @@ To try the window without a screen: `ci/see-window.sh`.
 - One per finished feature, small fixes included. As many side by side as there are truly separate parts: one
   writer for each part of the code. In stage 2, [docs/STAGE2.md](docs/STAGE2.md) says who has which.
 - Run the three commands above, then push once. Don't merge `main` into a branch just to catch up.
+- Keep a pull request a draft while you still push: a draft is checked without the tests on Windows, in less than half the machine time. Mark it
+  as ready when you think it is done. Then all checks run, and only such a run counts for a merge.
 - **Nothing merges itself.** The author never merges. Fresh sessions review against [docs/REVIEW.md](docs/REVIEW.md), which
   says who merges and when. Answer every finding on the pull request.
 - Say in the pull request what a person can now do, how it was checked, and what is not done. Say which parts need the second
