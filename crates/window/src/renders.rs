@@ -25,6 +25,12 @@ impl Inside {
         self.desk.run("render_view", [("eye", eye.write())]);
     }
 
+    /// Whether one is at work or waits its turn.
+    pub(crate) fn is_rendering(&self) -> bool {
+        let all = self.desk.finals();
+        all.iter().any(|f| matches!(f.now.stage, Stage::Renders | Stage::Waits))
+    }
+
     /// In the bar at the bottom: the render that is at work or stands, with what can be done. Says whether there is anything.
     pub(crate) fn rendering_now(&mut self, ui: &mut Ui, left: &mut Rect) -> bool {
         let all = self.desk.finals();
@@ -50,7 +56,7 @@ impl Inside {
         if more > 0 {
             text += &format!("  {more} more in line");
         }
-        let r = left.left(ui.width(&text, Face::Plain, t::SMALL) + 20.0);
+        let r = left.left((ui.width(&text, Face::Plain, t::SMALL) + 20.0).min(left.w));
         let me = Id::of("rendering");
         let touch = ui.touch(me, r);
         ui.fill(

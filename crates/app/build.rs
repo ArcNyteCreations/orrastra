@@ -2,7 +2,7 @@
 fn main() {
     // for the picture engine without a card, as in crates/render/build.rs
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        println!("cargo::rustc-link-arg-bins=/STACK:8388608");
+        println!("cargo::rustc-link-arg-bins=/STACK:67108864");
     }
     println!("cargo::rerun-if-changed=build.rs");
 }

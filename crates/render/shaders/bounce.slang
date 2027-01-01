@@ -12,8 +12,10 @@ import shapes;
 import subject;
 import forms;
 import walk;
+import records;
 import material;
 import values;
+import probes;
 import light;
 import camera;
 import engine;
@@ -60,6 +62,7 @@ Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, float pick)
     spot.bounce = bounce;
     spot.history = history;
     spot.pick = pick;
+    spot.part = t.part;
     spot.met = met;
     spot.material = material_of(s, met);
     return spot;
@@ -110,7 +113,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     InterlockedAdd(e.counts.bounces, 1);
     float2 which = chance.two(turn, WHICH_LAMP);
     Spot spot = spot_of(s, a, { p.far, p.page, p.thing, p.box, p.step }, bounce, p.history, which.y);
-    Surface surface = surface_at(s, e.subject.materials, spot);
+    Surface surface = surface_at<true>(s, e.subject.materials, spot);
     if (gives_out)
     {
         Looks looks_ = given_of(surface, spot);
@@ -187,6 +190,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
 public void one_bounce<W : IWalk, L : ILamps>(Told told, uint i)
 {
     Engine* e = told.engine;
+    scene_there = &e.subject;
     seen_by = &e.view;
     if (i >= e.counts.bounce_many) return;
     uint path = e.ready[in_ring(e, e.counts.bounce_from + i)];
@@ -218,6 +222,7 @@ public void one_bounce<W : IWalk, L : ILamps>(Told told, uint i)
 public void one_glance<W : IWalk>(Told told, uint2 at)
 {
     Engine* e = told.engine;
+    scene_there = &e.subject;
     seen_by = &e.view;
     at.y += told.rows.x;
     if (any(at >= e.pixels.size)) return;
@@ -232,7 +237,7 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     if (met.thing != NONE)
     {
         Spot spot = spot_of(&s.shapes, a, met, 0, 0, pick_of(a, met));
-        Surface surface = surface_at(&s.shapes, e.subject.materials, spot);
+        Surface surface = surface_at<false>(&s.shapes, e.subject.materials, spot);
         Looks looks_ = given_of(surface, spot);
         light = glows(surface, spot) + (looks_.color + looks_.shine) * light * (0.4 + 0.2 * spot.up.z)
             + looks_.color * lights.sunlight * (max(dot(spot.up, lights.sun), 0.0) / PI);

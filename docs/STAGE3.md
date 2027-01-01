@@ -472,7 +472,7 @@ The material's record with its four parts (made of, look, finishes, layers), of 
 
 *A person can* build a material from nodes, with pictures, and every node Cycles has gives its answer here or says in words why not.
 
-The first half is built: [DESIGN.md](DESIGN.md), *Materials by nodes*. Still to come: pictures with color space, alpha, tiles and sequences; normal maps by a UV map; the nodes that send rays (Ambient Occlusion, Bevel, Raycast); Shader to RGB; displacement as a setting; color ramp and curve fields; the small preview and the views of one input.
+The nodes are built: [DESIGN.md](DESIGN.md), *Materials by nodes*. Still to come: color ramp and curve fields, saved colors and the eyedropper, the small preview, the views of one input and of impossible values, a studio light of the view's own, and a word about pictures that are too small.
 
 The old app's 27 `look_*` types are node types here. Most are one of Blender's under another name. Four are not, and are built as what they were in the old app: `look_cel` (shading in steps), `look_lines` (drawn outlines, from the ids, depth and facing the engine gives out), `look_room` (a room that is only painted behind a window) and `look_seen` (which kinds of ray see a thing). Saved colors and the eyedropper anywhere on the screen come here too.
 
@@ -495,7 +495,7 @@ The list, the tree and its refit, the table of what arrived, links, how each kin
 *Passes if* against a reference: 200 glowing recipes of odd form are within 1.5 times the grain of the same as meshes; behind the keyhole, equal samples give less grain than asking every lamp alike; a lamp switched on shows in the next picture; links hold on bounced paths; on the owner's PC, with leave, the hall of 2,000 lamps at 4K.
 
 It comes in steps, as other pieces wait for the first. **Built:** the list, the tree, and how a point, a spot, a sun and an area lamp in its forms are asked; zero and huge ones, and lamps touching or around what they light (E-032 but for the flag on a lamp inside a solid, which needs the scene's lamps of piece 9; E-033, L-027). Held to the same worked out by hand: 19 lamps each alone, and 1,500 of all kinds with three suns.
-**Still to come here:** lamps that a path runs into, so that mirrors show them; links; glowing meshes and recipes as lamps; the table of what arrived; a sky picture; a change of lamps alone without making the shapes ready again. The tree is built by the processor and not, as planned, on the card, and built anew instead of refitted: 3,000 lamps take 18 ms in a build that is not made quick. If glowing recipes with millions of cells need more, the plan's way is open.
+**Still to come here:** lamps that a path runs into, so that mirrors show them; links; glowing meshes and recipes as lamps; the table of what arrived; a sky picture; a change of lamps alone without making the shapes ready again; lamps other than suns in what a material asks of them (cel shading, Light Info), which comes with the scene's lamps of piece 9. The tree is built by the processor and not, as planned, on the card, and built anew instead of refitted: 3,000 lamps take 18 ms in a build that is not made quick. If glowing recipes with millions of cells need more, the plan's way is open.
 
 ### 9. Lamps and sky
 

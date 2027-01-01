@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use orrastra_geometry::{Evaluator, Formula, Line, Picture, RowMath, Source, ValueKind, What};
+use orrastra_geometry::{Evaluator, Formula, Line, Picture, Rays, RowMath, Source, ValueKind, What};
 
 use super::{LOOK_SLOTS, Packed, Relief, Slot};
 
@@ -40,11 +40,13 @@ enum Does {
     Heat = 15,
     Table = 16,
     Picture = 17,
+    Tiles = 18,
+    Rays = 19,
 }
 
 /// What a formula can read where a ray meets a surface: attributes by these names. Which number of `known` in shaders/values.slang each
 /// begins at, in fours, and how many it has.
-pub const KNOWN: [(&str, u32, ValueKind); 37] = [
+pub const KNOWN: [(&str, u32, ValueKind); 40] = [
     // in the world, in meters
     ("P", 0, ValueKind::Vector),
     // off the surface, on the side of the eye
@@ -90,7 +92,29 @@ pub const KNOWN: [(&str, u32, ValueKind); 37] = [
     ("cam_forward", 92, ValueKind::Vector),
     // the place as the camera has it, right, up and forward; and on the picture, 0 to 1
     ("cam_own", 96, ValueKind::Vector),
+    // the first lamp: the way to it, its light and whether it is a sun
+    ("lamp0_place", 104, ValueKind::Vector),
+    ("lamp0_colour", 108, ValueKind::Color),
+    ("lamp0_sun", 112, ValueKind::Number),
 ];
+/// What a form says at its corners itself, three numbers each: see [`super::Material::reads_columns`].
+const COLUMNS: u32 = 128;
+pub(crate) const COLUMNS_MOST: usize = 16;
+
+/// The name that such a one has in formulas.
+pub(crate) fn column(i: usize, is_way: bool) -> String {
+    let i = if is_way { i + COLUMNS_MOST } else { i };
+    format!("{COLUMN}{i}")
+}
+
+const COLUMN: &str = "sh_column_";
+
+/// Where the first number lies of what every surface has, or of a column.
+fn place_of(name: &str) -> Option<u32> {
+    let column = || name.strip_prefix(COLUMN)?.parse::<u32>().ok();
+    known(name).map(|k| k.1).or_else(|| Some(COLUMNS + 4 * column()?))
+}
+
 /// Two numbers and a 0.
 const WINDOW: (&str, u32, ValueKind) = ("cam_window", 100, ValueKind::Vector);
 
@@ -142,7 +166,7 @@ pub(crate) fn is_known(name: &str) -> bool {
 
 /// Of these, with everything that isn't known at a surface as its formula says for that.
 pub(crate) fn at_a_surface(all: &[Formula]) -> Evaluator {
-    Evaluator::new(&Formula::filled(all, given()), |name| known(name).is_some())
+    Evaluator::new(&Formula::filled(all, given()), |name| place_of(name).is_some())
 }
 
 /// What a step may cost, given the numbers it gets where they are the same everywhere.
@@ -163,6 +187,12 @@ fn cost(how: &RowMath, from: &[Source]) -> u64 {
         RowMath::VoronoiEdge(_) => 2 * layers(0) * cells(3, from.len() - 4),
         RowMath::VoronoiRadius => 2 * cells(3, from.len() - 1),
         RowMath::Gabor => 8 * cells(3, from.len() - 6),
+        RowMath::Tiles(tiles, ..) => 1 + tiles.held().all().len() as u64 / 4,
+        // what each looks into, beside the shapes themselves
+        RowMath::Rays(Rays::Open { rays, .. }) => 100 * u64::from(*rays),
+        RowMath::Rays(Rays::Rounded { rays }) => 200 * u64::from(*rays),
+        RowMath::Rays(Rays::Line { .. }) => 1600,
+        RowMath::Rays(_) => 100,
         _ => 1,
     }
 }
@@ -215,6 +245,7 @@ impl Constants {
             flags,
             parts,
             cost,
+            group: 0,
         }
     }
 }
@@ -258,8 +289,8 @@ impl Writer<'_> {
         let number = |x: f32| [Source::Number(x.to_bits())];
         match &line.what {
             What::Read { which, k, .. } => {
-                let known = all.attribute(*which).and_then(known).ok_or_else(whole_shape)?;
-                self.step(Does::Known, known.1 + *k as u32, to, &[], &[])
+                let known = all.attribute(*which).and_then(place_of).ok_or_else(whole_shape)?;
+                self.step(Does::Known, known + *k as u32, to, &[], &[])
             }
             // there is only this one place
             What::Place | What::Random => self.step(Does::One, 1, to, &number(0.0), &[]),
@@ -313,11 +344,35 @@ impl Writer<'_> {
                 let kind = *wrap as u32 | flag(*smooth, 4);
                 self.step(Does::Picture, kind, to, from, &[which])
             }
+            RowMath::Tiles(tiles, wrap, smooth) => {
+                let all = tiles.held().all();
+                let kind = *wrap as u32 | flag(*smooth, 4) | (all.len() as u32) << 3;
+                let which = all.iter().map(|(at, p)| at | self.constants.picture(p) << 8);
+                let which: Vec<u32> = which.collect();
+                self.step(Does::Tiles, kind, to, from, &which)
+            }
+            RowMath::Rays(rays) => {
+                let many = |n: u8| u32::from(n.min(127)) << 3;
+                let two = |a: bool, b: bool| flag(a, 1024) | flag(b, 2048);
+                give(
+                    Does::Rays,
+                    match *rays {
+                        Rays::Open { rays, inside, own } => many(rays) | two(inside, own),
+                        Rays::Rounded { rays } => 1 | many(rays),
+                        Rays::Ahead { own, asks_own } => 2 | two(own, asks_own),
+                        Rays::Lit { shine } => 3 | two(shine, false),
+                        Rays::Line { outline, together } => 4 | many(together) | two(outline, false),
+                    },
+                )
+            }
             RowMath::Stretch(_) | RowMath::PointRandom(_) | RowMath::PointNoise | RowMath::PointCurl => Err(
                 "This material uses the noise or the matrices of points, which work on shapes only. Store what they give as an attribute, \
                  or use a Noise Texture"
                     .into(),
             ),
+            RowMath::Grain(_) | RowMath::Spots(..) | RowMath::Drips(_) => {
+                Err("The picture engine can't draw the noise of paint yet, only points can use it. Use a Noise Texture for now".into())
+            }
         }
     }
 }

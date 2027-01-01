@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the card knows of the materials of all things (src/placed.rs sends it). What is done with it is in material.slang and values.slang.
+module records;
+import shapes;
+import formulas;
+
+public static const float PI = 3.14159265;
+
+// The chance of a way that is the only one, as in a mirror or through clear glass, or toward a lamp without size. `gives` answers nothing
+// for a way that only `goes_on` can find: no lamp that is asked shines along it, and what the path meets there counts whole.
+public static const float ONLY_WAY = 1.0e30;
+
+// Two ways to find the same light, one that took it with this chance and another that would have with that: the part that is counted here.
+public float weigh(float chance, float other) { return chance >= ONLY_WAY ? 1.0 : chance / max(chance + other, 1.0e-30); }
+
+// What a material is on the card.
+public struct Material
+{
+    public float* values;        // the look's numbers, then the constants and tables of its formulas
+    public uint* words;          // the formulas: see formulas.slang
+    public uint* open;           // only those that say how open it is
+    public Picture* pictures;
+    public uint words_many, open_many;
+    public uint flags;           // in the top half how many parts it has
+    public uint first;           // of its parts, which come after all the materials
+
+    public uint group, spare;    // which others count as one with it, for drawn lines
+
+    public uint parts() { return flags >> 16; }
+};
+
+// What the nodes of a material may ask of the object that a thing belongs to.
+public struct Object
+{
+    public float4 back[3];       // from the world, counted from the subject's middle, to the object's own space
+    public float4 rows[3];       // and from there to the world itself
+    public float3 low; public float index;       // the corner of its box, in its own space
+    public float3 size; public float random;
+    public float4 color;
+};
+
+// Whether materials here have formulas at all. Programs for pictures without any are made without what works them out, which is most of
+// their length: src/programs.rs.
+#ifdef FORMULAS
+public static const bool THERE_ARE_FORMULAS = true;
+#else
+public static const bool THERE_ARE_FORMULAS = false;
+#endif
+
+public static const uint OPEN_PBR = 1;
+public static const uint THIN = 2;
+public static const uint HIDDEN_BACK = 4;
+public static const uint OPEN_SHADOWS = 8;           // light may go straight through: a shadow ray that meets it has to ask
+public static const uint HIDDEN_BACK_SHADOWS = 16;
+public static const uint MIXED = 32;                 // not a look itself: its formulas say how much there is of each part
+public static const uint TOON = 64;                  // scattered light comes in steps, as in a drawing
+public static const uint TOON_SHINE = 128;           // the same around the way a mirror would send it
+public static const uint NO_REFLECTION = 256;        // clear, and all light goes through
+public static const uint BUMPS_AS_THEY_ARE = 1024;   // no softer edge between light and shade on them
+
+// What all materials share.
+public struct Materials
+{
+    public Material* all;
+    public float* tables;        // src/tables.rs
+    public Object* objects;
+};
+
+// Whether nothing gets through it, not even a shadow ray.
+public bool is_solid(Materials* all, uint material) { return (all.all[material].flags & (OPEN_SHADOWS | HIDDEN_BACK_SHADOWS)) == 0; }
+
+// The one place that knows whose material a hit has.
+public uint material_of(Shapes* s, Met met) { return s.things[met.thing].material; }

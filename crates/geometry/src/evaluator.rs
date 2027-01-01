@@ -98,7 +98,10 @@ impl Maker {
             return known.clone();
         }
         let (what, from) = id.clone();
-        let varies = matches!(what, What::Read { .. } | What::Place | What::Count | What::Random);
+        let varies = matches!(
+            what,
+            What::Read { .. } | What::Place | What::Count | What::Random | What::Row(RowMath::Rays(_))
+        );
         let line = Line {
             what,
             from,

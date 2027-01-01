@@ -32,7 +32,7 @@ pub mod trials;
 
 pub use camera::{Bend, Part, Projection, Ray, View};
 pub use lights::{Lamp, LampKind};
-pub use material::{KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};
+pub use material::{Column, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};
 pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};
 pub use renderer::{Follows, Heard, OnCard, Order, Renderer, Shown};

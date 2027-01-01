@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What gives light. A path asks one lamp at each surface, and gets the light of the sky and of lamps it runs into where it meets nothing.
-// So a lamp is found in two ways, and `weigh` in material.slang sees to it that they come to its light once. Only suns are found in both by
+// So a lamp is found in two ways, and `weigh` in records.slang sees to it that they come to its light once. Only suns are found in both by
 // now: a path goes past the others as if they were not there, and only who asks them gets their light.
 //
 // Which lamp is asked is in lamp_tree.slang, and how each kind is in lamps.slang.
 module light;
 import cost;
 import shapes;
-import material;
+import records;
 import lamps;
 import lamp_tree;
 
 public struct Lights
 {
-    public float3 sun; public float sun_wide;       // the strongest one, for a first look and for `LoneSun`: the way to it; 1 less the cosine of half the angle it is wide, never 0
+    public float3 sun; public float sun_wide;       // the strongest one, for a first look, for `LoneSun` and for what a material asks of a lamp: the way to it; 1 less the cosine of half the angle it is wide, never 0
     public float3 sunlight; public uint lamps_many; // what falls on a surface that faces it; 0: no sun
     public float3 sky; public uint suns_many;       // the same from everywhere
     public Lamp* lamps;                             // suns first

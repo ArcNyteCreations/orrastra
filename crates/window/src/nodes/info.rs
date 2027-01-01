@@ -332,6 +332,11 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
             1 => "One surface".into(),
             many => format!("{many} surfaces, mixed"),
         }),
+        Data::Texture(_) => brief("A texture for paint".into()),
+        Data::Layers(layers) => brief(match layers.0.len() {
+            1 => "One layer of paint".into(),
+            many => format!("{many} layers of paint"),
+        }),
         Data::Text(text) => {
             let first = text.lines().next().unwrap_or_default();
             let mut info = brief(format!("\"{first}\""));

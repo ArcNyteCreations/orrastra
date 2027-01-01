@@ -511,6 +511,7 @@ impl ApplicationHandler<What> for App {
             if open.again.take_if(|a| *a <= now).is_some() {
                 open.stale = true;
             }
+            open.stale |= open.has_left(now);
             // Only now: Windows says first where a window goes, and that it is maximized a moment later. Between the two it would
             // pass for a window that somebody made as big as the screen.
             if std::mem::take(&mut open.moves)
@@ -528,7 +529,7 @@ impl ApplicationHandler<What> for App {
             events.exit();
             return;
         }
-        let next = self.open.values().filter_map(|o| o.again).min();
+        let next = self.open.values().flat_map(|o| [o.again, o.looks]).flatten().min();
         events.set_control_flow(if self.open.values().any(Open::wants) {
             ControlFlow::Poll // one window's picture made another's old
         } else {

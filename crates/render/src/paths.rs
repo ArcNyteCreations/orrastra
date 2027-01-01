@@ -65,6 +65,9 @@ shared!(
         flags: u32,
         /// Of its parts.
         first: u32,
+        /// See [`crate::Material::group`].
+        group: u32,
+        spare: u32,
     }
 );
 
@@ -148,8 +151,9 @@ shared!(PlainOnCard {
     points: u64,
     corners: u64,
     boxes: u64,
+    columns: u64,
     boxes_many: u32,
-    spare: u32,
+    columns_many: u32,
 });
 
 shared!(ViewOnCard {

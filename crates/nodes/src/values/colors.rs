@@ -152,7 +152,7 @@ fn from_hsl(hsl: &Formula) -> Formula {
 }
 
 /// Two colors put together as Blender's Mix does it.
-pub(super) fn blend(mode: &str, a: &Formula, b: &Formula, t: &Formula) -> Result<Formula> {
+pub(crate) fn blend(mode: &str, a: &Formula, b: &Formula, t: &Formula) -> Result<Formula> {
     let left = 1.0 - t;
     let (zero, one) = (Formula::number(0.0), Formula::number(1.0));
     // with the hue, saturation or value of b
@@ -292,7 +292,7 @@ const GLOWING: [Glow; 7] = [
 ];
 
 /// The color of something hot, about as bright at every temperature.
-fn glowing(t: &Formula) -> Formula {
+pub(crate) fn glowing(t: &Formula) -> Formula {
     let mut made = Formula::vector([5.413294490189271, -0.20319390035873933, -0.0822535242887164]);
     for (from, r, g, b) in GLOWING {
         let warm = |[a, b, c]: [f64; 3]| a / t + b * t + c;

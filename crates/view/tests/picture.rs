@@ -1464,7 +1464,7 @@ fn things_go_to_the_engine_with_their_materials() {
     object.set("material", "gold".into());
     scene.set_object("mesh", object);
     let (parts, _) = made(&desk, &scene, &Parts::default());
-    let (subject, wrong) = parts.subject(&scene, &desk.engine().results("view")).unwrap();
+    let (subject, wrong) = stage::subject(&desk, &parts, &scene, &desk.engine().results("view"));
     assert_eq!(wrong, [""; 0]);
     let of = |object: &str| {
         let mut all: Vec<(f64, [f32; 3])> = vec![];
@@ -1512,7 +1512,8 @@ fn nodes_say_how_a_material_looks() {
     add("glass", "look_lobe", &[("kind", "glass".into())]);
     add("half", "look_mix", &[("factor", 0.25.into())]);
     add("place", "value_position", &[]);
-    add("later", "look_seen", &[]);
+    add("later", "look_seen", &[("shadow_catcher", true.into())]);
+    add("photo", "value_image", &[("image", "/not/there.png".into())]);
     for (from, out, to, into) in [("red", "shader", "half", "a"), ("glass", "shader", "half", "b")] {
         scene.add_wire(Wire::new(from, out, to, into));
     }
@@ -1538,6 +1539,7 @@ fn nodes_say_how_a_material_looks() {
     );
     give("gone", &[(SURFACE, "nowhere", "shader")]);
     give("not yet", &[(SURFACE, "later", "shader")]);
+    give("no picture", &[("principled.base_color", "photo", "colour")]);
     // the red one is inside of an asset
     let mut edit = Edit::new(State {
         scene,
@@ -1562,7 +1564,7 @@ fn nodes_say_how_a_material_looks() {
         }
         std::thread::sleep(Duration::from_millis(1));
     };
-    let (subject, wrong) = parts.subject(&scene, &results).unwrap();
+    let (subject, wrong) = stage::subject(&desk, &parts, &scene, &results);
     let of = |id: &str| {
         let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
         subject.materials[thing.unwrap().material as usize].clone()
@@ -1589,13 +1591,22 @@ fn nodes_say_how_a_material_looks() {
         panic!()
     };
     assert_eq!(gold.metallic, 1.0, "a node that is gone is as if nothing was wired");
-    assert_eq!(wrong.len(), 1, "{wrong:?}");
-    assert!(wrong[0].starts_with("not yet: "), "{wrong:?}");
+    let says = |id: &str, what: &str| {
+        wrong
+            .iter()
+            .any(|w| w.starts_with(&format!("{id}: ")) && w.contains(what))
+    };
+    assert_eq!(wrong.len(), 2, "{wrong:?}");
+    assert!(
+        says("not yet", "Shadow Catcher") && says("no picture", "/not/there.png is missing"),
+        "{wrong:?}"
+    );
+    assert_eq!(of("no picture").look, orrastra_render::Material::cannot().look, "pink");
 
     // formulas that are made once more are the same for the engine, and others are not
     let views = [Arc::default()];
-    let first = Subjects::default().next(&parts, &scene, &results, &views).unwrap();
-    let second = first.next(&parts, &scene, &results, &views).unwrap();
+    let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
+    let second = stage::next(&desk, &first, &parts, &scene, &results, &views);
     assert!(Arc::ptr_eq(
         first.get(&views[0]).unwrap(),
         second.get(&views[0]).unwrap()

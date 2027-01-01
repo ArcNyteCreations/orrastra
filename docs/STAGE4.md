@@ -693,6 +693,8 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 *Passes if* measures on chance solids agree with a formula to 1e-9 of their size; a check of a part of 500 steps runs beside the window and can be stopped.
 
+Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). To come: sizes of what is picked, typing a ruler's number, the check.
+
 ### 17. Brushes and strokes
 
 **Built:** the crate `strokes`, all that sculpting and paint stand on (DESIGN.md, *Brushes and strokes*). **Left:** the pen's pressure and tilt from Windows, and each move of the hand between two pictures; the ring on the surface, sizing by a drag, the settings with a strip to try them; brushes in the person's folder; pictures as tips; strokes in the scene file and the journal.
@@ -718,6 +720,8 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 *Passes if* a masked place does not change by a bit; a layer at strength 0 is the shape without it, at 1 the shape as sculpted; a made-even half is the other's mirror exactly.
 
 ### 20. Paint layers and rules
+
+**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers. **Left:** the object that carries its paint; the noise of paint on the card; measuring curvature, cracks, openness and thickness, which rules go by; strokes and paths as a layer; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the panel; test 6. No crate `paint` yet: it comes with the strokes.
 
 *A person can* stack layers of paint, pictures and rules such as edge wear, dust and drips, with masks, and change any of them later.
 

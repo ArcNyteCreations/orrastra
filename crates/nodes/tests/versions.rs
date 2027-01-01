@@ -6,8 +6,8 @@ mod works;
 
 use std::fmt::Write;
 
-use orrastra_geometry::Domain;
-use orrastra_nodes::{Data, codes};
+use orrastra_geometry::{Domain, Formula, ValueKind};
+use orrastra_nodes::{CHANNELS, Data, codes};
 use orrastra_scene::{Kind, Map, Name, Node, Scene, Value, kind};
 use orrastra_store::Sum;
 
@@ -74,6 +74,9 @@ fn answers(works: &Works, of: &str) -> String {
             [("direction", [1.0, 2.0, 3.0].into()), ("length", 9.0.into())],
         );
         node(&mut scene, "value", "value_position", []);
+        node(&mut scene, "mask", "mask_noise", []);
+        node(&mut scene, "texture", "tex_noise", [("high", [1.0, 0.5, 0.2].into())]);
+        node(&mut scene, "layers", "paint_fill", []);
         scene.set_node("it", Node::new(of, settings, [0.0; 2]));
         for input in &known.inputs {
             let out: Name = if *input.carries == *"value" {
@@ -93,17 +96,26 @@ fn answers(works: &Works, of: &str) -> String {
         writeln!(text, "{:?}", outcome.wrong).unwrap();
         // one that failed still has what the type before it made
         let made = outcome.data.iter().filter(|_| outcome.wrong.is_none());
+        let sum = |formula: &Formula| {
+            let made = line.set(&works.bench(), Domain::Point, &[("it", formula.clone())], None);
+            made.map(|made| Sum::of(&bytes(&made))).map_err(|e| e.to_string())
+        };
         for data in made.flat_map(|all| all.iter()) {
             match data {
                 Data::Geometry(geometry) => writeln!(text, "{:?}", Sum::of(&bytes(geometry))),
                 Data::Field(shape) => writeln!(text, "{shape:?}"),
-                Data::Value(formula) => {
-                    let made = line.set(&works.bench(), Domain::Point, &[("it", formula.clone())], None);
-                    writeln!(
-                        text,
-                        "{:?}",
-                        made.map(|made| Sum::of(&bytes(&made))).map_err(|e| e.to_string())
-                    )
+                Data::Value(formula) => writeln!(text, "{:?}", sum(formula)),
+                Data::Texture(t) => [&t.color, &t.glow, &t.number, &t.normal, &t.tangent]
+                    .into_iter()
+                    .try_for_each(|f| writeln!(text, "{:?}", sum(f))),
+                Data::Layers(layers) => {
+                    let under = CHANNELS.map(|channel| match channel {
+                        "albedo" | "emission" => Formula::fixed(&[0.5, 0.25, 0.1], ValueKind::Color),
+                        "normal" | "tangent" => Formula::vector([0.0, 0.6, 0.8]),
+                        _ => 0.5.into(),
+                    });
+                    let made = layers.over(&under);
+                    made.iter().flatten().try_for_each(|f| writeln!(text, "{:?}", sum(f)))
                 }
                 _ => Ok(()),
             }

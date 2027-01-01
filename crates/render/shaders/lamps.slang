@@ -2,7 +2,7 @@
 // The kinds of lamp, and how one is asked from a place (src/lights/mod.rs is the other half). The way to it is chosen evenly over what can be
 // seen of it from there, or over its area where that is as good: so a lamp that touches what it lights is no brighter than it is.
 module lamps;
-import material;
+import records;
 import shapes;
 
 // One entry a line, as in src/lights/mod.rs.
@@ -45,6 +45,9 @@ public float3 around(float3 z, float2 u, float less)
 }
 
 public float sun_chance(float wide) { return 1.0 / (2.0 * PI * wide); }
+
+// How much falls on what faces a sun.
+public float3 falls_from(Lamp* sun) { return sun.light * (PI * sun.half_x * (2.0 - sun.half_x)); }
 
 public bool in_sun(float3 sun, float wide, float3 to)
 {

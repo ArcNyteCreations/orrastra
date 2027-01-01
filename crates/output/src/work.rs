@@ -35,6 +35,8 @@ const LOOKS: Duration = Duration::from_millis(200);
 const HANDS: Duration = Duration::from_millis(20);
 /// Pictures that may wait for the disk. The next one has to wait then, or memory would run full.
 const IN_LINE: usize = 2;
+/// The card is opened in less when its programs were made before. The first render of a new version makes them, for seconds.
+const PATIENT: Duration = Duration::from_secs(1);
 /// The rays of a picture without perspective start so many meters before the place it is seen from.
 const FAR: f64 = 1000.0;
 /// After so many lost cards in a row it is no accident any more.
@@ -345,6 +347,14 @@ impl Work<'_> {
             }
             if let Some(opens) = opens.take() {
                 self.does("Opening the graphics card");
+                let began = Instant::now();
+                while !opens.is_finished() {
+                    if began.elapsed() > PATIENT {
+                        self.does("Getting the graphics card ready, which takes long only this once");
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 on_card = Some(opens.join().map_err(|_| anyhow!("Opening the graphics card broke"))??);
             }
             // the one after next would only take up memory
@@ -1097,7 +1107,7 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
     };
     drop(made); // the sums of a large picture are a gigabyte
     let folder = place.parent().unwrap_or(&place);
-    with_room(finals, one, says, folder, || picture.write(&place, &how))?;
+    with_room(finals, one, says, folder, || picture.write(&place, &one.id, &how))?;
     with_room(finals, one, says, finals.folder(), || finals.has_made(&one.id, frame))?;
     let mut says = lock(says);
     says.newest = Some(place);
