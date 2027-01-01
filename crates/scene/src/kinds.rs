@@ -65,6 +65,8 @@ pub enum Kind {
     /// Several switches, X, Y, Z when there are three.
     Switches,
     Text,
+    /// Text that is drawn by hand in a field of its own.
+    Drawn(DrawnAs),
     /// Another object, by its id. Empty for none.
     Object,
     /// Points, edges and faces of a shape by their lasting names, as a list.
@@ -73,6 +75,15 @@ pub enum Kind {
     Strokes,
     /// What a node made and the file keeps, so that it isn't made again. Shown nowhere.
     Made,
+}
+
+/// What is drawn, and how it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawnAs {
+    /// Colors from place to place: `0: 0 0 0, 1: 1 0.5 0`.
+    Ramp,
+    /// A line through points: `0,0 0.5,0.8 1,1`.
+    Curve,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -123,6 +134,9 @@ impl Setting {
                 let fits = all.is_some_and(|l| l.iter().all(|v| matches!(v, Value::Bool(_))));
                 (!fits).then(|| format!("{} takes a list of on and off", self.name))
             }
+            Kind::Text | Kind::Drawn(_) | Kind::Object => {
+                value.text().is_none().then(|| format!("{} takes text", self.name))
+            }
             Kind::Parts => {
                 let all = value.list().is_some_and(|l| l.iter().all(|v| v.map().is_some()));
                 (!all).then(|| format!("{} takes a list of points, edges and faces", self.name))
@@ -137,7 +151,6 @@ impl Setting {
             Kind::Made => {
                 (!matches!(value, Value::Map(_))).then(|| format!("{} is written by Orrastra itself", self.name))
             }
-            Kind::Text | Kind::Object => value.text().is_none().then(|| format!("{} takes text", self.name)),
         }
     }
 }
@@ -246,6 +259,17 @@ fn read(value: &Value) -> Option<NodeKind> {
     let id = all.text("type")?;
     // the old app wrote the name of an object as any text
     let names = |setting: &str| id.starts_with("camera_") && ["follow", "object", "to_object"].contains(&setting);
+    // and what is drawn too
+    let drawn = match &**id {
+        "value_ramp" => Some(DrawnAs::Ramp),
+        "value_curve" => Some(DrawnAs::Curve),
+        _ => None,
+    };
+    let kind = |setting: &Name, kind: Kind| match (kind, drawn) {
+        (Kind::Text, Some(drawn)) => Kind::Drawn(drawn),
+        (_, _) if names(setting) => Kind::Object,
+        (kind, _) => kind,
+    };
     Some(NodeKind {
         id: id.clone(),
         name: all.text("label")?.clone(),
@@ -257,7 +281,7 @@ fn read(value: &Value) -> Option<NodeKind> {
             .iter()
             .map(|(id, v)| match v {
                 Value::Map(m) => read_setting(id, m).map(|setting| Setting {
-                    kind: if names(id) { Kind::Object } else { setting.kind },
+                    kind: kind(id, setting.kind),
                     ..setting
                 }),
                 _ => None,
