@@ -659,7 +659,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* a changed copy keeps its change when the count grows; the middle of a mirror has no seam and no doubled edge; 1,000 copies cost the drag no more than one.
 
-**Built, first part.** Rows, grids and rings of any steps that cut or add, as one step, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: patterns by hand (while cutting, by a drag, copies left out by a click), and with that the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
+**Built, first two parts.** Rows, grids and rings of any steps that cut or add, as one step, by V while cutting, by a drag or by a command, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
 
 ### 11. Lines, slots, holes, hardware
 

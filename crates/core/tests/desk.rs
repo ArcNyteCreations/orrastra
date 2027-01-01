@@ -2816,7 +2816,7 @@ fn every_tool_can_be_found_on_screen() {
         ("copies", "Duplicate"),
         ("copies", "Add Array"),
         ("row", "Add Array"),
-        ("row", "Pattern..."),
+        ("row", "Pattern"),
         ("grab", "Move"),
         ("resize", "Scale"),
         ("knife", "Cut Point by Point"),

@@ -869,8 +869,8 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **When nothing is left, or the part falls into more pieces, that is said** (`window/left.rs`): a cut by hand that was kept is looked at a moment later, beside all other work, with the cells that *Separate Loose Pieces* goes by. Bits too thin for these don't count.
 - **Keep Last** is a setting of the cut. What makes a new last step (`put_on`, `tie_to`, `combine`) moves it under such cuts as if by hand in the step list, so a step that hangs on one of them stays after it.
 - **Done on letting go** is a preference (`cut_at_once`): the cut is kept when its outline is, as deep as the last one.
-- **The keys of BoxCutter** are a preference (`cut_keys`), a second set over the same tools (`tools/keys.rs`). Not in it, each for a reason: `1` `2` `3` are digits of a number here, `G` `S` and its dots are the handles of a cut that is kept, `V` repeats and mirrors come
-  with the patterns, `K` marks come with the marking of edges, `C` and its wheel are the outlines under *Cut With*, `Shift+V` and `Tab` are not needed as the view turns while it is cut, and every cut stays live without `L` or `Shift`.
+- **The keys of BoxCutter** are a preference (`cut_keys`), a second set over the same tools (`tools/keys.rs`). Not in it, each for a reason: `1` `2` `3` are digits of a number here, `G` `S` and its dots are the handles of a cut that is kept, `V` repeats in both sets
+  (*Patterns*) and will mirror with the mirrored part, `K` marks come with the marking of edges, `C` and its wheel are the outlines under *Cut With*, `Shift+V` and `Tab` are not needed as the view turns while it is cut, and every cut stays live without `L` or `Shift`.
 
 ### Other objects as cutters
 
@@ -908,11 +908,13 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 - **A pattern is one step, the node `pattern`** (`nodes/shapes/pattern.rs`), at the end of what it repeats. It names the steps (`{"step": id}`) and works none of them out again: what a step joined to the shape or cut out of it stands in the recipe, and the
   pattern joins it or cuts it out once more at each copy, with the same rounding. So a change of the first is one of all, bevels and pockets come along, and the faces of a copy keep the names of the first, with the number of the copy. On the card a copy is one step of the recipe, and its outline is kept once.
-- **A copy keeps its number.** The first is 0, the next in its row 1, and the second row begins at 10,000 (`ROW`). With *Both Ways* they count from the first in both directions, below 0 too. So what is changed of one copy (`changes`: left out, moved, turned, larger, deeper) stays with it when the count grows.
+- **A copy keeps its number.** The first is 0, the next in its row 1, and the second row begins at 10,000 (`ROW`). With *Both Ways* they count from the first in both directions, below 0 too. So what is changed of one copy (`changes`: left out, moved, turned, larger, deeper) stays with it when the count grows. *Remove and Heal* on a face of a copy leaves out that copy; on the first it takes the step away, and the pattern with it.
 - **It rides on the face of the first step,** as a cut does (`on`, `stays`). A ring goes round the middle of that face unless it is told where.
 - **Each copy goes as deep as the first,** also where the first goes *through*: what it took away is what is repeated. In a ring on an oblong plate a hole from the short side can end inside it; *Change in Pattern* makes single ones deeper.
 - **What can be repeated** only adds or takes away: cuts, faces pulled out, joined shapes, patterns. What changes the whole shape can't be, and a step that leaves only what is inside neither. `pattern` puts the step after those that only add or cut and before the first mirror or bend, as the copies behind a bend would have to be bent in other ways.
 - **A pattern of a pattern** names the steps of the first one too, or the first hole would be missing in each new row.
+- **By hand** (`window/repeating.rs`, tool `pattern`): the next copy lies under the pointer, and with a ring the pointer is its middle. The command says so in `by`, in the world. V while a cut is made keeps the cut and begins this, so each is a step to undo of its own, and the drag changes one node only. It lands on the part as it was when it began, never on its own copies. Nothing of it is remembered for the next time.
+- **A drag of many copies** doesn't wait for a mesh (`Bodies::by_steps`): above 128 steps in one body the old way to draw needs one, the engine doesn't. 990 copies take about 7 ms on the processor for each move, in a debug build.
 - **Taking the repeated step away** takes the pattern along when nothing is left for it to do.
 
 ## Brushes and strokes

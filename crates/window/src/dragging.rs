@@ -454,6 +454,13 @@ impl Inside {
                 return;
             }
         }
+        // the cut is kept, and made again in a row
+        let cuts = run.drag.tool().command.id == "draw_cut" && !run.drag.draws() && run.waits.is_none();
+        if cuts && self.is_free(&run, "V") && ui.key("V") {
+            self.end(ui, run, Input::Keep);
+            self.next = Some("pattern");
+            return;
+        }
         if !run.typing.sums() {
             for (i, axis) in LETTERS.into_iter().enumerate() {
                 if run.drag.keys().contains(&axis) {
@@ -928,7 +935,7 @@ impl Inside {
     pub(crate) fn tool_says(&self) -> Option<[String; 2]> {
         let run = self.drag.as_ref()?;
         let numbers = self.tool_numbers(run);
-        if run.stands.is_some() {
+        if run.drag.tool().command.id == "draw_cut" {
             return Some(self.cutter_says(run, numbers));
         }
         let name = run.drag.tool().command.name;
@@ -943,6 +950,8 @@ impl Inside {
         let keys = if let Some(keys) = self.pull_says(&run.drag, run.pressed, !run.typing.is_empty()) {
             keys
         } else if let Some(keys) = self.extrude_says(&run.drag, run.pressed, !run.typing.is_empty()) {
+            keys
+        } else if let Some(keys) = self.repeat_says(&run.drag, !run.typing.is_empty()) {
             keys
         } else if let Some(chooses) = run.chooses {
             match chooses {

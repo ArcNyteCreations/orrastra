@@ -8,7 +8,7 @@ use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Value};
 
 use super::objects::delete_unused;
-use super::{Args, Command, Run, Where, find_object, maybe, plain, step_list, text};
+use super::{Args, Command, Run, Where, find_object, maybe, patterns, plain, step_list, text};
 use crate::Edit;
 use crate::steps::Steps;
 
@@ -55,6 +55,18 @@ fn remove(edit: &mut Edit, args: &Args) -> Result<()> {
         !parts.is_empty(),
         "No points, edges or faces are picked. The Shape tool (Tab) picks them"
     );
+    let mut done: Vec<String> = vec![];
+    // a copy of a pattern goes alone, and the step that is repeated stays
+    let is_copy = |part: &Anchor| !patterns::copies_of(&edit.state.scene, [part]).is_empty();
+    let (copies, parts): (Vec<Anchor>, Vec<Anchor>) = parts.into_iter().partition(is_copy);
+    if !copies.is_empty() {
+        let copies = patterns::copies_of(&edit.state.scene, &copies);
+        for (id, copies) in &copies {
+            let many = if copies.len() == 1 { "copy" } else { "copies" };
+            done.push(format!("{} {many} of {}", copies.len(), edit.state.scene.title(id)));
+        }
+        patterns::leave_out(edit, copies)?;
+    }
     let mut all: BTreeMap<Name, Goes> = BTreeMap::new();
     for part in parts {
         let object = part.object.clone().or(edit.state.active.clone());
@@ -63,7 +75,6 @@ fn remove(edit: &mut Edit, args: &Args) -> Result<()> {
         let goes = all.entry(object.clone()).or_default();
         finds(edit, &object, &Name::from(&*part.handle.of[part.on].by), goes)?;
     }
-    let mut done: Vec<String> = vec![];
     for (object, goes) in all {
         // another object may have shown the same steps
         let steps: Vec<Name> = goes
