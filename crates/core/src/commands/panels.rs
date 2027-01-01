@@ -26,7 +26,7 @@ pub(super) fn list() -> Vec<Command> {
     const WINDOW: &str = "Window";
     const PANEL: &str = "Panel";
     const SPACE: &str = "Workspace";
-    let rows: [Row; 40] = [
+    let rows: [Row; 42] = [
         (
             "Sidebar",
             "toggle_sidebar",
@@ -44,6 +44,15 @@ pub(super) fn list() -> Vec<Command> {
             "modifier stack history cuts operations",
             "Show or hide the steps the active object is made of",
             ask!(Arrange::Toggle(Editor::Steps)),
+        ),
+        (
+            "Layers",
+            "toggle_layers",
+            &["Shift+F7"],
+            (WINDOW, 1),
+            "paint stack masks folders texture",
+            "Show or hide the layers of paint on the active object",
+            ask!(Arrange::Toggle(Editor::Layers)),
         ),
         (
             "Node Editor",
@@ -215,6 +224,15 @@ pub(super) fn list() -> Vec<Command> {
             "editor type modifier stack history",
             "Show the steps of the active object in this panel",
             ask!(Arrange::Become(Editor::Steps)),
+        ),
+        (
+            "Layers Here",
+            "panel_layers",
+            &[],
+            (PANEL, 0),
+            "editor type paint stack masks",
+            "Show the layers of paint on the active object in this panel",
+            ask!(Arrange::Become(Editor::Layers)),
         ),
         (
             "Nodes Here",

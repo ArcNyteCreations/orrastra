@@ -22,6 +22,7 @@ mod help;
 mod hiding;
 mod history;
 mod keys;
+mod layers;
 mod lights;
 mod lines;
 mod loading;
@@ -56,6 +57,7 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
+pub use layers::layers_stay;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
 pub use planes::kept_planes;
@@ -675,6 +677,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         expressions::list(),
         materials::list(),
         paint::list(),
+        layers::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),

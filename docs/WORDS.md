@@ -337,7 +337,7 @@ wrong way costs a reader more than no name at all.
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Small`, `small()` | A small picture of what one node made, for its card. Made without the graphics card |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
-| `window::StepList`, `Made` | What one step list remembers; the steps of the active object, for all lists, and the one that made what was clicked on |
+| `window::StepList`, `Made` | What one step list remembers, which can also show the layers of paint; the steps and layers of the active object, for all lists, and the step that made what was clicked on |
 | `window::Nodes`, `Hit`, `Grab`, `Carry`, `Pull` | The node editor as it stands; what is under the mouse, and what it holds: cards, or the end of a wire |
 | `window::Canvases` | What all node editors share, and the scene with its node on show |
 | `window::Infos`, `Pictures`, `Drawn` | What the cards tell about results; their small pictures; the canvas as it looks from far away |
