@@ -405,6 +405,92 @@ fn a_small_brush_is_seen_while_it_draws() {
     until_meshed(&mut s, 1);
 }
 
+/// How bright the view is at some places.
+fn bright(s: &mut Stage, camera: &mut Camera, places: &[V3]) -> Vec<u32> {
+    let at: Vec<[f32; 2]> = places.iter().map(|p| at(s, *p)).collect();
+    let pixels = camera.take(s);
+    let wide = (s.size[0] * s.scale) as usize;
+    let pixel = |p: [f32; 2]| {
+        let [x, y] = p.map(|x| (x * s.scale) as usize);
+        pixels[4 * (y * wide + x)..][..3].iter().map(|c| u32::from(*c)).sum()
+    };
+    at.into_iter().map(pixel).collect()
+}
+
+/// Draws until some of these places are less than half as bright as they were, and the others about the same.
+#[track_caller]
+fn until_dark(s: &mut Stage, camera: &mut Camera, places: &[V3], was: &[u32], dark: &[bool]) {
+    let began = Instant::now();
+    loop {
+        let now = bright(s, camera, places);
+        let same = |((now, was), dark): ((&u32, &u32), &bool)| (10 * now < 7 * was) == *dark;
+        if now.iter().zip(was).zip(dark).all(same) {
+            return;
+        }
+        let waited = began.elapsed();
+        assert!(
+            waited < Duration::from_secs(60),
+            "{was:?} became {now:?}, dark is {dark:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn what_is_masked_by_hand_is_darker_and_holds_still() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    until_by_rays(&mut s, &mut camera);
+    let places = [[0.0, -0.01, 1.0], [0.0, -0.35, 1.0]];
+    let was = bright(&mut s, &mut camera, &places);
+    let [left, right, front, behind] = [[-0.2, 0.0], [0.2, 0.0], [0.0, -0.4], [0.0, 0.4]];
+    let [left, right, front, behind] = [left, right, front, behind].map(|[x, y]| at(&mut s, [x, y, 1.0]));
+
+    s.window.look().sculpts.take("Mask");
+    s.drag(left, right);
+    rest(&mut s, &[1]);
+    until_dark(&mut s, &mut camera, &places, &was, &[true, false]);
+    photo(&mut s, &mut camera, "masked");
+    assert!(
+        far(&mut s, &TOP).iter().all(|d| d.abs() < 1e-9),
+        "the mask changed the shape"
+    );
+
+    s.window.look().sculpts.take("Draw");
+    s.drag(front, behind);
+    rest(&mut s, &[2]);
+    let now = far(&mut s, &places);
+    assert!(now[0].abs() < 1e-9 && now[1] < -5e-3, "{now:?}");
+    photo(&mut s, &mut camera, "drawn-around-a-mask");
+
+    // the older drawing, which has what the engine is slow at, shows it too
+    let picture = s.step(vec![]);
+    let by_rays = &picture.shown().unwrap().parts.plain.by_rays;
+    by_rays.refused.store(true, std::sync::atomic::Ordering::Relaxed);
+    until_meshed(&mut s, 1);
+    until_dark(&mut s, &mut camera, &places, &was, &[true, false]);
+    photo(&mut s, &mut camera, "masked-in-the-older-drawing");
+
+    s.window.look().sculpts.take("Mask");
+    s.key("Ctrl+I");
+    rest(&mut s, &[3]);
+    until_dark(&mut s, &mut camera, &places, &was, &[false, true]);
+    // Ctrl frees, and Shift does too: it would smooth the shape with other brushes
+    for key in ["Shift", "Ctrl"] {
+        s.hold(key);
+        s.drag(front, behind);
+        s.hold("");
+        rest(&mut s, &[4]);
+        until_dark(&mut s, &mut camera, &places, &was, &[false, false]);
+        s.key("Ctrl+Z");
+        rest(&mut s, &[3]);
+        until_dark(&mut s, &mut camera, &places, &was, &[false, true]);
+    }
+    s.key("Alt+M");
+    rest(&mut s, &[4]);
+    until_dark(&mut s, &mut camera, &places, &was, &[false, false]);
+}
+
 /// What has no mesh stays in sight when something comes that the engine doesn't draw, and comes back soon after the card was lost.
 #[test]
 fn nothing_goes_out_of_sight_for_want_of_a_mesh() {

@@ -9,8 +9,8 @@ use orrastra_field::{
     Shape, ShapeKind, Wall, long,
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_scene::{STILL, Turn, Value, sized};
-use orrastra_sculpt::{Below, Clay, Sculpting, brushes, play};
+use orrastra_scene::{Map, STILL, Turn, Value, sized};
+use orrastra_sculpt::{Below, Clay, Sculpting, brushes, clears, inverts, play};
 use orrastra_store::Budget;
 use orrastra_strokes::{Point, Stroke};
 
@@ -932,6 +932,53 @@ fn a_stretched_shape_with_a_bevel_is_sculpted_like_one_made_that_large() {
                     "{name}, {turn} at {x}: {a} by its size, {b} by its scale"
                 );
             }
+        }
+    }
+}
+
+/// What is masked, between X of 0.05 and 0.35 on the top of a block.
+fn mask() -> Stroke {
+    let paint: Map = [("mask".into(), 1.0.into())].into_iter().collect();
+    let settings = [
+        no_pen(),
+        ("paint", Value::Map(paint)),
+        ("strength", 1.0.into()),
+        ("hardness", 0.8.into()),
+    ];
+    let over = (0..7).flat_map(|y| along(0.1, 0.15, 0.25, 0.06 * f64::from(y) - 0.18, 1.0));
+    stroke("Draw", 0.1, &settings, over)
+}
+
+/// What is masked stays as it is, whatever brush goes over it, and with the mask turned round all the rest does.
+#[test]
+fn what_is_masked_holds_still() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let bump = stroke("Clay", 0.15, &[no_pen()], along(0.15, -0.3, 0.3, 0.02, 1.0));
+    let plain = laid(&below, vec![bump.clone(), mask()]);
+    let turned = laid(&below, vec![bump.clone(), mask(), inverts()]);
+    let freed = laid(&below, vec![bump, mask(), inverts(), clears()]);
+    let before = with(&below, &plain);
+    let changes = |clay: &Clay, over: &Stroke, x: f64| {
+        let over = over.clone();
+        let (clay, seen) = (clay.clone(), Arc::new(Below::new(&below, &STILL)));
+        let after = with(&below, &work(move |job| play(job, &seen, &clay, &over).unwrap()));
+        let far = |i: i32| {
+            let [x, y] = [x + 0.0037 * f64::from(i % 7), 0.0041 * f64::from(i / 7)];
+            let at = [x, y, high(&before, x, y)];
+            (after.probe().value(at) - before.probe().value(at)).abs()
+        };
+        (-20..40).map(far).fold(0.0, f64::max)
+    };
+    // one for each way that brushes go
+    for name in ["Draw", "Clay", "Inflate", "Grab", "Smooth", "Relax", "Boolean", "Sword"] {
+        let over = stroke(name, 0.15, &[no_pen()], along(0.15, -0.15, 0.2, 0.01, 1.03));
+        // finer tiles round what was there to the last digit that they keep
+        lower(changes(&plain, &over, 0.17), 1e-6);
+        if name == "Draw" {
+            lower(0.01, changes(&plain, &over, -0.1));
+            lower(changes(&turned, &over, -0.1), 1e-6);
+            lower(0.01, changes(&turned, &over, 0.17));
+            lower(0.01, changes(&freed, &over, 0.17));
         }
     }
 }

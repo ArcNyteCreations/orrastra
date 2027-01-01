@@ -598,6 +598,11 @@ fn half(around: [V3; 2]) -> f64 {
 }
 
 impl Gathered {
+    /// Those it was made of.
+    pub fn strokes(&self) -> &[Arc<Laid>] {
+        &self.strokes
+    }
+
     fn cube(&self) -> Cube {
         Cube {
             low: [-self.half; 3],

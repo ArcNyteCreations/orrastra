@@ -150,6 +150,7 @@ impl Inside {
             });
         }
         self.read_rulers(ui, parts);
+        self.masks(parts);
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
             // a menu or a button of this picture can have split the panel anew: the numbers are other views then, or none.
             // Each place still gets its picture, of the view the person is in, and the next picture has them all right.
@@ -228,6 +229,7 @@ impl Inside {
                 sides: look.sides && look.overlays,
                 lens: blurs,
                 peaking: lens.filter(|_| look.peaking && look.overlays),
+                masked: self.masked().filter(|_| look.overlays),
                 // light goes its own way there
                 xray: (look.xray && look.shading != Shading::Rendered).then_some(look.clear as f32),
                 rendering,

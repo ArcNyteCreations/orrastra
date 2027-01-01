@@ -46,7 +46,7 @@ pub(crate) struct Press {
 }
 
 /// A stroke and what it lays.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Laid {
     pub(crate) dabs: Vec<Press>,
     /// What it paints: which of [`CHANNELS`], and the numbers.
