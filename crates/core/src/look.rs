@@ -6,10 +6,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use orrastra_field::HandleKind;
+use orrastra_nodes::CHANNELS;
 use orrastra_scene::{Map, Name, Turn, V3, Value, flipped};
 
 use crate::tools::PAINT;
-use crate::{Brushes, Camera, Handling, Kit, PreferenceChange, Preferences, SolidLook};
+use crate::{Brushes, Camera, Handling, Kit, PreferenceChange, Preferences, SolidLook, State};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -100,6 +101,56 @@ pub enum Shading {
     Color,
     /// As a render shows it, from the picture engine.
     Rendered,
+}
+
+/// What a view shows alone of materials and paint, without light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Only {
+    /// The place of one of [`orrastra_nodes::CHANNELS`].
+    Channel(usize),
+    /// The mask that is picked, or that of the picked layer: see [`shown_mask`].
+    Mask,
+}
+
+impl Only {
+    /// All, in the order a key goes through them.
+    pub fn all() -> impl DoubleEndedIterator<Item = Only> + Clone {
+        (0..CHANNELS.len()).map(Only::Channel).chain([Only::Mask])
+    }
+
+    /// Its id and its name.
+    pub fn named(self) -> (&'static str, &'static str) {
+        let Only::Channel(channel) = self else {
+            return ("mask", "Mask");
+        };
+        let names = [
+            "Color",
+            "Roughness",
+            "Metal",
+            "Specular",
+            "Normal",
+            "Height",
+            "Emission",
+            "Opacity",
+            "Coat",
+            "Anisotropy",
+            "Tangent",
+        ];
+        (CHANNELS[channel], names[channel])
+    }
+}
+
+/// The mask that is meant when a view shows one alone: the picked one, else that of the picked layer, else that of the topmost layer of
+/// the active object.
+pub fn shown_mask(state: &State) -> Option<Name> {
+    let scene = &state.scene;
+    let top = || scene.objects().get(state.active.as_ref()?)?.paint();
+    let (id, node) = scene.nodes().full(state.nodes.last().or_else(top)?)?;
+    let gives = scene.kind(node)?.outputs.first()?;
+    if *gives.id == *"mask" {
+        return Some(id.clone());
+    }
+    scene.wires_in(id).find(|w| *w.into == *"mask").map(|w| w.from.clone())
 }
 
 /// A line drawn in the view to pick what is in it.
@@ -278,6 +329,8 @@ pub struct View {
     pub camera: Camera,
     pub shading: Shading,
     pub solid: SolidLook,
+    /// With [`Shading::Rendered`]. It is not kept for the next start.
+    pub only: Option<Only>,
     /// All that lies over the shapes: grid, names, origins, marks. Off, only the shapes are left.
     pub overlays: bool,
     pub grid: bool,
@@ -489,6 +542,7 @@ impl Default for View {
             camera: Camera::FIRST,
             shading: Shading::Solid,
             solid: SolidLook::default(),
+            only: None,
             overlays: true,
             grid: true,
             axes: true,
@@ -516,6 +570,16 @@ impl Default for View {
 }
 
 impl View {
+    /// Shows all of it this way.
+    pub fn shade(&mut self, shading: Shading) {
+        (self.shading, self.only) = (shading, None);
+    }
+
+    /// Shows this alone, or all with its materials again.
+    pub fn show_only(&mut self, only: Option<Only>) {
+        (self.shading, self.only) = (Shading::Rendered, only);
+    }
+
     /// Lets through so many times as much, with X-ray on.
     pub fn see_through(&mut self, times: f64) {
         self.xray = true;
@@ -634,6 +698,7 @@ impl View {
             camera: Camera::read(all)?,
             shading,
             solid: SolidLook::read(all.get("solid")),
+            only: None,
             overlays: is("overlays", true),
             grid: is("grid", true),
             axes: is("axes", true),

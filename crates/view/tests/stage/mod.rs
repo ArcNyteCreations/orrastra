@@ -13,7 +13,7 @@ use orrastra_core::{Camera, Desk, Urgency};
 use orrastra_field::Shape;
 use orrastra_geometry::Bench;
 use orrastra_gpu::Turns;
-use orrastra_nodes::{Data, Results, Time};
+use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::Subject;
 use orrastra_scene::{Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, Left, Parts, Shown, Subjects, Surfaces, Viewer};
@@ -76,7 +76,13 @@ pub fn with_looks(desk: &Desk, scene: &Scene, parts: &Parts) -> (Subject, Vec<St
     let version = VERSION.fetch_add(1, Ordering::Relaxed);
     let (engine, time) = (desk.engine(), Time::first(scene));
     engine.want("picture", version, scene, time, Urgency::View, move |scene| {
-        Parts::default().looks(scene, time)
+        // and each mask, for who looks at one alone
+        let masks = scene.nodes().iter().filter(|(_, n)| n.kind.starts_with("mask_"));
+        let masks = masks.map(|(id, _)| Want {
+            node: id.clone(),
+            facts: false,
+        });
+        Parts::default().looks(scene, time).into_iter().chain(masks).collect()
     });
     let results = loop {
         let results = engine.results("picture");

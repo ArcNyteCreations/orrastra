@@ -4,6 +4,7 @@
 
 mod bevels;
 mod bring;
+mod cables;
 pub(crate) mod cameras;
 mod checks;
 mod collections;
@@ -697,6 +698,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         keys::list(),
         expressions::list(),
         materials::list(),
+        cables::list(),
         paint::list(),
         layers::list(),
         collections::list(),

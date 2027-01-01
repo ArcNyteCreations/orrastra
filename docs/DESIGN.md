@@ -208,12 +208,19 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **The card reads formulas as a list of words** that one program steps through; `shaders/formulas.slang` and the processor's `geometry::Evaluator` give the same numbers, and a test holds them together. Pictures whose materials have none are made with programs without that part (`FORMULAS` in `render/build.rs`), which costs them nothing. The same goes for shapes of many pieces, as smooth surfaces are, and for shapes with bevels (`PIECES`). And for the rays that some nodes send: they bring a whole walk into the bounce, which cost the room with 200 materials 17 to 19 % until it had a program of its own, for pictures where a material sends any (`PROBES`). Pages with a space of their own, as crowds have, are only known to the programs of plain views (`TURNED`).
 - **At each hit chance picks one surface of a mixture,** by how much light each may bring. Light given and let through is always counted. So a mixture costs what its dearest surface costs.
 - **Bumps and displacement:** a height is read again a tenth of a pixel to the side in two ways, as Cycles does; the formula knows what reading beside means in every space (`beside` in `nodes/materials.rs`). *Displacement* as a setting of the material moves the surface for real (below, "A material can move").
+- **Our own shapes have a Material Output too** (`field_look`): it marks the shape with its own id as what it is made of, which the view looks up in the same way. What is inside and says itself what it is made of keeps that.
 - **An Energy Surface is a look** (`nodes/materials/energy.rs`): light with a moving pattern and, where that is, something that hides what is behind. So shields and screens go on our own shapes as on meshes, and nothing but the picture is made anew while it moves. *Distortion* and *Lens* say how far a ray that goes through is turned (`Shader::bend`); shadows go straight on. Rings run out from up to 32 points, the newest ones. Form 4 of the scene file puts a *Material Output* after each old one, which took a geometry and gave it back.
 - **What can't be drawn is said,** and the thing is pink. Nodes that aren't here yet, a value where a shader belongs, too many surfaces: `view::Parts::subject` gives the sentences.
 - **Copies.** A copied material gets copies of its nodes, so a change shows nowhere else. A pasted one is the same as one that is there when their nodes do the same, wherever they lie. Cleaning up counts the nodes of a used material as used.
 - **Ramps and curves are text in the file** (`nodes::Ramp`, `nodes::Curve`), and drawn by hand in the settings (`Kind::Drawn`, `ui/drawn.rs`). `nodes` alone knows how they read and what they give; the field gets places, colors and heights.
 - **The eyedropper** (`ui/eyedropper.rs`, `app/screen.rs`) looks at the screen itself, so it sees any window. As long as it is on, a hook takes the mouse buttons before any window gets them. On Windows only. Saved colors are with the preferences.
 - **Held to Blender:** `nodes/tests/shader-nodes.tsv` has every shader node of Blender 5.3 with what does its job here. `view/tests/like_cycles.rs` has what Cycles' nodes give on turned and scaled boxes, and what its shaders make of light; the scripts beside it make the numbers anew.
+
+## What hangs
+
+- **A Hanging Cable is a shape** (`nodes/shapes/hanging.rs`): a wire along the curve that its weight gives it, three such strands round each other for a rope, and for a chain one link with copies, each a quarter turned. A rope of more than 20,000 pieces is smooth. Its second output is the middle line, for nodes that work with curves.
+- **Its ends go by other objects** through `Reads::Places`: where the origins of the objects stand that some settings name, seen from the one in `from`. Only places count, so another look or shape of the holder makes nothing anew. One that is gone leaves the end where the step says.
+- **Form 5 of the scene file** turns old cables, which gave faces, over: a *Material Output* they went through becomes the one for shapes, and what takes only faces gets a mesh of them.
 
 ## Keys, time and constraints
 
@@ -1077,6 +1084,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - Paint goes the same way, with the command `paint_stroke`: into the picked layer or the topmost one while that is of strokes, else into a new one over it. The stroke is given what it hangs on (`nodes::hang`) with each picture. Ctrl, Shift and the pen's eraser bring the brush that erases, and that leaves alone what the strip has turned off.
 - A stroke of paint is told whole each time, and the view lays only what it grew by: on the coat from before the stroke, with what the last picture had of it (`Gathered::grown`). So a long stroke stays as quick as a short one, and 10,000 strokes below it cost nothing.
 - The plain view has no paint, so the Paint tool turns on *Rendered*.
+- **One channel or a mask is looked at alone** (`View::only`, *V* goes through them, *Alt* and a click on a mask in the Layers panel): the engine draws every material as a light that is as bright as the number (`view/paint.rs`, `Tells`), so there is no light or shadow to mistake for it, and the view shows it with plain colors, whatever the scene's are. Height is middle gray where nothing is painted and white 5 mm farther out. It is not kept for the next start.
 
 ## Measuring the window
 
