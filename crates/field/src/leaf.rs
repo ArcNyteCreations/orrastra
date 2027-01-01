@@ -896,7 +896,8 @@ impl Outlined {
             Outline::Sides(_) => format!("s{i}"),
             Outline::Drawn(_) => match self.names.get(i) {
                 None => format!("s{i}"),
-                Some(id) if is_way(id) => id.to_string(),
+                // the ends are called by the way they go, so a wall that stands there is not
+                Some(id) if is_way(id) && !id.ends_with(AXES[self.along]) => id.to_string(),
                 Some(id) => format!("s{id}"),
             },
         };

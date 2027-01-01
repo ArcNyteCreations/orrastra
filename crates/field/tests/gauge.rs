@@ -101,6 +101,7 @@ fn a_bar_is_full_on_both_sides_of_a_corner() {
             tilt: 0.0,
         });
         let bar = shape(ShapeKind::Sweep(Sweep {
+            middles: vec![],
             stops: stops.to_vec(),
             profile,
             flat: true,
@@ -135,6 +136,7 @@ fn a_bar_made_thicker_has_no_steps_beside_its_corners() {
         ];
         let half = [dice.roll(0.05, 0.4), dice.roll(0.05, 0.4)];
         let of = shape(ShapeKind::Sweep(Sweep {
+            middles: vec![],
             stops: ends
                 .map(|at| Stop {
                     at,
@@ -612,4 +614,62 @@ fn beside_a_loft_a_distance_is_right() {
     let slant = 1.0 / (1.0 + 0.09f64).sqrt();
     assert!((value(cone, [0.45, 0.0, 0.5]) - 0.1 * slant).abs() < 1e-6);
     assert!((value(bulge.into(), [0.0, 0.4, 0.4]) + 0.1).abs() < 1e-6);
+}
+
+/// Each leg that bends is the part of a circle through its three places: as far away as the nearest of very many places on that, and a flat end
+/// cuts it square.
+#[test]
+fn a_wire_bends_in_parts_of_circles() {
+    for i in 0..400 {
+        let mut dice = Dice(9_000_000 + i);
+        // from nearly straight to half a circle
+        let half = if i % 5 == 0 {
+            std::f64::consts::FRAC_PI_2
+        } else {
+            dice.roll(1e-4, 1.5)
+        };
+        let (long, r) = (dice.roll(0.3, 2.0), dice.roll(0.02, 0.2));
+        let round = long / (2.0 * half);
+        let (out, side) = (unit(dice.place(1.0)), unit(dice.place(1.0)));
+        let along = unit(sub(
+            side,
+            scale(out, side[0] * out[0] + side[1] * out[1] + side[2] * out[2]),
+        ));
+        let off = dice.place(1.0);
+        let at = |angle: f64| {
+            let (sin, cos) = angle.sin_cos();
+            add(off, add(scale(out, round * (cos - 1.0)), scale(along, round * sin)))
+        };
+        let ends = [at(-half), at(half)];
+        let wire = |flat| {
+            shape(ShapeKind::Sweep(Sweep {
+                stops: ends
+                    .map(|at| Stop {
+                        at,
+                        size: 1.0,
+                        tilt: 0.0,
+                    })
+                    .to_vec(),
+                middles: vec![at(0.0)],
+                profile: Profile::Round(r),
+                flat,
+                closed: false,
+            }))
+        };
+        let gauges = [false, true].map(|flat| Gauge::new(&wire(flat)));
+        let [mut ball, mut flat] = gauges.each_ref().map(|gauge| gauge.probe());
+        let far = |p: [f64; 3], q: [f64; 3]| sub(p, q).iter().map(|x| x * x).sum::<f64>().sqrt();
+        for _ in 0..40 {
+            let p = add(at(dice.roll(-half, half)), dice.place(0.6));
+            let near = (0..=2000).map(|k| far(p, at(half * (f64::from(k) / 1000.0 - 1.0))));
+            let near = near.fold(f64::INFINITY, f64::min) - r;
+            assert!((ball.value(p) - near).abs() < 1e-4, "{i}: {} and {near}", ball.value(p));
+            // a flat end has less than a ball there, and the same beside the wire
+            let cut = flat.value(p);
+            assert!(cut > near - 1e-4, "{i}: {cut} and {near}");
+        }
+        let way = unit(sub(at(half), at(half * (1.0 - 1e-6))));
+        assert!((flat.value(add(at(half), scale(way, 0.1))) - 0.1).abs() < 1e-4);
+        assert!((flat.value(add(at(half), scale(way, -0.3 * r))) + 0.3 * r).abs() < 1e-4);
+    }
 }

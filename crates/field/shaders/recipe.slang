@@ -48,7 +48,8 @@ public static const bool THERE_ARE_PIECES = false;
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
-    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, FACET = 18, THREAD = 19, LOFT = 21;
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, FACET = 18, THREAD = 19,
+    ARC = 20, LOFT = 21;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
@@ -198,6 +199,25 @@ float tube(Step* s, float3 l)
     float round_ = length(float3(l.xy, t - on)) - lerp(s.b, s.c, saturate(t / s.a));
     float past = max(s.d != 0.0 ? -t : -FAR, s.e != 0.0 ? t - s.a : -FAR);
     return corner(round_, past) * s.f;
+}
+
+// A round wire along a part of a circle, seen from its middle: `Bend` in src/sweep.rs says how.
+float arc(Step* s, float3 l)
+{
+    float round_ = s.a, back = s.b, half_ = s.c, sin_ = round_ * half_, cos_ = 1.0 + round_ * back;
+    bool2 flat_ = bool2(s.g == 1.0 || s.g == 3.0, s.g >= 2.0);
+    float2 past = (float2(-l.y, l.y) - half_) * cos_ - (l.x - back) * sin_;
+    bool after = l.y > 0.0;
+    float near = after ? past.y : past.x;
+    if (near > 0.0)
+    {
+        float from = length(float2((l.x - back) * cos_ + (abs(l.y) - half_) * sin_, l.z)), radius = after ? s.e : s.d;
+        return ((after ? flat_.y : flat_.x) ? corner(from - radius, near) : length(float2(from, near)) - radius) * s.f;
+    }
+    float2 to = float2(1.0 + round_ * l.x, round_ * l.y);
+    float out_ = (2.0 * l.x + round_ * dot(l.xy, l.xy)) / (length(to) + 1.0), radius = s.d;
+    if (s.d != s.e) radius = lerp(s.d, s.e, 0.5 + 0.5 * atan2(to.y, to.x) / atan2(sin_, cos_));
+    return corner(length(float2(out_, l.z)) - radius, max(flat_.x ? past.x : -FAR, flat_.y ? past.y : -FAR)) * s.f;
 }
 
 // An outline carried along a line: src/sweep.rs says what these do.
@@ -822,6 +842,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case REVOLVED: return line;
         case TUBE: return tube(s, l);
         case THREAD: return thread(s, l);
+        case ARC: return arc(s, l);
         case SWEEP: if (ALL) return sweep(r, s, l); else return FAR;
         case SHEETS:
             if (!ALL || !THERE_ARE_PIECES) return FAR;

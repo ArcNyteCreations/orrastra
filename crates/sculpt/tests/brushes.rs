@@ -858,6 +858,7 @@ fn beveled() -> Arc<Shape> {
     let round = shape(ShapeKind::Bevel(Box::new(Bevel {
         edge: 0,
         asked: 0.08,
+        held: false,
         outside: true,
         walls: [wall(stop(0.0).at, [0.0, 1.0, 0.0]), wall(stop(0.0).at, [0.0, 0.0, 1.0])],
         flat: false,

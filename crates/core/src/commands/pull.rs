@@ -3,6 +3,7 @@
 //! point of its outline. So all of it stays changeable, and what hangs on the other sides stays where it is.
 
 mod cages;
+mod parted;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -21,6 +22,8 @@ use super::settings::free;
 use super::{Args, Command, Run, Where, expressions::is_said, places, plain, switch, three};
 use crate::Edit;
 use crate::cutters::{Lines, one_line, read_lines};
+
+pub use parted::{LoopLines, MOST_CUTS, loop_lines};
 
 /// A cut that is pushed shut keeps this much depth, in meters: so its floor is still there to be pulled again.
 const SHALLOW: f64 = 1e-5;
@@ -98,7 +101,7 @@ pub(super) fn list() -> Vec<Command> {
             Run::Change(cages::back_to_box),
         )
     };
-    vec![pull, back]
+    vec![pull, back].into_iter().chain(parted::list()).collect()
 }
 
 fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
