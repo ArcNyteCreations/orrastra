@@ -13,6 +13,7 @@ orrastra-jobs = { path = "../jobs" }
 orrastra-scene = { path = "../scene" }
 orrastra-store = { path = "../store" }
 orrastra-strokes = { path = "../strokes" }
+rustc-hash.workspace = true
 zstd = { version = "0.13", default-features = false }
 
 [lints]

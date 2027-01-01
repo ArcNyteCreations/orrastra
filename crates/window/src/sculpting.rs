@@ -28,6 +28,8 @@ use crate::view::seen_at;
 
 /// A job lays dabs for so long, then the view shows them and the next one goes on.
 const MOMENT: Duration = Duration::from_millis(25);
+/// And at most, when it is behind.
+const LONGEST: Duration = Duration::from_millis(100);
 /// So many points at once, between two looks at the clock.
 const PORTION: usize = 2;
 /// The brushes in sight; search has all.
@@ -49,6 +51,8 @@ pub(crate) struct Sculpt {
     /// A press that isn't a stroke yet: nobody knows what it is on, or the last stroke isn't done.
     press: Option<Press>,
     stroke: Option<Arc<Drawn>>,
+    /// When the last stroke was done.
+    last: Option<Instant>,
     /// Where the last strokes ended: a straight one goes on from there.
     ends: Vec<End>,
     /// The size or the strength follows the mouse.
@@ -166,6 +170,8 @@ struct Laid {
     sculpting: Option<Sculpting>,
     /// So many points of it.
     points: usize,
+    /// What it took the last time to make tiles of them and tell the scene.
+    showing: Duration,
 }
 
 struct Turns {
@@ -361,6 +367,8 @@ impl Drawn {
             None => now.stroke.points.len(),
         };
         let mut new = changed && ready == 0;
+        // behind the hand, no less time goes into dabs than into showing them
+        let moment = MOMENT.max(now.showing.min(LONGEST));
         while now.points < ready {
             let to = ready.min(now.points + PORTION);
             let sculpting = match &mut now.sculpting {
@@ -369,10 +377,11 @@ impl Drawn {
             };
             sculpting.lay(&now.stroke, now.points..to)?;
             (now.points, new) = (to, true);
-            if began.elapsed() > MOMENT {
+            if began.elapsed() > moment {
                 break;
             }
         }
+        let shows = Instant::now();
         let all_in = now.points >= ready;
         let told = lock(&self.told);
         let more = !all_in || now.laying.is_some() && (!told.samples.is_empty() || told.ended);
@@ -389,9 +398,10 @@ impl Drawn {
                     points,
                     ..now.stroke.clone()
                 };
-                (stroke, now.sculpting.as_ref().context("nothing is laid")?.clay()?)
+                (stroke, now.sculpting.as_mut().context("nothing is laid")?.clay()?)
             };
             self.tell(desk, now, &stroke, &clay)?;
+            now.showing = shows.elapsed();
         }
         if now.laying.is_none() && all_in {
             self.done.store(true, Ordering::Release);
@@ -424,6 +434,7 @@ impl Drawn {
             before,
             sculpting: None,
             points: 0,
+            showing: Duration::ZERO,
         })
     }
 
@@ -756,7 +767,7 @@ impl Inside {
             if stroke.asked.load(Ordering::Acquire) {
                 self.desk.take_back(stroke.drag);
             }
-            self.sculpt.stroke = None;
+            (self.sculpt.stroke, self.sculpt.last) = (None, Some(Instant::now()));
         } else if stroke.done.load(Ordering::Acquire) {
             let end = lock(&stroke.laid)
                 .as_ref()
@@ -765,11 +776,26 @@ impl Inside {
             self.sculpt.ends.extend(end.map(|at| End { object, node, id, at }));
             let many = self.sculpt.ends.len().saturating_sub(ENDS);
             self.sculpt.ends.drain(..many);
-            self.sculpt.stroke = None;
+            (self.sculpt.stroke, self.sculpt.last) = (None, Some(Instant::now()));
         } else if stroke.more.swap(false, Ordering::AcqRel) {
             self.stroke_job();
         }
         ui.again(0.0);
+    }
+
+    /// Whether strokes come one after the other. Nobody reads then what the object weighs, and to work that out takes the processors from
+    /// the next stroke. Asks to be drawn again once it is over.
+    pub(crate) fn is_sculpting(&self, ui: &mut Ui) -> bool {
+        const OVER: Duration = Duration::from_secs(1);
+        let last = || Some(OVER.saturating_sub(self.sculpt.last?.elapsed()));
+        let left = match self.sculpt.stroke {
+            Some(_) => OVER,
+            None => last().unwrap_or_default(),
+        };
+        if !left.is_zero() {
+            ui.again(left.as_secs_f64());
+        }
+        !left.is_zero()
     }
 
     fn stroke_job(&self) {

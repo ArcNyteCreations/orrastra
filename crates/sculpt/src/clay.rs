@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use orrastra_field::{Change, Probe, Tile, Tiles, Within};
+use orrastra_field::{Change, Probe, Tile, Tiles, Within, add, long};
 
 use crate::Below;
+use crate::below::Look;
 
 pub(crate) type P3 = [f64; 3];
 pub(crate) type I3 = [i64; 3];
@@ -21,7 +22,7 @@ pub(crate) struct Slot {
 }
 
 pub(crate) fn cell(fine: i32) -> f64 {
-    2f64.powi(-fine)
+    f64::from_bits(((1023 - i64::from(fine)) as u64) << 52)
 }
 
 impl Slot {
@@ -36,7 +37,9 @@ impl Slot {
     /// The one of this kind that a place is in.
     pub fn of(p: P3, fine: i32) -> Slot {
         let size = cell(fine) * CELLS as f64;
-        let at = p.map(|x| (x / size).floor() as i64);
+        // without a call for each
+        let down = |x: f64| x as i64 - i64::from(x < x as i64 as f64);
+        let at = p.map(|x| down(x / size));
         Slot { fine, at }
     }
 
@@ -96,19 +99,35 @@ pub(crate) type Page = (i32, I3);
 /// Makes the box larger by what of the shape is in this tile and outside of its old box. There the shape below is no part of it,
 /// so it is at most where the tile's own values are below zero. Between two corners they run straight: no place in a cell is past the
 /// farthest of its edges.
-fn rises(slot: Slot, tile: &Tile, room: &mut [P3; 2]) {
+fn rises(slot: Slot, tile: &Tile, probe: &mut Probe, room: &mut [P3; 2]) {
     const S: usize = Tiles::SIDE;
     // where no brush was they are zero, or next to it
     let none = (1e-3 * slot.cell()) as f32;
-    let values = tile.corners();
-    for (i, value) in values.iter().enumerate().filter(|(_, v)| **v < -none) {
+    let (values, weights, cell) = (tile.corners(), tile.weights(), slot.cell());
+    let mut value = |i: usize| {
+        let left = weights.map_or(1.0, |w| 1.0 - f64::from(w[i]) / f64::from(Tile::ALL));
+        f64::from(values[i])
+            + if left > 0.0 {
+                left * probe.value(slot.corner(i))
+            } else {
+                0.0
+            }
+    };
+    for (i, _) in values.iter().enumerate().filter(|(_, v)| **v < -none) {
         let at = slot.corner(i);
+        if (0..3).all(|k| room[0][k] <= at[k] - cell && at[k] + cell <= room[1][k]) {
+            continue;
+        }
+        let here = value(i);
+        if here >= 0.0 {
+            continue;
+        }
         let on = [i / (S * S), i / S % S, i % S];
         for (k, step) in [S * S, S, 1].into_iter().enumerate() {
-            // how much of the way to the next corner is in the shape
-            let goes = |next: f32| f64::from(value / (value - next.max(0.0))) * slot.cell();
-            let down = if on[k] > 0 { goes(values[i - step]) } else { 0.0 };
-            let up = if on[k] + 1 < S { goes(values[i + step]) } else { 0.0 };
+            // how much of the way to the next corner is in the shape, and a bit more: the shape below can be round
+            let mut goes = |next: usize| (here / (here - value(next).max(0.0)) + 0.02).min(1.0) * cell;
+            let down = if on[k] > 0 { goes(i - step) } else { 0.0 };
+            let up = if on[k] + 1 < S { goes(i + step) } else { 0.0 };
             room[0][k] = room[0][k].min(at[k] - down);
             room[1][k] = room[1][k].max(at[k] + up);
         }
@@ -177,10 +196,11 @@ impl Clay {
     pub fn change(&self, below: &Below) -> Change {
         let was = below.tight();
         let mut room = was;
+        let mut probe = below.probe();
         for (slot, tile) in self.tiles() {
             let (from, size) = (slot.low(), slot.size());
             if (0..3).any(|k| from[k] < was[0][k] || from[k] + size > was[1][k]) {
-                rises(slot, tile, &mut room);
+                rises(slot, tile, &mut probe, &mut room);
             }
         }
         let room = room.map(|p| std::array::from_fn(|k| p[k] / self.stretch[k]));
@@ -240,13 +260,51 @@ impl Clay {
         }
     }
 
-    /// Whether some finer one lies in there.
-    pub(crate) fn has_finer(&self, slot: Slot) -> bool {
+    /// Whether some finer one lies in there, or so much beside it. And so much farther that ones twice as fine as each other fit in between:
+    /// next to one of 8 times the size an edge has nothing in common with itself.
+    pub(crate) fn has_finer(&self, slot: Slot, beside: [P3; 2]) -> bool {
+        let (from, size) = (slot.low(), slot.size());
         self.levels.range(slot.fine + 1..).any(|(fine, tiles)| {
             let by = fine - slot.fine;
             let low = slot.at.map(|x| x << by);
-            tiles.any(low, low.map(|x| x + (1 << by) - 1))
+            let small = Slot { fine: *fine, at: low }.size();
+            let between = size - 2.0 * small;
+            tiles.any(
+                std::array::from_fn(|k| low[k].min(((from[k] + beside[0][k] - between) / small).floor() as i64)),
+                std::array::from_fn(|k| {
+                    let own = low[k] + (1 << by) - 1;
+                    own.max(((from[k] + size + beside[1][k] + between) / small).ceil() as i64 - 1)
+                }),
+            )
         })
+    }
+
+    /// The value and the weight of the tile there. On the border of a tile and nothing it is the tile's.
+    pub(crate) fn over(&self, p: P3) -> Option<[f64; 2]> {
+        Some(self.found(p)?.1)
+    }
+
+    /// The same, and how fine that tile is.
+    fn found(&self, p: P3) -> Option<(i32, [f64; 2])> {
+        let fines = || self.kinds().rev();
+        let at = |slot: Slot| Some((slot.fine, self.at(slot, p)?));
+        fines()
+            .find_map(|fine| at(Slot::of(p, fine)))
+            .or_else(|| fines().find_map(|fine| touching(p, fine).find_map(at)))
+    }
+
+    /// The same, only of tiles coarser than this, and the coarsest first: on a border the finer ones go by those.
+    pub(crate) fn coarser(&self, p: P3, fine: i32) -> Option<[f64; 2]> {
+        let coarser = self.kinds().take_while(|f| *f < fine);
+        let mut all = coarser.flat_map(|fine| std::iter::once(Slot::of(p, fine)).chain(touching(p, fine)));
+        all.find_map(|slot| self.at(slot, p))
+    }
+
+    fn at(&self, slot: Slot, p: P3) -> Option<[f64; 2]> {
+        let (tile, low) = (self.get(slot)?, slot.low());
+        Some(tile.at(std::array::from_fn(|k| {
+            ((p[k] - low[k]) / slot.cell()).clamp(0.0, CELLS as f64)
+        })))
     }
 
     /// Puts eight finer ones in the place of one. The shape stays as it is: they go straight between the same corners.
@@ -283,6 +341,8 @@ pub(crate) fn weight(w: f64) -> u16 {
 pub(crate) struct Ground {
     pub below: Arc<Below>,
     pub clay: Clay,
+    /// Before the stroke cut up its coarser tiles.
+    pub whole: Clay,
 }
 
 impl Ground {
@@ -297,28 +357,53 @@ impl Ground {
         })
     }
 
-    /// How far a place is from the surface.
-    pub fn value(&self, probe: &mut Probe, p: P3) -> f64 {
-        match self.over(p) {
-            Some([value, weight]) if weight >= 1.0 => value,
-            Some([value, weight]) => (1.0 - weight) * probe.value(p) + value,
-            None => probe.value(p),
+    /// How far a place is from the surface, for a tile as fine as this. `soft` as in [`Look::distance`]: the folds between the cells of a
+    /// coarser tile would show in a finer one, too.
+    pub fn value(&self, look: &mut Look, p: P3, fine: i32, soft: f64) -> f64 {
+        let (coarse, at) = match self.under(look, p) {
+            None => return look.distance(p, fine, soft),
+            Some(all) => all,
+        };
+        if coarse >= fine || soft == 0.0 {
+            return at_once(look, p, fine, at, soft);
         }
+        let corner =
+            |i: usize| -> P3 { std::array::from_fn(|k| p[k] + ((i >> k & 1) as f64 - 0.5) * soft * cell(coarse)) };
+        let one = |p: P3| match self.under(look, p) {
+            Some((_, at)) => at_once(look, p, fine, at, 0.0),
+            None => look.distance(p, fine, 0.0),
+        };
+        (0..8).map(corner).map(one).sum::<f64>() / 8.0
+    }
+}
+
+impl Ground {
+    /// As [`Clay::found`]: most often in the tile that the last place was in.
+    fn under(&self, look: &mut Look, p: P3) -> Option<(i32, [f64; 2])> {
+        if let Some((slot, tile)) = &look.tile {
+            let low = slot.low();
+            let on: P3 = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
+            if on.iter().all(|x| *x > 0.0 && *x < CELLS as f64) {
+                return Some((slot.fine, tile.at(on)));
+            }
+        }
+        let (fine, at) = self.whole.found(p)?;
+        let slot = Slot::of(p, fine);
+        look.tile = self.whole.get(slot).map(|tile| (slot, tile.clone()));
+        Some((fine, at))
     }
 
-    /// The value and the weight of the tile there. On the border of a tile and nothing it is the tile's.
-    pub fn over(&self, p: P3) -> Option<[f64; 2]> {
-        let of = |slot: Slot| {
-            let tile = self.clay.get(slot)?;
-            let low = slot.low();
-            Some(tile.at(std::array::from_fn(|k| {
-                ((p[k] - low[k]) / slot.cell()).clamp(0.0, CELLS as f64)
-            })))
-        };
-        let fines = || self.clay.kinds().rev();
-        fines()
-            .find_map(|fine| of(Slot::of(p, fine)))
-            .or_else(|| fines().find_map(|fine| touching(p, fine).find_map(of)))
+    /// What is at a corner of a tile that came this way.
+    pub fn moved(&self, look: &mut Look, slot: Slot, p: P3, way: P3) -> f64 {
+        self.value(look, add(p, way), slot.fine, (long(way) / slot.cell()).min(1.0))
+    }
+}
+
+fn at_once(look: &mut Look, p: P3, fine: i32, [value, weight]: [f64; 2], soft: f64) -> f64 {
+    if weight >= 1.0 {
+        value
+    } else {
+        (1.0 - weight) * look.distance(p, fine, soft) + value
     }
 }
 

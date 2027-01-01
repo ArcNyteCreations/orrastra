@@ -76,6 +76,28 @@ fn strokes_come_and_go_and_leave_the_same() {
     );
 }
 
+/// Every step of a stroke stayed for good, and ten minutes of sculpting filled 16 GB.
+#[test]
+fn old_sculpts_dont_pile_up() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let mut all = vec![];
+    for i in 1..=200 {
+        let mut scene = Scene::new();
+        node(&mut scene, "box", "field_box", []);
+        let strokes = Value::Map([("Draw".into(), stroke("Draw", 0.0))].into_iter().collect::<Map>());
+        let settings = [("strokes", strokes), ("opacity", (f64::from(i) / 200.0).into())];
+        node(&mut scene, "clay", "sculpt_layer", settings);
+        wire(&mut scene, "box.field", "clay.field");
+        let results = works.work(&scene, ["clay"]);
+        let Some([Data::Field(shape)]) = results.all[&want("clay")].data.as_deref() else {
+            panic!("no shape")
+        };
+        all.push(std::sync::Arc::downgrade(shape));
+    }
+    let left = all.iter().filter(|shape| shape.strong_count() > 0).count();
+    assert!(left < 80, "{left} of 200 are still there");
+}
+
 #[test]
 fn a_saved_sculpt_opens_as_it_was_and_plays_nothing() {
     let places = [[0.0, 0.0], [0.013, 0.05], [0.1, 0.17], [0.49, 0.01], [0.3, 0.3]];
