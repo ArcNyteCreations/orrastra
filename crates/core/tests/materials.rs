@@ -363,6 +363,72 @@ fn strokes_of_a_copy_hang_on_the_copy() {
     assert_eq!((on(&layer), on(paint)), (Some(part(&step)), Some(part(new))));
 }
 
+/// Two objects wear one layer with a stroke for each. However they are copied or parted, each has its stroke on a step of its own.
+#[test]
+fn strokes_stay_with_their_object() {
+    let on = |step: &str| {
+        let face = r#"[{"kind": "face", "of": [{"shape": "STEP", "face": "+z"}], "rest": [0, 0, 1], "from": 0}]"#;
+        Value::read(&face.replace("STEP", step)).unwrap()
+    };
+    let wear = |bench: &Bench, objects: &[&str]| {
+        bench.run("add_node", [("type", "paint_strokes".into())]);
+        let layer = bench.0.now().nodes[0].clone();
+        let all = Value::Map([("s1".into(), on("n1")), ("s2".into(), on("n2"))].into_iter().collect());
+        bench.run(
+            "set_node_param",
+            [("node", (&*layer).into()), ("param", "on".into()), ("value", all)],
+        );
+        bench.run("show_paint", [("objects", names(objects)), ("node", (&*layer).into())]);
+    };
+    let begin = || {
+        let bench = Bench::new();
+        wear(&bench, &["a", "b"]);
+        bench
+    };
+    // of each object: which strokes hang on its own steps, and whether nobody else wears its paint
+    let told = |bench: &Bench, skip: &[&str]| -> Vec<(Vec<bool>, bool)> {
+        let scene = &bench.0.now().scene;
+        let all = scene.objects().iter().filter(|(id, _)| !skip.contains(&&***id));
+        let all = all.filter_map(|(_, o)| Some((o.node()?, o.paint()?)));
+        let one = |(node, paint): (&Name, &Name)| {
+            let steps = scene.steps(node, usize::MAX);
+            let makers = scene.nodes().get(paint).unwrap().makers("on");
+            let own = makers.iter().map(|m| steps.contains(m)).collect();
+            (own, scene.painted_by(paint).count() == 1)
+        };
+        let mut told: Vec<_> = all.map(one).collect();
+        told.sort();
+        told
+    };
+    let both = names(&["a", "b"]);
+    let (first, second) = (vec![true, false], vec![false, true]);
+
+    let bench = begin();
+    bench.run("duplicate", [("objects", both.clone())]);
+    let pair = [(second.clone(), false), (first.clone(), false)];
+    assert_eq!(told(&bench, &["a", "b"]), pair, "copied together");
+
+    let bench = begin();
+    bench.run("duplicate_linked", [("objects", names(&["a"]))]);
+    let copy = bench.0.now().active.clone().unwrap();
+    wear(&bench, &[&copy]);
+    bench.run("make_single_user", [("objects", names(&[&copy]))]);
+    assert_eq!(told(&bench, &["a", "b"]), [(first.clone(), true)], "made single");
+    assert_eq!(told(&bench, &[&copy]), pair);
+
+    let bench = begin();
+    bench.run("join", [("objects", both)]);
+    assert_eq!(told(&bench, &[]), [(vec![true, true], true)], "joined");
+    bench.run("separate_joined", [("objects", names(&["b"]))]);
+    let each = [(second, true), (first.clone(), true)];
+    assert_eq!(told(&bench, &[]), each, "parted again");
+
+    let bench = begin();
+    let boxes = Value::read("[[[[0, 0, 1, 2, 2, 2, 0, 0, 0]]]]").unwrap();
+    bench.run("separate_boxes", [("objects", names(&["a"])), ("pieces", boxes)]);
+    assert_eq!(told(&bench, &["b"]), [(first.clone(), true), (first, true)], "a piece");
+}
+
 /// Layers are moved among each other, into a folder and out of it, copied with their masks, and deleted without the others.
 #[test]
 fn layers_are_moved_and_copied() {
