@@ -61,6 +61,7 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
             beside: if call.on("together") { &faces } else { &[] },
             inset: call.number("inset"),
             grows: None,
+            holds: 0.0,
         };
         if far > 0.0 { one.pulled(far) } else { one.pushed(-far) }
     });
@@ -128,6 +129,8 @@ pub(super) struct One<'a> {
     pub inset: f64,
     /// How far each side goes out, when what is made is cut to its shape later.
     pub grows: Option<&'a dyn Fn(&RimSide) -> f64>,
+    /// What is pulled out begins at least so far down.
+    pub holds: f64,
 }
 
 impl One<'_> {
@@ -155,7 +158,7 @@ impl One<'_> {
         let main = self.main(true, far);
         // over what is rounded at the rim it starts as far down as that goes
         let size = wide(&self.rims.all[0]);
-        let told = self.rims.once([0, self.inset.to_bits(), 0], || {
+        let told = self.rims.once([0, self.inset.to_bits(), self.holds.to_bits()], || {
             let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * size);
             Some(self.foot(&near))
         });
@@ -425,7 +428,7 @@ impl One<'_> {
             return above.min(0.5 * thick);
         }
         // a rounding runs out so flat that its last bit isn't seen
-        (1.05 * sinks + (OFF * size).min(OFF * thick)).min((1.0 - OFF) * thick)
+        (1.05 * sinks + (OFF * size).min(OFF * thick).max(self.holds)).min((1.0 - OFF) * thick)
     }
 
     /// Where a hole in the face ends that goes on into the shape, or a block that stands on it, as a height over the face. None when it

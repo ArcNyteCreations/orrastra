@@ -8,6 +8,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_field::{Face, Gauge, Operation, Rim, RimSide, Rims, Shape, ShapeKind, dot};
 
+use super::beneath::Beneath;
 use super::cut::{OFF, OVER};
 use super::extrude::{One, SQUARE, deepest, ends, is_all, is_same, joined, wide};
 use super::{P3, shape};
@@ -17,11 +18,33 @@ use crate::{Anchor, Call, Data};
 const STEEPEST: f64 = 80.0;
 
 /// A face, and where its plane goes.
-struct Moved {
-    face: Face,
-    rims: Arc<Rims>,
+pub(super) struct Moved {
+    pub face: Face,
+    /// Where the face was picked: in its solid's own axes, and in the shape.
+    at: [P3; 2],
+    pub rims: Arc<Rims>,
     /// How high over the face the new plane is, at its middle and for each meter along X and Y.
-    plane: P3,
+    pub plane: P3,
+}
+
+impl Moved {
+    /// The same in the shape as it was before some of its steps. None when the face isn't there, or has an outline there that can't go.
+    fn beneath(&self, base: &Arc<Shape>) -> Option<Moved> {
+        let rims = base
+            .rims(&self.face, self.at[0], self.at[1])
+            .filter(|rims| carries(rims))?;
+        let high = |p: P3| {
+            let [x, y, z] = self.rims.at.inside(rims.at.outside(p));
+            self.plane[0] + self.plane[1] * x + self.plane[2] * y - z
+        };
+        let middle = high([0.0; 3]);
+        Some(Moved {
+            face: self.face.clone(),
+            at: self.at,
+            plane: [middle, high([1.0, 0.0, 0.0]) - middle, high([0.0, 1.0, 0.0]) - middle],
+            rims,
+        })
+    }
 }
 
 /// Where a face turns about.
@@ -47,27 +70,40 @@ pub(super) fn moved(call: &Call) -> Result<Vec<Data>> {
     if all.is_empty() {
         return Ok(vec![Data::Field(of)]);
     }
+    if let Some(beneath) = Beneath::of(&of, &all) {
+        let lower: Option<Vec<_>> = all.iter().map(|face| face.beneath(beneath.base)).collect();
+        if let Some(lower) = lower {
+            let made = made(call, beneath.base, &lower, beneath.seam);
+            return Ok(vec![Data::Field(beneath.again(made, &all))]);
+        }
+    }
+    Ok(vec![Data::Field(made(call, &of, &all, 0.0))])
+}
+
+/// The shape with its faces in their new planes. A seam as large as `seam` comes on it, so what is filled in goes down far enough for that.
+fn made(call: &Call, of: &Arc<Shape>, all: &[Moved], seam: f64) -> Arc<Shape> {
     let gauge = OnceCell::new();
     let (mut cuts, mut fills) = (vec![], vec![]);
-    for face in &all {
+    for face in all {
         let one = Tilted {
             call,
-            of: &of,
+            of,
             gauge: &gauge,
             face,
-            all: &all,
+            all,
+            seam,
         };
         let (cut, fill) = one.made();
         cuts.extend(cut);
         fills.extend(fill);
     }
-    let mut made = of;
+    let mut made = of.clone();
     for (solids, how) in [(cuts, Operation::Subtract), (fills, Operation::Union)] {
         if !solids.is_empty() {
             made = joined(call, made, solids, how);
         }
     }
-    Ok(vec![Data::Field(made)])
+    made
 }
 
 /// Whether these faces can go at all, each with the reason when not.
@@ -116,6 +152,7 @@ fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f64; 2], hin
         }
         all.push(Moved {
             face: face.handle.of[0].clone(),
+            at: [face.rest, face.at],
             rims,
             plane,
         });
@@ -124,7 +161,7 @@ fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f64; 2], hin
 }
 
 /// The highest place of a plane over these lines, or with -1 the lowest.
-fn highest<'a>(plane: &P3, rims: impl Iterator<Item = &'a Rim>, way: f64) -> f64 {
+pub(super) fn highest<'a>(plane: &P3, rims: impl Iterator<Item = &'a Rim>, way: f64) -> f64 {
     let all = rims.flat_map(|r| &r.points);
     let over = all.map(|p| way * (plane[0] + plane[1] * p[0] + plane[2] * p[1]));
     way * over.fold(f64::MIN, f64::max)
@@ -165,6 +202,7 @@ struct Tilted<'a> {
     gauge: &'a OnceCell<Gauge>,
     face: &'a Moved,
     all: &'a [Moved],
+    seam: f64,
 }
 
 type Solids = Vec<Arc<Shape>>;
@@ -214,6 +252,7 @@ impl Tilted<'_> {
             beside: &[],
             inset: 0.0,
             grows: Some(grows),
+            holds: 2.0 * self.seam,
         }
     }
 

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{
-    Bend, Bevels, Contour, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Twin, add, cross, dot, long,
-    scale, sub, unit,
+    Bend, Bevel, Bevels, Contour, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Twin, add, cross, dot,
+    long, scale, sub, unit,
 };
 use orrastra_scene::{Map, Value};
 
@@ -36,13 +36,8 @@ pub(super) fn bevels(call: &Call) -> Result<Vec<Data>> {
             ratio: call.number("ratio"),
             held: call.on("held"),
         };
-        for made in Twin::new(&of)
-            .bevels(&edges.iter().map(Anchor::place).collect::<Vec<_>>(), want)
-            .all
-        {
-            let to = if made.outside { &mut cuts } else { &mut fills };
-            to.push(shape(call, ShapeKind::Bevel(Box::new(made))));
-        }
+        let places: Vec<_> = edges.iter().map(Anchor::place).collect();
+        [fills, cuts] = solids(Twin::new(&of).bevels(&places, want).all, call.id());
     }
     // those of scenes of the old app
     for (i, edit) in list(call.word("edits"))?.iter().enumerate() {
@@ -58,15 +53,25 @@ pub(super) fn bevels(call: &Call) -> Result<Vec<Data>> {
         let (outside, made) = one().with_context(|| format!("Bevel {} can't be made", i + 1))?;
         if outside { cuts.push(made) } else { fills.push(made) }
     }
-    // what is filled in comes first, so a cut goes through it
-    let mut made = of;
+    Ok(vec![Data::Field(put_on(of, call.id(), [fills, cuts]))])
+}
+
+/// What is filled in, and what is cut off.
+pub(super) fn solids(all: Vec<Bevel>, by: &Arc<str>) -> [Vec<Arc<Shape>>; 2] {
+    let (cuts, fills): (Vec<_>, Vec<_>) = all.into_iter().partition(|bevel| bevel.outside);
+    let solid = |bevel| Shape::new(ShapeKind::Bevel(Box::new(bevel)), by);
+    [fills, cuts].map(|all| all.into_iter().map(solid).collect())
+}
+
+/// What is filled in comes first, so a cut goes through it.
+pub(super) fn put_on(mut shape: Arc<Shape>, by: &Arc<str>, [fills, cuts]: [Vec<Arc<Shape>>; 2]) -> Arc<Shape> {
     for (b, how) in [(fills, Operation::Union), (cuts, Operation::Subtract)] {
         if !b.is_empty() {
-            let (a, seam) = (made, Seam::SHARP);
-            made = shape(call, ShapeKind::Joined { a, b, how, seam });
+            let (a, seam) = (shape, Seam::SHARP);
+            shape = Shape::new(ShapeKind::Joined { a, b, how, seam }, by);
         }
     }
-    Ok(vec![Data::Field(made)])
+    shape
 }
 
 /// What one bevel is made from, as Bevel mode wrote it down.

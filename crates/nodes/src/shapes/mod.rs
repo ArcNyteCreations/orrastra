@@ -2,6 +2,7 @@
 //! Nodes that make shapes. Most only add their step and work nothing out.
 
 mod arcs;
+mod beneath;
 mod between;
 pub(crate) mod cage;
 mod curves;
@@ -92,7 +93,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("move_faces", move_faces::moved)
     },
     NodeCode {

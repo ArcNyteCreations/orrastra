@@ -272,7 +272,7 @@ fn changes(all: &[Value]) -> BTreeMap<i64, Own> {
 }
 
 /// A solid that goes farther into the shape, or farther out of it when it is put on. One that isn't an outline stays as it is.
-fn longer(solid: &Arc<Shape>, how: Operation, by: f64) -> Arc<Shape> {
+pub(super) fn longer(solid: &Arc<Shape>, how: Operation, by: f64) -> Arc<Shape> {
     let ShapeKind::Placed(spot, of) = &solid.kind else {
         return solid.clone();
     };

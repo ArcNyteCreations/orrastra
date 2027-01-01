@@ -268,6 +268,7 @@ impl Twin {
                 outside: piece.outside,
                 edge: piece.edge,
                 asked: want.size,
+                held: want.held,
                 walls: piece.walls,
                 flat: want.flat,
                 ratio: want.ratio,

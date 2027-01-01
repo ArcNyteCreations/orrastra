@@ -252,3 +252,75 @@ fn a_face_that_is_covered_by_now_is_left_out() {
         assert!(Gauge::new(&shape).probe().value([0.0, 0.0, 0.1]) < -0.05, "{far}");
     }
 }
+
+/// The bevel at the rim of a cut, and the bevels around a face, once stayed behind where the face had been. It is the shape that comes of
+/// cutting and beveling a block whose top was there from the start.
+#[test]
+fn bevels_go_along_with_a_face() {
+    let cut = |more: &str| {
+        let cut = r#"{"mode": "cut", "center": [0.1, 0, 0.04], "size": [0.08, 0.06], "depth": 0.05, "bevel": 0.006"#;
+        format!("{cut}{more}}}")
+    };
+    let post = r#"{"mode": "add", "shape": "circle", "center": [-0.1, 0, 0.04], "size": [0.06, 0.06], "depth": 0.08, "bevel": 0.006}"#;
+    let edge = |a: &str, b: &str, at: P3, middle: f64| {
+        let rest = [at[0], at[1], at[2] - middle];
+        let of = [a, b].map(|face| {
+            let (by, side) = face.split_once(' ').unwrap();
+            format!(r#"{{"shape": "{by}", "face": "{side}"}}"#)
+        });
+        format!(
+            r#"{{"kind": "edge", "of": [{}, {}], "rest": {rest:?}, "at": {at:?}}}"#,
+            of[0], of[1]
+        )
+    };
+    // `middle` is how high the middle of the block is
+    let bevels = |top: &str, far: f64, middle: f64| {
+        let all = [
+            edge(top, "block +x", [0.2, 0.03, 0.04 + far], middle),
+            edge(top, "block -y", [0.02, -0.13, 0.04 + far], middle),
+            edge("block +x", "block -y", [0.2, -0.13, 0.0], middle),
+        ];
+        format!(r#"{{"edges": [{}], "size": 0.01}}"#, all.join(", "))
+    };
+    let top = face("block", "+z", [0.0, 0.1, 0.04]);
+    for (far, tilt) in [(0.01, 0.0), (-0.01, 0.0), (0.03, 5.0), (0.0, 5.0), (-0.005, -5.0)] {
+        // as long that it goes through the face wherever that is
+        let (long, tall) = (r#", "lift": 0.06"#, post.replace("0.08,", r#"0.08, "lift": 0.04,"#));
+        let lid = format!(
+            r#"{{"mode": "cut", "center": [0, 0, {}], "rotation": [0, {tilt}, 0], "size": [2, 2], "depth": 0, "lift": 0.5}}"#,
+            0.04 + far
+        );
+        let want = made(&[
+            (
+                "block",
+                "field_box",
+                r#"{"size": [0.4, 0.26, 0.28], "center": [0, 0, 0.1]}"#.into(),
+            ),
+            ("lid", "cut", lid),
+            ("cut", "cut", cut(long)),
+            ("post", "cut", tall),
+            ("bevel", "field_edge_bevel", bevels("lid -z", far, 0.1)),
+        ]);
+        let is = made(&[
+            ("block", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            ("cut", "cut", cut("")),
+            ("post", "cut", post.into()),
+            ("bevel", "field_edge_bevel", bevels("block +z", 0.0, 0.0)),
+            (
+                "go",
+                "move_faces",
+                format!(r#"{{"distance": {far}, "tilt_y": {tilt}, "faces": [{top}]}}"#),
+            ),
+        ]);
+        let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+        for _ in 0..20_000 {
+            let p = [dice.roll(-0.21, 0.21), dice.roll(-0.14, 0.14), dice.roll(-0.05, 0.13)];
+            let (a, b) = (is.value(p), want.value(p));
+            assert!(
+                (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                "{far} {tilt}: {a}, not {b}, at {p:?}"
+            );
+        }
+    }
+}
