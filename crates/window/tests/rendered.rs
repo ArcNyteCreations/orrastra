@@ -46,13 +46,10 @@ fn apart(a: &[[f64; 3]], b: &[[f64; 3]]) -> [f64; 2] {
 }
 
 /// What a render of the same is.
-fn render(shown: &Shown, size: [u32; 2]) -> Vec<u8> {
+fn render(card: &Arc<Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], samples: u32) -> Vec<u8> {
     let rendering = shown.rendering.as_ref().unwrap();
-    let card = Arc::new(Card::open(None).unwrap());
-    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
-    tracer.ready().unwrap();
     let quality = Quality {
-        samples: 48,
+        samples,
         seed: 7,
         ..Default::default()
     };
@@ -63,9 +60,9 @@ fn render(shown: &Shown, size: [u32; 2]) -> Vec<u8> {
         tracer.work().unwrap();
     }
     tracer.show().unwrap();
-    let image = Image::new(&card, size, Format::Color).unwrap();
+    let image = Image::new(card, size, Format::Color).unwrap();
     tracer.to_screen(&image, rendering.colors.as_ref().unwrap()).unwrap();
-    image.read(&mut Turns::new(&card).unwrap()).unwrap()
+    image.read(&mut Turns::new(card).unwrap()).unwrap()
 }
 
 /// It follows the eye with fewer pixels and never falls back to the plain drawing, comes to what a render of the same is, and a line around
@@ -129,7 +126,11 @@ fn a_rendered_view_is_what_a_render_is() {
     let picture = s.step(vec![]);
     let shown = picture.shown().unwrap();
     let size = [area.w as u32, area.h as u32];
-    let wants = render(shown, size);
+    // one for all renders, as making its programs is most of the work
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    tracer.ready().unwrap();
+    let wants = render(&card, &mut tracer, shown, size, 48);
     let inside = [middle[0] - area.x as usize, middle[1] - area.y as usize];
     let wants = blocks(&wants, size[0] as usize, inside);
     let gets = |camera: &mut Camera, s: &mut Stage| {
@@ -175,9 +176,19 @@ fn a_rendered_view_is_what_a_render_is() {
             }
             assert!(began.elapsed() < PATIENCE, "the view has another lens than {name}");
         };
-        let wants = blocks(&render(picture.shown().unwrap(), size), size[0] as usize, inside);
-        while apart(&blocks(&camera.take(s), wide, middle), &wants)[0] > 1.2 {
-            assert!(began.elapsed() < PATIENCE, "{name}: it stays away from a render");
+        let wants = render(&card, &mut tracer, picture.shown().unwrap(), size, 16);
+        let wants = blocks(&wants, size[0] as usize, inside);
+        // the render took its time from the view
+        let began = Instant::now();
+        loop {
+            let now = apart(&blocks(&camera.take(s), wide, middle), &wants);
+            if now[0] <= 1.2 {
+                break;
+            }
+            assert!(
+                began.elapsed() < PATIENCE,
+                "{name}: it stays {now:?} away from a render"
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
         camera.save(s, name);
