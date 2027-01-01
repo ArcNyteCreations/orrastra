@@ -357,8 +357,7 @@ jobs:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
       # then the card counts as lost. They run slower, but the tests as a whole take half the time. Not so in "render parts": its
       # programs are small and run long. Nor in "render sooner": what is seen there while the hand drags took more than twice as long.
-      # "window brushes" spends its time making programs, not running them.
-      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') && matrix.part != 'render parts' && matrix.part != 'render sooner' || matrix.part == 'window brushes') && 'nopt' || '' }}
+      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && matrix.part != 'render parts' && matrix.part != 'render sooner' && 'nopt' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
