@@ -730,6 +730,7 @@ impl<'s> Making<'_, 's, '_> {
             }
             Err(why) if self.card.is_lost() => return Err(why),
             Err(why) => {
+                tracer.breaks_off()?;
                 // it is tried again once it is another one
                 *there = ViewThere {
                     drawn: [number; 2],

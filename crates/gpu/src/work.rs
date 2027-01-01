@@ -17,6 +17,10 @@ use crate::{Buffer, Card, Compute, Image, Memory, Paint};
 const MARKS: u32 = 64; // times taken in one turn, at most
 /// So often a turn is kept open for more, at most: see [`Work::keep`].
 const KEEPS: u32 = 64;
+/// And while what its programs read takes no more bytes than this.
+const KEPT: u64 = 4 << 20;
+/// Room for that stays with a turn up to so many bytes, and more only as long as a good part of it is used.
+const ROOM: u64 = 1 << 20;
 
 /// Hands out [`Work`], one turn after another.
 pub struct Turns {
@@ -110,8 +114,8 @@ impl Turns {
         (self.next + self.turns.len() - 1) % self.turns.len()
     }
 
-    /// Hands over what [`Work::keep`] left open.
-    fn send_kept(&mut self) -> Result<()> {
+    /// Hands over what [`Work::keep`] left open. For whoever breaks off and rests: an open turn holds back all that is to be freed.
+    pub fn send_kept(&mut self) -> Result<()> {
         let last = self.last();
         let turn = &mut self.turns[last];
         if turn.kept == 0 {
@@ -189,7 +193,9 @@ impl Turn {
         let d = &self.card.device;
         // A buffer that was too small has a bigger one behind it; only that one is kept.
         let all = &mut self.fresh;
+        let used = all.iter().map(|(_, full)| full).sum::<u64>();
         all.drain(..all.len().saturating_sub(1));
+        all.retain(|(room, _)| room.bytes() <= ROOM.max(used * 8));
         all.iter_mut().for_each(|(_, full)| *full = 0);
         self.marks.clear();
         self.number = Some(self.card.begin());
@@ -492,7 +498,8 @@ impl Work<'_> {
     /// each alone takes longer than the steps do, above all on a card that saves power. It goes to the card with the next
     /// [`Work::send`], or when someone waits for it.
     pub fn keep(mut self) -> Result<()> {
-        if self.turn.kept == KEEPS {
+        let reads = self.turn.fresh.iter().map(|(_, full)| full).sum::<u64>();
+        if self.turn.kept == KEEPS || reads > KEPT {
             return self.send(); // what it holds on to adds up
         }
         self.turn.kept += 1;
@@ -506,6 +513,7 @@ impl Work<'_> {
         self.part("");
         let turn = &mut *self.turn;
         let number = turn.number.expect("set while it is being filled");
+        turn.kept = 0; // also when the card refuses it: nothing can be added to commands that have ended
         // SAFETY: recording was begun by `start`; everything recorded lives until this number is over, see `drop_later`.
         unsafe {
             let d = &turn.card.device;
@@ -514,7 +522,6 @@ impl Work<'_> {
                 .submit(number, turn.first, turn.commands, wait, signal)
                 .context("the graphics card did not take the work")?;
         }
-        turn.kept = 0;
         self.sent = true;
         Ok(())
     }
