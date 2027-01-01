@@ -12,6 +12,7 @@ publish = false
 anyhow = "1"
 ash = "0.38"
 ash-window = "0.13"
+half = "2"
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
 gpu-allocator = { version = "0.28", default-features = false, features = ["vulkan", "std"] }
 raw-window-handle = { version = "0.6", features = ["std"] }
