@@ -784,6 +784,7 @@ impl Tracer {
             let there = self.subject.as_ref().context("no picture was begun")?;
             let solid = self.solid.as_ref().expect("just made");
             solid.see(&mut self.turns, &mut self.load, there, &aim, pane)?;
+            pane.there = None; // it sees another one now
         }
         self.see_marked(pane, view, looks, None, false)?;
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
@@ -872,6 +873,15 @@ impl Tracer {
             same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
         };
         pane.marked.take_if(|p| !fits(p));
+        let all = pane.there.as_ref().map(|p| (&p.of.things, &p.of.moves));
+        pane.all_marked = looks
+            .marked
+            .as_ref()
+            .is_some_and(|m| all == Some((&m.things, &m.moves)));
+        if pane.all_marked {
+            pane.marked = None;
+            return Ok(());
+        }
         if let (None, Some(marked)) = (&pane.marked, &looks.marked) {
             let there = self.put(marked, view, pane.size())?;
             pane.marked = Some(Placed {

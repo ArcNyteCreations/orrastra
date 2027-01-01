@@ -328,6 +328,44 @@ fn a_dragged_box_is_few_works() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// Where all that is there is picked it is traced once and not twice, and the picture is the same.
+#[test]
+fn all_picked_looks_as_it_did() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let (yard, view) = trials::yard();
+    let tint = |i| Looks::tint([0.5; 3], i > 0, i > 0);
+    let tints: Arc<[u32]> = (0..yard.things.len()).map(tint).collect();
+    // one more behind the eye, which nobody sees
+    let mut more = yard.clone();
+    let behind: [f64; 3] = std::array::from_fn(|k| view.at[k] + 40.0 * view.axes[2][k]);
+    more.things.push(Thing {
+        place: upright(behind, 0.1),
+        ..more.things[0]
+    });
+    let yard = Arc::new(yard);
+    let [all, more] = [yard.clone(), Arc::new(more)].map(|marked| {
+        let looks = Looks {
+            marked: Some(marked),
+            tints: tints.clone(),
+            hover: Some(0),
+            ..Looks::default()
+        };
+        plain(&mut tracer, &card, &yard, view, looks, false)
+    });
+    let none = Looks {
+        tints,
+        hover: Some(0),
+        ..Looks::default()
+    };
+    assert!(all == more, "what is picked looks another way");
+    assert!(
+        all != plain(&mut tracer, &card, &yard, view, none, false),
+        "no line is around what a click would pick"
+    );
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// A plain view goes to the card at once, without waiting to hear whether rays are left. It sees what one sees that asks after each step,
 /// whatever it showed before, also where some rays take long.
 #[test]
@@ -409,15 +447,6 @@ fn the_thread_draws_views() {
         assert!(began.elapsed() < long, "its edges never get smooth");
         std::thread::sleep(Duration::from_millis(5));
     };
-    // a hand is near, so the card goes on with a little work and doesn't fall asleep, and nothing of that is seen
-    let works = || card.works().map_or(0, |w| w[0]);
-    let before = works();
-    renderer.stir();
-    while works() <= before {
-        assert!(began.elapsed() < long, "the card falls asleep under the hand");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(Arc::ptr_eq(&renderer.drawn(3).unwrap().image, &drawn.image));
     // the same as all pictures one after the other
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let mut pane = Pane::new(&card, size).unwrap();

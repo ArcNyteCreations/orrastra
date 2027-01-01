@@ -40,10 +40,6 @@ const ASLEEP: Duration = Duration::from_secs(2);
 /// Programs for later are made only after so long without a change.
 const QUIET: Duration = Duration::from_secs(1);
 const FEW: u32 = 8;
-/// A hand that did something so lately may press at any moment, and then the card must be awake: one that has to wake up first shows a stroke
-/// 0.1 to 0.2 s later. So until then it gets a little work so often.
-const NEAR: Duration = Duration::from_secs(5);
-const WAKES: Duration = Duration::from_millis(250);
 /// A plain view that rests this long gets smooth edges, as the mean of so many pictures.
 const RESTS: Duration = Duration::from_millis(150);
 const SMOOTH: u32 = 16;
@@ -140,8 +136,6 @@ pub enum Heard {
 struct ViewState {
     wanted: Option<(u64, Wanted)>,
     drawn: Option<Drawn>,
-    /// The number of the last one that was asked for.
-    taken: u64,
     lit: Option<Shown>,
 }
 
@@ -269,19 +263,11 @@ impl Renderer {
     /// Something goes on beside the views, as when someone types. Edges get smooth only after that: it takes the card's time.
     pub fn stir(&self) {
         lock(&self.shared).stirred = Instant::now();
-        self.shared.1.notify_all();
     }
 
     /// The newest plain picture of a view.
     pub fn drawn(&self, view: usize) -> Option<Drawn> {
-        let mut state = lock(&self.shared);
-        let held = state.views.get_mut(&view)?;
-        let drawn = held.drawn.clone()?;
-        if held.taken != drawn.number {
-            held.taken = drawn.number;
-            self.shared.1.notify_all();
-        }
-        Some(drawn)
+        lock(&self.shared).views.get(&view)?.drawn.clone()
     }
 
     /// The newest picture of a view that follows light.
@@ -454,7 +440,6 @@ fn on_card(
             busy: None,
             asleep: true,
             changed: Instant::now(),
-            unseen: vec![],
             lit: None,
             later: Later::default(),
         };
@@ -518,8 +503,6 @@ struct Making<'a, 's, 'e> {
     asleep: bool,
     /// When something else was wanted last.
     changed: Instant,
-    /// What the card draws only to stay awake.
-    unseen: Vec<Arc<Image>>,
     /// When light was followed last, as long as what that needs is on the card.
     lit: Option<Instant>,
     later: Later<'s>,
@@ -681,7 +664,6 @@ impl<'s> Making<'_, 's, '_> {
             }
             let long = Duration::from_millis(if self.rest.is_some() { 3 } else { 500 });
             let long = if steps { long.min(RESTS) } else { long };
-            let long = if self.is_near() { long.min(WAKES) } else { long };
             state = self
                 .shared
                 .1
@@ -762,15 +744,6 @@ impl<'s> Making<'_, 's, '_> {
             self.hand_out(tracer, before.1, before.2)?;
             self.shown = Some(before); // the light in it is as old as it was
         }
-        if idle && self.is_near() && self.busy.is_none_or(|b| b.elapsed() >= WAKES) {
-            if let Err(why) = self.stays_awake(tracer) {
-                if self.card.is_lost() {
-                    return Err(why);
-                }
-                tracer.breaks_off()?; // nobody misses it
-            }
-            self.busy = Some(Instant::now());
-        }
         let Some((number, order)) = &self.order else {
             return Ok(true);
         };
@@ -815,24 +788,6 @@ impl<'s> Making<'_, 's, '_> {
         Ok(true)
     }
 
-    fn is_near(&self) -> bool {
-        self.changed.elapsed() < NEAR
-    }
-
-    /// Draws something nobody sees, so that the card is awake when a hand presses.
-    fn stays_awake(&mut self, tracer: &mut Tracer) -> Result<()> {
-        let plain = |v: &&mut ViewThere| v.light.is_none() && v.before.is_some();
-        let Some(there) = self.views.values_mut().find(plain) else {
-            return Ok(());
-        };
-        let (Some((_, wanted)), Some(plainly)) = (&there.wanted, there.before.clone()) else {
-            return Ok(());
-        };
-        let size = few(wanted.size);
-        let image = free(&mut self.unseen, self.card, size, Format::Color)?;
-        tracer.plain(there.pane(self.card, size, true)?, &plainly, None, &image)
-    }
-
     /// Draws what is wanted of one view, if anything is.
     fn draws(&mut self, tracer: &mut Tracer) -> Result<bool> {
         let oldest = self
@@ -870,9 +825,6 @@ impl<'s> Making<'_, 's, '_> {
                 drop(state);
                 self.counts(tracer);
                 (self.tell)(Heard::Shown);
-                if self.views[&i].is_old() {
-                    self.lets_through(i, number);
-                }
             }
             Err(why) if self.card.is_lost() => return Err(why),
             Err(why) => {
@@ -889,19 +841,6 @@ impl<'s> Making<'_, 's, '_> {
         Ok(true)
     }
 
-    /// The card does one work after the other, and one that just woke up takes long for a whole picture. So the window gets its turn to show the
-    /// few pixels first.
-    fn lets_through(&self, view: usize, number: u64) {
-        const MOST: Duration = Duration::from_millis(30);
-        let (began, sent) = (Instant::now(), || self.card.works().map_or(0, |w| w[0]));
-        let before = sent();
-        let waits = |s: &mut State| !s.over && s.views.get(&view).is_some_and(|v| v.taken < number);
-        drop(self.shared.1.wait_timeout_while(lock(self.shared), MOST, waits));
-        while sent() <= before && began.elapsed() < MOST {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
     fn plain(
         there: &mut ViewThere,
         card: &Arc<Card>,
@@ -911,7 +850,10 @@ impl<'s> Making<'_, 's, '_> {
         asleep: bool,
     ) -> Result<Drawn> {
         let Wanted { plainly, size, .. } = wanted;
-        if asleep && there.is_old() && there.drawn[0] < number {
+        // Only for another view. Where just a shape changed, as by a stroke, they would hold up the whole picture: all work goes through one
+        // queue, so the window can't show them any sooner.
+        let same_view = there.before.as_ref().is_some_and(|b| b.view == plainly.view);
+        if asleep && !same_view && there.is_old() && there.drawn[0] < number {
             let size = few(*size);
             let image = there.image(card, size)?;
             tracer.plain(there.pane(card, size, true)?, plainly, None, &image)?;
