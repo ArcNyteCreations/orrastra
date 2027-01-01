@@ -3,10 +3,10 @@
 //! needs, with all strokes in it: so it costs the same to ask whether two lie over each other or two thousand.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use half::f16;
 use orrastra_geometry::{Coat, Words};
 use orrastra_jobs::Job;
@@ -40,17 +40,44 @@ pub struct Gathered {
     /// It reaches so far from the middle of the surface's own space: a power of two, so that the tiles lie in the same places when that
     /// is made larger.
     half: f64,
+    /// As they were given.
     strokes: Arc<[Arc<Laid>]>,
+    /// No cell is smaller than this: 0 until there are more tiles than [`MOST`].
+    finest: f64,
+    /// The strokes with cells of that size.
+    laid: Arc<[Arc<Laid>]>,
     root: Option<Arc<Node>>,
     sheet: Arc<Mutex<Sheet>>,
 }
+
+/// So many tiles at the most. One takes some 16 KB here and 5 on the card. What needs more gets larger cells, and with them softer rims.
+const MOST: usize = 1 << 17;
+/// So many where the cells can't be any larger.
+const MOST_AT_ALL: usize = 2 * MOST;
 
 type MaybeTile = Option<Arc<Tile>>;
 
 enum Node {
     /// Its eighths, X the fastest.
-    Parts([Option<Arc<Node>>; 8], Written),
+    Parts(Parts),
     Tiles(Tiles),
+}
+
+struct Parts {
+    all: [Option<Arc<Node>>; 8],
+    /// How many tiles they have.
+    many: usize,
+    at: Written,
+}
+
+impl Node {
+    /// How many tiles it has, each counted once.
+    fn many(&self) -> usize {
+        match self {
+            Node::Parts(parts) => parts.many,
+            Node::Tiles(tiles) => tiles.many,
+        }
+    }
 }
 
 struct Tiles {
@@ -58,6 +85,7 @@ struct Tiles {
     sides: [Option<Arc<Tile>>; SIDES],
     /// Which corners are near enough to the surface to matter, rising. Tiles have only these.
     near: Arc<[u16]>,
+    many: usize,
     at: Written,
 }
 
@@ -186,6 +214,10 @@ struct Maker {
     other: Vec<Arc<Laid>>,
     /// Where the surface is another one than it was.
     moved: Option<[V3; 2]>,
+    job: Arc<Job>,
+    /// How many tiles it made, and how many there may be.
+    made: AtomicUsize,
+    most: usize,
 }
 
 impl Maker {
@@ -224,7 +256,7 @@ impl Maker {
         let old = match piece.old.as_deref() {
             // as fine as it would be at once: a fine stroke that is gone leaves no fine tiles
             _ if anew && fits => return None,
-            Some(Node::Parts(parts, _)) => parts,
+            Some(Node::Parts(parts)) => &parts.all,
             _ if fits => return None,
             Some(Node::Tiles(_)) => {
                 if !anew {
@@ -290,6 +322,10 @@ impl Maker {
 
     fn made(&self, look: &mut dyn Look, mut piece: Piece) -> Option<Arc<Node>> {
         let (cube, anew) = (piece.cube, self.anew(&piece));
+        // then nothing of it is used
+        if self.made.load(Ordering::Relaxed) > self.most || self.job.check().is_err() {
+            return None;
+        }
         if piece.near.is_empty() {
             return piece.old.filter(|_| !anew);
         }
@@ -340,8 +376,14 @@ impl Maker {
             made.push((which, [old, tile.clone()]));
             tile
         });
+        let new = made.iter().filter(|(_, [_, tile])| tile.is_some()).count();
+        self.made.fetch_add(new, Ordering::Relaxed);
         // also when nothing lies here: that strokes came so near decides how fine it is, at once or one after the other
+        let mut each: Vec<_> = tiles.iter().flatten().map(Arc::as_ptr).collect();
+        each.sort();
+        each.dedup();
         Arc::new(Node::Tiles(Tiles {
+            many: each.len(),
             sides: tiles,
             near: corners,
             at: Written::default(),
@@ -351,10 +393,12 @@ impl Maker {
 
 /// Also when there is nothing in any of them, for the same reason.
 fn together(mut parts: impl Iterator<Item = Option<Arc<Node>>>) -> Option<Arc<Node>> {
-    Some(Arc::new(Node::Parts(
-        std::array::from_fn(|_| parts.next().flatten()),
-        Written::default(),
-    )))
+    let all: [Option<Arc<Node>>; 8] = std::array::from_fn(|_| parts.next().flatten());
+    Some(Arc::new(Node::Parts(Parts {
+        many: all.iter().flatten().map(|part| part.many()).sum(),
+        all,
+        at: Written::default(),
+    })))
 }
 
 /// The corners of the cells that the surface may go through. Asked by cubes of two cells: that is a few dozen questions.
@@ -476,7 +520,7 @@ impl Sheet {
     /// Writes a node, if it isn't there, and says where it is.
     fn node(&mut self, node: &Node) -> u32 {
         match node {
-            Node::Parts(parts, at) => at.on(self).unwrap_or_else(|| {
+            Node::Parts(Parts { all: parts, at, .. }) => at.on(self).unwrap_or_else(|| {
                 let all = parts
                     .each_ref()
                     .map(|part| part.as_ref().map_or(0, |part| self.node(part)));
@@ -537,6 +581,8 @@ impl Gathered {
         let bare = Gathered {
             half: half(ground.bounds()),
             strokes: Arc::default(),
+            finest: 0.0,
+            laid: Arc::default(),
             root: None,
             sheet: Arc::new(Mutex::new(Sheet::new())),
         };
@@ -558,10 +604,66 @@ impl Gathered {
         if moved.is_some() && half(ground.bounds()) != self.half {
             return Gathered::new(job, ground, strokes);
         }
+        let known = self.strokes.iter().map(Arc::as_ptr).zip(self.laid.iter());
+        let known: HashMap<*const Laid, &Arc<Laid>> = known.collect();
+        let coarser = |finest: f64, known: &HashMap<*const Laid, &Arc<Laid>>| -> Arc<[Arc<Laid>]> {
+            let one = |stroke: &Arc<Laid>| match known.get(&Arc::as_ptr(stroke)) {
+                Some(laid) => (*laid).clone(),
+                None if stroke.cell < finest => Arc::new(stroke.coarser(finest)),
+                None => stroke.clone(),
+            };
+            strokes.iter().map(one).collect()
+        };
+        let (mut from, mut finest, mut laid) = (self.clone(), self.finest, coarser(self.finest, &known));
+        let mut moved = moved.filter(|moved| self.cube().meets(*moved));
+        let mut most = if self.tiles() > MOST { MOST_AT_ALL } else { MOST };
+        loop {
+            if let Some(root) = from.laid_on(job, ground, &laid, moved, most)? {
+                let made = Gathered {
+                    half: self.half,
+                    strokes: strokes.into(),
+                    finest,
+                    laid,
+                    root,
+                    sheet: self.sheet.clone(),
+                };
+                // half the size is some four times the tiles: where most are gone, the rest may be as fine as it wants
+                let was_coarse = self.finest > 0.0 && made.tiles() < MOST / 8;
+                return if was_coarse {
+                    Gathered::new(job, ground, strokes)
+                } else {
+                    Ok(made)
+                };
+            }
+            // too many: all of it again, with cells twice as large
+            ensure!(
+                most < MOST_AT_ALL,
+                "There are more fine strokes of paint than fit in the memory. Use larger brushes, or divide the object"
+            );
+            let least = |all: &[Arc<Laid>]| all.iter().map(|one| one.cell).fold(f64::INFINITY, f64::min);
+            finest = 2.0 * finest.max(least(&laid));
+            let now = coarser(finest, &HashMap::new());
+            if least(&now) < 1.01 * least(&laid) {
+                most = MOST_AT_ALL;
+            }
+            (laid, moved) = (now, None);
+            (from.laid, from.root) = (Arc::default(), None);
+        }
+    }
+
+    /// These strokes in place of its own. None when that takes more than `most` tiles.
+    fn laid_on(
+        &self,
+        job: &Arc<Job>,
+        ground: &Arc<impl Ground>,
+        strokes: &Arc<[Arc<Laid>]>,
+        moved: Option<[V3; 2]>,
+        most: usize,
+    ) -> Result<Option<Option<Arc<Node>>>> {
         // walks along both: what only one of them has is either new on top, or other
         let at: HashMap<*const Laid, usize> = strokes.iter().enumerate().map(|(i, s)| (Arc::as_ptr(s), i)).collect();
         let (mut from, mut other) = (0, vec![]);
-        for old in self.strokes.iter() {
+        for old in self.laid.iter() {
             match at.get(&Arc::as_ptr(old)) {
                 Some(i) if *i >= from => {
                     other.extend_from_slice(&strokes[from..*i]);
@@ -582,32 +684,34 @@ impl Gathered {
             other: others,
             old: self.root.clone(),
         };
-        let strokes: Arc<[Arc<Laid>]> = strokes.into();
         let maker = Maker {
             strokes: strokes.clone(),
             from,
             other,
             moved,
+            job: job.clone(),
+            made: AtomicUsize::new(0),
+            most,
         };
         let (pieces, cut) = maker.cut(&mut *ground.look(), first);
         let (pieces, ground) = (pieces.into_iter().map(Mutex::new).collect::<Vec<_>>(), ground.clone());
         let many = pieces.len();
+        let maker = Arc::new(maker);
+        let makes = maker.clone();
         let made = job.share(many, move |i| {
             let piece = pieces[i].lock().expect("nobody fails with it").take();
-            Ok(piece.and_then(|piece| maker.made(&mut *ground.look(), piece)))
+            Ok(piece.and_then(|piece| makes.made(&mut *ground.look(), piece)))
         })?;
+        job.check()?;
         fn whole(cut: Cut, made: &[Option<Arc<Node>>]) -> Option<Arc<Node>> {
             match cut {
                 Cut::Later(i) => made[i].clone(),
                 Cut::Parts(parts) => together(parts.into_iter().map(|p| whole(p, made))),
             }
         }
-        Ok(Gathered {
-            root: whole(cut, &made),
-            strokes,
-            half: self.half,
-            sheet: self.sheet.clone(),
-        })
+        let root = whole(cut, &made);
+        let fits = maker.made.load(Ordering::Relaxed) <= most && root.as_ref().is_none_or(|root| root.many() <= most);
+        Ok(fits.then_some(root))
     }
 
     /// The same as formulas read it.
@@ -628,19 +732,7 @@ impl Gathered {
         Coat::new([x, y, z, (size as f32).to_bits(), wide, root], sheet.words.clone())
     }
 
-    /// How many tiles it has, each counted once.
     pub fn tiles(&self) -> usize {
-        fn many(node: &Node) -> usize {
-            match node {
-                Node::Parts(parts, _) => parts.iter().flatten().map(|p| many(p)).sum(),
-                Node::Tiles(tiles) => {
-                    let mut all: Vec<_> = tiles.sides.iter().flatten().map(Arc::as_ptr).collect();
-                    all.sort();
-                    all.dedup();
-                    all.len()
-                }
-            }
-        }
-        self.root.as_ref().map_or(0, |n| many(n))
+        self.root.as_ref().map_or(0, |n| n.many())
     }
 }

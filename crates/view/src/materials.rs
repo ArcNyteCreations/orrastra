@@ -102,7 +102,10 @@ impl<'a> Materials<'a> {
                 false => Ok(layers.clone()),
             };
             bench.job.check()?;
-            let laid = laid.map_err(|why| self.wrong.insert(format!("Paint: {why:#}")));
+            let laid = laid.map_err(|why| {
+                let name = object.and_then(Object::label).map_or("Paint", |name| &**name);
+                self.wrong.insert(format!("{name}: {why:#}"))
+            });
             self.paints.insert(worn.clone(), laid.ok());
         }
         self.worn = Some(worn);

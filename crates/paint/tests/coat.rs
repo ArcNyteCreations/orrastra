@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Strokes on made-up shapes, held to what each place gets when it is worked out by itself.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use orrastra_geometry::Coat;
@@ -82,6 +82,9 @@ fn with_job<T: Send + 'static>(work: impl FnOnce(&Arc<Job>) -> anyhow::Result<T>
     let _job = jobs.start("", "paint", Urgency::Hand, work, move |made| send.send(made).unwrap());
     came.recv().unwrap().unwrap()
 }
+
+/// Two tests that take all threads, one of which measures, go one after the other.
+static ALONE: Mutex<()> = Mutex::new(());
 
 const UP: V3 = [0.0, 0.0, 1.0];
 
@@ -267,6 +270,7 @@ fn an_eraser_takes_paint_away() {
 /// 300 strokes over the same spot: one more costs as much as the first did (docs/STAGE4.md, test 6), and taking it away far less than all.
 #[test]
 fn a_stroke_over_hundreds_comes_and_goes_quickly() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut dice = Dice(3);
     let mut strokes = |many: usize, radius: f64, far: f64| {
         let one = |_| {
@@ -301,4 +305,56 @@ fn a_stroke_over_hundreds_comes_and_goes_quickly() {
         time(&more, &all[..800], 2000)?;
         Ok(())
     });
+}
+
+/// Strokes that are soft and lie beside what changed stay as they are: once they came on top of themselves at each step of a drag.
+#[test]
+fn a_change_beside_the_shape_adds_no_paint() {
+    let soft = stroke(
+        &[("paint", RED), ("flow", "0.3")],
+        0.1,
+        &line([-0.3, 0.0, 0.2], [0.3, 0.0, 0.2], 9),
+        UP,
+    );
+    let all = laid(&[soft]);
+    let [was, is] = with_job(move |job| {
+        let ground = Arc::new(Box3([0.5, 0.4, 0.2]));
+        let coat = Gathered::new(job, &ground, &all)?;
+        let beside = Some([[0.8, -0.1, 0.0], [0.9, 0.1, 0.3]]);
+        let later = coat
+            .with(job, &ground, &all, beside)?
+            .with(job, &ground, &all, beside)?;
+        Ok([coat.coat(), later.coat()])
+    });
+    for y in [0.0, 0.05, 0.08] {
+        let place = [0.1, y, 0.2];
+        assert_eq!(laid_there(&was, place, UP), laid_there(&is, place, UP), "{y}");
+    }
+}
+
+/// A thin hard line of 1 m would take 9 GB as fine as it wants to be. One that wants too much gets a softer rim. With less paint all is fine again.
+#[test]
+fn a_thin_line_gets_cells_that_fit_in_the_memory() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let hard = |radius: f64, to: f64| {
+        let many = (2.0 * (to + 0.9) / radius) as usize;
+        let places = line([-0.9, 0.0, 0.5], [to, 0.0, 0.5], many);
+        laid(&[stroke(&[("paint", RED), ("hardness", "1")], radius, &places, UP)]).remove(0)
+    };
+    let (long, short) = (hard(0.001, -0.58), hard(0.001, -0.898));
+    let [line, alone, first] = with_job(move |job| {
+        let ground = Arc::new(Box3([1.0, 1.0, 0.5]));
+        let first = Gathered::new(job, &ground, std::slice::from_ref(&short))?;
+        let both = first.with(job, &ground, &[short.clone(), long], None)?;
+        let alone = both.with(job, &ground, &[short], None)?;
+        Ok([both, alone, first])
+    });
+    println!("{} tiles, {} of the short one", line.tiles(), first.tiles());
+    assert!(line.tiles() <= 1 << 17 && first.tiles() > 500);
+    assert_eq!(alone.tiles(), first.tiles());
+    let coat = line.coat();
+    for (y, much) in [(0.0, 1.0), (0.0005, 1.0), (0.0011, 0.0)] {
+        let there = at(&coat, [-0.7, y, 0.5], UP)[0].1;
+        assert!((there - much).abs() < 0.05, "{there} at {y}");
+    }
 }
