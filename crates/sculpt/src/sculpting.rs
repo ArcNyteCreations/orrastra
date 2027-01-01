@@ -20,6 +20,7 @@ use crate::carry::{Arrival, Carry, Loose, Ways, Went, carries};
 use crate::clay::{After, Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
 use crate::mask::{Mask, masks};
+use crate::onto::over_all;
 use crate::reach::Reach;
 use crate::rules::{Does, POSE, Plane, Press, Rule, SOLID};
 use crate::settle;
@@ -96,6 +97,8 @@ pub struct Sculpting {
 
 /// Lays a whole stroke on what others left.
 pub fn play(job: &Arc<Job>, below: &Arc<Below>, clay: &Clay, stroke: &Stroke) -> Result<Clay> {
+    let over_all = over_all(below, clay, stroke)?;
+    let stroke = over_all.as_ref().unwrap_or(stroke);
     let mut sculpting = Sculpting::new(job, below, clay, stroke)?;
     sculpting.lay(stroke, 0..stroke.points.len())?;
     sculpting.clay()
@@ -277,7 +280,14 @@ impl Sculpting {
             }
             let [middle, half] = middle(all[0], all[1], size);
             let near = long(half) + moves + 2.0 * crate::clay::cell(fine);
-            Ok(probe.distance(middle).abs() <= near
+            let far = probe.distance(middle);
+            // all between the two is filled or emptied
+            let between = reach.onto().is_some_and(|onto| {
+                let to = onto.probe().distance(middle);
+                far.min(to) <= near && far.max(to) >= -near
+            });
+            Ok(far.abs() <= near
+                || between
                 || self.rule.does.levels() && press.plane.over(middle).abs() <= near
                 || self.rule.does == Does::Boolean && press.solid(self.rule.solid, middle).abs() <= near
                 || self.now.any(fine, all))
@@ -1110,6 +1120,25 @@ impl Rule {
                 let (free, start) = (site.own.free(i), f64::from(site.own.start[i]));
                 if free < 1.0 { start + free * (new - start) } else { new }
             }
+            Does::Project => {
+                let Some(onto) = &site.own.onto else { return old as f32 };
+                let to = f64::from(onto[i]);
+                // by where the surface was when the stroke began, or it would come nearer bit by bit and go on
+                let far = (to - f64::from(site.own.start[i])).abs();
+                let most = self.distance * dab.radius * press.longest();
+                let near = ((1.0 - far / most) / 0.2).clamp(0.0, 1.0);
+                let step = to - old;
+                let goes = if step > 0.0 { self.goes[0] } else { self.goes[1] };
+                let by = if goes { near * near * (3.0 - 2.0 * near) } else { 0.0 };
+                let by = weight * part * by;
+                // the folds of the shape below are not those of the other, also where both are as far away
+                if step != 0.0 {
+                    let all = &mut site.block.whole;
+                    all.resize(MANY, 0.0);
+                    all[i] += by as f32 * (1.0 - all[i]);
+                }
+                old + by * step
+            }
             Does::Erase => old + weight * part * (f64::from(site.own.base[i]) - old),
             Does::Draw
             | Does::Crease
@@ -1292,6 +1321,13 @@ impl Block {
                 _ if does.moves() => vec![0.0; MANY],
                 _ => vec![],
             },
+            onto: now.ground.below.onto().filter(|_| does == Does::Project).map(|onto| {
+                let mut look = onto.look();
+                // its edges lie anywhere between the corners
+                (0..MANY)
+                    .map(|i| look.distance(slot.corner(i), slot.fine, 1.0) as f32)
+                    .collect()
+            }),
             free,
         };
         if tile.is_some() || !now.any(slot.fine, [slot.at; 2]) {

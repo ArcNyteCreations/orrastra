@@ -13,5 +13,7 @@
 "grain": {"label": "Grain", "choices": ["none", "noise", "pores", "scales", "ridges"], "help": "A pattern in space that the brush is weakened by", "default": "none"},
 "grain_size": {"label": "Grain Size", "min": 0.001, "max": 10.0, "soft_min": 0.05, "soft_max": 1.0, "step": 0.01, "decimals": 3, "help": "How large the pattern is, and the bumps of Randomize, as a part of the radius", "default": 0.25},
 "cavity": {"label": "Cavity", "min": -1.0, "max": 1.0, "soft_min": -1.0, "soft_max": 1.0, "step": 0.01, "decimals": 2, "help": "Above 0 the brush works in hollows, below 0 on ridges", "default": 0.0},
-"connected": {"label": "Connected Only", "toggle": true, "help": "A brush that pulls or turns leaves alone what is near but not one with what it has hold of, such as the other lip", "default": false}
+"connected": {"label": "Connected Only", "toggle": true, "help": "A brush that pulls or turns leaves alone what is near but not one with what it has hold of, such as the other lip", "default": false},
+"distance": {"label": "Greatest Distance", "min": 0.001, "max": 1.0, "soft_min": 0.01, "soft_max": 1.0, "step": 0.01, "decimals": 3, "help": "Project leaves the surface alone where the other shape is farther away than this part of the radius", "default": 0.5},
+"sides": {"label": "Direction", "choices": ["both", "out", "in"], "help": "Whether Project takes the surface out to the other shape, in to it, or both", "default": "both"}
 }

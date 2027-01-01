@@ -2,16 +2,28 @@
 //! Sculpting: the tool, which brush it holds, and a stroke as a command.
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Map, Name, Node, STILL, Scene, Setting, Turn, Value, axis_of, lengths, turned, way};
-use orrastra_sculpt::{Carry, clears, inverts, masks, whole};
+use orrastra_scene::{
+    Kind, Map, Name, Node, OF_OBJECTS, Range, STILL, Scene, Setting, Turn, Value, axis_of, lengths, turned, way,
+};
+use orrastra_sculpt::{Carry, clears, inverts, masks, project_all, projects, whole};
 use orrastra_strokes::Stroke;
 
 use super::nodes::STEP;
+use super::objects::solid;
 use super::places::{self, factor};
 use super::steps::{put_on, shape_of};
-use super::{Args, Command, Run, Where, maybe, new, one_of, plain, switch, text, three};
+use super::tied::{goes_round, read_by};
+use super::{Args, Command, Run, Where, find_object, maybe, new, number, one_of, plain, switch, text, three};
 use crate::tools::SCULPT;
-use crate::{Edit, Kit};
+use crate::{Edit, Kit, State};
+
+/// The input of a Sculpt step that other objects' shapes come in by, for its strokes of Project.
+const ONTO: &str = "onto";
+
+fn onto() -> Setting {
+    let help = "For Project: the objects whose surface it goes onto. When left out the others that are picked, else those of before";
+    maybe(text(ONTO, "Onto", help))
+}
 
 pub(super) fn list() -> Vec<Command> {
     let mirrors: [(&str, &str, Run); 3] = [
@@ -81,6 +93,7 @@ pub(super) fn list() -> Vec<Command> {
                 "The brush and the places it came by, as the Sculpt step has them",
             ),
             maybe(text("id", "Id", "What the step calls it. One of that name is replaced")),
+            onto(),
             new(),
         ],
         ..plain(
@@ -124,6 +137,41 @@ pub(super) fn list() -> Vec<Command> {
         inputs: vec![maybe(text("object", "Object", "The active one when left out")), new()],
         ..plain(id, name, ("Tools", 7), help, run)
     });
+    let help = "Where the other surface is farther away than this, this one stays as it is";
+    let distance = Setting {
+        unit: "m".into(),
+        kind: Kind::Number(Range {
+            min: 1e-6,
+            max: 1e5,
+            usual: Some([0.0, 1.0]),
+            step: 0.01,
+            decimals: 3,
+            whole: false,
+        }),
+        ..number("distance", "Greatest Distance", help, 0.1)
+    };
+    let project = Command {
+        words: "sculpt shrinkwrap conform transfer detail surface onto",
+        inputs: vec![
+            maybe(text("object", "Object", "The active one when left out")),
+            onto(),
+            distance,
+            one_of(
+                "sides",
+                "Direction",
+                "out: only where the other surface lies outside this one. in: only where it lies inside",
+                &["both", "out", "in"],
+            ),
+            new(),
+        ],
+        ..plain(
+            "sculpt_project",
+            "Project Onto Objects",
+            ("Tools", 7),
+            "Take the whole surface of the active object, picked last, onto the other picked ones, where they are near. What is masked stays",
+            Run::Change(project),
+        )
+    };
     let goes = |id, name, help, by, about: bool, run| {
         let mut inputs = vec![
             maybe(text("object", "Object", "The active one when left out")),
@@ -179,7 +227,7 @@ pub(super) fn list() -> Vec<Command> {
     all.extend(masks);
     all.extend(goes);
     all.extend(mirrors);
-    all.extend([brush, stroke]);
+    all.extend([brush, stroke, project]);
     all
 }
 
@@ -209,6 +257,29 @@ pub fn sculpted_by(scene: &Scene, object: &str, world: &Turn) -> Option<Name> {
         was.iter().zip(is).all(|(a, b)| (a / b).ln().abs() < 0.05)
     });
     fits.then(|| id.clone())
+}
+
+/// The objects that a brush takes the surface of this one onto: the others that are picked, else those it went onto before.
+pub fn onto_now(state: &State, object: &Name) -> Vec<Name> {
+    let others: Vec<Name> = state.picked.iter().filter(|id| *id != object).cloned().collect();
+    if !others.is_empty() {
+        return others;
+    }
+    let node = state.scene.objects().get(object).and_then(|o| o.node());
+    node.map(|node| went_onto(&state.scene, node)).unwrap_or_default()
+}
+
+/// The objects that the strokes of a Sculpt step go onto.
+pub fn went_onto(scene: &Scene, step: &str) -> Vec<Name> {
+    let wires = scene.wires_in(step).filter(|w| *w.into == *ONTO);
+    wires.flat_map(|w| read_by(scene, &w.from)).collect()
+}
+
+/// The same as [`sculpted_by`] for a stroke that goes onto other objects. All strokes of a step go onto the same ones.
+pub fn projected_by(scene: &Scene, object: &str, world: &Turn, onto: &[Name]) -> Option<Name> {
+    let node = sculpted_by(scene, object, world)?;
+    let is_free = !scene.wires_in(&node).any(|w| *w.into == *ONTO);
+    (is_free || went_onto(scene, &node) == onto).then_some(node)
 }
 
 /// What is left between two skins that lie on each other is no part: less than this part of the smallest brush's radius.
@@ -290,11 +361,97 @@ fn lay(edit: &mut Edit, args: &Args) -> Result<()> {
         "" => edit.id()?,
         id => id.into(),
     };
-    put_in(edit, [&object, &shape], &id, (text, &stroke.world))
+    let onto = match projects(&stroke.brush) {
+        true => targets(edit, args, &object, &stroke.world)?,
+        false => vec![],
+    };
+    put_in(edit, [&object, &shape], &id, (text, &stroke.world), &onto)
 }
 
-fn put_in(edit: &mut Edit, [object, shape]: [&Name; 2], id: &Name, (text, world): (&str, &Turn)) -> Result<()> {
-    let node = match sculpted_by(&edit.state.scene, object, world) {
+/// Takes the whole surface of an object onto others.
+fn project(edit: &mut Edit, args: &Args) -> Result<()> {
+    let (object, shape) = shape_of(edit, args)?;
+    let world = edit.world(&object);
+    let flat = || {
+        anyhow!(
+            "The scale of {} is zero, so there is nothing to work on",
+            edit.label(&object)
+        )
+    };
+    world.back().ok_or_else(flat)?;
+    let onto = targets(edit, args, &object, &world.turn)?;
+    let stroke = project_all(&world.turn, args.number("distance"), args.text("sides"));
+    let text = Value::Map(stroke.write()).write_short();
+    let id = edit.id()?;
+    put_in(edit, [&object, &shape], &id, (&text, &world.turn), &onto)
+}
+
+/// What a stroke or a command takes the surface of an object onto.
+fn targets(edit: &Edit, args: &Args, object: &Name, world: &Turn) -> Result<Vec<Name>> {
+    let onto = match args.given(ONTO)? {
+        Some(named) if !named.is_empty() => {
+            let found = named.iter().map(|name| find_object(&edit.state, name));
+            found.collect::<Result<Vec<Name>>>()?
+        }
+        _ => onto_now(&edit.state, object),
+    };
+    let label = edit.label(object);
+    ensure!(
+        !onto.is_empty(),
+        "Project has nothing to go onto. Pick the objects whose surface {label} is to take on, and {label} last"
+    );
+    ensure!(!onto.contains(object), "{label} can't go onto itself");
+    for id in &onto {
+        let other = edit.label(id);
+        solid(edit, id).map_err(|_| anyhow!("{other} is no solid, so nothing can go onto it"))?;
+        ensure!(
+            edit.world(id).back().is_some(),
+            "The scale of {other} is zero, so nothing can go onto it"
+        );
+    }
+    let scene = &edit.state.scene;
+    // others need a step of their own, and there the mask of this one doesn't count
+    ensure!(
+        projected_by(scene, object, world, &onto).is_some() || !is_masked(scene, object, world),
+        "{label} is masked, and that mask is only for what it went onto before. Pick the same objects, or clear the mask first"
+    );
+    Ok(onto)
+}
+
+/// Has a Sculpt step read the objects that its strokes go onto.
+fn go_onto(edit: &mut Edit, object: &Name, node: &Name, onto: &[Name]) -> Result<()> {
+    if onto.is_empty() || went_onto(&edit.state.scene, node) == onto {
+        return Ok(());
+    }
+    let [x, y] = edit.place(node);
+    for (i, id) in onto.iter().enumerate() {
+        let reader = edit.add_node(OF_OBJECTS, [x - STEP, y + 140.0 * (i + 1) as f64])?;
+        edit.set(&reader, "object", Value::Text(id.clone()))?;
+        edit.set(&reader, "from", Value::Text(object.clone()))?;
+        edit.connect(&reader, "field", node, ONTO)?;
+        ensure!(
+            !goes_round(&edit.state.scene, &reader),
+            "{} is made with {}, so it can't go onto it: that would go round in a circle",
+            edit.label(id),
+            edit.label(object)
+        );
+    }
+    Ok(())
+}
+
+fn put_in(
+    edit: &mut Edit,
+    [object, shape]: [&Name; 2],
+    id: &Name,
+    (text, world): (&str, &Turn),
+    onto: &[Name],
+) -> Result<()> {
+    let scene = &edit.state.scene;
+    let now = match onto.is_empty() {
+        true => sculpted_by(scene, object, world),
+        false => projected_by(scene, object, world, onto),
+    };
+    let node = match now {
         Some(node) => node,
         None => {
             let [x, y] = edit.place(shape);
@@ -304,6 +461,7 @@ fn put_in(edit: &mut Edit, [object, shape]: [&Name; 2], id: &Name, (text, world)
             node
         }
     };
+    go_onto(edit, object, &node, onto)?;
     let mut layer: Node = edit.node(&node)?;
     let mut strokes = layer
         .setting("strokes")
@@ -325,7 +483,7 @@ fn mask(edit: &mut Edit, args: &Args, stroke: Stroke) -> Result<()> {
     ensure!(is_needed, "Nothing of {} is masked", edit.label(&object));
     let text = Value::Map(stroke.write()).write_short();
     let id = edit.id()?;
-    put_in(edit, [&object, &shape], &id, (&text, &world))
+    put_in(edit, [&object, &shape], &id, (&text, &world), &[])
 }
 
 enum Goes {
@@ -371,7 +529,7 @@ fn carry(edit: &mut Edit, args: &Args, how: Goes) -> Result<()> {
         "" => edit.id()?,
         id => id.into(),
     };
-    put_in(edit, [&object, &shape], &id, (&text, &world.turn))
+    put_in(edit, [&object, &shape], &id, (&text, &world.turn), &[])
 }
 
 /// Whether a stroke has masked something since the mask was cleared last.

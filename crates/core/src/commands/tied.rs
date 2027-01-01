@@ -146,7 +146,7 @@ fn word<'a>(scene: &'a Scene, node: &str, setting: &str) -> &'a str {
 }
 
 /// The objects a step reads, but for the one it is seen from.
-fn read_by(scene: &Scene, reader: &str) -> Vec<Name> {
+pub(super) fn read_by(scene: &Scene, reader: &str) -> Vec<Name> {
     let (one, from) = (word(scene, reader, "object"), word(scene, reader, "from"));
     let one = scene.objects().full(one).map(|(id, _)| id);
     let members = scene.members(word(scene, reader, "collection")).map(|(id, _)| id);
@@ -160,7 +160,7 @@ fn read_by(scene: &Scene, reader: &str) -> Vec<Name> {
 }
 
 /// Whether what a node makes goes back to itself, by wires or by the objects that are read on the way.
-fn goes_round(scene: &Scene, node: &Name) -> bool {
+pub(super) fn goes_round(scene: &Scene, node: &Name) -> bool {
     let (mut next, mut seen) = (vec![node.clone()], HashSet::new());
     while let Some(at) = next.pop() {
         let mut before: Vec<Name> = scene.wires_in(&at).map(|w| w.from.clone()).collect();

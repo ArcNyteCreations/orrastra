@@ -4,16 +4,17 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
-use orrastra_core::{Desk, Job, chance, sculpted_by};
+use anyhow::{Context, Result, anyhow, ensure};
+use orrastra_core::{Desk, Job, chance, onto_now, projected_by, sculpted_by};
 use orrastra_field::{Change, Gauge, Shape, ShapeKind};
 use orrastra_scene::{Name, Turn, Value, new_id};
-use orrastra_sculpt::{Below, Clay, Sculpting, Strokes};
-use orrastra_strokes::Stroke;
-use orrastra_view::Part;
+use orrastra_sculpt::{Below, Clay, Onto, Sculpting, Strokes, projects};
+use orrastra_strokes::{Brush, Stroke};
+use orrastra_view::{Part, Parts};
 
 use crate::Inside;
 use crate::brushing::{Drawn, End, Hand, Lays, MOMENT, Reached, lock};
+use crate::grab::part_of;
 
 /// A job takes at most so long for dabs when it is behind.
 const LONGEST: Duration = Duration::from_millis(100);
@@ -32,6 +33,9 @@ struct Sculpt {
     strokes: Value,
     tiles: Value,
     opacity: f64,
+    /// What strokes of Project go onto, and the objects which that is for this one.
+    onto: Onto,
+    targets: Value,
     fresh: Arc<Fresh>,
     laid: Option<Laid>,
 }
@@ -134,11 +138,11 @@ impl Sculpt {
     fn begin(&self, begins: &Stroke, job: &Arc<Job>) -> Result<Laid> {
         let strokes = Strokes::read(&self.strokes)?;
         let (below, before) = if strokes.is_empty() {
-            let below = self.fresh(&begins.world);
+            let below = self.fresh(&begins.world).with(&self.onto);
             let none = Clay::on(&below);
             (below, none)
         } else {
-            orrastra_sculpt::clay(job, &self.node, &self.on, &strokes, &self.tiles)?
+            orrastra_sculpt::clay(job, &self.node, &self.on, &self.onto, &strokes, &self.tiles)?
         };
         let surface = if before.is_empty() {
             Gauge::new(&self.on)
@@ -179,6 +183,7 @@ impl Sculpt {
         let args = [
             ("stroke", text.as_str().into()),
             ("id", Value::Text(self.id.clone())),
+            ("onto", self.targets.clone()),
             ("new", Value::Text(self.node.clone())),
         ];
         drawn.ask(desk, "sculpt_stroke", args);
@@ -188,12 +193,28 @@ impl Sculpt {
 
 impl Inside {
     /// A stroke that goes into the object's last step when that is a Sculpt, or into a new one. None while the view shows another shape.
-    pub(crate) fn sculpts(&self, object: &Name, part: &Part) -> Result<Option<Box<dyn Lays>>> {
+    pub(crate) fn sculpts(&self, parts: &Parts, part: &Part, brush: &Brush) -> Result<Option<Box<dyn Lays>>> {
+        let object = &part.object;
         let scene = &self.now.scene;
         let Some(node) = scene.objects().get(object).and_then(|o| o.node()) else {
             return Ok(None);
         };
-        let goes_on = sculpted_by(scene, object, &part.place.turn);
+        let turn = &part.place.turn;
+        let targets = match projects(brush) {
+            true => onto_now(&self.now, object),
+            false => vec![],
+        };
+        let goes_on = match projects(brush) {
+            true => {
+                let label = scene.label(object);
+                ensure!(
+                    !targets.is_empty(),
+                    "Project has nothing to go onto. Pick the objects whose surface {label} is to take on, and {label} last"
+                );
+                projected_by(scene, object, turn, &targets)
+            }
+            false => sculpted_by(scene, object, turn),
+        };
         let Some(on) = below(part, node, goes_on.is_some()) else {
             return Ok(None);
         };
@@ -201,9 +222,17 @@ impl Inside {
             let node = scene.nodes().get(goes_on.as_ref()?)?;
             node.setting(id).cloned()
         };
+        let strokes = setting("strokes").unwrap_or(Value::Null);
+        let onto = match &goes_on {
+            _ if projects(brush) => self.onto(parts, part, goes_on.as_ref(), &targets)?,
+            Some(node) => self.onto_before(parts, part, node, &strokes)?,
+            None => Onto::default(),
+        };
         Ok(Some(Box::new(Sculpt {
             on,
-            strokes: setting("strokes").unwrap_or(Value::Null),
+            strokes,
+            onto,
+            targets: Value::List(targets.into_iter().map(Value::Text).collect()),
             tiles: setting("tiles").unwrap_or(Value::Null),
             opacity: setting("opacity").as_ref().and_then(Value::number).unwrap_or(1.0),
             node: goes_on.unwrap_or_else(|| new_id(chance())),
@@ -211,5 +240,35 @@ impl Inside {
             fresh: self.brushing.fresh.clone(),
             laid: None,
         })))
+    }
+
+    /// What the strokes that a Sculpt step has already went onto.
+    pub(crate) fn onto_before(&self, parts: &Parts, part: &Part, node: &Name, strokes: &Value) -> Result<Onto> {
+        if !Strokes::read(strokes)?.project() {
+            return Ok(Onto::default());
+        }
+        let targets = orrastra_core::went_onto(&self.now.scene, node);
+        if targets.is_empty() {
+            // they were deleted, and what was done stays
+            return Ok(orrastra_sculpt::went_onto(node).unwrap_or_default());
+        }
+        self.onto(parts, part, Some(node), &targets)
+    }
+
+    /// The shapes of these objects as they stand for the one that is sculpted. One that isn't shown is taken as `node` had it last.
+    fn onto(&self, parts: &Parts, part: &Part, node: Option<&Name>, targets: &[Name]) -> Result<Onto> {
+        let mut onto = Onto::default();
+        for id in targets {
+            let other = part_of(parts, id);
+            let Some((other, shape)) = other.and_then(|other| Some((other, other.shape.shape()?))) else {
+                let same = node.filter(|node| orrastra_core::went_onto(&self.now.scene, node) == targets);
+                return same.and_then(orrastra_sculpt::went_onto).ok_or_else(|| {
+                    let label = self.now.scene.label(id);
+                    anyhow!("{label} isn't shown as a solid, so nothing can go onto it. Show it first")
+                });
+            };
+            onto.add(part.back.of(&other.place), shape);
+        }
+        Ok(onto)
     }
 }

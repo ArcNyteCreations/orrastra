@@ -12,7 +12,7 @@ use std::io::{Cursor, Read, Write};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use orrastra_field::{Gauge, Probe, Shape, Tile, Tiles};
+use orrastra_field::{Gauge, Probe, Tile, Tiles};
 use orrastra_jobs::Job;
 use orrastra_scene::{Map, Name, Value, base64, from_base64};
 use orrastra_store::Sum;
@@ -61,8 +61,14 @@ fn from_middle(probe: &mut Probe, slot: Slot) -> f64 {
     probe.value(slot.middle()).clamp(-far, far)
 }
 
-fn shape_sum(on: &Arc<Shape>) -> String {
-    Sum::of(format!("{on:?}").as_bytes()).to_string()
+fn shape_sum(below: &Below) -> String {
+    Sum::of(format!("{:?}", below.shape).as_bytes()).to_string()
+}
+
+/// Of what strokes of Project go onto. None when that is nothing.
+fn onto_sum(below: &Below) -> Option<String> {
+    let onto = below.given()?;
+    Some(Sum::of(format!("{onto:?}").as_bytes()).to_string())
 }
 
 pub(crate) fn write(below: &Below, strokes: &Strokes, clay: &Clay) -> Result<Value> {
@@ -76,7 +82,10 @@ pub(crate) fn write(below: &Below, strokes: &Strokes, clay: &Clay) -> Result<Val
     all.set("form", FORM.into());
     all.set("strokes", (strokes.many() as i64).into());
     all.set("of", strokes.sum(strokes.many()).as_str().into());
-    all.set("shape", shape_sum(&below.shape).as_str().into());
+    all.set("shape", shape_sum(below).as_str().into());
+    if let Some(onto) = onto_sum(below).filter(|_| strokes.project()) {
+        all.set("onto", onto.as_str().into());
+    }
     all.set("build", BUILD.into());
     let mut probe = below.probe();
     let mut texts = Map::default();
@@ -148,8 +157,13 @@ pub(crate) fn read(
     let (Some(all), Some(many)) = (value.map(), are_of(value, strokes)) else {
         return Ok(None);
     };
-    let known = all.text("shape").is_some_and(|sum| **sum == *shape_sum(&below.shape));
+    let known = all.text("shape").is_some_and(|sum| **sum == *shape_sum(below));
     if !known && all.text("build").is_some_and(|build| **build == *BUILD) {
+        return Ok(None);
+    }
+    // where all that they went onto is gone, what was done stays
+    let other = |onto: String| all.text("onto").is_none_or(|was| **was != *onto);
+    if strokes.project() && onto_sum(below).is_some_and(other) {
         return Ok(None);
     }
     let texts = all.map("pages").into_iter().flat_map(Map::iter);

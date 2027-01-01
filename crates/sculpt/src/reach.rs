@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which tiles a dab needs. Only asks, so that many threads can.
 
+use std::sync::Arc;
+
 use orrastra_field::{add, long, scale};
 
+use crate::Below;
 use crate::blocks::Now;
 use crate::clay::{P3, Slot};
 use crate::rules::{Does, Press, Rule};
@@ -32,6 +35,12 @@ impl Reach {
             Does::Pinch | Does::Twist | Does::Gather => 0.5 * dab.radius * dab.share * press.longest(),
             _ => 0.0,
         }
+    }
+
+    /// What the surface goes onto, where that is known.
+    pub fn onto(&self) -> Option<&Arc<Below>> {
+        let onto = self.now.ground.below.onto();
+        onto.filter(|_| self.rule.does == Does::Project)
     }
 
     /// From where a dab may bring something to a place, as a box around that.
@@ -69,12 +78,13 @@ impl Reach {
         })
     }
 
-    /// Whether a brush that moves things would bring an edge of the shape below into this tile, or too near it. Between coarse corners
-    /// nothing is left of an edge but how soft they are.
+    /// Whether a brush that moves things would bring an edge of the shape below into this tile, or too near it, or there is one of what
+    /// Project goes onto. Between coarse corners nothing is left of an edge but how soft they are.
     pub fn meets_edge(&self, slot: Slot) -> bool {
         const MORE: i32 = 2;
         let left = self.rule.fine + MORE - slot.fine;
-        if !self.rule.does.moves() || left <= 0 {
+        let onto = self.onto();
+        if !self.rule.does.moves() && onto.is_none() || left <= 0 {
             return false;
         }
         let [low, high] = self.comes();
@@ -87,7 +97,7 @@ impl Reach {
             slot.fine,
         )
         .at;
-        let below = self.now.ground.below.clone();
+        let below = onto.unwrap_or(&self.now.ground.below);
         for x in first[0]..=last[0] {
             for y in first[1]..=last[1] {
                 for z in first[2]..=last[2] {
@@ -118,6 +128,8 @@ impl Reach {
         // a brush that levels can take the surface to its plane, however far that is
         let toward = if rule.does.levels() {
             self.press.plane.over(middle)
+        } else if let Some(onto) = self.onto() {
+            onto.probe().value(middle)
         } else if rule.does == Does::Boolean {
             let solid = self.press.solid(rule.solid, middle);
             if rule.sign > 0.0 {
