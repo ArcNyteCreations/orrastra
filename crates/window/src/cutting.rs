@@ -13,12 +13,12 @@ use orrastra_tools::{Drag, Follows, Hold, Input, Landing, as_in_boxcutter, colum
 use orrastra_ui::{Button, Cursor, Id, Item, Rect, Touch, Ui};
 use orrastra_view::Parts;
 
-use crate::Inside;
 use crate::dragging::{Running, decimals};
 use crate::picking::{Spot, What};
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, axes_of, landing_mark, square_at};
 use crate::view::pointer;
+use crate::{Inside, names};
 
 /// The one that cuts like the last time.
 const AGAIN: &str = "cut_again";
@@ -99,6 +99,14 @@ struct Start {
     through: bool,
     /// What it snapped to.
     on: Option<Landing>,
+}
+
+impl Start {
+    /// The step that made the face it is on.
+    fn step(&self) -> Option<&Name> {
+        let face = self.face.as_ref()?;
+        Some(&face.handle.of.get(face.on)?.by)
+    }
 }
 
 impl Asked {
@@ -326,8 +334,27 @@ impl Inside {
                 return true;
             }
         };
+        // a screw on a screw helps nobody: the one that is there is picked, to change or to move it
+        let there = self.stands_there(id, &start);
+        if let Some(step) = there {
+            if !self.is_picked.contains(&start.object) {
+                self.desk
+                    .run("select", [("objects", names(std::slice::from_ref(&start.object)))]);
+            }
+            self.desk
+                .run("select_nodes", [("nodes", names(std::slice::from_ref(&step)))]);
+            ui.again(0.0);
+            return true;
+        }
         self.start_cut(ui, id, view, start, parts, press.end);
         true
+    }
+
+    /// The screw, hole or vent that a click with this tool would be on.
+    fn stands_there(&self, id: &str, start: &Start) -> Option<Name> {
+        let step = start.step().filter(|_| PUTS.contains(&id))?;
+        let node = self.now.scene.nodes().get(step)?;
+        (*node.kind == *"hardware").then(|| step.clone())
     }
 
     fn asked(&self, ui: &Ui, view: Rect, mouse: [f32; 2], parts: &Parts) -> Asked {
@@ -366,15 +393,9 @@ impl Inside {
     fn click_with_cutter(&mut self, ui: &mut Ui, spot: Spot) {
         let under = self.cutter.under.as_ref().and_then(|u| u.1.as_ref().ok());
         let on = under.filter(|s| self.is_picked.contains(&s.object) && !ui.input.shift);
-        if let Some(face) = on.and_then(|s| s.face.as_ref()) {
-            let by = &face.handle.of[face.on].by;
-            let is_cut = self
-                .now
-                .scene
-                .nodes()
-                .get(by)
-                .is_some_and(|n| ["cut", "hardware"].contains(&&*n.kind));
-            let nodes = is_cut.then(|| Value::from(&**by)).into_iter().collect();
+        if let Some(start) = on {
+            let step = start.step().filter(|step| self.now.is_on_face(step));
+            let nodes = step.map(|step| Value::Text(step.clone())).into_iter().collect();
             self.desk.run("select_nodes", [("nodes", Value::List(nodes))]);
         } else {
             self.ask_pick(What::Click, spot, if ui.input.shift { "click" } else { "new" });
@@ -579,6 +600,9 @@ impl Inside {
         else {
             return;
         };
+        if self.look.tool.is_some_and(|id| self.stands_there(id, start).is_some()) {
+            return; // nothing begins there
+        }
         let size = 28.0 * 2.0 / f64::from(view.h.max(1.0)) * camera.half_at(start.at);
         square_at(ui, view, camera, start.at, &start.axes, size);
         if let Some((id, cutter)) = self.look.tool.and_then(|id| Some((id, self.cutter_again(id)?)))
@@ -613,8 +637,19 @@ impl Inside {
             "cut_lasso" => format!("Draw on a face with the button held down   {PICKS}"),
             _ => format!("Drag on a face   {PICKS}"),
         };
-        let key = orrastra_core::command("cut_pie").map_or("", |c| self.chosen.key(c));
-        let keys = format!("{how}   Ctrl: snap   {key}: outlines   Escape: done");
+        let under = self.cutter.under.as_ref().and_then(|u| u.1.as_ref().ok());
+        let there = under.and_then(|start| self.stands_there(id, start));
+        let how = match there {
+            Some(step) => format!("Click: pick {}", self.now.scene.title(&step)),
+            None => how,
+        };
+        let keyed = |id: &str| orrastra_core::command(id).map_or("", |c| self.chosen.key(c));
+        let moves = match self.now.on_faces().last() {
+            Some(step) => format!("   {}: move {}", keyed("move"), self.now.scene.title(step)),
+            None => String::new(),
+        };
+        let key = keyed("cut_pie");
+        let keys = format!("{how}{moves}   Ctrl: snap   {key}: outlines   Escape: done");
         Some([name(id).into(), keys])
     }
 

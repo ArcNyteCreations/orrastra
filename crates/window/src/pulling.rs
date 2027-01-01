@@ -117,6 +117,16 @@ impl Inside {
         let Some(on) = part_of(&parts, &held.object) else {
             return false;
         };
+        if let Some(step) = self.hardware_of(&grip.anchor) {
+            // all that is picked of them goes along, the held one last
+            let is_picked = self.now.parts.iter().any(|p| p.name() == grip.anchor.name());
+            let others = self.now.parts.iter().filter(|_| is_picked);
+            let mut steps: Vec<Name> = others.filter_map(|p| self.hardware_of(p)).collect();
+            steps.retain(|s| *s != step);
+            steps.push(step);
+            self.moves_on_face(ui, &steps, from);
+            return true;
+        }
         let Some(held) = Held::of(on, &grip, &camera) else {
             return false;
         };
@@ -155,25 +165,70 @@ impl Inside {
             snapping: self.look.handling.snapping,
             ..held.hold()
         };
-        self.takes(ui, tool, hold, &all, from);
+        let objects = all.iter().filter_map(|p| p.object.clone()).collect();
+        self.takes(ui, tool, hold, objects, from);
         true
     }
 
-    /// Begins a tool on these parts, of which the last is held. False when they can't go: that is said now, not at each move of the hand.
+    /// The hole, screw, vent or panel that a part is of. Its size is in its settings, so the hand takes it along as a whole.
+    fn hardware_of(&self, part: &Anchor) -> Option<Name> {
+        let step = &part.handle.of.get(part.on)?.by;
+        let node = self.now.scene.nodes().get(step)?;
+        (*node.kind == *"hardware").then(|| step.clone())
+    }
+
+    /// The same for the steps that are picked, by a key.
+    pub(crate) fn moves_picked_on_face(&mut self, ui: &mut Ui) {
+        let steps: Vec<Name> = self.now.on_faces().cloned().collect();
+        self.moves_on_face(ui, &steps, None);
+    }
+
+    /// Begins to move these steps along the faces they stand on. The last one is held.
+    pub(crate) fn moves_on_face(&mut self, ui: &mut Ui, steps: &[Name], from: Option<[f32; 2]>) {
+        let held = steps.last().and_then(|step| {
+            let object = self.now.object_of_step(step)?;
+            let parts = self.parts.get();
+            let place = part_of(&parts, &object)?.place;
+            let stands = orrastra_nodes::stands_now(&self.now.scene, step, self.time())?;
+            let way = |i: usize| unit(place.way(std::array::from_fn(|k| stands.turn[k][i])));
+            let axes = square(way(2)?, way(0)?)?;
+            Some(Held {
+                at: place.point(stands.at),
+                axes,
+                plane: Some(axes),
+            })
+        });
+        let (Some(held), Some(tool)) = (held, tool("move_on_face")) else {
+            return self
+                .desk
+                .tell("It is not in the view, so there is nothing to hold it by", true);
+        };
+        let mut given = Map::default();
+        given.set("nodes", Value::List(steps.iter().cloned().map(Value::Text).collect()));
+        let hold = Hold {
+            given,
+            snapping: self.look.handling.snapping,
+            ..held.hold()
+        };
+        let objects = steps.iter().filter_map(|s| self.now.object_of_step(s)).collect();
+        self.takes(ui, tool, hold, objects, from);
+    }
+
+    /// Begins a tool on parts or steps of these objects, of which the last is held. False when they can't go: that is said now, not at each move of the hand.
     pub(crate) fn takes(
         &mut self,
         ui: &mut Ui,
         tool: Arc<Tool>,
         hold: Hold,
-        all: &[Anchor],
+        objects: Vec<Name>,
         from: Option<[f32; 2]>,
     ) -> bool {
         let mut tries = hold.given.clone();
-        if all.len() > TRIED {
-            tries.set(
-                "parts",
-                Value::List(all.iter().rev().take(1).map(Anchor::write).collect()),
-            );
+        for name in ["parts", "nodes"] {
+            let all = tries.get(name).and_then(Value::list);
+            if let Some([.., last]) = all.filter(|all| all.len() > TRIED) {
+                tries.set(name, Value::List([last.clone()].into()));
+            }
         }
         const LITTLE: f64 = 1e-6;
         let first = tool.numbers[0];
@@ -194,7 +249,6 @@ impl Inside {
             self.desk.tell(&format!("{why:#}"), true);
             return false;
         }
-        let objects: Vec<Name> = all.iter().filter_map(|p| p.object.clone()).collect();
         let here = self.view_is_here();
         let inside = from.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let start = pointer(ui, self.view_area, inside.unwrap_or(self.view_area.middle()));
@@ -243,7 +297,8 @@ impl Inside {
 
     /// What the bar below says while something is pulled.
     pub(crate) fn pull_says(&self, drag: &Drag, pressed: bool, typed: bool) -> Option<String> {
-        (drag.tool().command.id == "pull").then(|| {
+        let id = drag.tool().command.id;
+        ["pull", "move_on_face"].contains(&id).then(|| {
             if typed {
                 return "Enter: keep   Escape: back   Tab: next axis   -: minus   =: sums   Backspace: delete".into();
             }
@@ -254,6 +309,7 @@ impl Inside {
             };
             let alone = drag.setting_now("alone") == Some(true.into());
             let folds = match (alone, drag.follows()) {
+                _ if id == "move_on_face" => "",
                 (true, _) => "   F: turn the fold",
                 (false, Some(Follows::Place)) => "   G: this alone",
                 _ => "",

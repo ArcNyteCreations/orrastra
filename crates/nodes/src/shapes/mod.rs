@@ -5,7 +5,7 @@ mod arcs;
 mod between;
 pub(crate) mod cage;
 mod curves;
-mod cut;
+pub(crate) mod cut;
 mod deforms;
 mod edges;
 pub(crate) mod extrude;

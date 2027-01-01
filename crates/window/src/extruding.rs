@@ -91,7 +91,8 @@ impl Inside {
             snapping: self.look.handling.snapping,
             ..held.hold()
         };
-        if !self.takes(ui, tool, hold, &all, None) {
+        let objects = all.iter().filter_map(|p| p.object.clone()).collect();
+        if !self.takes(ui, tool, hold, objects, None) {
             return;
         }
         if id == "tilt_faces"
