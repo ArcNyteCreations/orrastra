@@ -474,7 +474,9 @@ impl Shape {
         if let Some((.., made)) = known().iter().find(|(f, at, _)| f == face && *at == asked) {
             return made.clone();
         }
-        let made = Twin::new(self).rims(face, rest, near).ok().flatten().map(Arc::new);
+        let made = Twin::new(self).rims(face, rest, near).ok().flatten();
+        // all of it is covered by something now
+        let made = made.filter(|rims| !rims.all.is_empty()).map(Arc::new);
         let mut all = known();
         if all.len() == KEPT {
             all.remove(0);
