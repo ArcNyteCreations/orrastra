@@ -69,6 +69,10 @@ pub enum Kind {
     Object,
     /// Points, edges and faces of a shape by their lasting names, as a list.
     Parts,
+    /// What brushes laid: a map with one text for each stroke, in their order. The old app had one text for all.
+    Strokes,
+    /// What a node made and the file keeps, so that it isn't made again. Shown nowhere.
+    Made,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +126,16 @@ impl Setting {
             Kind::Parts => {
                 let all = value.list().is_some_and(|l| l.iter().all(|v| v.map().is_some()));
                 (!all).then(|| format!("{} takes a list of points, edges and faces", self.name))
+            }
+            Kind::Strokes => {
+                let fits = match value {
+                    Value::Map(all) => all.iter().all(|(_, stroke)| stroke.text().is_some()),
+                    other => other.text().is_some(),
+                };
+                (!fits).then(|| format!("{} takes a map with a text for each stroke", self.name))
+            }
+            Kind::Made => {
+                (!matches!(value, Value::Map(_))).then(|| format!("{} is written by Orrastra itself", self.name))
             }
             Kind::Text | Kind::Object => value.text().is_none().then(|| format!("{} takes text", self.name)),
         }
@@ -273,6 +287,10 @@ pub fn read_setting(id: &Name, m: &Map) -> Option<Setting> {
         Kind::Text
     } else if yes("parts") {
         Kind::Parts
+    } else if yes("strokes") {
+        Kind::Strokes
+    } else if yes("made") {
+        Kind::Made
     } else {
         let whole = yes("integer");
         let range = Range {

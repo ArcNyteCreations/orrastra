@@ -19,6 +19,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
+| `sculpt` | What a brush does to a shape, and what it leaves there | nodes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
@@ -597,16 +598,24 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 
 `crates/render`, the base of stage 3 ([STAGE3.md](STAGE3.md)). So far it is used by `orrastra-picture` alone, a program for those who build the engine; the 3D view is still drawn by `view`.
 
-- **What it shows is a `Subject`:** forms (a recipe written as steps for the card; triangles, lines or dots), things that place them, materials, a sun, a sky. `view::Parts::subject` makes one from a scene. It is plain numbers, so whoever has a picture to make needs no scene.
+- **What it shows is a `Subject`:** forms (a recipe written as steps for the card; triangles, lines or dots), things that place them, materials, lamps, a sky. `view::Parts::subject` makes one from a scene. It is plain numbers, so whoever has a picture to make needs no scene.
   What its light and colors mean (linear Rec. 709, 1.0 is white at exposure 0) stands at the top of `render/src/subject.rs`.
 - **Whoever adds to it changes one file of `render/shaders` and a line where a list is.** A kind of form: a file of its own beside `recipes.slang`, with the record it needs, and a line in `forms.slang`. What is not marched (`plain.slang`) has a line in `touched` there and one in each walk instead. What a surface does with light: `material.slang`, which answers for a `Spot`
-  what it gives out, gives back, glows with, lets through, and where the path goes on. Lamps and sky: `light.slang`. Kinds of camera: `camera.slang`. The path itself (`bounce.slang`), the walks and the queues ask these and know nothing of what is behind them; each has its own part of the `Subject` on the card.
+  what it gives out, gives back, glows with, lets through, and where the path goes on. Lamps and sky: `light.slang`; a new kind of lamp is a line in `ask_one` of `lamps.slang` and its half in `render/src/lights`. Kinds of camera: `camera.slang`. The path itself (`bounce.slang`), the walks and the queues ask these and know nothing of what is behind them; each has its own part of the `Subject` on the card.
 - **A recipe is written for the card once** (`field::Written`) and sorted into cells there (`render/src/recipes`). Both stay as long as a picture shows the shape: when one shape of a scene changes, only that one is written and sorted again.
   Each shape has room of its own for its cells, shared out in a fixed order (`share` in cells.slang), so what it becomes depends on nothing but the shape: with a common room and cells that take from it side by side, chance said which of them stayed coarse, and no two renders were the same.
   A new solid, join or change needs its formula in `field/shaders/recipe.slang`, a line in `written.rs` that writes it, and its place in `field/tests/dice`: a test fails when one of them is missing. What the card can't take is left out, and `Written::all` says why; `Parts::subject` puts the mesh there that the view draws.
 - **Light is found in two ways and counted once:** a lamp that is asked, and one that a path runs into. Both say how likely they were (`chance`), and `weigh` shares the light out between them. A way that is the only one, as in a mirror, says `ONLY_WAY`. A path that goes straight on through a hole or a thin pane stays the same ray, and that is no bounce;
   a shadow ray goes on through what `is_solid` says no to, and loses what `lets_through` takes. A ray that starts inside a solid goes to where it comes out (`march` in recipe.slang, `inside`), so a block of glass is a block, and where two solids touch inside of it nothing is seen.
   The same holds for a camera whose clip start lies inside of a solid: the picture shows the solid from inside, up to where it ends, and what is nearer than that. There is no cut face. With *Hidden back* one looks out through it.
+- **A path asks one lamp at each surface, whatever their number** (`lamp_tree.slang`, `render/src/lights/tree.rs`). It goes down a tree: at each fork it guesses how much light either side can bring there, by its watts, its distance, which way it shines and which way the surface faces, and takes one side by that chance. Only where no light of a side can
+  get to is it left out; all others keep a share, so nothing is forgotten, and a wrong guess makes grain and never a wrong picture. For the distance it takes what is between the nearest and the farthest place of a box: with the middle alone, the usual way, the grain under 1,500 lamps was over four times as strong. The tree is built on the engine's
+  thread whenever a subject is new. Suns stand in a part of their own, since nothing is near them.
+- **A picture with one sun, or without any lamp, has a program of its own** (`LoneSun` and `AllLamps` in `light.slang`). On a real card what stands in a program slows every path, also where it never runs: with all lamps in the one program the halls with one sun lost 2 to 5 % on an RTX 4080.
+  The other is made once a picture has more lamps. Both give the same light.
+  What a material asks of lamps (`LIT` in `probes.slang`, for cel shading) adds up to 16 suns, each with a shadow ray of its own, and knows nothing of other lamps yet; to it the first lamp is the strongest sun.
+- **A lamp is told by its watts, never by how bright it is,** so one without any size works. Which place on it is asked is chosen evenly over what is seen of it from there, not over its area, so a lamp that touches a wall makes no white spot there. One smaller than a tenth of a millimeter counts as that large.
+  By now a path runs into suns only; past all other lamps it goes as if they were not there. So they are not seen in a mirror, and the first look shows the strongest sun alone.
 - **A material is numbers and, for what changes from place to place, a list of up to 256 instructions** (`render/src/material.rs`), which the same fixed programs read (`values.slang`). No scene makes a program. `surface_at` works the list out once at a hit and stacks the layers: holes, sheen, coat, glow, then metal, glass and shine side by
   side, then what is scattered; `gives` and `goes_on` read only that. Both models, Principled and OpenPBR, end in the same layers. **`src/surface.rs` is the same on the processor: whoever changes one changes both,** and a test asks both the same 16,000 questions. Others' pictures (Blender's own, and OpenPBR's makers') hold it to what each input means.
 - **Whatever a material says, it makes numbers and ends.** Every number is brought to what it may be when it is read (`sane`), instructions and octaves have a limit and count in `spent`, and a list that is too long draws as pink light and says so (`Material::wrong`).
@@ -816,7 +825,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 ## Brushes and strokes
 
-`crates/strokes`. Nothing in the program uses it yet; sculpting, paint and hair do (docs/STAGE4.md, pieces 18 to 21).
+`crates/strokes`. Sculpting uses it; paint and hair will (docs/STAGE4.md, pieces 18 to 21).
 
 - **A brush is its settings by name** (`strokes/src/settings.json`, described like those of nodes), and curves. Whoever needs more for what a dab does puts it there too, and it is kept.
 - **The hand becomes points, the points become dabs.** `Laying` takes the samples of the hand one by one: the middle of the last few, a string that pulls the brush, a curve through the places, and along it a point at each spacing, measured in meters of the world on the surface.
@@ -843,6 +852,20 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is read as the attributes `sh_curvature`, `sh_cavity`, `sh_open` and `sh_thick`. Nothing measures them yet; without them a surface counts as flat, open and thick, and rules that need them show nothing.
 - **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. `render/shaders/grain.slang` is the same once more for the card, and a test holds the two together.
 - Blur and Sharpen need the paint around a place, which formulas can't read. They say so.
+
+## Sculpting
+
+`crates/sculpt`. The node `sculpt_layer` holds a map of strokes; what comes out is the shape below with `Change::Tiles`.
+
+- **A stroke works on whole distances** at the corners of the tiles it reaches (`Block`): of the shape below, when the stroke began, and now. A rule (`Does`, by the brush's `does`) says what a dab makes of them. All tiles of a dab are worked out at once, and each sees the others as they were before it, so the number of threads changes nothing.
+- **A cell is a part of the brush** (`detail`), always a power of two of a meter. A finer brush parts the tiles it goes over; a coarser one works on the finer tiles that lie there. No place has tiles of two sizes.
+- **The brushes see the shape as it lies in the world** (`Below`): an object that was scaled unevenly is as long along each axis as it is there, when its first stroke begins. Distances are then true ones for the brush, and a cube made into a floor is sculpted like a plate. The tiles say how their space is stretched (`Tiles::stretch`, `times`); the shape below stays the recipe that it is. When an object is scaled unevenly after it was sculpted, a new Sculpt step suits it better.
+- **Only where the surface can be** (`slots_of`): a dab looks at large boxes first and halves them, leaving out those the brush doesn't come to and those the surface is far from. So reaching through everything, a pull of meters and thin long objects cost what they change. Above 20,000 tiles in one dab, or a stroke through 20,000 pages, it is refused in words.
+- **A dab reaches back to the last one**, or what one stroke leaves would have waves as long as the way between dabs. Copies of a dab (mirrors) are laid together: a place gets the most of them, not their sum, so there is no ridge.
+- **Brushes that move things** add up their ways over the stroke and read once, from what was there when it began: reading again and again would blur. Grab is done anew from the start each time.
+- **When the stroke ends** (`settle.rs`) values that became too steep or too flat are brought back toward distances, and what is kept is the difference to the shape below. Only where that shape has an edge, or the crease that goes on from one, whole distances are kept, by a weight that is 0 where the stroke did nothing. The sides of a tile are those of its neighbor, finer ones follow coarser ones.
+- **Undo plays nothing:** `sculpt::clay` keeps what the last strokes left, by the shape below and the strokes themselves: 48 states and some 500 MB at most, and the last one of each sculpt in any case.
+- **Opening plays nothing** (`saved.rs`): a save adds the finished tiles to the node's setting `tiles`, one text for each page of 8 x 8 x 8 tiles, so only pages that changed are written into the packs. Values are whole numbers of a 4096th of a cell, so the file has them to the last digit. With them stand the sum of the strokes they are of (later ones are played on top), the sum of the shape below, and some of its distances wherever a brush was, also where it met nothing. When the sum is another, because the shape changed or another build writes the same one down otherwise, those distances say whether it is still the same where it matters. If not, or if a page is damaged or missing, the strokes are played. Strokes don't put tiles into the scene in memory. One that was opened has those of its file in its node, where they stay as they are until the next save; undo and the journal write only the strokes that changed. After a crash the strokes since the last save are played.
 
 ## Measuring the window
 

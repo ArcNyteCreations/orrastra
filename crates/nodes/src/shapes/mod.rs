@@ -14,6 +14,7 @@ mod interior;
 mod meshes;
 pub(crate) mod outline;
 mod parts;
+pub(crate) mod sculpt;
 mod text;
 pub(crate) mod to_mesh;
 
@@ -255,6 +256,10 @@ pub(crate) const CODES: &[NodeCode] = &[
         )
     }),
     quick("field_wave", deforms::wave),
+    NodeCode {
+        sort: Sort::Whole(sculpt::needs),
+        ..quick("sculpt_layer", sculpt::layer)
+    },
 ];
 
 fn shape(call: &Call, kind: ShapeKind) -> Arc<Shape> {
