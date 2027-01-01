@@ -568,3 +568,22 @@ fn a_face_goes_no_more_than_twice_as_far_as_the_hand() {
         }
     }
 }
+
+/// From above, up pulled the top of a box out, and after the least turn of the view it pushed it in.
+#[test]
+fn a_face_seen_nearly_from_the_front_keeps_its_way() {
+    let camera = Camera::FIRST;
+    let [right, up, back] = camera.axes();
+    let hand = 0.2 * camera.half_at(MIDDLE);
+    for (tilt, toward) in [(0, 0), (4, 90), (8, 180), (12, 270), (15, 0), (15, 270)] {
+        let (sin, cos) = f64::from(tilt).to_radians().sin_cos();
+        let (high, side) = f64::from(toward).to_radians().sin_cos();
+        let way: V3 = std::array::from_fn(|i| right[i] * side + up[i] * high);
+        let out: V3 = std::array::from_fn(|i| back[i] * cos + way[i] * sin);
+        let went = camera.pulled_along(MIDDLE, out, [0.0, 0.0], [0.0, 0.2]);
+        assert!(
+            (went - hand).abs() < 0.1 * hand,
+            "{tilt} toward {toward}: {went} for {hand}"
+        );
+    }
+}

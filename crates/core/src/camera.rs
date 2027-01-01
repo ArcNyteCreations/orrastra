@@ -156,20 +156,22 @@ impl Camera {
     }
 
     /// The same for what is pulled out along an axis. It stays under the hand while that is easy to aim. The more the axis points to
-    /// the person, the more it would race ahead of the hand, so there it goes at most twice as far as the hand does.
+    /// the person, the more it would race ahead of the hand, so there it goes at most twice as far as the hand does. Nearly seen from
+    /// its end, up is out: which way it points in the picture then changes with the least turn of the view.
     pub fn pulled_along(&self, at: V3, axis: V3, from: [f64; 2], to: [f64; 2]) -> f64 {
         const MOST: f64 = 2.0;
-        let far = self.moved_along(at, axis, from, to);
+        const END_ON: f64 = 0.3; // 17 degrees
+        let free = self.moved(at, from, to);
         let (ray, _) = self.held_by(at);
         let slant = dot(axis, ray);
         let long = (1.0 - slant * slant).max(0.0).sqrt();
-        if long < 0.1 {
-            return far; // seen from its end
+        if long < END_ON {
+            return dot(free, self.axes()[1]);
         }
-        let free = self.moved(at, from, to);
+        let far = self.moved_along(at, axis, from, to);
         let goes = (dot(free, axis) - dot(free, ray) * slant) / long;
-        // from one to one, where it is seen from its end, up to there
-        let most = (1.0 + (MOST - 1.0) * (long - 0.1) / (1.0 / MOST - 0.1)).min(MOST);
+        // from one to one up to there
+        let most = (1.0 + (MOST - 1.0) * (long - END_ON) / (1.0 / MOST - END_ON)).min(MOST);
         if far * goes >= 0.0 && far.abs() <= most * goes.abs() {
             far
         } else {
