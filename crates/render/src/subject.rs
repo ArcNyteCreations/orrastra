@@ -64,15 +64,23 @@ impl Form {
 
     /// What is drawn of a shape, each with all its places in the shape's space. What the card has no steps for is left out:
     /// [`Written::all`] says why.
-    pub fn all_of(shape: &Arc<Shape>) -> Vec<(Arc<Form>, Vec<Rows>)> {
-        let (all, _) = Written::all(&Gauge::new(shape));
+    pub fn all_of(shape: &Arc<Shape>) -> Forms {
+        Form::all_in(&Gauge::new(shape)).0
+    }
+
+    /// The same, and whether nothing is left out.
+    pub fn all_in(gauge: &Gauge) -> (Forms, bool) {
+        let (all, left_out) = Written::all(gauge);
         let form = |(written, spots): (Written, Vec<Spot>)| {
             let places = spots.iter().map(|spot| written.place(spot)).collect();
             (Arc::new(Form::recipe(written)), places)
         };
-        all.into_iter().map(form).collect()
+        (all.into_iter().map(form).collect(), left_out.is_empty())
     }
 }
+
+/// Forms, each with all its places.
+pub type Forms = Vec<(Arc<Form>, Vec<Rows>)>;
 
 /// A form in its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,6 +134,28 @@ pub struct Subject {
     pub lamps: Vec<Lamp>,
     /// Light that comes from everywhere alike.
     pub sky: V3,
+    /// What of it moves while the shutter is open.
+    pub moves: Moves,
+}
+
+/// Where things, objects and lamps are while the shutter is open, each by its number in the subject: at moments that are evenly apart, two
+/// at least, the first as it opens and the last as it closes. In between it goes straight from one to the next, so what turns needs a moment
+/// every few degrees. What isn't here stands still. One that is flat at some moment, or turned inside out on the way, counts as standing still.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moves {
+    pub things: Vec<(u32, Vec<Rows>)>,
+    pub objects: Vec<(u32, Vec<Rows>)>,
+    /// They keep their kind.
+    pub lamps: Vec<(u32, Vec<Lamp>)>,
+    /// Things that are there from one time to another alone, counted from 0 as it opens to 1 as it closes. What changes its shape is one of these for
+    /// each of many moments.
+    pub whiles: Vec<(u32, [f32; 2])>,
+}
+
+impl Moves {
+    pub fn is_empty(&self) -> bool {
+        self.things.is_empty() && self.objects.is_empty() && self.lamps.is_empty() && self.whiles.is_empty()
+    }
 }
 
 impl Subject {
@@ -138,5 +168,6 @@ impl Subject {
             && self.things == other.things
             && self.objects == other.objects
             && self.materials == other.materials
+            && self.moves == other.moves
     }
 }

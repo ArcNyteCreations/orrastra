@@ -5,7 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_scene::{Name, Node, Scene, Wire};
+use orrastra_field::dot;
+use orrastra_scene::{Kind, Name, Node, Scene, V3, Value, Wire, lengths};
 
 use super::nodes::STEP;
 use super::objects::{copy_shape, delete_unused};
@@ -15,8 +16,9 @@ use crate::{Edit, State};
 const PICKED: fn(&State) -> Option<&'static str> = |s| s.nodes.is_empty().then_some("No layer is picked");
 
 /// Masks by what they are for. Each is a type of node with `mask_` before it, and `_` for the spaces.
-const MASKS: [&str; 15] = [
+const MASKS: [&str; 16] = [
     "edge wear",
+    "painted",
     "dust",
     "dirt",
     "drips",
@@ -548,9 +550,61 @@ fn mask(edit: &mut Edit, args: &Args) -> Result<()> {
             [x - STEP / 2.0, y + STEP * (1.0 + many)],
         )?;
         lay_into(edit, std::slice::from_ref(&new), &layer, input)?;
+        fit(edit, &new, args.text("mask"))?;
         made.push(new);
     }
     edit.state.nodes = made.into();
+    Ok(())
+}
+
+/// A mask begins with lengths that show something on an object of this size: 1 cm of wear is nothing on a house.
+fn fit(edit: &mut Edit, id: &Name, mask: &str) -> Result<()> {
+    let scene = edit.state.scene.clone();
+    let on = owners(&scene, id);
+    let active = edit.state.active.as_ref().filter(|o| on.contains(*o));
+    let object = active.or_else(|| on.iter().filter(|o| scene.objects().get(o).is_some()).min());
+    let bounds = object.and_then(|o| Some((o, scene.bounds(scene.objects().get(o)?.node()?)?)));
+    let Some((object, (low, high))) = bounds else {
+        return Ok(()); // not worked out yet
+    };
+    let long = lengths(&edit.world(object).turn);
+    let size: V3 = std::array::from_fn(|k| (high[k] - low[k]) * long[k]);
+    let longest = size.into_iter().fold(0.0, f64::max);
+    if !longest.is_finite() || longest <= 0.0 {
+        return Ok(());
+    }
+    // two digits are enough to read
+    let plain = |x: f64| format!("{x:.1e}").parse().unwrap_or(x);
+    let part = |share: f64| Value::from(plain(share * longest));
+    let middle = |k: usize| 0.5 * (low[k] + high[k]) * long[k];
+    let three = |v: V3| Value::from(v.map(plain));
+    let settings = match mask {
+        "edge wear" => vec![("width", part(0.08)), ("scale", part(0.05))],
+        "curvature" => vec![("width", part(0.08))],
+        "cavity" => vec![("width", part(0.15)), ("hi", 0.5.into())],
+        "cavity grime" => vec![("width", part(0.25))],
+        "dirt" => vec![("width", part(0.1)), ("scale", part(0.05))],
+        "dust" | "noise" => vec![("scale", part(0.05))],
+        "drips" => vec![("from", "edges".into()), ("length", part(0.4)), ("width", part(0.02))],
+        "region" => vec![
+            // around the middle of the top, so some of any shape is inside and some is not
+            ("center", three([middle(0), middle(1), high[2] * long[2]])),
+            ("radius", plain(0.35 * dot(size, size).sqrt()).into()),
+            ("half", three([0.51 * size[0], 0.51 * size[1], 0.3 * size[2]])),
+        ],
+        _ => vec![],
+    };
+    let node = edit.node(id)?;
+    let kind = scene.kind(&node);
+    for (setting, value) in settings {
+        // on what is very small or large it is as far as the setting goes
+        let known = kind.and_then(|k| k.setting(setting));
+        let value = match (value.number(), known.map(|k| &k.kind)) {
+            (Some(x), Some(Kind::Number(r))) => x.clamp(r.min, r.max).into(),
+            _ => value,
+        };
+        edit.set(id, setting, value)?;
+    }
     Ok(())
 }
 

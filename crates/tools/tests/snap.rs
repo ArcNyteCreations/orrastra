@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use orrastra_core::{Args, Ask, Camera, Edit, Pivot, Pointer, State, Target, Targets, change, command, commands};
-use orrastra_field::{Bend, Contour, Ends, Pulled, Shape, ShapeKind, Twin};
+use orrastra_field::{Bend, Contour, Ends, Lean, Pulled, Shape, ShapeKind, Twin};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, V3, Value, after, flipped, minus, plus, sized, turned};
 use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Landing, Lock, Search, Tool, tool};
@@ -42,6 +42,7 @@ fn plate() -> Arc<Shape> {
         low: none,
         high: none,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
@@ -567,6 +568,7 @@ fn the_center_of_a_rim_faces_along_the_axis() {
             low: Bend::default(),
             high: Bend::default(),
             turn: 0.0,
+            lean: Lean::default(),
             ends: Ends::Edged,
             wall: 0.0,
             names: vec![],

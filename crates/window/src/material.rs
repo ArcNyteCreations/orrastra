@@ -177,6 +177,14 @@ pub fn shown_choice<'a>(setting: &str, choice: &'a str) -> &'a str {
         ("weigh", "SOLID") => "Solid",
         ("weigh", "HOLLOW") => "Hollow",
         ("weigh", "TYPED") => "Typed",
+        ("shutter_at", "start") => "Start on Frame",
+        ("shutter_at", "centre") => "Center on Frame",
+        ("shutter_at", "end") => "End on Frame",
+        ("rolling", "off") => "Off",
+        ("rolling", "top_bottom") => "Top to Bottom",
+        ("rolling", "bottom_top") => "Bottom to Top",
+        ("rolling", "left_right") => "Left to Right",
+        ("rolling", "right_left") => "Right to Left",
         _ => choice,
     }
 }
@@ -293,7 +301,7 @@ impl Inside {
 
     /// Has a job weigh what is picked, unless the hand is changing it just now.
     fn keep_weighed(&mut self, ui: &mut Ui, object: &Name) {
-        if self.look.plays || self.hand_works(ui) {
+        if self.look.plays || self.hand_works(ui) || self.is_brushing(ui) {
             return;
         }
         let picked = if self.many() && self.now.picked.len() <= WEIGHED {

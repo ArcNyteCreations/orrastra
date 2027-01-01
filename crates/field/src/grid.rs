@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A drawn outline can have hundreds of points, and looking at all of them for every step of every ray is slow. So a flat grid
 //! over the outline notes for each of its cells which sides can be the nearest there. The card then looks at a few.
-//! `drawn` in shaders/field.slang reads what is written here.
+//! `drawn_near` in shaders/solids.slang reads what is written here.
 
 use std::collections::HashMap;
 
-use crate::solid::{Point, drawn};
+use crate::outline::{Beside, LIFTED, LinePoint, beside, bounds, drawn};
+use crate::solid::Point;
 
 /// With fewer points a look at all of them is as quick.
 const FEW: usize = 8;
@@ -17,10 +18,11 @@ struct Making<'a> {
     n: u32,
     /// Nearer to the outline than this the distance has to be right. Farther off a smaller one does.
     exact: f32,
-    /// In which row its sides start, how many there are, and whether its middle is inside (-1) or outside (1). Without sides
-    /// the last number is a distance that holds in all of the cell.
+    /// In which row its sides start, how many there are, and whether its middle is inside (-1) or outside (1) of the
+    /// straight lines between the points. The last number is 1 when some of its sides are bent. Without sides it is a distance that
+    /// holds in all of the cell.
     cells: Vec<Point>,
-    /// Where each side ends and starts.
+    /// Where each side ends and starts. Where one of a list is bent, the bends of all follow, four in a row.
     sides: Vec<Point>,
     /// Cells beside each other often have the same sides, which are then kept once.
     lists: HashMap<Vec<u32>, usize>,
@@ -37,11 +39,12 @@ pub(crate) fn grid(points: &[Point], exact: f32) -> Option<Vec<Point>> {
         25..=96 => 16,
         _ => 32,
     };
-    let ends = |k: usize| {
-        let all = points.iter().map(|p| p[k]);
-        all.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)))
-    };
-    let [x, y] = [ends(0), ends(1)].map(|(a, b)| {
+    let line: Vec<LinePoint> = points
+        .iter()
+        .map(|&[x, y, _, bend]| [x, y, bend].map(f64::from))
+        .collect();
+    let [low, high] = bounds(&line).map(|p| p.map(|x| x as f32));
+    let [x, y] = [0, 1].map(|k| (low[k], high[k])).map(|(a, b)| {
         let more = exact + 1.0e-3 * (b - a) + 1.0e-3;
         (a - more, (b - a + 2.0 * more) / n as f32)
     });
@@ -55,7 +58,8 @@ pub(crate) fn grid(points: &[Point], exact: f32) -> Option<Vec<Point>> {
         sides: vec![],
         lists: HashMap::new(),
     };
-    making.look([0, 0], n, &(0..points.len() as u32).collect::<Vec<_>>());
+    let sides = (0..points.len() as u32).filter(|&i| points[before(points, i)][3] < LIFTED as f32);
+    making.look([0, 0], n, &sides.collect::<Vec<_>>());
     let head = [making.low[0], making.low[1], making.cell[0], making.cell[1]];
     let rest = making.cells.into_iter().chain(making.sides);
     Some([head, [n as f32, 0.0, 0.0, 0.0]].into_iter().chain(rest).collect())
@@ -67,7 +71,7 @@ impl Making<'_> {
         let half = [0, 1].map(|k| 0.5 * n as f32 * self.cell[k]);
         let middle = [0, 1].map(|k| self.low[k] + at[k] as f32 * self.cell[k] + half[k]);
         let reach = half[0].hypot(half[1]) * 1.001;
-        let far: Vec<f32> = near.iter().map(|&i| self.far(i, middle)).collect();
+        let far: Vec<f32> = near.iter().map(|&i| self.beside(i, middle).far.sqrt()).collect();
         let least = far.iter().fold(f32::MAX, |a, &b| a.min(b));
         // From anywhere in here the nearest side is no farther than `least + reach`, and this one no nearer than `far - reach`.
         let kept = near
@@ -81,18 +85,19 @@ impl Making<'_> {
             }
             return;
         }
-        let sign = if drawn(middle, self.points.iter().map(|&[x, y, ..]| [x, y])) < 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
+        let inside = drawn(middle, self.points.iter().map(|&[x, y, _, bend]| [x, y, bend])) < 0.0;
+        let sign = |inside: bool| if inside { -1.0 } else { 1.0 };
         let cell = (at[1] * self.n + at[0]) as usize;
         // Next to nothing would pass for the surface, so one distance for all of a cell has to be as large as the cell.
         self.cells[cell] = if least - reach > self.exact.max(reach) {
-            [0.0, 0.0, sign, sign * (least - reach)]
+            [0.0, 0.0, sign(inside), sign(inside) * (least - reach)]
         } else {
-            let many = kept.len() as f32;
-            let points = self.points;
+            let (many, points) = (kept.len() as f32, self.points);
+            // what lies between a bent side and its chord, the card works out for the place itself
+            let between = kept.iter().filter(|i| self.beside(**i, middle).between).count();
+            let inside = inside != (between % 2 == 1);
+            let bends: Vec<f32> = kept.iter().map(|&i| points[before(points, i)][3]).collect();
+            let bent = bends.iter().any(|b| *b != 0.0);
             let first = *self.lists.entry(kept).or_insert_with_key(|kept| {
                 let first = 2 + self.cells.len() + self.sides.len();
                 let side = |&i: &u32| {
@@ -100,19 +105,20 @@ impl Making<'_> {
                     [x, y, u, v]
                 };
                 self.sides.extend(kept.iter().map(side));
+                if bent {
+                    let four = |some: &[f32]| std::array::from_fn(|k| some.get(k).copied().unwrap_or(0.0));
+                    self.sides.extend(bends.chunks(4).map(four));
+                }
                 first
             });
-            [first as f32, many, sign, 0.0]
+            [first as f32, many, sign(inside), f32::from(u8::from(bent))]
         };
     }
 
-    /// From a point to the side that ends at point `i`.
-    fn far(&self, i: u32, p: [f32; 2]) -> f32 {
-        let points = self.points;
-        let (to, from) = (points[i as usize], points[before(points, i)]);
-        let (e, w) = ([from[0] - to[0], from[1] - to[1]], [p[0] - to[0], p[1] - to[1]]);
-        let on = ((w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1.0e-12)).clamp(0.0, 1.0);
-        (w[0] - e[0] * on).hypot(w[1] - e[1] * on)
+    /// What a place is to the side that ends at point `i`.
+    fn beside(&self, i: u32, p: [f32; 2]) -> Beside<f32> {
+        let ([x, y, ..], [u, v, _, bend]) = (self.points[i as usize], self.points[before(self.points, i)]);
+        beside(p, [u, v], [x, y], bend)
     }
 }
 

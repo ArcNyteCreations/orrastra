@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Gauge, Recipe, Shape, Spot, Step, Written, dot, unit};
+use orrastra_field::{Gauge, Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
@@ -18,6 +18,7 @@ use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 use crate::body::Body;
 use crate::engine::{Drawn, Subjects};
 use crate::making::{Making, What, plain, shorter};
+use crate::moves::Pose;
 use crate::ray::Ray;
 use crate::surfaces::{AT_ONCE, Surface, Surfaces};
 
@@ -226,9 +227,18 @@ pub struct Parts {
     pub(crate) renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+    /// Only the picture engine can draw that shape: the `Viewer` would need a mesh of it, and there is none yet.
+    pub by_steps: bool,
+    /// The picture engine draws all plain views of it, so a shape that it has steps for needs no mesh.
+    pub(crate) by_rays: bool,
     /// What the picture engine gets of it for plain views.
     pub plain: Arc<Subjects>,
+    /// The last one that the engine could draw, while meshes are still to come that this one needs to be seen.
+    pub before: Option<Arc<Parts>>,
 }
+
+/// [`Parts::from`] of what was made by [`Parts::ahead`].
+const AHEAD: [u64; 2] = [u64::MAX; 2];
 
 /// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
 #[derive(Clone, Default)]
@@ -310,6 +320,19 @@ impl Parts {
         }
     }
 
+    /// Where these objects are at a moment, and the lights they are then.
+    pub(crate) fn poses(&self, scene: &Scene, time: Time, ids: Vec<Name>, job: &Arc<Job>) -> Result<Vec<Pose>> {
+        let stands = Stand::all(scene, time, ids, self.renders, job)?;
+        let pose = |stand| match stand {
+            Stand::Shape(place, _) => Pose { place, light: None },
+            Stand::Empty(empty) => Pose {
+                place: empty.frame,
+                light: empty.light,
+            },
+        };
+        Ok(stands.into_iter().map(pose).collect())
+    }
+
     /// What this version of a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is
     /// taken from `old`, and for up to [`HOLD`] all of it, see [`Parts::waits`].
     pub fn of(
@@ -322,8 +345,11 @@ impl Parts {
         bench: &Bench,
     ) -> Result<Parts> {
         let began = Instant::now();
+        // whoever measures, and whoever draws without the engine, needs the meshes
+        let by_rays = old.by_rays && !surfaces.is_exact();
         let from = [results.changes, surfaces.number];
-        let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
+        // what was shown ahead of its scene stands where the hand had it
+        let goes_on = old.of.0 == version && old.of.1.fps == time.fps && old.from != AHEAD;
         let nothing_new = old.settled && old.from == from;
         if goes_on && old.of.1 == time && nothing_new {
             return Ok(old.clone());
@@ -357,6 +383,8 @@ impl Parts {
         // the results can be of a newer scene than this one, and where things stand then is of this one
         let up_to = results.has.min(version);
         let (mut behind, mut has) = (HashSet::new(), up_to);
+        // nodes of which a newer shape is still to come
+        let mut pending = HashSet::<&Name>::new();
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
         let mut stood = HashMap::new();
         let mut stands_at = |id: &Name, shown: Option<&Arc<Part>>, place, origin| {
@@ -433,6 +461,7 @@ impl Parts {
             }) {
                 // none of the results are of this scene yet, so there is nothing to look up
                 settled = false;
+                pending.insert(node);
                 if old.stood.contains_key(id) {
                     stands_at(id, Some(before), place, origin);
                 }
@@ -448,6 +477,9 @@ impl Parts {
                 None => true,
             };
             settled &= !comes;
+            if comes {
+                pending.insert(node);
+            }
             // not of all in a large scene that only wait for a word that they are the same
             let moves = |before: &Arc<Part>| (before.place, before.origin) != (place, origin);
             let is_old = outcome.is_none_or(|o| o.old) || old.stood.contains_key(id);
@@ -469,7 +501,7 @@ impl Parts {
                     };
                     let before = was_shown.map(|b| &b.shape).or_else(|| old.shapes.get(node));
                     let before = before.filter(|s| s.from.same(&from));
-                    let before = before.filter(|s| s.is_newest(surfaces));
+                    let before = before.filter(|s| s.is_newest(surfaces, by_rays));
                     let shape = match before {
                         Some(shape) => shape.clone(),
                         None => {
@@ -483,7 +515,7 @@ impl Parts {
                             });
                             // while it plays a frame doesn't wait for one more picture, as far as it is soon done
                             let at_once = bench.job.urgency() == Urgency::Hand && began.elapsed() < AT_ONCE;
-                            Arc::new(Bodies::of(&from, bodies, surfaces, at_once, bench)?)
+                            Arc::new(Bodies::of(&from, bodies, surfaces, by_rays, at_once, bench)?)
                         }
                     };
                     shapes.insert(node.clone(), shape.clone());
@@ -492,13 +524,16 @@ impl Parts {
             };
             if shape.waits() {
                 (settled, unmeshed) = (false, true);
+                pending.insert(node);
             }
             if shape.waits() && before.is_some() {
                 waits |= before.is_some_and(|before| before.place != place);
                 behind.insert(id.clone());
                 stands_at(id, before, place, origin);
                 // while a hand goes on dragging, each value it was at is shown as soon as it is ready
-                let newer = before.filter(|before| before.node == *node).and_then(|before| {
+                // what the hand had last can already be seen: the engine needs no mesh of it
+                let goes_on = |before: &&Arc<Part>| before.node == *node && !before.shape.from.same(&shape.from);
+                let newer = before.filter(goes_on).and_then(|before| {
                     let ready = surfaces.since(before.shape.number, node)?;
                     let (place, origin) = ready.stood.get(id)?.at(ready.of)?;
                     Some((before, ready, place, place.back()?, origin))
@@ -511,6 +546,7 @@ impl Parts {
                             &ready.bodies.from,
                             &mut HashSet::new(),
                             surfaces,
+                            by_rays,
                             false,
                             bench,
                         )?),
@@ -560,6 +596,31 @@ impl Parts {
                 frames,
                 alone: object.stands_alone().then(|| object.clone()),
             }));
+        }
+        // what follows a part stands where that is in the new shape, so the two go together
+        if !waits && !pending.is_empty() {
+            let now = |id: &Name| match all.binary_search_by(|p| p.object.cmp(id)) {
+                Ok(at) => Some((all[at].place, all[at].origin)),
+                Err(_) => {
+                    let at = empties.binary_search_by(|e| e.object.cmp(id)).ok()?;
+                    Some((empties[at].frame, empties[at].frame.at))
+                }
+            };
+            waits = scene.followers().any(|id| {
+                let was = match old.places.get(id) {
+                    Some(at) => old.all.get(*at as usize).map(|p| (p.place, p.origin)),
+                    None => old.empty(id).map(|e| (e.frame, e.frame.at)),
+                };
+                let object = scene.objects().get(id);
+                let parent = object.filter(|o| o.followed_part().is_some()).and_then(|o| o.parent());
+                let by = [parent.and_then(|p| scene.objects().get(p)), object];
+                was.is_some()
+                    && was != now(id)
+                    && by
+                        .iter()
+                        .flatten()
+                        .any(|o| o.node().is_some_and(|n| pending.contains(n)))
+            });
         }
         let known = |(node, shape): (&Name, &Arc<Bodies>)| old.shapes.get(node).is_some_and(|s| Arc::ptr_eq(s, shape));
         let shapes = match same_results {
@@ -613,7 +674,10 @@ impl Parts {
             waits: waits.then_some(since),
             renders: old.renders,
             ahead: None,
+            by_steps: false,
             plain: old.plain.clone(),
+            before: None,
+            by_rays: old.by_rays,
         })
     }
 
@@ -629,16 +693,23 @@ impl Parts {
         let next = self
             .plain
             .next(&self, scene, &Results::default(), &views, surfaces, bench)?;
+        if !views.is_empty() {
+            let was = self.by_rays;
+            self.by_rays = next.by_rays.is_all() && views.iter().all(|view| next.get(view).is_some());
+            if was && !self.by_rays {
+                (self.settled, self.from) = (false, [0, u64::MAX]); // so the next one looks at each shape again
+            }
+        }
         self.plain = Arc::new(next);
         Ok(self)
     }
 
     /// The same, but what shows this node shows what the node will make, before its scene and the results say so. None when that
-    /// can't be drawn at once; then it comes with [`Parts::of`].
+    /// can't be drawn at once; then it comes with [`Parts::of`]. See [`Parts::by_steps`] for what the `Viewer` can't draw.
     pub fn ahead(&self, node: &Name, makes: &[Data], number: u64, surfaces: &Surfaces, bench: &Bench) -> Option<Parts> {
         let from = makes.iter().find_map(source_of)?;
         let mut all = self.all.to_vec();
-        let mut new: Option<Arc<Bodies>> = None;
+        let (mut new, mut by_steps) = (None::<Arc<Bodies>>, self.ahead == Some(number) && self.by_steps);
         for part in all.iter_mut().filter(|p| p.node == *node) {
             let shape = match &new {
                 Some(shape) => shape.clone(),
@@ -647,10 +718,11 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let mut made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
+                    let mut made =
+                        Bodies::of(&from, &mut known.collect(), surfaces, self.by_rays, false, bench).ok()?;
                     if made.waits() {
-                        // the engine draws it by its steps, and only the other way to draw it still waits for a mesh
                         made = made.by_steps(&part.shape)?;
+                        by_steps = true;
                     }
                     if made.wrong || made.bodies.is_empty() {
                         return None;
@@ -666,10 +738,46 @@ impl Parts {
         new?;
         Some(Parts {
             all: all.into(),
-            from: [u64::MAX; 2],
+            from: AHEAD,
             settled: false,
             waits: None,
             ahead: Some(number),
+            by_steps,
+            ..self.clone()
+        })
+    }
+
+    /// The same with these where a scene has them that the view will only get later, and of the nodes they have there. For [`Parts::ahead`],
+    /// which makes the shape of such a node: whoever follows a shape goes in the same picture. None when one is not drawn the way it was.
+    pub fn standing(&self, scene: &Scene, time: Time, ids: &[Name]) -> Option<Parts> {
+        let is_seen = |id: &&Name| self.places.contains_key(*id) || self.empty(id).is_some();
+        let ids: Vec<Name> = ids.iter().filter(is_seen).cloned().collect();
+        let (mut all, mut empties) = (self.all.to_vec(), self.empties.to_vec());
+        for (id, stand) in ids.iter().zip(Stand::some(scene, time, &ids, self.renders)) {
+            match stand {
+                Stand::Shape(place, origin) => {
+                    let part = &mut all[*self.places.get(id)? as usize];
+                    let node = scene.objects().get(id)?.node()?;
+                    if (part.place, part.origin, &part.node) != (place, origin, node) {
+                        *part = Arc::new(Part {
+                            node: node.clone(),
+                            place,
+                            back: place.back()?,
+                            origin,
+                            alone: None,
+                            ..Part::clone(part)
+                        });
+                    }
+                }
+                Stand::Empty(empty) => {
+                    let at = empties.binary_search_by(|e| e.object.cmp(id)).ok()?;
+                    empties[at] = empty;
+                }
+            }
+        }
+        Some(Parts {
+            all: all.into(),
+            empties: empties.into(),
             ..self.clone()
         })
     }
@@ -678,6 +786,25 @@ impl Parts {
     pub fn is_worked_out(results: &Results, version: u64, node: &Name) -> bool {
         let outcome = results.all.get(&want(node));
         results.version == version && outcome.is_some_and(|o| o.wrong.is_some() || !o.old && o.data.is_some())
+    }
+
+    /// Whether some shape in it can't be seen yet without the engine.
+    fn waits(&self) -> bool {
+        self.all.iter().any(|part| part.shape.waits() || part.shape.is_bare())
+    }
+
+    /// The same, with this one to be seen until all of it can be.
+    pub fn after(mut self, old: &Parts) -> Parts {
+        self.before = self.waits().then(|| match &old.before {
+            Some(before) => before.clone(),
+            None => Arc::new(old.clone()),
+        });
+        self
+    }
+
+    /// Whether the picture engine draws all plain views of it, and shapes have no mesh that it has steps for.
+    pub fn is_by_rays(&self) -> bool {
+        self.by_rays
     }
 
     /// Whether everything in it is as its scene says.
@@ -960,7 +1087,7 @@ fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
 }
 
 /// Whether its light can be another one at another frame, though its object stands still.
-fn is_lit_by_keys(scene: &Scene, object: &Object) -> bool {
+pub(crate) fn is_lit_by_keys(scene: &Scene, object: &Object) -> bool {
     let node = light_of(scene, object).and_then(|node| scene.nodes().get(node));
     node.is_some_and(|node| !scene.driven(node.all()).is_empty())
 }
@@ -1025,22 +1152,24 @@ impl Bodies {
 
     /// What [`Surfaces`] has to get ready for it.
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
-        let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
+        let meshed = self
+            .surfaces
+            .iter()
+            .filter(|(_, made)| !made.as_ref().is_some_and(|made| made.bare));
+        let surfaces = meshed.map(|(shape, _)| Source::Shape(shape.clone()));
         surfaces.chain(self.later.then(|| self.from.clone()))
     }
 
-    /// The same without the meshes that are not there yet, with those of the shape before in their place. None when the engine needs
-    /// a mesh of some of it.
-    fn by_steps(self, before: &Bodies) -> Option<Bodies> {
+    /// The same as the picture engine draws it, which needs no mesh. Until there is one the `Viewer` has that of `old`. None when the engine
+    /// has no steps for a part of it.
+    fn by_steps(self, old: &Bodies) -> Option<Bodies> {
         let gauge = Gauge::new(self.shape()?);
-        let (steps, others) = Written::all(&gauge);
-        if !others.is_empty() || steps.iter().any(|(s, _)| s.has_pieces()) || before.bodies.is_empty() {
-            return None;
-        }
-        let bounds = gauge.size();
-        let old = before.bodies.iter().map(|b| Placed { bounds, ..b.clone() });
+        let bounds = gauge.said();
+        let drawn = Drawn::by_steps(&gauge).filter(|_| bounds.iter().flatten().all(|x| x.is_finite()))?;
+        let bodies = old.bodies.iter().take(1).cloned();
         Some(Bodies {
-            bodies: old.collect(),
+            bodies: bodies.map(|body| Placed { bounds, ..body }).collect(),
+            drawn: OnceLock::from(drawn),
             ..self
         })
     }
@@ -1050,9 +1179,19 @@ impl Bodies {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
     }
 
+    /// Something in it has no mesh, as the engine has steps for it.
+    fn is_bare(&self) -> bool {
+        self.surfaces
+            .iter()
+            .any(|(_, made)| made.as_ref().is_some_and(|made| made.bare))
+    }
+
     /// No mesh in it has a finer one by now, no levels were made anew that were only moved, and nothing of it was lost on the disk.
-    fn is_newest(&self, surfaces: &Surfaces) -> bool {
+    fn is_newest(&self, surfaces: &Surfaces, by_rays: bool) -> bool {
         let same = |(shape, made): &(_, Option<Arc<Surface>>)| {
+            if made.as_ref().is_some_and(|made| made.bare) {
+                return by_rays;
+            }
             surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr)
         };
         let anew = surfaces.levels(&self.from).flatten().filter(|made| !made.moved);
@@ -1132,6 +1271,7 @@ impl Bodies {
         from: &Source,
         bodies: &mut HashSet<Arc<Body>>,
         surfaces: &Surfaces,
+        by_rays: bool,
         at_once: bool,
         bench: &Bench,
     ) -> Result<Bodies> {
@@ -1143,7 +1283,10 @@ impl Bodies {
         let (making, groups) = Making::of(shape);
         let meshes = making.surfaces.iter();
         let meshes: Vec<_> = meshes
-            .map(|(shape, _)| (shape.clone(), surfaces.get(shape).cloned()))
+            .map(|(shape, _)| {
+                let bare = || by_rays.then(|| Surface::bare(shape)).flatten();
+                (shape.clone(), surfaces.get(shape).cloned().or_else(bare))
+            })
             .collect();
         let (mut partly, mut placed) = (making.partly, vec![]);
         for group in groups {

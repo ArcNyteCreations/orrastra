@@ -12,16 +12,19 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_color::Colors;
 use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
+use crate::calm::{self, Calm, Grainy};
 use crate::camera::View;
 use crate::pace::Pace;
 use crate::paths::{
-    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, SubjectOnCard, Told, USED,
+    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told, USED,
+    ViewOnCard,
 };
 use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
-use crate::programs::{First, QUEUES, Rest};
+use crate::programs::{Asks, First, Has, QUEUES, Rest};
 use crate::recipes::Recipes;
 use crate::screen::ToScreen;
+use crate::shutter::Exposure;
 use crate::solid::{Aim, Looks, Pane, Placed, Seen, Solid, shift};
 use crate::subject::Subject;
 
@@ -419,6 +422,8 @@ pub struct Tracer {
     plainly: Vec<Weak<Placed>>,
     pixels: Option<PixelsThere>,
     engine: Option<Buffer>,
+    /// What it reads of the exposure.
+    exposed: Vec<Buffer>,
     /// How many pictures were begun here.
     picture: u64,
     samples_all: u64,
@@ -438,6 +443,8 @@ pub struct Tracer {
     moves: bool,
     /// Only the first sample of each pixel, until this is off.
     once: bool,
+    /// Of the pictures that begin from now on.
+    exposure: Exposure,
     /// What the last picture that was shown took on the card, in milliseconds.
     show_took: f32,
     /// For [`Tracer::grainy`], once somebody asked.
@@ -483,6 +490,7 @@ impl Tracer {
             plainly: vec![],
             pixels: None,
             engine: None,
+            exposed: vec![],
             picture: 0,
             samples_all: 0,
             counted: Counts::zeroed(),
@@ -500,6 +508,7 @@ impl Tracer {
             moves: false,
             once: false,
             still: false,
+            exposure: Exposure::default(),
             show_took: 0.0,
             see: None,
             card: card.clone(),
@@ -522,6 +531,11 @@ impl Tracer {
         self.moves = moves;
     }
 
+    /// How the pictures are exposed that begin from now on. Plain views are not.
+    pub fn exposes(&mut self, exposure: Exposure) {
+        self.exposure = exposure;
+    }
+
     /// Begins a picture: from nothing, or from where `saved` ends, and with a first look at what every pixel sees, without shadows. With
     /// `same` the subject is still the one of the picture before.
     pub fn begin(
@@ -541,6 +555,7 @@ impl Tracer {
         ensure!((1..1 << 18).contains(&quality.samples), "1 to 262,143 samples a pixel");
         ensure!((1..=63).contains(&quality.bounces), "1 to 63 bounces");
         self.engine = None;
+        self.exposed.clear();
         self.saving = None;
         self.saved = None;
         (self.stopped, self.still, self.once) = (false, false, false);
@@ -562,7 +577,35 @@ impl Tracer {
         let pool = pool.expect("just made");
         self.samples_all = pixels.many() * u64::from(quality.samples);
         let saved = saved.filter(|s| s.size == size);
-        let told = view.on_card(there.middle, size);
+        let mut told = view.on_card(there.middle, size);
+        let views = self.exposure.views.iter().map(|v| v.on_card(there.middle, size));
+        let views: Vec<ViewOnCard> = views.collect();
+        ensure!(
+            views.is_empty() || views.len() > 1 && views.iter().all(|v| v.kind == told.kind),
+            "a camera that moves is there at two moments at least, and stays of one kind"
+        );
+        let opens = self.exposure.opens();
+        let mut send = |what: &[u8]| -> Result<u64> {
+            let to = sent(&self.card, &mut self.turns, what)?;
+            let at = to.address();
+            self.exposed.push(to);
+            Ok(at)
+        };
+        if !views.is_empty() {
+            (told.moments, told.many) = (send(bytemuck::cast_slice(&views))?, views.len() as u32);
+        }
+        let apart = there.has.moves || !views.is_empty() || view.iris.is_some();
+        let shutter = ShutterOnCard {
+            opens: if opens.is_empty() {
+                0
+            } else {
+                send(bytemuck::cast_slice(&opens))?
+            },
+            frame: self.exposure.frame.clamp(0.0, 1.0),
+            rolling: self.exposure.rolling.map_or(0, |r| r.from as u32),
+            line: self.exposure.rolling.map_or(1.0, |r| r.line.clamp(0.0, 1.0)),
+            apart: apart.into(),
+        };
         let engine = Engine {
             subject: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -591,6 +634,7 @@ impl Tracer {
             bounces_most: quality.bounces,
             seed: quality.seed,
             picture: pixels.picture.number(),
+            shutter,
         };
         self.counted = Counts {
             free: [0, pool.most],
@@ -617,7 +661,41 @@ impl Tracer {
                 work.send()?;
             }
         }
-        self.glance()
+        self.glance()?;
+        if apart { self.gives() } else { Ok(()) }
+    }
+
+    /// Has every pixel told beside its light what is there at the moment the picture is of, through the middle of the lens. Where nothing
+    /// moves and all is sharp the paths do that.
+    fn gives(&mut self) -> Result<()> {
+        let size = self.pixels.as_ref().context("no picture was begun")?.size;
+        let has = self.has();
+        let learn = self.first.learn(&self.card, self.limits.own_walk, has)?;
+        let engine = self.engine.as_ref().context("no picture was begun")?.address();
+        let mut strips = Strips::new(size, self.limits.work);
+        while strips.from < size[1] {
+            let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+            let (rows, groups) = strips.next(took(work.times(), "gives"));
+            work.part("gives");
+            let learns = Learns {
+                engine,
+                learned: 0,
+                rows,
+                sample: 0,
+                gives: 1,
+            };
+            work.compute(learn, &learns, groups);
+            work.send()?;
+        }
+        Ok(())
+    }
+
+    /// What the programs for this picture have to know of.
+    fn has(&self) -> Has {
+        let mut has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        // formulas may ask where the camera is
+        has.moves |= !self.exposure.views.is_empty() && has.asks != Asks::Numbers;
+        has
     }
 
     /// Has the subject on the card, counted from a point that is good for this eye. Gives whether it was there, and how thick lines are.
@@ -643,19 +721,47 @@ impl Tracer {
     /// Draws a plain view into an image: by what each pixel sees first and the light of a studio. `number`: the picture stands for itself, or is
     /// the one with this number, from 0 on, of those whose mean is shown.
     pub fn plain(&mut self, pane: &mut Pane, plainly: &Plainly, number: Option<u32>, into: &Image) -> Result<()> {
+        // one that goes into a mean can't be made twice, and comes at rest
+        let hopes = number.unwrap_or(0) == 0 && plainly.looks.clear.is_none() && pane.is_quick();
+        if hopes {
+            self.plain_at_once(pane, plainly, number, true, into)?;
+            let aim = self.aim(&plainly.view, pane.size(), number);
+            let solid = self.solid.as_ref().expect("made before");
+            if solid.came(&mut self.turns, &aim, pane)? {
+                return Ok(());
+            }
+        }
+        pane.asks_again();
+        self.plain_at_once(pane, plainly, number, false, into)
+    }
+
+    /// `hopes`: see [`Aim::hopes`].
+    fn plain_at_once(
+        &mut self,
+        pane: &mut Pane,
+        plainly: &Plainly,
+        number: Option<u32>,
+        hopes: bool,
+        into: &Image,
+    ) -> Result<()> {
         let Plainly { subject, view, looks } = plainly;
         pane.has_wires(looks.wires.is_some())?;
-        self.see(pane, subject, view, number)?;
-        self.see_marked(pane, view, looks, number)?;
+        self.sees(pane, subject, view, number, hopes)?;
+        self.see_marked(pane, view, looks, number, hopes)?;
         let aim = self.aim(view, pane.size(), number);
         let solid = self.solid.as_ref().expect("made before");
         solid.paint(&mut self.turns, &mut self.load, &aim, looks, pane, number, into)
     }
 
+    /// Hands over what was begun when something went wrong in the middle of it, so that it holds nothing back while nobody wants more.
+    pub fn breaks_off(&mut self) -> Result<()> {
+        self.turns.send_kept()
+    }
+
     /// The last picture of [`Tracer::plain`] once more, where only what a click would pick is another thing.
     pub fn hover(&mut self, pane: &mut Pane, view: &View, looks: &Looks, into: &Image) -> Result<()> {
         let number = pane.many().checked_sub(1);
-        self.see_marked(pane, view, looks, number)?;
+        self.see_marked(pane, view, looks, number, false)?;
         let aim = self.aim(view, pane.size(), number);
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
         solid.hover(&mut self.turns, &mut self.load, &aim, looks, pane, into)
@@ -679,13 +785,24 @@ impl Tracer {
             let solid = self.solid.as_ref().expect("just made");
             solid.see(&mut self.turns, &mut self.load, there, &aim, pane)?;
         }
-        self.see_marked(pane, view, looks, None)?;
+        self.see_marked(pane, view, looks, None, false)?;
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
         solid.lit(&mut self.turns, &mut self.load, &aim, looks, pane, light, into)
     }
 
     /// Works out what every pixel sees first, and waits for the card.
     pub fn see(&mut self, pane: &mut Pane, subject: &Arc<Subject>, view: &View, number: Option<u32>) -> Result<()> {
+        self.sees(pane, subject, view, number, false)
+    }
+
+    fn sees(
+        &mut self,
+        pane: &mut Pane,
+        subject: &Arc<Subject>,
+        view: &View,
+        number: Option<u32>,
+        hopes: bool,
+    ) -> Result<()> {
         self.solid()?;
         let (size, wires) = (pane.size(), Wires::of(view, pane.size()));
         let fits =
@@ -707,7 +824,10 @@ impl Tracer {
                 new
             }
         };
-        let aim = self.aim(view, size, number);
+        let aim = Aim {
+            hopes,
+            ..self.aim(view, size, number)
+        };
         let solid = self.solid.as_ref().expect("just made");
         solid.see(&mut self.turns, &mut self.load, &there.there, &aim, pane)?;
         pane.there = Some(there);
@@ -735,8 +855,18 @@ impl Tracer {
         )
     }
 
-    fn see_marked(&mut self, pane: &mut Pane, view: &View, looks: &Looks, number: Option<u32>) -> Result<()> {
-        let aim = self.aim(view, pane.size(), number);
+    fn see_marked(
+        &mut self,
+        pane: &mut Pane,
+        view: &View,
+        looks: &Looks,
+        number: Option<u32>,
+        hopes: bool,
+    ) -> Result<()> {
+        let aim = Aim {
+            hopes,
+            ..self.aim(view, pane.size(), number)
+        };
         let fits = |p: &Placed| {
             let same = looks.marked.as_ref().is_some_and(|m| Arc::ptr_eq(&p.of, m));
             same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
@@ -765,6 +895,7 @@ impl Tracer {
             shift: shift(number.unwrap_or(0)),
             wires: Wires::of(view, size),
             work: self.limits.work,
+            hopes: false,
         }
     }
 
@@ -776,7 +907,7 @@ impl Tracer {
     /// In strips, as nobody knows yet how long this takes.
     fn glance(&mut self) -> Result<()> {
         let size = self.pixels.as_ref().context("no picture was begun")?.size;
-        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        let has = self.has();
         let glance = self.first.glance(&self.card, self.limits.own_walk, has)?;
         let mut strips = Strips::new(size, self.limits.work);
         while strips.from < size[1] {
@@ -794,7 +925,7 @@ impl Tracer {
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
-        let (has, lamps) = self.subject.as_ref().map(|s| (s.has, s.lamps)).unwrap_or_default();
+        let (has, lamps) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps));
         let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has, lamps)?;
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
@@ -1024,6 +1155,40 @@ impl Tracer {
         work.send()
     }
 
+    /// Takes the grain out of a picture with so many samples of each pixel, as it was last shown. `subject` and `view` are those it was begun
+    /// with. `again`: the last one that `calm` had is this one, when it had fewer.
+    pub fn calm(
+        &mut self,
+        calm: &mut Calm,
+        (subject, view): (&Arc<Subject>, &View),
+        samples: f32,
+        again: bool,
+    ) -> Result<()> {
+        let (programs, grainy) = grainy(&self.rest, &self.pixels, &self.subject)?;
+        calm.clean(
+            programs,
+            &mut self.turns,
+            &mut self.load,
+            &grainy,
+            (subject, view),
+            (samples, again),
+        )
+    }
+
+    /// The cleaned picture as it looks on a screen, as [`Tracer::to_screen`]. At rest the plain mean of more and more samples takes its
+    /// place: `samples` are those of each pixel that it was last shown with.
+    pub fn calm_to_screen(&mut self, calm: &mut Calm, samples: f32, into: &Image, colors: &Colors) -> Result<()> {
+        if Calm::is_plain(samples) {
+            return self.to_screen(into, colors);
+        }
+        let (programs, grainy) = grainy(&self.rest, &self.pixels, &self.subject)?;
+        calm.mix(programs, &mut self.turns, &mut self.load, &grainy, samples)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+        work.part("screen");
+        self.to_screen.draw(&mut work, colors, calm.picture(), into)?;
+        work.send()
+    }
+
     /// The pixels of the picture as it was last shown, from this one on, so many, row by row. Waits for the card.
     pub fn read(&mut self, at: [u32; 2], size: [u32; 2]) -> Result<Vec<Pixel>> {
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
@@ -1055,7 +1220,7 @@ impl Tracer {
         let size = self.pixels.as_ref().context("no picture was begun")?.size;
         let many = self.pixels.as_ref().context("no picture was begun")?.many();
         let engine = self.engine.as_ref().context("no picture was begun")?.address();
-        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        let has = self.has();
         let learn = self.first.learn(&self.card, self.limits.own_walk, has)?;
         let learned = Buffer::new(&self.card, many * LEARNED, Memory::Card)?;
         let looks = self.samples_all.div_ceil(many.max(1)).clamp(1, u64::from(LOOKS)) as u32;
@@ -1076,7 +1241,7 @@ impl Tracer {
                         learned: learned.address(),
                         rows,
                         sample,
-                        spare: 0,
+                        gives: 0,
                     },
                     groups,
                 );
@@ -1239,6 +1404,22 @@ impl Done {
     }
 }
 
+fn grainy<'a>(
+    rest: &'a Option<Arc<Rest>>,
+    pixels: &'a Option<PixelsThere>,
+    subject: &Option<SubjectThere>,
+) -> Result<(&'a calm::Programs, Grainy<'a>)> {
+    let rest = rest.as_ref().context("the programs are not there yet")?;
+    let pixels = pixels.as_ref().context("no picture was begun")?;
+    let grainy = Grainy {
+        size: pixels.size,
+        middle: subject.as_ref().context("no picture was begun")?.middle,
+        given: &pixels.given,
+        picture: &pixels.picture,
+    };
+    Ok((&rest.calm, grainy))
+}
+
 fn told(engine: &Option<Buffer>) -> Result<Told> {
     Ok(Told {
         engine: engine.as_ref().context("no picture was begun")?.address(),
@@ -1289,7 +1470,7 @@ struct Learns {
     learned: u64,
     rows: [u32; 2],
     sample: u32,
-    spare: u32,
+    gives: u32,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]

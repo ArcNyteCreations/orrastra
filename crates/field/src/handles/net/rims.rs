@@ -8,7 +8,7 @@ use super::{Lies, NetPiece, Run, lies};
 use crate::gauge::{Face, Gone};
 use crate::handles::{Finder, LEVEL, Side, Twin, center_of};
 use crate::hang::Stand;
-use crate::leaf::area;
+use crate::outline;
 use crate::shape::{Bend, Spot};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
@@ -35,8 +35,11 @@ pub struct Rims {
     pub(crate) stops: Arc<Mutex<[f64; 2]>>,
     /// The last ways its lines were moved, and what came of it.
     pub(crate) moves: Arc<Mutex<Vec<Move>>>,
-    pub(crate) told: Arc<Mutex<HashMap<[u64; 3], Option<f64>>>>,
+    pub(crate) told: Arc<Mutex<HashMap<[u64; 4], Told>>>,
 }
+
+/// What was found out about the lines, or that there is nothing.
+type Told = Option<Arc<[f64]>>;
 
 /// How far each side went, and the lines then with the share of the way.
 type Move = (Vec<Vec<f64>>, (Arc<Vec<Option<Rim>>>, f64));
@@ -58,8 +61,8 @@ pub struct Rim {
 pub struct RimSide {
     /// Lasts: it says which side of which solid is beside the face here, without the ids of nodes.
     pub name: Arc<str>,
-    /// The face beside it.
-    pub beside: Face,
+    /// The face beside it. A round wall has it for hundreds of points.
+    pub beside: Arc<Face>,
     /// How much that one faces the same way: 1 would be flush, 0 is square, below 0 it hangs over.
     pub leans: f64,
     /// It stands up from the face.
@@ -89,6 +92,10 @@ type Closed = (Vec<P2>, Vec<Piece>);
 
 /// How a corner is taken off.
 type Corner = Option<Bend>;
+
+fn area(line: &[P2]) -> f64 {
+    outline::area(&outline::straight_line(line.iter().copied()))
+}
 
 impl Twin {
     /// The lines around a flat face. `rest` is a place on it as its solid has it, and of several faces of this name the one that is
@@ -349,7 +356,7 @@ fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool) -> Option<Piece> {
         line,
         side: RimSide {
             name: "".into(),
-            beside: face,
+            beside: Arc::new(face),
             leans: dot(run.is.out[1 - i], out),
             rises: run.inside,
         },

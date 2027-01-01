@@ -15,11 +15,11 @@ use std::sync::Arc;
 
 use crate::gauge::{Face, Gauge, Gone, Probe, Route};
 use crate::hang::Stand;
-use crate::leaf::area;
-use crate::shape::{Bend, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
+use crate::outline::{area, moved};
+use crate::shape::{Bend, Contour, Ends, Lean, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
-pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Rim, RimSide, Rims, face_axes};
+pub use net::{FaceOutline, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Rim, RimSide, Rims, face_axes};
 pub use sizes::Bearing;
 
 type P3 = [f64; 3];
@@ -1471,7 +1471,9 @@ fn without_bends(p: &Pulled) -> Option<Pulled> {
     }
     let outline = match &p.outline {
         // its round corners were put on outside of it
-        Contour::Drawn(points) if p.corner.size > 0.0 => Contour::Drawn(grown(points, p.corner.size)),
+        Contour::Drawn(points) if p.corner.size > 0.0 => {
+            Contour::Drawn(moved(points, -p.corner.size * area(points).signum()))
+        }
         other => other.clone(),
     };
     let none = Bend::default();
@@ -1481,24 +1483,8 @@ fn without_bends(p: &Pulled) -> Option<Pulled> {
         corner: if p.corner.size < 0.0 { p.corner } else { none },
         low: none,
         high: none,
+        lean: Lean::default(),
         ends: Ends::Edged,
         ..p.clone()
     })
-}
-
-/// An outline with every side moved out.
-fn grown(points: &[P2], by: f64) -> Vec<P2> {
-    let (n, round) = (points.len(), area(points).signum());
-    let out = |i: usize| {
-        let (a, b) = (points[i % n], points[(i + 1) % n]);
-        let long = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-300);
-        [round * (b[1] - a[1]) / long, round * (a[0] - b[0]) / long]
-    };
-    (0..n)
-        .map(|i| {
-            let (a, b) = (out(i + n - 1), out(i));
-            let share = by / (1.0 + a[0] * b[0] + a[1] * b[1]).max(1e-3);
-            [0, 1].map(|k| points[i][k] + share * (a[k] + b[k]))
-        })
-        .collect()
 }

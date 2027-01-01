@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// How far a place is from simple outlines, and what stands where two surfaces meet: the same as in src/solid.rs.
+// How far a place is from simple outlines, and what stands where two surfaces meet: the same as in src/solid.rs and src/outline.rs.
 module solids;
 
 public static const float ROOT = 0.70710678;
+static const float LIFTED = 1.0e30;
 
 public float both(float a, float b, float r, bool flat_)
 {
@@ -36,6 +37,23 @@ float side(float2 p, float2 e)
 
 bool left(float2 p, float2 e) { return p.x * e.y < p.y * e.x; }
 
+// The same for a side that is part of a circle: `bend` is the tangent of a quarter of its angle, above 0 where it bulges out on the
+// right of its way. `between` is whether p lies between it and the straight line from end to end.
+float round_side(float2 p, float2 e, float bend, out bool right, out bool between)
+{
+    // a place on the line counts as a little higher, for all sides alike
+    float a = p.x * e.y, b = p.y * e.x;
+    right = a < b || (a == b && (e.x > 0.0 || (e.x == 0.0 && e.y < 0.0)));
+    float long_ = max(length(e), 1.0e-12), half_ = 0.5 * long_, t = abs(bend);
+    float x = abs(dot(p, e) / long_ - half_), y = (b - a) / long_;
+    if (bend < 0.0) y = -y;
+    // the cosine of half its angle, and one over its radius
+    float more = 1.0 + t * t, cos_ = (1.0 - t * t) / more, by = 2.0 * t / (half_ * more), up = y * by + cos_;
+    float off = (by * (x * x + y * y - half_ * half_) + 2.0 * y * cos_) / (length(float2(by * x, up)) + 1.0);
+    between = (bend > 0.0) == right && off < 0.0;
+    return x * cos_ <= up * half_ ? off * off : (x - half_) * (x - half_) + y * y;
+}
+
 // The same as below from only the sides that matter near p (src/grid.rs). `grid` is where that begins.
 public float drawn_near(float2 p, float4* grid)
 {
@@ -50,15 +68,24 @@ public float drawn_near(float2 p, float4* grid)
         // Which side of the line p is on: the same as the cell's middle, changed by every side crossed on the way there, first
         // along x and then along y.
         float2 middle = low + (at + 0.5) * size;
-        bool inside = cell.z < 0.0;
+        bool inside = cell.z < 0.0, bent = cell.w > 0.0;
         float near = 1.0e30;
         float4* sides = grid + uint(cell.x);
-        for (uint i = 0; i < uint(cell.y); i++)
+        uint many = uint(cell.y);
+        for (uint i = 0; i < many; i++)
         {
             float2 to = sides[i].xy, from = sides[i].zw, e = from - to;
-            near = min(near, side(on - to, e));
+            float bend = bent ? sides[many + i / 4][i % 4] : 0.0;
+            bool here = left(on - to, e);
+            if (bend == 0.0) near = min(near, side(on - to, e));
+            else
+            {
+                bool between;
+                near = min(near, round_side(on - to, e, bend, here, between));
+                if (between) inside = !inside;
+            }
             bool turn = left(float2(middle.x, on.y) - to, e);
-            if ((to.y > on.y) != (from.y > on.y) && left(on - to, e) != turn) inside = !inside;
+            if ((to.y > on.y) != (from.y > on.y) && here != turn) inside = !inside;
             if ((to.x > middle.x) != (from.x > middle.x) && left(middle - to, e) != turn) inside = !inside;
         }
         v = inside ? -sqrt(near) : sqrt(near);
@@ -68,19 +95,30 @@ public float drawn_near(float2 p, float4* grid)
     return out_ > 0.0 ? length(float2(out_, max(v, 0.0))) : v;
 }
 
-// A closed line through these points.
+// A closed line through these points, or more than one. The last number of a point is how the side from there on is bent. From LIFTED on
+// none begins there.
 public float drawn(float2 p, float4* points, uint many)
 {
     float near = 1.0e30;
     bool inside = false;
-    float2 from = points[many - 1].xy;
+    float3 from = points[many - 1].xyw;
     for (uint i = 0; i < many; i++)
     {
-        float2 to = points[i].xy, e = from - to, w = p - to;
-        near = min(near, side(w, e));
-        // whether a line straight along x crosses this side
-        if ((to.y > p.y) != (from.y > p.y) && left(w, e) == (e.y > 0.0)) inside = !inside;
+        float3 to = points[i].xyw;
+        float2 e = from.xy - to.xy, w = p - to.xy;
+        float bend = from.z;
+        bool is_in = (to.y > p.y) != (from.y > p.y);
         from = to;
+        if (bend >= LIFTED) continue;
+        bool right, between = false;
+        if (bend == 0.0)
+        {
+            near = min(near, side(w, e));
+            right = left(w, e);
+        }
+        else near = min(near, round_side(w, e, bend, right, between));
+        // whether a line straight along x crosses this side
+        if ((is_in && right == (e.y > 0.0)) != between) inside = !inside;
     }
     return inside ? -sqrt(near) : sqrt(near);
 }

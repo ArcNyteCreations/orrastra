@@ -232,11 +232,7 @@ fn a_cut_is_where_the_hand_drew_it() {
     let points = |hand: &Hand| {
         let text = hand.asked.as_ref().unwrap().args.0.text("points").unwrap().clone();
         let all = Value::read(&text).unwrap();
-        all.list()
-            .unwrap()
-            .iter()
-            .map(|p| p.outline_point().unwrap().0)
-            .collect::<Vec<_>>()
+        all.outline().unwrap()[0].iter().map(|p| p.at).collect::<Vec<_>>()
     };
     let same = |is: &[[f64; 2]], want: &[[f64; 2]]| {
         let near = |(a, b): (&[f64; 2], &[f64; 2])| (a[0] - b[0]).hypot(a[1] - b[1]) < 6e-3;
@@ -266,6 +262,33 @@ fn a_cut_is_where_the_hand_drew_it() {
     }
     line.does(Input::Keep);
     assert!(line.does(Input::Keep).end.is_some());
+
+    // arcs go on smoothly from the side before, also the one that closes it: a slot of three clicks and the first point
+    let mut slot = hand("cut_line", &kept);
+    let bends = |hand: &Hand| {
+        let text = hand.asked.as_ref().unwrap().args.0.text("points").unwrap().clone();
+        let all = Value::read(&text).unwrap();
+        all.outline().unwrap()[0].iter().map(|p| p.bend).collect::<Vec<_>>()
+    };
+    slot.to([0.5, 0.0, 0.0]);
+    slot.does(Input::Next);
+    slot.key("A");
+    slot.to([0.5, 0.2, 0.0]);
+    assert!(slot.drag.guides().len() > 10, "the arc is seen while it is drawn");
+    slot.does(Input::Next);
+    slot.key("A");
+    slot.to([0.0, 0.2, 0.0]);
+    slot.does(Input::Next);
+    slot.key("A");
+    slot.to([0.0, 0.0, 0.0]);
+    slot.does(Input::Next);
+    same(&points(&slot), &[[0.0, 0.0], [0.5, 0.0], [0.5, 0.2], [0.0, 0.2]]);
+    let found = bends(&slot);
+    let near = found
+        .iter()
+        .zip([0.0, 1.0, 0.0, 1.0])
+        .all(|(a, b)| (a - b).abs() < 0.03);
+    assert!(near, "{found:?}");
 
     // in one go: a square drawn with a hand that is not quite straight becomes four sides
     let mut free = hand("cut_lasso", &kept);

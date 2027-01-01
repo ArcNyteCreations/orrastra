@@ -2,6 +2,7 @@
 //! What the picture engine gets of what the view shows.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -36,6 +37,8 @@ pub struct Rendering {
     pub parts: Parts,
     /// It follows light, and that is shown so. None for a plain view.
     pub colors: Option<Arc<Colors>>,
+    /// Then the grain is taken out while it moves.
+    pub denoise: bool,
     /// Where whoever draws it says how long it lags behind.
     pub lag: Arc<Lag>,
 }
@@ -102,6 +105,27 @@ pub struct Subjects {
     coats: Coats,
     /// What of the materials can't be drawn as it says, and why.
     pub wrong: Vec<String>,
+    /// One for all that come from each other.
+    pub by_rays: Arc<ByRays>,
+}
+
+/// What whoever draws plain views and whoever works out [`Parts`] tell each other.
+#[derive(Default)]
+pub struct ByRays {
+    /// The engine failed at one, and [`Viewer`](crate::Viewer) draws instead.
+    pub refused: AtomicBool,
+    /// The engine has shown a picture, and so many windows still wait for their first. Until then `Viewer` draws those.
+    pub shown: AtomicBool,
+    pub waiting: AtomicUsize,
+}
+
+impl ByRays {
+    /// Whether the engine draws all there is, so that nothing needs a mesh that it has steps for.
+    pub fn is_all(&self) -> bool {
+        self.shown.load(Ordering::Relaxed)
+            && self.waiting.load(Ordering::Relaxed) == 0
+            && !self.refused.load(Ordering::Relaxed)
+    }
 }
 
 /// What a view leaves out, and whether it follows light.
@@ -168,6 +192,7 @@ impl Subjects {
             geometries,
             coats,
             wrong,
+            by_rays: self.by_rays.clone(),
         })
     }
 
@@ -188,10 +213,20 @@ impl Parts {
     /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
     ///
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
-    pub fn subject(&self, scene: &Scene, results: &Results, bench: &Bench) -> Result<(Subject, Vec<String>)> {
-        let (old, none) = (Coats::default(), HashSet::new());
+    /// With `only`, the others are left out.
+    pub fn subject(
+        &self,
+        scene: &Scene,
+        results: &Results,
+        only: Option<&HashSet<Name>>,
+        bench: &Bench,
+    ) -> Result<(Subject, Vec<String>)> {
+        let old = Coats::default();
+        let others = self.all.iter().map(|part| &part.object);
+        let others = others.filter(|id| only.is_some_and(|only| !only.contains(*id)));
+        let hidden: HashSet<Name> = others.cloned().collect();
         let materials = Materials::new(Some(results), Coats::default(), &old);
-        let (subject, used, _) = self.gathered(scene, materials, &none, Gathered::default(), bench)?;
+        let (subject, used, _) = self.gathered(scene, materials, &hidden, Gathered::default(), bench)?;
         Ok((subject, used.wrong.into_iter().collect()))
     }
 
@@ -295,13 +330,15 @@ impl Parts {
             materials: std::mem::take(&mut materials.all),
             lamps: self.lamps(scene, hidden),
             sky: [0.25; 3],
+            ..Subject::default()
         };
         Ok((subject, materials, all.geometries))
     }
 
-    /// Whether a shape with bevels is seen. A plain view of it is `Viewer`'s, by its recipe: the engine takes seven times as long with them.
+    /// Whether a shape with bevels is seen and no sculpt over them. A plain view of it is `Viewer`'s, by its recipe: the engine takes seven
+    /// times as long with them.
     fn has_bevels(&self, hidden: &HashSet<Name>) -> bool {
-        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.has_bevels());
+        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
         let mut seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
         seen.any(|part| part.shape.drawn().recipes.iter().any(has))
     }
@@ -334,7 +371,8 @@ impl Parts {
         );
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
-        let nodes = feeds.chain(paint.map(|p| &**p));
+        let outputs = scene.output_shaders().map(|node| &**node);
+        let nodes = feeds.chain(outputs).chain(paint.map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {
@@ -346,7 +384,7 @@ impl Parts {
 }
 
 /// A light as the engine has it, from where it stands with axes of length 1.
-fn lamp(light: &Light, frame: &Matrix) -> Lamp {
+pub(crate) fn lamp(light: &Light, frame: &Matrix) -> Lamp {
     let axis = |i: usize| frame.turn.map(|row| row[i]);
     let (at, back, watts) = (frame.at, axis(2), light.watts());
     Lamp {
@@ -381,6 +419,22 @@ pub(crate) struct Drawn {
     recipes: Recipes,
     /// What in it has more steps than a card gets through. It is drawn from tiles.
     too_much: Vec<Arc<Shape>>,
+}
+
+impl Subjects {
+    /// Whether the engine draws each of the plain views that leave these out.
+    pub fn has_all(&self, views: &[Arc<HashSet<Name>>]) -> bool {
+        views.iter().all(|hidden| self.get(&(hidden.clone(), false)).is_some())
+    }
+}
+
+impl Drawn {
+    /// A shape without any mesh. None when the engine has no steps for a part of it.
+    pub(crate) fn by_steps(gauge: &Gauge) -> Option<Drawn> {
+        let (recipes, is_all) = Form::all_in(gauge);
+        let too_much = vec![];
+        is_all.then_some(Drawn { recipes, too_much })
+    }
 }
 
 impl Bodies {
@@ -778,7 +832,7 @@ fn copies(levels: &Levels) -> Result<Vec<(usize, Matrix)>> {
 }
 
 /// From a form's own space to the world.
-fn rows(place: &Matrix, own: &Rows) -> Rows {
+pub(crate) fn rows(place: &Matrix, own: &Rows) -> Rows {
     std::array::from_fn(|r| {
         let on = |c: usize| (0..3).map(|k| place.turn[r][k] * own[k][c]).sum::<f64>();
         [on(0), on(1), on(2), on(3) + place.at[r]]

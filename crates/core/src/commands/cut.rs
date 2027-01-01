@@ -3,17 +3,19 @@
 //! for it, which stays changeable and goes along with the face it was drawn on.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use orrastra_field::HandleKind;
+use orrastra_field::outline::{LinePoint, bounds};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{
-    Kind, Map, Matrix, Name, Node, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after, flipped, kind,
-    lengths, minus, neat, turned, volume,
+    Kind, Map, Matrix, Name, Node, OutlinePoint, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after,
+    flipped, kind, lengths, minus, neat, turned, volume, write_outline,
 };
 
 use super::nodes::STEP;
 use super::places::set_origin;
 use super::steps::put_on;
 use super::{Args, Command, PICKED, Run, maybe, new, objects, plain, switch, text, three};
-use crate::cutters::{about_middle, cutter_of, way_of};
+use crate::cutters::{Lines, about_middle, cutter_of, one_line, read_lines, way_of};
 use crate::{Desk, Edit, Kept, PreferenceChange, State};
 
 /// The type of node that is one cut.
@@ -155,15 +157,95 @@ pub(super) fn list() -> Vec<Command> {
             "Take the outline, size, depth and edges of a cut that is there, and put the same in other places with a click each",
             Run::Outside(|desk, state, args| {
                 let cutter = cutter_in(state, picked_cut(state, args).context("Pick a cut first")?)?;
-                desk.prefer([desk.preferences().cut_with(cutter)]);
-                desk.ask_window(
-                    crate::command("tool_cut_again").expect("it is in the list"),
-                    Args::default(),
-                )
+                cut_again_with(desk, cutter)
             }),
         )
     };
-    vec![draws, shows, keeps, forgets, like]
+    let around = Command {
+        words: "extract outline profile same shape project",
+        refuses: |s| {
+            let is_face = s.parts.iter().any(|p| p.handle.kind == HandleKind::Face);
+            (!is_face).then_some("Pick a flat face first")
+        },
+        ..plain(
+            "cut_like_face",
+            "Cut with the Outline of This Face",
+            ("Object", 4),
+            "Take the line around a flat face, with its holes and round sides, and cut the same in other places with a click each",
+            Run::Outside(|desk, state, args| {
+                let tell = desk.clone();
+                super::parts::look(desk, state, args, "Cut with the Outline of This Face", move |among| {
+                    cut_again_with(&tell, drawn(&tell, lines_of(among.outline()?.lines)))
+                })
+            }),
+        )
+    };
+    let from_file = Command {
+        words: "svg dxf vector drawing import outline logo laser",
+        inputs: vec![text("path", "File", "The SVG or DXF file")],
+        ..plain(
+            "cut_like_file",
+            "Cut with a Drawing...",
+            ("Object", 4),
+            "Take the closed lines of an SVG or DXF file, at their size, and cut them with a click. What lies inside another is a hole",
+            Run::Outside(|desk, _, args| {
+                let path = std::path::PathBuf::from(args.text("path"));
+                let tell = desk.clone();
+                let work = move |_: &std::sync::Arc<crate::Job>| crate::drawings::read(&path);
+                let done = move |read: Result<crate::drawings::Drawn>| {
+                    let cuts = read.and_then(|read| {
+                        if read.open > 0 {
+                            let open = read.open;
+                            tell.tell(&format!("{open} lines that are not closed were left out"), false);
+                        }
+                        cut_again_with(&tell, drawn(&tell, lines_of(read.lines)))
+                    });
+                    if let Err(why) = cuts {
+                        tell.tell(&format!("{why:#}"), true);
+                    }
+                };
+                desk.jobs()
+                    .start("", "Reading the drawing", crate::Urgency::Hand, work, done);
+                Ok(())
+            }),
+        )
+    };
+    vec![draws, shows, keeps, forgets, like, around, from_file]
+}
+
+fn lines_of(lines: Vec<Vec<LinePoint>>) -> Lines {
+    let point = |p: LinePoint| OutlinePoint {
+        at: [p[0], p[1]],
+        id: None,
+        bend: p[2],
+    };
+    lines
+        .into_iter()
+        .map(|line| line.into_iter().map(point).collect())
+        .collect()
+}
+
+/// Makes this the last cutter, and has the hand cut with it.
+fn cut_again_with(desk: &Desk, cutter: Map) -> Result<()> {
+    desk.prefer([desk.preferences().cut_with(cutter)]);
+    let tool = crate::command("tool_cut_again").expect("it is in the list");
+    desk.ask_window(tool, Args::default())
+}
+
+/// A cutter with this outline, as deep as what was cut with last. Its points get names, which its walls are called by from then on.
+fn drawn(desk: &Desk, mut lines: Lines) -> Map {
+    for (i, point) in lines.iter_mut().flatten().enumerate() {
+        point.id = Some(format!("p{i}").into());
+    }
+    let points = write_outline(&about_middle(lines).0).write_short();
+    let last = desk.preferences().last_cutters().into_iter().next();
+    let depth = last.and_then(|last| last.get("depth").cloned());
+    let all = [
+        ("shape", "drawn".into()),
+        ("points", points.as_str().into()),
+        ("depth", depth.unwrap_or(0.02.into())),
+    ];
+    all.into_iter().map(|(name, value)| (name.into(), value)).collect()
 }
 
 /// An outline in the world: where its middle is, which way its axes point, and its size.
@@ -171,7 +253,7 @@ struct Outline {
     at: V3,
     turn: Turn,
     size: [f64; 2],
-    points: Vec<Value>,
+    points: Lines,
     /// From its middle to the farthest of it.
     wide: f64,
 }
@@ -325,13 +407,12 @@ fn takes_a_side(scene: &Scene, node: &Name, step: &Node) -> bool {
     let (("drawn", "through"), Some((low, high))) = ((word("shape"), word("until")), around) else {
         return false;
     };
-    let points = Value::read(word("points")).ok();
-    let points = points.as_ref().and_then(Value::list).unwrap_or_default();
-    let ends = points.iter().filter_map(|p| match p.list()? {
-        [x, y, ..] => Some([x.number()?, y.number()?]),
-        _ => None,
-    });
-    let far = ends.map(|[x, y]| x.hypot(y)).fold(0.0, f64::max);
+    let lines = read_lines(word("points")).unwrap_or_default();
+    let far = lines
+        .iter()
+        .flatten()
+        .map(|p| p.at[0].hypot(p.at[1]))
+        .fold(0.0, f64::max);
     far > 1.5 * minus(high, low).iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
@@ -388,14 +469,12 @@ fn outline(args: &Args) -> Result<Outline> {
     let mut size: [f64; 2] = args.0.get("size").and_then(Value::numbers).unwrap_or_default();
     let round = ["circle", "ngon"].contains(&args.text("shape"));
     let points = match args.text("shape") {
-        "drawn" => Value::read(args.text("points"))
-            .ok()
-            .and_then(|all| Some(all.list()?.to_vec())),
+        "drawn" => read_lines(args.text("points")),
         _ => Some(vec![]),
     };
     let points = points.ok_or_else(|| anyhow!("The points of a drawn outline are a list: [[x, y], ...]"))?;
     // it is turned about its middle, wherever the first point was
-    let (points, [x, y]) = about_middle(&points);
+    let (points, [x, y]) = about_middle(points);
     at = Matrix { turn, at }.point([x, y, 0.0]);
     if round && args.is("across") {
         at = Matrix { turn, at }.point([0.5 * size[0], 0.5 * size[1], 0.0]);
@@ -415,12 +494,15 @@ fn outline(args: &Args) -> Result<Outline> {
         0.5 * size[0].hypot(size[1])
     };
     if args.text("shape") == "drawn" {
-        ensure!(points.len() > 2, "A drawn outline needs at least 3 points");
-        let far = points.iter().map(|p| p.outline_point().map(|(p, _)| p[0].hypot(p[1])));
-        let far: Option<Vec<f64>> = far.collect();
-        wide = far
-            .ok_or_else(|| anyhow!("Each point of an outline is [x, y]"))?
-            .into_iter()
+        let is_round = |line: &[OutlinePoint]| line.len() == 2 && line.iter().any(|p| p.bend != 0.0);
+        ensure!(
+            points.iter().all(|line| line.len() > 2 || is_round(line)),
+            "A drawn outline needs at least 3 points"
+        );
+        let [low, high] = bounds(&one_line(&points));
+        wide = [low[0], high[0]]
+            .iter()
+            .flat_map(|x| [x.hypot(low[1]), x.hypot(high[1])])
             .fold(0.0, f64::max);
     } else {
         ensure!(size.iter().all(|x| *x > 1e-6), "The outline has no size");
@@ -480,17 +562,10 @@ fn settings(
     let side = if mirrored { -1.0 } else { 1.0 };
     turn.iter_mut().for_each(|row| row[0] *= side);
     let real = |x: f64| Value::from(x / size);
-    let point = |p: &Value| match p.list() {
-        Some([x, y, rest @ ..]) => {
-            let [x, y] = [x, y].map(|x| x.number().unwrap_or_default());
-            Value::List(
-                [real(side * x), real(y)]
-                    .into_iter()
-                    .chain(rest.iter().cloned())
-                    .collect(),
-            )
-        }
-        _ => p.clone(),
+    let point = |p: &OutlinePoint| OutlinePoint {
+        at: [side * p.at[0] / size, p.at[1] / size],
+        id: p.id.clone(),
+        bend: side * p.bend,
     };
     let mut all = Map::default();
     for setting in &kind(CUT).expect("it is in the list").settings {
@@ -500,8 +575,12 @@ fn settings(
             "size" => outline.size.map(|x| x / size).into(),
             "points" if outline.points.is_empty() => "".into(),
             "points" => {
-                let all: Vec<Value> = outline.points.iter().map(point).collect();
-                Value::List(all.into()).write_short().as_str().into()
+                let all: Lines = outline
+                    .points
+                    .iter()
+                    .map(|line| line.iter().map(point).collect())
+                    .collect();
+                write_outline(&all).write_short().as_str().into()
             }
             "turn" => (side * number(args, "turn")).into(),
             "up_to" => {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What each pixel sees first, for plain views. The programs of light are not made for this.
 
+#[allow(dead_code)]
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;
@@ -284,7 +285,7 @@ fn a_part_keeps_all_its_cuts_while_one_is_dragged() {
 }
 
 /// Each work that a card is handed alone costs time of its own, on one that saves power more than a plain box does. With 52 of them for a
-/// picture, a dragged box had 40 pictures a second on an RTX 4090, and 60 with 5.
+/// picture, a dragged box had 40 pictures a second on an RTX 4090. What stands beside it is not made ready anew: that alone is many works.
 #[test]
 fn a_dragged_box_is_few_works() {
     let card = Arc::new(Card::open(None).unwrap());
@@ -297,13 +298,23 @@ fn a_dragged_box_is_few_works() {
     let (view, size) = (look([3.0, -4.0, 2.0], [0.0; 3], 0.5), [320, 1200]);
     let mut pane = Pane::new(&card, size).unwrap();
     let into = Image::new(&card, size, Format::Color).unwrap();
+    let beside = trials::subject(&[trials::part(100, 0.0)], &[(0, upright([0.0; 3], 1.0))], DAY).forms[0].clone();
     let (mut before, mut few) = (0, u64::MAX);
     for step in 0..12 {
         let solid = trials::block([0.5 + 0.01 * f64::from(step), 0.5, 0.5]);
-        let subject = trials::subject(&[solid], &[(0, upright([0.0; 3], 1.0))], DAY);
+        let places = [(0, upright([0.0; 3], 1.0)), (1, upright([2.5, 2.5, 0.0], 1.0))];
+        let mut subject = trials::subject(&[solid], &places[..1], DAY);
+        let marked = Arc::new(subject.clone());
+        subject.forms.push(beside.clone());
+        subject.things.push(Thing {
+            form: 1,
+            place: places[1].1,
+            id: 1,
+            ..subject.things[0]
+        });
         let subject = Arc::new(subject);
         let looks = Looks {
-            marked: Some(subject.clone()),
+            marked: Some(marked),
             ..Looks::default()
         };
         let plainly = Plainly { subject, view, looks };
@@ -313,7 +324,43 @@ fn a_dragged_box_is_few_works() {
         few = few.min(sent - before);
         before = sent;
     }
-    assert!(few <= 8, "{few} works for a picture");
+    assert!(few <= 2, "{few} works for a picture");
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// A plain view goes to the card at once, without waiting to hear whether rays are left. It sees what one sees that asks after each step,
+/// whatever it showed before, also where some rays take long.
+#[test]
+fn what_goes_at_once_sees_the_same() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let size = [240, 160];
+    let [mut pane, mut asks] = [(); 2].map(|()| Pane::new(&card, size).unwrap());
+    let into = Image::new(&card, size, Format::Color).unwrap();
+    let (yard, mut view) = trials::yard();
+    let place = [(0, upright([0.0; 3], 1.0))];
+    let parts = [1, 40, 60, 500].map(|cuts| trials::subject(&[trials::part(cuts, 0.0)], &place, DAY));
+    let posts = knife_edges();
+    let near = look([0.9, -1.2, 0.5], [0.0; 3], 0.4);
+    for (i, subject) in parts.into_iter().chain([yard, posts.0]).enumerate() {
+        let subject = Arc::new(subject);
+        for from in [near, posts.1, view] {
+            let plainly = Plainly {
+                subject: subject.clone(),
+                view: from,
+                looks: Looks {
+                    marked: Some(subject.clone()),
+                    ..Looks::default()
+                },
+            };
+            tracer.plain(&mut pane, &plainly, None, &into).unwrap();
+            let is = tracer.seen(&pane).unwrap();
+            tracer.see(&mut asks, &subject, &from, None).unwrap();
+            let was = tracer.seen(&asks).unwrap();
+            assert!(is == was, "scene {i}");
+        }
+        view.at[0] += 0.1;
+    }
     assert_eq!(card.mistakes(), 0);
 }
 
@@ -337,6 +384,7 @@ fn the_thread_draws_views() {
             },
             size,
             lit: false,
+            calm: false,
         }
     };
     let long = Duration::from_secs(120);

@@ -28,8 +28,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
-    Bend, Change, Contour, Ends, Gauge, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind,
-    Spot, dot, scale,
+    Bend, Change, Contour, Ends, Gauge, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
+    ShapeKind, Spot, dot, scale,
 };
 use orrastra_geometry::Bench;
 use orrastra_scene::{Matrix, Value, flipped, lengths, stretched, volume};
@@ -291,6 +291,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     quick("field_wave", deforms::wave),
     NodeCode {
         sort: Sort::Whole(sculpt::needs),
+        version: 3,
         ..quick("sculpt_layer", sculpt::layer)
     },
 ];
@@ -414,6 +415,7 @@ fn straight(outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Pulled {
         low: bend,
         high: bend,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

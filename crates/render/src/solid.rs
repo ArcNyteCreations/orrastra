@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, Image, Memory, Turns, Work};
 
-use crate::camera::{Projection, View};
+use crate::camera::{Iris, Projection, View};
 use crate::matcap::{self, MatCap};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
@@ -106,6 +106,8 @@ pub struct Looks {
     /// Lines over the surfaces that show where one has a kink, and the fronts and backs of faces in two colors.
     pub stripes: bool,
     pub sides: bool,
+    /// Marks what this lens shows sharp, through which the view looks.
+    pub peaking: Option<Iris>,
     pub cavity: Option<Cavity>,
     pub shine: Shine,
     /// Dark lines along edges and around the faces of meshes, which cover so much of what is under them, from 0 to 1.
@@ -128,7 +130,7 @@ impl Looks {
         Arc::ptr_eq(&self.tints, &o.tints)
             && (self.clear, self.grid, self.axes, self.side, self.major) == (o.clear, o.grid, o.axes, o.side, o.major)
             && (self.stripes, self.sides, self.tones, self.cavity) == (o.stripes, o.sides, o.tones, o.cavity)
-            && (self.shine, self.wires) == (o.shine, o.wires)
+            && (self.shine, self.wires, self.peaking) == (o.shine, o.wires, o.peaking)
     }
 }
 
@@ -196,6 +198,9 @@ struct LookOnCard {
     wires: f32,
     wires_wide: u32,
     deep: u64,
+    focus: f32,
+    blurs: f32,
+    lean: [f32; 2],
 }
 
 /// A subject where a pane can see it.
@@ -227,6 +232,10 @@ pub struct Pane {
     mean: Option<Image>,
     /// Rows that fit the time of one work, as the last pictures had it.
     rows: Cell<u32>,
+    /// How many of them the last work had that asked for what every pixel sees, and for what is marked.
+    last: [Cell<u32>; 2],
+    /// A picture had rays left that took longer than what goes to the card at once: see [`Aim::hopes`].
+    long: Cell<bool>,
     /// How many pictures that are, 0 for one that stands for itself, and how many of them have the line around what a click would pick now.
     many: u32,
     hovered: u32,
@@ -255,6 +264,8 @@ impl Pane {
             color: Image::new(card, size, Format::Color)?,
             mean: None,
             rows: Cell::new(ROWS),
+            last: [Cell::new(ROWS), Cell::new(ROWS)],
+            long: Cell::new(false),
             many: 0,
             hovered: 0,
         })
@@ -266,9 +277,12 @@ impl Pane {
 
     /// Fits the rows of a work to what the part of this name took, times `more`.
     fn learns(&self, times: &[(&'static str, f32)], name: &str, more: f32, aim: &Aim) {
-        let Some(took) = took(times, name).map(|t| t * more) else {
-            return;
-        };
+        if let Some(took) = took(times, name) {
+            self.learns_from(took * more, aim);
+        }
+    }
+
+    fn learns_from(&self, took: f32, aim: &Aim) {
         let rows = self.rows.get();
         let fits = match took {
             t if t < aim.work / 3.0 => rows * 2,
@@ -277,6 +291,16 @@ impl Pane {
         };
         let most = self.size[1].max(ROWS);
         self.rows.set(fits.clamp(SIDE, most).next_multiple_of(SIDE));
+    }
+
+    /// Whether all rays of a picture are likely to come to their end in what goes to the card at once.
+    pub(crate) fn is_quick(&self) -> bool {
+        !self.long.get()
+    }
+
+    /// From here on it is found out anew.
+    pub(crate) fn asks_again(&self) {
+        self.long.set(false);
     }
 
     /// How many pictures it is the mean of.
@@ -335,6 +359,9 @@ pub(crate) struct Aim<'a> {
     pub wires: Wires,
     /// See [`crate::Limits`].
     pub work: f32,
+    /// Nobody waits for the card to hear whether rays are left that have to go on: [`Solid::came`] says so when all is done. Waiting costs
+    /// a card that saves power more than the rays do.
+    pub hopes: bool,
 }
 
 /// What a pane gets of a view.
@@ -345,6 +372,15 @@ enum Way<'a> {
     Behind,
     /// The colors of all that one looks through.
     Through(&'a LookOnCard),
+}
+
+/// What the card's times for the first two are kept under.
+const SEES: [&str; 2] = ["see", "see marked"];
+
+impl Way<'_> {
+    fn number(&self) -> usize {
+        usize::from(matches!(self, Way::Behind))
+    }
 }
 
 /// The program in there, made when it is wanted for the first time.
@@ -432,7 +468,7 @@ impl Solid {
             finish,
             left: [list()?, list()?],
             empty: Buffer::of(card, &[0u32, 1, 1, 0])?,
-            counts: Buffer::new(card, 2 * HEAD, Memory::Read)?,
+            counts: Buffer::new(card, 4 * HEAD, Memory::Read)?,
         })
     }
 
@@ -452,7 +488,28 @@ impl Solid {
         self.follow(turns, load, subject, aim, pane, Way::Seen)
     }
 
-    /// The same with what is marked alone.
+    /// Waits for what was asked for with [`Aim::hopes`]. Gives whether every pixel has come to its end: else it is to be asked once more,
+    /// without.
+    pub fn came(&self, turns: &mut Turns, aim: &Aim, pane: &Pane) -> Result<bool> {
+        turns.finish()?;
+        let counts = self.counts.read::<u32>();
+        let ways = if pane.marked.is_some() { 2 } else { 1 };
+        let is_over = |way: usize| counts[8 * way + 3] == 0 && u64::from(counts[8 * way + 7]) <= LEFTS;
+        let over = (0..ways).all(is_over);
+        pane.long.set(!over);
+        if over {
+            // the longer of both says how many rows fit
+            let times = turns.times()?;
+            let took =
+                |way: usize| Some(took(&times, SEES[way])? * pane.rows.get() as f32 / pane.last[way].get() as f32);
+            if let Some(took) = (0..ways).filter_map(took).reduce(f32::max) {
+                pane.learns_from(took, aim);
+            }
+        }
+        Ok(over)
+    }
+
+    /// The same as [`Solid::see`] with what is marked alone.
     pub fn see_behind(&self, turns: &mut Turns, load: &mut Load, aim: &Aim, pane: &mut Pane) -> Result<()> {
         let Some(marked) = &pane.marked else { return Ok(()) };
         if pane.behind.is_none() {
@@ -506,7 +563,7 @@ impl Solid {
                 let make = || Compute::new(&pane.card, code(has), "through");
                 ("through", self.through.get(has, make)?)
             }
-            _ => ("see", &programs[1]),
+            _ => (SEES[way.number()], &programs[1]),
         };
         let mut again = false;
         while self.round(
@@ -583,6 +640,8 @@ impl Solid {
         if matches!(way, Way::Through(_)) {
             return Ok(false);
         }
+        let counts = 2 * HEAD * way.number() as u64;
+        pane.last[way.number()].set(last);
         let (mut now, mut first) = (0, true);
         loop {
             let mut work = begun_beside(turns, load)?;
@@ -593,7 +652,7 @@ impl Solid {
             };
             work.part("go on");
             if first {
-                work.copy(&self.left[0], 0, &self.counts, HEAD, HEAD); // also those there was no room for
+                work.copy(&self.left[0], 0, &self.counts, counts + HEAD, HEAD); // also those there was no room for
             }
             first = false;
             for _ in 0..ROUNDS {
@@ -607,17 +666,24 @@ impl Solid {
                 work.compute_by(go_on, &told, from, 0);
                 now = 1 - now;
             }
-            work.copy(&self.left[now], 0, &self.counts, 0, HEAD);
+            work.copy(&self.left[now], 0, &self.counts, counts, HEAD);
+            if aim.hopes {
+                work.keep()?;
+                return Ok(false);
+            }
             work.send()?;
             turns.finish()?;
             if last > 0 {
                 pane.learns(&turns.times()?, name, pane.rows.get() as f32 / last as f32, aim);
                 last = 0;
             }
-            let counts = self.counts.read::<u32>();
+            let counts = &self.counts.read::<u32>()[counts as usize / 4..];
             if counts[3] == 0 {
-                return Ok(u64::from(counts[7]) > LEFTS);
+                let no_room = u64::from(counts[7]) > LEFTS;
+                pane.long.set(pane.long.get() || no_room);
+                return Ok(no_room);
             }
+            pane.long.set(true);
         }
     }
 
@@ -832,6 +898,11 @@ impl Solid {
             wires: looks.wires.unwrap_or(0.0),
             wires_wide: if pane.size[1] > 1500 { 2 } else { 1 },
             deep: pane.deep.as_ref().map_or(0, Buffer::address),
+            focus: looks.peaking.map_or(0.0, |iris| iris.focus as f32),
+            blurs: looks
+                .peaking
+                .map_or(0.0, |iris| (iris.radius / half) as f32 * size[1] / 2.0),
+            lean: looks.peaking.map_or([0.0; 2], |iris| iris.lean.map(|x| x as f32)),
         })
     }
 }

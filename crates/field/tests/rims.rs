@@ -9,7 +9,8 @@ use std::time::Instant;
 
 use dice::Dice;
 use orrastra_field::{
-    Bend, Contour, Ends, Face, Gauge, Operation, Pulled, Rim, Rims, Seam, SeamKind, Shape, ShapeKind, Twin, add, scale,
+    Bend, Contour, Ends, Face, Gauge, Lean, Operation, Pulled, Rim, Rims, Seam, SeamKind, Shape, ShapeKind, Twin, add,
+    scale,
 };
 
 type P3 = [f64; 3];
@@ -27,6 +28,7 @@ fn bar(outline: Contour, at: P3, half: [f64; 2], tall: f64) -> Pulled {
         low: none,
         high: none,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
@@ -214,6 +216,25 @@ fn a_rim_is_as_wide_everywhere_and_stops_where_lines_would_cross() {
     let (all, went) = inset(&rims(&notched, "plate", "+z", TOP), 1.0);
     assert!((went - 0.1).abs() < 0.006, "{went}");
     assert!(all[0].as_ref().unwrap().points.len() <= 6);
+}
+
+#[test]
+fn rows_of_holes_over_the_border_stop_the_rim_half_way_between_them() {
+    let places = (0..45).map(|i| [0.05 * f64::from(i % 9) - 0.2, 0.05 * f64::from(i / 9) - 0.1, 0.0]);
+    let holes = places.map(|at| of("holes", bar(Contour::Circle, at, [0.01; 2], 0.05)));
+    let made = joined("cut", Operation::Subtract, plate(), holes.collect(), Seam::SHARP);
+    let found = rims(&made, "plate", "+z", TOP);
+    // those on the border are bites out of the outline
+    assert_eq!(found.all.len(), 1 + 7 * 3);
+    let (all, went) = inset(&found, 0.01);
+    assert_eq!(went, 0.01);
+    for p in &all[0].as_ref().unwrap().points {
+        let least = (0..45).map(|i| [0.05 * f64::from(i % 9) - 0.2, 0.05 * f64::from(i / 9) - 0.1]);
+        let least = least.map(|c| (p[0] - c[0]).hypot(p[1] - c[1])).fold(f64::MAX, f64::min);
+        assert!(least > 0.02 - 1e-5, "{p:?}: {least}");
+    }
+    let (_, went) = inset(&found, 1.0);
+    assert!((went - 0.015).abs() < 1e-4, "{went}");
 }
 
 #[test]

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State};
 use orrastra_scene::{Material, Name, Value};
+use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
     "nodes": {"n1": {"type": "field_box"}, "n2": {"type": "field_box"}, "n3": {"type": "field_box"}}, "links": [],
@@ -429,6 +430,59 @@ fn strokes_stay_with_their_object() {
     assert_eq!(told(&bench, &["b"]), [(first.clone(), true), (first, true)], "a piece");
 }
 
+/// A stroke goes into the topmost layer while that is of strokes and can be seen, else into a new one over it; into a picked one wherever that is.
+#[test]
+fn a_stroke_finds_its_layer() {
+    let bench = Bench::new();
+    let paint = || {
+        let point = Point {
+            at: [0.0, 0.0, 0.5],
+            out: [0.0, 0.0, 1.0],
+            radius: 0.1,
+            apart: 0.02,
+            pressure: 1.0,
+            tilt: [0.0; 2],
+            turn: 0.0,
+            time: 0.0,
+        };
+        let stroke = Stroke {
+            points: vec![point],
+            ..Stroke::new(Brush::default())
+        };
+        let text = Value::Map(stroke.write()).write_short();
+        bench.run(
+            "paint_stroke",
+            [("object", "a".into()), ("stroke", text.as_str().into())],
+        );
+        let now = bench.0.now();
+        now.scene.objects().get("a").unwrap().paint().unwrap().clone()
+    };
+    let many = |layer: &str| {
+        let now = bench.0.now();
+        let strokes = now.scene.nodes().get(layer).unwrap().setting("strokes").cloned();
+        strokes
+            .as_ref()
+            .and_then(Value::map)
+            .map_or(0, |all| all.iter().count())
+    };
+    let set = |node: &str, param: &str, value: Value| {
+        bench.run(
+            "set_node_param",
+            [("node", node.into()), ("param", param.into()), ("value", value)],
+        );
+    };
+    let first = paint();
+    assert_eq!((paint(), many(&first)), (first.clone(), 2));
+    set(&first, "opacity", 0.0.into());
+    let second = paint();
+    assert_ne!(second, first);
+    assert_eq!((many(&first), many(&second)), (2, 1));
+    // picked, it is meant, once it shows again
+    set(&first, "opacity", 0.5.into());
+    bench.run("select_nodes", [("nodes", names(&[&first]))]);
+    assert_eq!((paint(), many(&first), many(&second)), (second, 3, 1));
+}
+
 /// Layers are moved among each other, into a folder and out of it, copied with their masks, and deleted without the others.
 #[test]
 fn layers_are_moved_and_copied() {
@@ -483,6 +537,9 @@ fn layers_are_moved_and_copied() {
         bench.run("rename_nodes", [("label", name.into())]);
     }
     assert_eq!(told("a"), "C F(B(E D) A)");
+    // as wide as it suits a cube of 1 m, where nobody sees the 1 cm it has by itself
+    let worn = bench.0.now().scene.nodes().get(&picked()).unwrap().clone();
+    assert_eq!(worn.setting("width"), Some(&0.08.into()));
     go(&[&picked()], "inside", c);
     assert_eq!(told("a"), "C(E) F(B(D) A)");
     // a new one goes right over what is picked, also when that is a mask on it
@@ -629,6 +686,51 @@ fn an_asset_gives_paint() {
         bench.run("remove_paint", [on(&["a"])]);
         bench.run("show_paint", [on(&["a"]), ("node", (&*asset).into())]);
         is_asset();
+    }
+}
+
+/// Lengths go by the object's size, as far as each setting goes.
+#[test]
+fn masks_come_on_objects_of_any_size() {
+    let bench = Bench::new();
+    bench.run("add_paint_layer", [("objects", names(&["a"]))]);
+    let layer = bench
+        .0
+        .now()
+        .scene
+        .objects()
+        .get("a")
+        .unwrap()
+        .paint()
+        .cloned()
+        .unwrap();
+    for size in [0.0005, 2000.0] {
+        let box_size = [
+            ("node", "n1".into()),
+            ("param", "size".into()),
+            ("value", [size; 3].into()),
+        ];
+        bench.run("set_node_param", box_size);
+        for mask in [
+            "cavity",
+            "cavity grime",
+            "curvature",
+            "dirt",
+            "drips",
+            "dust",
+            "edge wear",
+            "noise",
+            "region",
+        ] {
+            let many = bench.0.now().scene.nodes().len();
+            bench.run("add_mask", [("nodes", names(&[&layer])), ("mask", mask.into())]);
+            let why = bench.0.notice().map(|n| n.text.clone());
+            assert_eq!(
+                bench.0.now().scene.nodes().len(),
+                many + 1,
+                "{mask} at {size} m: {why:?}"
+            );
+        }
     }
 }
 
