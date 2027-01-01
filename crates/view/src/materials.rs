@@ -5,17 +5,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use orrastra_geometry::{Formula, ValueKind};
-use orrastra_nodes::{self as nodes, Data, Results, Shader, Want, Wrong};
+use orrastra_nodes::{self as nodes, Data, Layers, Results, Shader, Want, Wrong};
 use orrastra_render::{Column, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
 use orrastra_scene::{
     DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
 };
 
+use crate::paint;
+
 // What the nodes let pass, the engine takes.
 const _: () = assert!(Shader::PARTS_MOST == Mixture::PARTS_MOST);
 
 /// Where a material comes from.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Of {
     /// The scene, by its id. None is the usual one.
     Scene(Option<Name>),
@@ -40,7 +42,8 @@ pub(crate) struct Materials<'a> {
     pub all: Vec<Material>,
     /// What can't be drawn as it says, and why, in words.
     pub wrong: BTreeSet<String>,
-    known: HashMap<Of, usize>,
+    /// By what it is, and the paint on it.
+    known: HashMap<(Of, Option<Name>), usize>,
     /// Of each as the scene has it: what else its formulas ask for, and its number for each set of columns that forms have. The first is
     /// for none.
     made: Vec<Made>,
@@ -106,24 +109,38 @@ impl<'a> Materials<'a> {
 
     fn known_as(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> usize {
         let said = said.filter(|_| !object.is_some_and(|o| scene.has_material(o)));
+        let paint = object.and_then(|o| o.paint()).cloned();
         match said.and_then(matter) {
-            Some(of) => self.index(Of::Matter(of.id), || Kept::new(of.name, of)),
+            Some(of) => self.index((Of::Matter(of.id), paint), || Kept::new(of.name, of)),
             None => {
                 let usual = || (None, Kept::usual());
                 let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
-                self.index(Of::Scene(id.cloned()), || material.clone())
+                self.index((Of::Scene(id.cloned()), paint), || material.clone())
             }
         }
     }
 
-    fn index(&mut self, of: Of, make: impl FnOnce() -> Kept) -> usize {
+    fn index(&mut self, of: (Of, Option<Name>), make: impl FnOnce() -> Kept) -> usize {
         if let Some(at) = self.known.get(&of) {
             return *at;
         }
         let kept = make();
+        let paint = of.1.as_ref().map(|node| layers(self.results, node));
+        let paint = paint.and_then(|paint| paint.map_err(|why| self.wrong.insert(why)).ok().flatten());
         let name = kept.label().map_or("A material", |l| l).to_owned();
         let (mut material, (wrong, is_wrong)) = match by_nodes(&kept, self.results, self.gain) {
-            Ok((made, later)) => (made, (later, false)),
+            Ok((bare, later)) => {
+                let painted = paint.map(|layers| {
+                    let mut made = bare.clone();
+                    paint::put_on(&mut made, layers);
+                    made
+                });
+                let too_much = painted.as_ref().and_then(Material::wrong);
+                let too_much = too_much.filter(|_| bare.wrong().is_none());
+                let made = painted.filter(|_| too_much.is_none()).unwrap_or(bare);
+                self.wrong.extend(too_much.map(|why| format!("Paint: {why}")));
+                (made, (later, false))
+            }
             Err(why) => (Material::cannot(), (Some(why), true)),
         };
         self.wrong.extend(wrong.iter().map(|why| format!("{name}: {why}")));
@@ -136,6 +153,20 @@ impl<'a> Materials<'a> {
         });
         self.known.insert(of, self.made.len() - 1);
         self.made.len() - 1
+    }
+}
+
+/// The paint whose topmost layer this node is, or why it can't be shown: the object is then seen without.
+fn layers<'a>(results: &'a Results, node: &str) -> Result<Option<&'a Layers>, String> {
+    let scene = &results.scene;
+    let kind = scene.nodes().get(node).and_then(|node| scene.kind(node));
+    let Some(out) = kind.and_then(|kind| kind.paint()) else {
+        return Ok(None);
+    };
+    match given(results, node, &out.id) {
+        Ok(Some(Data::Layers(layers))) => Ok(Some(layers)),
+        Ok(_) => Ok(None),
+        Err(why) => Err(format!("Paint: {why}")),
     }
 }
 
@@ -296,7 +327,7 @@ fn shaded(shader: &Shader) -> Material {
 }
 
 /// Sets numbers by their names. What is the same everywhere becomes a plain number.
-fn set_all(made: &mut Material, all: &[(&str, &Formula)]) {
+pub(crate) fn set_all(made: &mut Material, all: &[(&str, &Formula)]) {
     let mut left = vec![];
     for (name, f) in all {
         let plain = f.everywhere().is_some_and(|x| set_plain(&mut made.look, name, &x));

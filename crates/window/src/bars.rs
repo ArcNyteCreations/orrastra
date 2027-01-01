@@ -71,6 +71,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_only_origins" => look.only_origins,
         "mirror_across" => look.mirrors,
         "turn_towards_here" => look.aim == Some(Aim::Towards),
+        "face_to_face" => matches!(look.aim, Some(Aim::Side | Aim::OtherSide)),
         "toggle_add_by_click" => look.adds_by_click,
         "origin_here" => look.aim == Some(Aim::Origin),
         "work_plane_to_face" => look.aim == Some(Aim::Plane),

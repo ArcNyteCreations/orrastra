@@ -1407,7 +1407,7 @@ impl Inside {
     }
 
     /// Whether this object goes along with one of these, however many steps up.
-    fn is_below(&self, id: &Name, tops: &[Name]) -> bool {
+    pub(crate) fn is_below(&self, id: &Name, tops: &[Name]) -> bool {
         let objects = self.now.scene.objects();
         let up = |id: &Name| objects.get(id).and_then(|o| o.parent().cloned());
         std::iter::successors(up(id), up)

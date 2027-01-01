@@ -65,6 +65,7 @@ wrong way costs a reader more than no name at all.
 | dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
 | layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
+| paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
 | mask | Where a layer of paint shows, 0 to 1. A value like any other | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
@@ -282,6 +283,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
+| `sculpt::Clay`, `Sculpting`, `Strokes`, `Below` | What all strokes left on a shape; one stroke while it is laid; the strokes as a node has them; the shape below them, as it lies in the world |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |

@@ -7,7 +7,7 @@ use orrastra_scene::Value;
 
 use super::textures::{Texture, named, turned, wired};
 use super::{ground, levels, masks};
-use crate::materials::normal;
+use crate::materials::{along, normal, raised};
 use crate::values::{blend, clamped, color, mixed, quick};
 use crate::{Call, Data, NodeCode};
 
@@ -131,6 +131,27 @@ impl Layers {
         });
         self.lay(&mut now);
         now.map(|seen| seen.changed.then_some(seen.value))
+    }
+
+    /// The same for whoever draws it, with the height in the normal, on a surface that is smooth but for `normal`.
+    pub fn drawn(&self, look: &[Formula; MANY]) -> [Option<Formula>; MANY] {
+        let at = |id: &str| CHANNELS.iter().position(|c| *c == id).expect("it is one of them");
+        let mut all = self.over(look);
+        if let Some(height) = all[at("height")].take() {
+            let normal = all[at("normal")].take();
+            let normal = normal.as_ref().unwrap_or(&look[at("normal")]);
+            all[at("normal")] = Some(raised(normal, &(height / 1000.0)));
+        }
+        all
+    }
+
+    /// The normal, the height and the tangent of a surface that says nothing of them.
+    pub fn bare() -> [(&'static str, Formula); 3] {
+        [
+            ("normal", normal()),
+            ("height", 0.0.into()),
+            ("tangent", along(&normal())),
+        ]
     }
 
     fn lay(&self, now: &mut [Seen; MANY]) {

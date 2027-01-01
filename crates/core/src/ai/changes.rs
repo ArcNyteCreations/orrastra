@@ -143,7 +143,7 @@ fn last_of(scene: &Scene, node: &Name) -> BTreeSet<Name> {
         if seen.len() > 1000 || !seen.insert(node.clone()) {
             continue;
         }
-        all.extend(scene.objects_of(&node).cloned());
+        all.extend(scene.objects_of(&node).chain(scene.painted_by(&node)).cloned());
         next.extend(scene.wires_out(&node).map(|w| w.to.clone()));
     }
     all
