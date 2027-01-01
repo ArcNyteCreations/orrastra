@@ -698,7 +698,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 
 ## Taking out grain
 
-`crates/denoise`, piece 21 of [STAGE3.md](STAGE3.md). So far it cleans finished renders, one picture at a time; the moving view and frames beside each other come later.
+`crates/denoise`, piece 21 of [STAGE3.md](STAGE3.md). It cleans finished renders; the moving view comes later.
 
 - **The network is Open Image Denoise 2.5's, the programs are ours** (`denoise.slang`, `network.rs`). So it runs on any card the engine runs on, also without one, needs nothing installed and shares the card's memory with the engine: no picture goes through main memory on its way in. A test holds it to what Intel's own program answers.
 - **What it gets** is one record a pixel, `Grainy` in `render/shaders/grainy.slang`, which `Tracer::grainy` makes of the sums: light, which way the surface faces, how much light it gives back, and how far the mean of every second sample is from the mean of all. The sums stay as they are.
@@ -707,6 +707,12 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **Tiles leave no seams.** They share twice as much as the network looks around itself, and one brightness is measured for the whole picture, so tiles give the same as one piece, to the bit. How large they are goes by the memory that is free.
 - **In a final** (*Denoise*) it comes after the last sample, in short works, and waits for a moving hand as the paths do. When it can't be done it is tried once more; after that the picture keeps its grain and the render says why. An EXR also has the picture as it was and what the network was told (*Denoising Data*), under the names Blender gives them; with that, depth and ids are never touched.
   A region is cleaned as if nothing was around it, so at its edge it can differ a little from the whole picture.
+- **In an animation each picture also goes by the two before it and the two after** (*Steady Over Frames*; `output/src/beside.rs`, `denoise/src/steady.rs`). What a network guesses is a little different in every frame, and that flickers. So all are cleaned by themselves first, each with other grain, and then a picture becomes the mean of itself and what those beside it show at the same places.
+  A picture is never made from what this gave for another one, or it would matter which frames were made again.
+- **How things moved is not guessed from the pictures** (`render::Finder`, `moved.slang`). Depth and number of the thing say which place a pixel shows; where that thing stands in the other frame, and that frame's camera, say where to look. Only light is taken from there, divided by the surface's color and given ours, so a pattern stays sharp.
+- **Nothing is taken where it would be wrong:** the place is covered or outside the picture there, the thing is new or its form is another one (so nothing for what bends), a mirror moved, another camera is in use, or frames are missing between. Neither where the light differs by more than the grain that was left explains (`Cleaned::loose`), or a wandering shadow would leave a trail. Where light comes or goes evenly, one frame before and one after are right together though each alone is not.
+- **A frame whose grain can't be taken out** would flash. It takes all its light from those beside it where they have the place, and keeps its grain elsewhere; the render still says why.
+- **However an animation is made, its files are the same to the bit.** When a frame is made again, those around it that it needs are rendered too, but not written. That goes by the frames that were asked for: one frame asked for alone is a still. Pictures wait two frames long in main memory, about 550 bytes a pixel in all (4.5 GB at 4K), and are saved with the sums. PCs that share an animation take 16 frames in a row, so only those at the ends of a row are rendered twice.
 
 ## The views and the engine
 

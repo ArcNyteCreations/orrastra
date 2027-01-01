@@ -25,6 +25,8 @@ const LOG: &str = "log.txt";
 const MADE: &str = "made.txt";
 /// Held by the process that goes through the finals, as long as it lives.
 const GOING: &str = "going";
+/// How the files of pictures that wait begin.
+const WAITS: &str = "waits-";
 
 /// Where a picture is taken from without a camera in the scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -463,15 +465,32 @@ impl Finals {
         ["sums-0", "sums-1"].map(|name| self.folder_of(id).join(name))
     }
 
+    /// Holds a picture of an animation that waits for those beside it, as the files above do.
+    pub fn waits_file(&self, id: &str, frame: i64) -> PathBuf {
+        self.folder_of(id).join(format!("{WAITS}{frame}"))
+    }
+
+    /// Lets go of all that only saves time when a final goes on.
+    pub(crate) fn forget_sums(&self, id: &str) {
+        for file in fs::read_dir(self.folder_of(id)).into_iter().flatten().flatten() {
+            if file.file_name().to_string_lossy().starts_with(WAITS) {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+        for file in self.sums_files(id) {
+            let _ = fs::remove_file(file); // most often it is not there
+        }
+    }
+
     pub(crate) fn remove(&self, id: &str) -> Result<()> {
         let folder = self.folder_of(id);
         let one = self.get(id);
         fs::remove_file(folder.join(FINAL)).context("This render is gone already")?;
         if let Some(frame) = self.progress(id).and_then(|p| p.frame) {
-            // its process may have been ended while it wrote this one, or the one before that
+            // its process may have been ended while it wrote this one or one of those before, of which two may wait for it
             let frames = one.iter().flat_map(|one| {
                 let at = one.frames.iter().position(|f| *f == frame).unwrap_or(0);
-                one.frames[at.saturating_sub(3)..one.frames.len().min(at + 2)]
+                one.frames[at.saturating_sub(5)..one.frames.len().min(at + 2)]
                     .iter()
                     .map(|f| one.file(*f))
             });
