@@ -11,6 +11,7 @@ mod cutting;
 mod dragging;
 mod drawn;
 pub mod drops;
+mod extruding;
 mod faults;
 mod files;
 mod form;
@@ -235,6 +236,7 @@ struct Inside {
     grab: grab::Grab,
     strips: strip::Strips,
     sooner: sooner::Sooner,
+    face_room: extruding::FaceRoom,
     sculpt: sculpting::Sculpt,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
@@ -586,6 +588,7 @@ impl Window {
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
+                face_room: Default::default(),
                 sculpt: sculpting::Sculpt::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
@@ -995,7 +998,8 @@ impl Inside {
     /// What the 3D view is worked out for: the scene, these results and meshes, whether shapes were held back long
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
-        let of = version_of((results, surfaces, held, &self.wanted.preview));
+        let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
+        let of = version_of((results, surfaces, held, &self.wanted.preview, views));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -1154,14 +1158,16 @@ impl Inside {
         } else {
             Urgency::Window
         };
+        let views = self.leave_out(false);
         self.parts
             .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
                 let (results, bench) = (engine.results("view"), engine.bench(job));
                 let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
-                match ahead {
-                    Some(parts) => Ok(parts),
-                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
-                }
+                let parts = match ahead {
+                    Some(parts) => parts,
+                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
+                };
+                parts.plainly(&views, &bench)
             });
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
@@ -1318,6 +1324,11 @@ impl Inside {
         }
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
+            ("extrude" | "inset_faces", _) => self.extrudes(ui, command.id),
+            // Blender has I for both: with faces in the hand it is about them
+            ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
+                self.extrudes(ui, "inset_faces");
+            }
             // with points, edges and faces in the hand its key takes those
             ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
@@ -1436,6 +1447,13 @@ impl Inside {
             && let Some(hold) = self.hold_of(self.now.picked.clone(), &rotate)()
         {
             args.0.set("pivot", hold.middle.into());
+        }
+        if command.inputs.iter().any(|i| *i.id == *"looks_at") {
+            let camera = &self.look.view().camera;
+            let axes = orrastra_scene::flipped(&camera.axes());
+            args.0.set("view_axes", orrastra_scene::Rotation::of(&axes).into());
+            args.0.set("looks_at", camera.target.into());
+            args.0.set("looks_wide", camera.half_at(camera.target).into());
         }
         if command.inputs.iter().any(|i| *i.id == *"stands_along") {
             let axes = orrastra_scene::flipped(&self.look.view().camera.axes());

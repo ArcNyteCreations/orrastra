@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The step list: what the shape of the active object is made of, first to last, and what can be done with each step. The steps are
-//! nodes, so what is picked here is picked in the node editor too, and the settings show it.
+//! nodes, so what is picked here is picked in the node editor too, and the settings show it. The layers of its paint are the same
+//! list, the topmost first.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Ask, Command, Editor, SHAPE, StepRow, Steps, command};
+use orrastra_core::{Ask, Command, Editor, SHAPE, StepRow, Steps, command, layers_stay};
 use orrastra_field::Kinds;
 use orrastra_scene::{Kind, Name, Node, Scene, Units, Value};
 use orrastra_ui::accesskit::{Action, Role, Toggled};
@@ -15,23 +16,28 @@ use orrastra_ui::{Button, Face, Id, Rect, TextField, Touch, Typed, Ui, rect, the
 use crate::list::mouse_at;
 use crate::nodes::shade;
 use crate::picking::Spot;
-use crate::side::{choice_name, exact, shown_unit};
+use crate::side::{Of, choice_name, exact, shown_unit};
 use crate::{Inside, Worked, names, version_of};
 
 const LIST: &str = "step list";
 const MENU: &str = "step menu";
 const INWARD: f32 = 14.0; // how far a row is moved in for what it goes into
 
-/// Rows that are dragged: they come after `after` when let go of, or can't, and why.
+/// Rows that are dragged: they come after `after` when let go of, or can't, and why. Layers go over, under or inside it.
 struct Carry {
     steps: Vec<Name>,
     what: String,
     after: Option<(Name, Option<String>)>,
+    place: &'static str,
 }
 
 /// What one step list remembers.
 #[derive(Default)]
 pub(crate) struct StepList {
+    /// It shows the layers of paint, not the steps of the shape.
+    layers: bool,
+    /// The only layer among its neighbors that was left on, and those that go on again after it.
+    alone: Option<(Name, Vec<Name>)>,
     search: String,
     closed: HashSet<Name>,
     renaming: Option<Name>,
@@ -50,6 +56,7 @@ pub(crate) struct StepList {
 #[derive(Default)]
 pub(crate) struct Made {
     worked: Worked<Steps>,
+    layers: Worked<Steps>,
     /// One of them is picked, and not the last: the settings are the object's, with this step first.
     is_step: bool,
     /// The step that made what was clicked on in the view, and one that is being found.
@@ -66,19 +73,27 @@ impl Inside {
 
     /// Works out the steps anew when something changed, while a list is on screen.
     pub(crate) fn keep_steps(&mut self) {
-        if self.panels_of(Editor::Steps).is_empty() {
-            self.made.is_step = false;
-            return;
+        let object = self.now.active.as_ref().and_then(|a| self.now.scene.objects().get(a));
+        let top = object.and_then(|o| o.paint().cloned());
+        let (mut known, mut is_step) = (true, false);
+        for (editor, last) in [(Editor::Steps, self.last_step()), (Editor::Layers, top)] {
+            if self.panels_of(editor).is_empty() {
+                continue;
+            }
+            let scene = self.now.scene.clone();
+            let version = (self.now.version, version_of(&last), 0);
+            let (worked, how): (_, fn(&Scene, &Name) -> Steps) = match editor {
+                Editor::Layers => (&mut self.made.layers, Steps::layers),
+                _ => (&mut self.made.worked, Steps::of),
+            };
+            known &= worked.is_done(version);
+            is_step |= self.now.nodes.last().is_some_and(|n| worked.get().has(n));
+            let steps = move |_: &Steps, _: &Arc<_>| Ok(last.map_or_else(Steps::default, |last| how(&scene, &last)));
+            worked.keep_up(&self.desk, "Step list", version, steps);
         }
-        let (scene, last) = (self.now.scene.clone(), self.last_step());
-        let version = (self.now.version, version_of(&last), 0);
-        let done = self.made.worked.is_done(version);
-        let steps = move |_: &Steps, _: &Arc<_>| Ok(last.map_or_else(Steps::default, |last| Steps::of(&scene, &last)));
-        self.made.worked.keep_up(&self.desk, "Step list", version, steps);
         // until it is known the settings stay as they are
-        if done {
-            let steps = self.made.worked.get();
-            self.made.is_step = self.now.nodes.last().is_some_and(|n| steps.has(n));
+        if known {
+            self.made.is_step = is_step;
         }
         if let Some(finds) = self.made.finds.take() {
             match finds.try_recv() {
@@ -89,7 +104,7 @@ impl Inside {
         }
     }
 
-    /// Whether the node picked last is a step of the active object.
+    /// Whether the node picked last is a step of the active object, or a layer on it.
     pub(crate) fn is_at_step(&self) -> bool {
         self.made.is_step
     }
@@ -117,18 +132,30 @@ impl Inside {
 
     /// The step that made what the hand is at in the view.
     fn step_in_view(&self) -> Option<Name> {
+        if self.steps.layers {
+            return None;
+        }
         let part = self.now.parts.last().filter(|_| self.look.tool == Some(SHAPE));
         part.map_or_else(|| self.made.hit.clone(), |a| Some((&*a.handle.of[a.on].by).into()))
     }
 
-    pub fn step_list(&mut self, ui: &mut Ui, list: Rect) {
+    /// The steps of the shape, or the layers of the paint.
+    pub fn step_list(&mut self, ui: &mut Ui, list: Rect, layers: bool) {
+        self.steps.layers = layers;
         ui.fill(list, t::PANEL, t::PANEL_RADIUS);
         let mut rest = list;
         let head = rest.top(40.0).shrink(6.0, 6.0);
         rest.cut_bottom(4.0);
-        let made = self.made.worked.get();
+        let made = if layers {
+            self.made.layers.get()
+        } else {
+            self.made.worked.get()
+        };
         let scene = self.now.scene.clone();
         self.steps_head(ui, head, &made);
+        if layers {
+            self.layer_ways(ui, rest.top(2.0 * t::ROW + 6.0), &made);
+        }
         let search = self.steps.search.to_lowercase();
         let fits = |r: &&StepRow| {
             let kind = || scene.nodes().get(&r.id).and_then(|n| scene.kind(n));
@@ -155,11 +182,14 @@ impl Inside {
             }
             self.steps.went = to;
         }
-        let label = format!("Steps, {}", made.rows.len());
+        let label = format!("{}, {}", if layers { "Layers" } else { "Steps" }, made.rows.len());
         ui.group(Id::of("steps group"), Role::Tree, &label, rest, |ui| {
             if rows.is_empty() {
                 let text = match () {
+                    () if !self.steps.search.is_empty() && layers => "No layer fits",
                     () if !self.steps.search.is_empty() => "No step fits",
+                    () if layers && self.now.active.is_none() => "Pick something to see its paint",
+                    () if layers => "No paint yet. + puts a layer on it",
                     () if self.last_step().is_none() => "Pick something to see its steps",
                     () => "",
                 };
@@ -179,12 +209,20 @@ impl Inside {
         if !ui.held(Button::Left) {
             (self.steps.held, self.steps.sweep) = (None, None);
         }
-        let menu: [&[&str]; 4] = [
-            &["rename_nodes", "mute_nodes"],
-            &["duplicate_steps", "copy_steps"],
-            &["comment_nodes"],
-            &["delete_steps"],
-        ];
+        let menu: [&[&str]; 4] = match layers {
+            true => [
+                &["rename_nodes", "mute_nodes", "add_mask"],
+                &["duplicate_layers", "copy_layers"],
+                &["comment_nodes"],
+                &["delete_layers", "remove_paint"],
+            ],
+            false => [
+                &["rename_nodes", "mute_nodes"],
+                &["duplicate_steps", "copy_steps"],
+                &["comment_nodes"],
+                &["delete_steps"],
+            ],
+        };
         let all: Vec<Vec<&'static Command>> = menu.map(|ids| ids.iter().filter_map(|id| command(id)).collect()).into();
         self.menu_with(ui, Id::of(MENU), &all, true, false);
     }
@@ -192,20 +230,31 @@ impl Inside {
     fn steps_head(&mut self, ui: &mut Ui, mut head: Rect, made: &Steps) {
         head.left(crate::panels::LEAD - 6.0);
         let r = head.cut_right(30.0).center(28.0, 28.0);
-        let none = (made.rows.is_empty()).then_some("Pick something that has a shape");
-        if ui.tool(
-            Id::of("step add"),
-            r,
-            "add",
-            "Add a Step\nSay what it is to do. It comes after the last one",
-            false,
-            none,
-        ) {
-            self.go(ui, "search");
+        let layers = self.steps.layers;
+        let none = match layers {
+            true => self.now.picked.is_empty(),
+            false => made.rows.is_empty(),
+        };
+        let help = match layers {
+            true => "Add a Layer\nA fill, a folder or a filter. It comes over the one that is picked",
+            false => "Add a Step\nSay what it is to do. It comes after the last one",
+        };
+        let none = none.then_some("Pick something that has a shape");
+        if ui.tool(Id::of("step add"), r, "add", help, false, none) {
+            self.go(ui, if layers { "add_paint_layer" } else { "search" });
+        }
+        if layers {
+            let r = head.cut_right(30.0).center(28.0, 28.0);
+            let has = self.now.nodes.last().is_some_and(|n| made.has(n));
+            let none = (!has).then_some("Pick a layer");
+            let help = "Add a Mask\nEdge wear, dust, drips and others: the layer shows only there";
+            if ui.tool(Id::of("mask add"), r, "filter", help, false, none) {
+                self.go(ui, "add_mask");
+            }
         }
         head.cut_right(2.0);
         let how = TextField {
-            label: "Search Steps",
+            label: if layers { "Search Layers" } else { "Search Steps" },
             face: Face::Plain,
             lines: false,
             framed: true,
@@ -214,6 +263,32 @@ impl Inside {
             Some(Typed::Now(text) | Typed::Done(text) | Typed::Enter(text)) => self.steps.search = text,
             Some(Typed::Back(_)) => self.steps.search.clear(),
             None => {}
+        }
+    }
+
+    /// How the picked layer goes together with those below it.
+    fn layer_ways(&mut self, ui: &mut Ui, mut area: Rect, made: &Steps) {
+        let scene = self.now.scene.clone();
+        let Some(id) = self.now.nodes.last().cloned().filter(|n| made.has(n)) else {
+            let text = if made.rows.is_empty() {
+                ""
+            } else {
+                "Pick a layer to see how it blends"
+            };
+            ui.centered(area, text, Face::Plain, t::SMALL, t::TEXT_OFF);
+            return;
+        };
+        let Some(node) = scene.nodes().get(&id) else { return };
+        let node = self.node_now(&id, node);
+        let Some(kind) = scene.kind(&node) else { return };
+        let active = self.now.active.clone();
+        // a mask says in `op` and `strength` what a layer says in the others
+        for either in [["blend", "op"], ["opacity", "strength"]] {
+            let row = area.top(t::ROW);
+            if let Some(setting) = either.iter().find_map(|id| kind.setting(id)) {
+                let of = Of::Node(&id, &node, active.as_ref());
+                self.setting(ui, row, Id::of("layer ways"), of, setting, None);
+            }
         }
     }
 
@@ -256,14 +331,21 @@ impl Inside {
         }
         let picked = self.steps_picked(rows);
         // over this list they mean its steps, never the object
+        let layers = self.steps.layers;
         for (keys, id) in [
-            (&["X", "Delete"][..], "delete_steps"),
-            (&["Shift+D"], "duplicate_steps"),
+            (
+                &["X", "Delete"][..],
+                if layers { "delete_layers" } else { "delete_steps" },
+            ),
+            (
+                &["Shift+D"],
+                if layers { "duplicate_layers" } else { "duplicate_steps" },
+            ),
             (&["H", "M"], "mute_nodes"),
         ] {
             if keys.iter().any(|k| ui.key(k)) {
                 match picked.is_empty() {
-                    true => self.desk.tell("No step is picked in this list", true),
+                    true => self.desk.tell("Nothing is picked in this list", true),
                     false => self.do_steps(id, &picked, None),
                 }
             }
@@ -297,7 +379,8 @@ impl Inside {
         let placed = self.placed.get(&self.window).map_or(&[][..], |p| &p.0);
         let mine = placed.iter().find(|(p, _)| Some(p.id) == self.panel);
         mine.map_or(Rect::default(), |(_, r)| {
-            rect(r.x, r.y + 40.0, r.w, (r.h - 44.0).max(0.0))
+            let head = if self.steps.layers { 46.0 + 2.0 * t::ROW } else { 40.0 };
+            rect(r.x, r.y + head, r.w, (r.h - head - 4.0).max(0.0))
         })
     }
 
@@ -338,19 +421,23 @@ impl Inside {
             ui.framed(r.inside(0.5), t::AMBER.thin(0.08), t::AMBER.thin(0.6), t::RADIUS);
         }
         if !row.first || is_muted {
-            self.step_eye(ui, eye, me.and("eye"), row, is_muted, &label);
+            self.step_eye(ui, eye, me.and("eye"), row, is_muted, &label, rows);
         }
         let color = match wrong {
             _ if is_muted => t::TEXT_OFF,
             Some((wrong, _)) => shade(wrong),
             None => t::TEXT,
         };
-        ui.icon(
-            inner.left(20.0),
-            icon(node),
-            16.0,
-            if on && wrong.is_none() { t::AMBER } else { color },
-        );
+        let sign = inner.left(20.0);
+        match plain_color(&scene, &row.id, node) {
+            Some(rgb) => ui.color_spot(sign.center(14.0, 14.0), rgb),
+            None => ui.icon(
+                sign,
+                icon(node),
+                16.0,
+                if on && wrong.is_none() { t::AMBER } else { color },
+            ),
+        }
         inner.left(4.0);
         if self.steps.renaming.as_ref() == Some(&row.id) {
             self.rename_step(ui, me.and("name"), inner.shrink(0.0, 1.0), &row.id, &label);
@@ -361,13 +448,14 @@ impl Inside {
         }
         let w = ui.label(inner, &label, Face::Plain, t::BODY, color).min(inner.w);
         inner.left(w + 8.0);
+        let about = about_step(&scene, node, &self.units);
         if inner.w > 40.0 {
-            let about = about_step(&scene, node, &self.units);
             ui.label(inner, &about, Face::Plain, t::SMALL, t::TEXT_FAINT);
         }
         ui.say(me, Role::TreeItem, &label, r, |n| {
             n.set_selected(on);
             n.set_level(row.depth + 1);
+            n.set_value(&*about);
             if self.steps.went.as_ref() == Some(&row.id) {
                 n.set_description("It made what was clicked on in the view");
             }
@@ -468,7 +556,8 @@ impl Inside {
     }
 
     /// Switches a step off, or on again. Going on over others with the button held does the same to them.
-    fn step_eye(&mut self, ui: &mut Ui, r: Rect, me: Id, row: &StepRow, is_muted: bool, label: &str) {
+    #[allow(clippy::too_many_arguments)] // it is a part of `step_row`
+    fn step_eye(&mut self, ui: &mut Ui, r: Rect, me: Id, row: &StepRow, is_muted: bool, label: &str, rows: &[StepRow]) {
         let touch = ui.touch(me, r);
         let color = match () {
             () if touch.hover => t::VALUE,
@@ -476,7 +565,10 @@ impl Inside {
             () => t::TEXT_FAINT,
         };
         ui.icon(r, if is_muted { "hide_on" } else { "hide_off" }, 16.0, color);
-        let help = "On or off\nOff: the shape goes on as if it were not there. Its settings stay";
+        let help = match self.steps.layers {
+            true => "On or off\nAlt: only this one of those beside it, and again: as they were",
+            false => "On or off\nOff: the shape goes on as if it were not there. Its settings stay",
+        };
         ui.tip(me, r, touch.hover, help);
         ui.say(me, Role::Button, &format!("On, {label}"), r, |n| {
             n.add_action(Action::Click);
@@ -484,6 +576,11 @@ impl Inside {
         });
         let began = touch.pressed && ui.held(Button::Left);
         let aloud = touch.clicked && self.steps.sweep.is_none() && !ui.held(Button::Left);
+        if (began || aloud) && ui.input.alt && self.steps.layers {
+            // and nothing more until the button is let go of
+            self.steps.sweep = Some((true, rows.iter().map(|r| r.id.clone()).collect()));
+            return self.only_layer(row, rows);
+        }
         if began || aloud {
             self.steps.sweep = Some((!is_muted, HashSet::new()));
         }
@@ -496,6 +593,65 @@ impl Inside {
             return;
         }
         self.do_steps("mute_nodes", std::slice::from_ref(&row.id), None);
+    }
+
+    /// Switches the layers beside this one off, or those on again that this did.
+    fn only_layer(&mut self, row: &StepRow, rows: &[StepRow]) {
+        let scene = self.now.scene.clone();
+        let is_off = |id: &Name| scene.nodes().get(id).is_some_and(|n| n.muted());
+        let mut turns: Vec<Name> = match self.steps.alone.take() {
+            Some((id, others)) if id == row.id => others.into_iter().filter(is_off).collect(),
+            _ => {
+                let beside = rows.iter().filter(|r| r.into == row.into && r.id != row.id);
+                let on: Vec<Name> = beside.filter(|r| !is_off(&r.id)).map(|r| r.id.clone()).collect();
+                self.steps.alone = Some((row.id.clone(), on.clone()));
+                on
+            }
+        };
+        if is_off(&row.id) {
+            self.do_steps("mute_nodes", std::slice::from_ref(&row.id), None);
+        }
+        turns.retain(|id| scene.nodes().get(id).is_some());
+        if !turns.is_empty() {
+            self.do_steps("mute_nodes", &turns, None);
+        }
+    }
+
+    /// Where layers go that are let go of here: the one they come to, and whether over, under or inside it.
+    fn layer_goes(&self, mouse: f32, top: f32, rows: &[StepRow], steps: &[Name]) -> Option<(Name, &'static str)> {
+        let scene = &self.now.scene;
+        let gives = |id: &Name| {
+            let kind = scene.nodes().get(id).and_then(|n| scene.kind(n));
+            kind.and_then(|k| k.outputs.first()).map(|o| o.carries.clone())
+        };
+        let mine = gives(steps.first()?);
+        let y = (mouse - top) / t::ROW;
+        let last = rows.len().checked_sub(1)?;
+        let at = (y.max(0.0) as usize).min(last);
+        let mut row = &rows[at];
+        if y > last as f32 + 1.0 {
+            row = rows.iter().rev().find(|r| r.into.is_none())?; // below all of them
+        }
+        // a layer that is held over a mask, or a texture, means the layer that has it
+        let mut inner = false;
+        while gives(&row.id) != mine {
+            let of = scene.nodes().get(&row.id).and_then(|n| scene.kind(n));
+            if of.is_some_and(|k| k.inputs.iter().any(|i| Some(&i.carries) == mine.as_ref())) {
+                return Some((row.id.clone(), "inside"));
+            }
+            let into = row.into.as_ref()?;
+            row = rows.iter().find(|r| r.id == *into)?;
+            inner = true;
+        }
+        let share = y - at as f32;
+        let holds = scene.nodes().get(&row.id).is_some_and(|n| *n.kind == *"paint_folder");
+        let place = match () {
+            () if inner => "under",
+            () if holds && (0.3..0.7).contains(&share) => "inside",
+            () if share < 0.5 => "over",
+            () => "under",
+        };
+        Some((row.id.clone(), place))
     }
 
     /// Drags the picked steps, or the one under the hand, to another place in their order.
@@ -518,8 +674,12 @@ impl Inside {
                 steps,
                 what,
                 after: None,
+                place: "after",
             });
         }
+        let layers = self.steps.layers;
+        let goes = self.steps.carry.as_ref().filter(|_| layers);
+        let goes = goes.and_then(|c| self.layer_goes(mouse[1], top, rows, &c.steps));
         let Some(carry) = &mut self.steps.carry else { return };
         // it comes after the row whose lower edge is nearest, among those it stands with
         let into = |id: &Name| rows.iter().find(|r| r.id == *id).and_then(|r| r.into.clone());
@@ -529,14 +689,28 @@ impl Inside {
         let to = above
             .or_else(|| rows.iter().find(|r| r.into == mine))
             .map(|r| r.id.clone());
-        if to != carry.after.as_ref().map(|a| a.0.clone()) {
+        if let Some((at, place)) = goes {
+            if (Some(&at), place) != (carry.after.as_ref().map(|a| &a.0), carry.place) {
+                let why = layers_stay(&self.now.scene, &carry.steps, &at, place);
+                (carry.after, carry.place) = (Some((at, why)), place);
+            }
+        } else if layers {
+            carry.after = None;
+        } else if to != carry.after.as_ref().map(|a| a.0.clone()) {
             let why = |after: &Name| made.goes_after(&self.now.scene, &carry.steps, after).err();
             carry.after = to.map(|after| (after.clone(), why(&after).map(|e| e.to_string())));
         }
         if !ui.held(Button::Left) {
             let Some(carry) = self.steps.carry.take() else { return };
             match carry.after {
+                // let go of where it was
+                Some((at, _)) if layers && carry.steps.contains(&at) => {}
                 Some((_, Some(why))) => self.desk.tell(&why, true),
+                Some((at, None)) if layers => {
+                    let steps = ("nodes", names(&carry.steps));
+                    let to = ("at", Value::Text(at));
+                    self.desk.run("move_layers", [steps, to, ("where", carry.place.into())]);
+                }
                 Some((after, None)) => self.do_steps("move_steps", &carry.steps, Some(("after", Value::Text(after)))),
                 None => {}
             }
@@ -547,13 +721,23 @@ impl Inside {
         let at = rows.iter().position(|r| r.id == *after).unwrap_or(0);
         let depth = rows.get(at).map_or(0, |r| r.depth);
         let under = rows[at..].iter().skip(1).take_while(|r| r.depth > depth).count();
-        let y = top + (at + under + 1) as f32 * t::ROW - 1.0;
+        let lines = if carry.place == "over" { at } else { at + under + 1 };
+        let y = top + lines as f32 * t::ROW - 1.0;
         let x = area.x + 4.0 + depth.min(12) as f32 * INWARD;
         let color = if why.is_some() { t::ERROR } else { t::AMBER };
-        ui.fill(rect(x, y, area.right() - 10.0 - x, 2.0), color, 1.0);
+        let wide = area.right() - 10.0 - x;
+        match carry.place {
+            "inside" => ui.framed(
+                rect(x, top + at as f32 * t::ROW, wide, t::ROW).inside(0.5),
+                color.thin(0.08),
+                color,
+                t::RADIUS,
+            ),
+            _ => ui.fill(rect(x, y, wide, 2.0), color, 1.0),
+        }
         let text = match why {
             Some(why) => why.clone(),
-            None => format!("{}: after {}", carry.what, self.now.scene.title(after)),
+            None => format!("{}: {} {}", carry.what, carry.place, self.now.scene.title(after)),
         };
         let lines = crate::side::fitted(ui, &text, (area.w - 24.0).min(320.0));
         let wide = lines
@@ -584,14 +768,15 @@ impl Inside {
 
     /// What the menu can do that is not a command alone: a name is typed in the row. False for all others.
     pub(crate) fn steps_do(&mut self, ui: &mut Ui, id: &str) -> bool {
-        let here = self.panels_of(Editor::Steps).contains(&self.last);
-        if id != "rename_nodes" || !here {
-            return false;
-        }
+        let lists = [Editor::Steps, Editor::Layers].into_iter();
+        let here = lists
+            .filter(|e| self.panels_of(*e).contains(&self.last))
+            .find(|_| id == "rename_nodes");
+        let Some(editor) = here else { return false };
         let Some(node) = self.now.nodes.last().cloned() else {
             return false;
         };
-        self.in_one(ui, Editor::Steps, |all, ui| {
+        self.in_one(ui, editor, |all, ui| {
             all.name_step(ui, &node);
             true
         })
@@ -618,8 +803,23 @@ fn icon(node: &Node) -> &'static str {
         },
         "cut" => "select_subtract",
         "field_edge_bevel" => "edgesel",
+        "paint_folder" => "file_folder",
+        "paint_fill" | "paint_strokes" | "paint_path" => "shading_texture",
+        "paint_filter" => "decorate_animate",
+        mask if mask.starts_with("mask_") => "filter",
         _ => "properties",
     }
+}
+
+/// What a layer fills with, when that is one color.
+fn plain_color(scene: &Scene, id: &Name, node: &Node) -> Option<[f64; 3]> {
+    let value = |id: &str| {
+        node.setting(id)
+            .or_else(|| Some(&scene.kind(node)?.setting(id)?.default))
+    };
+    let is_wired = || scene.wires_in(id).any(|w| *w.into == *"albedo" && !w.muted());
+    let fills = *node.kind == *"paint_fill" && value("set_albedo") == Some(&Value::Bool(true)) && !is_wired();
+    value("albedo").filter(|_| fills)?.numbers()
 }
 
 /// The few words that tell a step from others of its kind: how it works and how large it is.
@@ -632,6 +832,14 @@ fn about_step(scene: &Scene, node: &Node, units: &Units) -> String {
         Kind::Choice(all) if *s.id == *"mode" => Some(choice_name(all, value(s).text()?).replace('_', " ")),
         _ => None,
     });
+    let kinds = ["blend", "opacity"].map(|id| kind.setting(id));
+    if let [blend, Some(opacity)] = kinds {
+        let way = blend.and_then(|s| Some(value(s).text()?.replace('_', " ")));
+        let much = value(opacity).number().unwrap_or(1.0);
+        let much = (much != 1.0).then(|| format!("{:.0} %", 100.0 * much));
+        let way = way.filter(|w| !["auto", "normal", "pass through"].contains(&&**w));
+        return [way, much].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    }
     const SIZES: [&str; 6] = ["size", "radius", "thickness", "width", "distance", "count"];
     let size = SIZES.iter().find_map(|id| kind.setting(id)).and_then(|s| {
         let unit = shown_unit(units, &s.unit);

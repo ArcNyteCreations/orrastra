@@ -11,12 +11,12 @@ use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
-use orrastra_nodes::camera::CAMERA;
-use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
+use orrastra_nodes::light::{Light, light_of};
+use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, never_a_shape, places};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::Body;
-use crate::engine::Drawn;
+use crate::engine::{Drawn, Subjects};
 use crate::making::{Making, What, plain, shorter};
 use crate::ray::Ray;
 use crate::surfaces::{AT_ONCE, Surface, Surfaces};
@@ -172,7 +172,7 @@ pub const BOUNDS: &str = "BOUNDS";
 /// How far the lines of a camera go, in meters.
 const CAMERA_SIZE: f64 = 0.4;
 
-/// An object without a shape, or with one that is not loaded. A few lines stand for it.
+/// An object without a shape, such as a camera or a light, or with one that is not loaded. A few lines stand for it.
 #[derive(Clone)]
 pub struct Empty {
     pub object: Name,
@@ -183,6 +183,8 @@ pub struct Empty {
     pub size: f64,
     /// A click can pick it.
     pub selectable: bool,
+    /// The light it is, as it stands in the scene.
+    pub light: Option<Light>,
 }
 
 /// Everything there is to see in a scene.
@@ -223,6 +225,8 @@ pub struct Parts {
     pub(crate) renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+    /// What the picture engine gets of it for plain views.
+    pub plain: Arc<Subjects>,
 }
 
 /// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
@@ -371,7 +375,10 @@ impl Parts {
                 Some(before) if is_same(&before) => Some(Stand::Shape(before.place, before.origin)),
                 _ if !(goes_on && old.of.1 == time || still(id)) => None,
                 Some(before) => Some(Stand::Shape(before.place, before.origin)),
-                None => old.empty(id).cloned().map(Stand::Empty),
+                None => {
+                    let old = old.empty(id).filter(|_| !is_lit_by_keys(scene, object));
+                    old.cloned().map(Stand::Empty)
+                }
             };
             (id, object, before, stand)
         });
@@ -604,7 +611,18 @@ impl Parts {
             waits: waits.then_some(since),
             renders: old.renders,
             ahead: None,
+            plain: old.plain.clone(),
         })
+    }
+
+    /// The same, with what the picture engine needs for plain views that leave these out. For jobs only, see [`Parts::subject`].
+    pub fn plainly(mut self, views: &[Arc<HashSet<Name>>], bench: &Bench) -> Result<Parts> {
+        let views: Vec<_> = views.iter().map(|hidden| (hidden.clone(), false)).collect();
+        let next = self
+            .plain
+            .next(&self, &Scene::new(), &Results::default(), &views, bench)?;
+        self.plain = Arc::new(next);
+        Ok(self)
     }
 
     /// The same, but what shows this node shows what the node will make, before its scene and the results say so. None when that
@@ -891,34 +909,48 @@ impl Stand {
                     display: display.into(),
                     size: 1.0,
                     selectable: selectable(&object),
+                    light: None,
                 });
             }
-            let camera = object.node().is_some();
             if shape_node(scene, &object).is_some() {
                 return Stand::Shape(place, origin);
             }
+            let (mut light, mut frame) = (None, stand.frame(id).unwrap_or(Matrix::NONE));
+            if let Some(own) = Light::at(scene, &object, time) {
+                let stands = own.stands(&frame);
+                (light, frame) = (Some(stands.0), stands.1);
+            }
             let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
-            let display = object.setting("display_type").and_then(Value::text);
+            let (display, size) = match object.node() {
+                _ if light.is_some() => ("LIGHT", 1.0),
+                Some(_) => ("CAMERA", CAMERA_SIZE),
+                None => {
+                    let display = object.setting("display_type").and_then(Value::text);
+                    (display.unwrap_or_default(), number(object.setting("display_size")))
+                }
+            };
             Stand::Empty(Empty {
                 object: id.clone(),
-                frame: stand.frame(id).unwrap_or(Matrix::NONE),
-                display: if camera { "CAMERA" } else { display.unwrap_or_default() }.into(),
-                size: if camera {
-                    CAMERA_SIZE
-                } else {
-                    number(object.setting("display_size"))
-                },
+                frame,
+                display: display.into(),
+                size,
                 selectable: selectable(&object),
+                light,
             })
         };
         ids.iter().map(one).collect()
     }
 }
 
-/// The node that makes an object's shape. A camera has none: lines stand for it, as for an empty.
+/// The node that makes an object's shape. A camera and a light have none: lines stand for them, as for an empty.
 fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
-    let is_camera = |node: &&Name| scene.nodes().get(node).is_some_and(|node| *node.kind == *CAMERA);
-    object.node().filter(|node| !is_camera(node))
+    object.node().filter(|node| !never_a_shape(scene, node))
+}
+
+/// Whether its light can be another one at another frame, though its object stands still.
+fn is_lit_by_keys(scene: &Scene, object: &Object) -> bool {
+    let node = light_of(scene, object).and_then(|node| scene.nodes().get(node));
+    node.is_some_and(|node| !scene.driven(node.all()).is_empty())
 }
 
 /// The objects that are not hidden then. By id, which is always the same order.

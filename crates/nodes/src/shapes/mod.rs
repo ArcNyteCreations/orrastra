@@ -6,6 +6,7 @@ mod curves;
 mod cut;
 mod deforms;
 mod edges;
+pub(crate) mod extrude;
 mod filter;
 mod flat;
 mod hull;
@@ -81,6 +82,10 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         version: 3,
         ..quick("cut", cut::cut)
+    },
+    NodeCode {
+        version: 1,
+        ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {
         reads: &[Reads::Id],

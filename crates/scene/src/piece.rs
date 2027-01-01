@@ -521,6 +521,32 @@ impl Node {
     pub fn with_ids(&self, new: &HashMap<Name, Name>) -> Node {
         Node::of(renamed(self.all(), new))
     }
+
+    /// The same where what made the faces that it names goes by other ids. None when it names none of those.
+    pub fn with_makers(&self, new: impl Fn(&str) -> Option<Name>) -> Option<Node> {
+        let mut how = |may: &[&str]| new(may[0]).map(|id| (0, id));
+        let all = self.all().changed(&["label", "note"], &mut |v| match v {
+            Value::Map(one) => face(one, &mut how).map(Value::Map),
+            Value::Text(text) => faces_in(text, &mut how),
+            _ => None,
+        })?;
+        Some(Node::of(all))
+    }
+
+    /// What made the faces that a setting names.
+    pub fn makers(&self, setting: &str) -> Vec<Name> {
+        let mut all = vec![];
+        if let Some(value) = self.setting(setting) {
+            value.changed(&[], &mut |v| {
+                face(v.map()?, &mut |may| {
+                    all.push(may[0].into());
+                    None
+                });
+                None
+            });
+        }
+        all
+    }
 }
 
 impl Action {
@@ -580,7 +606,12 @@ fn each_id(all: &Map, how: How) -> Map {
                 }
                 Value::Map(new)
             }),
-            _ => value.changed(&[], &mut |v| one_id(v.text().is_some_and(ours).then_some(v)?, how)),
+            _ => value.changed(&[], &mut |v| match v {
+                Value::Text(t) if ours(t) => one_id(v, how),
+                Value::Text(t) => faces_in(t, how),
+                Value::Map(m) => face(m, how).map(Value::Map),
+                _ => None,
+            }),
         };
         if let Some(new) = new {
             changed.set(name, new);
@@ -591,6 +622,53 @@ fn each_id(all: &Map, how: How) -> Map {
 
 fn one_id(value: &Value, how: How) -> Option<Value> {
     how(&[value.text()?]).map(|(_, id)| Value::Text(id))
+}
+
+/// What made a face: a node, or one inside an asset, `shelf/board`. That one goes along with the node of the asset.
+fn maker(value: &Value, how: How) -> Option<Value> {
+    let id = value.text()?;
+    let Some((asset, _)) = id.split_once('/') else {
+        return one_id(value, how);
+    };
+    let (which, new) = how(&[id, asset])?;
+    Some(Value::Text(match which {
+        0 => new,
+        _ => format!("{new}{}", &id[asset.len()..]).into(),
+    }))
+}
+
+/// The face of a part, `{"shape": "plate", "face": "+z", "copies": [["row", 3]]}`: only ids stand in `shape` and at the start of
+/// each of `copies`. None when it is something else or all stays.
+fn face(all: &Map, how: How) -> Option<Map> {
+    let (shape, _) = all.get("shape").zip(all.text("face"))?;
+    let mut new = None;
+    if let Some(shape) = maker(shape, how) {
+        new.get_or_insert_with(|| all.clone()).set("shape", shape);
+    }
+    let copies = all.get("copies").and_then(Value::list).unwrap_or_default();
+    let mut other = copies.to_vec();
+    for copy in &mut other {
+        if let Value::List(one) = copy
+            && let Some(step) = one.first().and_then(|step| maker(step, how))
+        {
+            *copy = Value::List(std::iter::once(step).chain(one[1..].iter().cloned()).collect());
+        }
+    }
+    if other != copies {
+        new.get_or_insert_with(|| all.clone())
+            .set("copies", Value::List(other.into()));
+    }
+    new
+}
+
+/// The bevels of the old app are a list written as text, with such faces in it.
+fn faces_in(text: &str, how: How) -> Option<Value> {
+    if !text.starts_with('[') || !text.contains("\"face\"") {
+        return None;
+    }
+    let all = Value::read(text).ok()?;
+    let new = all.changed(&[], &mut |v| face(v.map()?, how).map(Value::Map))?;
+    Some(new.write_short().as_str().into())
 }
 
 /// A constraint names what it goes by in `target`, or in entries of its own kind that end like that.

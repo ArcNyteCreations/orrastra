@@ -13,6 +13,7 @@ mod expressions;
 mod kept;
 mod key;
 mod language;
+pub mod light;
 mod linked;
 mod loose;
 mod materials;
@@ -45,12 +46,14 @@ pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
 pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
+pub use light::never_a_shape;
 pub use loose::{Loose, Pieces, Room, loose};
 pub use materials::{FILLING, Lines, Lobe, Part, RAYS, Shader, TOGETHER, Unseen, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
 pub use paint::{CHANNELS, Layers, Texture};
 pub use runs::{Bake, Frames as RunFrames, Runs};
+pub use shapes::extrude::face_room;
 pub use shapes::outline::drawn_names;
 pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;
@@ -70,6 +73,7 @@ pub enum Data {
     Camera(Arc<[camera::Stage]>),
     /// Where a camera is and what it sees over a whole shot. Camera gives it.
     CameraPath(Arc<camera::Path>),
+    Light(light::Light),
     /// How to turn and move something: the rows of a matrix, each number a formula.
     Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
@@ -131,6 +135,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     all.chain([
         linked::CODES,
         camera::CODES,
+        light::CODES,
         materials::CODES,
         materials::MORE[0],
         materials::MORE[1],

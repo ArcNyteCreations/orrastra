@@ -18,10 +18,10 @@ type P2 = [f64; 2];
 
 /// A cut that starts right on a face leaves it standing here and there. It starts this much off it, of its size, and what is added
 /// holds on by as much.
-const OFF: f64 = 0.02;
+pub(super) const OFF: f64 = 0.02;
 /// The same where nothing of the shape is above the face: from afar a ray of the view takes half a pixel for the surface, and small
 /// cuts would look filled.
-const OVER: f64 = 0.1;
+pub(super) const OVER: f64 = 0.1;
 
 /// What comes in, changed, and the piece that is a solid of its own.
 pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {

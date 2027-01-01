@@ -2,6 +2,7 @@
 //! What lies over the picture of the 3D view: words, the origins, the empties and the 3D cursor.
 
 use orrastra_core::{Camera, Kinds, command};
+use orrastra_nodes::light::Shines;
 use orrastra_nodes::places;
 use orrastra_scene::{Name, V3};
 use orrastra_ui::{Button, Color, Face, Id, Quad, Rect, Ui, accesskit::Role, rect, theme as t};
@@ -378,6 +379,11 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
         [end(from), end(1.0)]
     };
     let lines: Vec<[V3; 2]> = match &*empty.display {
+        "LIGHT" => empty
+            .light
+            .iter()
+            .flat_map(|light| lines_of_light(&light.shape))
+            .collect(),
         "ARROWS" => (0..3).map(|i| axis(i, 0.0)).collect(),
         "CUBE" | UNLOADED | BOUNDS => {
             let corner = |k: usize| std::array::from_fn(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 });
@@ -407,4 +413,80 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
     lines
         .into_iter()
         .map(move |l| l.map(|p: V3| frame.point(p.map(|x| x * size))))
+}
+
+/// The lines that stand for a light, in meters. It shines along -Z. A sheet has its real size, a cone its real width, and a ball its
+/// real radius within one that can always be seen.
+fn lines_of_light(shape: &Shines) -> Vec<[V3; 2]> {
+    const ROUND: usize = 32;
+    /// How far lines go that only show a direction.
+    const LONG: f64 = 1.0;
+    const BULB: f64 = 0.12;
+    let on = |i: usize, many: usize| (i as f64 / many as f64 * std::f64::consts::TAU).sin_cos();
+    let ring = |[x, y]: [f64; 2], z: f64| {
+        (0..ROUND).map(move |i| {
+            [i, i + 1].map(|i| {
+                let (sin, cos) = on(i, ROUND);
+                [cos * x, sin * y, z]
+            })
+        })
+    };
+    // a ring, seen from each side
+    let ball = |r: f64| {
+        let flat: Vec<[V3; 2]> = ring([r; 2], 0.0).collect();
+        let turned = |k: usize| move |[x, y, z]: V3| [[x, y, z], [y, z, x], [z, x, y]][k];
+        (0..3).flat_map(move |k| flat.clone().into_iter().map(move |l| l.map(turned(k))))
+    };
+    let arrow = |from: f64, to: f64| {
+        let head = (from - to) * 0.15;
+        let side = |x: f64| [[0.0, 0.0, to], [x * head * 0.6, 0.0, to + head]];
+        [[[0.0, 0.0, from], [0.0, 0.0, to]], side(1.0), side(-1.0)]
+    };
+    let rays = |from: f64, to: f64| {
+        (0..8).map(move |i| {
+            let (sin, cos) = on(i, 8);
+            [[cos * from, sin * from, 0.0], [cos * to, sin * to, 0.0]]
+        })
+    };
+    match *shape {
+        Shines::Sun { .. } => {
+            let sun = ring([BULB; 2], 0.0).chain(rays(BULB * 1.4, BULB * 2.1));
+            sun.chain(arrow(-BULB, -LONG)).collect()
+        }
+        Shines::Point { radius } => {
+            let least = radius.max(BULB);
+            let rays = ring([least; 2], 0.0).chain(rays(least * 1.4, least * 2.1));
+            ball(radius).chain(rays).collect()
+        }
+        Shines::Spot { radius, angle, blend } => {
+            let rim = |angle: f64| {
+                let (sin, cos) = (angle.to_radians() / 2.0).sin_cos();
+                ([sin * LONG; 2], -cos * LONG)
+            };
+            let (wide, z) = rim(angle);
+            let sides = (0..4).map(|i| {
+                let (sin, cos) = on(i, 4);
+                [[0.0; 3], [cos * wide[0], sin * wide[0], z]]
+            });
+            // from here inward it has all its light
+            let less = 1.0 - (angle.to_radians() / 2.0).cos();
+            let (inner, at) = rim(2.0 * (1.0 - less * (1.0 - blend)).acos().to_degrees());
+            let cone = ring(wide, z).chain(sides).chain(ring(inner, at));
+            cone.chain(ball(radius)).chain(arrow(0.0, -LONG)).collect()
+        }
+        Shines::Area {
+            size: [x, y], round, ..
+        } => {
+            let (x, y) = (x / 2.0, y / 2.0);
+            let sheet: Vec<[V3; 2]> = match round {
+                true => ring([x, y], 0.0).collect(),
+                false => {
+                    let corner = |i: usize| [[-x, -y, 0.0], [x, -y, 0.0], [x, y, 0.0], [-x, y, 0.0]][i % 4];
+                    (0..4).map(|i| [corner(i), corner(i + 1)]).collect()
+                }
+            };
+            let long = (x.max(y) * 1.2).clamp(0.2, LONG);
+            sheet.into_iter().chain(arrow(0.0, -long)).collect()
+        }
+    }
 }
