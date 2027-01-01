@@ -196,7 +196,7 @@ fn nodes_answer_as_the_old_app() {
         _ => None,
     }));
     // cut.rs, extrude.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
-    // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these
+    // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, and crates/core/tests/lights.rs at lights
     let others = [
         "cut",
         "extrude_faces",
@@ -208,6 +208,7 @@ fn nodes_answer_as_the_old_app() {
         "linked_scene",
         "sculpt_layer",
         "look_normal_map",
+        "light",
         "paint_path",
         "paint_strokes",
     ];

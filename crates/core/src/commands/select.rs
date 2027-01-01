@@ -155,7 +155,7 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "kind solids empties cameras",
+            words: "kind solids empties cameras lights lamps",
             ..rule(
                 "select_type",
                 "By Type...",
@@ -400,11 +400,12 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
-const TYPES: [&str; 9] = [
+const TYPES: [&str; 10] = [
     "SOLID",
     "MESH",
     "EMPTY",
     "CAMERA",
+    "LIGHT",
     "HAIR",
     "PLANT",
     "TERRAIN",
@@ -439,6 +440,7 @@ pub(super) fn type_of(scene: &Scene, id: &str) -> &'static str {
         "terrain" => "TERRAIN",
         "gas" | "particles" | "solver" | "simulation" => "SIMULATION",
         "camera" => "CAMERA",
+        "light" => "LIGHT",
         "text" => "TEXT",
         _ if kind.outputs.first().is_some_and(|o| *o.carries == *"field") => "SOLID",
         _ => "MESH",

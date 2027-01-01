@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use anyhow::Result;
 use orrastra_core::{Job, State, Urgency};
-use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, places, weight};
+use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, never_a_shape, places, weight};
 use orrastra_scene::{
     DISPLACEMENT, Kind, MODELS, Material, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value, material_settings,
     matter, object_settings,
@@ -239,7 +239,7 @@ impl Inside {
         shader: Option<&'a (&'a Name, Arc<Node>, String)>,
         wide: f32,
     ) {
-        if object.node().is_none() {
+        if object.node().is_none_or(|node| never_a_shape(scene, node)) {
             return;
         }
         self.keep_weighed(ui, id);
