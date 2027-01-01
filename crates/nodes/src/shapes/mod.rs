@@ -87,10 +87,13 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 6,
+        version: 7,
         ..quick("cut", cut::cut)
     },
-    quick("hardware", hardware::hardware),
+    NodeCode {
+        version: 3,
+        ..quick("hardware", hardware::hardware)
+    },
     NodeCode {
         version: 4,
         ..quick("extrude_faces", extrude::extrude)

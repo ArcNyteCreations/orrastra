@@ -491,7 +491,7 @@ impl Gauge {
             ShapeKind::Cage(cage) if cage.is_empty() => self.nothing(),
             ShapeKind::Cage(cage) => leaf(self, Leaf::Cage(cage.clone()), whole, 1.0),
             ShapeKind::HalfSpace { normal, offset } => leaf(self, Leaf::HalfSpace(unit(*normal), *offset), whole, 1.0),
-            ShapeKind::Revolved(points) => {
+            ShapeKind::Revolved(points, _) => {
                 leaf(self, Leaf::Revolved(straight_line(points.iter().copied())), whole, 1.0)
             }
             ShapeKind::Sweep(sweep) => {

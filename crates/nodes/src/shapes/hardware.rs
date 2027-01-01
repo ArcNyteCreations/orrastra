@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A hole, or a screw or rivet with its hole, as one step: who changes the size changes both. It goes along with its face.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use orrastra_field::{
-    Bend, Change, Contour, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, Thread, dot, long, scale, sub,
+    Bend, Change, Contour, Ends, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, Thread, dot, long, scale, sub,
 };
 use orrastra_scene::Value;
 
-use super::cut::{OFF, OVER, face, place};
+use super::cut::{OFF, OVER, air_at, face, place};
 use super::sizes::{Size, size_of};
 use super::{P3, plates, shape, straight};
 use crate::{Call, Data};
@@ -31,6 +32,8 @@ pub(super) struct Here {
     pub comes_out: bool,
     /// How far below the face a round wall lies at the edge of what stands on it.
     pub sinks: f64,
+    /// How much air is past the floor of the hole and over where it begins, as in [`Ends::Open`].
+    pub air: [f64; 2],
 }
 
 pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
@@ -69,10 +72,28 @@ pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
         None => 0.0,
     };
     let [low, high] = of.hold();
-    let gauge = Gauge::new(&of);
+    let made = OnceCell::new();
+    let gauge = made.get_or_init(|| Gauge::new(&of));
+    let outline: Vec<[f64; 2]> = match plate {
+        true => {
+            let [x, y] = call.numbers::<2>("span").map(|x| 0.5 * x);
+            vec![[-x, -y], [x, -y], [x, y], [-x, y]]
+        }
+        false => (0..8)
+            .map(|i| libm::sincos(std::f64::consts::FRAC_PI_4 * f64::from(i)))
+            .map(|(sin, cos)| [wide * cos, wide * sin])
+            .collect(),
+    };
+    let places = places(call.word("places"))?;
+    // one of thousands is not asked about as often
+    let apart = if places.len() > 64 { 8 } else { 48 };
+    let air = |spot: Spot, at: f64, way: f64| {
+        let over = |p| super::cut::over(spot, p, at);
+        air_at(apart, &of, &made, &over, &outline, way) / times
+    };
     // those that are as deep as another are the same solid in one more place
     let mut all: Vec<(Here, Vec<(i64, Spot)>)> = vec![];
-    for (i, [x, y]) in places(call.word("places"))?.into_iter().enumerate() {
+    for (i, [x, y]) in places.into_iter().enumerate() {
         let turned = match call.on("by_chance") {
             true => 360.0 * chance(i as u64),
             false => 0.0,
@@ -93,7 +114,7 @@ pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
             "through" => (all_through, true),
             "wall" => {
                 let far = long(sub(high, low)) / times + 2.0 * over;
-                (first_wall(&gauge, spot, wide, far).unwrap_or(all_through), true)
+                (first_wall(gauge, spot, wide, far).unwrap_or(all_through), true)
             }
             _ => (-call.number("depth"), false),
         };
@@ -102,16 +123,28 @@ pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
             floor: here.0,
             comes_out: here.1,
             sinks,
+            air: [0.0; 2],
         };
         let back = here.comes_out && ["screw", "rivet"].contains(&call.word("what"));
         // a nut or the other head of a rivet lies where the part ends
         let here = match back {
             true => Here {
                 over,
-                floor: last_wall(&gauge, spot, all_through).unwrap_or(here.floor),
+                floor: last_wall(gauge, spot, all_through).unwrap_or(here.floor),
                 ..here
             },
             false => here,
+        };
+        let bottom = match plate {
+            true => here.floor,
+            false => here.floor - OVER * 0.5 * hole(call, &size),
+        };
+        let here = Here {
+            air: [
+                if here.comes_out { air(spot, bottom, -1.0) } else { 0.0 },
+                air(spot, here.over, 1.0),
+            ],
+            ..here
         };
         match all.iter_mut().find(|(h, _)| *h == here) {
             Some((_, spots)) => spots.push((i as i64, spot)),
@@ -122,7 +155,7 @@ pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
     for (here, spots) in all {
         let Made { hole, stands: put } = match plate {
             true => plates::plate(call, &size, here)?,
-            false => made(call, &size, here)?,
+            false => self::made(call, &size, here)?,
         };
         let copies = |of: Arc<Shape>| {
             let change = Change::Copies(spots.clone());
@@ -221,7 +254,11 @@ pub(super) fn made(call: &Call, size: &Size, here: Here) -> Result<Made> {
     let mouth = mouth(call, size);
     let cone = libm::tan(0.5 * size.cone.to_radians());
     let Here {
-        over, floor, comes_out, ..
+        over,
+        floor,
+        comes_out,
+        air,
+        ..
     } = here;
     let least = match mouth {
         Mouth::Plain => 0.0,
@@ -249,10 +286,13 @@ pub(super) fn made(call: &Call, size: &Size, here: Here) -> Result<Made> {
         line[0][1] = bottom;
     }
     line.dedup();
-    let mut hole = vec![turned(call, &line)];
+    let mut hole = vec![cutting(call, &line, air)];
     if what != "rivet" && call.word("fit") == "tapped" && call.word("thread") == "real" {
-        let top = if least > 0.0 { -least } else { over };
-        hole.push(thread(call, size, size.d, [bottom, top]));
+        let (top, over) = match least > 0.0 {
+            true => (-least, air[1] + over + least),
+            false => (over, air[1]),
+        };
+        hole.push(thread(call, size, size.d, [bottom, top], [air[0], over]));
     }
     let stands = match what {
         "screw" => screw(call, size, mouth, bottom, here),
@@ -264,6 +304,11 @@ pub(super) fn made(call: &Call, size: &Size, here: Here) -> Result<Made> {
 
 /// A line from the axis below to the axis above, turned around it. It goes on beyond the axis, or that would count as a wall too.
 fn turned(call: &Call, line: &[[f64; 2]]) -> Arc<Shape> {
+    cutting(call, line, [0.0; 2])
+}
+
+/// The same, of what is cut out, with so much air past its two ends.
+fn cutting(call: &Call, line: &[[f64; 2]], air: [f64; 2]) -> Arc<Shape> {
     let mirrored = |p: [f64; 2]| [-p[0], p[1]];
     let (inner, last) = (&line[1..line.len() - 1], line.len() - 1);
     let mut all = inner.to_vec();
@@ -274,27 +319,29 @@ fn turned(call: &Call, line: &[[f64; 2]]) -> Arc<Shape> {
     if line[0][1] != line[1][1] {
         all.push(line[0]);
     }
-    shape(call, ShapeKind::Revolved(all))
+    shape(call, ShapeKind::Revolved(all, air))
 }
 
 /// A rod with the thread of this size. All of them go round one axis as one thread does, so a screw fits its nut wherever that is.
-fn thread(call: &Call, size: &Size, across: f64, [low, high]: [f64; 2]) -> Arc<Shape> {
+fn thread(call: &Call, size: &Size, across: f64, [low, high]: [f64; 2], air: [f64; 2]) -> Arc<Shape> {
     let pitch = if call.on("left") { -size.pitch } else { size.pitch };
     let middle = 0.5 * (low + high);
     let of = Thread {
         radius: 0.5 * across,
         pitch,
         tall: 0.5 * (high - low),
+        air,
     };
     let spot = Spot::new([0.0, 0.0, middle], [0.0, 0.0, 360.0 * (middle / pitch).fract()], 1.0);
     shape(call, ShapeKind::Placed(spot, shape(call, ShapeKind::Thread(of))))
 }
 
 /// A prism of six sides, this far across them, standing on `low`.
-fn six(call: &Call, across: f64, [low, high]: [f64; 2]) -> Arc<Shape> {
+fn six(call: &Call, across: f64, [low, high]: [f64; 2], ends: Ends) -> Arc<Shape> {
     let corner = 0.5 * across / libm::cos(std::f64::consts::FRAC_PI_6);
     let solid = Pulled {
         at: [0.0, 0.0, 0.5 * (low + high)],
+        ends,
         ..straight(Contour::Sides(6), [corner; 2], 0.5 * (high - low), Bend::default())
     };
     shape(call, ShapeKind::Pulled(solid))
@@ -318,7 +365,12 @@ fn hex(call: &Call, across: f64, [low, high]: [f64; 2], both: bool) -> Arc<Shape
     };
     line.extend([[wide, high - down], [flat, high], [0.0, high]]);
     let round = turned(call, &line);
-    joined(call, six(call, across, [low, high]), round, Operation::Intersect)
+    joined(
+        call,
+        six(call, across, [low, high], Ends::Edged),
+        round,
+        Operation::Intersect,
+    )
 }
 
 /// The top of a ball that is this wide where it stands on `low`.
@@ -435,19 +487,36 @@ fn screw(call: &Call, size: &Size, mouth: Mouth, bottom: f64, here: Here) -> Vec
                 [0.0, top],
             ],
         );
-        let ridges = thread(call, size, size.d - size.slack, [end - size.pitch, top + size.pitch]);
+        let ridges = thread(
+            call,
+            size,
+            size.d - size.slack,
+            [end - size.pitch, top + size.pitch],
+            [0.0; 2],
+        );
         let rod = joined(call, rod, ridges, Operation::Intersect);
         body = joined(call, body, rod, Operation::Union);
     }
     if let Some((across, top, deep)) = drive {
-        let socket = six(call, across, [top - deep, top + OVER * across]);
+        let socket = six(
+            call,
+            across,
+            [top - deep, top + OVER * across],
+            Ends::Open([0.0, f64::INFINITY]),
+        );
         body = joined(call, body, socket, Operation::Subtract);
     }
     if nut {
         let low = here.floor - size.nut;
         let mut nut = hex(call, size.hex[0], [low, here.floor + holds], true);
         if real {
-            let inside = thread(call, size, size.d, [low - size.pitch, here.floor + size.pitch]);
+            let inside = thread(
+                call,
+                size,
+                size.d,
+                [low - size.pitch, here.floor + size.pitch],
+                [0.0; 2],
+            );
             nut = joined(call, nut, inside, Operation::Subtract);
         }
         body = joined(call, body, nut, Operation::Union);

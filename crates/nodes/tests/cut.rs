@@ -755,6 +755,36 @@ fn what_makes_a_part_thicker_leaves_its_cuts_open() {
         &[],
     );
 
+    // holes, and lines that follow the surface
+    let put = |more: &str| format!(r#"{{"center": [0.1, 0, 0.04], "size": "own", "diameter": {more}}}"#);
+    let drilled = put("0.06");
+    meets(&[("hardware", &drilled), offset], over, under, &[]);
+    meets(&[("hardware", &drilled), shell], over, under, &[]);
+    let (bore, shoulder) = (put(r#"0.04, "mouth": "counterbore""#), 0.122);
+    meets(&[("hardware", &bore), offset], over, under, &[]);
+    meets(
+        &[("hardware", &bore), offset],
+        [shoulder, 0.0, 0.5],
+        [shoulder, 0.0, 0.0],
+        &[0.494, 0.55],
+    );
+    let line = r#"{"center": [0.1, 0, 0.04], "shape": "line", "points": "[[-0.05, 0], [0.05, 0]]", "band": 0.06, "depth": 0.005, "follow": true}"#;
+    meets(&[("cut", line), offset], over, under, &[0.455, 0.55]);
+    // but not into what hangs over them
+    let room = r#"{"center": [0.2, 0, 0], "rotation": [0, 90, 0], "size": [0.03, 0.2], "depth": 0.15}"#;
+    let inside =
+        r#"{"center": [0.1, 0, -0.015], "size": "own", "diameter": 0.02, "until": "depth", "depth": 0.01, "tip": 0}"#;
+    meets(
+        &[
+            ("cut", room),
+            ("hardware", inside),
+            ("field_offset", r#"{"amount": 0.003}"#),
+        ],
+        over,
+        under,
+        &[0.457, 0.488, 0.522, 0.543],
+    );
+
     // one that runs on under a wall beside it takes nothing of the wall: its floor and the foot of the wall come toward each other
     let ledge = r#"{"center": [0.1, 0, 0.04], "size": [0.2, 0.3], "depth": 0.04}"#;
     let under_wall = r#"{"center": [0, 0, 0], "size": [0.08, 0.08], "depth": 0.03}"#;

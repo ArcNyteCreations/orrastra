@@ -127,7 +127,7 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     use Operation::{Intersect, Subtract, Union};
     let sunk = match sinks(call) {
         Some(seam) => {
-            let reach = along_surface(call, &of, &solid, there, seam.size)?;
+            let reach = along_surface(call, &of, &solid, there, round, seam.size)?;
             let line = pulled(call, &solid, there, round, reach, 0.0);
             line.map(|line| sunk(call, &of, line, seam))
         }
@@ -185,7 +185,14 @@ fn goes_around(call: &Call) -> bool {
 }
 
 /// How far up and down a line goes that follows the surface: over what stands in its way, but not through what hangs over it.
-fn along_surface(call: &Call, of: &Arc<Shape>, solid: &Outlined, there: Spot, deep: f64) -> Result<Reach> {
+fn along_surface(
+    call: &Call,
+    of: &Arc<Shape>,
+    solid: &Outlined,
+    there: Spot,
+    bent: Option<&WallRound>,
+    deep: f64,
+) -> Result<Reach> {
     let over = there.outside([solid.aside[0], solid.aside[1], 0.0]);
     let (up, room) = (there.axes[2], 4.0 * deep);
     let [low, high] = of.hold();
@@ -199,7 +206,7 @@ fn along_surface(call: &Call, of: &Arc<Shape>, solid: &Outlined, there: Spot, de
             from: far,
             floor: -far,
             comes_out: true,
-            air: [0.0; 2],
+            air: [f64::INFINITY; 2],
         });
     }
     if call.on("wrap") {
@@ -208,7 +215,19 @@ fn along_surface(call: &Call, of: &Arc<Shape>, solid: &Outlined, there: Spot, de
             from: room,
             floor: -room,
             comes_out: false,
-            air: [0.0; 2],
+            air: [
+                0.0,
+                air_past(
+                    call,
+                    of,
+                    &OnceCell::new(),
+                    solid,
+                    Spot { at: over, ..there },
+                    bent,
+                    room,
+                    1.0,
+                ),
+            ],
         });
     }
     let gauge = Gauge::new(of);
@@ -252,7 +271,7 @@ fn along_surface(call: &Call, of: &Arc<Shape>, solid: &Outlined, there: Spot, de
         from,
         floor: -floor,
         comes_out: false,
-        air: [0.0; 2],
+        air: [0.0, (roof - from).max(0.0)],
     })
 }
 
@@ -501,27 +520,7 @@ fn reach(
         _ => -depth,
     };
     let gauge = OnceCell::new();
-    let air = |at: f64, way: f64| match bent {
-        // in a hole it can't be bent past the middle
-        Some(wall) if wall.radius < 0.0 => {
-            let least = air(
-                of,
-                &gauge,
-                &|p| wall.over(solid, there, p, at),
-                &solid.around(call, at),
-                way,
-            );
-            least.min((-0.95 * wall.radius - at).max(0.0))
-        }
-        Some(wall) => air(
-            of,
-            &gauge,
-            &|p| wall.over(solid, there, p, at),
-            &solid.around(call, at),
-            way,
-        ),
-        None => air(of, &gauge, &|p| over(there, p, at), &solid.around(call, at), way),
-    };
+    let air = |at: f64, way: f64| air_past(call, of, &gauge, solid, there, bent, at, way);
     Ok(Reach {
         from,
         floor,
@@ -530,13 +529,36 @@ fn reach(
     })
 }
 
+/// How much air is past an end of a cut at this height, see [`air`].
+#[expect(clippy::too_many_arguments)]
+fn air_past(
+    call: &Call,
+    of: &Arc<Shape>,
+    gauge: &OnceCell<Gauge>,
+    solid: &Outlined,
+    there: Spot,
+    bent: Option<&WallRound>,
+    at: f64,
+    way: f64,
+) -> f64 {
+    let outline = solid.around(call, at);
+    let Some(wall) = bent else {
+        return air(of, gauge, &|p| over(there, p, at), &outline, way);
+    };
+    let least = air(of, gauge, &|p| wall.over(solid, there, p, at), &outline, way);
+    match wall.radius < 0.0 {
+        // in a hole it can't be bent past the middle
+        true => least.min((-0.95 * wall.radius - at).max(0.0)),
+        false => least,
+    }
+}
+
 /// A place at this height on a face, and which way is out of it there.
 pub(super) fn over(there: Spot, [x, y]: P2, at: f64) -> [P3; 2] {
     [there.outside([x, y, at]), there.axes[2]]
 }
 
-/// How much air there is out from an outline, or the other way with `way` -1: 0 where anything stands there already. `over` says where its
-/// places are, and which way is out.
+/// As [`air_at`], for one cut.
 pub(super) fn air(
     of: &Arc<Shape>,
     gauge: &OnceCell<Gauge>,
@@ -544,7 +566,19 @@ pub(super) fn air(
     outline: &[P2],
     way: f64,
 ) -> f64 {
-    const APART: usize = 48; // so many places around it
+    air_at(48, of, gauge, over, outline, way)
+}
+
+/// How much air there is out from an outline, or the other way with `way` -1: 0 where anything stands there already. `over` says where its
+/// places are, and which way is out. Around it so many of them are asked.
+pub(super) fn air_at(
+    apart: usize,
+    of: &Arc<Shape>,
+    gauge: &OnceCell<Gauge>,
+    over: &dyn Fn(P2) -> [P3; 2],
+    outline: &[P2],
+    way: f64,
+) -> f64 {
     let [low, high] = of.hold();
     // how far the shape still goes from a place
     let ahead = |[at, out]: [P3; 2]| -> f64 {
@@ -553,7 +587,7 @@ pub(super) fn air(
     };
     let n = outline.len();
     let middle = [0, 1].map(|k| outline.iter().map(|p| p[k]).sum::<f64>() / n as f64);
-    let (each, every) = (APART.div_ceil(n), n.div_ceil(APART));
+    let (each, every) = (apart.div_ceil(n), n.div_ceil(apart));
     let around = (0..n).step_by(every).flat_map(|i| {
         let (a, b) = (outline[i], outline[(i + 1) % n]);
         (0..each).map(move |k| {
@@ -691,6 +725,8 @@ fn pulled(
         let cap = Pulled {
             at: [x + far[0] * cos - far[1] * sin, y + far[0] * sin + far[1] * cos, middle],
             turn: solid.of.turn + libm::atan2(way[1], way[0]),
+            // it stays longer than the line, also where that is made so
+            ends: of.ends,
             ..straight(Contour::Box, [size; 2], deep, none)
         };
         shape(call, ShapeKind::Pulled(cap))

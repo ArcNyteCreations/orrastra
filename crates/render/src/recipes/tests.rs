@@ -364,7 +364,12 @@ fn threaded_shapes() -> Vec<Arc<Shape>> {
     let one = |i: usize| {
         let pitch = dice.roll(0.06, 0.2) * if i.is_multiple_of(3) { -1.0 } else { 1.0 };
         let (radius, tall) = (dice.roll(0.3, 0.5), dice.roll(0.3, 0.8));
-        let rod = shape(ShapeKind::Thread(Thread { radius, pitch, tall }));
+        let rod = shape(ShapeKind::Thread(Thread {
+            radius,
+            pitch,
+            tall,
+            air: [0.0; 2],
+        }));
         let rod = rod.placed(dice.place(0.2), dice.place(90.0), 1.0);
         let (a, b, seam) = (trials::block([0.8, 0.7, 0.4]), vec![rod.clone()], Seam::SHARP);
         match i % 2 {
@@ -446,12 +451,10 @@ fn chance_shapes_are_met_where_they_are() {
             thickness,
         })
     };
-    let around = shape(ShapeKind::Revolved(vec![
-        [0.41, -0.39],
-        [1.5, 0.1],
-        [0.4, 0.2],
-        [0.3, 0.56],
-    ]));
+    let around = shape(ShapeKind::Revolved(
+        vec![[0.41, -0.39], [1.5, 0.1], [0.4, 0.2], [0.3, 0.56]],
+        [0.0; 2],
+    ));
     let seam = Seam {
         kind: SeamKind::Groove,
         size: 0.14,

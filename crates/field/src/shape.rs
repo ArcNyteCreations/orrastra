@@ -67,8 +67,9 @@ pub enum ShapeKind {
         normal: [f64; 3],
         offset: f64,
     },
-    /// An outline of distances from Z and heights, turned all the way round Z.
-    Revolved(Vec<[f64; 2]>),
+    /// An outline of distances from Z and heights, turned all the way round Z. Of what is cut out, its lowest and its highest end have so
+    /// much air past them, as in [`Ends::Open`]; 0 for all else.
+    Revolved(Vec<[f64; 2]>, [f64; 2]),
     /// A rod along Z with a thread, or what cuts one. In the middle a ridge begins where X points.
     Thread(Thread),
     Sweep(Sweep),
@@ -144,6 +145,8 @@ pub struct Thread {
     pub pitch: f64,
     /// Half of how long it is.
     pub tall: f64,
+    /// As in [`Ends::Open`], of one that is cut into something.
+    pub air: [f64; 2],
 }
 
 impl Thread {

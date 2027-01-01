@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use orrastra_field::{Bend, Change, Contour, Operation, Pulled, Shape, ShapeKind, Spot};
+use orrastra_field::{Bend, Change, Contour, Ends, Operation, Pulled, Shape, ShapeKind, Spot};
 
 use super::cut::{OFF, OVER};
 use super::hardware::{Here, Made, joined, made};
@@ -24,7 +24,7 @@ pub(super) fn plate(call: &Call, size: &Size, here: Here) -> Result<Made> {
 }
 
 /// Round corners, from height to height.
-fn slab(call: &Call, [wide, tall]: [f64; 2], corner: f64, [low, high]: [f64; 2]) -> Arc<Shape> {
+fn slab(call: &Call, [wide, tall]: [f64; 2], corner: f64, [low, high]: [f64; 2], ends: Ends) -> Arc<Shape> {
     let half = [0.5 * wide, 0.5 * tall];
     let solid = Pulled {
         at: [0.0, 0.0, 0.5 * (low + high)],
@@ -32,6 +32,7 @@ fn slab(call: &Call, [wide, tall]: [f64; 2], corner: f64, [low, high]: [f64; 2])
             size: corner.min(half[0]).min(half[1]),
             flat: false,
         },
+        ends,
         ..straight(Contour::Box, half, 0.5 * (high - low), Bend::default())
     };
     shape(call, ShapeKind::Pulled(solid))
@@ -44,6 +45,8 @@ fn placed(call: &Call, spot: Spot, of: Arc<Shape>) -> Arc<Shape> {
 fn vent(call: &Call, [wide, tall]: [f64; 2], deep: f64, here: Here) -> Result<Made> {
     let many = call.number("slots").max(1.0);
     let Here { over, floor, .. } = here;
+    let top = over.max(OVER * wide);
+    let [under, air] = [here.air[0], (here.air[1] - (top - over)).max(0.0)];
     // a round wall lies lower at the sides
     let deep = deep + here.sinks;
     ensure!(
@@ -65,7 +68,11 @@ fn vent(call: &Call, [wide, tall]: [f64; 2], deep: f64, here: Here) -> Result<Ma
     // along the lean it is farther to the floor, and a slot that is seen from the front stays as high
     let below = (floor + deep) / cos;
     let above = OVER * slot + slot * (sin / cos).abs();
-    let one = slab(call, [long, slot * cos], 0.5 * slot * cos, [below, above]);
+    // up to the mouth, or to where it would come out at the side of the sunk field
+    let beside = margin + 0.5 * (step - slot);
+    let room = ((deep + top + air) / cos).min(beside / sin.abs()) - above;
+    let ends = Ends::Open([under / cos, room.max(0.0)]);
+    let one = slab(call, [long, slot * cos], 0.5 * slot * cos, [below, above], ends);
     let spots = (0..many as i64).map(|i| {
         let y = (i as f64 - 0.5 * (many - 1.0)) * step;
         let spot = Spot {
@@ -83,7 +90,8 @@ fn vent(call: &Call, [wide, tall]: [f64; 2], deep: f64, here: Here) -> Result<Ma
                 call,
                 [wide, tall],
                 call.number("corner"),
-                [-deep, over.max(OVER * wide)],
+                [-deep, top],
+                Ends::Open([0.0, air]),
             ),
             slots,
         ],
@@ -93,7 +101,7 @@ fn vent(call: &Call, [wide, tall]: [f64; 2], deep: f64, here: Here) -> Result<Ma
 
 fn panel(call: &Call, [wide, tall]: [f64; 2], high: f64, size: &Size, here: Here) -> Result<Made> {
     let low = -here.sinks - OFF * high;
-    let mut plate = slab(call, [wide, tall], call.number("corner"), [low, high]);
+    let mut plate = slab(call, [wide, tall], call.number("corner"), [low, high], Ends::Edged);
     let held = call.word("held");
     if held == "nothing" {
         return Ok(Made {
@@ -129,6 +137,8 @@ fn panel(call: &Call, [wide, tall]: [f64; 2], high: f64, size: &Size, here: Here
                 over,
                 floor,
                 comes_out,
+                // what is over the plate now was counted from the face
+                air: [0.0, (here.air[1] + here.over - high - over).max(0.0)],
                 ..here
             },
         )?
