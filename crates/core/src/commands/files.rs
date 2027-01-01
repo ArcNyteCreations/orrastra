@@ -94,7 +94,7 @@ pub(super) fn list() -> Vec<Command> {
                 "open_practice",
                 "Storage Hall",
                 ("File", 0),
-                "Open a made-up scene of 2,406 objects and 5,032 nodes, to try things in",
+                "Open a made-up scene of 2,442 objects and 5,068 nodes, to try things in",
                 outside(|d, s, _| {
                     let (desk, over) = (d.clone(), s.version);
                     let put = move |scene| match scene {

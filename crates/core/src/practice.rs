@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A made-up scene as big as the biggest real one: a storage hall of 2,406 objects from 5,032 nodes, and 36 lamps. To try
+//! A made-up scene as big as the biggest real one: a storage hall of 2,406 things from 5,032 nodes, and 36 lights. To try
 //! and to measure a window with. It has no numbers from chance, so it is always the same.
 
 use orrastra_scene::{Map, Node, Object, Scene, V3, Value, Wire, kind};
@@ -108,21 +108,8 @@ fn some(i: usize) -> f64 {
 }
 
 pub fn hall() -> Scene {
-    let lamp = |i: usize| {
-        let at = [(i / 3) as f64 * 5.0 - 27.5, (i % 3) as f64 * 7.5 - 7.5, 6.9];
-        let lamp = [
-            ("name", Value::from(format!("Lamp {}", i + 1).as_str())),
-            ("type", "area".into()),
-            ("position", at.into()),
-            ("enabled", true.into()),
-        ];
-        Value::Map(lamp.into_iter().map(|(n, v)| (n.into(), v)).collect())
-    };
-    let lamps = Value::List((0..36).map(lamp).collect());
-    let light = Value::Map([("lights".into(), lamps)].into_iter().collect());
-    let file = Value::Map([("lighting".into(), light)].into_iter().collect());
     let mut h = Hall {
-        scene: Scene::read(&file.write()).expect("just written"),
+        scene: Scene::new(),
         many: 1,
     };
     let block = |size: [f64; 3], at: [f64; 3]| [("size", size.into()), ("center", at.into())];
@@ -225,6 +212,11 @@ pub fn hall() -> Scene {
             }
         }
         i += 1;
+    }
+    for i in 0..36 {
+        let at = [(i / 3) as f64 * 5.0 - 27.5, (i % 3) as f64 * 7.5 - 7.5, 6.9];
+        let lamp = h.node("light", &[("kind", "area".into())], 0.0);
+        h.object("Lamp", &lamp, at, [0.0; 3]);
     }
     h.scene
 }
@@ -357,6 +349,6 @@ mod tests {
     #[test]
     fn it_is_as_big_as_the_biggest_real_scene() {
         let scene = super::hall();
-        assert_eq!((scene.objects().len(), scene.nodes().len()), (2406, 5032));
+        assert_eq!((scene.objects().len(), scene.nodes().len()), (2442, 5068));
     }
 }
