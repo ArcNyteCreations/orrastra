@@ -307,7 +307,7 @@ impl Dice {
             profile: match self.of(3) {
                 0 => Profile::Round(a),
                 1 => Profile::Box([a, b], a.min(b) * c),
-                _ => Profile::Drawn(vec![[-a, -b], [a, -b], [a, b], [0.0, 0.0]]),
+                _ => Profile::Drawn(vec![[-a, -b, 0.0], [a, -b, 0.0], [a, b, 0.0], [0.0, 0.0, 0.0]]),
             },
             flat: self.of(2) == 0,
             closed,

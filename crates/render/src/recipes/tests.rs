@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use orrastra_field::outline::LIFTED;
 use orrastra_field::{
     Bend, Change, Deform, Gauge, Operation, Pattern, Profile, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stop,
     Sweep, Thread, add, scale, sub, unit,
@@ -424,7 +425,7 @@ fn sunk_shapes() -> Vec<Arc<Shape>> {
     (0..60).map(one).collect()
 }
 
-/// Wires of parts of circles, from nearly straight to half a one, alone and in a seam with a block.
+/// Wires of parts of circles, later with other outlines than a round one, from nearly straight to half a one, alone and in a seam with a block.
 fn bent_shapes() -> Vec<Arc<Shape>> {
     let mut dice = Dice(61);
     let one = |i: usize| {
@@ -448,8 +449,20 @@ fn bent_shapes() -> Vec<Arc<Shape>> {
                 })
                 .to_vec(),
             middles,
-            profile: Profile::Round(r),
-            flat: i.is_multiple_of(2),
+            profile: match i {
+                0..40 => Profile::Round(r),
+                _ if i.is_multiple_of(2) => Profile::Box([r, 0.5 * r], 0.1 * r),
+                // half round, with a round hole
+                _ => Profile::Drawn(vec![
+                    [-r, 0.0, 0.0],
+                    [r, 0.0, 1.0],
+                    [-r, 0.0, LIFTED],
+                    [-0.3 * r, 0.4 * r, 1.0],
+                    [0.3 * r, 0.4 * r, 1.0],
+                    [-0.3 * r, 0.4 * r, LIFTED],
+                ]),
+            },
+            flat: i >= 40 || i.is_multiple_of(2),
             closed: false,
         }));
         match i % 5 {
@@ -462,7 +475,7 @@ fn bent_shapes() -> Vec<Arc<Shape>> {
             _ => wire,
         }
     };
-    (0..40).map(one).collect()
+    (0..60).map(one).collect()
 }
 
 /// However a shape is put together, the card meets the surface where the gauge does.
