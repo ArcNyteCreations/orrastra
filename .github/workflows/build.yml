@@ -309,13 +309,13 @@ jobs:
             pack: shapes
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
-          - part: hand  # brushes, pulling and cutting in the view
-            crates: -p orrastra-window --test '[bcd]*'
+          - part: hand  # brushes, pulling, cutting and snapping in the view, and the files that begin with the same letters
+            crates: -p orrastra-window --test '[bcd]*' --test 's[!o]*'
             pack: panels
           - part: panels  # every other file of the window's tests
             crates: -p orrastra-window --test '[!bcdlrsw]*'
-          - part: render window  # the engine in a view, renders into a file, and the files of tests that begin with s
-            crates: -p orrastra-window --test '[rs]*'
+          - part: render window  # the engine in a view, renders into a file, and what is seen sooner than it is worked out
+            crates: -p orrastra-window --test 'r*' --test 'so*'
             pack: panels
           - part: programs  # started, used from outside and by an AI, and killed
             crates: -p orrastra -p orrastra-mcp
@@ -425,7 +425,10 @@ jobs:
             crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
             pack: shapes
           - part: window tests
-            crates: -p orrastra-window --lib --test '[!lr]*'
+            crates: -p orrastra-window --lib --test '[!bcdlr]*'
+          - part: hand
+            crates: -p orrastra-window --test '[bcd]*'
+            pack: window tests
           - part: render window  # and looking around, which takes a minute of its own
             crates: -p orrastra-window --test '[lr]*'
             pack: window tests

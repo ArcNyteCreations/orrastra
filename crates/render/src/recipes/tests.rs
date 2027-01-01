@@ -165,9 +165,15 @@ fn wrong(
 ) -> Option<String> {
     let mut probe = gauge.probe();
     let begins = add(from, scale(way, enter));
-    let there = probe.hit(begins, way, 1e3).map(|found| found.far + enter);
+    // A few shapes are bent so much that this goes on in tiny steps and gives up. With 20,000 steps to do so, 39 rays of 22,000 took nine
+    // tenths of the time, and none of those found the surface. What did, took no more than 5,000.
+    let there = probe.hit_in(5_100, begins, way, 1e3).map(|found| found.far + enter);
     probe.check().ok()?;
     let at = |far: f64| add(from, scale(way, far));
+    if there.is_some_and(|there| probe.distance(at(there)) > close) {
+        let v = probe.distance(at(hit?));
+        return (v > 4.0 * close).then(|| format!("{hit:?} is {v} off the surface, which nobody knows"));
+    }
     if let Some(far) = hit
         && there.is_none_or(|there| far < there - close)
     {
