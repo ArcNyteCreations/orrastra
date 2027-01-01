@@ -41,6 +41,19 @@ pub enum Kind {
 }
 
 impl Form {
+    /// Whether it is the same form, be it made a second time.
+    pub(crate) fn same(self: &Arc<Form>, other: &Arc<Form>) -> bool {
+        Arc::ptr_eq(self, other)
+            || (self.low, self.high) == (other.low, other.high)
+                && match (&self.kind, &other.kind) {
+                    (Kind::Recipe(a), Kind::Recipe(b)) => a == b,
+                    (Kind::Triangles(a), Kind::Triangles(b)) => a.same(b),
+                    (Kind::Lines(a), Kind::Lines(b)) => a.same(b),
+                    (Kind::Dots(a), Kind::Dots(b)) | (Kind::Balls(a), Kind::Balls(b)) => a.same(b),
+                    _ => false,
+                }
+    }
+
     fn recipe(written: Written) -> Form {
         Form {
             low: written.low,

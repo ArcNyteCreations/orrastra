@@ -40,6 +40,7 @@ mod pulling;
 mod recover;
 mod rendering;
 mod renders;
+mod repeating;
 mod rules;
 mod same;
 mod script;
@@ -59,6 +60,7 @@ mod view;
 mod view_pen;
 mod worked_out;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -285,6 +287,8 @@ struct Inside {
     units: orrastra_scene::Units,
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
+    /// Which numbers of an object's place a constraint puts others in the stead of, at a moment of a scene.
+    overruled: RefCell<side::Overruled>,
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
@@ -296,6 +300,7 @@ struct Inside {
     /// The switches the mouse was swept over, in which drag and of whom.
     swept: ((u64, orrastra_scene::Name), Vec<orrastra_scene::Name>),
     dropper: Option<Dropper>,
+    carrying: Option<list::Carrying>,
     /// Which of several numbers the open menu is about.
     menu_part: Option<usize>,
     /// What is being pasted goes to the other side.
@@ -310,6 +315,8 @@ struct Inside {
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
     /// A tool that begins once the one before it is taken back.
     next: Option<&'static str>,
+    /// A step that the hand gets to repeat.
+    repeating: Option<repeating::Begins>,
     /// The list of undo steps is on screen.
     listing: bool,
     /// That list is there to do one of its steps again.
@@ -728,6 +735,7 @@ impl Window {
                 made: Made::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
+                overruled: RefCell::default(),
                 weighed: Worked::default(),
                 numbers: Worked::default(),
                 same_for: (0, None),
@@ -735,6 +743,7 @@ impl Window {
                 named_for: (0, (0, String::new())),
                 swept: ((0, "".into()), vec![]),
                 dropper: None,
+                carrying: None,
                 menu_part: None,
                 mirrors: false,
                 list: List::default(),
@@ -746,6 +755,7 @@ impl Window {
                 is_picked: now.picked.iter().cloned().collect(),
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
+                repeating: None,
                 listing: false,
                 repeats: false,
                 memory: Memory::default(),
@@ -1300,8 +1310,12 @@ impl Inside {
             && Arc::ptr_eq(&self.desk.now(), &self.now)
             && let Some(tool) = self.next.take()
         {
-            self.begin_tool(ui, tool, None);
+            match tool {
+                "pattern" => self.repeats(ui),
+                _ => self.begin_tool(ui, tool, None),
+            }
         }
+        self.repeats_now(ui);
 
         self.keep_picture(ui);
         if self.window == self.front {
@@ -1443,6 +1457,7 @@ impl Inside {
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
             ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
+            ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
                 self.extrudes(ui, "inset_faces");

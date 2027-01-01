@@ -91,12 +91,19 @@ pub enum Follows {
     Times,
     /// The mouse wheel, by the step of the setting. The pointer doesn't move it.
     Wheel,
+    /// Meters around the held places, by the mouse wheel too: each notch makes it a tenth larger or smaller.
+    Reach,
 }
 
 impl Follows {
     /// Whether it is the outline itself.
     pub fn draws(self) -> bool {
         matches!(self, Follows::Drawn { .. } | Follows::Side)
+    }
+
+    /// Whether the mouse wheel moves it, not the pointer.
+    fn by_wheel(self) -> bool {
+        matches!(self, Follows::Wheel | Follows::Reach)
     }
 
     /// How many numbers the setting has.
@@ -111,6 +118,7 @@ impl Follows {
 }
 
 const ROUND: &[&str] = &["round", "flat"];
+const FALLOFFS: &[&str] = &["smooth", "sphere", "sharp", "linear", "constant"];
 
 /// Every tool there is, in the order they are shown.
 static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
@@ -127,6 +135,20 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         keys: vec![],
         keeps: vec![],
         leaves: false,
+    };
+    // what stands near can go along
+    let with_near = |id: &'static str, follows: Follows, from: f64| {
+        let mut tool = of_objects(id, follows, from);
+        tool.numbers.push(Number {
+            input: "reach",
+            follows: Follows::Reach,
+            from: 1.0,
+            key: None,
+        });
+        tool.keys = vec![("O", "pull_along", &[]), ("Shift+O", "falloff", FALLOFFS)];
+        // not whether it does: far more could move than one sees
+        tool.keeps = vec!["reach", "falloff"];
+        tool
     };
     let copies = |id: &'static str| {
         let mut tool = of_objects(id, Follows::Place, 0.0);
@@ -212,6 +234,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         id,
         command: command("pull").expect("it is in the list"),
         numbers: drawn(input, follows),
+        keys: vec![(ALONE, "alone", &[]), ("F", "turn_fold", &[])],
         ..of_objects("move", follows, 0.0)
     };
     let of_faces = |id, numbers: &[(&'static str, Follows, f64, Option<&'static str>)], keys, keeps| Tool {
@@ -231,7 +254,32 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         ..of_objects("move", Follows::Place, 0.0)
     };
     const SWITCH: &[&str] = &[];
+    let pattern = Tool {
+        // the wheel has its count
+        numbers: vec![
+            Number {
+                input: "by",
+                follows: Follows::Place,
+                from: 0.0,
+                key: None,
+            },
+            Number {
+                input: "count",
+                follows: Follows::Wheel,
+                from: 3.0,
+                key: None,
+            },
+        ],
+        keys: vec![
+            ("V", "layout", &["row", "ring"]),
+            ("T", "fit", &["spacing", "length", "fill"]),
+            ("C", "centered", SWITCH),
+            ("R", "turns", SWITCH),
+        ],
+        ..of_objects("pattern", Follows::Place, 0.0)
+    };
     let all = [
+        pattern,
         of_faces(
             "extrude",
             &[
@@ -269,9 +317,9 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         cut("cut_lasso", "drawn", drawn("points", Follows::Drawn { free: true })),
         cut("cut_side", "drawn", drawn("points", Follows::Side)),
         cut("cut_again", "", vec![]),
-        of_objects("move", Follows::Place, 0.0),
-        of_objects("rotate", Follows::Turn, 0.0),
-        of_objects("scale", Follows::Times, 1.0),
+        with_near("move", Follows::Place, 0.0),
+        with_near("rotate", Follows::Turn, 0.0),
+        with_near("scale", Follows::Times, 1.0),
         of_objects("move_origin", Follows::Place, 0.0),
         of_objects("rotate_origin", Follows::Turn, 0.0),
         copies("duplicate"),
@@ -280,6 +328,9 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
     ];
     all.map(Arc::new).into()
 });
+
+/// While a corner or an edge is pulled: it goes alone. Tapped it stays so, held it does until it is let go of.
+pub const ALONE: &str = "G";
 
 /// The tool of this id: for most, the command it gives. None when a hand can't use it.
 pub fn tool(id: &str) -> Option<Arc<Tool>> {

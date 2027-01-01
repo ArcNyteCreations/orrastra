@@ -214,7 +214,7 @@ fn solid_options_change_the_view() {
             if (most > row[500 * 4].max(row[660 * 4]).saturating_add(20)) == lighter {
                 return camera.save(s, if lighter { "solid cavity" } else { "solid usual" });
             }
-            assert!(began.elapsed().as_secs() < 60, "{lighter} never comes");
+            assert!(began.elapsed() < stage::PATIENCE, "{lighter} never comes");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     };
@@ -501,7 +501,7 @@ fn a_heavy_view_does_not_flicker_while_the_hand_goes_on() {
     };
     let began = Instant::now();
     while !has_all(&mut s) {
-        assert!(began.elapsed() < Duration::from_secs(60), "the shape never came");
+        assert!(began.elapsed() < stage::PATIENCE, "the shape never came");
         std::thread::sleep(Duration::from_millis(5));
     }
     let (picture, size) = (s.step(vec![]), s.size);
@@ -546,7 +546,8 @@ fn smooth_edges_wait_for_a_hand_that_types() {
         camera.take(&mut s);
         !late(&camera)
     } {
-        assert!(began.elapsed() < Duration::from_secs(60), "it never has all pixels");
+        // the driver makes the programs of the view first, 50 seconds on a slow machine with other tests beside
+        assert!(began.elapsed() < stage::PATIENCE, "it never has all pixels");
         std::thread::sleep(Duration::from_millis(30)); // the engine draws on the same processor here
     }
     for _ in 0..3 {

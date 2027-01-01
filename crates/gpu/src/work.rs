@@ -234,8 +234,12 @@ pub struct Work<'a> {
 
 impl Work<'_> {
     /// How long the parts of an earlier turn took on the card, in milliseconds, by the names given to [`Work::part`].
+    /// Nothing in a turn that goes on after [`Work::keep`]: they were given when it began, and would count twice.
     pub fn times(&self) -> &[(&'static str, f32)] {
-        &self.turn.times
+        match self.turn.kept {
+            0 => &self.turn.times,
+            _ => &[],
+        }
     }
 
     /// Everything from here to the next part is timed under this name.

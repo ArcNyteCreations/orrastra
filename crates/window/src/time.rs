@@ -274,6 +274,7 @@ impl Inside {
             stops: true,
             mixed: false,
             off: None,
+            edge: None,
             says: None,
             name: None,
             along: &[],
@@ -522,6 +523,7 @@ impl Inside {
                     | Kind::Collection
                     | Kind::Parts
                     | Kind::Strokes
+                    | Kind::Cage
                     | Kind::Made
             )
         {

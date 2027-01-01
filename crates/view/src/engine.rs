@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use orrastra_color::Colors;
-use orrastra_field::{Gauge, Shape, Written};
+use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
@@ -18,13 +18,13 @@ use orrastra_scene::{Matrix, Name, Scene};
 
 use crate::coats::Coats;
 use crate::columns::{self, Known};
-use crate::laid::{Laid, NotLaid};
+use crate::laid::{Laid, NotLaid, is_too_much};
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
 use crate::moved::shapes::Became;
 use crate::moved::{self, Moved};
 use crate::parts::{self, Bodies, MM, Parts, Source};
-use crate::surfaces::{Surface, Surfaces};
+use crate::surfaces::Surfaces;
 use crate::viewer::Eye;
 
 /// What the engine needs to draw a view.
@@ -242,7 +242,7 @@ impl Parts {
                         drawn,
                     };
                     match all.moved_shape(shape, own, &mut of, bench)? {
-                        None => all.laid_shape(shape)?,
+                        None => all.laid_shape(shape, &own.too_much, bench)?,
                         moved => moved,
                     }
                 }
@@ -270,16 +270,14 @@ impl Parts {
                     object: id,
                 }));
             }
-            for i in &own.meshes {
-                let placed = &part.shape.bodies[*i];
+            let Source::Geometry(geometry) = &part.shape.from else {
+                continue;
+            };
+            for placed in &part.shape.bodies {
                 let parts::Look::Levels(levels, inner) = &placed.look else {
                     continue;
                 };
                 let place = inner.as_ref().map_or(part.place, |inner| part.place.of(inner));
-                let geometry = match &part.shape.from {
-                    Source::Geometry(geometry) => Some(geometry),
-                    Source::Shape(_) => None,
-                };
                 let mut of = MadeOf {
                     materials: &mut materials,
                     scene,
@@ -287,7 +285,7 @@ impl Parts {
                     said: placed.made_of.as_deref(),
                     drawn,
                 };
-                all.geometry(levels, geometry, &place, id, &mut of, bench)?;
+                all.geometry(levels, Some(geometry), &place, id, &mut of, bench)?;
             }
         }
         let subject = Subject {
@@ -377,11 +375,12 @@ fn lamp(light: &Light, frame: &Matrix) -> Lamp {
     }
 }
 
-/// What the engine draws of a shape or a geometry.
+/// What the engine draws of a shape.
 pub(crate) struct Drawn {
+    /// None where something is too much.
     recipes: Recipes,
-    /// Which of [`Bodies::bodies`] it draws as the mesh that the view has: geometry, and what of a shape it has no steps for.
-    meshes: Vec<usize>,
+    /// What in it has more steps than a card gets through. It is drawn from tiles.
+    too_much: Vec<Arc<Shape>>,
 }
 
 impl Subjects {
@@ -395,32 +394,22 @@ impl Drawn {
     /// A shape without any mesh. None when the engine has no steps for a part of it.
     pub(crate) fn by_steps(gauge: &Gauge) -> Option<Drawn> {
         let (recipes, is_all) = Form::all_in(gauge);
-        let meshes = vec![];
-        is_all.then_some(Drawn { recipes, meshes })
+        let too_much = vec![];
+        is_all.then_some(Drawn { recipes, too_much })
     }
 }
 
 impl Bodies {
     fn drawn(&self) -> &Drawn {
         self.drawn.get_or_init(|| {
-            let meshes = self.bodies.iter().enumerate();
-            let Source::Shape(shape) = &self.from else {
-                return Drawn {
-                    recipes: vec![],
-                    meshes: meshes.map(|(i, _)| i).collect(),
-                };
+            let surfaces = self.bodies.iter().filter_map(|placed| placed.surface());
+            let too_much = surfaces.filter(|surface| is_too_much(&surface.gauge));
+            let too_much: Vec<_> = too_much.map(|surface| surface.shape.clone()).collect();
+            let recipes = match &self.from {
+                Source::Shape(shape) if too_much.is_empty() => Form::all_of(shape),
+                _ => vec![],
             };
-            let needed = |surface: &Surface| !Written::all(&surface.gauge).1.is_empty();
-            let needed: Vec<(usize, &Surface)> = meshes
-                .filter_map(|(i, placed)| Some((i, placed.surface()?)))
-                .filter(|(_, surface)| needed(surface))
-                .collect();
-            // one mesh can stand for all of it: then no part of it is there a second time
-            let all = needed.iter().any(|(_, surface)| Arc::ptr_eq(&surface.shape, shape));
-            Drawn {
-                recipes: if all { vec![] } else { Form::all_of(shape) },
-                meshes: needed.into_iter().map(|(i, _)| i).collect(),
-            }
+            Drawn { recipes, too_much }
         })
     }
 }
@@ -452,6 +441,9 @@ struct Gathered {
 /// Forms of a shape, each with where it stands in the shape's space.
 pub(crate) type Recipes = Vec<(Arc<Form>, Vec<Rows>)>;
 
+/// A shape, held so that no other can lie there, and what is drawn of it with its tiles. None: it needs none.
+type LaidShape = (Arc<Shape>, Option<Arc<Recipes>>);
+
 /// A shape, and what it is once moved. Else it stays as it was, and whether that is because it is too thin.
 type MovedShape = (Arc<Shape>, Result<Arc<Recipes>, bool>);
 
@@ -470,8 +462,8 @@ struct Geometries {
     moved: Vec<Known>,
     /// Shapes that were moved: by where the shape lies, and how each of its parts moves.
     shapes: HashMap<(usize, Vec<Option<Known>>), MovedShape>,
-    /// Shapes with tiles over their smooth surfaces, by where the shape lies. None: it has no such surface.
-    laid: HashMap<usize, (Arc<Shape>, Option<Arc<Recipes>>)>,
+    /// Shapes with tiles, by where the shape lies, and whether the view doesn't follow light. None: it needs none.
+    laid: HashMap<(usize, bool), LaidShape>,
 }
 
 /// What a geometry is made of: its object's material, if that names one, or else what its faces say.
@@ -576,8 +568,15 @@ impl Gathered {
             Kind::Recipe(written) => Some(written.made_of.as_deref()),
             _ => None,
         });
+        let unknown = (!own.too_much.is_empty()).then(|| Gauge::new(shape));
+        let unknown = unknown
+            .iter()
+            .flat_map(|gauge| gauge.materials())
+            .map(|of| Some(of.name.as_str()));
+        let all = (!own.too_much.is_empty()).then_some(None);
         if !said
-            .into_iter()
+            .chain(unknown)
+            .chain(all)
             .any(|said| of.materials.moves(of.scene, of.object, said).is_some())
         {
             return Ok(None);
@@ -594,7 +593,12 @@ impl Gathered {
             Some(held) => held.clone(),
             None => {
                 let ways = key.1.iter().map(|way| way.as_ref().map(|known| known.1.clone()));
-                let moved = match moved::shapes::moved(shape, &gauge, ways.collect(), bench)? {
+                let ways = ways.collect();
+                let became = match own.too_much.is_empty() {
+                    true => moved::shapes::moved(shape, &gauge, ways, bench)?,
+                    false => moved::shapes::alone(shape, &gauge, ways, bench)?.map_or(Became::Same, Became::Moved),
+                };
+                let moved = match became {
                     Became::Moved(moved) => Ok(Arc::new(Form::all_of(&moved))),
                     Became::Same => Err(false),
                     Became::TooThin => Err(true),
@@ -613,14 +617,27 @@ impl Gathered {
         Ok(recipes.ok())
     }
 
-    /// What is drawn of a shape with the tiles of its smooth surfaces. None: it has none, or the view follows light. Fails with [`NotLaid`].
-    fn laid_shape(&mut self, shape: &Arc<Shape>) -> Result<Option<Arc<Recipes>>> {
-        let Some(laid) = &self.laid else { return Ok(None) };
-        let key = Arc::as_ptr(shape).addr();
+    /// What is drawn of a shape that needs tiles, for its smooth surfaces where the view doesn't follow light, or as some of it is too much.
+    /// None: it needs none. Fails with [`NotLaid`].
+    fn laid_shape(
+        &mut self,
+        shape: &Arc<Shape>,
+        too_much: &[Arc<Shape>],
+        bench: &Bench,
+    ) -> Result<Option<Arc<Recipes>>> {
+        if self.laid.is_none() && too_much.is_empty() {
+            return Ok(None);
+        }
+        let key = (Arc::as_ptr(shape).addr(), self.laid.is_some());
         let known = self.geometries.laid.get(&key).or_else(|| self.old.laid.get(&key));
         let held = match known {
             Some(held) => held.clone(),
             None => {
+                let laid = match &self.laid {
+                    Some(laid) if laid.has(too_much) => laid.clone(),
+                    Some(_) => return Err(NotLaid.into()),
+                    None => Arc::new(Laid::exact(too_much, bench)?),
+                };
                 let recipes = laid.shape(shape)?.map(|made| Arc::new(Form::all_of(&made)));
                 (shape.clone(), recipes)
             }

@@ -29,18 +29,6 @@ void paint(uint2 at : SV_DispatchThreadID)
     pictures[v.color][at] = color;
 }
 
-// Where a pixel sees something, from the eye.
-struct Place { float3 at, up; bool there; };
-
-Place place(Look* v, int2 at)
-{
-    at = clamp(at, int2(0), int2(v.size) - 1);
-    Seen s = v.seen[at.y * int(v.size.x) + at.x];
-    Ray r = ray(v, float2(at) + 0.5 + v.shift);
-    float3 up = unpack_way16(s.facing);
-    return { r.from + r.way * s.far, dot(up, r.way) > 0.0 ? -up : up, s.id != NONE && (s.step & WIRE) == 0 };
-}
-
 // How much a surface turns from one side of a pixel to the other: above 0 along an edge that stands out, below along a corner. What lies
 // behind something else is another surface, however near it is in the picture.
 float turning(Look* v, int2 at, float pixel)
@@ -61,14 +49,18 @@ float turning(Look* v, int2 at, float pixel)
     return all_ / 3.0;
 }
 
+// How wide a pixel is so far away.
+float pixel_at(Look* v, float far) { return 2.0 * v.spread / v.size.y * (v.flat_ != 0 ? 1.0 : max(far, 1.0e-6)); }
+
 static const uint PLACES = 16;
 
-// How much lies higher than the surface around a place, and how much lower, within the reach. A few places by chance: the pictures of a view
-// at rest each take others.
+// How much lies higher than the surface around a place, and how much lower, within the reach. Of 4 x 4 pixels each asks other places, and
+// `blended` takes their mean, so there is no grain. The pictures of a view at rest turn all of it.
 float2 around(Look* v, int2 at, Place here, float pixel)
 {
     float most = clamp(v.reach / pixel, 3.0, v.size.y / 6.0), reach = most * pixel;
-    float2 chance = frac(52.9829189 * frac(float2(dot(float2(at), float2(0.06711056, 0.00583715)), dot(float2(at), float2(0.00583715, 0.06711056)))) + v.shift);
+    uint one = (at.x & 3) + 4 * (at.y & 3);
+    float2 chance = frac((float2(one, (one * 7 + 3) & 15) + 0.5) / 16.0 + v.shift);
     float2 all_ = 0.0;
     for (uint i = 0; i < PLACES; i++)
     {
@@ -86,6 +78,33 @@ float2 around(Look* v, int2 at, Place here, float pixel)
     return all_ * float2(2.5, 1.6) / PLACES;
 }
 
+// What `around` finds, for each pixel.
+[shader("compute")] [numthreads(8, 8, 1)]
+void deepen(uint2 id : SV_DispatchThreadID)
+{
+    Look* v = told.look;
+    if (any(id >= uint2(v.size))) return;
+    Place here = place(v, int2(id));
+    float far = -dot(here.at, v.back);
+    float2 deep = here.there ? around(v, int2(id), here, pixel_at(v, far)) : 0.0;
+    uint2 whole = uint2(min(deep, 3.0) * 20000.0);
+    v.deep[id.y * uint(v.size.x) + id.x] = uint2(whole.x | whole.y << 16, asuint(here.there ? far : 1.0e30));
+}
+
+// The mean of the 4 x 4 pixels around one, as far as they lie on the same surface.
+float2 blended(Look* v, int2 at, Place here, float pixel)
+{
+    float far = -dot(here.at, v.back), most = 8.0 * pixel / max(abs(dot(here.up, v.back)), 0.1);
+    float3 all_ = 0.0;
+    for (int i = 0; i < 16; i++)
+    {
+        int2 to = clamp(at + int2(i & 3, i >> 2) - 2, int2(0), int2(v.size) - 1);
+        uint2 there = v.deep[to.y * int(v.size.x) + to.x];
+        if (abs(asfloat(there.y) - far) <= most) all_ += float3(float2(there.x & 0xffff, there.x >> 16) / 20000.0, 1.0);
+    }
+    return all_.xy / max(all_.z, 1.0);
+}
+
 // Edges that stand out lighter and corners darker, over what `paint` made.
 [shader("compute")] [numthreads(8, 8, 1)]
 void cavity(uint2 id : SV_DispatchThreadID)
@@ -95,9 +114,9 @@ void cavity(uint2 id : SV_DispatchThreadID)
     int2 at = int2(id);
     Place here = place(v, at);
     if (!here.there) return;
-    float pixel = 2.0 * v.spread / v.size.y * (v.flat_ != 0 ? 1.0 : max(-dot(here.at, v.back), 1.0e-6));
+    float pixel = pixel_at(v, -dot(here.at, v.back));
     float2 deep = 0.0;                       // corners, edges
-    if ((v.cavity & WORLD) != 0) deep = around(v, at, here, pixel);
+    if ((v.cavity & WORLD) != 0) deep = blended(v, at, here, pixel);
     if ((v.cavity & SCREEN) != 0)
     {
         float turns = turning(v, at, pixel);

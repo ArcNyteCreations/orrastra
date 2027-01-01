@@ -8,7 +8,7 @@ mod stage;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::command;
+use orrastra_core::{State, command};
 use orrastra_nodes::Time;
 use orrastra_scene::{How, Kind, Name, Scene, Value, Wire, kind};
 use orrastra_ui::accesskit::{Action, ActionData, ActionRequest, Role, TreeId};
@@ -1158,6 +1158,29 @@ fn objects_move_by_keys_and_by_each_other() {
     s.until(|n| n.undo.as_deref() == Some("Set Target"));
     assert_eq!(place(&mut s, &second), place(&mut s, &first));
     Camera::new(&s).save(&mut s, "constraint");
+    // the row of an object is dropped on it just as well
+    let target = |n: &State| {
+        let of = n.scene.objects().get(&second).unwrap();
+        of.constraints().next().unwrap().target().cloned()
+    };
+    let field = s.find("Target").unwrap().1;
+    s.click([field.right() + 12.0, field.middle()[1]]); // the x beside it
+    s.until(|n| target(n).is_none());
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let row = nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Cube") && n.role() == Role::TreeItem);
+    let row = row.and_then(|(_, n)| n.bounds()).unwrap();
+    s.drag(
+        [row.x0 as f32 + 60.0, (row.y0 + row.y1) as f32 / 2.0],
+        s.place("Target"),
+    );
+    s.until(|n| target(n).as_ref() == Some(&first));
+    assert_eq!(
+        s.now().active.as_ref(),
+        Some(&second),
+        "what shows its settings stays picked"
+    );
 
     // a view that looks through it goes where it goes
     s.go([600.0, 500.0]);
