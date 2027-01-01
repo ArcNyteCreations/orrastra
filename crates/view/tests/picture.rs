@@ -13,7 +13,7 @@ use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{HOLD, Parts, Region, Shown, Subjects, Surfaces, Viewer, reach, small};
+use orrastra_view::{HOLD, Parts, Region, Shown, Subjects, Surfaces, Tells, Viewer, reach, small};
 use stage::{PLACES, crowd, in_a_job, made, made_at, meshed, of, pixels, scene, seen, shape, wired};
 
 /// Draws a scene and gives the pixels.
@@ -1717,7 +1717,7 @@ fn nodes_say_how_a_material_looks() {
     assert_eq!(of("no picture").look, orrastra_render::Material::cannot().look, "pink");
 
     // formulas that are made once more are the same for the engine, and others are not
-    let views = [(Arc::default(), true)];
+    let views = [(Arc::default(), Tells::Lit)];
     let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
     let second = stage::next(&desk, &first, &parts, &scene, &results, &views);
     assert!(Arc::ptr_eq(

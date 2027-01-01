@@ -12,6 +12,7 @@ use orrastra_scene::{
 };
 
 use crate::coats::Coats;
+use crate::engine::Tells;
 use crate::moved::Moves;
 use crate::paint;
 use crate::parts::Source;
@@ -68,13 +69,14 @@ pub(crate) struct Materials<'a> {
     made: Vec<Made>,
     /// None for a plain view, where a material is no more than its one color: see [`plain_color`].
     results: Option<&'a Results>,
+    tells: &'a Tells,
     /// What a color is multiplied by so that the exposure of the scene leaves it as it is.
     gain: f64,
 }
 
 impl<'a> Materials<'a> {
     /// `coats`: what strokes are known to leave, `old_coats` the same of the last time.
-    pub fn new(results: Option<&'a Results>, coats: Coats, old_coats: &'a Coats) -> Materials<'a> {
+    pub fn new(results: Option<&'a Results>, coats: Coats, old_coats: &'a Coats, tells: &'a Tells) -> Materials<'a> {
         Materials {
             all: vec![],
             wrong: BTreeSet::new(),
@@ -86,6 +88,7 @@ impl<'a> Materials<'a> {
             old_coats,
             made: vec![],
             results,
+            tells,
             gain: results.map_or(1.0, |r| (-f64::from(r.scene.grade().exposure)).exp2()),
         }
     }
@@ -96,7 +99,23 @@ impl<'a> Materials<'a> {
         let (Some(results), Some(node)) = (self.results, object.and_then(|o| o.paint())) else {
             return Ok(());
         };
-        let layers = match layers(results, node) {
+        let (node, found) = match self.tells {
+            Tells::Mask(mask) => {
+                let scene = &results.scene;
+                if !scene.steps(node, usize::MAX).contains(mask) {
+                    return Ok(());
+                }
+                (
+                    mask,
+                    given(results, mask, "mask").map(|data| match data {
+                        Some(Data::Value(f)) => Some(Layers::of_mask(f)),
+                        _ => None,
+                    }),
+                )
+            }
+            _ => (node, layers(results, node).map(Option::<&Layers>::cloned)),
+        };
+        let layers = match found {
             Ok(Some(layers)) => layers,
             Ok(None) => return Ok(()),
             Err(why) => {
@@ -228,12 +247,17 @@ impl<'a> Materials<'a> {
         let paint = of.1.as_ref().and_then(|worn| self.paints.get(worn)?.as_ref());
         let name = kept.label().map_or("A material", |l| l).to_owned();
         let mut told = BTreeSet::new();
+        let tells = self.tells;
         let mut painted = |bare: Material| {
-            let painted = paint.map(|layers| {
-                let mut made = bare.clone();
-                paint::put_on(&mut made, layers);
-                made
-            });
+            let painted = match tells {
+                Tells::Channel(channel) => Some(paint::alone(&bare, paint, *channel)),
+                Tells::Mask(_) => Some(paint.map_or_else(|| Material::plain([0.0; 3]), paint::mask)),
+                Tells::Plain | Tells::Lit => paint.map(|layers| {
+                    let mut made = bare.clone();
+                    paint::put_on(&mut made, layers);
+                    made
+                }),
+            };
             let too_much = painted.as_ref().and_then(Material::wrong);
             let too_much = too_much.filter(|_| bare.wrong().is_none());
             let made = painted.filter(|_| too_much.is_none()).unwrap_or(bare);

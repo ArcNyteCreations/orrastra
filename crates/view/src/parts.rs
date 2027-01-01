@@ -16,7 +16,7 @@ use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, never_a_shape, plac
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::Body;
-use crate::engine::{Drawn, Subjects};
+use crate::engine::{Drawn, Subjects, Tells};
 use crate::making::{Making, What, plain, shorter};
 use crate::moves::Pose;
 use crate::ray::Ray;
@@ -648,7 +648,7 @@ impl Parts {
         surfaces: &Surfaces,
         bench: &Bench,
     ) -> Result<Parts> {
-        let views: Vec<_> = views.iter().map(|hidden| (hidden.clone(), false)).collect();
+        let views: Vec<_> = views.iter().map(|hidden| (hidden.clone(), Tells::Plain)).collect();
         let next = self
             .plain
             .next(&self, scene, &Results::default(), &views, surfaces, bench)?;

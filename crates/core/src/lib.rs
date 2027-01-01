@@ -83,8 +83,8 @@ pub use folders::Folders;
 pub use home::{Home, Recent};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
-    Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Pie, Seen, Shading, Task,
-    Through, View, Ways,
+    Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie, Seen, Shading, Task,
+    Through, View, Ways, shown_mask,
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};

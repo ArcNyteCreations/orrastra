@@ -420,6 +420,8 @@ impl Inside {
         if gives_up {
             if drawing {
                 self.drop_stroke();
+            } else if !ui.pressed(Button::Right) && self.look.view().only.is_some() {
+                self.look.view_mut().show_only(None);
             } else if !ui.pressed(Button::Right) {
                 self.look.tool = None;
                 ui.again(0.0);

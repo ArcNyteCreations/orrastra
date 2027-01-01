@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Paint over what an object is made of, for the picture engine.
 
-use orrastra_geometry::{Formula, ValueKind};
+use orrastra_geometry::{Formula, MathTwo, ValueKind};
 use orrastra_nodes::{CHANNELS, Layers};
-use orrastra_render::{Look, Material, NITS, Slot};
+use orrastra_render::{Look, Material, Mixture, NITS, Slot};
 
 use crate::materials::set_all;
 
@@ -25,17 +25,7 @@ pub(crate) fn put_on(made: &mut Material, paint: &Layers) {
         mixture.parts.iter_mut().for_each(|part| put_on(&mut part.of, paint));
         return;
     }
-    let bare = Layers::bare();
-    let look = CHANNELS.map(|channel| match under(&made.look, channel) {
-        Some(under) => read(made, &under) * (1.0 / under.times),
-        None => {
-            let own = bare.iter().find(|(name, _)| *name == channel);
-            let own = own.expect("the look has all the others").1.clone();
-            slot_of_way(channel)
-                .and_then(|slot| given(made, slot, 3))
-                .unwrap_or(own)
-        }
-    });
+    let look = has(made);
     let which = usize::from(matches!(made.look, Look::OpenPbr(_)));
     let mut set: Vec<(&str, Formula)> = vec![];
     for (channel, f) in CHANNELS.into_iter().zip(paint.drawn(&look)) {
@@ -60,6 +50,69 @@ pub(crate) fn put_on(made: &mut Material, paint: &Layers) {
     }
     let set: Vec<(&str, &Formula)> = set.iter().map(|(name, f)| (*name, f)).collect();
     set_all(made, &set);
+}
+
+/// What a material has for each of [`CHANNELS`].
+fn has(made: &Material) -> [Formula; CHANNELS.len()] {
+    let bare = Layers::bare();
+    CHANNELS.map(|channel| match under(&made.look, channel) {
+        Some(under) => read(made, &under) * (1.0 / under.times),
+        None => {
+            let own = bare.iter().find(|(name, _)| *name == channel);
+            let own = own.expect("the look has all the others").1.clone();
+            slot_of_way(channel)
+                .and_then(|slot| given(made, slot, 3))
+                .unwrap_or(own)
+        }
+    })
+}
+
+/// One channel alone, without light, as a color to be shown as it is: of a mixture what its parts have there together. What is one
+/// number is as gray as it, height is middle gray where nothing is painted and white 5 mm farther out.
+pub(crate) fn alone(made: &Material, paint: Option<&Layers>, channel: usize) -> Material {
+    fn value(made: &Material, paint: Option<&Layers>, channel: usize) -> Formula {
+        if let Some(mixture) = &made.mixture {
+            let parts = mixture.parts.iter();
+            let parts = parts.map(|part| value(&part.of, paint, channel) * &part.much);
+            return parts.reduce(|a, b| a + b).unwrap_or(0.0.into());
+        }
+        let look = has(made);
+        let painted = paint.and_then(|paint| paint.over(&look)[channel].clone());
+        painted.unwrap_or_else(|| look[channel].clone())
+    }
+    let value = value(made, paint, channel);
+    let value = match CHANNELS[channel] {
+        "albedo" | "emission" => value,
+        "normal" | "tangent" => as_written(&(value * 0.5 + 0.5)),
+        "height" => as_written(&(value * 0.1 + 0.5)),
+        _ => as_written(&value),
+    };
+    glows(value)
+}
+
+/// A mask alone, the same way.
+pub(crate) fn mask(layers: &Layers) -> Material {
+    let [white, ..] = layers.over(&has(&Material::plain([0.0; 3])));
+    glows(as_written(&white.unwrap_or(0.0.into())))
+}
+
+/// Half is as bright as half is in a picture, and not half the light.
+fn as_written(value: &Formula) -> Formula {
+    let one = |x: &Formula| x.max(0.0).with(MathTwo::Power, 2.2);
+    match value.size() {
+        3 => Formula::join(value.picks::<3>().each_ref().map(one)),
+        _ => one(value),
+    }
+}
+
+fn glows(color: Formula) -> Material {
+    let mut made = Material::plain([0.0; 3]);
+    made.mixture = Some(Mixture {
+        parts: vec![],
+        open: None,
+        glow: Some(color.sized(3)),
+    });
+    made
 }
 
 fn slot_of_way(channel: &str) -> Option<Slot> {
