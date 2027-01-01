@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use orrastra_core::{Camera, Target, Targets};
+use orrastra_core::{Camera, Target, Targets, Tip, TipSpot};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Twin};
 use orrastra_scene::{Matrix, Name, V3, flipped, minus, unit};
 
@@ -26,6 +26,8 @@ pub struct Landing {
     /// The way of the edge there. Of a face one that lies in it.
     pub along: Option<V3>,
     pub object: Option<Name>,
+    /// How a ruler holds on to it, when it is on a shape.
+    pub tip: Option<Box<Tip>>,
     /// Where the target itself is, when only its place in the work plane counts.
     pub beside: Option<V3>,
     /// What it is in words, when the target alone doesn't say it.
@@ -42,6 +44,7 @@ impl Landing {
             object: None,
             beside: None,
             says: None,
+            tip: None,
         }
     }
 
@@ -137,14 +140,22 @@ impl Search<'_> {
             )
         };
         let mut found = Found::default();
-        let land = |target, at: V3, out: Option<V3>, along: Option<V3>| Landing {
-            out,
-            along,
-            object: Some(object.clone()),
-            ..Landing::new(target, place.point(at))
-        };
         let mut edges = 0;
         for one in &seen {
+            let land = |target, at: V3, out: Option<V3>, along: Option<V3>| {
+                let spot = match target {
+                    Target::Middle | Target::FaceMiddle => TipSpot::Middle,
+                    Target::Center => TipSpot::Center,
+                    _ => TipSpot::Here,
+                };
+                Landing {
+                    out,
+                    along,
+                    object: Some(object.clone()),
+                    tip: (target != Target::Square).then(|| Box::new(Tip::of(object, one, spot, at))),
+                    ..Landing::new(target, place.point(at))
+                }
+            };
             let out = out_of(one);
             match one.handle.kind {
                 HandleKind::Point => found.near.push(land(Target::Point, one.at, out, world(one.axes[0]))),

@@ -162,6 +162,11 @@ wrong way costs a reader more than no name at all.
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |
+| ruler, `core::Ruler` | What a person measures between two places. It stays in the scene (`rulers`) | `nodes::Measure`: numbers of a shape, for formulas |
+| tip, `core::Tip` | A place a ruler holds on to: its start, end or corner. A part of a shape by its handle, or a place | |
+| reading, `core::Reading` | What a ruler says now: a length, a radius or an angle, and from where to where | |
+| bearing, `field::Bearing` | What a handle is without its ends: a place, a line, a plane or the middle line of a round wall | |
+| standpoint, `core::Standpoint` | An object as it is now, for a tip to be held against | |
 | route | One way from a finished shape down to a solid in it | The way to a file |
 | eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |

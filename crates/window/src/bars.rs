@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use orrastra_core::{
-    Aim, Axes, Base, CURSOR, Command, Editor, Look, Opens, Pie, Pivot, Run, SHAPE, Shading, Target, Ways, command,
-    commands, of_lights, plain_name,
+    Aim, Axes, Base, CURSOR, Command, Editor, Look, MEASURE, Opens, Pie, Pivot, Run, SHAPE, Shading, Target, Ways,
+    command, commands, of_lights, plain_name,
 };
 use orrastra_field::HandleKind;
 use orrastra_tools::TRANSFORM;
@@ -33,6 +33,7 @@ fn icon(name: &str) -> &'static str {
         "select" => "restrict_select_off",
         "vertexsel" => "vertexsel",
         "cursor" => "cursor",
+        "measure" => "measure",
         "cut" => "select_subtract",
         "cutter" => "mod_boolean",
         "join" => "select_extend",
@@ -56,6 +57,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "shape_points" => look.only == Some(HandleKind::Point),
         "shape_edges" => look.only == Some(HandleKind::Edge),
         "shape_faces" => look.only == Some(HandleKind::Face),
+        "tool_measure" => look.tool == Some(MEASURE),
         "tool_cut" => look.tool.is_some_and(is_cutter),
         _ if let Some(tool) = id.strip_prefix("tool_").filter(|t| is_cutter(t)) => look.tool == Some(tool),
         "tool_cursor" => look.tool == Some(CURSOR),
@@ -730,6 +732,7 @@ impl Inside {
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
         let picking = picking
+            .or_else(|| self.measures_says())
             .or_else(|| self.places_says())
             .or_else(|| self.cut_says())
             .or_else(|| self.grab_says());

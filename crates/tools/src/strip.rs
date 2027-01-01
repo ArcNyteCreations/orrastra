@@ -95,7 +95,7 @@ impl Control {
 
 /// Whether an input holds what nodes and constraints are told by in a script. Nobody types these.
 fn is_inner(input: &Setting) -> bool {
-    const INNER: [&str; 10] = [
+    const INNER: [&str; 11] = [
         "type",
         "group",
         "input",
@@ -106,6 +106,7 @@ fn is_inner(input: &Setting) -> bool {
         "constraint",
         "at",
         "rect",
+        "ruler",
     ];
     matches!(input.kind, Kind::Text) && INNER.contains(&&*input.id)
 }

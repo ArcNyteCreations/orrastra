@@ -28,8 +28,8 @@ pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
-    Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Reached,
-    Sight, Standing, Twin, Unbeveled,
+    Bearing, Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint,
+    Reached, Sight, Standing, Twin, Unbeveled,
 };
 pub use hang::{Stand, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
