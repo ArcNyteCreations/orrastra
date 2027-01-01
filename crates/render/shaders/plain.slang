@@ -23,7 +23,7 @@ static const uint NO_UP = 0x80008000;
 
 public bool is_plain(uint kind) { return kind >= TRIANGLES && kind <= BALLS; }
 
-bool is_wire(uint kind) { return kind == LINES || kind == DOTS; }
+public bool is_wire(uint kind) { return kind == LINES || kind == DOTS; }
 
 // A ray in the form's own space, counted from where it comes into the box around it, which is so much wider each way.
 struct Entered

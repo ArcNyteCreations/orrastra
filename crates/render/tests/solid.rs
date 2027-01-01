@@ -14,8 +14,8 @@ use orrastra_field::{Gauge, Shape, ShapeKind};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
 use orrastra_render::{
-    Given, Lamp, LampKind, Limits, Looks, Pane, Part, Plainly, Projection, Renderer, Seen, Subject, Tracer, View,
-    Wanted,
+    Form, Given, Kind, Lamp, LampKind, Limits, Looks, Pane, Part, Plainly, Point, Projection, Renderer, Seen, Subject,
+    Tracer, View, Wanted,
 };
 
 use exact::Exact;
@@ -116,6 +116,24 @@ fn every_pixel_sees_what_is_there() {
             );
         }
     }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// A ball has shade in a plain view. Once it was drawn as lines are, in one pale color.
+#[test]
+fn a_ball_is_round_in_a_plain_view() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let size = [60, 40];
+    let mut pane = Pane::new(&card, size).unwrap();
+    let (mut subject, view) = trials::yard();
+    let ball = Form::plain(Kind::Balls, &[Point::ball([0.0; 3], 300.0)], &[[0]]);
+    subject.forms[1] = Arc::new(ball.unwrap().unwrap());
+    tracer.see(&mut pane, &Arc::new(subject), &view, None).unwrap();
+    let seen = tracer.seen(&pane).unwrap();
+    let balls: Vec<_> = seen.iter().filter(|s| s.id != NOTHING && s.id != 0).collect();
+    assert!(balls.len() > 50, "{}", balls.len());
+    assert!(balls.iter().all(|s| s.step & 1 << 31 == 0), "`WIRE` in studio.slang");
     assert_eq!(card.mistakes(), 0);
 }
 

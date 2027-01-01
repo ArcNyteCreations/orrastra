@@ -289,7 +289,7 @@ impl Scene {
         self.materials_in(self.nodes().iter().map(|(_, node)| &**node))
     }
 
-    /// Those that the settings of these nodes name.
+    /// Those that the settings of these nodes name, and of the nodes inside them.
     pub(crate) fn materials_in<'a>(&self, nodes: impl Iterator<Item = &'a Node>) -> BTreeSet<Name> {
         let mut by_word: HashMap<&str, Vec<&Name>> = HashMap::new();
         for (id, material) in self.materials().iter() {
@@ -301,10 +301,33 @@ impl Scene {
         if by_word.is_empty() {
             return BTreeSet::new();
         }
-        let settings = nodes.filter_map(|n| n.all().map("params"));
-        let words = settings.flat_map(|all| all.iter().filter_map(|(_, v)| v.text()));
-        let found = words.filter_map(|w| by_word.get(w.trim()));
-        found.flatten().map(|id| (*id).clone()).collect()
+        let mut all = BTreeSet::new();
+        let mut look = |node: &Node| {
+            // what an attribute is called is no material, and nor is a choice, but for what a shape is made of
+            let kind = self.kind(node);
+            let can = |id: &str| {
+                let is_text = |s: &Setting| matches!(s.kind, Kind::Text);
+                id == "material" || *id != *"name" && kind.and_then(|k| k.setting(id)).is_none_or(is_text)
+            };
+            let settings = node.all().map("params").into_iter().flat_map(Map::iter);
+            let words = settings.filter(|(id, _)| can(id)).filter_map(|(_, v)| v.text());
+            let found = words.filter_map(|w| by_word.get(w.trim()));
+            all.extend(found.flatten().map(|id| (*id).clone()));
+        };
+        let (mut inside, mut seen) = (vec![], HashSet::new());
+        for node in nodes {
+            look(node);
+            inside.extend(self.asset(node));
+        }
+        while let Some(asset) = inside.pop() {
+            if seen.insert(std::ptr::from_ref(asset)) {
+                for (_, node) in &asset.nodes {
+                    look(node);
+                    inside.extend(self.asset(node));
+                }
+            }
+        }
+        all
     }
 
     /// The material of all objects that name none.

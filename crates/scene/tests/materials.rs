@@ -314,3 +314,87 @@ fn keys_tell_materials_apart() {
         assert_eq!(into.materials().iter().count(), many, "{to}");
     }
 }
+
+/// A node made of nodes names a material as one beside it does: the material is in use, comes along with a piece, and goes by another
+/// name there when that one is taken. So does the text that an attribute called "material" gets.
+#[test]
+fn what_nodes_name_comes_along() {
+    let scene = |stuff: &str, nodes: &str, more: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {NODES}, "links": [], "objects": {"a": {"node": "r"}}, "default_material": "d" MORE,
+            "materials": {"m": {"label": "Paint", "made_of": {"stuff": "STUFF"}}, "d": {"made_of": {"stuff": "STUFF"}}}}}"#;
+        Scene::read(
+            &text
+                .replace("STUFF", stuff)
+                .replace("NODES", nodes)
+                .replace("MORE", more),
+        )
+        .unwrap()
+    };
+    let asset = |id: &str, node: &str, shown: &str| {
+        let text = r#""asset.ID": {"1": {"type": "asset.ID", "version": 1, "label": "ID", "inputs": [], "params": [SHOWN],
+            "outputs": [{"name": "geometry", "type": "geometry", "node": "x", "socket": "geometry"}],
+            "graph": {"nodes": {"x": NODE}, "links": []}}}"#;
+        text.replace("ID", id).replace("NODE", node).replace("SHOWN", shown)
+    };
+    let names = r#"{"type": "attribute_create", "params": {"name": "material", "element": "prim", "type": "string", "text": "Paint"}}"#;
+    let red = asset("red", names, r#"{"name": "paint", "target": "x.text"}"#);
+    let plain = asset(
+        "red",
+        &names.replace("Paint", "other"),
+        r#"{"name": "paint", "target": "x.text"}"#,
+    );
+    let around = asset("around", r#"{"type": "asset.red", "version": 1}"#, "");
+    for (what, node, theirs, ours) in [
+        ("beside", names, String::new(), String::new()),
+        (
+            "inside",
+            r#"{"type": "asset.around", "version": 1}"#,
+            format!("{red}, {around}"),
+            format!("{red}, {around}"),
+        ),
+        (
+            "shown",
+            r#"{"type": "asset.red", "version": 1, "params": {"paint": "Paint"}}"#,
+            plain.clone(),
+            plain,
+        ),
+    ] {
+        let all = |assets: &str| format!(r#", "assets": {{{assets}}}"#);
+        let from = scene("steel", &format!(r#""r": {node}"#), &all(&theirs));
+        assert!(from.unused_materials().is_empty(), "{what}");
+        let mut into = scene("copper", &format!(r#""r": {node}"#), &all(&ours));
+        let before = into.clone();
+        let came = into.take_in(&from.piece(&["a".into()], &[], &[]));
+        assert_eq!(
+            came.objects().get("a").unwrap().material(),
+            None,
+            "{what}: that would hide the faces"
+        );
+        let mut both = into.clone();
+        both.set_node("came", came.nodes().get("r").unwrap().as_ref().clone());
+        let both = both.with_assets_opened().unwrap_or(both);
+        for (id, stuff) in [("r", "copper"), ("came", "steel")] {
+            let node = both.steps(&id.into(), 9).pop().unwrap();
+            let said = both
+                .nodes()
+                .get(&node)
+                .unwrap()
+                .setting("text")
+                .unwrap()
+                .text()
+                .unwrap();
+            assert_eq!(
+                both.material_said(said).unwrap().1.stuff().unwrap().id,
+                stuff,
+                "{what}: {id}"
+            );
+        }
+        for (kind, versions) in before.graph_part("assets").into_iter().flat_map(|all| all.iter()) {
+            assert_eq!(into.graph_part("assets").unwrap().get(kind), Some(versions), "{what}");
+        }
+    }
+    // the name of an attribute is no material
+    let other = r#""r": {"type": "attribute_create", "params": {"name": "Paint", "type": "string", "text": "x"}}"#;
+    assert_eq!(scene("steel", other, "").unused_materials(), ["m".into()]);
+}

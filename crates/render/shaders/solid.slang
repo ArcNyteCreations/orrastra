@@ -47,7 +47,7 @@ uint step_of(Met met)
 {
     Shapes* s = &told.subject.shapes;
     uint kind = s.forms[s.things[met.thing].form].kind;
-    return kind != RECIPE && kind != TRIANGLES ? WIRE : met.step;
+    return is_wire(kind) ? WIRE : met.step;
 }
 
 uint2 blocks() { return (told.size + SIDE - 1) / SIDE; }
