@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Nodes that make shapes. Most only add their step and work nothing out.
 
+mod arcs;
 mod between;
 mod curves;
 mod cut;
@@ -86,10 +87,13 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("extrude_faces", extrude::extrude)
     },
-    quick("move_faces", move_faces::moved),
+    NodeCode {
+        version: 3,
+        ..quick("move_faces", move_faces::moved)
+    },
     NodeCode {
         version: 1,
         ..quick("pattern", pattern::pattern)
@@ -205,7 +209,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     quick("field_nurbs_surface", surface),
     NodeCode {
-        version: 2,
+        version: 3,
         ..quick("field_offset", |call| {
             change(call, Change::Offset(call.number("amount")))
         })
@@ -223,20 +227,23 @@ pub(crate) const CODES: &[NodeCode] = &[
             Ok(vec![Data::Field(Shape::partly(bare, call.id()))])
         })
     },
-    long("field_parts", parts::parts),
+    NodeCode {
+        version: 3,
+        ..long("field_parts", parts::parts)
+    },
     NodeCode {
         sort: Sort::Whole(curves::lines_need),
         ..quick("field_profile", curves::profile)
     },
     quick("field_radial", radial),
     NodeCode {
-        version: 2,
+        version: 3,
         ..quick("field_shell", |call| {
             change(call, Change::Shell(call.number("thickness")))
         })
     },
     NodeCode {
-        version: 2,
+        version: 3,
         ..quick("field_shrinkwrap", |call| {
             let (of, onto) = (call.shape("field")?, call.shape("target")?);
             let thick = call.number("thickness");

@@ -106,7 +106,8 @@ pub struct Bevel {
     /// Along the edge. Closed, the last goes on to the first.
     pub stops: Vec<BevelStop>,
     pub ends: Option<[BevelEnd; 2]>,
-    /// So much farther past its walls than it has to be. An offset after it moves the walls, and it has to reach past them still.
+    /// So much farther past its walls than it has to be. An offset after it moves the walls out, and by half of this
+    /// at the most it still takes off the edge between them.
     pub over: f64,
 }
 
@@ -603,9 +604,9 @@ pub(crate) fn value_and_done<T: Real>(rows: &[Row<T>], p: [T; 3]) -> (T, T) {
     let all = sharp[0].max(sharp[1]).max(sharp[2]).max(none - done);
     let all = all.max(over_round(before - over, done));
     // what the others beside it do farther along their own edges is theirs
-    let all = [(a, most[0]), (b, most[1])]
-        .into_iter()
-        .fold(all, |all, (w, most)| all.max(none - w.v.max(w.real) - most - over));
+    let all = [(a, most[0]), (b, most[1])].into_iter().fold(all, |all, (w, most)| {
+        all.max(none - w.v.max(w.real) - most - half * over)
+    });
     // far away it is enough to know how far it is at least
     (all.min(beside.max(none) + half * size).max(beside), done)
 }

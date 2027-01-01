@@ -251,6 +251,6 @@ public float bevel(float4* rows, float3 p, float deep)
     }
     float all = max(max(max(x, y), past), max(-done, over_round(sharp - over, done)));
     // what the others beside it do farther along their own edges is theirs
-    if (!closed) all = max(all, max(-max(a.v, a.real_) - deepest.x, -max(b.v, b.real_) - deepest.y) - over);
+    if (!closed) all = max(all, max(-max(a.v, a.real_) - deepest.x, -max(b.v, b.real_) - deepest.y) - 0.5 * over);
     return clamp(all, least, most);
 }
