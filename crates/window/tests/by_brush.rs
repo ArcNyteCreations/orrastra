@@ -268,9 +268,13 @@ fn a_pen_that_presses_less_does_less_and_its_other_end_digs() {
         s.drag(from, to);
         rest(&mut s, &[i + 1]);
     }
-    let [full, light, dug] = far(&mut s, &y.map(|y| [0.0, y, 1.0]))[..] else {
-        panic!()
-    };
+    let picture = s.step(vec![]);
+    let part = picture.shown().unwrap().parts.all[0].clone();
+    let gauge = Gauge::new(part.shape.shape().expect("a solid"));
+    let [full, light, dug] = y.map(|y| {
+        let above = part.back.point([0.0, y, 2.0]);
+        gauge.probe().hit(above, [0.0, 0.0, -1.0], 2.0).unwrap().far - 1.0
+    });
     assert!(
         full < 2.0 * light && light < -1e-4 && dug > 1e-3,
         "{full} {light} {dug}"
@@ -339,4 +343,104 @@ fn keys_change_the_brush() {
     assert_eq!(&**s.window.look().sculpts.name(), "Grab");
     s.until(|_| true);
     assert!(sculpts(&s).is_empty());
+}
+
+/// How large the mesh of each shape in the view is.
+fn meshes(s: &mut Stage) -> Vec<usize> {
+    let picture = s.step(vec![]);
+    let parts = &picture.shown().unwrap().parts;
+    let bodies = parts.all.iter().flat_map(|p| &p.shape.bodies);
+    bodies.filter_map(|b| Some(b.levels()?.patches.len())).collect()
+}
+
+fn until_meshed(s: &mut Stage, many: usize) {
+    let began = Instant::now();
+    while meshes(s).iter().filter(|m| **m > 0).count() < many {
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "a shape is missing in the view"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Draws until all plain views are the engine's.
+fn until_by_rays(s: &mut Stage, camera: &mut Camera) {
+    let began = Instant::now();
+    loop {
+        camera.take(s);
+        let picture = s.step(vec![]);
+        if picture.shown().unwrap().parts.is_by_rays() {
+            return;
+        }
+        assert!(began.elapsed() < Duration::from_secs(180), "the engine draws nothing");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A mesh of a whole object is too rough for a small brush: its stroke fell through the cells.
+#[test]
+fn a_small_brush_is_seen_while_it_draws() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    until_by_rays(&mut s, &mut camera);
+    s.window.look().sculpts.set("pixels", 12.0.into()).unwrap();
+    let [from, to] = [-0.1, 0.1].map(|x| at(&mut s, [x, 0.0, 1.0]));
+    s.go(from);
+    s.press();
+    s.go(to);
+    let began = Instant::now();
+    while far(&mut s, &[[0.0, 0.0, 1.0]])[0] > -1e-4 {
+        assert!(began.elapsed() < Duration::from_secs(20), "nothing is seen");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(meshes(&mut s), [0], "the engine draws it from its own distances");
+    s.release();
+    rest(&mut s, &[1]);
+    assert_eq!(meshes(&mut s), [0]);
+    // when the engine fails, say for want of memory, the older drawing takes over, and it can only draw meshes
+    let picture = s.step(vec![]);
+    let by_rays = &picture.shown().unwrap().parts.plain.by_rays;
+    by_rays.refused.store(true, std::sync::atomic::Ordering::Relaxed);
+    until_meshed(&mut s, 1);
+}
+
+/// What has no mesh stays in sight when something comes that the engine doesn't draw, and comes back soon after the card was lost.
+#[test]
+fn nothing_goes_out_of_sight_for_want_of_a_mesh() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    until_by_rays(&mut s, &mut camera);
+    let middle = at(&mut s, [0.0, 0.0, 1.0]);
+    s.go(middle);
+    s.press();
+    s.release();
+    rest(&mut s, &[1]);
+    assert_eq!(meshes(&mut s), [0]);
+    let front = at(&mut s, [0.4, -0.4, 1.0]);
+    let (x, y, wide) = (front[0] as usize, front[1] as usize, s.size[0] as usize);
+    let color = |all: &[u8]| -> [u8; 3] { std::array::from_fn(|k| all[4 * (y * wide + x) + k]) };
+    let of_cube = color(&camera.take(&mut s));
+    let is_there = |all: &[u8]| (0..3).all(|k| color(all)[k].abs_diff(of_cube[k]) < 16);
+
+    s.window
+        .desk()
+        .run("add_object", [("type", "field_nurbs_surface".into())]);
+    let began = Instant::now();
+    while meshes(&mut s).iter().filter(|m| **m > 0).count() < 2 {
+        assert!(is_there(&camera.take(&mut s)), "gone after {:?}", began.elapsed());
+        assert!(began.elapsed() < Duration::from_secs(60), "the meshes don't come");
+    }
+    assert!(is_there(&camera.take(&mut s)));
+    s.key("Ctrl+Z");
+    until_by_rays(&mut s, &mut camera);
+
+    let picture = s.step(vec![]);
+    let size = s.size;
+    camera.lose(&s, &picture, size);
+    let began = Instant::now();
+    while !is_there(&camera.take(&mut s)) {
+        assert!(began.elapsed() < Duration::from_secs(60), "it never comes back");
+    }
+    println!("back {:?} after the card was lost", began.elapsed());
 }

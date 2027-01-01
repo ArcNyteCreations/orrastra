@@ -2,6 +2,8 @@
 //! Pictures and light profiles from files.
 
 use std::f64::consts::{PI, TAU};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -45,6 +47,9 @@ pub(crate) fn typed(call: &Call, id: &str) -> Result<Option<PathBuf>> {
         _ => call.file(id).map(Some),
     }
 }
+
+trait Bytes: BufRead + Seek {}
+impl<T: BufRead + Seek> Bytes for T {}
 
 const MOST_DOTS: u64 = 8192 * 8192;
 /// Bytes of a light profile. Real ones have some thousand.
@@ -152,6 +157,11 @@ fn ending(path: &Path) -> String {
 }
 
 pub(crate) fn read(bench: &Bench, path: &Path, space: Space) -> Result<Picture> {
+    read_inside(bench, path, "", space)
+}
+
+/// The same. `inside`: which one it is when the file is a model.
+fn read_inside(bench: &Bench, path: &Path, inside: &str, space: Space) -> Result<Picture> {
     let said = path.display();
     let ending = ending(path);
     if ending == "hdr" {
@@ -167,7 +177,17 @@ pub(crate) fn read(bench: &Bench, path: &Path, space: Space) -> Result<Picture> 
             _ => picture,
         });
     }
-    let open = || Ok::<_, anyhow::Error>(ImageReader::open(path)?.with_guessed_format()?);
+    let packed = match orrastra_exchange::is_model(path) {
+        true => Some(orrastra_exchange::picture(path, inside)?),
+        false => None,
+    };
+    let open = || -> Result<ImageReader<Box<dyn Bytes>>> {
+        let bytes: Box<dyn Bytes> = match &packed {
+            Some(packed) => Box::new(Cursor::new(packed.clone())),
+            None => Box::new(BufReader::new(File::open(path)?)),
+        };
+        Ok(ImageReader::new(bytes).with_guessed_format()?)
+    };
     let [wide, high] = match open()?.into_dimensions() {
         Ok((wide, high)) => [wide, high].map(u64::from),
         Err(why) => bail!(
@@ -266,7 +286,7 @@ fn picture(call: &Call) -> Result<Vec<Data>> {
     let (space, alpha) = (Space::of(call.word("holds")), Alpha::of(call.word("alpha")));
     let mut faint = false;
     let mut dots = |path: &Path| {
-        let picture = alpha.given(read(call.bench, path, space)?, path);
+        let picture = alpha.given(read_inside(call.bench, path, call.word("inside"), space)?, path);
         faint |= alpha.is_color() && picture.see_through();
         Ok::<_, anyhow::Error>(Arc::new(picture))
     };

@@ -136,9 +136,8 @@ impl Moved {
         }
     }
 
-    /// For a picture from `now` and another from `then`. What comes beside it still lacks the address of the first.
-    pub(crate) fn on_card(&self, now: &View, then: &View) -> (Vec<MoveOnCard>, MovedOnCard) {
-        let (from, to) = (now.middle(), then.middle());
+    /// For two pictures that are counted from these points. What comes beside it still lacks the address of the first.
+    pub(crate) fn on_card(&self, from: [f64; 3], to: [f64; 3]) -> (Vec<MoveOnCard>, MovedOnCard) {
         let one = |one: &Option<(Rows, u32)>| {
             let (way, id) = one.unwrap_or(([[0.0; 4]; 3], u32::MAX));
             MoveOnCard {
@@ -256,7 +255,8 @@ impl Finder {
                 && into.bytes() >= many(now.size) * 8,
             "there are no such pictures"
         );
-        let (moves, mut moved) = Moved::between(now.subject, then.subject).on_card(now.view, then.view);
+        let (moves, mut moved) =
+            Moved::between(now.subject, then.subject).on_card(now.view.middle(), then.view.middle());
         let moves = sent(&self.card, &mut self.turns, bytemuck::cast_slice(&moves))?;
         moved.all = moves.address();
         let of = |sight: &Sight| sight.view.on_card(sight.view.middle(), sight.size);
