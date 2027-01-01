@@ -40,6 +40,7 @@ pub struct Scene {
     pub(crate) actions: Table<Action>,
     pub(crate) materials: Table<Material>,
     of_group: Pairs, // finds the nodes of a group
+    of_type: Pairs,  // and those of a type
     // each finds objects: from their node, their parent, their label, their material
     of_node: Pairs,
     of_parent: Pairs,
@@ -50,7 +51,6 @@ pub struct Scene {
     // who uses an action
     acts: Pairs,
     node_acts: Pairs,
-    read_objects: Pairs, // the nodes that name other objects, by their type
     pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
     stamp: u64,          // see `stamp`
@@ -658,7 +658,7 @@ impl Scene {
 
     /// The nodes that read other objects by their ids.
     pub fn nodes_of_objects(&self) -> impl Iterator<Item = &Name> {
-        second(&self.read_objects, OF_OBJECTS)
+        self.nodes_typed(OF_OBJECTS)
     }
 
     /// Which settings of a node or an object change by themselves: with keys, or by an expression. `all` is what the file says
@@ -1006,23 +1006,17 @@ impl Scene {
         self.nodes.put(id, what);
     }
 
-    /// Writes down which group a node is about to be in and which action it is about to use, in place of those it has.
+    /// Writes down which type and group a node is about to have and which action it is about to use, in place of those it has.
     fn ends_for(&mut self, id: &str, new: Option<&Node>) {
-        let of = |n: &Node| {
-            let reads = (*n.kind == *OF_OBJECTS).then(|| Name::from(OF_OBJECTS));
-            (n.all.text(GROUP).cloned(), n.action().cloned(), reads)
-        };
+        let of = |n: &Node| [Some(n.kind.clone()), n.all.text(GROUP).cloned(), n.action().cloned()];
         let old = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
         let new = new.map(of).unwrap_or_default();
         if old == new {
             return;
         }
         let id = self.nodes.name(id).cloned().unwrap_or_else(|| id.into());
-        for (all, old, new) in [
-            (&mut self.of_group, old.0, new.0),
-            (&mut self.node_acts, old.1, new.1),
-            (&mut self.read_objects, old.2, new.2),
-        ] {
+        let all = [&mut self.of_type, &mut self.of_group, &mut self.node_acts];
+        for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new {
                 old.map(|old| all.remove_cow(&(old, id.clone())));
                 new.map(|new| all.insert_cow((new, id.clone()), ()));
@@ -1033,6 +1027,11 @@ impl Scene {
     /// The nodes that are in a group themselves, not in one inside it.
     pub fn nodes_of(&self, group: &str) -> impl Iterator<Item = &Name> {
         second(&self.of_group, group)
+    }
+
+    /// The nodes of this type.
+    pub fn nodes_typed(&self, kind: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_type, kind)
     }
 
     /// Writes keys down, or takes them away.

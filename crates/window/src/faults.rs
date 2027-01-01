@@ -142,7 +142,14 @@ impl Inside {
                 ui.over(r),
                 &format!("{}\n{}", setting.name, setting.help),
             );
-            if let Some(turn) = turned(ui, id.and(name), r, setting, Some(&(*limit).into()), &units) {
+            if let Some(turn) = turned(
+                ui,
+                id.and(name),
+                r,
+                setting,
+                Some(&(*limit).into()),
+                shown_unit(&units, &setting.unit),
+            ) {
                 *limit = turn.value.number().unwrap_or(*limit);
                 is_new = true;
             }

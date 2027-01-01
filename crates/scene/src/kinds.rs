@@ -186,8 +186,8 @@ impl Scene {
             "temperature" => {
                 driven.contains(&"use_temperature") || node.setting("use_temperature") == Some(&Value::Bool(true))
             }
-            "strength" | "angle" => of(&["sun"]),
-            "power" | "normalize" => of(&["point", "spot", "area"]),
+            "strength" | "strength_unit" | "angle" => of(&["sun"]),
+            "power" | "power_unit" | "normalize" => of(&["point", "spot", "area"]),
             "radius" => of(&["point", "spot"]),
             "spot_angle" | "spot_blend" => of(&["spot"]),
             "shape" | "size" | "spread" => of(&["area"]),
