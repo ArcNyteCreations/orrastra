@@ -54,6 +54,8 @@ type Ways = HashMap<[i8; 3], (f64, P3)>;
 
 struct Piece {
     spots: Vec<P3>,
+    /// Those of them that lie farthest out, a few dozen. Most ways between two pieces are ruled out by these alone.
+    tips: Vec<P3>,
     /// The box around them.
     ends: [P3; 2],
     ways: Vec<P3>,
@@ -131,6 +133,7 @@ fn found(gauge: &Arc<Gauge>, [low, high]: [P3; 2], cells: u32, bench: &Bench) ->
         let new = || {
             let piece = Piece {
                 spots: vec![],
+                tips: vec![],
                 ends: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
                 ways: vec![],
                 volume: 0.0,
@@ -167,6 +170,7 @@ fn found(gauge: &Arc<Gauge>, [low, high]: [P3; 2], cells: u32, bench: &Bench) ->
             ways.sort_by(|a, b| b.0.total_cmp(&a.0));
             piece.ways = ways.iter().take(WAYS).map(|w| w.1).collect();
             piece.ends = ends(&piece.spots);
+            piece.tips = tips(&piece.spots);
             piece
         })
         .collect();
@@ -196,6 +200,7 @@ fn spaces(
             Some(j) => {
                 let piece = pieces.remove(i);
                 pieces[j].spots.extend(piece.spots);
+                pieces[j].tips.extend(piece.tips);
                 pieces[j].ways.extend(piece.ways);
                 pieces[j].ends = ends(&pieces[j].spots);
                 caught += 1;
@@ -206,6 +211,7 @@ fn spaces(
     }
     let whole = 4.0 * long(sub(high, low));
     let rooms = |(i, piece): (usize, &Piece)| {
+        bench.job.check()?;
         let [low, high] = piece.ends;
         let (low, high) = (low.map(|x| x - cell / 2.0), high.map(|x| x + cell / 2.0));
         let within = Room {
@@ -243,10 +249,10 @@ fn spaces(
                 others.retain(|other| other.spots.iter().any(|p| dot(*p, way) < at));
             }
         }
-        Loose { within, without }
+        Ok(Loose { within, without })
     };
-    let made = pieces.iter().enumerate().skip(1).map(rooms).collect();
-    Ok((made, caught))
+    let made: Result<Vec<Loose>> = pieces.iter().enumerate().skip(1).map(rooms).collect();
+    Ok((made?, caught))
 }
 
 fn ends(spots: &[P3]) -> [P3; 2] {
@@ -257,6 +263,21 @@ fn ends(spots: &[P3]) -> [P3; 2] {
             std::array::from_fn(|k| high[k].max(p[k])),
         ]
     })
+}
+
+/// The spots that lie farthest out along the axes and everything halfway between them.
+fn tips(spots: &[P3]) -> Vec<P3> {
+    let ways = (0..27).map(|i| [i % 3, i / 3 % 3, i / 9].map(|x| f64::from(x) - 1.0));
+    let farthest = |way: P3| spots.iter().max_by(|a, b| dot(**a, way).total_cmp(&dot(**b, way)));
+    ways.filter(|way| *way != [0.0; 3])
+        .filter_map(farthest)
+        .copied()
+        .collect()
+}
+
+/// How far spots reach along a way.
+fn reach(spots: &[P3], way: P3) -> f64 {
+    spots.iter().map(|p| dot(*p, way)).fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// A plane between two pieces: its way out toward the second, and how far along that it is. None when they reach into each other.
@@ -276,7 +297,12 @@ fn apart(one: &Piece, other: &Piece) -> Option<(P3, f64)> {
     if best.is_none() {
         let ways = one.ways.iter().copied().chain(other.ways.iter().map(|w| w.map(|x| -x)));
         for way in ways {
-            let high = one.spots.iter().map(|p| dot(*p, way)).fold(f64::NEG_INFINITY, f64::max);
+            let back = way.map(|x| -x);
+            // all spots can only leave less room than the tips
+            if -reach(&other.tips, back) - reach(&one.tips, way) <= best.map_or(0.0, |b| b.0) {
+                continue;
+            }
+            let high = reach(&one.spots, way);
             let mut low = f64::INFINITY;
             for p in &other.spots {
                 low = low.min(dot(*p, way));

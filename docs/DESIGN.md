@@ -19,6 +19,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
+| `sculpt` | What a brush does to a shape, and what it leaves there | nodes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
@@ -120,6 +121,8 @@ can show one node, each with its own place and origin.
   (`window/mirror.rs`) and waits for X, Y or Z.
 - **In line and spread out** (`core/commands/lines.rs`) need the real ends of shapes, so they are worked out beside the scene like a drop and end
   in the same `put_down`. The view knows the ends (`FinishedShapes`, `window/drops.rs`). What hangs on an object counts as part of it.
+- **Face to face** (`core/commands/facing.rs`): two clicks (`Aim::Side`, `Aim::OtherSide`) give `lay_on` a spot, a way out and an edge of each side.
+  The second click is taken when the button is let go of: after the first try the thing that moved would lie under the pointer.
 - **Changes with a choice of whom:** *Only Places* (`only_places`) leaves turn and size of each object as they are, *Leave Children*
   (`only_parents`) works the children's `kept` out anew, so they stand still.
 - **Parting** (`core/commands/separate.rs`). *What Was Joined* goes down to the last join; each part gets its own copy of the steps above it.
@@ -163,6 +166,7 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **Layers** are matter with a thickness, from below to above. Each names another material, whose made of, look and finishes count (its own layers don't), and that may use another model than what lies below. `thickness` is in meters. `coverage` is how much of the surface it covers, from 0 to 1, and never stands for thickness. A material used only as a layer is used. One whose material is gone is left out, and the panel has to say so. What is painted by hand belongs to the object and not to the material, because others share the material. Layers are kept and not drawn until piece 17; from then on they weigh too: area times thickness times coverage times their density.
 - **More on a material:** `priority`, a whole number (which one wins where clear things reach into each other), `backface_culling`, `backface_culling_shadow`, `transparent_shadow` as in Blender, `keep`, `note`.
 - **On an object:** `material`, an id. Without one, or when it is gone, the object has the scene's `default_material`, and without that the one of the program: plastic, with the look Blender gives a new material. `weigh` says how it is weighed: `SOLID` all through, `HOLLOW` with walls as thick as `wall` (meters), or `TYPED`, which is `weight` (kg). Only what is not as usual is written.
+- **Its paint,** `paint` on the object, lies over the material and belongs to the object, not to the material (*Paint*, below). From the old app comes the paint that stood last behind a shape (*Paint Surface*).
 - **Parts.** `field_material` still tags parts of a shape, by stuff. A tagged part always weighs what its tag says, and the object's material weighs the rest: what a part is made of is what the shape knows. It looks like its tag where the object names no material; one that is given a material looks like that all over, and the panel says which parts weigh otherwise. One mesh is of one thing: where a seam makes two parts into one body, that has the look of the first. Models of faces, once the picture engine draws them, say it by a text column on faces, which wins as tags do; ids in it then go along with copies, and count as used.
 - **Weight** is volume times density, with the object's scale in it, and is never written down. `nodes::Measure` measures a shape with straight lines through it along three axes, so a sheet a tenth of a millimeter thin weighs right; the error is under half a percent for what we know the answer of. A shape that takes too many questions, such as thousands of thin walls in a row, is measured less exactly, and its weight then says "about". Faces that don't close have no inside, and say so. *Origin to Center of Mass (Volume)* uses the same densities.
 - **Old scenes.** The step from form 2 makes a material of each different `look` of an object (a base material, with a color, a roughness and a metal of its own), and objects that looked the same share it. Its id comes from what it says, so a linked old scene has the same ones at every opening. Their colors were as seen on screen, in the sRGB curve, and become linear. A `look` that says something else stays as it is, on the object. If the shape says with *Physical Material* what it is made of, and says only one thing, the material is made of that. Without a look the old app drew shapes as clay and geometry as plastic, so clay is the `default_material` of a scene from the old app, and its geometry names plastic. Nodes stay as they are.
@@ -809,7 +813,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 ## Brushes and strokes
 
-`crates/strokes`. Nothing in the program uses it yet; sculpting, paint and hair do (docs/STAGE4.md, pieces 18 to 21).
+`crates/strokes`. Sculpting uses it; paint and hair will (docs/STAGE4.md, pieces 18 to 21).
 
 - **A brush is its settings by name** (`strokes/src/settings.json`, described like those of nodes), and curves. Whoever needs more for what a dab does puts it there too, and it is kept.
 - **The hand becomes points, the points become dabs.** `Laying` takes the samples of the hand one by one: the middle of the last few, a string that pulls the brush, a curve through the places, and along it a point at each spacing, measured in meters of the world on the surface.
@@ -824,17 +828,32 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 ## Paint
 
-`crates/nodes/src/paint`. The nodes are there; that an object carries paint, and strokes as a layer, come next (docs/STAGE4.md, piece 20).
+`crates/nodes/src/paint`. Strokes as a layer come next (docs/STAGE4.md, piece 20).
 
 - **A layer is a node, and a stack is a row of them.** A layer paints some channels (color, roughness, metal and so on) and leaves the others. What a stack does is asked with the look below it, `Layers::over`, and is that look's formulas with more around them. So nothing is baked: a layer far below can be changed at any time, and no layer loses what is under it.
+- **An object names its paint** as it names its shape: `paint` is the id of the topmost layer's node, and the layers below hang on that by their wires. Objects can share it. It lies over whatever material the object has, each part's own included, and `view/paint.rs` lays it there: on both models, and on each surface of a mixture. A node that is gone counts as no paint; paint that can't be worked out is told, and the object is seen without it. Copying an object, or a piece of a scene, copies or brings its layers. A layer that is deleted leaves the ones below it. An asset can give paint: its first output of layers is what objects wear, beside the shape or alone. Older builds keep the field and show the object bare, so the form of the file stays 3. In an old scene with two *Paint Surface* in a row the upper one is the object's paint; the lower stays in the shape and isn't drawn.
 - **A mask is one number, 0 to 1,** which each mask node puts together with the one before it. Rules such as edge wear are masks made of what was measured of the surface and of chance.
 - **A texture knows what it is for** (`nodes::Texture`): marks of a tool are a height for roughness, a bend for the normal, a direction for the brushing. A picture is a color for the color and plain numbers for the rest. As a mask it counts by how bright it is.
 - **Everything is measured on the ground** (`paint/ground.rs`): the object's own axes with real lengths. Paint moves and turns with its object, and 2 cm stay 2 cm when that is made larger or when a layer is copied to an object of another size.
 - **Folders:** *Pass Through* lays its layers on what is below and shows the outcome in part. Any other blend puts the folder together by itself first and blends it as one layer, by the W3C's *Compositing and Blending*, so holes in it stay holes.
 - **Blend modes** are those of the Mix node, one code for both, and Detail, which adds what is above the middle and takes away what is below. Ways along the surface have no sign, so they are turned to the nearer side first.
 - **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is read as the attributes `sh_curvature`, `sh_cavity`, `sh_open` and `sh_thick`. Nothing measures them yet; without them a surface counts as flat, open and thick, and rules that need them show nothing.
-- **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. The picture engine doesn't have it yet, and says so.
+- **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. `render/shaders/grain.slang` is the same once more for the card, and a test holds the two together.
 - Blur and Sharpen need the paint around a place, which formulas can't read. They say so.
+
+## Sculpting
+
+`crates/sculpt`. The node `sculpt_layer` holds a map of strokes; what comes out is the shape below with `Change::Tiles`.
+
+- **A stroke works on whole distances** at the corners of the tiles it reaches (`Block`): of the shape below, when the stroke began, and now. A rule (`Does`, by the brush's `does`) says what a dab makes of them. All tiles of a dab are worked out at once, and each sees the others as they were before it, so the number of threads changes nothing.
+- **A cell is a part of the brush** (`detail`), always a power of two of a meter. A finer brush parts the tiles it goes over; a coarser one works on the finer tiles that lie there. No place has tiles of two sizes.
+- **The brushes see the shape as it lies in the world** (`Below`): an object that was scaled unevenly is as long along each axis as it is there, when its first stroke begins. Distances are then true ones for the brush, and a cube made into a floor is sculpted like a plate. The tiles say how their space is stretched (`Tiles::stretch`, `times`); the shape below stays the recipe that it is. When an object is scaled unevenly after it was sculpted, a new Sculpt step suits it better.
+- **Only where the surface can be** (`slots_of`): a dab looks at large boxes first and halves them, leaving out those the brush doesn't come to and those the surface is far from. So reaching through everything, a pull of meters and thin long objects cost what they change. Above 20,000 tiles in one dab, or a stroke through 20,000 pages, it is refused in words.
+- **A dab reaches back to the last one**, or what one stroke leaves would have waves as long as the way between dabs. Copies of a dab (mirrors) are laid together: a place gets the most of them, not their sum, so there is no ridge.
+- **Brushes that move things** add up their ways over the stroke and read once, from what was there when it began: reading again and again would blur. Grab is done anew from the start each time.
+- **When the stroke ends** (`settle.rs`) values that became too steep or too flat are brought back toward distances, and what is kept is the difference to the shape below. Only where that shape has an edge, or the crease that goes on from one, whole distances are kept, by a weight that is 0 where the stroke did nothing. The sides of a tile are those of its neighbor, finer ones follow coarser ones.
+- **Undo plays nothing:** `sculpt::clay` keeps what the last strokes left, by the shape below and the strokes themselves: 48 states and some 500 MB at most, and the last one of each sculpt in any case.
+- **Opening plays nothing** (`saved.rs`): a save adds the finished tiles to the node's setting `tiles`, one text for each page of 8 x 8 x 8 tiles, so only pages that changed are written into the packs. Values are whole numbers of a 4096th of a cell, so the file has them to the last digit. With them stand the sum of the strokes they are of (later ones are played on top), the sum of the shape below, and some of its distances wherever a brush was, also where it met nothing. When the sum is another, because the shape changed or another build writes the same one down otherwise, those distances say whether it is still the same where it matters. If not, or if a page is damaged or missing, the strokes are played. Strokes don't put tiles into the scene in memory. One that was opened has those of its file in its node, where they stay as they are until the next save; undo and the journal write only the strokes that changed. After a crash the strokes since the last save are played.
 
 ## Measuring the window
 

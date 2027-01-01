@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
-use orrastra_scene::{Frames, Map, Matrix, Name, NodeKind, Opened, Scene, User, Value, still_frames};
+use orrastra_scene::{Frames, Kind, Map, Matrix, Name, NodeKind, Opened, Scene, User, Value, still_frames};
 
 use crate::call::{SKIPPED, film_frame, skips};
 use crate::channels::{moves, setting_at};
@@ -961,9 +961,12 @@ impl Plan {
         if !muted {
             // what a node holds is known by what comes in, and the same for as long as that is
             if !matches!(code.sort, Sort::Held(_)) {
-                settings.iter().for_each(|s| {
-                    key.text(&s.write_short());
-                });
+                for (s, of) in settings.iter().zip(kind.settings.iter()) {
+                    // that only says sooner what comes of the others
+                    if !matches!(of.kind, Kind::Made) {
+                        key.text(&s.write_short());
+                    }
+                }
             }
         }
         if let Some(time) = time {

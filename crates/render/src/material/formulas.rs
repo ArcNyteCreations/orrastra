@@ -42,6 +42,9 @@ enum Does {
     Picture = 17,
     Tiles = 18,
     Rays = 19,
+    Grain = 20,
+    Spots = 21,
+    Drips = 22,
 }
 
 /// What a formula can read where a ray meets a surface: attributes by these names. Which number of `known` in shaders/values.slang each
@@ -188,6 +191,8 @@ fn cost(how: &RowMath, from: &[Source]) -> u64 {
         }
         RowMath::VoronoiEdge(_) => 2 * layers(0) * cells(3, from.len() - 4),
         RowMath::VoronoiRadius => 2 * cells(3, from.len() - 1),
+        RowMath::Grain(_) => 8,
+        RowMath::Spots(..) | RowMath::Drips(_) => cells(3, 3),
         RowMath::Gabor => 8 * cells(3, from.len() - 6),
         RowMath::Tiles(tiles, ..) => 1 + tiles.held().all().len() as u64 / 4,
         // what each looks into, beside the shapes themselves
@@ -375,9 +380,9 @@ impl Writer<'_> {
                  or use a Noise Texture"
                     .into(),
             ),
-            RowMath::Grain(_) | RowMath::Spots(..) | RowMath::Drips(_) => {
-                Err("The picture engine can't draw the noise of paint yet, only points can use it. Use a Noise Texture for now".into())
-            }
+            RowMath::Grain(seed) => self.step(Does::Grain, 0, to, from, &[*seed]),
+            RowMath::Spots(gives, seed) => self.step(Does::Spots, *gives as u32, to, from, &[*seed]),
+            RowMath::Drips(seed) => self.step(Does::Drips, 0, to, from, &[*seed]),
         }
     }
 }
