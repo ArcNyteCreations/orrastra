@@ -180,6 +180,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
             Lamp* sun = l.lamps + k;
             if (x[0] >= 0.0 && sun.number != l.sun_number) continue;
             float2 u = chance_for(h, k, rays);
+            u.x = frac(u.x * float(rays)); // each over the whole of its sun
             a.way = around(sun.at, u, u.x * sun.half_x * saturate(x[5]));
             taken = max(dot(n, a.way), 0.0);
             if (yes && taken > 0.0)

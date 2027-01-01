@@ -8,7 +8,7 @@ use std::sync::Arc;
 use orrastra_field::HandleKind;
 use orrastra_scene::{Map, Name, Turn, V3, Value, flipped};
 
-use crate::{Camera, Handling, PreferenceChange, Preferences, Sculpts};
+use crate::{Camera, Handling, PreferenceChange, Preferences, Sculpts, SolidLook};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -231,6 +231,8 @@ pub enum Aim {
     New(&'static str),
     /// What is picked, which then turns towards it.
     Towards,
+    /// The part of a shape that what is picked then goes along with.
+    Follow,
     /// The side of what is picked, or of what is clicked, that is then laid on another.
     Side,
     /// That other side.
@@ -256,6 +258,8 @@ pub enum Opens {
     CutShapes,
     /// The ring with what can be added, round the mouse.
     AddRing,
+    /// How shapes look in Solid and Color.
+    Solid,
     /// The first of the menus at the top, to go on with the arrow keys.
     Menus,
     /// Puts what a report of a mistake needs on the clipboard.
@@ -269,6 +273,7 @@ pub struct View {
     pub panel: u64,
     pub camera: Camera,
     pub shading: Shading,
+    pub solid: SolidLook,
     /// All that lies over the shapes: grid, names, origins, marks. Off, only the shapes are left.
     pub overlays: bool,
     pub grid: bool,
@@ -472,6 +477,7 @@ impl Default for View {
             panel: 0,
             camera: Camera::FIRST,
             shading: Shading::Solid,
+            solid: SolidLook::default(),
             overlays: true,
             grid: true,
             axes: true,
@@ -587,6 +593,9 @@ impl View {
             ("locked", self.locked),
         ];
         on.into_iter().for_each(|(name, on)| all.set(name, on.into()));
+        if let Some(solid) = self.solid.write() {
+            all.set("solid", solid);
+        }
         if let Some((object, _)) = &self.follows {
             all.set("follows", Value::Text(object.clone()));
         }
@@ -607,6 +616,7 @@ impl View {
             panel: all.get("panel").and_then(Value::number).unwrap_or(0.0) as u64,
             camera: Camera::read(all)?,
             shading,
+            solid: SolidLook::read(all.get("solid")),
             overlays: is("overlays", true),
             grid: is("grid", true),
             axes: is("axes", true),

@@ -213,6 +213,11 @@ impl Urgency {
 }
 
 impl Job {
+    /// One that runs in the thread it is asked in, for small things that a worker's job is needed for.
+    pub fn here(name: &'static str, budget: &Budget) -> Arc<Job> {
+        Jobs::idle(1, budget).job("", name.into(), Urgency::Window, false, 0)
+    }
+
     pub fn urgency(&self) -> Urgency {
         Urgency::ALL[usize::from(self.urgency.load(Ordering::Relaxed))]
     }
@@ -449,7 +454,18 @@ impl Jobs {
     /// window alone. So neither waits for something less urgent to end.
     pub fn new(threads: usize, budget: &Budget) -> Jobs {
         let threads = threads.max(1);
-        let jobs = Jobs(Arc::new(Shared {
+        let jobs = Jobs::idle(threads, budget);
+        let only = [Urgency::Window, Urgency::Hand];
+        for (i, least) in only.into_iter().chain((0..threads).map(|_| Urgency::Ahead)).enumerate() {
+            let shared = jobs.0.clone();
+            std::thread::spawn(move || work(&shared, least, &shared.hands[i]));
+        }
+        jobs
+    }
+
+    /// Before it has threads.
+    fn idle(threads: usize, budget: &Budget) -> Jobs {
+        Jobs(Arc::new(Shared {
             todo: Mutex::default(),
             more: Condvar::new(),
             first: Default::default(),
@@ -457,13 +473,7 @@ impl Jobs {
             threads,
             hands: (0..threads + 2).map(|_| Mutex::default()).collect(),
             budget: budget.clone(),
-        }));
-        let only = [Urgency::Window, Urgency::Hand];
-        for (i, least) in only.into_iter().chain((0..threads).map(|_| Urgency::Ahead)).enumerate() {
-            let shared = jobs.0.clone();
-            std::thread::spawn(move || work(&shared, least, &shared.hands[i]));
-        }
-        jobs
+        }))
     }
 
     /// Does `work` in any case, though nobody waits for it.
@@ -506,18 +516,8 @@ impl Jobs {
         &self.0.budget
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn add<T: 'static>(
-        &self,
-        key: &str,
-        name: JobName,
-        urgency: Urgency,
-        must: bool,
-        asks: u64,
-        work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
-        after: impl FnOnce(Result<T>) + Send + 'static,
-    ) -> Arc<Job> {
-        let job = Arc::new(Job {
+    fn job(&self, key: &str, name: JobName, urgency: Urgency, must: bool, asks: u64) -> Arc<Job> {
+        Arc::new(Job {
             name: name.full,
             kind: name.kind,
             must,
@@ -531,7 +531,21 @@ impl Jobs {
             asks,
             share: Mutex::new(None),
             workers: self.clone(),
-        });
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add<T: 'static>(
+        &self,
+        key: &str,
+        name: JobName,
+        urgency: Urgency,
+        must: bool,
+        asks: u64,
+        work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
+        after: impl FnOnce(Result<T>) + Send + 'static,
+    ) -> Arc<Job> {
+        let job = self.job(key, name, urgency, must, asks);
         let mut todo = lock(&self.0.todo);
         let number = todo.next;
         todo.next += 1;

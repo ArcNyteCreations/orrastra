@@ -13,6 +13,7 @@ use orrastra_ui::{Button, Ui};
 
 use crate::Inside;
 use crate::material::in_kilos;
+use crate::measuring::few;
 use crate::side::{grouped, shown_unit};
 use crate::version_of;
 
@@ -186,11 +187,7 @@ impl Inside {
             ("Volume", known.all.volume, '\u{b3}', 3),
         ] {
             if much > 0.0 {
-                lines.push(format!(
-                    "{name} {} {}{sign}",
-                    digits(much / side.powi(power)),
-                    unit.shown
-                ));
+                lines.push(format!("{name} {} {}{sign}", few(much / side.powi(power)), unit.shown));
             }
         }
         if known.weightless < known.known.len() {
@@ -205,10 +202,4 @@ impl Inside {
         }
         lines
     }
-}
-
-/// Three digits that count: a solid is not measured more exactly.
-fn digits(x: f64) -> String {
-    let more = (2.0 - x.abs().max(1e-12).log10().floor()).clamp(0.0, 12.0) as usize;
-    crate::measuring::short(&format!("{x:.more$}")).to_owned()
 }

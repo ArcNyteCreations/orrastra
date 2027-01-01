@@ -34,7 +34,7 @@ pub use handles::{
     Bearing, Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint,
     Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
 };
-pub use hang::{Stand, Stands, stand};
+pub use hang::{Ground, Stand, Stands, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
@@ -46,10 +46,6 @@ pub use tiles::{Span, Tile, Tiles, Within};
 pub use tree::{Tree, TreeStep};
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
 pub use written::{StepOnCard, Written};
-
-/// Another one whenever the code of this crate changes. With the same one, two shapes that are written down alike are alike, and two
-/// that are not may differ.
-pub const BUILD: &str = env!("FIELD_BUILD");
 
 /// How a step meets what the steps before it made.
 #[derive(Clone, Copy, Debug, PartialEq)]

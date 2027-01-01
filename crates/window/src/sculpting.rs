@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use orrastra_core::{Args, Ask, Camera, Desk, Job, SCULPT, chance, sculpted_by};
+use orrastra_core::{Args, Ask, Camera, Desk, Job, SCULPT, Sculpts, chance, sculpted_by};
 use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind};
 use orrastra_scene::{Kind, Map, Matrix, Name, Setting, V3, Value, dot, minus, new_id, unit};
 use orrastra_sculpt::{Below, Clay, Sculpting, Strokes, pulls, sculpt_settings};
@@ -36,6 +36,8 @@ const PORTION: usize = 2;
 const IN_SIGHT: usize = 8;
 /// Out of a surface is asked around a place as large as this part of the brush.
 const AROUND: f64 = 0.15;
+/// A straight stroke this near to an even angle is at that angle, in radians.
+const NEARLY: f32 = 0.03;
 
 type Ready = Mutex<Option<(Arc<Shape>, Arc<Gauge>)>>;
 
@@ -51,8 +53,12 @@ pub(crate) struct Sculpt {
     stroke: Option<Arc<Drawn>>,
     /// When the last stroke was done.
     last: Option<Instant>,
+    /// Where the last strokes ended: a straight one goes on from there.
+    ends: Vec<End>,
     /// The size or the strength follows the mouse.
     turns: Option<Turns>,
+    /// The brushes as they were kept last.
+    kept: Option<Sculpts>,
     /// How much of the view its brushes take, above what is written there.
     pub(crate) row: f32,
 }
@@ -103,7 +109,20 @@ struct Press {
     ended: bool,
     invert: bool,
     smooths: bool,
+    /// A straight one, done with the click.
+    line: bool,
 }
+
+/// Where a stroke ended, in the space of its object, and where it is kept.
+struct End {
+    object: Name,
+    node: Name,
+    id: Name,
+    at: V3,
+}
+
+/// So many are known: more than that is never undone to draw a line again.
+const ENDS: usize = 64;
 
 /// A stroke that is being drawn.
 struct Drawn {
@@ -453,7 +472,9 @@ impl Inside {
     /// What the brush does in the view, when no other tool runs. True while the Sculpt tool has the mouse.
     pub(crate) fn sculpt(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) -> bool {
         self.stroke_goes_on(ui, view);
+        self.keep_brushes(ui);
         if !self.sculpts() {
+            self.sculpt.ends.clear();
             return self.sculpt.stroke.is_some();
         }
         parts.plain.by_rays.expects_pieces.store(true, Ordering::Relaxed);
@@ -472,7 +493,8 @@ impl Inside {
             }
             return true;
         }
-        let smooths = ui.input.shift;
+        let smooths = ui.input.shift && !ui.input.ctrl;
+        let lines = ui.input.shift && ui.input.ctrl;
         let asked = Asked {
             parts: parts.clone(),
             sight: Sight {
@@ -482,6 +504,7 @@ impl Inside {
             at: mouse,
             wide: wide(&self.look.sculpts.brush(smooths)),
         };
+        let sight = asked.sight;
         if let Some((of, answer)) = &self.sculpt.finds {
             match answer.try_recv() {
                 Ok(under) => {
@@ -495,13 +518,15 @@ impl Inside {
         let known = self.sculpt.under.as_ref().filter(|(of, _)| of.same(&asked));
         if touch.pressed && ui.held(Button::Left) && self.sculpt.press.is_none() {
             let (at, time) = (mouse, ui.input.time);
+            let line = lines && (self.last_end().is_some() || self.sculpt.stroke.is_some());
             self.sculpt.press = Some(Press {
                 answer: known.is_none().then(|| self.finds(&asked)),
                 under: known.map(|(_, under)| under.clone()),
                 asked: asked.clone(),
                 samples: [sample(at, time)].into(),
-                ended: false,
-                invert: ui.input.ctrl,
+                ended: line,
+                invert: ui.input.ctrl && !ui.input.shift,
+                line,
                 smooths,
             });
         } else if touch.hover && known.is_none() && self.sculpt.finds.is_none() {
@@ -510,9 +535,58 @@ impl Inside {
         }
         self.begin_stroke(ui, view, parts);
         if touch.hover || drawing {
+            if let Some([from, to]) = self.line_to(&sight, mouse, parts).filter(|_| lines && !drawing) {
+                ui.line(from, to, 1.5, t::AMBER);
+            }
             self.draw_ring(ui, view, mouse, smooths);
         }
         true
+    }
+
+    /// Where the last stroke ended that wasn't undone.
+    fn last_end(&self) -> Option<&End> {
+        let behind = self.desk.behind(); // the last one may not be in the scene yet
+        let is_there = |end: &&End| {
+            let node = self.now.scene.nodes().get(&end.node);
+            let strokes = node.and_then(|n| n.setting("strokes")?.map());
+            behind || strokes.is_some_and(|all| all.get(&end.id).is_some())
+        };
+        self.sculpt.ends.iter().rev().find(is_there)
+    }
+
+    /// A straight stroke, with Ctrl and Shift: from where the last stroke ended to the mouse, in the view. Nearly level, upright or halfway between is
+    /// quite so.
+    fn line_to(&self, sight: &Sight, mouse: [f32; 2], parts: &Parts) -> Option<[[f32; 2]; 2]> {
+        let End { object, at, .. } = self.last_end()?;
+        if self.now.active.as_ref() != Some(object) {
+            return None;
+        }
+        let brush = self.look.sculpts.brush(false);
+        if pulls(&brush) || !brush.has("method", "space") {
+            return None;
+        }
+        let end = part_of(parts, object)?.place.point(*at);
+        let from = on_screen(&sight.camera, sight.view, end)?;
+        let to: [f32; 2] = std::array::from_fn(|k| mouse[k] - from[k]);
+        let eighth = std::f32::consts::FRAC_PI_4;
+        let turn = to[1].atan2(to[0]);
+        let even = (turn / eighth).round() * eighth;
+        let (sin, cos) = if (turn - even).abs() < NEARLY { even } else { turn }.sin_cos();
+        let far = to[0].hypot(to[1]);
+        Some([from, [from[0] + far * cos, from[1] + far * sin]])
+    }
+
+    /// Notes for the next start how the brushes are set, once the hand is off.
+    fn keep_brushes(&mut self, ui: &Ui) {
+        if ui.held(Button::Left) || self.sculpt.turns.is_some() {
+            return;
+        }
+        let now = &self.look.sculpts;
+        let before = self.sculpt.kept.get_or_insert_with(|| now.clone());
+        if before != now {
+            self.desk.prefer([now.keep(&self.desk.preferences())]);
+            before.clone_from(now);
+        }
     }
 
     fn finds(&self, asked: &Asked) -> Receiver<Option<Under>> {
@@ -523,8 +597,9 @@ impl Inside {
     /// What a press becomes, once it is known what it is on.
     fn begin_stroke(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
         let Some(press) = &mut self.sculpt.press else { return };
+        let over = press.ended;
         let hand = ui.input.path.iter().map(|(at, time)| sample(*at, *time));
-        if press.samples.len() > 1 || !ui.pressed(Button::Left) {
+        if !over && (press.samples.len() > 1 || !ui.pressed(Button::Left)) {
             press.samples.extend(hand);
             if let Some(mouse) = ui.input.mouse
                 && press.samples.back().is_some_and(|s| s.at != mouse.map(f64::from))
@@ -594,13 +669,26 @@ impl Inside {
         let Some(on) = below(&part, &node, goes_on.is_some()) else {
             return; // the view is a little behind
         };
-        let press = self.sculpt.press.take().expect("just seen");
+        let mut press = self.sculpt.press.take().expect("just seen");
+        if press.line
+            && let Some(ends) = self.line_to(&press.asked.sight, press.asked.at, parts)
+        {
+            let time = ui.input.time;
+            press.samples = ends.map(|at| sample(at, time)).into();
+        }
         let setting = |id: &str| {
             let node = scene.nodes().get(goes_on.as_ref()?)?;
             node.setting(id).cloned()
         };
         let sculpts = &self.look.sculpts;
         let sight = press.asked.sight;
+        let mut brush = sculpts.brush(press.smooths);
+        if press.line {
+            // a hand that is steadied would stop before the end
+            for (id, none) in [("string", 0.0), ("samples", 1.0)] {
+                let _ = brush.set(id, none.into());
+            }
+        }
         let [right, _, toward] = sight.camera.axes();
         ui.drag += 1;
         let drag = (1 << 62) + ui.drag;
@@ -618,7 +706,7 @@ impl Inside {
                 right,
             },
             world: part.place.turn,
-            ..Stroke::new(sculpts.brush(press.smooths))
+            ..Stroke::new(brush)
         };
         let drawn = Drawn {
             drag,
@@ -679,6 +767,13 @@ impl Inside {
             }
             (self.sculpt.stroke, self.sculpt.last) = (None, Some(Instant::now()));
         } else if stroke.done.load(Ordering::Acquire) {
+            let end = lock(&stroke.laid)
+                .as_ref()
+                .and_then(|l| Some(l.stroke.points.last()?.at));
+            let (object, node, id) = (stroke.object.clone(), stroke.node.clone(), stroke.id.clone());
+            self.sculpt.ends.extend(end.map(|at| End { object, node, id, at }));
+            let many = self.sculpt.ends.len().saturating_sub(ENDS);
+            self.sculpt.ends.drain(..many);
             (self.sculpt.stroke, self.sculpt.last) = (None, Some(Instant::now()));
         } else if stroke.more.swap(false, Ordering::AcqRel) {
             self.stroke_job();
@@ -935,10 +1030,13 @@ impl Inside {
         // what only some brushes have, they say themselves
         let own = ["height", "pinch", "plane_offset", "auto_smooth"];
         let has = |id: &str| brush.get(id) != Value::Null;
+        let pulled = pulls(&brush);
         let mut controls = vec![control(size, brush.get(&size.id))];
         controls.extend(
             usual
-                .filter(|s| shown.contains(&&*s.id) || own.contains(&&*s.id) && has(&s.id))
+                .filter(|s| {
+                    shown.contains(&&*s.id) || own.contains(&&*s.id) && has(&s.id) || pulled && &*s.id == "connected"
+                })
                 .map(|s| control(s, brush.get(&s.id))),
         );
         let sides = [("mirror_x", "Mirror X"), ("mirror_y", "Y"), ("mirror_z", "Z")];
@@ -985,7 +1083,7 @@ impl Inside {
         } else if self.sculpt.stroke.is_some() {
             [name, "Let go: done   Escape: back".into()]
         } else {
-            let keys = "Drag: sculpt   Ctrl: the other way   Shift: smooth   F: size   Shift+F: strength   [ ]: smaller, larger   \
+            let keys = "Drag: sculpt   Ctrl: the other way   Shift: smooth   Ctrl+Shift+Click: a line from the last one   F: size   Shift+F: strength   [ ]: smaller, larger   \
                         Drag beside it: turn the view   Escape: put the brush away";
             [name, keys.into()]
         })

@@ -193,7 +193,21 @@ fn layers_are_stacked_by_hand() {
     let rust = id(&s, "Rust");
     s.until(|n| *n.nodes == [rust.clone()]);
     s.click_on("Add a Mask");
+    // the list of a form opens over it, and Escape closes the list alone
+    s.click_on("Mask");
+    assert!(s.find("dust").is_some(), "the list is open");
     Camera::new(&s).save(&mut s, "layers-form");
+    s.key("Escape");
+    assert!(s.find("dust").is_none() && s.find("Mask").is_some());
+    for keys in [true, false] {
+        s.click_on("Mask");
+        match keys {
+            true => ["Down", "Down", "Return"].into_iter().for_each(|k| s.key(k)),
+            false => s.click_on("edge wear"),
+        }
+        let (mask, _) = s.find("Mask").expect("the form is still there");
+        assert_eq!(mask.value(), Some(if keys { "dust" } else { "edge wear" }));
+    }
     s.key("Return");
     s.until(|n| n.scene.nodes().len() == 6);
     assert_eq!(names(&s), ["Top", "Wear", "Rust", "Edge Wear", "Ground"]);
@@ -224,8 +238,19 @@ fn layers_are_stacked_by_hand() {
         s.until(|n| off(n) == many);
     }
 
-    s.click(row(&s, "Top"));
+    // one that was switched off by its setting, as in the old app, goes on by its eye
     let top = id(&s, "Top");
+    let args = [
+        ("node", (&*top).into()),
+        ("param", "enabled".into()),
+        ("value", false.into()),
+    ];
+    desk.run("set_node_param", args);
+    s.until(|n| n.scene.nodes().get(&top).unwrap().setting("enabled") == Some(&false.into()));
+    s.click_on("On, Top");
+    s.until(|n| n.scene.nodes().get(&top).unwrap().setting("enabled") == Some(&true.into()));
+
+    s.click(row(&s, "Top"));
     s.until(|n| *n.nodes == [top.clone()]);
     assert!(s.find("Blend").is_some() && s.find("Opacity").is_some());
     desk.run(

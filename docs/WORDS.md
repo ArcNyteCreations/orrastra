@@ -22,7 +22,7 @@ wrong way costs a reader more than no name at all.
 | object, `scene::Object` | A shape in a place, with an origin; or an empty, without a shape | The node that makes the shape |
 | id, label | What everything inside goes by, and never changes; what people call it. `name` in a function's inputs is an id | A file's name |
 | light, `nodes::light::Light` | An object that shines, and what its node says of it: color, watts and form (`Shines`). On screen always *Light*, as in Blender | `render::Lamp`, one that the picture engine asks |
-| reads, `Node::reads` | Of a setting: it changes something while the others are as they are. One that isn't read doesn't show | |
+| reads, `Scene::reads` | Of a setting: it changes something while the others are as they are. One that isn't read doesn't show | |
 | origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
@@ -165,6 +165,8 @@ wrong way costs a reader more than no name at all.
 | handle, `field::Handle` | A point, an edge or a face of a shape that a hand can grab, named by the sides that make it | What a window system gives for a window; a handle of a key's curve |
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
 | `off` | Where the middle of a solid or an outline lies from its own axes, along them. A pulled side moves the middle, never the axes | How far away: that is *far* |
+| follow, `nodes::Followed` | To go along with a part of a shape: an anchor, and where that was last | To go along with a whole object: that is its parent |
+| footing, `nodes::Footing` | A shape as it is at a moment, to find in it what is followed | `field::Ground`: of that shape only the steps that one part goes by |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
 | net, `field::Net` | All points, edges and faces of a shape, each with its neighbors | A network of computers |

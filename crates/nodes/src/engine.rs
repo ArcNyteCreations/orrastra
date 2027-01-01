@@ -700,21 +700,7 @@ impl Engine {
             How::Cannot(why) => return Err(Broke::Here(why.clone())),
             How::Kept(kept) => return self.0.runs.get(&self.0.store, kept),
             How::Facts => come.iter().map(|(_, data)| facts(data, bench)).collect(),
-            How::Code {
-                code,
-                kind,
-                settings,
-                muted: is_muted,
-                time,
-                id,
-                frame,
-                files,
-                camera,
-                names,
-                within,
-                step,
-                shot,
-            } => {
+            How::Code { kind, within, shot, .. } => {
                 let upstream = within.as_deref().map(|within| Upstream {
                     plan: Plan::new(self.codes(), within.clone()).into(),
                     engine: self,
@@ -724,34 +710,60 @@ impl Engine {
                     kind,
                     shot,
                 });
-                let call = Call {
-                    bench,
-                    kind,
-                    settings,
-                    inputs: &come,
-                    time: *time,
-                    id: id.as_ref(),
-                    frame: *frame,
-                    files,
-                    camera: camera.as_deref(),
-                    names: names.as_deref(),
-                    upstream,
-                    step: step.as_ref(),
-                    node: &spec.node,
-                };
-                let fits = if *is_muted { Ok(()) } else { countable(kind, settings) };
-                let needs = match code.sort {
-                    Sort::Whole(needs) if !is_muted && fits.is_ok() => {
-                        needs(&call).and_then(|bytes| bench.needs(bytes))
-                    }
-                    _ => Ok(()),
-                };
-                fits.and(needs)
-                    .and_then(|()| if *is_muted { muted(&call) } else { (code.work)(&call) })
+                by_code(spec, &come, bench, upstream)
             }
         };
         did.map(Arc::from).map_err(|e| Broke::of(&e))
     }
+}
+
+/// What the code of a node makes of what comes in. Nothing for a node without code.
+pub(crate) fn by_code(
+    spec: &Spec,
+    come: &[(usize, Data)],
+    bench: &Bench,
+    upstream: Option<Upstream>,
+) -> anyhow::Result<Vec<Data>> {
+    let How::Code {
+        code,
+        kind,
+        settings,
+        muted: is_muted,
+        time,
+        id,
+        frame,
+        files,
+        camera,
+        names,
+        step,
+        ..
+    } = &spec.how
+    else {
+        return Ok(vec![]);
+    };
+    let call = Call {
+        bench,
+        kind,
+        settings,
+        inputs: come,
+        time: *time,
+        id: id.as_ref(),
+        frame: *frame,
+        files,
+        camera: camera.as_deref(),
+        names: names.as_deref(),
+        upstream,
+        step: step.as_ref(),
+        node: &spec.node,
+    };
+    if *is_muted {
+        return muted(&call);
+    }
+    countable(kind, settings)?;
+    if let Sort::Whole(needs) = code.sort {
+        bench.needs(needs(&call)?)?;
+    }
+    (code.work)(&call)
 }
 
 /// Nobody can type more than the most, but a damaged file can say it, and a count without end takes all memory.

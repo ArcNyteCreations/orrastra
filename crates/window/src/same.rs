@@ -59,6 +59,12 @@ impl Same {
         let Some(first) = first.as_deref() else { return Ok(new) };
         let steps = first.node().map_or(vec![], |n| WhichStep::all(scene, n));
         new.have = steps.iter().map(|(_, id)| (id.clone(), 1)).collect();
+        // a layer of paint is the same only where it is shared
+        let layers = |o: &Object| o.paint().map_or(vec![], |top| scene.steps(top, usize::MAX));
+        let mut painted = layers(first);
+        painted.retain(|id| !new.have.contains_key(id));
+        new.have.extend(painted.iter().map(|id| (id.clone(), 1)));
+        let painted: HashSet<Name> = painted.into_iter().collect();
         let settings: Vec<&Setting> = object_settings()
             .flat_map(|(_, all)| all)
             .chain([&*DIMENSIONS])
@@ -76,6 +82,11 @@ impl Same {
             };
             for (s, own) in settings.iter().zip(&own) {
                 new.compare(None, s, own.as_ref(), value(scene, other, s).as_ref());
+            }
+            if !painted.is_empty() {
+                for id in layers(other).iter().filter(|id| painted.contains(*id)) {
+                    *new.have.entry(id.clone()).or_default() += 1;
+                }
             }
             // a linked copy has the very same shape
             let others: HashMap<WhichStep, Name> = match other.node() {

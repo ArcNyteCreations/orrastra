@@ -736,7 +736,9 @@ impl<'s> Making<'_, 's, '_> {
         match drawn {
             Ok((drawn, lit)) => {
                 let mut state = lock(self.shared);
-                if let Some(view) = state.views.get_mut(&i) {
+                // it may have been wanted back by now, and a picture would hold it
+                let is_ours = state.card.as_ref().is_some_and(|c| Arc::ptr_eq(c, self.card));
+                if let Some(view) = state.views.get_mut(&i).filter(|_| is_ours) {
                     view.drawn = drawn.or(view.drawn.take());
                     view.lit = lit.or(view.lit.take());
                 }

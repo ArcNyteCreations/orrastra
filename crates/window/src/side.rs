@@ -10,7 +10,7 @@ use orrastra_core::{
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::light::light_of;
-use orrastra_nodes::{Facts, Time, never_a_shape, places, try_at};
+use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
     Setting, Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings,
@@ -546,8 +546,9 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
+            let goes = |s: &Setting| is_in_layers(node, &s.id) || is_left_over(s, node.setting(&s.id));
             let all = all
-                .filter(|s| s.is_shown() && node.reads(&s.id) && !is_left_over(s, node.setting(&s.id)))
+                .filter(|s| s.is_shown() && scene.reads(node, &s.id) && !goes(s))
                 .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
@@ -2341,6 +2342,12 @@ fn range(s: &Setting) -> Option<&Range> {
     }
 }
 
+/// The name of a layer and whether it is on are said in its row of the list: these settings are the old app's.
+fn is_in_layers(node: &Node, setting: &str) -> bool {
+    let is_layer = node.kind.starts_with("paint_");
+    is_layer && setting == "name" || (is_layer || node.kind.starts_with("mask_")) && setting == "enabled"
+}
+
 /// How a unit of a setting is shown in a scene with these units.
 pub fn shown_unit<'a>(units: &'a Units, unit: &'a str) -> Unit<'a> {
     match unit {
@@ -2462,12 +2469,36 @@ pub(crate) fn of_use(object: &Object, s: &Setting) -> bool {
     }
 }
 
+/// What something goes along with, and what became of that.
+fn followed(part: Option<&Map>) -> Option<[&'static str; 2]> {
+    let part = Followed::read(&Value::Map(part?.clone()))?;
+    let what = match (part.center, part.part.kind()) {
+        (true, _) => "a hole",
+        (_, "edge") => "an edge",
+        (_, "point") => "a point",
+        _ => "a face",
+    };
+    let state = match () {
+        () if part.lost => ". That is gone, so it stays where it was",
+        () if part.covered => ". That is cut away or covered at this place",
+        () => "",
+    };
+    Some([what, state])
+}
+
 /// What the numbers of a part don't say.
 fn about(scene: &Scene, object: &Object, part: &str) -> Vec<String> {
     let mut all = vec![];
     if part == "Transform" {
         if let Some(parent) = object.parent().filter(|p| scene.objects().get(p).is_some()) {
-            all.push(format!("As seen from its parent, {}", scene.label(parent)));
+            let name = scene.label(parent);
+            all.push(match followed(object.followed_part()) {
+                Some([what, state]) => format!("Goes along with {what} of {name}{state}"),
+                None => format!("As seen from its parent, {name}"),
+            });
+        }
+        if let Some([what, state]) = followed(object.origin_part()) {
+            all.push(format!("Its origin goes along with {what} of its shape{state}"));
         }
         if object.constraints().any(|c| !c.muted()) {
             all.push("Its constraints move it on from here".into());

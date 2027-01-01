@@ -112,8 +112,8 @@ impl Form {
     /// What it asks for. Not the id of what is made. What gets a new name is what was active when the form opened.
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
-            // a place on the canvas and where one looks from are for scripts and the hand
-            "new" | "among" | "at" | "seen_from" | "seen_along" => false,
+            // a place on the canvas, where one looks from and a part of a shape are for scripts and the hand
+            "new" | "among" | "at" | "seen_from" | "seen_along" | "parts" | "follow" => false,
             "render" => false, // the list of renders has buttons for that
             id if self.given.contains(&id) => false,
             // it is about what is picked, but for the commands that pick by name
@@ -140,6 +140,7 @@ impl Inside {
         self.search_box(ui, whole);
         self.form_box(ui, whole);
         self.strip_box(ui, whole);
+        self.solid_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
         self.files_box(ui, whole);
@@ -305,7 +306,7 @@ impl Inside {
                 over = Some(false);
             }
             // the button that stands out
-            if over.is_none() && !ui.is_typing() && ui.key("Return") {
+            if over.is_none() && !ui.is_typing() && !ui.menu_open() && ui.key("Return") {
                 over = Some(true);
             }
         });

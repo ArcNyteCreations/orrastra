@@ -48,6 +48,7 @@ mod side;
 mod sight;
 mod simulations;
 mod snapping;
+mod solid;
 mod sooner;
 mod steps;
 mod strip;
@@ -542,6 +543,7 @@ impl Window {
                 look: Look {
                     tools: layout.tools,
                     navigation: Navigation::of(&desk.preferences()),
+                    sculpts: orrastra_core::Sculpts::read(&desk.preferences()),
                     ..Look::default()
                 },
                 window: 0,
@@ -1172,11 +1174,11 @@ impl Inside {
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
                 let was = parts.is_by_rays();
-                let parts = parts.plainly(&views, &bench)?;
+                let parts = parts.plainly(&scene, &views, &bench)?;
                 if was && !parts.is_by_rays() {
                     // something came that the engine doesn't draw: now the meshes are needed
                     let all = Parts::of(&scene, shown, time, &results, &surfaces, &parts, &bench)?;
-                    return Ok(all.plainly(&views, &bench)?.after(old));
+                    return Ok(all.plainly(&scene, &views, &bench)?.after(old));
                 }
                 Ok(if old.before.is_some() { parts.after(old) } else { parts })
             });

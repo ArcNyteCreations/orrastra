@@ -233,6 +233,89 @@ fn grab_takes_what_is_under_it_along() {
     }
 }
 
+/// Two lips 10 mm apart. What is pulled goes, and the other one stays to the bit, also where the pulled one comes over it.
+#[test]
+fn grab_leaves_the_other_lip_alone() {
+    let below = shape(ShapeKind::Joined {
+        a: block([0.5, 0.5], 1.0, 0.0),
+        b: vec![block([0.005, 0.6], 3.0, 0.0)],
+        how: Operation::Subtract,
+        seam: Seam::SHARP,
+    });
+    let pull = |to: P3, connected: bool| {
+        let places = (0..=10).map(|i| {
+            let by = 0.1 * f64::from(i);
+            [[0.03 + by * to[0], by * to[1], 1.0 + by * to[2]], [0.0, 0.0, 1.0]]
+        });
+        let settings = [no_pen(), ("connected", connected.into())];
+        with(&below, &laid(&below, vec![stroke("Grab", 0.1, &settings, places)]))
+    };
+    let other = |gauge: &Gauge| [-0.01, -0.03, -0.06].map(|x| high(gauge, x, 0.0) - 1.0);
+    let up = pull([0.0, 0.0, 0.05], true);
+    assert!(high(&up, 0.03, 0.0) > 1.045);
+    assert!(other(&up).iter().all(|off| off.abs() < 1e-6), "{:?}", other(&up));
+    assert!(other(&pull([0.0, 0.0, 0.05], false))[0] > 0.02);
+    // down the lip goes, and the wall of the other one is still there
+    let down = pull([0.0, 0.0, -0.05], true);
+    assert!(high(&down, 0.03, 0.0) < 0.955);
+    assert!(other(&down).iter().all(|off| off.abs() < 1e-6), "{:?}", other(&down));
+    let wall = down.probe().hit([0.0, 0.0, 0.98], [-1.0, 0.0, 0.0], 1.0).unwrap().at[0];
+    same(wall, -0.005, 1e-4);
+    lower(
+        largest_gap(&up, 1.0 / 128.0, [[-0.1, -0.1, 0.9], [0.15, 0.1, 1.1]]),
+        0.05,
+    );
+}
+
+/// A sheet thinner than the cells of the brush goes as one, and a stroke that says nothing of what is connected is from before there was
+/// such a thing: it takes all along.
+#[test]
+fn grab_takes_thin_parts_whole_and_old_strokes_as_they_were() {
+    let bend = Bend { size: 0.0, flat: false };
+    let sheet = shape(ShapeKind::Pulled(Pulled {
+        at: [0.0; 3],
+        degrees: [0.0, 45.0, 0.0],
+        off: [0.0; 3],
+        outline: Contour::Box,
+        half: [0.5, 0.5],
+        tall: 0.005,
+        corner: bend,
+        low: bend,
+        high: bend,
+        turn: 0.0,
+        ends: Ends::Edged,
+        wall: 0.0,
+        names: vec![],
+        points: vec![],
+    }));
+    let places = || (0..=10).map(|i| [[0.0, 0.0, 0.0035 + 0.005 * f64::from(i)], [0.0, 0.0, 1.0]]);
+    let [all, one] = [false, true].map(|connected| {
+        let settings = [no_pen(), ("connected", connected.into())];
+        with(&sheet, &laid(&sheet, vec![stroke("Grab", 0.1, &settings, places())]))
+    });
+    for i in -10..=10 {
+        let (x, y) = (0.01 * f64::from(i), 0.004 * f64::from(i));
+        same(high(&all, x, y), high(&one, x, y), 1e-6);
+    }
+
+    let lips = shape(ShapeKind::Joined {
+        a: block([0.5, 0.5], 1.0, 0.0),
+        b: vec![block([0.005, 0.6], 3.0, 0.0)],
+        how: Operation::Subtract,
+        seam: Seam::SHARP,
+    });
+    let places = (0..=10).map(|i| [[0.03, 0.0, 1.0 + 0.005 * f64::from(i)], [0.0, 0.0, 1.0]]);
+    let mut old = stroke("Grab", 0.1, &[no_pen()], places).write();
+    let Some(Value::Map(brush)) = old.get("brush").cloned() else {
+        panic!("a stroke has its brush")
+    };
+    let brush = brush.iter().filter(|(name, _)| ***name != *"connected");
+    let brush = brush.map(|(name, value)| (name.clone(), value.clone())).collect();
+    old.set("brush", Value::Map(brush));
+    let old = with(&lips, &laid(&lips, vec![Stroke::read(&old).unwrap()]));
+    assert!(high(&old, -0.01, 0.0) > 1.02);
+}
+
 /// Going on after each few points, as a hand does, gives the bits that playing it whole gives.
 #[test]
 fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
@@ -499,6 +582,27 @@ fn each_rarer_brush_does_what_it_is_called() {
             same(mm(&now, 0.0, 0.06), 0.0, 0.01);
         }
     }
+
+    // what hits leaves its print: four claws, a narrow cut, knuckles side by side. Turned round they stand out.
+    let print = |name: &str, invert: bool| {
+        let mut one = stroke(name, 0.1, &[no_pen()], along(0.1, -0.1, 0.1, 0.0, 1.0));
+        one.invert = invert;
+        let now = on_flat(vec![one]);
+        (-100..=100)
+            .map(|i| mm(&now, 0.0, 0.001 * f64::from(i)))
+            .collect::<Vec<f64>>()
+    };
+    let hollows = |of: &[f64]| of.windows(2).filter(|w| w[0] > -14.0 && w[1] <= -14.0).count();
+    let claws = print("Claw", false);
+    assert_eq!(hollows(&claws), 4, "{claws:?}");
+    assert!(print("Claw", true).iter().all(|high| *high > -0.1));
+    let sword = print("Sword", false);
+    let wide = sword.iter().filter(|high| **high < -1.0).count();
+    assert!(hollows(&sword) == 1 && wide < 25 && sword[100] < -40.0, "{sword:?}");
+    let fist = print("Fist", false);
+    assert_eq!(hollows(&fist), 4, "{fist:.0?}");
+    assert!(print("Branch", false)[60..140].iter().any(|high| *high < -5.0));
+    assert!(print("Mace", false)[100] < -20.0);
 
     // a bank is turned across, and a quarter of a turn back gives it again
     let drag = |name: &str, radius: f64, far: f64| {

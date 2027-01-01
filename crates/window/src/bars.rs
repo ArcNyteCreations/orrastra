@@ -77,6 +77,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_only_origins" => look.only_origins,
         "mirror_across" => look.mirrors,
         "turn_towards_here" => look.aim == Some(Aim::Towards),
+        "follow_here" => look.aim == Some(Aim::Follow),
         "face_to_face" => matches!(look.aim, Some(Aim::Side | Aim::OtherSide)),
         "toggle_add_by_click" => look.adds_by_click,
         "origin_here" => look.aim == Some(Aim::Origin),
@@ -132,6 +133,11 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_stripes" => view.stripes,
         "toggle_sides" => view.sides,
         "toggle_xray" => view.xray,
+        "toggle_cavity" => view.solid.is("cavity"),
+        "flip_matcap" => view.solid.is("flip"),
+        "color_by_random" | "color_by_material" => {
+            view.shading == Shading::Color && view.solid.has("color_by", id.trim_start_matches("color_by_"))
+        }
         "show_shapes" => view.shows.shapes,
         "show_empties" => view.shows.empties,
         "pick_shapes" => view.picks.shapes,
@@ -246,6 +252,7 @@ const ON_OBJECT: &[&[&str]] = &[
         "set_origin",
         "apply_all",
         "parent",
+        "follow_here",
         "clear_parent",
     ],
     &["hide", "frame_picked", "add_menu"],
@@ -480,6 +487,7 @@ impl Inside {
                 Opens::Pie(pie) => ui.open_at_mouse(Id::of(pie)),
                 Opens::CutShapes => ui.open_at_mouse(Id::of("cut shapes")),
                 Opens::AddRing => ui.open_at_mouse(ring),
+                Opens::Solid => ui.open_at_mouse(Id::of("solid options")),
                 Opens::Menus => {}
                 Opens::Favorites if self.chosen.favorites().is_empty() => {
                     let how = "Right-click any tool or line of a menu to put it into your Quick Favorites";
