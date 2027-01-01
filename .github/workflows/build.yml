@@ -306,7 +306,7 @@ jobs:
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
             pack: panels
-          - part: window brushes  # brushes, paint and pulling in the view
+          - part: render brushes  # brushes, paint and pulling in the view, much of it drawn by the picture engine
             crates: -p orrastra-window --test 'b*'
             pack: panels
           - part: hand  # cutting, drawing and snapping in the view, and the files that begin with the same letters
