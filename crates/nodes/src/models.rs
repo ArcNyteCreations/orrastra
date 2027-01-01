@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use anyhow::{Result, ensure};
 use orrastra_exchange::{Form, Model, Piece};
 use orrastra_geometry::{Column, Cuts, Faces, Geometry};
-use orrastra_scene::Frames;
+use orrastra_scene::{Frames, Map};
 
 use crate::linked::{self, Seen};
 use crate::{Call, Data, NodeCode, Reads, Sort, Time};
@@ -111,6 +111,8 @@ struct Run {
     end: u64,
     name: Arc<str>,
     material: Arc<str>,
+    /// The one of the scene that stands for it, by its id.
+    ours: Arc<str>,
     color: [f32; 3],
     closed: bool,
 }
@@ -133,7 +135,7 @@ struct Made {
 }
 
 impl Made {
-    fn take(&mut self, piece: Piece, model: &Model, scale: f64) {
+    fn take(&mut self, piece: Piece, model: &Model, slots: Option<&Map>, scale: f64) {
         let first = self.place.len() as i64 / 3;
         self.place.reserve(3 * piece.points.len());
         let scaled = |x: &f32| (f64::from(*x) * scale) as f32;
@@ -186,6 +188,9 @@ impl Made {
             end: self.start.len() as u64,
             name: model.things[piece.thing].name.clone(),
             material: material.map_or_else(|| "".into(), |m| m.name.clone()),
+            ours: material
+                .and_then(|m| slots?.text(&m.name))
+                .map_or_else(|| "".into(), |id| Arc::from(&**id)),
             color: material.map_or(GREY, |m| m.color),
             closed: piece.form == Form::Triangles,
         });
@@ -210,12 +215,13 @@ fn work(call: &Call) -> Result<Vec<Data>> {
     let (path, model, chosen) = model(call)?;
     let [offset, speed] = ["offset", "speed"].map(|id| call.number(id));
     let first = model.frames[0];
-    let frame = first + (call.time().frame - offset - first) * speed;
+    let frame = first + (call.time().frame - offset - first) * speed.max(0.0);
     let mut made = Made::default();
     let scale = call.number("scale");
+    let slots = call.setting("materials").map();
     model.read(frame, &chosen, |piece| {
         bench.job.check()?;
-        made.take(piece, &model, scale);
+        made.take(piece, &model, slots, scale);
         Ok(())
     })?;
     if made.place.is_empty() {
@@ -232,7 +238,8 @@ fn work(call: &Call) -> Result<Vec<Data>> {
     if !made.runs.is_empty() {
         let (corners, faces) = (Cuts::even(made.point.len() as u64), Cuts::even(made.start.len() as u64));
         let runs = Arc::new(made.runs);
-        let [closed, name, material, color] = std::array::from_fn(|_| runs.clone());
+        let has_ours = runs.iter().any(|run| !run.ours.is_empty());
+        let [closed, name, material, ours, color] = std::array::from_fn(|_| runs.clone());
         let build = Faces {
             point: Column::from_vec(bench, &corners, 1, made.point)?,
             start: Column::from_vec(bench, &faces, 1, made.start)?,
@@ -262,6 +269,12 @@ fn work(call: &Call) -> Result<Vec<Data>> {
         ];
         for (id, texts) in texts {
             geometry.faces.set(id, texts);
+        }
+        if has_ours {
+            let ours = Column::texts(bench, &faces, move |all| {
+                all.map(|f| Ok(run(&ours, f).ours.clone())).collect()
+            })?;
+            geometry.faces.set("material", ours);
         }
         let color = Column::make(bench, &faces, 3, move |all| {
             Ok(all.flat_map(|f| run(&color, f).color).collect())

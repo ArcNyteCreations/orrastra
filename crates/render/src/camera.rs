@@ -23,6 +23,8 @@ pub struct View {
     pub bend: Bend,
     /// How dark the corners get: 0 not at all, 1 as with a simple lens.
     pub falloff: f64,
+    /// The opening of the lens. Without one, all is sharp.
+    pub iris: Option<Iris>,
     /// Only a part of the picture is made, or more than all of it.
     pub part: Option<Part>,
 }
@@ -69,6 +71,25 @@ pub struct Bend {
     pub uneven: [f64; 2],
 }
 
+/// The opening of a lens. What is not where it is sharp is blurred in the shape of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Iris {
+    /// Half its height, in meters.
+    pub radius: f64,
+    /// Its height over its width.
+    pub tall: f64,
+    /// Where it is sharp, in meters: on a plane square to the axis or, for a camera that looks around, on a ball.
+    pub focus: f64,
+    /// How much farther ahead that plane is for each meter to the right and up.
+    pub lean: [f64; 2],
+    /// Under 3 it is round.
+    pub blades: u32,
+    /// Of the blades, in radians.
+    pub turn: f64,
+    /// 0: the blades are straight, 1: they make a circle.
+    pub curved: f64,
+}
+
 /// What a place on a picture shows lies along this.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {
@@ -96,6 +117,7 @@ impl View {
             clip: [0.0, f64::INFINITY],
             bend: Bend::default(),
             falloff: 0.0,
+            iris: None,
             part: None,
         }
     }
@@ -126,7 +148,7 @@ impl View {
         f64::from(size[1]) / (f64::from(size[0]) * self.pixel)
     }
 
-    /// What this place on a picture shows, in pixels from its upper left corner. `None` where it shows nothing.
+    /// What this place on a picture shows through the middle of the lens, in pixels from its upper left corner. `None` where it shows nothing.
     pub fn ray(&self, size: [u32; 2], place: [f64; 2]) -> Option<Ray> {
         let Part { whole: size, begin } = self.whole(size);
         let place = [0, 1].map(|k| place[k] + f64::from(begin[k]));
@@ -223,7 +245,22 @@ impl View {
             }
             Projection::Cylinder { round, heights } => (8, two(round, heights), most(round, heights)),
         };
+        let iris = self.iris.unwrap_or(Iris {
+            radius: 0.0,
+            tall: 1.0,
+            focus: 1.0,
+            lean: [0.0; 2],
+            blades: 0,
+            turn: 0.0,
+            curved: 0.0,
+        });
         ViewOnCard {
+            iris: small([iris.radius / iris.tall, iris.radius]),
+            focus: iris.focus as f32,
+            sides: iris.blades,
+            lean: small(iris.lean),
+            turn: iris.turn as f32,
+            curved: iris.curved as f32,
             at: std::array::from_fn::<f32, 3, _>(|k| (self.at[k] - middle[k]) as f32) as V3,
             kind,
             right,
@@ -242,6 +279,7 @@ impl View {
             number: std::array::from_fn(|i| number.get(i).map_or(0.0, |x| *x as f32)),
             whole: size,
             begin,
+            ..Default::default()
         }
     }
 }

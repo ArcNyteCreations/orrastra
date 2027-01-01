@@ -36,7 +36,7 @@ pub fn reach(data: &Data) -> Option<[V3; 2]> {
 fn part_of(from: &Source, beside: &Surfaces, bench: &Bench) -> Result<Arc<Part>> {
     let mut surfaces = beside.anew();
     loop {
-        let bodies = Bodies::of(from, &mut HashSet::new(), &surfaces, false, bench)?;
+        let bodies = Bodies::of(from, &mut HashSet::new(), &surfaces, false, false, bench)?;
         let mut parts = Parts::default();
         parts.needs = bodies.needs().collect();
         if !surfaces.lack(&parts, false) {

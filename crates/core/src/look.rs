@@ -8,7 +8,8 @@ use std::sync::Arc;
 use orrastra_field::HandleKind;
 use orrastra_scene::{Map, Name, Turn, V3, Value, flipped};
 
-use crate::{Camera, Handling, PreferenceChange, Preferences, Sculpts, SolidLook};
+use crate::tools::PAINT;
+use crate::{Brushes, Camera, Handling, Kit, PreferenceChange, Preferences, SolidLook};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -155,7 +156,8 @@ pub struct Look {
     pub stays: bool,
     /// No click and no box changes what is picked.
     pub locked_pick: bool,
-    pub sculpts: Sculpts,
+    pub sculpts: Brushes,
+    pub paints: Brushes,
     /// How far the brush that picks reaches, in points.
     pub brush: f32,
     /// Pressed keys are shown in the view.
@@ -290,6 +292,12 @@ pub struct View {
     pub stripes: bool,
     /// Faces are blue from the front and red from the back.
     pub sides: bool,
+    /// Through a camera, Rendered blurs what its lens does.
+    pub lens_blur: bool,
+    /// Through a camera, what is sharp is marked.
+    pub peaking: bool,
+    /// In Rendered, the grain is taken out while something moves, until a view at rest has samples enough to do without.
+    pub denoise: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -489,7 +497,10 @@ impl Default for View {
             counts: false,
             sizes: true,
             stripes: false,
+            denoise: true,
             sides: false,
+            lens_blur: true,
+            peaking: false,
             xray: false,
             clear: 0.5,
             shows: all,
@@ -592,6 +603,9 @@ impl View {
             ("sizes", self.sizes),
             ("stripes", self.stripes),
             ("sides", self.sides),
+            ("lens_blur", self.lens_blur),
+            ("peaking", self.peaking),
+            ("denoise", self.denoise),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -629,6 +643,9 @@ impl View {
             sizes: is("sizes", true),
             stripes: is("stripes", false),
             sides: is("sides", false),
+            lens_blur: is("lens_blur", true),
+            peaking: is("peaking", false),
+            denoise: is("denoise", true),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),
@@ -670,7 +687,8 @@ impl Default for Look {
             see_through: false,
             stays: true,
             locked_pick: false,
-            sculpts: Sculpts::default(),
+            sculpts: Brushes::new(Kit::Sculpt),
+            paints: Brushes::new(Kit::Paint),
             brush: 25.0,
             keys: false,
             task: None,
@@ -696,6 +714,23 @@ impl Default for Look {
 }
 
 impl Look {
+    /// Those of the tool in the hand. For sculpting when it has none.
+    pub fn brushes(&self) -> &Brushes {
+        if self.tool == Some(PAINT) {
+            &self.paints
+        } else {
+            &self.sculpts
+        }
+    }
+
+    pub fn brushes_mut(&mut self) -> &mut Brushes {
+        if self.tool == Some(PAINT) {
+            &mut self.paints
+        } else {
+            &mut self.sculpts
+        }
+    }
+
     pub fn view(&self) -> &View {
         &self.views[self.at]
     }

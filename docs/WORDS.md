@@ -118,6 +118,7 @@ wrong way costs a reader more than no name at all.
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |
+| calm, `render::Calm` | Takes the grain out of a view while it moves, from what the pictures before it knew. On screen that is "Denoise", too | `Denoiser`, for finished renders |
 | `Grainy` in `render/shaders` and `denoise` | What is to be known of a pixel to take its grain out | |
 | steady, `denoise::Steady` | A picture of an animation that also goes by those beside it, so it doesn't flicker. `Cleaned` is one pixel without its grain, before that | |
 | beside (a frame), `output::beside::Beside` | The two frames before one and the two after, as the list of a render has them | |
@@ -308,7 +309,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
 | `sculpt::Clay`, `Sculpting`, `Strokes`, `Below` | What all strokes left on a shape; one stroke while it is laid; the strokes as a node has them; the shape below them, as it lies in the world |
-| `core::Sculpts` | Which brush the Sculpt tool has in the hand, and how each is set |
+| `core::Brushes`, `Kit` | Which brush the Sculpt or the Paint tool has in the hand, and how each is set; which of the two they are for |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
@@ -336,6 +337,11 @@ wrong way costs a reader more than no name at all.
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
 | `render::Follows` | How a picture that is wanted stands to those before and after it: alone, one of many while something moves, or the one at rest after them |
 | `render::OnCard` | The renderer works on a card as long as this is there |
+| `render::Moves`, moment | Where what moves is while the shutter is open, at moments evenly apart; one of these |
+| `Moves::whiles`, while | A thing that is there for a part of the time the shutter is open only, as a shape that changes is |
+| `view::Carried` | The simulated parts of a scene, whose points go by their speed between two frames |
+| `render::Iris`, peaking | The opening of a lens and where it is sharp; marking what is |
+| `render::Exposure`, `Rolling`, `view::Shutter` | How light gets in meanwhile, and where the camera is; a sensor read line by line; when it opens and closes, as the scene or its camera says |
 | `render::Saved`, `Given` | The sums of a picture in main memory; what a pixel gives out beside its light |
 | `color::Look`, `Grade` | As Blender's "Look" in Color Management (`render::Look` is how a material takes light): a change of contrast before the view; all a scene says about its colors |
 | `color::Output`, `Colors` | The screen or file the colors are for; a grade worked out for one, as the card reads it |

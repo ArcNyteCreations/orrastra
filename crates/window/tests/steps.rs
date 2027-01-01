@@ -377,3 +377,54 @@ fn many_steps_that_look_alike() {
         assert_eq!(s.says("On Sphere it cuts nothing"), idle, "{step}");
     }
 }
+
+#[test]
+fn a_lost_step_is_red_in_the_list() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
+    s.window.show(Editor::Steps, true);
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let cube = id(&s, "Cube");
+    let on = format!(
+        r#"[{{"kind": "face", "of": [{{"shape": "{cube}", "face": "+z"}}], "rest": [0, 0, 0.5], "at": [0, 0, 0.5]}}]"#
+    );
+    desk.run(
+        "draw_cut",
+        [("location", [0.0, 0.0, 1.0].into()), ("on", Value::read(&on).unwrap())],
+    );
+    s.until(|n| n.scene.nodes().len() == 2);
+    let lost = |s: &Stage| {
+        rows(s)
+            .iter()
+            .filter(|r| r.1.description().is_some_and(|d| d.contains("Attach Again")))
+            .count()
+    };
+    s.step(vec![]);
+    assert_eq!(lost(&s), 0);
+    // as if the face were gone: it names a side the box doesn't have
+    let cut = id(&s, "Cut");
+    let gone = on.replace("+z", "no such side");
+    let args = [
+        ("node", Value::Text(cut)),
+        ("param", "on".into()),
+        ("value", Value::read(&gone).unwrap()),
+    ];
+    desk.run("set_node_param", args);
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("on").is_some_and(|v| v.write_short().contains("no such")))
+    });
+    for _ in 0..20 {
+        s.step(vec![]);
+        if lost(&s) == 1 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Camera::new(&s).save(&mut s, "steps-lost");
+    assert_eq!(lost(&s), 1);
+}

@@ -338,6 +338,7 @@ fn the_thread_draws_views() {
             },
             size,
             lit: false,
+            calm: false,
         }
     };
     let long = Duration::from_secs(120);

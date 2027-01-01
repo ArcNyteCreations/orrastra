@@ -328,7 +328,11 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens::'
+          - part: render blur  # many pictures of single moments and through single pinholes, added up
+            crates: -p orrastra-render --test pictures
+            later: '-- moving:: lens::'
+            pack: render
           - part: render formulas  # materials made with nodes have programs of their own, which are longer
             crates: -p orrastra-render --test pictures
             later: '-- no_material_stops the_same_picture_whatever'
@@ -343,10 +347,10 @@ jobs:
           # Renders from start to file. Each is a process with a card of its own. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip killed_again --skip pause_stop --skip an_animation'
+            later: '-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves'
           - part: files stopped
             crates: -p orrastra-output --test finals
-            later: '-- killed_again pause_stop an_animation'
+            later: '-- killed_again pause_stop an_animation what_moves'
             pack: files
           - part: core
             crates: -p orrastra-core -p orrastra-field
@@ -443,7 +447,11 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens::'
+          - part: render blur  # many pictures of single moments and through single pinholes, added up
+            crates: -p orrastra-render --test pictures
+            later: '-- moving:: lens::'
+            pack: render
           - part: render works  # however the work is cut up
             crates: -p orrastra-render --test pictures
             later: '-- the_thread no_material_stops the_same_picture_whatever'

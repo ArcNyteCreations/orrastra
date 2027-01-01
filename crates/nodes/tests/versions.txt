@@ -126,7 +126,7 @@ look_lobe 1 4579d3ea0e23ed26
 look_mix 1 3f8d38edf6384e64
 look_normal_map 1 eb3815fe53df9142
 look_object 1 802a5c671e2f8269
-look_output 1 abe08a5acaed4a46
+look_output 2 d334f9fdd5d7a9e2
 look_pass 1 af6a069910cd9036
 look_path 1 5d09b7621d3452e3
 look_place 1 21b341b35ca1502f
@@ -188,7 +188,7 @@ repeat_end 1 bbd0443f4499bbc2
 scatter 1 9615ed0e43685d0c
 scene_camera 1 7ac7b0d1e3c2ca9a
 scene_final 1 a4a81e148a4d8947
-sculpt_layer 2 365cd71d2b71f91b
+sculpt_layer 3 365cd71d2b71f91b
 shading_normals 1 34241259920b0513
 shape_bounds 1 da33bcbb309bd2b1
 shape_hull 1 990430ab86153e38

@@ -529,10 +529,15 @@ fn spline(one: &Entity, put: &Put, closed: bool) -> Option<Piece> {
 /// Two ends are one when they are this near, of the length of the line.
 const SLIGHT: f64 = 0.01;
 
-/// How far an arc goes round. All the way, when its end is written with so few digits that it lies beside where it begins.
+/// How far an arc goes round. All the way also when its end is written with so few digits that it misses a whole turn by a hair. One that
+/// is very short stays short: in a large plan that is a nearly straight line.
 fn around(turn: f64) -> f64 {
-    let turn = turn.rem_euclid(TAU);
-    if turn.min(TAU - turn) < 1e-5 { TAU } else { turn }
+    let once = turn.rem_euclid(TAU);
+    if (turn - TAU).abs() < 1e-5 || once < 1e-12 {
+        TAU
+    } else {
+        once
+    }
 }
 
 /// Lines that end where another begins are one. In a drawing they often miss each other by a hair.
@@ -720,6 +725,9 @@ mod tests {
             let oval = format!("0 ELLIPSE 10 30 20 20 11 6 21 0 40 0.5 41 0 42 {end}");
             assert_eq!(places("", &oval).unwrap(), [[30, 20]], "{end}");
         }
+        // 5 mm of a circle of 1 km
+        let short = "0 ARC 10 0 20 0 40 1000000 50 0 51 0.0000003";
+        assert!(places("", short).unwrap_err().to_string().contains("closed"));
         // a line that comes back to a hair beside where it began
         let ring = "0 LWPOLYLINE 90 4 70 0 10 0 20 0 10 20 20 0 10 20 20 40 10 0.00001 20 0.00001";
         assert_eq!(places("", ring).unwrap(), [[10, 20]]);

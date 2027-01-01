@@ -298,6 +298,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     quick("field_wave", deforms::wave),
     NodeCode {
         sort: Sort::Whole(sculpt::needs),
+        version: 3,
         ..quick("sculpt_layer", sculpt::layer)
     },
 ];

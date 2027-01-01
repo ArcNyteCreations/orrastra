@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Change, Gauge, Mesher, Shape, ShapeKind, Spot, add, dot, sub, unit};
+use orrastra_field::{Change, Gauge, Mesher, Shape, ShapeKind, Spot, Written, add, dot, sub, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::Urgency;
 use orrastra_levels::{Levels, Maker, MeshPoint};
@@ -81,6 +81,8 @@ pub(crate) struct Surface {
     pub levels: Arc<Levels>,
     /// It can't be shown.
     pub partly: bool,
+    /// It has no mesh: the picture engine draws the shape from its own steps.
+    pub bare: bool,
 }
 
 impl Surfaces {
@@ -327,7 +329,29 @@ impl Surface {
             points: vec![],
             levels: Arc::default(),
             partly: false,
+            bare: false,
         }
+    }
+
+    /// For a view that only the picture engine draws. None for what it has no steps for, or not such that a ray is quick in them.
+    pub(crate) fn bare(shape: &Arc<Shape>) -> Option<Arc<Surface>> {
+        let made = Surface::nothing(shape, ROUGH);
+        let (all, left) = Written::all(&made.gauge);
+        if made.gauge.is_endless() || !left.is_empty() || all.iter().any(|(written, _)| written.is_slow()) {
+            return None;
+        }
+        let ends = made.gauge.tight();
+        let points = match made.gauge.is_empty() {
+            true => vec![],
+            false => (0..8)
+                .map(|i| std::array::from_fn(|k| ends[i >> k & 1][k] as f32))
+                .collect(),
+        };
+        Some(Arc::new(Surface {
+            points,
+            bare: true,
+            ..made
+        }))
     }
 
     fn made(shape: &Arc<Shape>, cells: u32, bench: &Bench) -> Result<Surface> {

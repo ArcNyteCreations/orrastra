@@ -237,7 +237,7 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
         let bench = engine.bench(job);
         let (none, old) = (Arc::<Surfaces>::default(), Parts::default());
         let parts = Parts::whole(&shown, 1, time, &worked, none, &old, &bench)?.0;
-        let drawn = parts.subject(&shown, &worked, &bench)?;
+        let drawn = parts.subject(&shown, &worked, None, &bench)?;
         Ok((parts, drawn))
     };
     let after = move |made| drop(send.send(made));

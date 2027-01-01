@@ -842,7 +842,7 @@ impl Inside {
                     continue;
                 }
                 Guide::Reach(at, reach) => {
-                    crate::sculpting::ring(ui, camera, area, at, camera.axes()[2], reach, t::CYAN);
+                    crate::brushing::ring(ui, camera, area, at, camera.axes()[2], reach, t::CYAN);
                     continue;
                 }
                 Guide::Arm(from) => {
