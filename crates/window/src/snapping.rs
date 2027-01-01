@@ -432,11 +432,18 @@ impl Inside {
             _ => true,
         };
         let to: Vec<Target> = Target::ALL.iter().filter(|t| exact(t)).map(|t| t.0).collect();
+        // an origin that is being put comes under the pointer itself, and can't be what it is put on
+        let puts = what == Placed::Origin && self.snaps.placing.is_some();
+        let put: HashSet<Name> = match self.now.picked.is_empty() {
+            _ if !puts => HashSet::new(),
+            true => self.snaps.shown.iter().filter_map(|l| l.object.clone()).collect(),
+            false => self.now.picked.iter().cloned().collect(),
+        };
         let seeks = Seeks {
             to: Targets::of(&to),
             from: None,
-            held: Arc::default(),
-            among: Among::Others,
+            held: Arc::new(put),
+            among: if puts { Among::Shapes } else { Among::Others },
         };
         let (mut landing, fresh) = self.seek(spot.clone(), seeks);
         if what == Placed::Cursor {

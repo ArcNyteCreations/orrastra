@@ -320,7 +320,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 22 | Layers with thickness | `paint/thick` | 0: 5; 20 | 11, 17 |
 | 23 | Materials by hand | `window/panels/material.rs` after stage 3; `material/given` (the strength table) | 1 | 5, 6, 17, 25 |
 | 24 | Library and links | `core/library`, `scene/links`; `window/panels/library.rs` | | 5 for materials in it |
-| 25 | Import | new `exchange/in` | 24 for paths and versions | 11, 25 |
+| 25 | Import | new `exchange` | 24 for paths and versions | 11, 25 |
 | 26 | Export | `exchange/out` | 0: 7; 25 | 25 |
 | 27 | UVs, quads, retopology | new `flat` | 0: 7; 7 | 11 |
 | 28 | Cameras by hand | `tools/camera`; `window/panels/camera.rs` after stage 3 | 2 | 16, 27 |
@@ -641,7 +641,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
 
-*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Face to face by two clicks (O-092), a constraint turned off without a jump (O-128). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a face, an edge, a point or a hole of a solid, for objects and for origins (O-009, O-102): DESIGN.md, *Following a part*.
+*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Face to face by two clicks (O-092), a constraint turned off without a jump (O-128). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a face, an edge, a point or a hole of a solid, for objects and for origins (O-009, O-102): DESIGN.md, *Following a part*. Driven numbers look driven (O-122). Objects near what moves, turns or is sized go along (O-097): DESIGN.md, *Pulling along what is near*. A row of the scene list is dropped on a setting that takes an object (F-076). Moving the source of copies and leaving the copies (O-134) is *Leave Children* on move, rotate and scale.
 
 *Passes if* setting an origin never moves anything a person sees, also in a turned, sized and mirrored family; Separate and Join give back the same picture; ten copies made by repeating stand in equal steps.
 
@@ -766,6 +766,8 @@ The old app's four places for a material become the one of stage 3's piece 5; he
 ### 25. Import
 
 *A person can* drop any usual file on the window and get it in the right size, the right way up, with its names, tree, materials and UVs, and bring in a newer version later.
+
+**There now:** glTF as one object (DESIGN.md, *Model files*).
 
 *Passes if* a set of free files from other programs opens with a list of what was left out that is complete; a broken or huge file ends in words and can be stopped; a newer version keeps paint, materials and places.
 

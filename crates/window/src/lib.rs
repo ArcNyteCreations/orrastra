@@ -60,7 +60,8 @@ mod view;
 mod view_pen;
 mod worked_out;
 
-use std::collections::{BTreeMap, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -148,6 +149,8 @@ pub enum File {
     Bring,
     /// A scene to show in this one.
     Link,
+    /// A model file of another program.
+    Model,
     /// Where a made-up town goes.
     Town,
     /// A version from before.
@@ -284,6 +287,8 @@ struct Inside {
     units: orrastra_scene::Units,
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
+    /// Which numbers of an object's place a constraint puts others in the stead of, at a moment of a scene.
+    overruled: RefCell<side::Overruled>,
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
@@ -295,6 +300,7 @@ struct Inside {
     /// The switches the mouse was swept over, in which drag and of whom.
     swept: ((u64, orrastra_scene::Name), Vec<orrastra_scene::Name>),
     dropper: Option<Dropper>,
+    carrying: Option<list::Carrying>,
     /// Which of several numbers the open menu is about.
     menu_part: Option<usize>,
     /// What is being pasted goes to the other side.
@@ -397,9 +403,74 @@ struct Told {
     sizes: HashMap<Name, [V3; 2]>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
+    lacks: Lacks,
     /// That is only because frames are not simulated yet.
     waits_for_frames: bool,
     simulations: Vec<Simulation>,
+}
+
+/// The types of node that Orrastra can't work out yet and that something in the scene is made with.
+#[derive(Default)]
+struct Lacks {
+    /// By name, the one that most objects need first.
+    types: Vec<Name>,
+    /// How many objects are made with any of them.
+    objects: usize,
+    /// Those nodes, and all that come after them.
+    nodes: HashSet<Name>,
+}
+
+impl Lacks {
+    fn of(scene: &Scene) -> Lacks {
+        let ready: HashSet<&str> = orrastra_nodes::codes().map(|code| code.of).collect();
+        let mut from: HashMap<&Name, Vec<&Name>> = HashMap::new();
+        for (id, node) in scene.nodes().iter() {
+            if !ready.contains(&*node.kind) && !node.muted() && scene.asset(node).is_none() {
+                from.entry(&node.kind).or_default().push(id);
+            }
+        }
+        let (mut types, mut objects, mut nodes) = (vec![], HashSet::new(), HashSet::new());
+        for (kind, mut next) in from {
+            let (mut seen, mut needs) = (HashSet::new(), 0);
+            while let Some(node) = next.pop() {
+                if seen.insert(node.clone()) {
+                    let shows = scene.objects_of(node);
+                    shows.for_each(|object| {
+                        needs += 1;
+                        objects.insert(object);
+                    });
+                    next.extend(scene.wires_out(node).filter(|w| !w.muted()).map(|w| &w.to));
+                }
+            }
+            if needs > 0 {
+                let name = scene.kind_of(kind).map_or(kind, |kind| &kind.name);
+                types.push((std::cmp::Reverse(needs), name.clone()));
+                nodes.extend(seen);
+            }
+        }
+        types.sort();
+        Lacks {
+            types: types.into_iter().map(|(_, name)| name).collect(),
+            objects: objects.len(),
+            nodes,
+        }
+    }
+
+    fn said(&self) -> Option<String> {
+        const MOST: usize = 4;
+        let some = self.types.iter().take(MOST).map(|name| &**name).collect::<Vec<_>>();
+        let more = match self.types.len().saturating_sub(MOST) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let some = some.join(", ");
+        (self.objects > 0).then(|| {
+            format!(
+                "{} not shown or only in part, for want of nodes that are not here yet: {some}{more}",
+                self.objects
+            )
+        })
+    }
 }
 
 impl Told {
@@ -434,10 +505,12 @@ impl Told {
             .collect();
         let short = view.all.iter().filter(|(_, outcome)| outcome.wrong.is_some());
         let short: HashMap<&Name, bool> = short.map(|(want, o)| (&want.node, o.data.is_some())).collect();
+        let lacks = Lacks::of(scene);
         let mut objects = [0; 2];
         if !short.is_empty() {
             let nodes = scene.objects().iter().filter_map(|(_, object)| object.node());
             nodes
+                .filter(|node| !lacks.nodes.contains(*node))
                 .filter_map(|node| short.get(node))
                 .for_each(|old| objects[usize::from(!old)] += 1);
         }
@@ -448,6 +521,7 @@ impl Told {
             facts,
             sizes,
             objects,
+            lacks,
             waits_for_frames: !view.wrong.is_empty() && view.wrong.iter().all(|(_, wrong)| waits(wrong)),
             simulations: simulations::simulations(scene, desk),
         }
@@ -661,6 +735,7 @@ impl Window {
                 made: Made::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
+                overruled: RefCell::default(),
                 weighed: Worked::default(),
                 numbers: Worked::default(),
                 same_for: (0, None),
@@ -668,6 +743,7 @@ impl Window {
                 named_for: (0, (0, String::new())),
                 swept: ((0, "".into()), vec![]),
                 dropper: None,
+                carrying: None,
                 menu_part: None,
                 mirrors: false,
                 list: List::default(),
@@ -877,6 +953,7 @@ impl Window {
             (File::Pack, Some(path)) => inside.pack_into(path),
             (File::Bring, Some(path)) => inside.bring_from(ui, path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
+            (File::Model, Some(path)) => inside.import_model(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");
                 let path = Value::from(path.to_string_lossy().as_ref());
@@ -1135,7 +1212,7 @@ impl Inside {
         if wanted != self.wanted && self.canvases.works_out(number) {
             let of = |w: &Wanted| (w.version, w.time, w.preview.clone());
             if of(&wanted) != of(&self.wanted) {
-                let held = ui.held(Button::Left);
+                let held = ui.held(Button::Left) || self.drag.is_some();
                 let urgency = if held { Urgency::Hand } else { Urgency::View };
                 self.clock.asked = Instant::now();
                 engine.want("view", number, &scene, time, urgency, move |scene| {
@@ -1158,14 +1235,20 @@ impl Inside {
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
         let (surfaces, parts) = (self.surfaces.get(), self.parts.get());
         // while it plays each frame needs its rough ones first
-        let finer = !ui.held(Button::Left) && !self.look.plays;
-        if surfaces.lack(&parts, finer) {
+        let finer = !self.look.plays && !self.hand_works(ui);
+        let lays = finer && !surfaces.lack(&parts, false) && surfaces.lacks_tiles(&parts);
+        if lays || surfaces.lack(&parts, finer) {
             let urgency = if finer { Urgency::View } else { Urgency::Hand };
             let next = (surfaces.number + 1, 0, 0);
             let bench = engine.clone();
             self.surfaces
                 .keep_up_at(urgency, &self.desk, "Surfaces", next, move |old, job| {
-                    old.more(&parts, &bench.bench(job))
+                    let bench = bench.bench(job);
+                    if lays {
+                        old.with_tiles(&parts, &bench)
+                    } else {
+                        old.more(&parts, &bench)
+                    }
                 });
         }
         if !ui.held(Button::Left) && surfaces.has_unkept() {
@@ -1205,7 +1288,7 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&scene, &views, &bench)
+                parts.plainly(&scene, &views, &surfaces, &bench)
             });
         if drags {
             self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later

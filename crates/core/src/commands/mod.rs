@@ -29,8 +29,10 @@ mod lines;
 mod loading;
 mod matching;
 mod materials;
+mod models;
 mod move_faces;
 mod naming;
+mod nearby;
 mod nodes;
 mod objects;
 mod origins;
@@ -64,6 +66,7 @@ pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
 pub use layers::{is_off, layers_stay};
+pub use nearby::nearby;
 pub(crate) use parents::hold;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
@@ -659,6 +662,7 @@ static ALL: LazyLock<RwLock<&'static [&'static Command]>> =
 static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
+        models::list(),
         bevels::list(),
         bring::list(),
         matching::list(),

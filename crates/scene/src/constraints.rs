@@ -858,7 +858,7 @@ fn about(axis: V3, radians: f64) -> Turn {
 }
 
 /// A part of a turn, by the shortest way.
-fn share(turn: &Turn, w: f64) -> Turn {
+pub fn share(turn: &Turn, w: f64) -> Turn {
     let [c, v @ ..] = quaternion(turn);
     let sin = dot(v, v).sqrt();
     let Some(axis) = unit(v) else { return STILL };

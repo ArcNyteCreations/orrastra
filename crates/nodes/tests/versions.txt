@@ -42,7 +42,7 @@ cut 4 b8cb5aca68c77cb9
 edge_paths 1 bcbd2a7d7c19f658
 edge_paths_curves 1 33f515d8591a5e9d
 edge_paths_on 1 e3fb6e289aad0bab
-extrude_faces 2 9ea891d0ec55aaa3
+extrude_faces 3 9ea891d0ec55aaa3
 field_array 2 dc73488c55791e0c
 field_boolean 2 b9d87d93f75aacfe
 field_box 2 a5fee7ac098edaa7
@@ -81,6 +81,7 @@ field_to_mesh 8 3e0bbfb551caf2f7
 field_torus 2 ad8d43a7bf590ed8
 field_transform 2 e06e4c0dfa464ddd
 field_wave 2 4683fd656a6944ea
+file_geometry 1 9f9daf2f8edda820
 foreach_begin 1 b2a96eab90e41648
 foreach_end 1 bbd0443f4499bbc2
 function_input 1 b98d44f36a06d8b7
@@ -98,7 +99,7 @@ instance_set_transform 1 1e088302ba119058
 instance_split 1 07f9453df46a3e30
 instance_to_points 1 aeb5ea41bee8ac4c
 instance_transform 1 3887b72ccc0f0441
-light 1 b6e0c848d0b9246c
+light 2 57522e3723f68e16
 line 1 6c29e0e2c08f96cc
 linked_scene 1 e9ddda72fefec0f6
 list_count 1 556c442baf246205
@@ -155,7 +156,7 @@ mask_thin 1 b0ca811aa3bf7bcf
 material_change 1 647a8d16209c33f3
 material_info 1 dc375d1bf6f7e881
 merge_geometry 1 d90e2c47d24ac6f3
-move_faces 2 c1a31a07330e5481
+move_faces 3 c1a31a07330e5481
 near_accumulate 1 0e839047eb2494d2
 near_blur 1 59dc56f81bd5b7e0
 near_cluster 1 f7391ad4f772d07e

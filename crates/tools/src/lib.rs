@@ -91,12 +91,19 @@ pub enum Follows {
     Times,
     /// The mouse wheel, by the step of the setting. The pointer doesn't move it.
     Wheel,
+    /// Meters around the held places, by the mouse wheel too: each notch makes it a tenth larger or smaller.
+    Reach,
 }
 
 impl Follows {
     /// Whether it is the outline itself.
     pub fn draws(self) -> bool {
         matches!(self, Follows::Drawn { .. } | Follows::Side)
+    }
+
+    /// Whether the mouse wheel moves it, not the pointer.
+    fn by_wheel(self) -> bool {
+        matches!(self, Follows::Wheel | Follows::Reach)
     }
 
     /// How many numbers the setting has.
@@ -111,6 +118,7 @@ impl Follows {
 }
 
 const ROUND: &[&str] = &["round", "flat"];
+const FALLOFFS: &[&str] = &["smooth", "sphere", "sharp", "linear", "constant"];
 
 /// Every tool there is, in the order they are shown.
 static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
@@ -127,6 +135,20 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         keys: vec![],
         keeps: vec![],
         leaves: false,
+    };
+    // what stands near can go along
+    let with_near = |id: &'static str, follows: Follows, from: f64| {
+        let mut tool = of_objects(id, follows, from);
+        tool.numbers.push(Number {
+            input: "reach",
+            follows: Follows::Reach,
+            from: 1.0,
+            key: None,
+        });
+        tool.keys = vec![("O", "pull_along", &[]), ("Shift+O", "falloff", FALLOFFS)];
+        // not whether it does: far more could move than one sees
+        tool.keeps = vec!["reach", "falloff"];
+        tool
     };
     let copies = |id: &'static str| {
         let mut tool = of_objects(id, Follows::Place, 0.0);
@@ -294,9 +316,9 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         cut("cut_lasso", "drawn", drawn("points", Follows::Drawn { free: true })),
         cut("cut_side", "drawn", drawn("points", Follows::Side)),
         cut("cut_again", "", vec![]),
-        of_objects("move", Follows::Place, 0.0),
-        of_objects("rotate", Follows::Turn, 0.0),
-        of_objects("scale", Follows::Times, 1.0),
+        with_near("move", Follows::Place, 0.0),
+        with_near("rotate", Follows::Turn, 0.0),
+        with_near("scale", Follows::Times, 1.0),
         of_objects("move_origin", Follows::Place, 0.0),
         of_objects("rotate_origin", Follows::Turn, 0.0),
         copies("duplicate"),

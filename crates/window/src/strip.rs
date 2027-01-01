@@ -107,6 +107,8 @@ pub(crate) struct Strips {
     at_mouse: Option<[f32; 2]>,
     /// It opens with the next picture: what asked for it closes first.
     opens: bool,
+    /// The step that was last changed here. It stays open for the next number.
+    mine: Option<Name>,
 }
 
 /// A setting that has room in a strip.
@@ -151,6 +153,9 @@ impl Inside {
             return Strip::of_step(&self.now, node);
         }
         let last = self.now.last.as_ref()?;
+        if let Some(strip) = self.strip_of_mine() {
+            return Some(strip);
+        }
         last.command.menu?;
         if last.command.inputs.iter().any(|s| ["nodes", "node"].contains(&&*s.id)) {
             return None; // its hand is elsewhere
@@ -158,8 +163,19 @@ impl Inside {
         self.strip_of_last()
     }
 
+    /// Of the step that was changed here, while that is the last thing done and what it makes is still picked.
+    fn strip_of_mine(&self) -> Option<Strip> {
+        let (now, mine) = (&self.now, self.strips.mine.as_ref()?);
+        let changed = now.last.as_ref()?.args.0.text("node") == Some(mine);
+        let object = now.scene.objects().get(now.active.as_ref()?)?;
+        (changed && object.node() == Some(mine)).then(|| Strip::of_step(now, mine))?
+    }
+
     /// Of the last thing done. What was added has its size in its step.
     fn strip_of_last(&self) -> Option<Strip> {
+        if let Some(strip) = self.strip_of_mine() {
+            return Some(strip);
+        }
         let last = self.now.last.as_ref()?;
         if matches!(last.command.menu, Some(("Add", 0..=2)))
             && let Some(object) = self.now.active.as_ref().and_then(|a| self.now.scene.objects().get(a))
@@ -347,6 +363,7 @@ impl Inside {
                 None,
             ) {
                 (self.strips.shut, self.strips.at_mouse) = (Some(self.now.version), None);
+                self.strips.mine = None;
                 ui.shut();
             }
         }
@@ -357,7 +374,12 @@ impl Inside {
                 continue;
             }
             match strip.set(&control.setting.id, turn.value, turn.drag) {
-                Ok(Turned::Ask(ask)) => self.desk.ask(ask),
+                Ok(Turned::Ask(ask)) => {
+                    if let Of::Step(node) = &strip.of {
+                        self.strips.mine = Some(node.clone());
+                    }
+                    self.desk.ask(ask);
+                }
                 Ok(Turned::Brush(id, value)) => self.set_brush(&id, value),
                 Ok(Turned::Tool(_)) => {}
                 Err(why) => self.desk.tell(&why, true),

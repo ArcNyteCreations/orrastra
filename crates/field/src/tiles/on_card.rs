@@ -8,7 +8,8 @@ use super::{I3, P3, Span, Tile, Tiles};
 type Row = [f32; 4];
 
 pub(crate) struct OnCard {
-    /// First three of all, then the boxes: the coarsest beside each other, then blocks of 64. The ones without boxes in them are tiles.
+    /// First three of all (how many of the coarsest; where they begin, and how much a value changes from cell to cell; the least, the most
+    /// and the same of weights), then the boxes: the coarsest beside each other, then blocks of 64. The ones without boxes in them are tiles.
     pub rows: Vec<Row>,
     /// Where the first corner is, in cells.
     pub low: I3,
@@ -31,6 +32,19 @@ impl Tiles {
     /// What none of them goes beyond.
     pub(crate) fn whole(&self) -> Option<Span> {
         self.pages.values().map(|page| page.span).reduce(Span::with)
+    }
+
+    /// How many cells lie between the first corner and the last, along each side.
+    pub(crate) fn reach(&self) -> Option<I3> {
+        let mut all = self.iter().map(|(at, _)| (at, at));
+        let first = all.next()?;
+        let (from, to) = all.fold(first, |(a, b), (at, _)| {
+            (
+                std::array::from_fn(|k| a[k].min(at[k])),
+                std::array::from_fn(|k| b[k].max(at[k])),
+            )
+        });
+        Some(std::array::from_fn(|k| (to[k] - from[k] + 1) * CELLS))
     }
 
     /// Never of none. `by`: how much larger lengths are on the card. `beside` are cells that places are counted from, else its own.
@@ -56,7 +70,7 @@ impl Tiles {
                 [count[0] as f32, count[1] as f32, count[2] as f32, levels as f32],
                 off.map(|x| x as f32)
                     .into_iter()
-                    .chain([0.0])
+                    .chain([(whole.steep * by) as f32])
                     .collect::<Vec<_>>()
                     .try_into()
                     .expect("four"),
