@@ -706,7 +706,8 @@ public struct Light { public float3 light; public float chance; };
 
 // How much of the light from `to` goes on to the eye, for a light that covers one unit of angle, slant included; and how likely `goes_on`
 // takes this way, for each unit of angle. Mirrors are not in it: no lamp finds the way by chance.
-public Light gives(Surface m, Spot spot, float3 to) { float own; return lobes(m, spot, to, PARTS, PARTS, 0.0, own); }
+// `shares`: how much of it counts for what scatters, for what shines and for what lets light through.
+public Light gives(Surface m, Spot spot, float3 to, float3 shares) { float own; return lobes(m, spot, to, PARTS, PARTS, 0.0, shares, own); }
 
 // Light that the surface itself has just begun to see can't yet be all there on a bump that faces it: without this a bumped ball has black
 // edges between light and shade. Cycles' Bump Map Correction (kernel/closure/bsdf.h).
@@ -721,7 +722,7 @@ float grazes(float3 up, float3 n, float3 to)
 
 // `mirror`: a part so smooth that `to` is the only way it takes, off a facet met so far `aslant`. Then the answer is that part's share alone, and `chance` counts nothing.
 // `own`: how likely the part `maker` by itself takes this way.
-Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float aslant, out float own)
+Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float aslant, float3 shares, out float own)
 {
     own = 0.0;
     float3 sum = 0.0;
@@ -733,7 +734,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
             float3 w = m.sheen_frame.inward(to);
             float a = m.sheen_bend.x, p = a * w.x + m.sheen_bend.y * w.z, q = a * w.y, k = a / (p * p + q * q + w.z * w.z);
             float f = max(w.z, 0.0) / PI * k * k;
-            sum += m.sheen * f;
+            sum += m.sheen * (f * shares.x);
             chance += f * m.parts[SHEEN_PART];
             if (maker == SHEEN_PART) own = f;
         }
@@ -742,7 +743,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
         if (m.parts[COAT_PART] > 0.0 && asked && min(eye.z, w.z) > 0.0)
         {
             float2 f = mirror == PARTS ? off_facets(m.coat_facets.alpha, eye, w) : 1.0;
-            sum += m.coat * (f.x * dielectric(dot(normalize(eye + w), eye), m.coat_ior).x);
+            sum += m.coat * (shares.y * f.x * dielectric(dot(normalize(eye + w), eye), m.coat_ior).x);
             chance += f.y * m.parts[COAT_PART];
             if (maker == COAT_PART) own = f.y;
         }
@@ -752,7 +753,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
         if (m.parts[SHINE_PART] > 0.0 && asked && min(eye.z, w.z) > 0.0)
         {
             float2 f = mirror == PARTS ? off_facets(m.facets.alpha, eye, w) : 1.0;
-            sum += off_them(m, dot(normalize(eye + w), eye)) * f.x;
+            sum += off_them(m, dot(normalize(eye + w), eye)) * (f.x * shares.y);
             chance += f.y * m.parts[SHINE_PART];
             if (maker == SHINE_PART) own = f.y;
         }
@@ -762,7 +763,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
             // light in steps comes evenly from all sides that count
             float all = m.steps.are_there() ? m.steps.chance() : slant / PI, much = m.steps.are_there() ? m.steps.gives(to) : 1.0;
             all = much > 0.0 ? all : 0.0;
-            sum += m.steps.are_there() ? m.flat_ * (all * much) : m.flat_ * grain_gives(m.grain, m.n, spot.eye, to) * (m.as_they_are ? 1.0 : grazes(spot.up, m.n, to));
+            sum += shares.x * (m.steps.are_there() ? m.flat_ * (all * much) : m.flat_ * grain_gives(m.grain, m.n, spot.eye, to) * (m.as_they_are ? 1.0 : grazes(spot.up, m.n, to)));
             chance += all * m.parts[FLAT_PART];
             if (maker == FLAT_PART) own = all;
         }
@@ -775,7 +776,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
         float3 f = mirror == PARTS ? through_facets(m.facets.alpha, eye, w, m.glass_ior) : float3(1.0, 1.0, aslant);
         if (f.y > 0.0)
         {
-            sum += m.glass_through * (m.whole ? 1.0 : 1.0 - clear(m.tables, m.glass_film, f.z, m.glass_ior, m.glass_f0)) * f.x;
+            sum += m.glass_through * (m.whole ? 1.0 : 1.0 - clear(m.tables, m.glass_film, f.z, m.glass_ior, m.glass_f0)) * (f.x * shares.z);
             chance += f.y * m.parts[GLASS_PART];
             if (maker == GLASS_PART) own = f.y;
         }
@@ -786,13 +787,13 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
     if (m.parts[PANE_PART] > 0.0 && eye.z > 0.0)
     {
         float2 f = off_facets(m.behind_alpha, eye, m.facets.inward(mirrored));
-        sum += m.behind * f.x;
+        sum += m.behind * (f.x * shares.z);
         chance += f.y * m.parts[PANE_PART];
         if (maker == PANE_PART) own = f.y;
     }
     if (m.parts[FLAT_BEHIND_PART] > 0.0)
     {
-        sum += m.flat_behind * grain_gives(m.grain, m.n, spot.eye, mirrored) * (m.as_they_are ? 1.0 : grazes(spot.up, m.n, to));
+        sum += shares.z * m.flat_behind * grain_gives(m.grain, m.n, spot.eye, mirrored) * (m.as_they_are ? 1.0 : grazes(spot.up, m.n, to));
         chance += slant / PI * m.parts[FLAT_BEHIND_PART];
         if (maker == FLAT_BEHIND_PART) own = slant / PI;
     }
@@ -878,7 +879,7 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     // chance alone, and the light would be too much.
     if (behind != (dot(spot.up, to) < 0.0)) return none;
     float own;
-    Light g = lobes(m, spot, to, part, sharp ? part : PARTS, aslant, own);
+    Light g = lobes(m, spot, to, part, sharp ? part : PARTS, aslant, 1.0, own);
     uint was = (part >= FLAT_PART || part == SHEEN_PART ? WAS_DIFFUSE : sharp ? WAS_GLOSSY | WAS_SHARP : WAS_GLOSSY) | (behind ? WAS_THROUGH : 0);
     if (sharp) return { to, g.light / p, ONLY_WAY, false, was };
     if (own <= 0.0) return none;
