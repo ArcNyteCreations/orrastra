@@ -15,7 +15,7 @@ use orrastra_store::Block;
 
 use super::Host;
 use super::shared::Shared;
-use crate::commands::Args;
+use crate::commands::{Args, rulers_on};
 use crate::{Desk, Job, Urgency};
 
 /// Objects whose distances to each other are measured: every one to every other.
@@ -355,9 +355,18 @@ fn shown(scene: &Scene, args: &Args) -> Result<(Name, Name)> {
 pub(crate) fn sum(desk: &Desk, scene: &Scene, args: &Args) -> Result<u64> {
     let mut hash = DefaultHasher::new();
     let time = time(scene, args);
-    if args.0.get("objects").is_some() {
+    let rulers = ["rulers", "start"].iter().any(|input| args.0.get(input).is_some());
+    if rulers {
+        args.0.iter().for_each(|(_, given)| given.write_short().hash(&mut hash));
+        scene.top("rulers").map(Value::write_short).hash(&mut hash);
+    }
+    if rulers || args.0.get("objects").is_some() {
         let mut places = places(scene, time);
-        for id in measured(args)? {
+        for id in if rulers {
+            rulers_on(scene, args)
+        } else {
+            measured(args)?
+        } {
             let place = places.world(&id).map(|w| w.value().write_short());
             (&id, scene.label(&id), place).hash(&mut hash);
             let node = scene.objects().get(&id).and_then(|o| o.node().cloned());
