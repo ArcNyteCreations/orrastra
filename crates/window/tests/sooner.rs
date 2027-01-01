@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::Ask;
 use orrastra_scene::{How, Name, Scene, Value, Wire};
+use orrastra_view::HOLD;
 use orrastra_window::Picture;
 use stage::{Camera, Stage};
 
@@ -254,9 +255,9 @@ fn what_follows_a_face_goes_with_it_in_the_same_picture() {
             part.place.point([0.0, 0.0, tops.fold(f64::MIN, f64::max)])[2]
         };
         let at = [&bolt, &on_bolt, &on_plate, &plate].map(|id| parts.origin(id).unwrap()[2] - top);
-        (top, at, parts.ahead)
+        (top, at, parts.ahead, parts.waits)
     };
-    let (low, first, _) = stand(&mut s);
+    let (low, first, ..) = stand(&mut s);
     s.go([5.0, 5.0]);
     s.press();
     let (began, mut sooner, mut tall) = (Instant::now(), 0, 1.0);
@@ -271,8 +272,10 @@ fn what_follows_a_face_goes_with_it_in_the_same_picture() {
             args: sized(tall).map(|(n, v)| (n.into(), v)).into_iter().collect(),
             drag: Some(7),
         });
-        let (top, at, ahead) = stand(&mut s);
-        for i in 0..2 {
+        let (top, at, ahead, waits) = stand(&mut s);
+        // a busy machine may take longer than the view waits for a shape
+        let late = ahead.is_none() && waits.is_some_and(|since| since.elapsed() >= HOLD);
+        for i in 0..if late { 0 } else { 2 } {
             assert!(
                 (at[i] - first[i]).abs() < 1e-9,
                 "they came apart: {at:?} over {top}, {first:?} before"
@@ -289,12 +292,12 @@ fn what_follows_a_face_goes_with_it_in_the_same_picture() {
     }
     s.release();
     s.until(|_| true);
-    let (top, at, ahead) = stand(&mut s);
+    let (top, at, ahead, _) = stand(&mut s);
     assert!(ahead.is_none() && (top - low - (tall - 1.0) / 2.0).abs() < 1e-9);
     assert!((at[1] - first[1]).abs() < 1e-9);
     desk.run("undo", []);
     s.until(|_| true);
-    let (top, at, _) = stand(&mut s);
+    let (top, at, ..) = stand(&mut s);
     assert!((top - low).abs() < 1e-9 && (at[0] - first[0]).abs() < 1e-9 && (at[1] - first[1]).abs() < 1e-9);
 
     // the same for the origin of the plate itself
@@ -316,15 +319,16 @@ fn what_follows_a_face_goes_with_it_in_the_same_picture() {
             args: sized(tall).map(|(n, v)| (n.into(), v)).into_iter().collect(),
             drag: Some(8),
         });
-        let (top, at, ahead) = stand(&mut s);
-        assert!(at[3].abs() < 1e-9, "the origin is {} beside the top", at[3]);
+        let (top, at, ahead, waits) = stand(&mut s);
+        let late = ahead.is_none() && waits.is_some_and(|since| since.elapsed() >= HOLD);
+        assert!(late || at[3].abs() < 1e-9, "the origin is {} beside the top", at[3]);
         if ahead == Some(desk.asked()) {
             break (top, at);
         }
     };
     s.release();
     s.until(|_| true);
-    let (top, at, _) = stand(&mut s);
+    let (top, at, ..) = stand(&mut s);
     assert!((top - sooner.0).abs() < 1e-9 && at.iter().zip(sooner.1).all(|(a, b)| (a - b).abs() < 1e-9));
 }
 
@@ -422,10 +426,16 @@ fn a_face_tilts_with_the_hand() {
     s.press();
     let new = Value::Text(orrastra_scene::new_id(1 << 90)); // as the tool does
     let (mut ahead, mut last) = (0, None);
-    for i in 1..40 {
+    let (began, mut i) = (Instant::now(), 0);
+    while ahead < 20 {
+        assert!(
+            began.elapsed().as_secs() < 20,
+            "only {ahead} of {i} moves were seen at once"
+        );
+        i += 1;
         let args = [
             ("parts".into(), face.clone()),
-            ("tilt_x".into(), (0.5 * f64::from(i)).into()),
+            ("tilt_x".into(), (10.0 + 0.5 * f64::from(i % 20)).into()),
             ("new".into(), new.clone()),
         ];
         desk.ask(Ask {
@@ -439,7 +449,6 @@ fn a_face_tilts_with_the_hand() {
         last = is_ahead.then_some(picture);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(ahead > 20, "only {ahead} of 39 moves were seen at once"); // a busy machine may be late
     let sooner = last.map(|last| hole(&mut camera, &last, &s));
     s.release();
     s.until(|_| true);

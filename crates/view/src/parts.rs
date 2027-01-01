@@ -362,6 +362,8 @@ impl Parts {
         // the results can be of a newer scene than this one, and where things stand then is of this one
         let up_to = results.has.min(version);
         let (mut behind, mut has) = (HashSet::new(), up_to);
+        // nodes of which a newer shape is still to come
+        let mut pending = HashSet::<&Name>::new();
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
         let mut stood = HashMap::new();
         let mut stands_at = |id: &Name, shown: Option<&Arc<Part>>, place, origin| {
@@ -438,6 +440,7 @@ impl Parts {
             }) {
                 // none of the results are of this scene yet, so there is nothing to look up
                 settled = false;
+                pending.insert(node);
                 if old.stood.contains_key(id) {
                     stands_at(id, Some(before), place, origin);
                 }
@@ -453,6 +456,9 @@ impl Parts {
                 None => true,
             };
             settled &= !comes;
+            if comes {
+                pending.insert(node);
+            }
             // not of all in a large scene that only wait for a word that they are the same
             let moves = |before: &Arc<Part>| (before.place, before.origin) != (place, origin);
             let is_old = outcome.is_none_or(|o| o.old) || old.stood.contains_key(id);
@@ -497,6 +503,7 @@ impl Parts {
             };
             if shape.waits() {
                 (settled, unmeshed) = (false, true);
+                pending.insert(node);
             }
             if shape.waits() && before.is_some() {
                 waits |= before.is_some_and(|before| before.place != place);
@@ -567,6 +574,31 @@ impl Parts {
                 frames,
                 alone: object.stands_alone().then(|| object.clone()),
             }));
+        }
+        // what follows a part stands where that is in the new shape, so the two go together
+        if !waits && !pending.is_empty() {
+            let now = |id: &Name| match all.binary_search_by(|p| p.object.cmp(id)) {
+                Ok(at) => Some((all[at].place, all[at].origin)),
+                Err(_) => {
+                    let at = empties.binary_search_by(|e| e.object.cmp(id)).ok()?;
+                    Some((empties[at].frame, empties[at].frame.at))
+                }
+            };
+            waits = scene.followers().any(|id| {
+                let was = match old.places.get(id) {
+                    Some(at) => old.all.get(*at as usize).map(|p| (p.place, p.origin)),
+                    None => old.empty(id).map(|e| (e.frame, e.frame.at)),
+                };
+                let object = scene.objects().get(id);
+                let parent = object.filter(|o| o.followed_part().is_some()).and_then(|o| o.parent());
+                let by = [parent.and_then(|p| scene.objects().get(p)), object];
+                was.is_some()
+                    && was != now(id)
+                    && by
+                        .iter()
+                        .flatten()
+                        .any(|o| o.node().is_some_and(|n| pending.contains(n)))
+            });
         }
         let known = |(node, shape): (&Name, &Arc<Bodies>)| old.shapes.get(node).is_some_and(|s| Arc::ptr_eq(s, shape));
         let shapes = match same_results {
