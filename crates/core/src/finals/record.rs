@@ -462,7 +462,20 @@ impl Finals {
 
     pub(crate) fn remove(&self, id: &str) -> Result<()> {
         let folder = self.folder_of(id);
+        let one = self.get(id);
         fs::remove_file(folder.join(FINAL)).context("This render is gone already")?;
+        if let Some(frame) = self.progress(id).and_then(|p| p.frame) {
+            // its process may have been ended while it wrote this one, or the one before that
+            let frames = one.iter().flat_map(|one| {
+                let at = one.frames.iter().position(|f| *f == frame).unwrap_or(0);
+                one.frames[at.saturating_sub(3)..one.frames.len().min(at + 2)]
+                    .iter()
+                    .map(|f| one.file(*f))
+            });
+            for place in frames.flat_map(|place| [place.with_extension("png"), place]) {
+                let _ = fs::remove_file(unfinished(&place, id)); // most often there is none
+            }
+        }
         let _ = fs::remove_dir_all(folder); // without its first file it is none, whatever else stays
         Ok(())
     }
@@ -506,6 +519,13 @@ impl Finals {
             !over && self.wanted(id) == Wanted::default()
         })
     }
+}
+
+/// The file a picture grows in beside its place until it is whole. It goes by the final and not by the process: when that is ended, the next
+/// one of the same final writes over what it left.
+pub fn unfinished(place: &Path, id: &str) -> PathBuf {
+    let name = place.file_name().unwrap_or_default().to_string_lossy();
+    place.with_file_name(format!(".{name}.{id}"))
 }
 
 impl Final {

@@ -162,6 +162,20 @@ impl Numeric<'_> {
             .clamp(0.0, 12.0) as usize
     }
 
+    /// What a pixel of the hand is worth in a field this wide. The usual range is one width of the field, or of a wider one where it is
+    /// narrow. A place goes both ways from zero and its range is only a guess, so there a pixel is little: 2 cm for one of 10 m to each
+    /// side, and a step at least. Without a range a pixel is a step.
+    fn pixel(&self, width: f32) -> f64 {
+        let Some([low, high]) = self.usual else {
+            return self.step();
+        };
+        let of = |wide: f64| self.unit.out((high - low) / f64::from(width).max(wide));
+        match self.unit.kept == "m" && low < 0.0 {
+            true => of(1000.0).max(self.step()).min(of(200.0)),
+            false => of(200.0),
+        }
+    }
+
     /// The step as it is shown: a round one.
     fn step(&self) -> f64 {
         let step = self.unit.out(self.step.max(10f64.powi(-(self.decimals as i32))));
@@ -757,9 +771,7 @@ impl Ui {
                 }
                 _ => {
                     s.went |= way[0].abs() > STILL;
-                    // The usual range is one width of the field; without one, a pixel is a step.
-                    let step = how.step();
-                    let pixel = how.usual.map_or(step, |[a, b]| how.unit.out((b - a) / f64::from(r.w)));
+                    let pixel = how.pixel(r.w);
                     s.by += f64::from(moved) * pixel * if fine { 0.1 } else { 1.0 };
                 }
             }

@@ -28,7 +28,7 @@ mod parts;
 mod places;
 mod planes;
 mod pull;
-mod renders;
+pub(crate) mod renders;
 mod scripts;
 mod select;
 mod settings;

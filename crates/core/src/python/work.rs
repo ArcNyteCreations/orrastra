@@ -14,7 +14,7 @@ use super::log::LineKind;
 use super::{CONSOLE, sum};
 use crate::addons::function;
 use crate::ai::Watch;
-use crate::commands::{Args, Command, HIDE_OTHERS, Run, drops, pick_now, unknown};
+use crate::commands::{Args, Command, HIDE_OTHERS, Run, drops, pick_now, renders, unknown};
 use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
 use crate::{Desk, Edit, State, Who, command};
 
@@ -197,8 +197,8 @@ impl Work {
                 let args = command.inputs(&self.edit.state, args)?.at(self.edit.frame);
                 let scene = &self.edit.state.scene;
                 let said = read(&self.desk, scene, &args, turn.host())?;
-                if command.id == "simulated_frames" {
-                    return Ok(said); // it is about what is on the disk, and there are more any moment
+                if ["simulated_frames", "renders"].contains(&command.id) {
+                    return Ok(said); // it is about what is on the disk, and that is another any moment
                 }
                 self.asked.questions.push((
                     self.asked.commands.len(),
@@ -291,6 +291,18 @@ impl Work {
             !(file && self.event),
             "What runs by itself can't open or save scenes, or it would start itself again"
         );
+        let state = &self.edit.state;
+        if let Some(mut wishes) = renders::wishes(&self.desk, state, command.id, &args)? {
+            ensure!(
+                !self.event,
+                "What runs by itself can't start a render, or it would start itself again"
+            );
+            for wish in wishes.iter_mut().filter(|w| w.still) {
+                wish.frame = wish.frame.or(self.edit.frame);
+            }
+            self.desk.render_now(state, &wishes)?;
+            return Ok(Value::Null);
+        }
         match command.id {
             "undo" => {
                 let last = self.before.pop_back();
@@ -350,6 +362,11 @@ impl Work {
                     let bakes = self.desk.bake(&scene, nodes.as_deref())?;
                     let keep = crate::command("keep_bakes").expect("it is one of ours");
                     self.change(keep, &[("bakes".into(), bakes)].into_iter().collect())?;
+                }
+            }
+            "pause_render" | "resume_render" | "stop_render" | "render_sooner" | "remove_render" => {
+                if let Run::Outside(run) = command.run {
+                    run(&self.desk, &self.edit.state, &args)?;
                 }
             }
             _ => bail!("{} is for the window, not for scripts", command.name),
