@@ -10,7 +10,7 @@ use orrastra_ui::{Color, Face, Id, Rect, Ui, rect, theme as t};
 use crate::Inside;
 use crate::strip::turned;
 
-const WIDE: f32 = 300.0;
+const WIDE: f32 = 340.0;
 const ROW: f32 = 34.0;
 
 /// What is drawn of a setting depends on others.
@@ -110,7 +110,7 @@ impl Inside {
             for setting in rows {
                 let mut row = inner.top(ROW).shrink(0.0, 3.0);
                 if &*setting.id != "matcap" {
-                    ui.label(row.left(110.0), &setting.name, Face::Plain, t::BODY, t::TEXT_SOFT);
+                    ui.label(row.left(150.0), &setting.name, Face::Plain, t::BODY, t::TEXT_SOFT);
                 }
                 let now = look.get(&setting.id);
                 if &*setting.id == "matcap" {

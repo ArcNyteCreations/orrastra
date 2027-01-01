@@ -238,11 +238,21 @@ fn solid_options_change_the_view() {
     // each ball that can be picked is there, and the view gets its color
     let names = orrastra_render::MATCAPS.iter().map(|ball| ball.name);
     assert!(names.eq(orrastra_core::MATCAPS));
-    s.window.look().view_mut().solid.set("light", "matcap".into()).unwrap();
     let orrastra_core::Run::Window(run) = orrastra_core::command("solid_options").unwrap().run else {
         panic!("it is about the window");
     };
     run(s.window.look(), &Args::default());
+    rest(&mut s);
+    // the list of a setting opens over the box, which stays
+    s.click_on("Light");
+    rest(&mut s);
+    assert!(s.says("matcap") && s.says("Cavity"));
+    s.key("Escape");
+    rest(&mut s);
+    assert!(!s.says("matcap") && s.says("Cavity"), "only the list closes");
+    s.click_on("Light");
+    rest(&mut s);
+    s.click_on("matcap");
     rest(&mut s);
     s.click_on("MatCap red wax");
     let began = std::time::Instant::now();
