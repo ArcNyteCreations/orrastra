@@ -29,11 +29,14 @@ env:
 jobs:
   # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
   # several merges.
+  # It also makes the programs for the card, for all other jobs, Windows too. They take two minutes of a whole processor, and nearly every
+  # job needs them. Most often nobody changed them and they lie in GitHub's cache. Without them a job makes its own.
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       code: ${{ steps.look.outputs.code }}
+      shaders: ${{ steps.sum.outputs.shaders }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -52,6 +55,21 @@ jobs:
             done < <(git diff --name-only --no-renames HEAD^1 HEAD)
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+      - id: sum
+        run: echo "shaders=shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: shaders
+        if: steps.look.outputs.code == 'true'
+        with:
+          path: |  # the first is how crates/slang knows the folder
+            target/CACHEDIR.TAG
+            target/shaders
+          key: ${{ steps.sum.outputs.shaders }}
+          restore-keys: shaders-
+          enableCrossOsArchive: true
+      - name: Make the programs for the card
+        if: steps.look.outputs.code == 'true' && steps.shaders.outputs.cache-hit != 'true'
+        run: cargo run --locked -p orrastra-slang --example all
 
   # The program that makes the videos, for Windows and Linux. It is built when ci/ffmpeg.sh changes, in about four minutes, and kept.
   # Who needs it gets it with ci/get-ffmpeg.sh when it comes to that, so nobody waits for this job to begin.
@@ -125,6 +143,13 @@ jobs:
             target
           key: deps-windows-app-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            target/CACHEDIR.TAG
+            target/shaders
+          key: ${{ needs.changes.outputs.shaders }}
+          enableCrossOsArchive: true
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
@@ -224,7 +249,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the crates that
-  # ask most of it are apart from the others; a new crate lands in the rest by itself.
+  # ask most of it are apart from the others; a new crate lands in "others" by itself.
   windows-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -235,36 +260,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: shapes  # as the view draws them: every file of its tests that is not in the next four parts
-            crates: -p orrastra-view --lib --test '[!depl]*'
-          - part: shapes in detail
-            crates: -p orrastra-view --test 'd*'
-            pack: shapes
-          - part: shapes seen  # whole pictures of them
-            crates: -p orrastra-view --test 'p*'
-            pack: shapes
+          - part: shapes  # as the view draws them: every file of its tests that is not in the next three parts
+            crates: -p orrastra-view --lib --test '[!epl]*'
           - part: render materials  # the one file of the view's tests that makes the picture engine's programs, in two halves
             crates: -p orrastra-view --test like_cycles -- nodes pictures
             pack: shapes
           - part: render surfaces
             crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
             pack: shapes
-          - part: render view  # what the picture engine gets of the view
-            crates: -p orrastra-view --test 'e*'
+          - part: render view  # what the picture engine gets of the view, and whole pictures of shapes
+            crates: -p orrastra-view --test 'e*' --test 'p*'
             pack: shapes
-          - part: field
-            crates: -p orrastra-field -p orrastra-cutting
           - part: window
-            crates: -p orrastra-window --lib --test 'w*'
+            crates: -p orrastra-window --lib --test '[lw]*'
           - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!wr]*'
+            crates: -p orrastra-window --test '[!lrw]*'
           - part: render window  # the engine in a view, and renders into a file
             crates: -p orrastra-window --test 'r*'
             pack: panels
-          - part: program  # started, used from outside, and killed
-            crates: -p orrastra
-          - part: AI link
-            crates: -p orrastra-mcp
+          - part: programs  # started, used from outside and by an AI, and killed
+            crates: -p orrastra -p orrastra-mcp
           # Every card a test opens makes the engine's programs anew, about 20 seconds on a slow machine (ci/software-vulkan.ps1 keeps it
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
@@ -289,8 +304,10 @@ jobs:
             crates: -p orrastra-output --test finals
             later: '-- killed_again pause_stop'
             pack: files
-          - part: rest
-            crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
+          - part: core
+            crates: -p orrastra-core -p orrastra-field -p orrastra-cutting
+          - part: others
+            crates: --workspace --exclude orrastra-core --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
     env:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
       # then the card counts as lost. They run slower, but the tests as a whole take half the time.
@@ -309,6 +326,13 @@ jobs:
             target
           key: deps-2-windows-${{ matrix.pack || matrix.part }}-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.pack || matrix.part) || '' }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            target/CACHEDIR.TAG
+            target/shaders
+          key: ${{ needs.changes.outputs.shaders }}
+          enableCrossOsArchive: true
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
@@ -352,8 +376,8 @@ jobs:
         include:
           - part: window
           # apart from the others: the software driver takes long for them, and twice as long on a slow machine
-          - part: shapes  # a file of tests of the first two crates must not begin with e or l: it would run nowhere
-            crates: -p orrastra-field -p orrastra-cutting -p orrastra-view --lib --bins --test '[!el]*'
+          - part: shapes
+            crates: -p orrastra-view --lib --test '[!el]*'
           - part: materials
             crates: -p orrastra-view --test like_cycles -- nodes pictures
             pack: shapes
@@ -361,19 +385,26 @@ jobs:
             crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
             pack: shapes
           - part: window tests
-            crates: -p orrastra-window --lib --test '[!r]*'
-          - part: render window
-            crates: -p orrastra-window --test 'r*'
+            crates: -p orrastra-window --lib --test '[!lr]*'
+          - part: render window  # and looking around, which takes a minute of its own
+            crates: -p orrastra-window --test '[lr]*'
             pack: window tests
-          - part: files
-            crates: -p orrastra-output
-          - part: render
+          - part: programs  # renders into files, and the app started, used by an AI, and killed
+            crates: -p orrastra-output -p orrastra -p orrastra-mcp
+          - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever'
+          - part: render works  # however the work is cut up
+            crates: -p orrastra-render --test pictures
+            later: '-- the_thread no_material_stops the_same_picture_whatever'
+            pack: render
           - part: render parts  # everything but the pictures
             crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
             pack: render
-          - part: tests
-            crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
+          - part: core
+            crates: -p orrastra-core -p orrastra-field -p orrastra-cutting
+          - part: others
+            crates: --workspace --exclude orrastra-core --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
       GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
@@ -391,6 +422,13 @@ jobs:
             target
           key: deps-2-linux-${{ matrix.pack || matrix.part }}-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.pack || matrix.part) || '' }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            target/CACHEDIR.TAG
+            target/shaders
+          key: ${{ needs.changes.outputs.shaders }}
+          enableCrossOsArchive: true
       - name: Which Linux packages
         id: packages
         run: |
@@ -411,13 +449,13 @@ jobs:
         id: build
         run: cargo ${{ matrix.crates && format('test --no-run --locked {0}', matrix.crates) || 'build --locked' }}
       - name: Get what makes the videos
-        if: matrix.part == 'files'
+        if: matrix.part == 'programs'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ci/get-ffmpeg.sh linux
           echo "ORRASTRA_FFMPEG=$PWD/ffmpeg/ffmpeg" >> "$GITHUB_ENV"
-      - run: cargo test --locked ${{ matrix.crates }}
+      - run: cargo test --locked ${{ matrix.crates }} ${{ matrix.later }}
         if: matrix.crates
       - name: Resize, hide and close the window under Vulkan's checker
         if: matrix.part == 'window'

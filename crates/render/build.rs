@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-fn main() {
+pub fn main() {
     // The automatic build has the software driver make the engine's programs without improving them, and those need more than the 1 MB of
     // stack that Windows gives the driver's threads: 5 MB on Linux in December 2026, over 8 on Windows. Only what is used takes memory.
     // Not only for `tests`: the tests in `src` make some of them too.
@@ -7,21 +7,29 @@ fn main() {
         println!("cargo::rustc-link-arg=/STACK:67108864");
     }
     let beside = ["shaders", "../field/shaders", "../gpu/shaders"];
-    orrastra_slang::compile(
+    // What follows rays and asks materials: src/programs.rs says when which is taken. Only bounces send rays for a material, so the slow
+    // ones come without that. The longest come first, so none of them is left alone at the end.
+    let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
+    orrastra_slang::compile_all(
         &[
-            "shaders/queues.slang",
-            "shaders/screen.slang",
-            "tests/there_and_back.slang",
+            (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),
+            (&["FORMULAS", "PROBES"], &paths[..2]),
+            (&["FORMULAS", "PIECES"], &paths),
+            (&["FORMULAS"], &paths),
+            (&["PIECES"], &paths),
+            (&[], &paths),
+            (&["FORMULAS"], &["shaders/surfaces.slang"]),
+            (&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"]),
+            (
+                &[],
+                &[
+                    "shaders/queues.slang",
+                    "shaders/screen.slang",
+                    "shaders/sort.slang",
+                    "tests/there_and_back.slang",
+                ],
+            ),
         ],
         &beside,
     );
-    // what follows rays and asks materials: src/programs.rs says when which is taken
-    let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
-    orrastra_slang::compile(&paths, &beside);
-    orrastra_slang::compile_with(&["FORMULAS"], &paths, &beside);
-    orrastra_slang::compile_with(&["PIECES"], &paths, &beside);
-    orrastra_slang::compile_with(&["FORMULAS", "PIECES"], &paths, &beside);
-    orrastra_slang::compile_with(&["FORMULAS"], &["shaders/surfaces.slang"], &beside);
-    orrastra_slang::compile(&["shaders/sort.slang"], &beside);
-    orrastra_slang::compile_with(&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"], &beside);
 }

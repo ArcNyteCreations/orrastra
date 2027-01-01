@@ -966,3 +966,34 @@ fn what_is_hidden_is_not_seen() {
     }
     assert!(told[0] > 300 && told[1] > 300, "{told:?}");
 }
+
+/// A round leaves of a box what is flat, however small. Of a ball, which is a round cylinder, nothing is left.
+#[test]
+fn a_round_covers_a_face_only_when_nothing_is_left() {
+    let left = |outline: Contour, size: f64| {
+        let round = Bend { size, flat: false };
+        let is_box = matches!(outline, Contour::Box);
+        let solid = Pulled {
+            at: [0.0; 3],
+            off: [0.0; 3],
+            degrees: [0.0; 3],
+            outline,
+            half: [0.5; 2],
+            tall: 0.5,
+            corner: if is_box { round } else { Bend::default() },
+            low: round,
+            high: round,
+            turn: 0.0,
+            ends: Ends::Edged,
+            wall: 0.0,
+            names: vec![],
+            points: vec![],
+        };
+        let net = net(&Shape::new(ShapeKind::Pulled(solid), &"one".into()));
+        net.faces.iter().filter(|f| !f.covered).count()
+    };
+    for size in [0.1, 0.45, 0.48, 0.495] {
+        assert_eq!(left(Contour::Box, size), 6, "rounded by {size}");
+    }
+    assert_eq!(left(Contour::Circle, 0.5), 0);
+}

@@ -56,7 +56,7 @@ pub use shapes::outline::drawn_names;
 pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
-pub use values::tangents;
+pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, tangents};
 pub use world::{BAKED, Run, Step, Wish};
 pub use zones::Zone;
 

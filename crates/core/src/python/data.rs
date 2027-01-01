@@ -290,7 +290,7 @@ fn still(scene: &Scene, node: &Name, time: Time) -> Scene {
     still
 }
 
-fn measured(args: &Args) -> Result<Vec<Name>> {
+pub(crate) fn measured(args: &Args) -> Result<Vec<Name>> {
     let all = args.0.get("objects").and_then(Value::list).unwrap_or_default();
     ensure!(!all.is_empty(), "Which objects? Give them as objects=[...]");
     Ok(all.iter().filter_map(|v| Some(v.text()?.into())).collect())
@@ -299,16 +299,28 @@ fn measured(args: &Args) -> Result<Vec<Name>> {
 /// What a node gives at this moment.
 pub(crate) fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, name: &Name, host: &Host) -> Result<Data> {
     static ROUND: AtomicU64 = AtomicU64::new(1);
-    let who = host.who();
-    let (round, engine) = (ROUND.fetch_add(1, Ordering::Relaxed), desk.engine());
-    let wants = vec![want.clone()];
-    engine.want(who, round, scene, time, Urgency::Hand, move |_| wants);
+    let (who, engine) = (host.who(), desk.engine());
+    let ask = || {
+        let (round, wants) = (ROUND.fetch_add(1, Ordering::Relaxed), vec![want.clone()]);
+        engine.want(who, round, scene, time, Urgency::Hand, move |_| wants);
+        round
+    };
+    let mut early = !desk.has_frames();
+    let mut round = ask();
     let _over = Over(desk, who, scene, time);
     loop {
         ensure!(!host.stopped(), "Stopped");
         let results = engine.results(who);
         if results.version == round && results.done {
             let outcome = results.all.get(&want).cloned().unwrap_or_default();
+            if early && outcome.wrong.is_some() {
+                // it may be there, and could not be looked up yet
+                early = false;
+                desk.wait_for_frames(|| !host.stopped());
+                engine.try_again();
+                round = ask();
+                continue;
+            }
             let Some(data) = outcome.data.filter(|_| outcome.wrong.is_none()) else {
                 bail!(match outcome.wrong {
                     Some(Wrong::Failed(why)) => format!("{name} could not be worked out: {why}"),
@@ -388,7 +400,7 @@ pub(crate) fn sum(desk: &Desk, scene: &Scene, args: &Args) -> Result<u64> {
 }
 
 /// The frame that is asked about.
-fn time(scene: &Scene, args: &Args) -> Time {
+pub(crate) fn time(scene: &Scene, args: &Args) -> Time {
     let first = Time::first(scene);
     Time {
         frame: args.frame().unwrap_or(first.frame),
@@ -415,7 +427,7 @@ fn share(desk: &Desk, host: &Host, long: u64, blocks: &[Block]) -> Result<Arc<Sh
 }
 
 /// Has a job do this and waits for it, as long as the script isn't stopped.
-fn waited<T: Send + 'static>(
+pub(crate) fn waited<T: Send + 'static>(
     desk: &Desk,
     host: &Host,
     key: &str,

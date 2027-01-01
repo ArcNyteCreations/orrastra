@@ -4,6 +4,7 @@
 use accesskit::{Action, Role};
 
 use crate::draw::{Color, Quad, Rect, rect};
+use crate::eyedropper::{Dropped, EYEDROPPER, middle};
 use crate::number::{Change, Numeric, What};
 use crate::theme as t;
 use crate::ui::{Button, Cursor, Event, Id, Ui};
@@ -25,12 +26,14 @@ pub(crate) struct Mixing {
     number: u64,
 }
 
-const RECENT: usize = 9;
+const RECENT: usize = 9; // so many in a row, too
+const SAVED: usize = 26;
 const WIDE: f32 = 264.0;
 const TALL: f32 = 326.0;
-const TALL_RECENT: f32 = 30.0; // more, once there are some
+const ROW: f32 = 27.0; // of swatches
+const CARRY: f32 = 6.0; // the mouse goes so far before a color goes along
 
-fn on_screen(x: f64) -> f64 {
+pub(crate) fn on_screen(x: f64) -> f64 {
     let x = x.max(0.0);
     if x <= 0.0031308 {
         x * 12.92
@@ -39,7 +42,8 @@ fn on_screen(x: f64) -> f64 {
     }
 }
 
-fn linear(x: f64) -> f64 {
+/// A number from 0 to 1 as screens have it, as light.
+pub fn linear(x: f64) -> f64 {
     let x = x.max(0.0);
     if x <= 0.04045 {
         x / 12.92
@@ -74,7 +78,7 @@ fn from_hsv(hsv: [f64; 3]) -> Rgb {
     of_hsv(hsv).map(|x| (linear(x) * 1e6).round() / 1e6)
 }
 
-fn screen(rgb: Rgb) -> Color {
+pub(crate) fn screen(rgb: Rgb) -> Color {
     let [r, g, b] = rgb.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u32);
     Color::hex(r << 16 | g << 8 | b)
 }
@@ -103,6 +107,16 @@ impl Ui {
     /// A color. `how` is for each of its three numbers.
     pub fn color(&mut self, id: Id, r: Rect, label: &str, now: Rgb, how: &Numeric) -> Option<Change> {
         let (low, high, mixed, off) = (how.low, how.high, how.mixed, how.off);
+        let mut r = r;
+        let dropped = self.dropped(id);
+        let drops = self.sees_screen && off.is_none() && r.w > 110.0;
+        if drops {
+            let at = r.cut_right(22.0).center(20.0, 20.0);
+            let on = self.has_eyedropper(id);
+            if self.tool(id.and("eyedropper"), at, "eyedropper", EYEDROPPER, on, None) {
+                self.starts_eyedropper(id);
+            }
+        }
         let touch = self.press(id, r);
         let fit = |rgb: Rgb| rgb.map(|x| x.clamp(low, high));
         let whole = |rgb: Rgb, drag| Change {
@@ -115,7 +129,7 @@ impl Ui {
             touch.clicked || touch.hover && !self.is_typing() && (self.key("Ctrl+V") || self.key("Backspace"));
         if let Some(why) = off.filter(|_| changing) {
             self.remark(id, why);
-        } else if touch.clicked {
+        } else if touch.clicked && self.carried.is_none() {
             self.drag += 1;
             self.mixing = Some(Mixing {
                 id,
@@ -133,6 +147,9 @@ impl Ui {
             if off.is_none() && (self.key("Ctrl+V") || self.key("Ctrl+Alt+V")) {
                 self.paste_into(id);
             }
+            if drops && self.key("E") {
+                self.starts_eyedropper(id);
+            }
             if off.is_none() && self.key("Backspace") {
                 new = Some(Change {
                     what: What::Default,
@@ -147,6 +164,43 @@ impl Ui {
                 None => self.remark(id, "What was copied is no color. Try #FF8800, or three numbers"),
             }
         }
+        let gone = self
+            .mouse()
+            .map_or(0.0, |[x, y]| (x - self.start[0]).hypot(y - self.start[1]));
+        if touch.down && self.held(Button::Left) && gone > CARRY && !self.is_open(id) && !mixed {
+            self.carried = Some(now);
+        }
+        let carried = self.carried.filter(|_| self.over(r) && !touch.down);
+        if let Some(rgb) = carried.filter(|_| self.released[Button::Left as usize]) {
+            match off {
+                Some(why) => self.remark(id, why),
+                None => new = Some(whole(rgb, None)),
+            }
+        }
+        let mut over = carried.filter(|_| off.is_none());
+        let mut taken = None;
+        match dropped {
+            Some(Dropped::Over(rgb)) => over = Some(rgb),
+            Some(Dropped::Taken(all)) => taken = Some(middle(&all)),
+            None => {}
+        }
+        if let Some(rgb) = taken.filter(|_| !self.is_open(id)) {
+            new = Some(whole(rgb, None));
+        }
+        if self.carried.is_some() && touch.down {
+            self.asks.cursor = Cursor::Grab;
+            let [x, y] = self.mouse().unwrap_or_default();
+            self.above(rect(x + 8.0, y + 8.0, 30.0, 20.0), |ui| {
+                ui.framed(
+                    rect(x + 8.0, y + 8.0, 30.0, 20.0),
+                    screen(now.map(on_screen)),
+                    t::VALUE,
+                    2.0,
+                );
+            });
+        }
+        // what the field would get
+        let now = over.unwrap_or(now);
         let ground = if off.is_some() { t::PANEL } else { t::INPUT };
         let edge = if touch.hover { t::BUTTON_EDGE } else { t::EDGE };
         self.framed(r, ground, edge, t::RADIUS);
@@ -157,7 +211,7 @@ impl Ui {
         // what is brighter than white has no hex number
         let bright = now.iter().any(|x| *x > 1.0);
         let text = match () {
-            () if mixed => "differs".into(),
+            () if mixed && over.is_none() => "differs".into(),
             () if bright => now.map(|x| format!("{x:.2}")).join("  "),
             () => hex(now),
         };
@@ -191,7 +245,11 @@ impl Ui {
             return new;
         }
         let by = self.in_window(r);
-        let (rgb, said) = self.unzoomed(|ui| ui.mix(by, &mut m, how));
+        let (mut rgb, said) = self.unzoomed(|ui| ui.mix(by, &mut m, how));
+        if let Some(taken) = taken {
+            rgb = Some(taken);
+            m.hsv = to_hsv(taken);
+        }
         if let Some((number, text)) = said {
             self.shut();
             return Some(Change {
@@ -214,11 +272,8 @@ impl Ui {
         let [ww, wh] = self.input.size;
         let x = (by.right() - WIDE).clamp(4.0, (ww - WIDE - 4.0).max(4.0));
         let below = by.bottom() + 4.0;
-        let tall = if self.recent.is_empty() {
-            TALL
-        } else {
-            TALL + TALL_RECENT
-        };
+        let rows = self.recent.len().min(1) + self.swatches.len().min(SAVED) / RECENT + 1;
+        let tall = TALL + ROW * rows as f32 + 6.0;
         let y = if below + tall > wh { by.y - tall - 4.0 } else { below };
         let area = rect(x, y.clamp(4.0, (wh - tall - 4.0).max(4.0)), WIDE, tall);
         let id = m.id;
@@ -271,6 +326,12 @@ impl Ui {
 
             inner.top(8.0);
             let mut row = inner.top(26.0);
+            if ui.sees_screen {
+                let at = row.cut_right(26.0).center(22.0, 22.0);
+                if ui.tool(id.and("take"), at, "eyedropper", EYEDROPPER, false, None) {
+                    ui.starts_eyedropper(id);
+                }
+            }
             let before = row.left(44.0);
             ui.over_picture(|ui| ui.fill(before, screen(m.old.map(on_screen)), 2.0));
             let touch = ui.touch(id.and("old"), before);
@@ -362,20 +423,69 @@ impl Ui {
             }
 
             inner.top(8.0);
-            let mut row = inner.top(22.0);
-            for (i, rgb) in ui.recent.clone().into_iter().enumerate() {
-                let (r, me) = (row.left(22.0), id.and(("recent", i)));
-                ui.over_picture(|ui| ui.fill(r, screen(rgb.map(on_screen)), 2.0));
-                let touch = ui.touch(me, r);
-                ui.tip(me, r, touch.hover, &format!("{}\nUsed before", hex(rgb)));
-                if touch.clicked {
-                    new = Some(rgb);
-                    m.hsv = to_hsv(rgb);
+            let (recent, saved) = (ui.recent.clone(), ui.swatches.clone());
+            let mut chosen = None;
+            let mut row = Rect::default();
+            if !recent.is_empty() {
+                row = inner.top(ROW);
+            }
+            for (i, rgb) in recent.into_iter().enumerate() {
+                let help = "Used before. Right-click to save it";
+                match ui.swatch(id.and(("recent", i)), &mut row, rgb, help) {
+                    Some(Button::Left) => chosen = Some(rgb),
+                    Some(_) => ui.asks.swatch = Some((rgb, true)),
+                    None => {}
                 }
-                row.left(5.0);
+            }
+            row = inner.top(ROW);
+            let add = row.left(22.0);
+            row.left(5.0);
+            let at = rect(add.x, add.y, 22.0, 22.0);
+            let full = (saved.len() >= SAVED).then_some("There is no room for more. Right-click one to remove it");
+            if ui.tool(
+                id.and("save"),
+                at,
+                "add",
+                "Save this color, for all scenes",
+                false,
+                full,
+            ) && full.is_none()
+            {
+                ui.asks.swatch = Some((m.now, true));
+            }
+            for (i, rgb) in saved.into_iter().take(SAVED).enumerate() {
+                if (i + 1) % RECENT == 0 {
+                    row = inner.top(ROW);
+                }
+                let help = "Saved. Right-click to remove it";
+                match ui.swatch(id.and(("saved", i)), &mut row, rgb, help) {
+                    Some(Button::Left) => chosen = Some(rgb),
+                    Some(_) => ui.asks.swatch = Some((rgb, false)),
+                    None => {}
+                }
+            }
+            if let Some(rgb) = chosen {
+                new = Some(rgb);
+                m.hsv = to_hsv(rgb);
             }
         });
         (new, said)
+    }
+
+    /// One of the colors at hand: which button took it.
+    fn swatch(&mut self, id: Id, row: &mut Rect, rgb: Rgb, help: &str) -> Option<Button> {
+        let at = row.left(22.0);
+        row.left(5.0);
+        let r = rect(at.x, at.y, 22.0, 22.0);
+        let touch = self.touch(id, r);
+        self.over_picture(|ui| ui.framed(r, screen(rgb.map(on_screen)), t::EDGE, 2.0));
+        self.tip(id, r, touch.hover, &format!("{}\n{help}", hex(rgb)));
+        self.say(id, Role::Button, &hex(rgb), r, |n| n.add_action(Action::Click));
+        match () {
+            () if touch.clicked => Some(Button::Left),
+            () if touch.right => Some(Button::Right),
+            () => None,
+        }
     }
 
     /// What the clipboard held, for the field that asked for it with [`Ui::paste_into`].

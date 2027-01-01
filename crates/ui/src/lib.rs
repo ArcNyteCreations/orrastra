@@ -7,6 +7,8 @@
 mod code;
 mod color;
 mod draw;
+mod drawn;
+mod eyedropper;
 mod icons;
 mod number;
 mod pie;
@@ -19,8 +21,10 @@ mod widgets;
 
 pub use accesskit;
 pub use code::{Code, CodeDid, CodeLook, Place};
-pub use color::Rgb;
+pub use color::{Rgb, linear};
 pub use draw::{Brush, Color, Draw, Frame, Letters, Quad, Rect, Sheet, rect};
+pub use drawn::{CurvePoint, Drawing, Drawn, RampStop};
+pub use eyedropper::Under;
 pub use number::{Change, Numeric, Says, Tried, What};
 pub use reckon::{Entry, Unit, half_width, reckon, reckon_all};
 pub use text::{Face, Text};

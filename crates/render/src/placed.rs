@@ -12,13 +12,13 @@ use orrastra_geometry::{Dots, Picture};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
 use crate::lights::Lamps;
-use crate::material::{Material, flags};
+use crate::material::{Material, Packed, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
     SubjectOnCard, ThingOnCard,
 };
 use crate::plain::{PlainThere, Plains, Wires};
-use crate::programs::Has;
+use crate::programs::{Asks, Has};
 use crate::recipes::{RecipeThere, Recipes};
 use crate::subject::{Form, Kind, Object, Rows, Subject};
 use crate::tables::tables;
@@ -306,9 +306,7 @@ impl SubjectThere {
             middle,
             lamps: lamps.all.len() > 1 || lamps.suns as usize != lamps.all.len(),
             has: Has {
-                formulas: packed
-                    .iter()
-                    .any(|m| !m.words.is_empty() || m.flags & flags::MIXED != 0),
+                asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject
                     .forms
                     .iter()
@@ -322,6 +320,16 @@ impl SubjectThere {
             _trees: trees,
             _box: one_box,
         })
+    }
+}
+
+fn asks(m: &Packed) -> Asks {
+    if m.sends {
+        Asks::Probes
+    } else if !m.words.is_empty() || m.flags & flags::MIXED != 0 {
+        Asks::Formulas
+    } else {
+        Asks::Numbers
     }
 }
 

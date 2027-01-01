@@ -158,8 +158,12 @@ fn frames(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value>
     if args.is("wait") && !desk.shared.simulations.wait(|| !host.stopped()) {
         bail!("Stopped while it was simulating");
     }
+    let simulations = desk.engine().simulations(scene, None);
+    if !simulations.is_empty() {
+        desk.wait_for_frames(|| !host.stopped());
+    }
     let mut all = Map::default();
-    for one in desk.engine().simulations(scene, None) {
+    for one in simulations {
         let wish = one.map_err(|(end, why)| anyhow::anyhow!("{}: {why}", scene.title(&end)))?;
         let runs = desk.engine().runs();
         if let Some((frame, why)) = runs.failure(&wish.run) {

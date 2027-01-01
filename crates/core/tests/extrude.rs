@@ -146,3 +146,43 @@ fn several_faces_go_in_one_step() {
     go(&mut edit, "extrude", &[("distance", 0.25.into())]).unwrap();
     assert_eq!(size(&edit), [[-0.5, -1.0, -0.5], [1.0, 0.5, 1.0]]);
 }
+
+/// What an extrusion stands on is called otherwise inside of an asset. It was gone without a word when that wasn't told to it.
+#[test]
+fn it_stays_when_the_part_goes_into_an_asset() {
+    let all = |edit: &Edit, kind: &str| -> Vec<Name> {
+        let nodes = edit.state.scene.nodes().iter();
+        let those = nodes.filter(|(_, n)| n.kind.starts_with(kind));
+        those.map(|(id, _)| id.clone()).collect()
+    };
+    for only in ["", "extrude_faces", "field_box"] {
+        let mut edit = cube([1.0; 3], &["+z", "+x"]);
+        for _ in 0..2 {
+            go(
+                &mut edit,
+                "extrude",
+                &[("distance", 0.25.into()), ("inset", 0.1.into())],
+            )
+            .unwrap();
+        }
+        let has = [[-0.5; 3], [1.0, 0.5, 1.0]];
+        assert_eq!(size(&edit), has);
+        let picked = all(&edit, only);
+        for (name, of) in [("Part", picked), ("Whole", vec![])] {
+            let of = if of.is_empty() { all(&edit, "asset.part") } else { of };
+            let of = Value::List(of.into_iter().map(Value::Text).collect());
+            go(&mut edit, "group_nodes", &[("nodes", of)]).unwrap();
+            go(&mut edit, "create_asset", &[("name", name.into())]).unwrap();
+            assert_eq!(size(&edit), has, "{only:?} in {name}");
+        }
+        for back in [true, false] {
+            let whole = all(&edit, "asset.whole").remove(0);
+            go(&mut edit, "edit_asset", &[("node", Value::Text(whole))]).unwrap();
+            assert_eq!(size(&edit), has, "{only:?}, opened");
+            let group = edit.state.nodes[0].clone();
+            let how = [("group", Value::Text(group)), ("back", back.into())];
+            go(&mut edit, "finish_asset_edit", &how).unwrap();
+            assert_eq!(size(&edit), has, "{only:?}, finished, as it was: {back}");
+        }
+    }
+}
