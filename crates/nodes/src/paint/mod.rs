@@ -6,6 +6,7 @@
 //! stays one when the object is made larger.
 
 mod ground;
+mod hangs;
 mod layers;
 mod marks;
 mod masks;
@@ -16,6 +17,7 @@ use orrastra_geometry::{Compare, Formula, MathTwo, RowMath, ValueKind};
 use crate::values::{clamped, each};
 use crate::{Call, NodeCode};
 
+pub use hangs::{hang, hangs_on};
 pub use layers::{CHANNELS, Layers};
 pub use textures::Texture;
 

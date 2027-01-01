@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::gauge::{Face, Gauge, Gone};
+use crate::gauge::{Face, Gauge, Gone, Route};
 use crate::handles::{Finder, Handle, HandleKind, Reached, Standing, Twin};
 use crate::shape::{Operation, Seam, Shape, ShapeKind};
 use crate::vec3::{long, sub};
@@ -28,18 +28,72 @@ pub struct Stand {
 
 /// Where a face is, at the place that its solid has at `rest`. When the name fits more than once, the one nearest to `near`.
 pub fn stand(shape: &Arc<Shape>, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
-    let less = only(shape, &[mark(&face.by)]).ok_or_else(|| Gone::Solid(face.by.clone()))?;
-    stand_in(&Gauge::new(&less), face, rest, near, |at| long(sub(at, near)))
+    Stands::new(shape).find(face, rest, near)
+}
+
+/// The same for many that hang on the faces of one shape.
+pub struct Stands<'a> {
+    shape: &'a Arc<Shape>,
+    /// By the step that made a face: the shape with nothing but what has to do with it.
+    steps: HashMap<Arc<str>, Option<Arc<Gauge>>>,
+    faces: HashMap<Face, Result<Arc<Ways>, Gone>>,
+}
+
+/// The ways to a face, and which of its solid's sides it is.
+struct Ways {
+    of: Arc<Gauge>,
+    routes: Vec<Arc<Route>>,
+    sides: Vec<u32>,
+}
+
+impl Stands<'_> {
+    pub fn new(shape: &Arc<Shape>) -> Stands<'_> {
+        Stands {
+            shape,
+            steps: HashMap::new(),
+            faces: HashMap::new(),
+        }
+    }
+
+    /// See [`stand`].
+    pub fn find(&mut self, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
+        let ways = match self.faces.get(face) {
+            Some(known) => known.clone()?,
+            None => {
+                let ways = self.ways(face);
+                self.faces.insert(face.clone(), ways.clone());
+                ways?
+            }
+        };
+        nearest(&ways.of, &ways.routes, &ways.sides, rest, near, |at| {
+            long(sub(at, near))
+        })
+    }
+
+    fn ways(&mut self, face: &Face) -> Result<Arc<Ways>, Gone> {
+        let less = || only(self.shape, &[mark(&face.by)]).map(|less| Arc::new(Gauge::new(&less)));
+        let of = self.steps.entry(face.by.clone()).or_insert_with(less).clone();
+        let of = of.ok_or_else(|| Gone::Solid(face.by.clone()))?;
+        let (routes, sides) = of.find(face)?;
+        let routes = routes.into_iter().map(Arc::new).collect();
+        Ok(Arc::new(Ways { of, routes, sides }))
+    }
 }
 
 /// When the name fits more than once, the one that is the least `far`.
-fn stand_in(of: &Gauge, face: &Face, rest: P3, near: P3, far: impl Fn(P3) -> f64) -> Result<Stand, Gone> {
-    let (routes, sides) = of.find(face)?;
+fn nearest(
+    of: &Gauge,
+    routes: &[Arc<Route>],
+    sides: &[u32],
+    rest: P3,
+    near: P3,
+    far: impl Fn(P3) -> f64,
+) -> Result<Stand, Gone> {
     let find = Finder::new(of, 1e-6);
     let mut best: Option<(f64, Stand)> = None;
-    for route in routes.into_iter().map(Arc::new) {
-        for side in &sides {
-            if let Some(found) = find.stand(&route, *side, rest, near) {
+    for route in routes {
+        for side in sides {
+            if let Some(found) = find.stand(route, *side, rest, near) {
                 let far = far(found.at);
                 if best.as_ref().is_none_or(|(least, _)| far < *least) {
                     best = Some((far, found));
@@ -84,9 +138,11 @@ impl Ground {
             true => middle_of_hole(twin.gauge(), handle, at).map_or(f64::INFINITY, |middle| long(sub(middle, near))),
             false => long(sub(at, near)),
         };
-        let mut now = stand_in(twin.gauge(), &handle.of[on], rest, near, far)?;
+        let (routes, sides) = twin.gauge().find(&handle.of[on])?;
+        let routes: Vec<_> = routes.into_iter().map(Arc::new).collect();
+        let mut now = nearest(twin.gauge(), &routes, &sides, rest, near, far)?;
         if handle.kind != HandleKind::Face {
-            let nearest = |all: Vec<Reached>| {
+            let closest = |all: Vec<Reached>| {
                 all.into_iter()
                     .min_by(|a, b| far(a.at).total_cmp(&far(b.at)))
                     .map(|r| r.at)
@@ -94,7 +150,7 @@ impl Ground {
             now.at = match twin.stands(handle, on, rest) {
                 Standing::Here(reached) => reached.at,
                 Standing::Covered(at) => at,
-                Standing::Several(all) => nearest(all).unwrap_or(now.at),
+                Standing::Several(all) => closest(all).unwrap_or(now.at),
                 Standing::Gone(gone) => return Err(gone),
             };
         }
