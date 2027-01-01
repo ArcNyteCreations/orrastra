@@ -11,7 +11,8 @@ use crate::{Map, Name, Value};
 /// In the node editor, as far right of the old one.
 const BESIDE: f64 = 220.0;
 
-pub(super) fn from_3(mut top: Map) -> Map {
+pub(super) fn from_3(top: Map) -> Map {
+    let mut top = super::in_assets(top, from_3);
     let Some(graph) = top.map("graph") else { return top };
     let Some(nodes) = graph.map("nodes") else { return top };
     let wires = graph.get("links").and_then(Value::list).unwrap_or_default();
@@ -19,6 +20,11 @@ pub(super) fn from_3(mut top: Map) -> Map {
         let wire = wire.map()?;
         let carries = wire.text(slot).is_some_and(|s| **s == *"geometry");
         wire.text(end).filter(|_| carries).cloned()
+    };
+    // `["node", "geometry"]`
+    let into = |plug: &Value| match plug.list() {
+        Some([node, socket]) if socket.text().is_some_and(|s| s == "geometry") => node.text().map(Name::from),
+        _ => None,
     };
     let lit: HashSet<&Name> = nodes
         .iter()
@@ -35,14 +41,27 @@ pub(super) fn from_3(mut top: Map) -> Map {
         .flatten();
     let shown = graph.map("objects").into_iter().flat_map(|all| all.iter());
     let shown = shown.filter_map(|(_, o)| o.map()?.text("node").cloned());
-    let after: BTreeMap<Name, Name> = (used.chain(shown).chain(graph.text("display").cloned()))
-        .filter(|id| lit.contains(id))
-        .map(|id| {
-            let mut names = std::iter::once(format!("{id}_on")).chain((2..).map(|n| format!("{id}_on{n}")));
-            let free = names.find(|name| nodes.get(name).is_none()).expect("they never end");
-            (id, free.into())
-        })
-        .collect();
+    // what goes into an asset and comes out of it names nodes too
+    let plugs = |what: &str| top.get(what).and_then(Value::list).unwrap_or_default().to_vec();
+    let (inputs, outputs) = (plugs("inputs"), plugs("outputs"));
+    let plugged = inputs
+        .iter()
+        .filter_map(|i| i.map()?.get("to")?.list())
+        .flatten()
+        .filter_map(into);
+    let given = outputs.iter().filter_map(|o| of(o, "node", "socket"));
+    let after: BTreeMap<Name, Name> = (used
+        .chain(shown)
+        .chain(plugged)
+        .chain(given)
+        .chain(graph.text("display").cloned()))
+    .filter(|id| lit.contains(id))
+    .map(|id| {
+        let mut names = std::iter::once(format!("{id}_on")).chain((2..).map(|n| format!("{id}_on{n}")));
+        let free = names.find(|name| nodes.get(name).is_none()).expect("they never end");
+        (id, free.into())
+    })
+    .collect();
     if after.is_empty() {
         return top;
     }
@@ -101,5 +120,29 @@ pub(super) fn from_3(mut top: Map) -> Map {
         graph.set("display", Value::Text(new.clone()));
     }
     top.set("graph", Value::Map(graph));
+    let goes = |value: &Value, name: &str, to: Value| {
+        let mut map = value.map().cloned().unwrap_or_default();
+        map.set(name, to);
+        Value::Map(map)
+    };
+    let inputs = inputs.iter().map(|input| {
+        let Some(to) = input.map().and_then(|i| i.get("to")?.list()) else {
+            return input.clone();
+        };
+        let one = |plug: &Value| match into(plug).and_then(|id| after.get(&id)) {
+            Some(new) => Value::List([Value::Text(new.clone()), "geometry".into()].into()),
+            None => plug.clone(),
+        };
+        goes(input, "to", Value::List(to.iter().map(one).collect()))
+    });
+    let outputs = outputs.iter().map(|output| {
+        let new = of(output, "node", "socket").and_then(|id| after.get(&id));
+        new.map_or_else(|| output.clone(), |new| goes(output, "node", Value::Text(new.clone())))
+    });
+    for (what, all) in [("inputs", inputs.collect::<Vec<_>>()), ("outputs", outputs.collect())] {
+        if !all.is_empty() {
+            top.set(what, Value::List(all.into()));
+        }
+    }
     top
 }

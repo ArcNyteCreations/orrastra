@@ -147,6 +147,24 @@ fn old_energy_surfaces_go_through_a_material_output() {
     assert_eq!(node("glow").setting("scale"), Some(&0.5.into()));
     let shows = |id: &str| scene.objects().get(id).unwrap().node().unwrap().to_string();
     assert_eq!((shows("shield"), shows("all")), ("glow_on2".into(), "last".into()));
+
+    // one inside an asset too, with what goes in there and comes out
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {"nodes": {"s": {"type": "asset.shield"}}, "links": [],
+        "assets": {"asset.shield": {"1": {"format": "orrun-asset", "type": "asset.shield", "label": "Shield", "version": 1,
+            "graph": {"nodes": {"glow": {"type": "energy_surface"}}, "links": []}, "params": [],
+            "inputs": [{"name": "geometry", "type": "geometry", "to": [["glow", "geometry"]]}, {"name": "hits", "type": "geometry", "to": [["glow", "hits"]]}],
+            "outputs": [{"name": "geometry", "type": "geometry", "node": "glow", "socket": "geometry"}]}}}}}"#;
+    let scene = Value::read(&Scene::read(old).unwrap().write()).unwrap();
+    let assets = scene.map().unwrap().map("graph").unwrap().map("assets").unwrap();
+    let text = assets.map("asset.shield").unwrap().get("1").unwrap().write_short();
+    for says in [
+        r#"["glow_on", "geometry"]"#,
+        r#"["glow", "hits"]"#,
+        r#""node": "glow_on""#,
+        r#""type": "look_output""#,
+    ] {
+        assert!(text.contains(says), "{says} is not in {text}");
+    }
 }
 
 /// Copies from one scene to another. What is the same is shared, what only has the same id is not mixed up, and nothing changes how
