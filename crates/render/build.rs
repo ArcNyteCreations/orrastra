@@ -9,14 +9,17 @@ fn main() {
     orrastra_slang::compile(
         &[
             "shaders/queues.slang",
-            "shaders/by_rays.slang",
-            "shaders/by_own.slang",
-            "shaders/slow.slang",
             "shaders/sort.slang",
             "shaders/screen.slang",
             "tests/meet.slang",
             "tests/there_and_back.slang",
         ],
+        &beside,
+    );
+    // what follows rays, for pictures that have neither materials with formulas nor shapes with bevels
+    orrastra_slang::compile_with(
+        "PLAIN",
+        &["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"],
         &beside,
     );
     // what asks materials, once more for pictures whose materials have formulas

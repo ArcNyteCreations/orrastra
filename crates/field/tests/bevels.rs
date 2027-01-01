@@ -96,7 +96,7 @@ fn is_even(shape: &Arc<Shape>, near: &[P3], r: f64) {
         let q = add(p, dice.place(1e-3 * r));
         let (a, b) = (probe.value(p), probe.value(q));
         assert!(
-            (a - b).abs() <= 1.5 * long(sub(p, q)) + 1e-9,
+            (a - b).abs() <= 1.67 * long(sub(p, q)) + 1e-9, // as steep as a bevel says it can be
             "jumps from {a} to {b} at {p:?}, {q:?}"
         );
     }
@@ -492,4 +492,136 @@ fn rays_go_through_no_corner() {
     }
     assert!(many > 100, "{many}");
     assert!(through.is_empty(), "{} of {many}: {through:?}", through.len());
+}
+
+/// A bevel once was larger than the low wall it stood on: it stood out of the shape as a slab, or cut into what was below.
+#[test]
+fn a_bevel_ends_where_its_wall_does() {
+    // a step of 2 mm, its foot and its rim
+    let plate = cube([0.0; 3], [0.05, 0.05, 0.01], "plate");
+    let low = cube([0.0, 0.0, 0.011], [0.02, 0.02, 0.001], "low");
+    let shape = joined(&plate, vec![low], Operation::Union, "on");
+    let foot: (P3, P3) = ([0.02, 0.0, 0.01], [0.1, 0.0, 0.1]);
+    let rim: (P3, P3) = ([0.02, 0.0, 0.012], [0.04, 0.0, 0.1]);
+    for (some, size) in [(vec![foot], 0.002), (vec![rim], 0.002), (vec![foot, rim], 0.001)] {
+        let made = check_at(&shape, &some, 0.004, size);
+        let sizes = made.all.iter().flat_map(|b| &b.stops).map(|s| s.size);
+        assert!(sizes.into_iter().all(|s| (s - size).abs() < 1e-6), "{made:?}");
+    }
+    // an edge between two pockets with one floor, one of them round at its foot: that round goes back with the edge
+    let pocket = cube([0.0, 0.0, 0.01], [0.02, 0.01, 0.01], "pocket");
+    let hole = Pulled {
+        at: [0.0, 0.02, 0.01],
+        outline: Contour::Circle,
+        low: Bend {
+            size: 1.5e-3,
+            flat: false,
+        },
+        ..block([0.015, 0.015, 0.01])
+    };
+    let cuts = vec![pocket, named(ShapeKind::Pulled(hole), "hole")];
+    let shape = joined(
+        &cube([0.0; 3], [0.05, 0.05, 0.01], "plate"),
+        cuts,
+        Operation::Subtract,
+        "cut",
+    );
+    let x = (0.015f64.powi(2) - 0.01f64.powi(2)).sqrt();
+    let (new, made) = beveled(&shape, &[([x, 0.01, 0.005], [0.0, 0.01, 0.006])], round(0.004), "b");
+    assert!(made.all.len() == 1, "{made:?}");
+    let [old, new] = [&shape, &new].map(Gauge::new);
+    let (mut old, mut new) = (old.probe(), new.probe());
+    let front = |up: f64| [x - 1e-4, 0.01 + 1e-4, up];
+    assert!(old.value(front(2e-4)) < 0.0, "the round is there");
+    for i in 1..90 {
+        let v = new.value(front(1e-4 * f64::from(i)));
+        assert!(v > 0.0, "{v} at {i}");
+    }
+    // Steps and pockets on top of each other, their edges round already. What a bevel changes lies in a corner of its two walls, or it is
+    // a slab that stands in the open or a slot.
+    let mut many = 0;
+    let mut wrong = vec![];
+    for seed in 0..60 {
+        let mut dice = Dice(77_000 + seed);
+        let mut shape = cube([0.0; 3], [0.1, 0.1, 0.02], "a");
+        let seam = [0.0, 1.2e-3][dice.of(2) as usize];
+        for i in 0..3 + dice.of(4) {
+            let half = [dice.roll(0.01, 0.05), dice.roll(0.01, 0.05), dice.roll(0.002, 0.012)];
+            let one = Pulled {
+                at: [dice.roll(-0.06, 0.06), dice.roll(-0.06, 0.06), 0.02],
+                degrees: [0.0, 0.0, 15.0 * f64::from(dice.of(6))],
+                corner: Bend {
+                    size: 3e-3 * f64::from(dice.of(2)),
+                    flat: false,
+                },
+                ..block(half)
+            };
+            let how = [Operation::Union, Operation::Subtract][dice.of(2) as usize];
+            shape = named(
+                ShapeKind::Joined {
+                    a: shape,
+                    b: vec![named(ShapeKind::Pulled(one), &format!("b{i}"))],
+                    how,
+                    seam: Seam {
+                        kind: SeamKind::Round,
+                        size: seam,
+                        steps: 0,
+                    },
+                },
+                &format!("j{i}"),
+            );
+        }
+        let twin = Arc::new(Twin::new(&shape));
+        let make = NetMaker::new(&twin);
+        let net = make.join((0..make.many()).map(|i| make.piece(i)).collect());
+        let some: Vec<_> = net.edges.iter().filter(|_| dice.of(4) == 0).collect();
+        let names: Vec<_> = some.iter().map(|e| (&e.is.handle, e.is.on, e.is.rest)).collect();
+        let made = twin.bevels(&names, round(0.004));
+        let old = Gauge::new(&shape);
+        let mut old = old.probe();
+        for bevel in &made.all {
+            let size = bevel.stops.iter().map(|s| s.size).fold(0.0, f64::max);
+            if size < 1e-4 {
+                continue; // a wall is thinner than a hair there
+            }
+            many += 1;
+            let alone = Gauge::new(&named(ShapeKind::Bevel(Box::new(bevel.clone())), "one"));
+            let mut alone = alone.probe();
+            let mut worst = (0.0, [0.0; 3]);
+            for _ in 0..2000 {
+                let stop = bevel.stops[dice.of(bevel.stops.len() as u32) as usize];
+                let p = add(stop.at, dice.place(2.5 * size));
+                if alone.value(p) >= 0.0 {
+                    continue;
+                }
+                // how far it is from what was there
+                let v = old.value(p) * if bevel.outside { -1.0 } else { 1.0 };
+                if v > worst.0 {
+                    worst = (v, p);
+                }
+            }
+            // a larger one that ends in the same corner is rolled over
+            let beside = bevel.ends.iter().flatten().flat_map(|e| e.beside.into_iter().flatten());
+            let most = beside.map(f64::abs).fold(size, f64::max);
+            // the sharper the edge is, the deeper the ball lies in it
+            let ends = bevel.ends.as_ref().expect("none goes round");
+            let at = [0, bevel.stops.len() - 1].map(|i| bevel.stops[i].at);
+            let deep = (0..6).map(|i| {
+                let (at, end) = (at[i / 3], &ends[i / 3]);
+                let ways = [bevel.walls[0], bevel.walls[1], end.wall].map(|w| w.look(at).1);
+                let c = dot(ways[i % 3], ways[(i + 1) % 3]);
+                let c = if i % 3 > 0 && end.corner as u8 > Corner::OverSecond as u8 {
+                    -c
+                } else {
+                    c
+                };
+                1.15 - (0.5 + 0.5 * c).sqrt()
+            });
+            let deep = deep.fold(0.0, f64::max);
+            if worst.0 > deep * most + seam {
+                wrong.push((seed, bevel.edge, worst, size));
+            }
+        }
+    }
+    assert!(many > 1000 && wrong.is_empty(), "{} of {many}: {wrong:?}", wrong.len());
 }

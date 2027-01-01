@@ -236,6 +236,12 @@ struct Writer<'a> {
 const SHOWN: f64 = 50.0;
 
 impl Written {
+    pub fn has_bevels(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| s[0][3].to_bits() & 0xff == Kind::Bevel as u32)
+    }
+
     /// All of a shape: what stands in it several times is written once, with every place. And why some of it is left out, in plain words:
     /// what the card has no steps for. A step with parts of several materials is left out with all of them if one of them has to be, so
     /// that a mesh can stand for it.

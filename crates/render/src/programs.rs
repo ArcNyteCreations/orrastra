@@ -11,30 +11,30 @@ use crate::screen::SCREEN;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
 
-/// How first rays are asked on this card, for pictures without formulas or for all.
-fn by(card: &Card, own: bool, formulas: bool) -> Code {
-    match (card.asks_rays() && !own, formulas) {
-        (true, false) => orrastra_gpu::code!("by_rays"),
+/// How first rays are asked on this card, for plain pictures or for all.
+fn by(card: &Card, own: bool, whole: bool) -> Code {
+    match (card.asks_rays() && !own, whole) {
+        (true, false) => orrastra_gpu::code!("by_rays_plain"),
         (true, true) => orrastra_gpu::code!("by_rays_formulas"),
-        (false, false) => orrastra_gpu::code!("by_own"),
+        (false, false) => orrastra_gpu::code!("by_own_plain"),
         (false, true) => orrastra_gpu::code!("by_own_formulas"),
     }
 }
 
-fn slow(formulas: bool) -> Code {
-    match formulas {
+fn slow(whole: bool) -> Code {
+    match whole {
         true => orrastra_gpu::code!("slow_formulas"),
-        false => orrastra_gpu::code!("slow"),
+        false => orrastra_gpu::code!("slow_plain"),
     }
 }
 
-/// Those that ask materials come twice: for pictures without formulas, and for all. The second is several times as long, so it is made only
-/// once there is a picture that needs it.
+/// Those that ask materials come twice: for plain pictures, and for those with formulas or bevels. The second is several times as long, so
+/// it is made only once there is a picture that needs it.
 struct Twice<T>([OnceLock<T>; 2]);
 
 impl<T> Twice<T> {
-    fn get(&self, formulas: bool, make: impl FnOnce() -> Result<T>) -> Result<&T> {
-        let place = &self.0[usize::from(formulas)];
+    fn get(&self, whole: bool, make: impl FnOnce() -> Result<T>) -> Result<&T> {
+        let place = &self.0[usize::from(whole)];
         if let Some(made) = place.get() {
             return Ok(made);
         }
@@ -81,9 +81,9 @@ impl First {
         })
     }
 
-    pub fn glance(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&Compute> {
-        let make = || Compute::new(card, by(card, own, formulas), "glance");
-        self.glance.get(formulas, make)
+    pub fn glance(&self, card: &Arc<Card>, own: bool, whole: bool) -> Result<&Compute> {
+        let make = || Compute::new(card, by(card, own, whole), "glance");
+        self.glance.get(whole, make)
     }
 }
 
@@ -109,10 +109,10 @@ impl Rest {
     }
 
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays.
-    pub fn follow(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&[Compute; 3]> {
-        let by = by(card, own, formulas);
-        let all = [(by, "bounce"), (by, "shadows"), (slow(formulas), "slow")];
-        self.follow.get(formulas, || side_by_side(card, all))
+    pub fn follow(&self, card: &Arc<Card>, own: bool, whole: bool) -> Result<&[Compute; 3]> {
+        let by = by(card, own, whole);
+        let all = [(by, "bounce"), (by, "shadows"), (slow(whole), "slow")];
+        self.follow.get(whole, || side_by_side(card, all))
     }
 }
 

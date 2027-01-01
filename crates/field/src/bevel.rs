@@ -63,6 +63,16 @@ impl Corner {
         Corner::OnFirst,
     ];
 
+    /// Whether a place is in what is solid there, by which of the three walls it is in.
+    pub(crate) fn holds(self, a: bool, b: bool, c: bool) -> bool {
+        match self {
+            Corner::OrThird => a && b || c,
+            Corner::OnSecond => b && (a || c),
+            Corner::OnFirst => a && (b || c),
+            _ => a && b && c,
+        }
+    }
+
     fn is_in_all(self) -> bool {
         self as u8 <= Corner::OverSecond as u8
     }
@@ -338,6 +348,9 @@ fn both<T: Real>(a: Seen<T>, b: Seen<T>, [on_a, on_b]: [T; 2]) -> Seen<T> {
         return sharp;
     }
     let c = dot(a.g, b.g);
+    if c > T::of(0.9999) {
+        return sharp; // they face the same way
+    }
     let square = (T::of(1.0) - c * c).max(T::of(1e-6));
     if on_a < none {
         return sharp.or_more(slant(a, b, [on_a, on_b]));
@@ -502,6 +515,7 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
         false => [size; 2],
     };
     let [a, b] = [0, 1].map(|i| flat(&walls[i]));
+    let here = walls.each_ref().map(|w| wall(w, p));
     let past = size * T::of(PAST[usize::from(!outside)]);
     // at an end wall it is the other way around: there a cut goes out, and what is filled in ends flush
     let (into, out) = if outside { (none, past) } else { (past, none) };
@@ -514,6 +528,7 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
     // What stands there with sharp edges, and the finished corner of each end. Both ends count everywhere, so nothing jumps between them.
     let (mut sharp, mut ends) = ([x, y, T::of(-1e30)], [(none, false); 2]);
     let mut before = [none; 2];
+    let mut most = [deep(a, b, own[1]), deep(a, b, own[0])];
     for (i, at) in [(0, 6), (1, 10)] {
         let (on, triangle) = (rows[at + 2], rows[at + 3]);
         let tip = (dot(xyz(&triangle), xyz(&triangle)) > half)
@@ -524,17 +539,33 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
             .find(|k| rows[1][2 + i] < T::of(f64::from(**k as u8) + 1.5));
         let kind = *kind.unwrap_or(&Corner::OnFirst);
         let done = corner(kind, a, b, c, own, [on[0], on[1]], [on[2], on[3]], tip);
+        let others = [deep(a, c, on[1]), deep(b, c, on[3])];
+        for k in 0..2 {
+            most[k] = most[k].max(others[k]);
+        }
         ends[i] = (done.real, kind.is_in_all());
+        // where the third makes an inside edge with one of them, or with both, a round may lie in it: that is there before this one
+        let third = wall(&[rows[at], rows[at + 1]], p);
+        let [ac, bc] = [0, 1].map(|i| either(here[i], third, [on[2 * i], on[2 * i + 1]]).real);
         before[i] = match kind {
-            Corner::OnSecond => a.real.min(c.real).max(b.real),
-            Corner::OnFirst => b.real.min(c.real).max(a.real),
-            Corner::OrThird => a.real.max(b.real).min(c.real),
+            Corner::OnSecond => ac.max(b.real),
+            Corner::OnFirst => bc.max(a.real),
+            Corner::OrThird => ac.max(bc),
             _ => a.real.max(b.real).max(c.real),
         };
         match kind {
-            Corner::OnSecond => sharp[0] = sharp[0].min(c.real - out),
-            Corner::OnFirst => sharp[1] = sharp[1].min(c.real - out),
-            Corner::OrThird => sharp[2] = sharp[2].max(none - c.real - into), // nothing is changed in the wall it runs into
+            // and along the edge that goes on there, until the round has the size it has on that
+            Corner::OnSecond => {
+                sharp[0] = sharp[0].min((ac - out).max(a.v.min(a.real) - on_around(own[0], [on[0], on[3]])))
+            }
+            Corner::OnFirst => {
+                sharp[1] = sharp[1].min((bc - out).max(b.v.min(b.real) - on_around(own[1], [on[2], on[1]])))
+            }
+            Corner::OrThird => {
+                let both = before[i] - past;
+                (sharp[0], sharp[1]) = (sharp[0].min(both), sharp[1].min(both));
+                sharp[2] = sharp[2].max(none - c.real - into); // nothing is changed in the wall it runs into
+            }
             _ => sharp[2] = sharp[2].max(c.real - out),
         }
     }
@@ -548,8 +579,27 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
     let before = of_both(before, a.real.max(b.real));
     let all = sharp[0].max(sharp[1]).max(sharp[2]).max(none - done);
     let all = all.max(over_round(before, done));
+    // what the others beside it do farther along their own edges is theirs
+    let all = [(a, most[0]), (b, most[1])]
+        .into_iter()
+        .fold(all, |all, (w, most)| all.max(none - w.v.max(w.real) - most));
     // far away it is enough to know how far it is at least
     all.min(beside.max(none) + half * size).max(beside)
+}
+
+/// How far below the one wall a bevel between two reaches: it lies there on the other wall, so far from the edge.
+fn deep<T: Real>(a: Seen<T>, b: Seen<T>, on: T) -> T {
+    match on < T::of(0.0) {
+        true => T::of(0.0) - on,
+        false => on * (T::of(1.0) - dot(a.g, b.g)),
+    }
+}
+
+/// Where an edge turns inward: how far along the next one its bevel has its say. `beside`: the round of the turn, and the next bevel.
+pub(crate) fn on_around<T: Real>(own: T, [turn, next]: [T; 2]) -> T {
+    let none = T::of(0.0);
+    let much = |x: T| x.max(none - x);
+    much(own).max(much(turn)).max(T::of(2.0) * much(own - next))
 }
 
 /// Past the walls it goes three times as far as the bevel lies below them, so nothing is cut into what stands beside it: `before` is how

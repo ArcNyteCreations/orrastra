@@ -36,8 +36,8 @@ pub(crate) struct SubjectThere {
     pub told: SubjectOnCard,
     pub middle: [f64; 3],
     pub bytes: u64,
-    /// Whether any of its materials has some.
-    pub formulas: bool,
+    /// Whether it needs the programs with all in them: a material has formulas, or a shape has bevels.
+    pub whole: bool,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
     _plain: Vec<Option<PlainThere>>,
@@ -284,9 +284,10 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            formulas: packed
-                .iter()
-                .any(|m| !m.words.is_empty() || m.flags & flags::MIXED != 0),
+            whole: written.iter().any(|w| w.has_bevels())
+                || packed
+                    .iter()
+                    .any(|m| !m.words.is_empty() || m.flags & flags::MIXED != 0),
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
             _plain: plain,
