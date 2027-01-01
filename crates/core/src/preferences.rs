@@ -607,6 +607,8 @@ pub enum Kept {
     Keys,
     Favorites,
     Recent,
+    /// Colors the person saved, each as its three numbers.
+    Swatches,
     /// By command, what its tool was set to last.
     Tools,
 }
@@ -618,6 +620,7 @@ impl Kept {
             Kept::Keys => "keys",
             Kept::Favorites => "favorites",
             Kept::Recent => "recent",
+            Kept::Swatches => "swatches",
             Kept::Tools => "tools",
         }
     }
@@ -713,6 +716,23 @@ impl Preferences {
         let mut all = self.listed(Kept::Recent);
         all.reverse();
         all
+    }
+
+    /// Colors the person saved, in their order, linear.
+    pub fn swatches(&self) -> Vec<[f64; 3]> {
+        let all = self.all.map(Kept::Swatches.name());
+        let read = |(text, _): (&Name, &Value)| {
+            let parts: Option<Vec<f64>> = text.split(' ').map(|x| x.parse().ok()).collect();
+            let color: [f64; 3] = parts?.try_into().ok()?;
+            color.iter().all(|x| x.is_finite() && *x >= 0.0).then_some(color)
+        };
+        all.into_iter().flat_map(Map::iter).filter_map(read).collect()
+    }
+
+    /// Saves a color, or no longer.
+    pub fn keep_swatch(color: [f64; 3], on: bool) -> PreferenceChange {
+        let name = color.map(|x| x.to_string()).join(" ");
+        PreferenceChange::Set(Kept::Swatches, name.into(), on.then_some(true.into()))
     }
 
     fn listed(&self, kept: Kept) -> Vec<&'static Command> {

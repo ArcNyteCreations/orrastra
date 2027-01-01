@@ -11,6 +11,7 @@ mod lists;
 mod maths;
 mod near;
 mod pictures;
+mod ramps;
 mod rotations;
 mod scene;
 mod sounds;
@@ -23,6 +24,7 @@ mod writing;
 
 use anyhow::Result;
 use orrastra_geometry::{Compare, Formula, ValueKind};
+pub use ramps::{Curve, CurvePoint, Handle, Ramp, RampStop};
 pub use surfaces::tangents;
 
 use crate::{Call, Data, NodeCode, Reads, Sort};

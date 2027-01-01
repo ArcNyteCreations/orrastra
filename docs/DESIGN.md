@@ -182,6 +182,8 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **Bumps and displacement:** a height is read again a tenth of a pixel to the side in two ways, as Cycles does; the formula knows what reading beside means in every space (`beside` in `nodes/materials.rs`). Displacement is drawn as such a bump until piece 11.
 - **What can't be drawn is said,** and the thing is pink. Nodes that aren't here yet, a value where a shader belongs, too many surfaces: `view::Parts::subject` gives the sentences.
 - **Copies.** A copied material gets copies of its nodes, so a change shows nowhere else. A pasted one is the same as one that is there when their nodes do the same, wherever they lie. Cleaning up counts the nodes of a used material as used.
+- **Ramps and curves are text in the file** (`nodes::Ramp`, `nodes::Curve`), and drawn by hand in the settings (`Kind::Drawn`, `ui/drawn.rs`). `nodes` alone knows how they read and what they give; the field gets places, colors and heights.
+- **The eyedropper** (`ui/eyedropper.rs`, `app/screen.rs`) looks at the screen itself, so it sees any window. As long as it is on, a hook takes the mouse buttons before any window gets them. On Windows only. Saved colors are with the preferences.
 - **Held to Blender:** `nodes/tests/shader-nodes.tsv` has every shader node of Blender 5.3 with what does its job here. `view/tests/like_cycles.rs` has what Cycles' nodes give on turned and scaled boxes, and what its shaders make of light; the scripts beside it make the numbers anew.
 
 ## Keys, time and constraints

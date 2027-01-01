@@ -11,8 +11,9 @@ use orrastra_core::{
 use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
-    Constraint, DIMENSIONS, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene, Setting,
-    Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings, unit_settings,
+    Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
+    Setting, Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings,
+    unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -22,6 +23,7 @@ use orrastra_ui::{
 
 use crate::Inside;
 use crate::cameras::camera_of;
+use crate::drawn::{is_drawn, tall_drawn};
 use crate::form::numeric;
 use crate::material::{NONE_PICKED, is_offered, shown_choice};
 use crate::messages::Help;
@@ -184,6 +186,7 @@ impl Line<'_> {
     fn height(&self) -> f32 {
         match self {
             Line::Head { .. } | Line::Rule(..) => 34.0,
+            Line::Set(of, s, _) if is_drawn(*of, s) => 28.0 + tall_drawn(s),
             Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Fed(..) => 28.0,
             Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
@@ -1183,7 +1186,7 @@ impl Inside {
 
     /// Changes settings, or numbers of them, from any field that shows them: of all that is picked, or only of this one.
     /// `value` is for all of them, or has one for each.
-    fn set(&self, of: Of, params: &[Name], value: Value, how: &str, drag: Option<u64>, all: bool) {
+    pub(crate) fn set(&self, of: Of, params: &[Name], value: Value, how: &str, drag: Option<u64>, all: bool) {
         let one = |n: &Name| Value::Text(n.clone());
         let param = match params {
             [one_param] => one(one_param),
@@ -1413,6 +1416,8 @@ impl Inside {
         let is_measured = known.is_none() && now.is_some();
         let now = now.unwrap_or(s.default.clone());
         let id = at.and(("set", std::mem::discriminant(&of), of.id(), &*of.path(&s.id), n));
+        let mut body = r;
+        let r = if is_drawn(of, s) { body.top(28.0) } else { r };
         let mut row = r.shrink(6.0, 1.0);
         if let Of::Custom(object, _) = of {
             let at = row.cut_right(24.0).center(20.0, 20.0);
@@ -1425,7 +1430,11 @@ impl Inside {
         let mark = row.cut_right(MARK).center(14.0, 14.0);
         self.key_mark(ui, r, mark, of, s, n);
         let three = s.wide() == 3 && matches!(s.kind, Kind::Numbers(_));
-        let title = row.left(if three { row.w * 0.3 } else { row.w * 0.42 });
+        let title = row.left(match () {
+            () if is_drawn(of, s) => row.w * 0.25,
+            () if three => row.w * 0.3,
+            () => row.w * 0.42,
+        });
         row.left(6.0);
         let text = match n {
             None => s.name.to_string(),
@@ -1582,6 +1591,11 @@ impl Inside {
                     }
                 }
             }
+            (Kind::Drawn(what), _) if is_drawn(of, s) => {
+                let off = off.or(differs(0)
+                    .then_some("It is not the same on all that is picked. Backspace gives all of them the usual one"));
+                self.drawn_field(ui, id, [row, body.shrink(6.0, 0.0)], of, s, *what, &now, off);
+            }
             _ if off.is_some() => {
                 ui.framed(row, t::PANEL, t::EDGE, t::RADIUS);
                 let text = self.words_for(s, &now);
@@ -1681,6 +1695,11 @@ impl Inside {
                     ui.label(row.shrink(8.0, 0.0), "differs", Face::Plain, t::BODY, t::TEXT_OFF);
                 }
             }
+            Kind::Drawn(DrawnAs::Curve) if now.text() == Some("") && !differs(0) => {
+                if ui.button(id, row, "Add Curve", false) {
+                    self.set(of, mine, "0,0 1,1".into(), "set", None, all);
+                }
+            }
             Kind::Object => self.object_field(ui, id, row, of, s, now, label, differs(0)),
             Kind::Parts => {
                 let none = row.cut_right(24.0);
@@ -1718,7 +1737,8 @@ impl Inside {
                     && text != written
                 {
                     let written = matches!(now, Value::List(_) | Value::Map(_));
-                    let plain = matches!(s.kind, Kind::Text) && !written || matches!(now, Value::Text(_));
+                    let plain =
+                        matches!(s.kind, Kind::Text | Kind::Drawn(_)) && !written || matches!(now, Value::Text(_));
                     let value = Value::read(&text).ok().filter(|_| !plain);
                     let value = value.unwrap_or_else(|| text.as_str().into());
                     self.set(of, mine, value, "set", None, all);
@@ -1761,12 +1781,12 @@ impl Inside {
     }
 
     /// Takes text for a setting that holds no number.
-    fn paste(&self, ui: &mut Ui, id: Id, of: Of, s: &Setting, text: &str) {
+    pub(crate) fn paste(&self, ui: &mut Ui, id: Id, of: Of, s: &Setting, text: &str) {
         let text = text.trim();
         let value = match (&s.kind, text.to_lowercase().as_str()) {
             (Kind::Switch, "on" | "true" | "1") => true.into(),
             (Kind::Switch, "off" | "false" | "0") => false.into(),
-            (Kind::Object | Kind::Text, _) => text.into(),
+            (Kind::Object | Kind::Text | Kind::Drawn(_), _) => text.into(),
             _ => Value::read(text).unwrap_or_else(|_| text.into()),
         };
         // the name of an object is looked up where the scene is changed
