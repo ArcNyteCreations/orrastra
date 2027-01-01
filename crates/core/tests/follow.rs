@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What goes along with a face or a hole stays on it, whatever the steps of that shape do.
 
+use std::time::{Duration, Instant};
+
 use orrastra_core::{Args, Edit, State, change, command};
 use orrastra_nodes::{Time, places};
-use orrastra_scene::{Matrix, Name, Scene, V3, Value, minus};
+use orrastra_scene::{Matrix, Name, Node, Object, Scene, V3, Value, Wire, minus};
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
     all.into_iter().map(|(n, v)| (n.into(), v)).collect()
@@ -262,6 +264,58 @@ fn copies_joined_and_applied_shapes_keep_what_hangs_on_them() {
     stands(&e, &p.bolt, [4.5, 0.5, 0.7]);
 }
 
+/// Of a part inside an asset its name has two halves, and the copy has only the first one anew.
+#[test]
+fn copies_of_an_asset_keep_what_hangs_on_them() {
+    let p = &mut plate();
+    let e = &mut p.edit;
+    go(e, "group_nodes", [("nodes", list(&[&p.solid, &p.hole]))]);
+    go(e, "create_asset", [("name", "Plate".into())]);
+    assert!(!says(e, &p.bolt, "parent_part", "lost"));
+    go(e, "duplicate", [("objects", list(&[&p.plate, &p.bolt, &p.peg]))]);
+    let copies = e.state.picked.to_vec();
+    assert_eq!(copies.len(), 3);
+    for id in copies.iter().filter(|id| e.object(id).unwrap().node().is_none()) {
+        assert!(!says(e, id, "parent_part", "lost"));
+    }
+    go(e, "duplicate_linked", [("objects", list(&[&p.plate]))]);
+    go(e, "make_single_user", [("objects", list(&[&p.plate]))]);
+    for id in [&p.bolt, &p.peg] {
+        assert!(!says(e, id, "parent_part", "lost"));
+    }
+}
+
+/// The same hole is there twice after a join. What stands in the middle of one is nearer to the wall of the other, and stays.
+#[test]
+fn a_peg_stays_in_its_hole_beside_a_smaller_copy() {
+    let p = &mut plate();
+    let e = &mut p.edit;
+    go(e, "duplicate_linked", [("objects", list(&[&p.plate]))]);
+    let small = e.state.picked[0].clone();
+    go(e, "scale", [("by", [0.5; 3].into())]);
+    // its hole was 0.5 beside the middle of the plate, and is half as far now, and as high as the other
+    go(e, "move", [("by", [0.15, 0.0, 0.25].into())]);
+    go(e, "select", [("objects", list(&[&small, &p.plate]))]);
+    go(e, "join", []);
+    let peg = frame_at(&e.state.scene, &p.peg, 0.0).at;
+    assert!(
+        peg.iter().zip([5.5, 0.0, 0.7]).all(|(a, b)| (a - b).abs() < 1e-9),
+        "{peg:?}"
+    );
+    let holes: Vec<Name> = e
+        .state
+        .scene
+        .nodes()
+        .iter()
+        .filter(|(_, n)| &*n.kind == "cut")
+        .map(|(id, _)| id.clone())
+        .collect();
+    for hole in holes {
+        sets(e, &hole, "size", [0.3, 0.3].into());
+    }
+    stands(e, &p.peg, peg);
+}
+
 /// Keys on a size: it goes along while the scene plays, and whoever draws it knows that it moves.
 #[test]
 fn a_thing_goes_along_with_a_size_that_has_keys() {
@@ -280,6 +334,74 @@ fn a_thing_goes_along_with_a_size_that_has_keys() {
         let at = frame_at(&e.state.scene, &p.bolt, frame).at;
         assert!((at[2] - 0.5 * tall).abs() < 1e-6, "{frame}: {at:?}");
     }
+}
+
+/// The window asks several times for one picture, also while the scene stands still. Worked out anew each time it took 64 ms.
+#[test]
+fn many_things_on_a_shape_with_keys_are_found_again_at_once() {
+    let p = &mut plate();
+    let e = &mut p.edit;
+    let mut state = e.state.clone();
+    let scene = &mut state.scene;
+    let with = |all: &[(&str, Value)]| {
+        all.iter()
+            .map(|(name, value)| ((*name).into(), value.clone()))
+            .collect()
+    };
+    let mut last = p.hole.clone();
+    for i in 0..300 {
+        let [drill, cut] = ["drill", "less"].map(|name| Name::from(format!("{name}{i}")));
+        let at = [f64::from(i % 20) * 0.05 - 0.95, f64::from(i / 20) * 0.05 - 0.95, 0.0];
+        let round = [("radius", 0.01.into()), ("height", 9.0.into()), ("center", at.into())];
+        scene.set_node(&drill, Node::new("field_cylinder", with(&round), [0.0; 2]));
+        let less = [("mode", "subtract".into())];
+        scene.set_node(&cut, Node::new("field_boolean", with(&less), [0.0; 2]));
+        scene.add_wire(Wire::new(&last, "field", &cut, "a"));
+        scene.add_wire(Wire::new(&drill, "field", &cut, "b"));
+        last = cut;
+    }
+    let mut object = Object::clone(scene.objects().get(&p.plate).unwrap());
+    object.set("node", Value::Text(last));
+    scene.set_object(&p.plate, object);
+    *e = Edit::new(state);
+    let mut things = vec![];
+    for i in 0..60 {
+        go(e, "add_empty", []);
+        let id = e.state.active.clone().unwrap();
+        let top = face(&p.plate, &p.solid, "+z", [f64::from(i) * 0.03 - 0.9, 0.97, 0.5]);
+        go(e, "follow_part", [("objects", list(&[&id])), ("parts", top)]);
+        things.push(id);
+    }
+    for (frame, tall) in [(0.0, 1.0), (10.0, 3.0)] {
+        let node = Value::Text(p.solid.clone());
+        let size = [2.0, 2.0, tall].into();
+        go(
+            e,
+            "set_key",
+            [
+                ("node", node),
+                ("param", "size".into()),
+                ("frame", frame.into()),
+                ("value", size),
+            ],
+        );
+    }
+    let scene = &e.state.scene;
+    let time = Time {
+        frame: 5.0,
+        ..Time::first(scene)
+    };
+    let once = || {
+        let began = Instant::now();
+        let mut places = places(scene, time);
+        for id in &things {
+            assert!((places.frame(id).unwrap().at[2] - 0.5).abs() < 1e-6);
+        }
+        began.elapsed()
+    };
+    once();
+    let best = (0..10).map(|_| once()).min().unwrap();
+    assert!(best < Duration::from_millis(20), "{best:?}");
 }
 
 #[test]

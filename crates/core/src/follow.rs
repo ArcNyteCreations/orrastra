@@ -227,9 +227,17 @@ fn on_it(scene: &Scene, object: &Name) -> Vec<Name> {
     scene.children(object).filter(follows).cloned().collect()
 }
 
+/// The copy of a step. One inside of an asset is called by the id of that before the first `/`.
+pub(crate) fn copy_of(copies: &HashMap<Name, Name>, id: &str) -> Option<Name> {
+    let Some((first, inner)) = id.split_once('/') else {
+        return copies.get(id).cloned();
+    };
+    Some(format!("{}/{inner}", copies.get(first)?).into())
+}
+
 /// This one object got a shape of its own, whose nodes have other ids now.
 pub(crate) fn own_copy(edit: &mut Edit, object: &Name, copies: &HashMap<Name, Name>) {
-    let new = |was: &Value| Anchor::rename_written(was, |id| copies.get(id).cloned());
+    let new = |was: &Value| Anchor::rename_written(was, |id| copy_of(copies, id));
     for child in on_it(&edit.state.scene, object) {
         change(edit, &child, "parent_part", new);
     }

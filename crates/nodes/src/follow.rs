@@ -4,7 +4,7 @@
 //! or in blocks is left out, and the shape before it stands for it.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
@@ -56,6 +56,8 @@ struct Kept {
     /// The nodes that may be others in one of the two than in the other, when that is known.
     apart: Option<Vec<Name>>,
     made: HashMap<Key, Option<Arc<[Data]>>>,
+    /// The shapes that were asked about last, with what was found out about them.
+    footings: VecDeque<Footing>,
 }
 
 static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(Mutex::default);
@@ -78,16 +80,25 @@ thread_local! {
 pub fn footing(scene: &Scene, node: &Name, time: Time) -> Footing {
     asked(|kept| {
         let spec = kept.plan(scene, time).spec(node);
+        let moves = spec.frames != Frames::ALL;
+        if let Some(known) = kept.footings.iter().find(|f| f.key == spec.key && f.moves == moves) {
+            return known.clone();
+        }
         if kept.made.len() > MOST {
             kept.made.clear();
         }
-        Footing {
+        let new = Footing {
             shape: shape_of(&spec, &mut kept.made),
             grounds: Arc::default(),
             whole: Arc::default(),
             key: spec.key,
-            moves: spec.frames != Frames::ALL,
+            moves,
+        };
+        if kept.footings.len() == 8 {
+            kept.footings.pop_front();
         }
+        kept.footings.push_back(new.clone());
+        new
     })
 }
 
@@ -339,6 +350,7 @@ pub(crate) fn part_at(scene: &Scene, node: &Name, part: &Value, time: Time) -> O
         return None;
     }
     let followed = Followed::read(part)?;
-    let now = followed.now(&footing(scene, node, time));
-    (!now.lost).then_some(now.frame)
+    let on = footing(scene, node, time);
+    let now = on.stand(&followed.part, followed.part.rest, followed.frame.at, followed.center)?;
+    Some(frame(&now, &followed.part, followed.center))
 }

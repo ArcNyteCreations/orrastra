@@ -656,10 +656,7 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
             let top = format!(
                 r#"[{{"object": "Plate", "kind": "face", "of": [{{"shape": "{PLATE_BOX}", "face": "+z"}}], "rest": [0, 0, 0.5], "at": [0, 0, 0.5]}}]"#
             );
-            args([
-                ("objects", "Other Plate".into()),
-                ("parts", Value::read(&top).unwrap()),
-            ])
+            args([("objects", "Other Plate".into()), ("parts", Value::read(&top).unwrap())])
         }),
         (
             "add_step",

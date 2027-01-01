@@ -29,17 +29,18 @@ pub struct Stand {
 /// Where a face is, at the place that its solid has at `rest`. When the name fits more than once, the one nearest to `near`.
 pub fn stand(shape: &Arc<Shape>, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
     let less = only(shape, &[mark(&face.by)]).ok_or_else(|| Gone::Solid(face.by.clone()))?;
-    stand_in(&Gauge::new(&less), face, rest, near)
+    stand_in(&Gauge::new(&less), face, rest, near, |at| long(sub(at, near)))
 }
 
-fn stand_in(of: &Gauge, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
+/// When the name fits more than once, the one that is the least `far`.
+fn stand_in(of: &Gauge, face: &Face, rest: P3, near: P3, far: impl Fn(P3) -> f64) -> Result<Stand, Gone> {
     let (routes, sides) = of.find(face)?;
     let find = Finder::new(of, 1e-6);
     let mut best: Option<(f64, Stand)> = None;
     for route in routes.into_iter().map(Arc::new) {
         for side in &sides {
             if let Some(found) = find.stand(&route, *side, rest, near) {
-                let far = long(sub(found.at, near));
+                let far = far(found.at);
                 if best.as_ref().is_none_or(|(least, _)| far < *least) {
                     best = Some((far, found));
                 }
@@ -78,11 +79,17 @@ impl Ground {
             .twin
             .as_ref()
             .ok_or_else(|| Gone::Solid(handle.of[on].by.clone()))?;
-        let mut now = stand_in(twin.gauge(), &handle.of[on], rest, near)?;
+        // what stands in the middle of a hole is near that middle, not near its wall
+        let far = |at: P3| match center {
+            true => middle_of_hole(twin.gauge(), handle, at).map_or(f64::INFINITY, |middle| long(sub(middle, near))),
+            false => long(sub(at, near)),
+        };
+        let mut now = stand_in(twin.gauge(), &handle.of[on], rest, near, far)?;
         if handle.kind != HandleKind::Face {
             let nearest = |all: Vec<Reached>| {
-                let far = |r: &Reached| long(sub(r.at, near));
-                all.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).map(|r| r.at)
+                all.into_iter()
+                    .min_by(|a, b| far(a.at).total_cmp(&far(b.at)))
+                    .map(|r| r.at)
             };
             now.at = match twin.stands(handle, on, rest) {
                 Standing::Here(reached) => reached.at,

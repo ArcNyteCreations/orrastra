@@ -673,7 +673,7 @@ pub(crate) fn own_copy(edit: &mut crate::Edit, object: &Name, copies: &HashMap<N
     crate::follow::own_copy(edit, object, copies);
     change_tips(edit, |tip, was| {
         tip.part.as_ref().filter(|_| tip.object.as_ref() == Some(object))?;
-        Anchor::rename_written(was, |id| copies.get(id).cloned())
+        Anchor::rename_written(was, |id| crate::follow::copy_of(copies, id))
     });
 }
 
