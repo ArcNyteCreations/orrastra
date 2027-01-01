@@ -777,7 +777,10 @@ impl Inside {
                 shape: shape.clone(),
                 seen: (differs && i == self.look.at).then_some((*camera, [view.w, view.h])),
             };
-            let known = self.grab.marks.iter().any(|m| m.of.same(&asked));
+            // what is lit there can be another place of the same face, and keys go by the place that was picked
+            let picked = |f: &Found| f.grip.as_ref().is_some_and(|g| g.is_picked);
+            let serves = |m: &Mark| m.of.same(&asked) && (picked(&m.of.found) || !picked(found));
+            let known = self.grab.marks.iter().any(serves);
             let on_its_way = self.grab.coming.iter().any(|(a, _)| a.found.same(found));
             let stays = turns && differs && self.grab.marks.iter().any(|m| m.of.found.same(found));
             let waits = stays || works && self.grab.took > QUICK;
