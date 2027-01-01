@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The cases of the cutting trial (`orrastra-cutting --measure`) as the view draws them, in the middle of the hand's move and at rest. The
-//! pictures in `cutting` are the bar for whatever draws the view after stage 2: its edges are to be no worse.
+//! pictures in `cutting` are what stage 2 drew, the bar for whatever draws the view after it. They are never made again.
 
 mod stage;
 
@@ -15,12 +15,13 @@ use orrastra_cutting::tool::Tool;
 use orrastra_field::{
     Bend, Contour, Ends, Join, Operation, Outline, Pulled, Recipe, Seam, SeamKind, Shape, ShapeKind, Solid, Spot,
 };
-use orrastra_gpu::{Card, Turns};
+use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::{Data, Results, Time};
 use orrastra_render::judge::{Limits, Picture, flip, write_png};
+use orrastra_render::{Limits as Works, Pane, Tracer};
 use orrastra_scene::Scene;
-use orrastra_view::{Parts, Shown, Viewer};
-use stage::{meshed, of, pixels, seen, wired};
+use orrastra_view::{Parts, Shown};
+use stage::{meshed, of, seen, wired};
 
 const SIZE: [u32; 2] = [640, 360];
 /// Pictures into the move. By then the hand is well away from where it began.
@@ -154,35 +155,22 @@ fn parts(desk: &Desk, shape: Arc<Shape>) -> Parts {
 }
 
 /// As it is drawn while a hand moves, and once it rests.
-fn drawn(turns: &mut Turns, viewer: &mut Viewer, shown: &Shown) -> [Vec<u8>; 2] {
-    viewer.forget(0);
-    loop {
-        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        // all of it, however long this card takes
-        viewer
-            .draw_quickly(&mut work, 0, shown, SIZE, ["rough", "whole"], 60_000.0)
-            .unwrap();
-        work.send().unwrap();
-        if !viewer.waits() {
-            break;
-        }
-    }
-    let moving = viewer.picture(0).unwrap().read(turns).unwrap();
-    viewer.forget(0); // it gets its finer shapes, as when a hand has let go
-    pixels(1, turns, viewer, shown, SIZE);
-    while viewer.has_steps(0, 16) {
-        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        viewer.soften_part(&mut work, 0, 0, 1).unwrap();
-        work.send().unwrap();
-    }
-    [moving, viewer.picture(0).unwrap().read(turns).unwrap()]
+fn drawn(turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> [Vec<u8>; 2] {
+    let subject = shown.parts.subject(&Scene::new(), &Results::default()).unwrap().0;
+    let plainly = shown.plainly(&Arc::new(subject));
+    let mut pane = Pane::new(tracer.card(), SIZE).unwrap();
+    let into = Image::new(tracer.card(), SIZE, Format::Color).unwrap();
+    tracer.plain(&mut pane, &plainly, false, None, &into).unwrap();
+    let moving = into.read(turns).unwrap();
+    (0..16).for_each(|n| tracer.plain(&mut pane, &plainly, true, Some(n), &into).unwrap());
+    [moving, into.read(turns).unwrap()]
 }
 
 /// Draws some of the cases into this folder, and gives for each what it is called, as it moves and as it rests.
 fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture; 2])> {
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
-    let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
+    let mut tracer = Tracer::new(&card, Works::default()).unwrap();
     let mut all = vec![];
     let cases = cases(SIZE.map(|s| s as f32)).unwrap().into_iter().enumerate();
     for (_, mut case) in cases.filter(|(i, _)| wanted(*i)) {
@@ -191,7 +179,7 @@ fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture;
         let shape = &parts.all[0].shape;
         assert!(!shape.partly && shape.bodies.iter().all(|b| b.levels().is_none()));
         let name = case.name.trim().replace(", ", "-").replace(' ', "-");
-        let both = drawn(&mut turns, &mut viewer, &seen(&parts, &camera(&case.tool)));
+        let both = drawn(&mut turns, &mut tracer, &seen(&parts, &camera(&case.tool)));
         for (bytes, file) in both.iter().zip(files(folder, &name)) {
             let shown: Vec<[u8; 3]> = bytes.chunks(4).map(|p| [p[0], p[1], p[2]]).collect();
             write_png(&file, SIZE.map(|s| s as usize), &shown).unwrap();
@@ -211,21 +199,11 @@ fn read(folder: &Path, name: &str) -> [Picture; 2] {
     files(folder, name).map(|file| Picture::read(&file).unwrap())
 }
 
-/// This picture, but where all of a pixel is within 2 of 255 of the kept one it is the kept one. Cards round the shade of a flat face up or
-/// down, and over a face that fills the picture a step that nobody sees adds up to more than an edge that is torn. An edge that moved or
-/// lost its smoothness is off by far more, and stays.
-fn unrounded(picture: &Picture, kept: &Picture) -> Picture {
-    let (shown, was) = (picture.shown(), kept.shown());
-    let near = |i: usize| (0..3).all(|k| shown[i][k].abs_diff(was[i][k]) <= 2);
-    let of = |i: usize| if near(i) { kept } else { picture }.pixels()[i];
-    Picture::new(picture.size(), (0..shown.len()).map(of).collect()).unwrap()
-}
-
-/// A thin cut stays whole while the hand moves, as far as the pictures kept here have it whole: in no place is a moving picture further from
-/// the same one at rest than there. A few of the cases, from all parts of the list; on a real card, and before the view is drawn in another
-/// way, set `ORRASTRA_ALL_CASES`.
+/// The view's edges are no worse than those of stage 2, whose pictures are kept here, while the hand moves and at rest. `-large` is stage 2's
+/// drawing too, taken four times as wide and high and made small again: it says what there is to see, and both are held against it. A few of
+/// the cases, from all parts of the list; on a real card, and before the view is drawn in another way, set `ORRASTRA_ALL_CASES`.
 #[test]
-fn edges_in_a_drag_are_no_worse_than_they_were() {
+fn edges_are_no_worse_than_they_were() {
     let every = if std::env::var_os("ORRASTRA_ALL_CASES").is_some() {
         1
     } else {
@@ -233,33 +211,30 @@ fn edges_in_a_drag_are_no_worse_than_they_were() {
     };
     let now = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let mut worse = vec![];
-    for (name, [moving, rest]) in draw(&now, |i| i % every == every / 2) {
-        let [moving_then, rest_then] = read(&kept(), &name);
-        let off = |rest: &Picture, moving: &Picture| flip(rest, moving).unwrap().score();
-        let (is, was) = (off(&rest, &moving), off(&rest_then, &moving_then));
-        println!("{name}: {is:?}, was {was:?}");
-        // another driver rounds a few pixels along an edge the other way
-        let room = 0.01;
-        let most = Limits {
-            mean: was.mean + 0.1 * room,
-            p99: was.p99 + 2.0 * room,
-            worst_tile: was.worst_tile + room,
-        };
-        let same = Limits::SHORTCUT.broken_by(&off(&rest_then, &unrounded(&rest, &rest_then)));
-        let broken = [most.broken_by(&is), same].concat();
-        if !broken.is_empty() {
-            worse.push(format!("{name}: {}", broken.join("; ")));
+    for (name, is) in draw(&now, |i| i % every == every / 2) {
+        let truth = Picture::read(&kept().join(format!("{name}-large.png"))).unwrap();
+        // With one ray for each pixel a line thinner than a pixel comes out as dashes, in any drawing. Where they fall is chance, and decides
+        // the worst tile of a moving picture.
+        for (how, is, was, chance) in is
+            .iter()
+            .zip(&read(&kept(), &name))
+            .zip([("moving", 0.02), ("rest", 0.0)])
+            .map(|((is, was), (how, chance))| (how, is, was, chance))
+        {
+            let [is, was] = [is, was].map(|p| flip(&truth, p).unwrap().score());
+            println!("{name}, {how}: {is:?}, was {was:?}");
+            let most = Limits {
+                mean: was.mean,
+                p99: was.p99 + 0.5 * chance,
+                worst_tile: was.worst_tile + chance,
+            };
+            let broken = most.broken_by(&is);
+            if !broken.is_empty() {
+                worse.push(format!("{name}, {how}: {}", broken.join("; ")));
+            }
         }
     }
     assert!(worse.is_empty(), "{}\nSee {}", worse.join("\n"), now.display());
-}
-
-/// For when the view is drawn in another way, not for every small change: they are 3.7 MB, which the repo keeps for good each time.
-#[test]
-#[ignore = "it makes what the check above reads"]
-fn keep_the_pictures() {
-    std::fs::create_dir_all(kept()).unwrap();
-    draw(&kept(), |_| true);
 }
 
 fn kept() -> PathBuf {
