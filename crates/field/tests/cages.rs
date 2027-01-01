@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use dice::{Dice, block, shape};
 use orrastra_field::{
-    Belt, Cage, CageFace, CagePoint, Eye, Gauge, Kinds, NetMaker, Parted, ShapeKind, Standing, Twin, add, cross, dot,
-    long, scale, sub, unit,
+    Belt, Cage, CageFace, CagePoint, Contour, Eye, Face, Gauge, Kinds, NetMaker, Operation, Parted, Pulled, Seam,
+    Shape, ShapeKind, Standing, Twin, add, cross, dot, long, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -205,6 +205,57 @@ fn a_loop_cut_gives_edges_and_changes_nothing() {
     }
     // a face alone is bounded by its own four sides
     let face = &net.faces[0].is;
-    let rims = twin.rims(&face.handle.of[0], face.rest, face.at).unwrap().unwrap();
+    let rims = twin.rims(&face.handle.of[0], face.rest, face.at, &[]).unwrap().unwrap();
     assert_eq!((rims.all.len(), rims.all[0].points.len()), (1, 4));
+}
+
+/// What takes all pieces of a face gets it as it was, and a round hole through the lines between them is one circle.
+#[test]
+fn pieces_of_a_face_go_as_one() {
+    let (points, faces) = Cage::block([0.5, 0.3, 0.2], [0.0; 3]);
+    let mut cut = Parted::new(points, faces);
+    for edge in [[0, 1], [0, 2]] {
+        let belt = Belt::of(&cut.faces, edge).unwrap();
+        cut.loops(&belt, &vec![vec![0.5]; belt.edges.len()]);
+    }
+    let with: Vec<Face> = cut
+        .faces
+        .iter()
+        .filter(|f| f.id.starts_with("+z"))
+        .map(|f| Face {
+            by: "cage".into(),
+            solid: 0,
+            side: f.id.to_string(),
+            copies: vec![],
+        })
+        .collect();
+    assert_eq!(with.len(), 4);
+    let cage = Shape::new(
+        ShapeKind::Cage(Arc::new(Cage::new(cut.points, cut.faces))),
+        &"cage".into(),
+    );
+    let drill = Pulled {
+        outline: Contour::Circle,
+        ..block([0.1, 0.1, 1.0])
+    };
+    let drill = Shape::new(ShapeKind::Pulled(drill), &"drill".into());
+    let made = Shape::new(
+        ShapeKind::Joined {
+            a: cage,
+            b: vec![drill],
+            how: Operation::Subtract,
+            seam: Seam::SHARP,
+        },
+        &"cut".into(),
+    );
+    let on = [0.3, 0.2, 0.2];
+    let all = made.rims(&with[0], on, on, &with).unwrap();
+    assert_eq!(all.all.len(), 2);
+    // the walls beside it have two pieces each
+    assert_eq!(all.all[0].points.len(), 8);
+    assert!((all.all[1].circle.unwrap().1 - 0.1).abs() < 1e-9);
+    // and one of them alone has a quarter of it
+    let one = made.rims(&with[0], on, on, &[]).unwrap();
+    assert_eq!(one.all.len(), 1);
+    assert!(one.all[0].points.len() > 10 && one.all[0].circle.is_none());
 }
