@@ -91,7 +91,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("hardware", hardware::hardware)
     },
     NodeCode {

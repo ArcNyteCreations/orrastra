@@ -228,8 +228,9 @@ fn make(spec: &Spec, made: &HashMap<Key, Option<Arc<[Data]>>>) -> Option<Arc<[Da
     }
 }
 
-/// Where a cut or a piece of hardware stands on its face at a moment, in the space of the shape: its own axes, Z out of the face.
-pub fn stands_now(scene: &Scene, step: &Name, time: Time) -> Option<Matrix> {
+/// Where a cut or a piece of hardware stands on its face at a moment, in the space of the shape: its own axes, Z out of the face. And
+/// the radius there, when the face is a round wall.
+pub fn stands_now(scene: &Scene, step: &Name, time: Time) -> Option<(Matrix, Option<f64>)> {
     let node = scene.nodes().get(step)?;
     let three = |name: &str| node.setting(name).and_then(Value::numbers).unwrap_or_default();
     let was = Spot::new(three("center"), three("rotation"), 1.0);
@@ -239,13 +240,11 @@ pub fn stands_now(scene: &Scene, step: &Name, time: Time) -> Option<Matrix> {
         let anchor = Anchor::read(on).ok()?;
         let shape = footing(scene, step, time).shape?;
         let now = orrastra_field::stand(&shape, &anchor.handle.of[0], anchor.rest, anchor.at).ok()?;
-        Some(carried(was, &anchor, &now))
+        Some((carried(was, &anchor, &now), now.radius))
     });
-    let Spot { at, axes, .. } = now.unwrap_or(was);
-    Some(Matrix {
-        turn: orrastra_scene::flipped(&axes),
-        at,
-    })
+    let (Spot { at, axes, .. }, radius) = now.unwrap_or((was, None));
+    let turn = orrastra_scene::flipped(&axes);
+    Some((Matrix { turn, at }, radius))
 }
 
 impl Followed {

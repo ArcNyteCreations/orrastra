@@ -53,7 +53,7 @@ pub(super) fn list() -> Vec<Command> {
             "move_on_face",
             "Move on the Face",
             ("Object", 4),
-            "Move the picked cuts, holes, screws, vents and panels along the face they stand on. On a round wall they go around it",
+            "Move the picked cuts, holes, screws, vents and panels along the face they stand on. On a round wall they go around it. What leads out of the face doesn't count",
             Run::Change(moves),
         )
     }]
@@ -78,16 +78,26 @@ fn moves(edit: &mut Edit, args: &Args) -> Result<()> {
                 edit.label(&object)
             );
         };
-        let now = stands_now(&edit.state.scene, &step, edit.time()).ok_or_else(|| anyhow!("{title} is gone"))?;
+        let (now, radius) =
+            stands_now(&edit.state.scene, &step, edit.time()).ok_or_else(|| anyhow!("{title} is gone"))?;
         let mut node = edit.node(&step)?;
         let three = |name: &str| node.setting(name).and_then(Value::numbers).unwrap_or_default();
         let (center, turn) = (three("center"), turned(three("rotation")));
         // its place is written down as its face was then, and that may have turned since
-        let goes = way(&turn, way(&flipped(&now.turn), here.way(by)));
-        let wall = node.setting("on").and_then(Value::list).and_then(<[_]>::first);
-        let wall = wall.and_then(|on| Anchor::read(on).ok()).and_then(|on| wall_of(&on));
+        let [x, y, _] = way(&flipped(&now.turn), here.way(by));
+        let goes = way(&turn, [x, y, 0.0]);
+        let mut on = node.setting("on").and_then(Value::list).unwrap_or_default().to_vec();
+        let anchor = on.first().and_then(|on| Anchor::read(on).ok());
+        let wall = anchor.and_then(|anchor| Some((wall_of(&anchor)?, anchor)));
         let (center, turned) = match wall {
-            Some(wall) => around(wall, center, goes),
+            Some((wall, mut anchor)) => {
+                let (center, by) = around(wall, center, goes, radius);
+                // its place on the wall goes along, so that it stays on the wall when that gets another radius
+                hangs_on(&mut anchor, wall, &by);
+                on[0] = anchor.write();
+                node.set("on", Value::List(on.into()));
+                (center, Some(by))
+            }
             None => (add(center, goes), None),
         };
         let mut set = |name: &str, value: V3| {
@@ -116,24 +126,35 @@ fn wall_of(on: &Anchor) -> Option<[V3; 2]> {
     is_round.then(|| [sub(on.at, from), unit(z)])
 }
 
-/// Goes so far along a wall: what goes across its middle line goes around it. How that turned it comes with it.
-fn around([middle, line]: [V3; 2], from: V3, goes: V3) -> (V3, Option<[V3; 3]>) {
+/// Goes so far along a wall: what goes across its middle line goes around it. How that turned it comes with it. The radius is that of
+/// the wall as it is now.
+fn around([middle, line]: [V3; 2], from: V3, goes: V3, radius: Option<f64>) -> (V3, [V3; 3]) {
+    const STILL: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let off = sub(from, middle);
     let up = scale(line, dot(off, line));
     let side = sub(off, up);
     let far = long(side);
     if far < 1e-9 {
-        return (add(from, goes), None);
+        return (add(from, goes), STILL);
     }
-    let out = scale(side, 1.0 / far);
-    let round = cross(line, out);
-    let (sin, cos) = libm::sincos(dot(goes, round) / far);
+    let round = cross(line, scale(side, 1.0 / far));
+    let (sin, cos) = libm::sincos(dot(goes, round) / radius.map_or(far, f64::abs).max(1e-9));
     let about = |v: V3| {
         let flat = scale(line, dot(v, line));
         let v = sub(v, flat);
         add(flat, add(scale(v, cos), scale(cross(line, v), sin)))
     };
-    let rest = add(scale(line, dot(goes, line)), scale(about(out), dot(goes, out)));
-    let turn = flipped(&[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(about));
-    (add(add(middle, up), add(about(side), rest)), Some(turn))
+    let along = add(up, scale(line, dot(goes, line)));
+    (add(add(middle, along), about(side)), flipped(&STILL.map(about)))
+}
+
+/// Turns the place where something hangs on a wall around the middle of that wall.
+fn hangs_on(anchor: &mut Anchor, [middle, _]: [V3; 2], by: &[V3; 3]) {
+    let off = way(by, sub(anchor.at, middle));
+    anchor.at = add(middle, off);
+    anchor.out = anchor.out.map(|out| way(by, out));
+    if let Some([x, y, _]) = anchor.axes {
+        anchor.rest[0] = dot(off, x) / dot(x, x);
+        anchor.rest[1] = dot(off, y) / dot(y, y);
+    }
 }

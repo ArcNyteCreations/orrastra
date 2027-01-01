@@ -189,7 +189,7 @@ impl Inside {
             let object = self.now.object_of_step(step)?;
             let parts = self.parts.get();
             let place = part_of(&parts, &object)?.place;
-            let stands = orrastra_nodes::stands_now(&self.now.scene, step, self.time())?;
+            let (stands, _) = orrastra_nodes::stands_now(&self.now.scene, step, self.time())?;
             let way = |i: usize| unit(place.way(std::array::from_fn(|k| stands.turn[k][i])));
             let axes = square(way(2)?, way(0)?)?;
             Some(Held {

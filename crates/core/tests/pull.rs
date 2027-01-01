@@ -1314,7 +1314,7 @@ fn a_screw_goes_along_its_face() {
         go(&mut bench.edit, "put_hardware", put);
         let screw = bench.edit.state.nodes[0].clone();
         let stands = |bench: &Bench| {
-            let now = stands_now(&bench.edit.state.scene, &screw, bench.edit.time()).unwrap();
+            let (now, _) = stands_now(&bench.edit.state.scene, &screw, bench.edit.time()).unwrap();
             let z = [0, 1, 2].map(|i| now.turn[i][2]);
             (place.point(now.at), unit(place.way(z)).unwrap())
         };
@@ -1332,12 +1332,31 @@ fn a_screw_goes_along_its_face() {
             go(
                 &mut bench.edit,
                 "move_on_face",
-                by([std::f64::consts::FRAC_PI_2, 0.3, 0.0]),
+                by([std::f64::consts::FRAC_PI_2, 0.3, 0.2]),
             );
             let (at, faces) = stands(&bench);
             near(faces, round);
             let want = std::array::from_fn(|i| place.point(face.at)[i] - out[i] + round[i] + 0.3 * along[i]);
             near(at, want);
+            // a wall that got twice as wide takes it along, and a quarter of that is twice as far
+            let wider = [
+                ("node", Value::Text(solid)),
+                ("param", "radius".into()),
+                ("value", 1.0.into()),
+            ];
+            go(&mut bench.edit, "set_node_param", wider);
+            let middle: V3 = std::array::from_fn(|i| place.point(face.at)[i] - out[i] + 0.3 * along[i]);
+            near(stands(&bench).0, std::array::from_fn(|i| middle[i] + 2.0 * round[i]));
+            let turn = flipped(&[out.map(|x| -x), along, round]);
+            let goes = [
+                ("by", [std::f64::consts::PI, 0.0, 0.0].into()),
+                ("orientation", "AXES".into()),
+                ("axes", Rotation::of(&turn).into()),
+            ];
+            go(&mut bench.edit, "move_on_face", goes);
+            let (at, faces) = stands(&bench);
+            near(faces, out.map(|x| -x));
+            near(at, std::array::from_fn(|i| middle[i] - 2.0 * out[i]));
         } else {
             let tilt = [
                 ("node", Value::Text(solid)),
@@ -1348,7 +1367,9 @@ fn a_screw_goes_along_its_face() {
             let (was, faces) = stands(&bench);
             assert!(dot(faces, out) < 0.9, "the face didn't tilt");
             let goes = unit([faces[1], -faces[0], 0.0]).unwrap().map(|x| 0.1 * x);
-            go(&mut bench.edit, "move_on_face", [("by", goes.into())]);
+            // what leads out of the face doesn't count
+            let by: V3 = std::array::from_fn(|i| goes[i] + 0.2 * faces[i]);
+            go(&mut bench.edit, "move_on_face", [("by", by.into())]);
             let (at, still) = stands(&bench);
             near(at, std::array::from_fn(|i| was[i] + goes[i]));
             near(still, faces);
