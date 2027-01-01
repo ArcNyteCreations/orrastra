@@ -27,7 +27,7 @@ fn made(steps: &[(&str, &str, String)]) -> Arc<Shape> {
     let mut last: Option<&str> = None;
     for (id, kind, settings) in steps {
         let settings: Map = Value::read(settings).unwrap().map().unwrap().clone();
-        scene.set_node(*id, Node::new(*kind, settings, [0.0; 2]));
+        scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
         if let Some(last) = last {
             wire(&mut scene, &format!("{last}.field"), &format!("{id}.field"));
         }

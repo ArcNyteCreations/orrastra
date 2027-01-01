@@ -330,7 +330,11 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("extrude", args([("parts", top()), ("distance", 0.25.into())])),
         ("inset_faces", args([("parts", top()), ("width", 0.1.into())])),
         ("offset_faces", args([("parts", top()), ("distance", 0.1.into())])),
-        ("tilt_faces", args([("parts", top()), ("tilt_x", 5.0.into())])),
+        (
+            "tilt_faces",
+            args([("parts", top()), ("tilt_x", 5.0.into()), ("new", TILT.into())]),
+        ),
+        ("remove_parts", args([("parts", top_of(TILT))])),
         ("clear_location", args([])),
         ("clear_rotation", args([])),
         ("clear_scale", args([])),
@@ -516,7 +520,11 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
 
 /// The upper face of the box, as it is picked.
 fn top() -> Value {
-    let face = format!(r#"{{"shape": "{BOX}", "face": "+z"}}"#);
+    top_of(BOX)
+}
+
+fn top_of(step: &str) -> Value {
+    let face = format!(r#"{{"shape": "{step}", "face": "+z"}}"#);
     Value::read(&format!(
         r#"[{{"kind": "face", "of": [{face}], "rest": [0, 0, 1], "at": [0, 0, 1]}}]"#
     ))
@@ -703,6 +711,7 @@ const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
 const LOW: &str = "~000000000000000000000f0000";
 const HIGH: &str = "~00000000000000000000100000";
+const TILT: &str = "~00000000000000000000110000";
 const RULER: &str = "~000000000000000000000e0000";
 
 const END: &str = "~000000000000000000000a0000";

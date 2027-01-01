@@ -394,11 +394,11 @@ impl Inside {
             let Some((of, own)) = command(of).zip(command(id)) else {
                 continue;
             };
+            if ["cut", "make_links", "delete"].contains(&of.id) && self.now.parts.is_empty() {
+                continue; // it is about the objects then
+            }
             if !chosen.keys(of).iter().any(|k| !k.is_empty() && ui.key(k)) {
                 continue;
-            }
-            if ["cut", "make_links"].contains(&of.id) && self.now.parts.is_empty() {
-                continue; // it is about the objects then
             }
             ui.again(0.0);
             self.picking.deep = None; // the next click begins in front again

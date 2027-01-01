@@ -536,6 +536,12 @@ fn faces_tilt_and_move_by_their_keys() {
     let mut nodes = now.scene.nodes().iter();
     assert!(nodes.any(|(_, n)| n.setting("distance").and_then(|v| v.number()) == Some(0.2)));
     photo(&mut s, &mut camera, "tilt-and-offset");
-    s.key("Ctrl+Z");
+
+    // Delete takes away the step that made the picked face, never the object
+    s.key("Delete");
+    s.until(|n| n.scene.write() == first);
+    for _ in 0..2 {
+        s.key("Ctrl+Z");
+    }
     s.until(|n| n.scene.write() == first);
 }

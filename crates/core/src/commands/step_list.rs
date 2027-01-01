@@ -324,7 +324,7 @@ fn move_to(edit: &mut Edit, steps: &Steps, at: usize, nodes: &[Name], order: &[N
     Ok(())
 }
 
-fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
+pub(super) fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
     let (last, steps) = home(edit, args)?;
     let nodes = args.nodes(&edit.state)?;
     let mut gone: HashSet<&Name> = nodes.iter().collect();

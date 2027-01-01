@@ -974,6 +974,7 @@ fn a_round_covers_a_face_only_when_nothing_is_left() {
         let round = Bend { size, flat: false };
         let is_box = matches!(outline, Contour::Box);
         let solid = Pulled {
+            along: 2,
             at: [0.0; 3],
             off: [0.0; 3],
             degrees: [0.0; 3],
