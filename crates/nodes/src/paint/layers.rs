@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use orrastra_geometry::{Coat, Compare, Formula, RowMath, ValueKind};
+use orrastra_geometry::{Coat, Compare, Formula, RowMath, ValueKind, Words};
 use orrastra_paint::{Path, Strokes};
 use orrastra_scene::{Map, V3, Value};
 
@@ -634,7 +634,10 @@ fn on_top(call: &Call, does: Does) -> Result<Vec<Data>> {
     all.formulas().into_iter().try_for_each(Formula::check)?;
     if all.warps() {
         let any = CHANNELS.map(|channel| Formula::attribute(channel, ValueKind::Vector, [0.0; 3]));
-        let made: Vec<Formula> = all.over(&any).into_iter().flatten().collect();
+        // what strokes leave counts too, though nobody knows it yet
+        let coat = Arc::new(Coat::new([0; Coat::HEAD], Words::default()));
+        let laid = all.on_surface(&mut |_| Ok(coat.clone()), &[])?;
+        let made: Vec<Formula> = laid.over(&any).into_iter().flatten().collect();
         masks::short_enough(&made)?;
     }
     Ok(vec![Data::Layers(all.into())])

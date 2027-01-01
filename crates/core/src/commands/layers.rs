@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_field::dot;
-use orrastra_scene::{Name, Node, Scene, V3, Value, Wire, lengths};
+use orrastra_scene::{Kind, Name, Node, Scene, V3, Value, Wire, lengths};
 
 use super::nodes::STEP;
 use super::objects::{copy_shape, delete_unused};
@@ -594,7 +594,15 @@ fn fit(edit: &mut Edit, id: &Name, mask: &str) -> Result<()> {
         ],
         _ => vec![],
     };
+    let node = edit.node(id)?;
+    let kind = scene.kind(&node);
     for (setting, value) in settings {
+        // on what is very small or large it is as far as the setting goes
+        let known = kind.and_then(|k| k.setting(setting));
+        let value = match (value.number(), known.map(|k| &k.kind)) {
+            (Some(x), Some(Kind::Number(r))) => x.clamp(r.min, r.max).into(),
+            _ => value,
+        };
         edit.set(id, setting, value)?;
     }
     Ok(())

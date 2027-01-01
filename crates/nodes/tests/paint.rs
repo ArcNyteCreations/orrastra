@@ -9,6 +9,7 @@ use std::path::Path;
 use orrastra_geometry::{Bench, Column, Cuts, Domain, Formula, Geometry, ValueKind};
 use orrastra_nodes::{CHANNELS, Data, Results, codes};
 use orrastra_scene::{Map, Node, Scene, Value};
+use orrastra_strokes::{Brush, Point, Stroke};
 
 use works::{Works, node, want, wire};
 
@@ -420,6 +421,48 @@ fn a_warp_moves_the_edges_as_well() {
     let results = ground.works.work(&scene, ["m5", "m19"]);
     given(&results, "m5");
     assert!(format!("{:?}", results.all[&want("m19")].wrong).contains("Waits"));
+}
+
+/// Each Blur reads what strokes leave 16 times more. Five once took all memory, as strokes weren't counted.
+#[test]
+fn many_blurs_over_strokes_are_refused() {
+    let ground = one_place();
+    let mut scene = Scene::new();
+    let mut brush = Brush::default();
+    let red = set(&[("albedo", [0.9, 0.1, 0.1].into())]);
+    brush.set("paint", Value::Map(red)).unwrap();
+    let mut stroke = Stroke::new(brush);
+    stroke.points.push(Point {
+        at: [0.0; 3],
+        out: [0.0, 0.0, 1.0],
+        radius: 0.1,
+        apart: 0.02,
+        pressure: 1.0,
+        tilt: [0.0; 2],
+        turn: 0.0,
+        time: 0.0,
+    });
+    let text = Value::Map(stroke.write()).write_short();
+    let strokes = Value::Map(set(&[("one", text.as_str().into())]));
+    node(&mut scene, "b0", "paint_strokes", [("strokes", strokes)]);
+    for i in 1..=5 {
+        node(
+            &mut scene,
+            &format!("b{i}"),
+            "paint_filter",
+            [("filter", "blur".into())],
+        );
+        wire(&mut scene, &format!("b{}.layers", i - 1), &format!("b{i}.layers"));
+    }
+    let results = ground.works.work(&scene, ["b1", "b3", "b5"]);
+    given(&results, "b1");
+    for refused in ["b3", "b5"] {
+        let why = format!("{:?}", results.all[&want(refused)].wrong);
+        assert!(
+            why.contains("Too many of Blur") || why.contains("Waits"),
+            "{refused}: {why}"
+        );
+    }
 }
 
 /// A shape goes on without paint that can't be made.

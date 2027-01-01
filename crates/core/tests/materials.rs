@@ -689,6 +689,51 @@ fn an_asset_gives_paint() {
     }
 }
 
+/// Lengths go by the object's size, as far as each setting goes.
+#[test]
+fn masks_come_on_objects_of_any_size() {
+    let bench = Bench::new();
+    bench.run("add_paint_layer", [("objects", names(&["a"]))]);
+    let layer = bench
+        .0
+        .now()
+        .scene
+        .objects()
+        .get("a")
+        .unwrap()
+        .paint()
+        .cloned()
+        .unwrap();
+    for size in [0.0005, 2000.0] {
+        let box_size = [
+            ("node", "n1".into()),
+            ("param", "size".into()),
+            ("value", [size; 3].into()),
+        ];
+        bench.run("set_node_param", box_size);
+        for mask in [
+            "cavity",
+            "cavity grime",
+            "curvature",
+            "dirt",
+            "drips",
+            "dust",
+            "edge wear",
+            "noise",
+            "region",
+        ] {
+            let many = bench.0.now().scene.nodes().len();
+            bench.run("add_mask", [("nodes", names(&[&layer])), ("mask", mask.into())]);
+            let why = bench.0.notice().map(|n| n.text.clone());
+            assert_eq!(
+                bench.0.now().scene.nodes().len(),
+                many + 1,
+                "{mask} at {size} m: {why:?}"
+            );
+        }
+    }
+}
+
 /// A normal or roughness map read as colors looks wrong in a way nobody finds.
 #[test]
 fn a_picture_named_like_a_normal_map_holds_numbers() {
