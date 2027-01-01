@@ -767,6 +767,73 @@ fn a_corner_goes_alone_by_its_key() {
     photo(&mut s, &mut camera, "corner-crosses");
 }
 
+/// Ctrl+R shows the loops across the edge near the pointer, the wheel says how many, a click cuts them, and they slide along the edge
+/// with the hand or a number. Right-click leaves them in the middle, Escape takes them away.
+#[test]
+fn loops_are_cut_and_slide_by_hand() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    let before = s.now().scene.write();
+    // where the new points are along the edge at the top in front
+    let cuts = |n: &State| -> Vec<f64> {
+        let all = n.scene.nodes().iter().filter_map(|(_, node)| node.setting("cage"));
+        let all = all.flat_map(|cage| orrastra_nodes::read_cage(cage).unwrap().0);
+        let all = all.filter(|p| p.at[1] < 0.0 && p.at[2] > 0.0 && p.at[0].abs() < 0.499);
+        let mut all: Vec<f64> = all.map(|p| (p.at[0] * 1000.0).round() / 1000.0).collect();
+        all.sort_by(f64::total_cmp);
+        all
+    };
+    let looks = |s: &mut Stage, word: &str| {
+        let began = std::time::Instant::now();
+        while !s.says(&format!("{word}   Click: cut here")) {
+            s.step(vec![]);
+            assert!(began.elapsed().as_secs() < 30, "it never says {word}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    // a little beside the edge, and not in its middle
+    let edge = at(&mut s, [0.2, -0.5, 0.97]);
+    s.go(edge);
+    s.key("Ctrl+R");
+    looks(&mut s, "1 loop");
+    photo(&mut s, &mut camera, "loop-cut-seen");
+    assert_eq!(s.now().scene.write(), before);
+    s.click(edge);
+    s.until(|n| cuts(n) == [0.0]);
+    let along = at(&mut s, [0.4, -0.5, 0.97]);
+    s.go(along);
+    s.until(|n| cuts(n).iter().all(|x| (x - 0.2).abs() < 0.03));
+    photo(&mut s, &mut camera, "loop-cut-slides");
+    s.right_click(along);
+    s.until(|n| cuts(n) == [0.0] && n.parts.len() == 4);
+    photo(&mut s, &mut camera, "loop-cut");
+
+    // two of them by a number, and 5 cm along by another
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.write() == before);
+    s.go(edge);
+    s.key("Ctrl+R");
+    s.key("2");
+    looks(&mut s, "2 loops");
+    s.click(edge);
+    s.until(|n| cuts(n).len() == 2);
+    s.write("0.05");
+    s.step(vec![]);
+    s.key("Return");
+    s.until(|n| cuts(n) == [-0.117, 0.217]);
+
+    // and one that is given up
+    let cut = s.now().scene.write();
+    s.key("Ctrl+R");
+    looks(&mut s, "1 loop");
+    s.click(edge);
+    s.until(|n| n.scene.write() != cut);
+    s.key("Escape");
+    s.until(|n| n.scene.write() == cut);
+}
+
 /// A second press in the same place means what lies behind only for a click. A drag holds what the first one picked, whether that was
 /// long ago or a moment.
 #[test]

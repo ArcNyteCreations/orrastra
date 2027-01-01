@@ -559,10 +559,16 @@ fn top_of(step: &str) -> Value {
 
 /// Of the second box, which has its usual size of 1 m.
 fn corner() -> Value {
-    let of = ["+x", "+y", "+z"].map(|side| format!(r#"{{"shape": "{BALL}", "face": "{side}"}}"#));
-    let at = "[0.5, 0.5, 0.5]";
+    part_of_it("point", &["+x", "+y", "+z"], "[0.5, 0.5, 0.5]")
+}
+
+fn part_of_it(kind: &str, sides: &[&str], at: &str) -> Value {
+    let of = sides
+        .iter()
+        .map(|side| format!(r#"{{"shape": "{BALL}", "face": "{side}"}}"#));
+    let of: Vec<String> = of.collect();
     let corner = format!(
-        r#"[{{"kind": "point", "of": [{}], "rest": {at}, "at": {at}}}]"#,
+        r#"[{{"kind": "{kind}", "of": [{}], "rest": {at}, "at": {at}}}]"#,
         of.join(", ")
     );
     Value::read(&corner).unwrap()
@@ -616,6 +622,10 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         (
             "pull",
             args([("parts", corner()), ("by", [0.1; 3].into()), ("alone", true.into())]),
+        ),
+        (
+            "loop_cut",
+            args([("parts", part_of_it("edge", &["+y", "+z"], "[0.0, 0.5, 0.5]"))]),
         ),
         ("back_to_box", nodes(&[BALL])),
         ("mute_nodes", nodes(&[TURN])),

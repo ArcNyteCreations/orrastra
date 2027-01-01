@@ -181,7 +181,7 @@ impl Value {
 
     /// This with other things in place of some in it, wherever they are: `how` gives them. Leaves alone what is under these names.
     /// None when nothing is changed.
-    pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&Value) -> Option<Value>) -> Option<Value> {
+    pub fn changed(&self, but: &[&str], how: &mut dyn FnMut(&Value) -> Option<Value>) -> Option<Value> {
         if let Some(new) = how(self) {
             return Some(new);
         }

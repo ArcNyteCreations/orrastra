@@ -30,7 +30,7 @@ use anyhow::{Result, ensure};
 
 pub use apart::changed;
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
-pub use cage::{Cage, CageFace, CagePoint};
+pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, off_line};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{

@@ -538,14 +538,30 @@ impl Shape {
 
     /// Where the cages in it go through themselves, by lines. Those in copies and bent ones are left out.
     pub fn crossings(&self) -> Vec<[[f64; 3]; 2]> {
+        let all = self.cages().into_iter();
+        all.flat_map(|(cage, spot)| {
+            let lines = cage.crossings.iter();
+            lines.map(move |ends| ends.map(|p| spot.outside(p)))
+        })
+        .collect()
+    }
+
+    /// The edges of these that can't be seen on the surface, as the faces beside them lie in one plane, and the way out of it.
+    pub fn partings(&self) -> Vec<([[f64; 3]; 2], [f64; 3])> {
+        let all = self.cages().into_iter();
+        all.flat_map(|(cage, spot)| {
+            let lines = cage.partings();
+            lines.map(move |(ends, out)| (ends.map(|p| spot.outside(p)), spot.turn(out)))
+        })
+        .collect()
+    }
+
+    fn cages(&self) -> Vec<(&Cage, Spot)> {
         let mut all = vec![];
         let mut left = vec![(self, Spot::new([0.0; 3], [0.0; 3], 1.0))];
         while let Some((shape, spot)) = left.pop() {
             match &shape.kind {
-                ShapeKind::Cage(cage) => {
-                    let lines = cage.crossings.iter();
-                    all.extend(lines.map(|ends| ends.map(|p| spot.outside(p))));
-                }
+                ShapeKind::Cage(cage) => all.push((&**cage, spot)),
                 ShapeKind::Placed(at, of) => left.push((of, spot.then(at))),
                 ShapeKind::Joined { .. }
                 | ShapeKind::Changed {

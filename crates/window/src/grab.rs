@@ -315,7 +315,12 @@ impl Spot {
 
     /// The points, edges and faces under the pointer, the likeliest first.
     pub fn handles(&self, kinds: Kinds) -> Vec<Found> {
-        let near = self.near(self.camera.wide(REACH * self.point), |p| self.counts(p));
+        self.handles_within(kinds, REACH)
+    }
+
+    /// The same from so many points around it.
+    pub fn handles_within(&self, kinds: Kinds, reach: f64) -> Vec<Found> {
+        let near = self.near(self.camera.wide(reach * self.point), |p| self.counts(p));
         let mut all: Vec<(HandleKind, f64, Found)> = vec![];
         for part in &near {
             let Some(shape) = part.shape.shape().filter(|_| self.lights(part)) else {
@@ -325,7 +330,7 @@ impl Spot {
             let away = self.away_on(&part.object);
             let found = self
                 .twins
-                .with(shape, |twin| twin.under(&eye, self.pixel(self.at), REACH, kinds));
+                .with(shape, |twin| twin.under(&eye, self.pixel(self.at), reach, kinds));
             let is_away = |one: &Reached| {
                 let mut same = away.iter().filter(|a| a.handle == one.handle).peekable();
                 // the other half of an edge that was cut apart has the same name

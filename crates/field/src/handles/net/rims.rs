@@ -161,6 +161,10 @@ impl Twin {
                     continue;
                 }
                 let own = flush == *first;
+                // another face of the same cage in this plane is a face of its own
+                if !own && find.is_level(&flush) && flush.route == first.route {
+                    continue;
+                }
                 let alone = Lies {
                     sides: vec![*side],
                     ..solid.clone()
@@ -175,7 +179,12 @@ impl Twin {
                     } else {
                         find.between(&alone, other, &mut found);
                     }
-                    pieces.extend(found.edges.into_iter().filter_map(|run| piece(find, run, at, own)));
+                    pieces.extend(
+                        found
+                            .edges
+                            .into_iter()
+                            .filter_map(|run| piece(find, run, at, own, &flush)),
+                    );
                 }
             }
         }
@@ -310,10 +319,12 @@ impl Twin {
 }
 
 /// A run as it lies in the plane, the face on its left.
-fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool) -> Option<Piece> {
+fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool, face: &Side) -> Option<Piece> {
     let out = at.axes[2];
-    let i = (0..2).find(|i| dot(run.is.out[*i], out) > 1.0 - 1e-9)?;
-    let along = cross(run.is.out[0], run.is.out[1]);
+    let lies = |i: &usize| dot(run.is.out[*i], out) > 1.0 - 1e-9;
+    let i = (0..2).find(|i| lies(i) && run.is.sides[*i] == *face);
+    let i = i.or_else(|| (0..2).find(lies))?;
+    let along = find.along([&run.is.sides[0], &run.is.sides[1]], run.is.at);
     let near = run.line.windows(2).min_by(|a, b| {
         let far = |w: &[P3]| {
             let to = sub(w[1], w[0]);

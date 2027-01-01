@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{Finder, HandleKind, Reached, Side, Twin, slopes};
+use crate::cage::off_line;
 use crate::gauge::Route;
+use crate::leaf::Leaf;
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 pub use rims::{Rim, RimSide, Rims, face_axes};
@@ -537,6 +539,28 @@ impl Finder<'_> {
     fn curves(&self, two: [&Side; 2], low: P3, high: P3, straight: bool) -> Vec<Curve> {
         let size = long(sub(high, low));
         let is_in = |p: P3| (0..3).all(|k| low[k] <= p[k] && p[k] <= high[k]);
+        let [a, b] = two;
+        if let Leaf::Cage(cage) = self.of.leaf(&a.route)
+            && a.route == b.route
+            && self.is_level(a)
+        {
+            let there = |p: P3| self.forth(&a.route, p, None);
+            let level: Vec<[P3; 2]> = cage.partings_of(a.side, b.side).collect();
+            let level = level.into_iter().filter_map(|[from, to]| match straight {
+                true => Some(Curve {
+                    line: vec![there(from)?, there(to)?],
+                    closed: false,
+                }),
+                false => {
+                    let middle = there(scale(add(from, to), 0.5))?;
+                    Some(self.trace(two, self.meet(&two, middle, size)?, &is_in, size))
+                }
+            });
+            let level: Vec<Curve> = level.collect();
+            if !level.is_empty() {
+                return level;
+            }
+        }
         if straight {
             let middle = scale(add(low, high), 0.5);
             let Some(p) = self.meet(&two, middle, 4.0 * size) else {
@@ -587,10 +611,6 @@ impl Finder<'_> {
                     .meet(&two, q, long(to) + self.fine)
                     .is_some_and(|r| long(sub(r, p)) <= 0.5 * long(sub(r, q)) + 20.0 * self.fine)
         })
-    }
-
-    fn along(&self, [a, b]: [&Side; 2], p: P3) -> P3 {
-        unit(cross(unit(self.slope(a, p).1), unit(self.slope(b, p).1)))
     }
 
     /// Follows two sides from a place both ways, until it comes round or leaves the box.
@@ -765,7 +785,7 @@ impl Finder<'_> {
             let near = self.near(p, 2.0 * self.fine);
             let Some(is) = self.edge(p, &near, two) else { continue };
             let along = {
-                let along = unit(cross(is.out[0], is.out[1]));
+                let along = self.along(two, p);
                 let to = line
                     .windows(2)
                     .min_by(|a, b| long(sub(a[0], p)).total_cmp(&long(sub(b[0], p))));
@@ -842,7 +862,7 @@ impl Finder<'_> {
             let all = self.showing(p, &near);
             for (i, (s, n)) in all.iter().enumerate() {
                 for (t, m) in &all[i + 1..] {
-                    if dot(*n, *m) > 1.0 - 1e-9 && s != t {
+                    if dot(*n, *m) > 1.0 - 1e-9 && s != t && !(s.route == t.route && self.is_level(s)) {
                         flush.push([s.clone(), t.clone()]);
                     }
                 }
@@ -859,6 +879,19 @@ impl Finder<'_> {
         let all = self.near(scale(add(p, q), 0.5), 0.75 * far + 10.0 * self.fine);
         let on = |at: P3| (dot(sub(at, p), to) / far).clamp(0.0, 1.0);
         for s in &all {
+            // faces in one plane don't cross it: it is parted at their corners
+            if self.is_level(s)
+                && let Leaf::Cage(cage) = self.of.leaf(&s.route)
+            {
+                let corners = cage.corners(s.side).into_iter();
+                let there = corners.filter_map(|p| self.forth(&s.route, p, None));
+                let lie = there.filter(|at| off_line(*at, [p, q]) <= 2.0 * self.fine);
+                knots.extend(lie.map(|at| Knot {
+                    on: (i, on(at)),
+                    at,
+                    crossed: true,
+                }));
+            }
             if two.contains(&s) {
                 continue;
             }

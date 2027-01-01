@@ -25,10 +25,18 @@ pub(super) struct Held {
     pub goes: V3,
 }
 
-/// The solid that a corner or an edge is of becomes a free shape in the same step, so that it can go alone. All names stay.
+/// For a corner or an edge to go alone, see [`freed`].
 pub(super) fn frees(edit: &mut Edit, part: &Anchor, by: V3) -> Result<()> {
+    if part.handle.kind == HandleKind::Face || by == [0.0; 3] {
+        return Ok(());
+    }
+    freed(edit, part)
+}
+
+/// The solid that a part is of becomes a free shape in the same step. All names stay.
+pub(super) fn freed(edit: &mut Edit, part: &Anchor) -> Result<()> {
     let id = part.handle.of[part.on].by.clone();
-    if part.handle.kind == HandleKind::Face || by == [0.0; 3] || id.contains('/') {
+    if id.contains('/') {
         return Ok(());
     }
     let Ok(mut node) = edit.node(&id) else { return Ok(()) };
@@ -61,18 +69,18 @@ fn made_from(solid: &Solid) -> Result<(Vec<CagePoint>, Vec<CageFace>)> {
     let is_box = *solid.node.kind == *"field_box";
     ensure!(
         is_box || *solid.node.kind == *"field_outline",
-        "Only corners and edges of a box or of an outline can go alone yet, and {title} is neither"
+        "Only a box or an outline can become a free shape yet, and {title} is neither"
     );
     let rounds = ["corner_radius", "corner", "cap"];
     ensure!(
         rounds.iter().all(|id| solid.number(id) == 0.0),
-        "{title} has round or beveled edges of its own, and a corner can't go alone then. Set them to 0, and bevel it in a step after it"
+        "{title} has round or beveled edges of its own, so it can't become a free shape. Set them to 0, and bevel it in a step after it"
     );
     ensure!(
         is_box
             || ["wall", "turn"].iter().all(|id| solid.number(id) == 0.0)
                 && ["copies", "mirror"].iter().all(|id| solid.word(id) == "none"),
-        "{title} has a wall, a turn, copies or a mirror, and a corner can't go alone then"
+        "{title} has a wall, a turn, copies or a mirror, so it can't become a free shape"
     );
     free(
         title,
@@ -116,12 +124,12 @@ fn made_from(solid: &Solid) -> Result<(Vec<CagePoint>, Vec<CageFace>)> {
             ];
             Ok((points.collect(), sides.chain(ends).collect()))
         }
-        _ => bail!("{title} is round or has equal sides, and a corner can't go alone then"),
+        _ => bail!("{title} is round or has equal sides, so it can't become a free shape"),
     }
 }
 
 /// Its points and faces as they are in the scene.
-fn written(node: &Node) -> Value {
+pub(super) fn written(node: &Node) -> Value {
     let usual = || Some(orrastra_scene::kind(CAGE)?.setting("cage")?.default.clone());
     node.setting("cage").cloned().or_else(usual).unwrap_or(Value::Null)
 }
@@ -195,11 +203,7 @@ fn points_of(held: &Held, points: &[CagePoint], faces: &[CageFace]) -> Option<BT
     }
     let common = |i: &u32| others.iter().all(|f| f.around.contains(i));
     let at = |i: u32| points[i as usize].at;
-    let off_line = |a: V3, b: V3| {
-        let (along, to) = (sub(b, a), sub(held.rest, a));
-        let part = (dot(to, along) / dot(along, along).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-        long(sub(to, scale(along, part)))
-    };
+    let off_line = |a: V3, b: V3| orrastra_field::off_line(held.rest, [a, b]);
     // where it only crosses itself the same faces meet, and their common point lies elsewhere. What was held before others pulled it
     // may lie off as well, but not on such a line
     let fine = 1e-6 * points.iter().map(|p| long(sub(p.at, points[0].at))).fold(0.0, f64::max);

@@ -59,6 +59,7 @@ pub struct Bodies {
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
     crossings: OnceLock<Vec<[V3; 2]>>,
+    partings: OnceLock<Vec<([V3; 2], V3)>>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
     later: bool,
     /// See [`Surfaces::number`].
@@ -1100,6 +1101,12 @@ impl Bodies {
         self.crossings.get_or_init(all).iter().copied()
     }
 
+    /// The edges of its free shapes between faces that lie in one plane, and the way out of it. Nothing on the surface shows them.
+    pub fn partings(&self) -> impl Iterator<Item = ([V3; 2], V3)> {
+        let all = || self.shape().map(|shape| shape.partings()).unwrap_or_default();
+        self.partings.get_or_init(all).iter().copied()
+    }
+
     /// What [`Surfaces`] has to get ready for it.
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
         let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
@@ -1149,6 +1156,7 @@ impl Bodies {
             drawn: OnceLock::new(),
             surfaces: vec![],
             crossings: OnceLock::new(),
+            partings: OnceLock::new(),
             later: false,
             number: surfaces.number,
         }
@@ -1264,6 +1272,7 @@ impl Bodies {
             partly,
             surfaces: meshes,
             crossings: OnceLock::new(),
+            partings: OnceLock::new(),
             ..Bodies::new(from, surfaces)
         })
     }

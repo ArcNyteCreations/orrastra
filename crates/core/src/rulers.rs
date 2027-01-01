@@ -659,12 +659,12 @@ fn change_tips(edit: &mut crate::Edit, new: impl Fn(&Tip, &Value) -> Option<Valu
     }
 }
 
-/// Has them go by other ids of nodes, and with them the objects that go along with a part, as in the next three.
-pub(crate) fn rename(edit: &mut crate::Edit, new: impl Fn(&str) -> Option<Name> + Copy) {
-    crate::follow::rename(edit, new);
+/// Has them go by other names of parts, and with them the objects that go along with a part, as in the next three.
+pub(crate) fn change_parts(edit: &mut crate::Edit, new: impl Fn(&Value) -> Option<Value> + Copy) {
+    crate::follow::change_parts(edit, new);
     change_tips(edit, |tip, was| {
         tip.part.as_ref()?;
-        Anchor::rename_written(was, new)
+        new(was)
     });
 }
 

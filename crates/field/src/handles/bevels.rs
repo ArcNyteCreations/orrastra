@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::{Finder, Handle, Reached, Side, Standing, Twin, meet};
+use super::{Finder, Handle, LEVEL, Reached, Side, Standing, Twin, meet};
 use crate::bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall, on_around, triangle};
 use crate::gauge::{Face, Gauge, Gone, Probe, Which};
 use crate::shape::{Bend, SeamKind, Shape, ShapeKind};
@@ -151,6 +151,7 @@ impl Twin {
         let mut made = Made::default();
         let mut pieces: Vec<Piece> = vec![];
         let mut find = self.finder(1e-6 * self.real.long());
+        find.whole = true;
         for (i, (handle, on, rest)) in edges.iter().enumerate() {
             let found = match self.edges(handle, *on, *rest) {
                 Ok(found) => found,
@@ -160,6 +161,10 @@ impl Twin {
                 }
             };
             for edge in found {
+                if matches!(&edge.out[..], [a, b] if long(cross(*a, *b)) <= LEVEL) {
+                    made.without.push((i, Unbeveled::Smooth));
+                    continue;
+                }
                 match find.pieces(i, &edge) {
                     Some(more) => {
                         if more.is_empty() {
