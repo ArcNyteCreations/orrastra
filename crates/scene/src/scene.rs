@@ -233,12 +233,6 @@ impl Node {
         self.all.set("params", Value::Map(settings));
     }
 
-    /// Makes it a node of another type. Its settings stay, those too that the new type doesn't have.
-    pub fn set_kind(&mut self, kind: &str) {
-        self.kind = kind.into();
-        self.all.set("type", kind.into());
-    }
-
     /// Writes something beside its settings, or takes it away.
     pub fn keep(&mut self, name: &str, value: Option<Value>) {
         match value {
