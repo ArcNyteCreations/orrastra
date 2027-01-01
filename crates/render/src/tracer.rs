@@ -29,7 +29,11 @@ use crate::subject::Subject;
 const GROUPS: u64 = std::mem::offset_of!(Counts, groups) as u64;
 const COUNTS: u64 = size_of::<Counts>() as u64;
 /// Bytes of a pixel in shaders/grainy.slang.
-const GRAINY: u64 = 24;
+const GRAINY: u64 = 28;
+/// So many samples say at most which way the surfaces in a pixel face and how much light they give back, and what they say takes so many
+/// bytes a pixel meanwhile.
+const LOOKS: u32 = 16;
+const LEARNED: u64 = 24;
 
 /// What 1 of light is in a sum: `ONE` in shaders/engine.slang.
 const ONE: f64 = 1_048_576.0;
@@ -757,24 +761,18 @@ impl Tracer {
 
     /// In strips, as nobody knows yet how long this takes.
     fn glance(&mut self) -> Result<()> {
-        let [width, high] = self.pixels.as_ref().context("no picture was begun")?.size;
+        let size = self.pixels.as_ref().context("no picture was begun")?.size;
         let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
         let glance = self.first.glance(&self.card, self.limits.own_walk, has)?;
-        let (mut rows, mut from) = (32, 0);
-        while from < high {
+        let mut strips = Strips::new(size, self.limits.work);
+        while strips.from < size[1] {
             let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-            if let Some(took) = took(&work, "glance") {
-                rows = if took < self.limits.work / 3.0 { rows * 2 } else { rows };
-                rows = if took > self.limits.work { rows / 2 } else { rows };
-                rows = rows.clamp(8, (GLANCES / width / 8 * 8).max(8));
-            }
+            let (rows, groups) = strips.next(took(&work, "glance"));
             work.part("glance");
             let mut told = told(&self.engine)?;
-            told.rows = [from, rows];
-            let groups = [width.div_ceil(8), rows.min(high - from).div_ceil(8), 1];
+            told.rows = rows;
             work.compute(glance, &told, groups);
             work.send()?;
-            from += rows;
         }
         Ok(())
     }
@@ -1024,11 +1022,40 @@ impl Tracer {
     }
 
     /// What has to be known of each pixel to take the grain out of a picture that is finished: as shaders/grainy.slang says, row by row. Any
-    /// work begun after this one finds it there.
-    pub fn grainy(&mut self) -> Result<Buffer> {
+    /// work begun after this one finds it there. `goes` is asked before each work and may end it: then there is none.
+    pub fn grainy(&mut self, mut goes: impl FnMut() -> Result<bool>) -> Result<Option<Buffer>> {
         ensure!(self.is_finished(), "the picture is not finished");
+        let size = self.pixels.as_ref().context("no picture was begun")?.size;
         let many = self.pixels.as_ref().context("no picture was begun")?.many();
         let engine = self.engine.as_ref().context("no picture was begun")?.address();
+        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        let learn = self.first.learn(&self.card, self.limits.own_walk, has)?;
+        let learned = Buffer::new(&self.card, many * LEARNED, Memory::Card)?;
+        let looks = self.samples_all.div_ceil(many.max(1)).clamp(1, u64::from(LOOKS)) as u32;
+        let mut strips = Strips::new(size, self.limits.work);
+        for sample in 0..looks {
+            strips.from = 0;
+            while strips.from < size[1] {
+                if !goes()? {
+                    return Ok(None);
+                }
+                let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+                let (rows, groups) = strips.next(took(&work, "learn"));
+                work.part("learn");
+                work.compute(
+                    learn,
+                    &Learns {
+                        engine,
+                        learned: learned.address(),
+                        rows,
+                        sample,
+                        spare: 0,
+                    },
+                    groups,
+                );
+                work.send()?;
+            }
+        }
         let into = Buffer::new(&self.card, many * GRAINY, Memory::Card)?;
         if self.see.is_none() {
             self.see = Some(Compute::new(&self.card, QUEUES, "see")?);
@@ -1038,11 +1065,17 @@ impl Tracer {
         work.part("see");
         work.compute(
             self.see.as_ref().expect("just made"),
-            &[engine, into.address()],
+            &Sees {
+                engine,
+                learned: learned.address(),
+                into: into.address(),
+                looks,
+                spare: 0,
+            },
             [groups.min(1024), groups.div_ceil(1024), 1],
         );
         work.send()?;
-        Ok(into)
+        Ok(Some(into))
     }
 
     /// What the pixels give out beside their light, row by row. Waits for the card.
@@ -1059,12 +1092,6 @@ impl Tracer {
 }
 
 impl Given {
-    /// How much of white light from all sides the surface gives back. All 0 where nothing is.
-    pub fn albedo(&self) -> [f32; 3] {
-        let [a, b] = [self.color, self.shine].map(u32::to_le_bytes);
-        [0, 1, 2].map(|k| f32::from(a[k].saturating_add(b[k])) / 255.0)
-    }
-
     /// Which way the surface faces, in the world. Length 1; all 0 where nothing is.
     pub fn normal(&self) -> [f32; 3] {
         if self.thing == u32::MAX {
@@ -1186,6 +1213,62 @@ fn told(engine: &Option<Buffer>) -> Result<Told> {
     })
 }
 
+/// What one program does for every pixel in strips, when nobody knows yet how long it takes.
+struct Strips {
+    size: [u32; 2],
+    /// In milliseconds.
+    work: f32,
+    from: u32,
+    rows: u32,
+}
+
+impl Strips {
+    fn new(size: [u32; 2], work: f32) -> Strips {
+        Strips {
+            size,
+            work,
+            from: 0,
+            rows: 32,
+        }
+    }
+
+    /// From which row on, and how many, in this work; and the groups of 8 by 8 pixels for that. No row is in two works. `took` is the time of
+    /// an earlier one.
+    fn next(&mut self, took: Option<f32>) -> ([u32; 2], [u32; 3]) {
+        let [width, high] = self.size;
+        if let Some(took) = took {
+            let rows = self.rows;
+            self.rows = if took < self.work / 3.0 { rows * 2 } else { rows };
+            self.rows = if took > self.work { rows / 2 } else { self.rows };
+            self.rows = (self.rows / 8 * 8).clamp(8, (GLANCES / width / 8 * 8).max(8));
+        }
+        let rows = [self.from, self.rows];
+        let groups = [width.div_ceil(8), self.rows.min(high - self.from).div_ceil(8), 1];
+        self.from += self.rows;
+        (rows, groups)
+    }
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Learns {
+    engine: u64,
+    learned: u64,
+    rows: [u32; 2],
+    sample: u32,
+    spare: u32,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Sees {
+    engine: u64,
+    learned: u64,
+    into: u64,
+    looks: u32,
+    spare: u32,
+}
+
 /// The same for what does not follow paths.
 pub(crate) fn begun_beside<'a>(turns: &'a mut Turns, load: &mut Load) -> Result<Work<'a>> {
     let work = begun(turns)?;
@@ -1204,4 +1287,24 @@ pub(crate) fn took(work: &Work, name: &str) -> Option<f32> {
     let mut all = work.times().iter().filter(|t| t.0 == name).map(|t| t.1).peekable();
     all.peek()?;
     Some(all.sum())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Strips;
+
+    /// What `learn` adds up would count twice in a row that two works have.
+    #[test]
+    fn strips_have_every_row_once() {
+        for size in [[1280, 720], [1920, 1080], [3840, 2160]] {
+            let (mut strips, mut from) = (Strips::new(size, 10.0), 0);
+            // quick until the strips are as large as they get, then too slow
+            while from < size[1] {
+                let took = if from < 400 { 1.0 } else { 20.0 };
+                let (rows, groups) = strips.next(Some(took));
+                assert_eq!(rows[0], from);
+                from += groups[1] * 8;
+            }
+        }
+    }
 }

@@ -853,5 +853,16 @@ fn about_step(scene: &Scene, node: &Node, units: &Units) -> String {
             None => value.number().map(one),
         }
     });
-    [how, size].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    let named = kind.settings.iter().filter(|s| *s.id != *"from").filter_map(|s| {
+        let value = value(s);
+        let id = &Name::from(value.text().filter(|t| !t.is_empty())?);
+        match s.kind {
+            Kind::Object => Some(scene.label(id).to_string()),
+            Kind::Collection => Some(scene.collections().get(id)?.label().unwrap_or(id).to_string()),
+            _ => None,
+        }
+    });
+    let named: Vec<String> = named.collect();
+    let named = (!named.is_empty()).then(|| named.join(", "));
+    [named, how, size].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }

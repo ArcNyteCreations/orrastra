@@ -202,7 +202,10 @@ fn layers_are_stacked_by_hand() {
     for keys in [true, false] {
         s.click_on("Mask");
         match keys {
-            true => ["Down", "Down", "Return"].into_iter().for_each(|k| s.key(k)),
+            true => {
+                s.write("dus");
+                s.key("Return");
+            }
             false => s.click_on("edge wear"),
         }
         let (mask, _) = s.find("Mask").expect("the form is still there");

@@ -15,7 +15,7 @@ use orrastra_core::{
     Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, long, now_in_words,
     scripts_of_render, size,
 };
-use orrastra_denoise::Denoiser;
+use orrastra_denoise::{Denoiser, Grainy};
 use orrastra_gpu::Card;
 use orrastra_nodes::camera::Shot;
 use orrastra_render::{Done, Limits, Part, Projection, Quality, Saved, Tracer, View};
@@ -42,6 +42,8 @@ const PATIENT: Duration = Duration::from_secs(1);
 const FAR: f64 = 1000.0;
 /// After so many lost cards in a row it is no accident any more.
 const LOSSES: usize = 5;
+/// After taking out grain failed, it is tried once more after so long.
+const AGAIN: Duration = Duration::from_secs(1);
 /// While a drive has no room, it is asked again so often.
 const ROOM: Duration = Duration::from_secs(5);
 
@@ -623,49 +625,69 @@ impl Work<'_> {
         }
     }
 
-    /// The finished picture on the card without its grain, when the scene wants that. What goes wrong leaves the picture as it is, with a
-    /// note, unless the card is lost.
-    fn clean(
-        &mut self,
-        frame: i64,
-        there: &mut OnCard,
-        size: [u32; 2],
-    ) -> Result<Result<Option<Vec<[f32; 3]>>, Break>> {
+    /// The finished picture on the card without its grain, when the scene wants that, and what was known of its pixels when a file is to have
+    /// it. What goes wrong leaves the picture as it is, with a note, unless the card is lost.
+    fn clean(&mut self, frame: i64, there: &mut OnCard, size: [u32; 2]) -> Result<Result<Option<Clean>, Break>> {
         if self.scene.render_setting("denoise") != &true.into() {
             return Ok(Ok(None));
         }
         self.does("Takes out the grain");
         let (mut ends, began) = (None, Instant::now());
-        let did = there.tracer.grainy().and_then(|grainy| {
+        let keeps = self.keeps()?;
+        let mut hands = Instant::now();
+        let mut goes = || -> Result<bool> {
+            let mut moves = hands.elapsed() > HANDS && self.finals.hand_moved(HAND_RESTS);
+            while moves && ends.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+                ends = self.looks("Makes room while you work")?;
+                moves = self.finals.hand_moved(HAND_RESTS);
+            }
+            if hands.elapsed() > HANDS {
+                hands = Instant::now();
+            }
+            if ends.is_none() {
+                ends = self.looks("Takes out the grain")?;
+            }
+            Ok(ends.is_none())
+        };
+        let mut all = || -> Result<Option<Clean>> {
+            let Some(seen) = there.tracer.grainy(&mut goes)? else {
+                return Ok(None);
+            };
             if there.denoiser.is_none() {
                 there.denoiser = Some(Denoiser::new(&there.card)?);
                 there.card.save_programs();
             }
-            let mut hands = Instant::now();
             let denoiser = there.denoiser.as_mut().expect("just made");
-            denoiser.clean(&grainy, size, |_| {
-                let mut moves = hands.elapsed() > HANDS && self.finals.hand_moved(HAND_RESTS);
-                while moves && ends.is_none() {
-                    std::thread::sleep(Duration::from_millis(5));
-                    ends = self.looks("Makes room while you work")?;
-                    moves = self.finals.hand_moved(HAND_RESTS);
-                }
-                if hands.elapsed() > HANDS {
-                    hands = Instant::now();
-                }
-                if ends.is_none() {
-                    ends = self.looks("Takes out the grain")?;
-                }
-                Ok(ends.is_none())
-            })
-        });
+            let Some(light) = denoiser.clean(&seen, size, |_| goes())? else {
+                return Ok(None);
+            };
+            let seen = match keeps {
+                true => denoiser.bring_down(&seen, &mut |_| goes())?,
+                false => Some(vec![]),
+            };
+            Ok(seen.map(|seen| Clean { light, seen }))
+        };
+        let mut did = all();
+        if did.is_err() && !there.card.is_lost() {
+            // memory may have been short for a moment, and one frame with grain flashes between others
+            std::thread::sleep(AGAIN);
+            did = all();
+        }
         match did {
             Ok(None) => Ok(Err(ends.expect("only that ends it"))),
             Ok(clean) => {
                 let took = began.elapsed().as_secs_f64();
+                let load = there.denoiser.as_ref().map(Denoiser::load).unwrap_or_default();
+                self.desk.performance().rendered(Rendered {
+                    works: load.works,
+                    took: load.took,
+                    longest: load.longest,
+                    ..Rendered::default()
+                });
                 self.finals.log(
                     &self.one.id,
-                    &format!("Frame {frame}: its grain was out in {took:.2} s"),
+                    &format!("Frame {frame}: its grain was out in {took:.2} s, {} works of the network, the longest {:.1} ms", load.works, load.longest),
                 );
                 Ok(Ok(clean))
             }
@@ -679,6 +701,11 @@ impl Work<'_> {
                 Ok(Ok(None))
             }
         }
+    }
+
+    /// Whether the files have the picture with its grain too, when that was taken out.
+    fn keeps(&self) -> Result<bool> {
+        Ok(Format::of(&self.one.output)? == Format::Exr && self.scene.render_setting("denoising_data") == &true.into())
     }
 
     /// How long all of it still takes, from how it went so far. None as long as that says nothing.
@@ -804,7 +831,6 @@ impl Work<'_> {
             about,
             words: burned.unwrap_or_default(),
             layers: exr && is("layers"),
-            keeps: exr && is("denoising_data"),
             fill,
             how,
         };
@@ -989,12 +1015,18 @@ fn open(name: &str, programs: &Path) -> Result<OnCard> {
 struct Made {
     saved: Arc<Saved>,
     /// Its light without the grain, when that was taken out.
-    clean: Option<Vec<[f32; 3]>>,
+    clean: Option<Clean>,
     spent: Duration,
     done: Done,
     view: View,
     /// The camera with its name.
     shot: Option<(Shot, Name)>,
+}
+
+struct Clean {
+    light: Vec<[f32; 3]>,
+    /// Empty unless the file is to have it.
+    seen: Vec<Grainy>,
 }
 
 impl Made {
@@ -1012,8 +1044,6 @@ struct Next {
     about: About,
     words: Vec<String>,
     layers: bool,
-    /// The picture with its grain goes into the file too, when that was taken out.
-    keeps: bool,
     /// Around a region goes what the file had there before.
     fill: bool,
     how: How,
@@ -1165,17 +1195,15 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
         about,
         words,
         layers,
-        keeps,
         fill,
         how,
     } = next;
     let size = made.saved.size();
     let noisy = made.saved.light(0..(size[0] * size[1]) as usize);
-    let keeps = keeps && made.clean.is_some();
-    let (light, noisy) = match made.clean {
-        Some(clean) if keeps => (clean, noisy),
-        Some(clean) => (clean, vec![]),
-        None => (noisy, vec![]),
+    let (light, noisy, seen) = match made.clean {
+        Some(Clean { light, seen }) if seen.is_empty() => (light, vec![], seen),
+        Some(Clean { light, seen }) => (light, noisy, seen),
+        None => (noisy, vec![], vec![]),
     };
     let dark = light.iter().all(|l| *l == [0.0; 3]);
     let part = made.view.part.unwrap_or(Part {
@@ -1189,8 +1217,9 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
         pixel: made.view.pixel,
         light,
         noisy,
+        seen,
         layers,
-        given: if layers || keeps { made.saved.given() } else { vec![] },
+        given: if layers { made.saved.given() } else { vec![] },
         about,
         words,
     };

@@ -218,6 +218,43 @@ public void one_bounce<W : IWalk, L : ILamps>(Told told, uint i)
     if (!asks_lamp) put_ready(e, path);
 }
 
+public struct Learns
+{
+    public Engine* engine;
+    public float3* learned;      // two for each pixel, sums over its looks: which way the surface faces, and what it gives back of white light
+    public uint2 rows;
+    public uint sample;
+};
+
+// The first surface that one sample of each pixel meets, for whoever takes out the grain: the ways go as those of the picture's paths do, so
+// edges, a lens and what moves are as soft as there.
+public void one_learn<W : IWalk>(Learns told, uint2 at)
+{
+    Engine* e = told.engine;
+    scene_there = &e.subject;
+    seen_by = &e.view;
+    at.y += told.rows.x;
+    if (any(at >= e.pixels.size)) return;
+    Subject* s = &e.subject;
+    Chance chance = chance_at(e, at, told.sample);
+    float share;
+    Asked a = camera_ray(e.view, at, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), chance.two(0, IN_SHUTTER).x, share);
+    Met met;
+    Stand stand;
+    W.meet(s, a, met, stand);
+    float3 up = 0.0, color = 0.0;
+    if (met.thing != NONE)
+    {
+        Spot spot = spot_of(&s.shapes, a, met, 0, 0, pick_of(a, met));
+        Looks looks_ = given_of(surface_at<false>(&s.shapes, e.subject.materials, spot), spot);
+        up = spot.up;
+        color = min(looks_.color + looks_.shine, 1.0);
+    }
+    float3* to = told.learned + 2 * (at.y * e.pixels.size.x + at.x);
+    to[0] = (told.sample == 0 ? 0.0 : to[0]) + up;
+    to[1] = (told.sample == 0 ? 0.0 : to[1]) + color;
+}
+
 // A first picture at once: what each pixel sees, by the light of the sky and the sun without shadows.
 public void one_glance<W : IWalk>(Told told, uint2 at)
 {

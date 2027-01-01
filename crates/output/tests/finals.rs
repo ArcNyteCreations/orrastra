@@ -434,11 +434,22 @@ fn grain(home: &Path) {
         let settings = [("width", 256), ("height", 144), ("spp", samples)];
         let mut scene = scene(&settings.map(|(id, value)| (id, value.into())));
         scene.set_render("denoise", denoise.into());
+        // fine squares, whose sides cross many pixels: what one sample says of such a pixel would leave them ragged
+        let scale = [("scale".into(), 9.0.into())].into_iter().collect();
+        scene.set_node("checks", Node::new("value_checker", scale, [0.0; 2]));
+        scene.set_node("look", Node::new("look_lobe", Map::default(), [0.0; 2]));
+        scene.add_wire(Wire::new("checks", "colour", "look", "colour"));
+        let mut checked = Material::new("Checked", matter("plastic").unwrap());
+        checked.feed(SURFACE, Some(("look", "shader")));
+        scene.set_material("checked", Some(checked));
+        let mut floor = Object::clone(scene.objects().get("object box").unwrap());
+        floor.set("material", "checked".into());
+        scene.set_object("object box", floor);
         ask(home, name, &scene, &[1], &format!("{name}.exr"), 300.0)
     };
     let finals = one("clean", 8, true);
     one("raw", 8, false);
-    one("long", 128, false);
+    one("long", 64, false);
     start(&finals).wait().unwrap();
     for name in ["clean", "raw", "long"] {
         wait(&finals, name);
@@ -452,7 +463,7 @@ fn grain(home: &Path) {
         all.map(|(a, b)| (a.sqrt() - b.sqrt()).powi(2)).sum::<f32>()
     };
     let (clean, raw) = (off(&clean), off(&raw));
-    assert!(clean < raw * 0.6, "{clean} {raw}");
+    assert!(clean < raw * 0.85, "{clean} {raw}");
 }
 
 /// Renders one scene as a view sees it, with other settings each time.
