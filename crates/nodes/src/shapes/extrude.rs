@@ -40,19 +40,20 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
     let picked = call.setting("faces").list().unwrap_or_default();
     // one that a script or a later build wrote in another way costs only itself
     let picked: Vec<_> = picked.iter().filter_map(|p| Anchor::read(p).ok()).collect();
-    let mut all: Vec<(Arc<Rims>, &Face)> = vec![];
+    let mut all: Vec<Arc<Rims>> = vec![];
+    let with: Vec<Face> = picked.iter().map(|p| p.handle.of[0].clone()).collect();
     for anchor in picked.iter().filter(|_| far != 0.0) {
-        let Some(rims) = of.rims(&anchor.handle.of[0], anchor.rest, anchor.at) else {
+        let Some(rims) = of.rims(&anchor.handle.of[0], anchor.rest, anchor.at, &with) else {
             continue;
         };
         // two that lie flush and touch are one face already
-        if !all.iter().any(|(known, _)| is_same(known, &rims)) {
-            all.push((rims, &anchor.handle.of[0]));
+        if !all.iter().any(|known| is_same(known, &rims)) {
+            all.push(rims);
         }
     }
-    let faces: Vec<&Face> = all.iter().map(|(_, face)| *face).collect();
+    let faces: Vec<&Face> = with.iter().collect();
     let gauge = OnceCell::new();
-    let bodies = all.iter().flat_map(|(rims, _)| {
+    let bodies = all.iter().flat_map(|rims| {
         let one = One {
             call,
             of: &of,
@@ -79,11 +80,11 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
 /// How far these faces of a shape let themselves be taken: the widest rim before its lines cross, when they go together, and how deep a
 /// face can be pushed that is the whole end of a part. None without a flat one.
 pub fn face_room(of: &Arc<Shape>, faces: &[Anchor]) -> Option<(f64, Option<f64>)> {
-    let all: Vec<&Face> = faces.iter().map(|a| &a.handle.of[0]).collect();
+    let all: Vec<Face> = faces.iter().map(|a| a.handle.of[0].clone()).collect();
     let each = faces.iter().filter_map(|face| {
-        let rims = of.rims(&face.handle.of[0], face.rest, face.at)?;
+        let rims = of.rims(&face.handle.of[0], face.rest, face.at, &all)?;
         let size = wide(&rims.all[0]);
-        let (_, share) = rims.moved(&|_, side| if all.contains(&&*side.beside) { 0.0 } else { size });
+        let (_, share) = rims.moved(&|_, side| if all.contains(&side.beside) { 0.0 } else { size });
         Some((share * size, is_all(of, &rims).then(|| deepest(of, &rims))))
     });
     each.reduce(|(a, d), (b, e)| (a.min(b), d.into_iter().chain(e).reduce(f64::min)))

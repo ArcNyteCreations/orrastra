@@ -435,6 +435,15 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             vec![("H", "hinge", &["middle", "low", "high"])],
             vec![],
         ),
+        of_faces(
+            "loop_cut",
+            &[
+                ("slide", Follows::Along(0), 0.0, None),
+                ("cuts", Follows::Wheel, 1.0, None),
+            ],
+            vec![("E", "even", SWITCH), ("F", "flip", SWITCH)],
+            vec![],
+        ),
         pull("pull_face", "distance", Follows::Out),
         pull("pull_part", "by", Follows::Place),
         cut("cut_box", "box", drawn("size", Follows::Across)),

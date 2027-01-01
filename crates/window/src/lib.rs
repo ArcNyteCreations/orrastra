@@ -22,6 +22,7 @@ mod grab;
 mod layout;
 mod left;
 mod list;
+mod looping;
 mod many;
 mod many_marks;
 mod material;
@@ -256,6 +257,8 @@ struct Inside {
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
     brushing: brushing::Brushing,
+    /// Looks for the edge that loops are cut across.
+    loops: Option<looping::Looping>,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -706,6 +709,7 @@ impl Window {
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
                 brushing: brushing::Brushing::default(),
+                loops: None,
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),
@@ -1483,6 +1487,7 @@ impl Inside {
         }
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
+            ("loop_cut", _) => self.begins_loops(ui),
             ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
             ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
@@ -1669,6 +1674,9 @@ impl Inside {
         ui.keys
             .retain(|k| !k.again || k.ctrl && k.key == "Z" || AGAIN.contains(&&*k.key) || k.key.starts_with("Num "));
         let drags = self.drag.is_some();
+        if !drags {
+            self.loop_keys(ui);
+        }
         let at = match self.here(ui) {
             Some((_, Editor::Nodes)) => Where::Nodes,
             Some((_, Editor::View)) => Where::View,

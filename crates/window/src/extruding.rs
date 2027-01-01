@@ -114,7 +114,8 @@ impl Inside {
             let size = place.turn.iter().map(|row| row[0] * row[0]).sum::<f64>().sqrt();
             let goes_whole = MOVES.contains(&id);
             let coming = self.work_out(move |_| {
-                let moves = own.iter().filter(|_| goes_whole).try_for_each(|face| can_move(&shape, face));
+                let with: Vec<_> = own.iter().map(|face| face.handle.of[0].clone()).collect();
+                let moves = own.iter().filter(|_| goes_whole).try_for_each(|face| can_move(&shape, face, &with));
                 let room = || face_room(&shape, &own).ok_or("The outline of this face can't be read, so nothing can be made out of it. Cut with an outline of your own instead");
                 Ok(moves.and_then(|()| room()).map(|(x, d)| (x * size, d.map(|d| d * size))))
             });
