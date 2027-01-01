@@ -26,6 +26,7 @@ pub fn main() {
             (
                 &[],
                 &[
+                    "shaders/calm.slang",
                     "shaders/look.slang",
                     "shaders/moved.slang",
                     "shaders/queues.slang",

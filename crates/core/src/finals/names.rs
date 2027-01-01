@@ -2,6 +2,8 @@
 //! Which frames a final renders, and what their files are called.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -104,6 +106,62 @@ pub(crate) fn pictures_there(text: &str, home: Option<&Path>, words: &Words) -> 
     };
     let frames = frames_there(&place)?;
     Ok((place, frames))
+}
+
+/// Whether a file is a picture from its beginning to its end, as far as one can tell without reading all of it.
+pub fn is_whole(place: &Path) -> bool {
+    let look = || -> Result<bool> {
+        let mut file = File::open(place)?;
+        let long = file.metadata()?.len();
+        ensure!(long > 32, "too short");
+        let mut first = [0; 8];
+        file.read_exact(&mut first)?;
+        let mut last = [0; 8];
+        file.seek(SeekFrom::End(-8))?;
+        file.read_exact(&mut last)?;
+        Ok(match Format::of(place)? {
+            Format::Png => first == *b"\x89PNG\r\n\x1a\n" && last[..4] == *b"IEND",
+            Format::Jpeg => first[..2] == [0xff, 0xd8] && last[6..] == [0xff, 0xd9],
+            Format::Tiff => {
+                let at = |b: [u8; 4]| {
+                    if first[0] == b'I' {
+                        u32::from_le_bytes(b)
+                    } else {
+                        u32::from_be_bytes(b)
+                    }
+                };
+                let at = u64::from(at([first[4], first[5], first[6], first[7]]));
+                [b"II*\0", b"MM\0*"].iter().any(|m| first[..4] == **m) && at > 0 && at < long
+            }
+            Format::Exr => {
+                // Right behind its head lie the places of its rows, which are written last.
+                file.seek(SeekFrom::Start(0))?;
+                let mut head = vec![];
+                (&file).take(1 << 20).read_to_end(&mut head)?;
+                let mut left = &head[..];
+                let meta = exr::meta::MetaData::read_from_buffered(&mut left, true)?;
+                let rows: usize = meta.headers.iter().map(|h| h.chunk_count).sum();
+                let end = head.len() - left.len(); // or one less: it may have looked at what comes next
+                let places = |at: usize| -> Option<u64> {
+                    let places = head.get(at..at + 8 * rows)?.chunks(8);
+                    let mut places = places.map(|p| u64::from_le_bytes(p.try_into().expect("8 bytes")));
+                    let from = (at + 8 * rows) as u64;
+                    places.try_fold(0, |last, place| (place >= from).then_some(last.max(place)))
+                };
+                let last = [end, end - 1]
+                    .into_iter()
+                    .find_map(places)
+                    .context("rows are missing")?;
+                // which row it is, how long, and the row itself
+                let mut row = [0; 8];
+                file.seek(SeekFrom::Start(last))?;
+                file.read_exact(&mut row)?;
+                let bytes = u32::from_le_bytes([row[4], row[5], row[6], row[7]]);
+                meta.headers.len() > 1 || last + 8 + u64::from(bytes) <= long
+            }
+        })
+    };
+    look().unwrap_or(false)
 }
 
 /// The frames of these pictures that are there, the first one first.

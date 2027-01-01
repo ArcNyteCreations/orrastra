@@ -30,6 +30,7 @@ pub struct Shape {
     rims: Mutex<Vec<Asked>>,
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
+    tiled: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
@@ -359,7 +360,7 @@ impl Pulled {
 }
 
 /// How an outline ends at its top and bottom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ends {
     /// The edges there have what `low` and `high` say.
     Edged,
@@ -368,6 +369,10 @@ pub enum Ends {
     Block,
     /// As [`Ends::Edged`], but an offset keeps the corners there sharp: it was cut to length by two planes.
     Cut,
+    /// As [`Ends::Edged`], of what is cut out. Its low and its high end have so much air past them: 0 at one that is a wall of the
+    /// cut, or is in the part anywhere. An end in the air is a mouth, and an offset of the part leaves it open, see
+    /// [`Shape::with_mouths`].
+    Open([f64; 2]),
 }
 
 #[derive(Clone, Debug)]
@@ -485,10 +490,24 @@ impl Shape {
             hold: OnceLock::new(),
             rims: Mutex::new(vec![]),
             holds: 0,
+            tiled: false,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
         shape.holds = inside | mark(by);
+        let has_own = matches!(
+            &shape.kind,
+            ShapeKind::Changed {
+                change: Change::Tiles { .. },
+                ..
+            }
+        );
+        shape.tiled = has_own || shape.from().iter().any(|s| s.tiled);
         Arc::new(shape)
+    }
+
+    /// Whether tiles are in it: it can take hundreds of megabytes then, and little without.
+    pub fn is_tiled(&self) -> bool {
+        self.tiled
     }
 
     /// What a flat face is bounded by, see [`Twin::rims`]. None when it is gone, or isn't flat. While something is dragged that was made
@@ -562,6 +581,33 @@ impl Shape {
             ShapeKind::Between { a, b, .. } => vec![a, b],
             _ => vec![],
         }
+    }
+
+    /// The same step made from other shapes. None when they are the same.
+    pub(crate) fn made_of(&self, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) -> Option<ShapeKind> {
+        if self.from().into_iter().all(|s| Arc::ptr_eq(&of(s), s)) {
+            return None;
+        }
+        Some(match &self.kind {
+            ShapeKind::Placed(spot, a) => ShapeKind::Placed(*spot, of(a)),
+            ShapeKind::Joined { a, b, how, seam } => ShapeKind::Joined {
+                a: of(a),
+                b: b.iter().map(of).collect(),
+                how: *how,
+                seam: *seam,
+            },
+            ShapeKind::Between { a, b, amount, grown } => ShapeKind::Between {
+                a: of(a),
+                b: of(b),
+                amount: *amount,
+                grown: *grown,
+            },
+            ShapeKind::Changed { of: a, change } => ShapeKind::Changed {
+                of: of(a),
+                change: change.clone(),
+            },
+            _ => return None,
+        })
     }
 }
 

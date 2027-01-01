@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::assets::DEEPEST;
-use crate::materials::free_label;
+use crate::materials::{free_label, is_slots};
 use crate::{Action, Collection, Map, Material, Name, Node, Object, Scene, Value};
 
 /// Lists of the graph with what lies on the canvas beside the nodes: frames and notes.
@@ -490,6 +490,13 @@ impl Scene {
                 && self.says_material(node, setting)
             {
                 new.set(setting, Value::Text(id.clone()));
+            }
+            if let Some(slots) = text.map().filter(|_| is_slots(self.kind(node), setting)) {
+                let other = |id: &Value| id.text().and_then(|id| said.get(id)).cloned().map(Value::Text);
+                let slots = slots
+                    .iter()
+                    .map(|(name, id)| (name.clone(), other(id).unwrap_or(id.clone())));
+                new.set(setting, Value::Map(slots.collect()));
             }
         }
         (new != *node).then_some(new)

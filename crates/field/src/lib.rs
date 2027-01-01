@@ -16,6 +16,7 @@ mod hang;
 mod inset;
 mod leaf;
 mod mesh;
+mod mouths;
 pub mod nurbs;
 mod shape;
 mod solid;

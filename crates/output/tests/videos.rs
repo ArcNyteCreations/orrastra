@@ -234,8 +234,32 @@ fn a_video_that_fails_costs_nothing() {
         assert!(refused.contains("a.mp4 is there already"), "{refused}");
     }
 
+    // a picture that was cut off is named with the missing one
     let whole = fs::read(place(4)).unwrap();
     fs::write(place(4), &whole[..whole.len() / 2]).unwrap();
+    let refused = make(home.path(), "a_####.png", &[], false).unwrap_err();
+    assert!(
+        refused.contains("missing or damaged") && refused.contains(": 3, 4."),
+        "{refused}"
+    );
+    // Make Video on a render that was stopped: all it was asked for counts, not only what is there
+    let folders = Folders {
+        person: home.path().join("person"),
+        local: home.path().join("local"),
+    };
+    let desk = Desk::open_in(Some(folders), Start::default(), || {});
+    let wish = Wish {
+        video_of: Some(VideoOf::Of(home.path().join("a_####.png"), (1..=6).collect())),
+        ..Wish::default()
+    };
+    let refused = format!("{:#}", desk.final_of(&desk.now(), &wish).unwrap_err());
+    desk.close();
+    assert!(refused.contains(": 3, 4, 5, 6."), "{refused}");
+    // one that is broken inside is only found when it is read
+    let mut inside = whole.clone();
+    let middle = inside.len() / 2;
+    inside[middle..middle + 8].fill(0x55);
+    fs::write(place(4), &inside).unwrap();
     let (_, now) = make(home.path(), "a_####.png", &[], true).unwrap();
     assert!(now.stage == Stage::Failed && now.why.contains("a_0004.png"), "{now:?}");
     assert!(fs::read(&video).unwrap() == before && place(1).exists());

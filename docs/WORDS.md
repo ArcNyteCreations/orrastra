@@ -85,6 +85,7 @@ wrong way costs a reader more than no name at all.
 | guide, `tools::Guide` | A line that a tool shows over the view | |
 | grip, `Grip` in `window/grab.rs` | A point, an edge or a face under the pointer, as a click picks it | `navigate`'s `Grip`, the hand on a view |
 | mark, `Mark` in `window/grab.rs` | How a lit or picked part is drawn | A held name of the scene, `History::marks` |
+| mouth, `Ends::Open` | Where a cut opens into the air. The solid that cuts goes on a little over it | |
 | dragged, `core::Dragged` | The newest command of the drag that goes on, and the state it began with | |
 | answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
 | ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
@@ -116,6 +117,7 @@ wrong way costs a reader more than no name at all.
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |
+| calm, `render::Calm` | Takes the grain out of a view while it moves, from what the pictures before it knew. On screen that is "Denoise", too | `Denoiser`, for finished renders |
 | `Grainy` in `render/shaders` and `denoise` | What is to be known of a pixel to take its grain out | |
 | steady, `denoise::Steady` | A picture of an animation that also goes by those beside it, so it doesn't flicker. `Cleaned` is one pixel without its grain, before that | |
 | beside (a frame), `output::beside::Beside` | The two frames before one and the two after, as the list of a render has them | |

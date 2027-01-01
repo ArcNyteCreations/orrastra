@@ -265,6 +265,32 @@ fn every_step_of_old_scenes_is_in_the_list() {
     }
 }
 
+/// Any node of a graph can become an object. One at the old app's Effect Output shows what came into that.
+#[test]
+fn a_node_becomes_an_object() {
+    let mut edit = scene();
+    let end = orrastra_scene::Node::new("effect_output", Default::default(), [0.0; 2]);
+    edit.state.scene.set_node("end", end);
+    let wire = orrastra_scene::Wire::new("ball", "field", "end", "geometry");
+    edit.state.scene.add_wire(wire);
+    go(
+        &mut edit,
+        "object_from_nodes",
+        args([("nodes", Value::List(["round".into(), "end".into()].into()))]),
+    );
+    let made: Vec<_> = edit
+        .state
+        .picked
+        .iter()
+        .map(|id| {
+            let object = edit.state.scene.objects().get(id).unwrap();
+            (object.label().unwrap().to_string(), object.node().unwrap().to_string())
+        })
+        .collect();
+    let pair = |label: &str, node: &str| (label.to_string(), node.to_string());
+    assert_eq!(made, [pair("round", "round"), pair("ball", "ball")]);
+}
+
 /// A hole drawn on the floor of a pocket says that it is lost when the pocket goes, and hangs on another face when told.
 #[test]
 fn a_step_that_lost_its_face_says_so_and_is_attached_again() {

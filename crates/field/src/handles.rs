@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::gauge::{Face, Gauge, Gone, Probe, Route};
 use crate::hang::Stand;
 use crate::leaf::area;
-use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
+use crate::shape::{Bend, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Rim, RimSide, Rims, face_axes};
@@ -1419,19 +1419,7 @@ fn without_bevels(shape: &Arc<Shape>, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) ->
                 seam: if stays { *seam } else { Seam::SHARP },
             }
         }
-        _ if same => return None,
-        ShapeKind::Placed(spot, a) => ShapeKind::Placed(*spot, of(a)),
-        ShapeKind::Between { a, b, amount, grown } => ShapeKind::Between {
-            a: of(a),
-            b: of(b),
-            amount: *amount,
-            grown: *grown,
-        },
-        ShapeKind::Changed { of: a, change } => ShapeKind::Changed {
-            of: of(a),
-            change: Change::clone(change),
-        },
-        _ => return None,
+        _ => shape.made_of(of)?,
     };
     Some(match shape.partly {
         true => Shape::partly(kind, &shape.by),

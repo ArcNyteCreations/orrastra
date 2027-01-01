@@ -38,3 +38,8 @@ field_filter	steps = 3	Halfway between two faces the old app took points for its
 field_filter	filter = laplacian	Close to a cut the old app's distances are a little short, and the blur spreads that.
 field_filter	radius = 0.0353	Close to a cut the old app's distances are a little short, and the blur spreads that.
 field_filter	cell = 0.04	Close to a cut the old app's distances are a little short, and the blur spreads that.
+look_output	wired	The faces say in `material` that they are of this step, so the view finds the look wired into it. The old app kept that in a column of its own, `look`
+look_output	name = pscale	The faces say in `material` that they are of this step, so the view finds the look wired into it. The old app kept that in a column of its own, `look`
+look_output	name = own_name	The faces say in `material` that they are of this step, so the view finds the look wired into it. The old app kept that in a column of its own, `look`
+look_output	frames	The faces say in `material` that they are of this step, so the view finds the look wired into it. The old app kept that in a column of its own, `look`
+look_output	nothing wired in	The shape is shown, with a word about the look that is missing, instead of nothing at all
