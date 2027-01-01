@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use orrastra_nodes::with_tiles;
 use orrastra_scene::{FORMAT, Map, Name, Stamp, Touched, Value};
 
 use crate::desk::WholePick;
@@ -684,7 +685,8 @@ impl Writer {
         std::thread::spawn(move || {
             pretend_slow(50, Instant::now());
             let write = || {
-                let text = copy_text(&state.scene, version, &state.whole_pick());
+                // with what strokes left: after a crash only those since then are played
+                let text = copy_text(&with_tiles(&state.scene), version, &state.whole_pick());
                 write_whole(&folder.join(format!("copy-{number}")), text.as_bytes())?;
                 Ok((number, version, text.len() as u64))
             };

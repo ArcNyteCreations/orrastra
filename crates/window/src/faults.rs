@@ -4,19 +4,21 @@
 use std::sync::Arc;
 
 use orrastra_core::{Camera, Fault, FaultKind, PickParts, Report, command};
-use orrastra_scene::Value;
+use orrastra_scene::{V3, Value, minus};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Face, Id, Rect, Ui, Unit, rect, theme as t};
-use orrastra_view::Parts;
+use orrastra_ui::{Button, Face, Id, Rect, Ui, rect, theme as t};
+use orrastra_view::{Part, Parts};
 
 use crate::Inside;
-use crate::measuring::short;
+use crate::measuring::small;
 use crate::overlays::{line_on_screen, on_screen};
 use crate::side::shown_unit;
 use crate::strip::turned;
 
 const ROW: f32 = 26.0;
-const WIDE: f32 = 348.0;
+const WIDE: f32 = 380.0;
+/// So much of a part is shown around a fault, to each side, as a share of the part's own size.
+const SHARE: f64 = 0.1;
 /// So many rows show without scrolling.
 const ROWS: usize = 8;
 
@@ -33,16 +35,6 @@ fn title(kind: FaultKind) -> String {
     let word = kind.word();
     let (first, rest) = word.split_at(1);
     first.to_uppercase() + rest
-}
-
-/// A length that can be very small, with three digits that count. In millimeters where meters would begin with zeros.
-fn small(size: f64, unit: &Unit) -> String {
-    let (x, name) = match (unit.out(size), unit.shown) {
-        (x, "m") if x < 0.1 => (1000.0 * x, "mm"),
-        (x, name) => (x, name),
-    };
-    let more = (2.0 - x.abs().max(1e-6).log10().floor()).clamp(0.0, 6.0) as usize;
-    format!("{} {name}", short(&format!("{x:.more$}")))
 }
 
 impl Inside {
@@ -124,7 +116,7 @@ impl Inside {
         });
         let _ = ui.touch(id, area); // a click beside a row is not for what lies under it
         if let Some(i) = went {
-            self.go_to_fault(ui, view, &report, i);
+            self.go_to_fault(ui, view, &report, i, parts);
         }
     }
 
@@ -140,7 +132,7 @@ impl Inside {
         for ((name, short), limit) in [("wall", "Wall"), ("sliver", "Face")].into_iter().zip(&mut limits) {
             let setting = check.inputs.iter().find(|s| &*s.id == name).expect("it has both");
             ui.label(line.left(34.0), short, Face::Plain, t::SMALL, t::TEXT_SOFT);
-            let r = line.left(76.0);
+            let r = line.left(90.0);
             ui.tip(
                 id.and(name),
                 r,
@@ -210,7 +202,7 @@ impl Inside {
     }
 
     /// Shows one of them from near, with its faces picked, or its objects.
-    fn go_to_fault(&mut self, ui: &Ui, view: Rect, report: &Arc<Report>, i: usize) {
+    fn go_to_fault(&mut self, ui: &Ui, view: Rect, report: &Arc<Report>, i: usize, parts: &Parts) {
         let fault = &report.faults[i];
         self.faults.chosen = Some((report.clone(), i));
         if fault.parts.is_empty() {
@@ -221,8 +213,49 @@ impl Inside {
             what.on.clone_from(&report.on);
             self.desk.pick(what);
         }
-        let [low, high] = fault.bounds;
-        self.frame_box(ui, self.look.at, view, Some((low, high)));
+        let on = fault
+            .objects
+            .iter()
+            .filter_map(|o| parts.all.get(*parts.places.get(o)? as usize));
+        let on: Vec<&Arc<Part>> = on.collect();
+        let bounds = self.around_fault(ui, view, report, fault.bounds, &on);
+        self.frame_box(ui, self.look.at, view, Some(bounds));
+    }
+
+    /// What to look at to see a fault: so much of the smallest part it is on that one knows where that is, and from outside of
+    /// the material.
+    fn around_fault(&self, ui: &Ui, view: Rect, report: &Report, [low, high]: [V3; 2], on: &[&Arc<Part>]) -> (V3, V3) {
+        let middle: V3 = std::array::from_fn(|k| 0.5 * (low[k] + high[k]));
+        let boxes = || {
+            on.iter()
+                .filter_map(|part| Some((*part, Parts::bounds(std::iter::once(*part))?)))
+        };
+        let long = |(low, high): (V3, V3)| minus(high, low).iter().map(|x| x * x).sum::<f64>().sqrt();
+        let least = boxes().map(|(_, b)| SHARE * long(b)).fold(f64::INFINITY, f64::min);
+        let least = if least.is_finite() { least } else { 0.0 };
+        let half: V3 = std::array::from_fn(|k| (0.5 * (high[k] - low[k])).max(least));
+        let sized = |by: f64| {
+            let side = |sign: f64| std::array::from_fn(|k| middle[k] + sign * by * half[k]);
+            (side(-1.0), side(1.0))
+        };
+        let camera = self.framing(ui, self.look.at, view, sized(1.0));
+        if camera.flat {
+            return sized(1.0); // that sees all from outside
+        }
+        let (eye, [_, _, back]) = (camera.eye(), camera.axes());
+        let is_in = |part: &Part, (low, high): (V3, V3)| {
+            let in_box = (0..3).all(|k| (low[k]..=high[k]).contains(&eye[k]));
+            let shape = report.on.iter().find(|(o, _)| *o == part.object); // a mesh has none
+            in_box && shape.is_none_or(|(_, s)| s.twin.gauge().probe().value(part.back.point(eye)) <= 0.0)
+        };
+        // as far beyond where the box of what is in the way ends
+        let out = boxes().filter(|(part, b)| is_in(part, *b)).map(|(_, (low, high))| {
+            let end = |k: usize| (if back[k] > 0.0 { high[k] } else { low[k] } - middle[k]) / back[k];
+            let ends = (0..3).filter(|k| back[*k].abs() > 1e-9).map(end);
+            ends.fold(f64::INFINITY, f64::min)
+        });
+        let out = out.fold(0.0, f64::max);
+        sized(1.0 + out / camera.distance)
     }
 
     /// Where they are: the one the person went to with its lines, the others as dots.

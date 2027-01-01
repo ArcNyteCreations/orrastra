@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_scene::{Name, Scene, Wire};
+use orrastra_scene::{Name, Node, Scene, Wire};
 
 use super::nodes::STEP;
 use super::objects::{copy_shape, delete_unused};
@@ -323,6 +323,13 @@ fn way(scene: &Scene, all: &[Name], at: &Name, place: &str) -> Result<Goes> {
     })
 }
 
+/// Whether a node is left out: muted, or a layer or a mask that the old app switched off by a setting of its own. Switching it on by its
+/// eye clears both.
+pub fn is_off(node: &Node) -> bool {
+    let is_layer = node.kind.starts_with("paint_") || node.kind.starts_with("mask_");
+    node.muted() || is_layer && node.setting("enabled") == Some(&false.into())
+}
+
 /// Whether layers of paint, or masks, can go over or under another one, or inside it. None when they can, else why not.
 pub fn layers_stay(scene: &Scene, all: &[Name], at: &Name, place: &str) -> Option<String> {
     way(scene, all, at, place).err().map(|e| e.to_string())
@@ -404,6 +411,34 @@ fn say_lost(edit: &mut Edit, before: &Scene, all: &[Name], at: &Name) {
             return edit.say_done(format!("{title} was shared and is gone from {one}{more}"));
         }
     }
+    say_changed(edit, before, all, at);
+}
+
+/// Says it when the paint of an object that isn't picked is another one now, as it has one of these layers too.
+fn say_changed(edit: &mut Edit, before: &Scene, all: &[Name], at: &Name) {
+    let now = edit.state.scene.clone();
+    let here = owners(before, at);
+    let picked = edit.state.picked.clone();
+    let any = here.iter().any(|o| picked.contains(o));
+    let is_meant = |o: &Name| if any { picked.contains(o) } else { here.contains(o) };
+    let had: HashSet<Name> = all.iter().chain([at]).flat_map(|id| owners(before, id)).collect();
+    let mut seen = HashMap::new(); // many can wear the same
+    let mut is_other = |o: &Name| {
+        let paint = |scene: &Scene| scene.objects().get(o)?.paint().cloned();
+        let both = (paint(before), paint(&now));
+        *seen.entry(both).or_insert_with_key(|(old, new)| {
+            let all = |scene: &Scene, top: &Option<Name>| top.as_ref().map(|t| scene.steps(t, usize::MAX));
+            all(before, old) != all(&now, new)
+        })
+    };
+    let mut others: Vec<Name> = had.into_iter().filter(|o| now.objects().get(o).is_some()).collect();
+    others.retain(|o| !is_meant(o) && is_other(o));
+    others.sort();
+    let Some(one) = others.first() else { return };
+    let shared = all.iter().find(|id| owners(before, id).contains(one)).unwrap_or(at);
+    let (title, more) = (now.title(shared), more_than(others.len() - 1));
+    let one = edit.label(one);
+    edit.say_done(format!("{title} is shared, so this changes {one}{more} too"));
 }
 
 /// Behind the name of one, when there are others.

@@ -60,7 +60,7 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
-pub use layers::layers_stay;
+pub use layers::{is_off, layers_stay};
 pub use nearby::nearby;
 pub(crate) use parents::hold;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
