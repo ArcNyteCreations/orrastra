@@ -184,8 +184,10 @@ impl Use {
     }
 }
 
+/// All that take whole objects. What takes faces goes along the face, not to a place.
 fn tools() -> Vec<Arc<Tool>> {
-    commands().iter().filter_map(|c| tool(c.id)).collect()
+    let whole = commands().iter().filter(|c| c.inputs.iter().all(|i| *i.id != *"parts"));
+    whole.filter_map(|c| tool(c.id)).collect()
 }
 
 #[test]

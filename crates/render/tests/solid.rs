@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What each pixel sees first, for plain views. The programs of light are not made for this.
+
+#[path = "../../field/tests/dice/mod.rs"]
+mod dice;
+mod exact;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bytemuck::Zeroable;
+use orrastra_field::nurbs::{Surface, end_knots};
+use orrastra_field::{Gauge, Shape, ShapeKind};
+use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_render::trials::{self, look, upright};
+use orrastra_render::{
+    Given, Lamp, LampKind, Limits, Looks, Pane, Part, Plainly, Projection, Renderer, Seen, Subject, Tracer, View,
+    Wanted,
+};
+
+use exact::Exact;
+
+const NOTHING: u32 = u32::MAX;
+
+/// As deep as [`Exact`] asks for it: along the way the camera looks.
+fn given(view: &View, size: [u32; 2], seen: &[Seen]) -> Vec<Given> {
+    let deep = |(i, seen): (usize, &Seen)| {
+        let place = middle([i as u32 % size[0], i as u32 / size[0]]);
+        let ray = view.ray(size, place).unwrap();
+        let ahead = -(0..3).map(|k| ray.way[k] * view.axes[2][k]).sum::<f64>();
+        let before = match view.kind {
+            Projection::Flat { before, .. } => before,
+            _ => 0.0,
+        };
+        Given {
+            depth: if seen.id == NOTHING {
+                0.0
+            } else {
+                (f64::from(seen.far) * ahead - before) as f32
+            },
+            thing: seen.id,
+            ..Given::zeroed()
+        }
+    };
+    seen.iter().enumerate().map(deep).collect()
+}
+
+fn middle(pixel: [u32; 2]) -> [f64; 2] {
+    std::array::from_fn(|k| f64::from(pixel[k]) + 0.5)
+}
+
+const DAY: Lamp = Lamp {
+    light: [3.0; 3],
+    kind: LampKind::Sun {
+        to: [0.5, -0.4, 0.8],
+        wide: 0.5,
+    },
+};
+
+/// A block with a hole that is a little wider: four posts are left, with upright edges of nearly no thickness.
+fn knife_edges() -> (Subject, View) {
+    let shape = trials::cut(trials::block([0.5; 3]), vec![trials::hole(0.506, 0.5)]);
+    let subject = trials::subject(&[shape], &[(0, upright([0.0; 3], 1.0))], DAY);
+    (subject, look([2.2, -1.8, 1.4], [0.0; 3], 0.3))
+}
+
+/// Every pixel sees what is there, by both walks, also where one go is not enough for a ray.
+#[test]
+fn every_pixel_sees_what_is_there() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracers = [false, true].map(|own_walk| {
+        Tracer::new(
+            &card,
+            Limits {
+                own_walk,
+                ..Limits::default()
+            },
+        )
+        .unwrap()
+    });
+    let size = [150, 100];
+    let mut panes = [0, 1].map(|_| Pane::new(&card, size).unwrap());
+    let flat = |half: f64, (subject, mut view): (Subject, View)| {
+        view.kind = Projection::Flat { half, before: 500.0 };
+        view.clip[0] = -500.0;
+        (subject, view)
+    };
+    for (name, (subject, view)) in [
+        ("corridor", trials::corridor()),
+        ("low sun", trials::low_sun()),
+        ("slots", trials::slots(500)),
+        ("leaves", trials::leaves(500)),
+        ("yard", trials::yard()),
+        ("knife edges", knife_edges()),
+        ("yard, flat", flat(6.0, trials::yard())),
+        ("slots, flat", flat(1.0, trials::slots(500))),
+    ] {
+        let subject = Arc::new(subject);
+        let [mut with_hardware, mut by_our_walk] = panes.each_mut().map(Some);
+        let seen = tracers.each_mut().map(|tracer| {
+            let pane = with_hardware.take().or_else(|| by_our_walk.take()).unwrap();
+            tracer.see(pane, &subject, &view, None).unwrap();
+            tracer.seen(pane).unwrap()
+        });
+        let things = seen[0].iter().filter(|s| s.id != NOTHING).count();
+        println!("{name}: {things} pixels see a thing");
+        assert!(things > 300, "{name}: {things}");
+        for seen in seen {
+            let given = given(&view, size, &seen);
+            let wrong = Exact::of(&subject).wrong(&view, size, &given, middle);
+            assert!(
+                wrong.is_empty(),
+                "{name}: {} pixels: {:?}",
+                wrong.len(),
+                &wrong[..wrong.len().min(5)]
+            );
+        }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Smooth surfaces as well, also one of many pieces, for which there are programs of their own.
+#[test]
+fn smooth_surfaces_are_seen() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut sheet = Surface::sheet([2.0; 2], [7, 7]);
+    for (i, p) in sheet.points.iter_mut().enumerate() {
+        p[2] = [0.3, -0.2, 0.1, -0.3, 0.25][i % 5];
+    }
+    sheet.order = [2, 3];
+    sheet.knots = [2, 3].map(|order| end_knots(7, order));
+    sheet.thickness = 0.02;
+    let shapes = [Surface::torus(0.8, 0.3), sheet].map(|s| dice::shape(ShapeKind::Surface(s)));
+    let places = [[-1.2, 0.0, 0.0], [1.2, 0.0, 0.0]];
+    let things = [0, 1].map(|i| (i as u32, upright(places[i], 1.0)));
+    let subject = Arc::new(trials::subject(&shapes, &things, DAY));
+    let (view, size) = (look([0.5, -5.0, 3.0], [0.0; 3], 0.5), [150, 100]);
+
+    // small steps along each ray, never further than the nearest surface is
+    let gauges = shapes.each_ref().map(Gauge::new);
+    let first = |pixel: usize| {
+        let ray = view
+            .ray(size, middle([pixel as u32 % size[0], pixel as u32 / size[0]]))
+            .unwrap();
+        let mut probes = gauges.each_ref().map(Gauge::probe);
+        let mut far = ray.near;
+        while far < 12.0 {
+            let away = [0, 1].map(|i| {
+                let at = std::array::from_fn(|k| ray.from[k] + far * ray.way[k] - places[i][k]);
+                probes[i].value(at)
+            });
+            if let Some(met) = away.iter().position(|a| *a < 1e-4) {
+                return (met as u32, far);
+            }
+            far += away[0].min(away[1]) * 0.9;
+        }
+        (NOTHING, far)
+    };
+    let there: Vec<_> = (0..(size[0] * size[1]) as usize).map(first).collect();
+    for id in [0, 1] {
+        let many = there.iter().filter(|t| t.0 == id).count();
+        assert!(many > 300, "{id}: {many}");
+    }
+    for own_walk in [false, true] {
+        let limits = Limits {
+            own_walk,
+            ..Limits::default()
+        };
+        let mut pane = Pane::new(&card, size).unwrap();
+        let mut tracer = Tracer::new(&card, limits).unwrap();
+        tracer.see(&mut pane, &subject, &view, None).unwrap();
+        let seen = tracer.seen(&pane).unwrap();
+        let mut probes = gauges.each_ref().map(Gauge::probe);
+        let wrong = |(pixel, seen): (usize, &Seen)| {
+            let (id, far) = there[pixel];
+            if seen.id == NOTHING {
+                return id != NOTHING;
+            }
+            // right on the surface of what it names, to the tenth of a pixel that a ray may end before it, and nothing lies before it
+            let place = middle([pixel as u32 % size[0], pixel as u32 / size[0]]);
+            let (ray, i) = (view.ray(size, place).unwrap(), seen.id as usize);
+            let met = f64::from(seen.far);
+            let at = std::array::from_fn(|k| ray.from[k] + met * ray.way[k] - places[i][k]);
+            let pixel = met * 2.0 * 0.5 / f64::from(size[1]);
+            probes[i].value(at).abs() > 0.15 * pixel || met > far + 0.15 * pixel
+        };
+        let wrong = seen.iter().enumerate().map(wrong).filter(|w| *w).count();
+        println!("{wrong} wrong");
+        assert!(wrong < 5, "{wrong} pixels see something else, own walk: {own_walk}");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Pixels go through empty space in blocks. Where those lie changes nothing, whatever the shapes are like: a part of the picture that begins
+/// elsewhere has other blocks and the same pixels.
+#[test]
+fn blocks_of_pixels_pass_nothing() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let is_small = |shape: &Arc<Shape>| {
+        let [low, high] = Gauge::new(shape).size();
+        (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
+    };
+    let shapes = (100..).map(|i| dice::Dice(i).recipe(2)).filter(is_small);
+    let shapes: Vec<_> = shapes.take(40).collect();
+    let at = |i: u32| [f64::from(i % 8) * 6.0 - 21.0, f64::from(i / 8) * 6.0 - 12.0, 0.0];
+    let places: Vec<_> = (0..40)
+        .map(|i| (i, upright(at(i), 0.5 + f64::from(i % 5) * 0.4)))
+        .collect();
+    let subject = Arc::new(trials::subject(&shapes, &places, DAY));
+    let whole = [200, 140];
+    for eye in [[5.0, -30.0, 25.0], [-14.0, -14.0, 2.0]] {
+        let mut view = look(eye, [0.0; 3], 0.5);
+        let mut pane = Pane::new(&card, whole).unwrap();
+        tracer.see(&mut pane, &subject, &view, None).unwrap();
+        let all = tracer.seen(&pane).unwrap();
+        for begin in [[5, 11], [9, 3]] {
+            view.part = Some(Part { whole, begin });
+            let size = [180, 120];
+            let mut pane = Pane::new(&card, size).unwrap();
+            tracer.see(&mut pane, &subject, &view, None).unwrap();
+            let part = tracer.seen(&pane).unwrap();
+            let other = part.iter().enumerate().filter(|(i, seen)| {
+                let [x, y] = [*i as i32 % 180 + begin[0], *i as i32 / 180 + begin[1]];
+                let there = all[(y * 200 + x) as usize];
+                there.id != seen.id || (there.far - seen.far).abs() > 2e-3 + 1e-3 * there.far
+            });
+            let other = other.count();
+            // a march that begins elsewhere ends a hair elsewhere, so an edge may fall on the pixel beside it
+            assert!(other < 12, "{other} pixels see something else");
+        }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// A cut in a part of 500 that is dragged without a stop: no picture lacks any of the others, and the dragged one is where the hand is.
+#[test]
+fn a_part_keeps_all_its_cuts_while_one_is_dragged() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let (size, half) = ([300, 300], 1.1);
+    let mut view = look([0.0, 0.001, 5.0], [0.0; 3], half);
+    view.axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    (view.kind, view.clip[0]) = (Projection::Flat { half, before: 0.0 }, 0.0);
+    let mut pane = Pane::new(&card, size).unwrap();
+    for step in 0..12 {
+        let moved = f64::from(step) * -0.03;
+        let part = trials::part(500, moved);
+        let subject = trials::subject(&[part], &[(0, upright([0.0; 3], 1.0))], DAY);
+        tracer.see(&mut pane, &Arc::new(subject), &view, None).unwrap();
+        let seen = tracer.seen(&pane).unwrap();
+        let apart = 2.0 / 23.0;
+        let closed = (0..500).filter(|i| {
+            let [x, y] = [i % 23, i / 23].map(|k| (f64::from(k) + 0.5) * apart - 1.0);
+            let x = if *i == 499 { x + moved } else { x };
+            let [x, y] = [x, 0.001 - y].map(|a| ((a / half + 1.0) * 150.0) as usize);
+            seen[y * 300 + x].id != NOTHING
+        });
+        assert_eq!(closed.collect::<Vec<_>>(), [0_i32; 0], "step {step}");
+        assert!(
+            seen.iter().filter(|s| s.id != NOTHING).count() > 30_000,
+            "the plate is there"
+        );
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// The engine's own thread draws what a view wants: the first picture with few pixels, as the card has slept, then all of them, and at rest
+/// the mean of many. What comes while something moves is the newest, and a view that is gone leaves nothing.
+#[test]
+fn the_thread_draws_views() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let renderer = Renderer::start(Limits::default(), |_| {}).unwrap();
+    let lent = renderer.use_card(&card);
+    let (subject, view) = trials::yard();
+    let (subject, size) = (Arc::new(subject), [200, 120]);
+    let wants = |step: u32| {
+        let mut view = view;
+        view.at[0] += f64::from(step) * 0.02;
+        Wanted {
+            plainly: Plainly {
+                subject: subject.clone(),
+                view,
+                looks: Looks::default(),
+            },
+            size,
+            lit: false,
+        }
+    };
+    let long = Duration::from_secs(120);
+    let first = renderer.view(3, Some(wants(0)));
+    renderer.wait(3, first, long);
+    assert_eq!(renderer.drawn(3).unwrap().image.size(), [25, 15]);
+    for step in 1..=20 {
+        let number = renderer.view(3, Some(wants(step)));
+        renderer.wait(3, number, long);
+        let drawn = renderer.drawn(3).unwrap();
+        assert_eq!(
+            (drawn.number, drawn.image.size(), drawn.finished),
+            (number, size, false)
+        );
+    }
+    let began = Instant::now();
+    let drawn = loop {
+        let drawn = renderer.drawn(3).unwrap();
+        if drawn.finished {
+            break drawn;
+        }
+        assert!(began.elapsed() < long, "its edges never get smooth");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // the same as all pictures one after the other
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let mut pane = Pane::new(&card, size).unwrap();
+    let into = Image::new(&card, size, Format::Color).unwrap();
+    for number in 0..16 {
+        tracer
+            .plain(&mut pane, &wants(20).plainly, Some(number), &into)
+            .unwrap();
+    }
+    let mut turns = Turns::new(&card).unwrap();
+    let [is, was] = [&*drawn.image, &into].map(|i| i.read(&mut turns).unwrap());
+    assert!(is == was, "it is another picture");
+    renderer.view(3, None);
+    assert!(renderer.drawn(3).is_none());
+    drop((drawn, lent));
+    assert_eq!(card.mistakes(), 0);
+}

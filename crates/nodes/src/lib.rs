@@ -55,6 +55,7 @@ pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
 pub use paint::{CHANNELS, Layers, Texture};
 pub use runs::{Bake, Frames as RunFrames, Runs};
+pub use shapes::extrude::face_room;
 pub use shapes::outline::drawn_names;
 pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;

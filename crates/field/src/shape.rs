@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::deform::Deform;
-use crate::gauge::Gauge;
+use crate::gauge::{Face, Gauge};
+use crate::handles::{Rims, Twin};
 use crate::hang::mark;
 use crate::nurbs::Surface;
 use crate::sweep::Sweep;
@@ -23,9 +24,14 @@ pub struct Shape {
     pub(crate) whole: OnceLock<[[f64; 3]; 2]>,
     /// A box that surely holds it, once somebody asked.
     hold: OnceLock<[[f64; 3]; 2]>,
+    /// The lines around faces that were asked for, see [`Shape::rims`].
+    rims: Mutex<Vec<Asked>>,
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
 }
+
+/// A face, where on its solid and where in the shape, and what came of it.
+type Asked = (Face, [[f64; 3]; 2], Option<Arc<Rims>>);
 
 #[derive(Debug)]
 pub enum ShapeKind {
@@ -451,11 +457,30 @@ impl Shape {
             partly,
             whole: OnceLock::new(),
             hold: OnceLock::new(),
+            rims: Mutex::new(vec![]),
             holds: 0,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
         shape.holds = inside | mark(by);
         Arc::new(shape)
+    }
+
+    /// What a flat face is bounded by, see [`Twin::rims`]. None when it is gone, or isn't flat. While something is dragged that was made
+    /// out of the face, the same is asked for each picture, so the last ones are kept.
+    pub fn rims(self: &Arc<Shape>, face: &Face, rest: [f64; 3], near: [f64; 3]) -> Option<Arc<Rims>> {
+        const KEPT: usize = 32;
+        let known = || self.rims.lock().unwrap_or_else(PoisonError::into_inner);
+        let asked = [rest, near];
+        if let Some((.., made)) = known().iter().find(|(f, at, _)| f == face && *at == asked) {
+            return made.clone();
+        }
+        let made = Twin::new(self).rims(face, rest, near).ok().flatten().map(Arc::new);
+        let mut all = known();
+        if all.len() == KEPT {
+            all.remove(0);
+        }
+        all.push((face.clone(), asked, made.clone()));
+        made
     }
 
     /// A box that surely holds all of it, perhaps with room. Quick for a shape with many cuts: what is cut out makes it no larger,

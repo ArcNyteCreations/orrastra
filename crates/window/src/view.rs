@@ -191,7 +191,7 @@ impl Inside {
             };
             ui.within(*area, |ui| ui.beneath(floats, lies_in_it));
             let (parts, hidden) = self.drawn_in(i, parts);
-            let rendering = self.rendering(i, &hidden);
+            let rendering = self.rendering(i, &hidden, &parts);
             let look = &self.look.views[i];
             let shown = Shown {
                 parts,

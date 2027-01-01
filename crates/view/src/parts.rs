@@ -16,7 +16,7 @@ use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, never_a_shape, plac
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::Body;
-use crate::engine::Drawn;
+use crate::engine::{Drawn, Subjects};
 use crate::making::{Making, What, plain, shorter};
 use crate::ray::Ray;
 use crate::surfaces::{AT_ONCE, Surface, Surfaces};
@@ -222,6 +222,8 @@ pub struct Parts {
     pub(crate) renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+    /// What the picture engine gets of it for plain views.
+    pub plain: Arc<Subjects>,
 }
 
 /// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
@@ -606,7 +608,18 @@ impl Parts {
             waits: waits.then_some(since),
             renders: old.renders,
             ahead: None,
+            plain: old.plain.clone(),
         })
+    }
+
+    /// The same, with what the picture engine needs for plain views that leave these out. For jobs only, see [`Parts::subject`].
+    pub fn plainly(mut self, views: &[Arc<HashSet<Name>>], bench: &Bench) -> Result<Parts> {
+        let views: Vec<_> = views.iter().map(|hidden| (hidden.clone(), false)).collect();
+        let next = self
+            .plain
+            .next(&self, &Scene::new(), &Results::default(), &views, bench)?;
+        self.plain = Arc::new(next);
+        Ok(self)
     }
 
     /// The same, but what shows this node shows what the node will make, before its scene and the results say so. None when that

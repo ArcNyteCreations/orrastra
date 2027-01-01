@@ -54,6 +54,16 @@ comes() {
     exit 1
 }
 
+# Whether the program does next to nothing for 2 seconds. A picture that stays the same is not enough: it may be a rough one that waits for
+# the next one's programs.
+idle() {
+    used() { awk '{ print $14 + $15 }' "/proc/$app/stat"; } # in hundredths of a second
+    local from
+    from=$(used)
+    sleep 2
+    [ $(($(used) - from)) -lt 20 ]
+}
+
 # Waits until it looks like that.
 same() {
     for _ in $(seq 240); do
@@ -72,7 +82,7 @@ cp "$shot" "$work/before"
 start "$work/now 2" "$shot"
 comes
 before=
-until [ "$(seen)" = "$before" ]; do before=$(seen); sleep 2; done
+until [ "$(seen)" = "$before" ] && idle; do before=$(seen); done
 [ ! -s "$work/said" ] || { cat "$work/said"; exit 1; }
 # Only now: a slow machine takes half a minute to draw the resting view as smooth as it gets.
 touch "$work/now"
