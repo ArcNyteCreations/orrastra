@@ -573,6 +573,15 @@ fn shown() -> Vec<Command> {
             |l, _| l.view_mut().shading = Shading::Color,
         ),
         (
+            "shade_rendered",
+            "Rendered",
+            &[],
+            "shading render cycles path tracing light materials",
+            0,
+            "With its real light and materials, as a render shows it",
+            |l, _| l.view_mut().shading = Shading::Rendered,
+        ),
+        (
             "toggle_xray",
             "X-Ray",
             &["Alt+Z"],

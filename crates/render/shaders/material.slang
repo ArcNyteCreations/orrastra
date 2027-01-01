@@ -811,7 +811,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
 }
 
 // The light it gives by itself toward the eye. The path counts it whole, which is right as long as no lamp that is asked is a thing: the first
-// that is one has to be weighed here as `from_lamps` does with suns, and that then needs to know what was met and how far.
+// that is one has to be weighed here as `met` in light.slang does with suns, and that then needs to know what was met and how far.
 public float3 glows(Surface m, Spot spot) { return m.glow; }
 
 // What is given out for the pixel: of white light, what comes back by scattering and as in a mirror or through it, and how rough it is, 0

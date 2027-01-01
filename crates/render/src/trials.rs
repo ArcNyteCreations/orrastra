@@ -34,6 +34,7 @@ fn pulled(outline: Contour, [a, b, tall]: [f64; 3], corner: Bend) -> Arc<Shape> 
     shape(ShapeKind::Pulled(Pulled {
         at: [0.0; 3],
         degrees: [0.0; 3],
+        off: [0.0; 3],
         outline,
         half: [a, b],
         tall,

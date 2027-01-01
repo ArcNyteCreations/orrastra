@@ -60,7 +60,7 @@ impl Form {
 }
 
 /// A form in its place.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thing {
     /// Which of the subject's forms.
     pub form: u32,
@@ -74,7 +74,7 @@ pub struct Thing {
 }
 
 /// What the formulas of a material can ask of an object: see [`crate::KNOWN`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Object {
     /// From its own space to the world.
     pub place: Rows,
@@ -111,4 +111,17 @@ pub struct Subject {
     pub lamps: Vec<Lamp>,
     /// Light that comes from everywhere alike.
     pub sky: V3,
+}
+
+impl Subject {
+    /// Whether a picture of this is a picture of the other, too. Forms are only compared by where they are kept.
+    pub fn same(&self, other: &Subject) -> bool {
+        let forms = |(a, b): (&Arc<Form>, &Arc<Form>)| Arc::ptr_eq(a, b);
+        self.forms.len() == other.forms.len()
+            && self.forms.iter().zip(&other.forms).all(forms)
+            && (&self.lamps, self.sky) == (&other.lamps, other.sky)
+            && self.things == other.things
+            && self.objects == other.objects
+            && self.materials == other.materials
+    }
 }

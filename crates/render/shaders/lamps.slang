@@ -36,19 +36,20 @@ public struct Sent
 static const float BEFORE = 0.9999;          // of the way to a lamp: what it hangs on, right behind it, is not between
 static const float FLAT = 0.01;              // below this part of the distance's square an area looks alike from everywhere on it
 
-float3 around(float3 z, float2 u, float less)
+// The way that is off `z` by an angle, given as 1 less its cosine.
+public float3 around(float3 z, float2 u, float less)
 {
     float r = sqrt(max(less * (2.0 - less), 0.0)), turn = 2.0 * PI * u.y;
     float3 x = normalize(cross(abs(z.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0), z)), y = cross(z, x);
     return normalize(x * (r * cos(turn)) + y * (r * sin(turn)) + z * (1.0 - less));
 }
 
-public float sun_chance(Lamp* l) { return 1.0 / (2.0 * PI * l.half_x); }
+public float sun_chance(float wide) { return 1.0 / (2.0 * PI * wide); }
 
-public bool in_sun(Lamp* l, float3 to)
+public bool in_sun(float3 sun, float wide, float3 to)
 {
-    float3 beside = to - l.at;
-    return 0.5 * dot(beside, beside) <= l.half_x;
+    float3 beside = to - sun;
+    return 0.5 * dot(beside, beside) <= wide;
 }
 
 Sent ask_ball(Lamp* l, float3 at, float2 u)
@@ -148,7 +149,7 @@ public Sent ask_one(Lamp* l, float3 at, float2 u)
 {
     switch (l.kind)
     {
-        case SUN: return { around(l.at, u, u.x * l.half_x), ENDLESS, l.light, sun_chance(l) };
+        case SUN: return { around(l.at, u, u.x * l.half_x), ENDLESS, l.light, sun_chance(l.half_x) };
         case AREA:
         case DISK: return ask_sheet(l, at, u);
         default: return ask_ball(l, at, u);

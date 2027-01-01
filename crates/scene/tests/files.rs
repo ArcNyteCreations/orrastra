@@ -286,6 +286,51 @@ fn only_what_changed_is_new() {
 }
 
 #[test]
+fn one_stroke_among_thousands_is_a_small_change() {
+    let mut scene = Scene::read(r#"{"graph": {"nodes": {"clay": {"type": "x"}}}}"#).unwrap();
+    let with = |scene: &mut Scene, how: &dyn Fn(&mut Map)| {
+        let mut node = Node::clone(scene.nodes().get("clay").unwrap());
+        let mut all = node
+            .setting("strokes")
+            .and_then(Value::map)
+            .cloned()
+            .unwrap_or_default();
+        how(&mut all);
+        node.set("strokes", Value::Map(all));
+        scene.set_node("clay", node);
+    };
+    let text = "a stroke ".repeat(20);
+    let all = |i: usize| (format!("s{i}").as_str().into(), format!("{i} {text}").as_str().into());
+    with(&mut scene, &|strokes| *strokes = (0..20_000).map(all).collect());
+    scene.take_touched();
+    let changes: [&dyn Fn(&mut Map); 3] = [
+        &|all| all.set("new", "the newest".into()),
+        &|all| drop(all.take("s7000")),
+        &|all| all.set("s7001", "another".into()),
+    ];
+    let start = std::time::Instant::now();
+    for how in changes {
+        let mut next = scene.clone();
+        with(&mut next, how);
+        let touched = next.take_touched();
+        let change = scene.change_to(&next, touched);
+        assert!(
+            Value::Map(change.clone()).write_short().len() < 600,
+            "it has only that stroke"
+        );
+        assert_eq!(scene.changed_by(&change, true).unwrap().write(), next.write());
+        assert_eq!(
+            next.changed_by(&change, false).unwrap().write(),
+            scene.write(),
+            "in its old place"
+        );
+        scene = next;
+    }
+    // looking for each in all of them took 20 times as long
+    assert!(start.elapsed().as_secs_f64() < 5.0, "{:?}", start.elapsed());
+}
+
+#[test]
 fn an_old_scene_is_saved_beside_itself_with_what_belongs_to_it() {
     let folder = scenes("saving");
     let (old, new) = (folder.join("sculpted.orrun"), folder.join("sculpted.orrastra"));

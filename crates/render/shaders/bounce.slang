@@ -83,7 +83,7 @@ public bool goes_through(Subject* s, inout Asked a, Met met, uint bounce, uint h
 static const uint PASSES_MOST = 1000; // surfaces that a path goes straight through
 
 // What a path does with what it met. After it `p` is the path to the next surface, unless it `ends`. True: `shadow` has to be followed.
-bool shade(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
+bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
 {
     shadow = {};
     ends = true;
@@ -103,7 +103,7 @@ bool shade(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
     if (p.thing == NONE)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
-        float3 lamps = from_lamps(lights, p.from, unpack_way16(p.left), a.way, p.chance);
+        float3 lamps = L.met(lights, p.from, unpack_way16(p.left), a.way, p.chance);
         give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
         return false;
     }
@@ -126,13 +126,9 @@ bool shade(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
     }
     uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
 
-    Asks lamp = ask_lamp(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP));
-    float3 light = 0.0;
-    if (any(lamp.light > 0.0))
-    {
-        Light given_on = gives(surface, spot, lamp.to);
-        light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
-    }
+    Asks lamp = L.ask(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP));
+    Light given_on = gives(surface, spot, lamp.to);
+    float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
     bool asks_lamp = any(light > 0.0);
@@ -188,7 +184,7 @@ bool shade(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
 }
 
 // Brings one path to its next surface.
-public void one_bounce<W : IWalk>(Told told, uint i)
+public void one_bounce<W : IWalk, L : ILamps>(Told told, uint i)
 {
     Engine* e = told.engine;
     seen_by = &e.view;
@@ -206,7 +202,7 @@ public void one_bounce<W : IWalk>(Told told, uint i)
         return;
     }
     ShadowRay shadow;
-    bool ends, asks_lamp = shade(e, p, shadow, ends);
+    bool ends, asks_lamp = shade<L>(e, p, shadow, ends);
     InterlockedAdd(e.counts.spent, spent());
     if (ends && !asks_lamp) { end(e, path, p.pixel); return; }
     if (asks_lamp)

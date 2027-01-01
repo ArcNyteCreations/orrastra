@@ -125,6 +125,8 @@ shared!(LightsOnCard {
     lamps: u64,
     /// [`crate::lights::Branch`].
     tree: u64,
+    sun_number: u32,
+    spare: u32,
 });
 
 shared!(LampOnCard {

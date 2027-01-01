@@ -56,7 +56,10 @@ pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
     pub show: Compute,
-    follow: Twice<[Compute; 3]>,
+    /// Without lamps but a sun, and with all.
+    bounce: [Twice<Compute>; 2],
+    /// What follows shadow rays, and slow rays.
+    beside: Twice<[Compute; 2]>,
 }
 
 impl First {
@@ -104,15 +107,30 @@ impl Rest {
             plan,
             make,
             show,
-            follow: Twice([[bounce, shadows, slow].into(), OnceLock::new()]),
+            bounce: [Twice([bounce.into(), OnceLock::new()]), Twice(Default::default())],
+            beside: Twice([[shadows, slow].into(), OnceLock::new()]),
         })
     }
 
-    /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays.
-    pub fn follow(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&[Compute; 3]> {
+    /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
+    /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
+    pub fn follow(&self, card: &Arc<Card>, own: bool, formulas: bool, lamps: bool) -> Result<[&Compute; 3]> {
         let by = by(card, own, formulas);
-        let all = [(by, "bounce"), (by, "shadows"), (slow(formulas), "slow")];
-        self.follow.get(formulas, || side_by_side(card, all))
+        let name = if lamps { "bounce_lamps" } else { "bounce" };
+        let bounce = || self.bounce[usize::from(lamps)].get(formulas, || Compute::new(card, by, name));
+        let beside = || {
+            let all = [(by, "shadows"), (slow(formulas), "slow")];
+            self.beside.get(formulas, || side_by_side(card, all))
+        };
+        // side by side when both are to be made, and at no cost for every work after that
+        std::thread::scope(|s| {
+            if self.bounce[usize::from(lamps)].0[usize::from(formulas)].get().is_none() {
+                s.spawn(|| bounce().map(drop));
+            }
+            beside().map(drop)
+        })?;
+        let (bounce, [shadows, slow]) = (bounce()?, beside()?);
+        Ok([bounce, shadows, slow])
     }
 }
 
