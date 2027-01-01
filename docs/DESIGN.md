@@ -123,8 +123,10 @@ can show one node, each with its own place and origin.
 - **Changes with a choice of whom:** *Only Places* (`only_places`) leaves turn and size of each object as they are, *Leave Children*
   (`only_parents`) works the children's `kept` out anew, so they stand still.
 - **Parting** (`core/commands/separate.rs`). *What Was Joined* goes down to the last join; each part gets its own copy of the steps above it.
-  *Loose Pieces* are found on a mesh of 200 cells (`nodes/loose.rs`), but only to lay boxes between them: each new object is the exact shape
-  within its box, so nothing is made coarser. Pieces that no flat cut parts, such as links of a chain, stay together, and it says so.
+  *Loose Pieces* are found on a mesh of 200 cells (`nodes/loose.rs`), and of 800 where that shows thin things, but only to lay boxes between
+  them: each new object is the exact shape in its own space, no two spaces share a spot, and the largest piece keeps all that is in none. So
+  nothing is lost or made coarser, also what the mesh misses. What is too thin for 800 cells, and pieces that no flat cut parts, such as
+  links of a chain, stay together, and it says so.
 - **Center of mass and median** (`nodes/center.rs`) need the finished shape, so a job measures it and then asks for `set_origins`, the one step to undo. A shape is measured on a mesh of 160 cells along its longest side: on a cone the center is right to 0.2 mm in a meter. Every part weighs the same until materials come. A shape that doesn't close, has no points or goes on without end says so.
 - **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, else as a step: Transform for a turn with an even scale, Stretch (`field_stretch`, a type of our own) for one that is uneven, mirrored or leaning (`slant`). The points of geometry can't lean yet, and it says so; with several objects it does all or none. On a shape that others show too it refuses unless
   *Own Copy* is on. Cut, Join and Geometry to Origin change a shared shape for all who show it, and say how many.

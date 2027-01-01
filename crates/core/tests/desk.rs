@@ -986,6 +986,41 @@ fn copies_make_a_row_a_ring_and_a_stair() {
     let last = edit.object(&edit.state.picked[0]).unwrap().transform();
     assert_eq!(last.rotation.degrees().1, [0.0, 0.0, 315.0]);
     assert!((last.scale[0] - 2.0).abs() < 1e-12);
+    // a turn about two axes shared out ends where the whole turn does
+    let turns = |count: i64, fill: bool| {
+        let mut edit = Edit::new(start.clone());
+        let turn = ("turn", [90.0, 90.0, 0.0].into());
+        go(
+            &mut edit,
+            "duplicate",
+            args([turn, ("count", count.into()), ("fill", fill.into())]),
+        );
+        edit.object(&edit.state.picked[0]).unwrap().transform().rotation.turn()
+    };
+    let (once, shared) = (turns(1, false), turns(3, true));
+    assert!(
+        (0..9).all(|i| (once[i / 3][i % 3] - shared[i / 3][i % 3]).abs() < 1e-9),
+        "{shared:?}"
+    );
+    // along axes that turn with each copy, four times a quarter comes back to the original
+    let mut edit = Edit::new(start.clone());
+    let way = [("by", [1.0, 0.0, 0.0].into()), ("turn", [0.0, 0.0, 90.0].into())];
+    let [by, turn] = way;
+    go(
+        &mut edit,
+        "duplicate",
+        args([by, turn, ("orientation", "LOCAL".into()), ("count", 4i64.into())]),
+    );
+    let scene = &edit.state.scene;
+    let round: Vec<Matrix> = scene
+        .objects()
+        .in_order()
+        .iter()
+        .map(|(id, _)| world(scene, id))
+        .collect();
+    let steps: Vec<f64> = round.windows(2).map(|two| far(two[0].at, two[1].at)).collect();
+    assert!(steps.iter().all(|s| (s - 1.0).abs() < 1e-9), "{steps:?}");
+    assert!(far(round[0].at, round[4].at) < 1e-9, "{round:?}");
     // no size and no picture without one
     let why = refused(&mut edit, "duplicate", args([("grow", [0.0; 3].into())]));
     assert!(why.contains("flat"), "{why}");

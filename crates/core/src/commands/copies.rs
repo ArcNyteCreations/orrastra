@@ -173,21 +173,36 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
         grow = grow.map(|x| x.powf(1.0 / count as f64));
     }
     let (about, axes) = (args.0.get("about").and_then(Value::numbers::<3>), places::axes_of(args));
-    let one = turned(turn);
     let single = turn.iter().filter(|x| **x != 0.0).count() < 2;
+    let mut one = turned(turn);
+    if fill && !single {
+        // a turn about several axes isn't shared out by sharing its numbers
+        let whole = Matrix {
+            turn: turned(args.three("turn")),
+            at: [0.0; 3],
+        };
+        one = share(&whole, count)
+            .ok_or_else(|| anyhow!("This turn can't be shared out"))?
+            .turn;
+    }
     let stood: HashMap<Name, (V3, Turn)> = all
         .iter()
         .map(|id| (id.clone(), (edit.frame_of(id).at, places::own_axes(edit, id))))
         .collect();
     let mut before: HashMap<Name, Name> = all.iter().map(|id| (id.clone(), id.clone())).collect();
     let mut held = 0;
+    // along axes that turn with each copy the way bends: what each step adds, seen from the copy it leads to
+    let bends = !fill && args.text("orientation") == "LOCAL" && about.is_none() && turn != [0.0; 3];
+    let (back, mut bent) = (flipped(&one), [0.0; 3]);
     for k in 1..=count {
+        bent = plus(way(&back, bent), by);
         let copies = copy_all(edit, &all, linked)?;
         let ids: Vec<Name> = all.iter().map(|id| copies[id].clone()).collect();
         let far = Args(
             args.0
                 .iter()
                 .map(|(name, value)| match &**name {
+                    "by" if bends => (name.clone(), bent.into()),
                     "by" => (name.clone(), by.map(|x| x * k as f64).into()),
                     _ => (name.clone(), value.clone()),
                 })
@@ -328,6 +343,11 @@ fn repeat(edit: &mut Edit, args: &Args) -> Result<()> {
             linked: last.linked,
         }));
     }
+    edit.say_done(match (count, between) {
+        (1, false) => "One more copy, in the step of the last one".into(),
+        (_, false) => format!("{count} more copies, each in the step of the last one"),
+        (_, true) => format!("{count} more between the original and the copy"),
+    });
     places::say_held(edit, held);
     Ok(())
 }

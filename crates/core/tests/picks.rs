@@ -717,6 +717,14 @@ app.select_all()
     let before: Vec<_> = spots.iter().map(|p| filled(*p)).collect();
     let many = before.iter().sum::<usize>();
     assert!(many > 50, "{many}: {:?}", desk.python().log());
+    // what changed while it was looked through isn't cut by what was found before
+    desk.run("separate_loose", []);
+    desk.run("add_empty", []);
+    done(&desk);
+    let refused = |m: &orrastra_core::Notice| m.text.contains("changed meanwhile");
+    assert!(desk.messages().iter().any(refused), "{:?}", desk.messages());
+    desk.run("undo", []);
+    desk.run("select_all", []);
     desk.run("separate_loose", []);
     done(&desk);
     let labels = |desk: &Desk| {

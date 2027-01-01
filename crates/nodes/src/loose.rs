@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, ensure};
 use orrastra_field::{Gauge, Mesher, Shape, cross, dot, long, scale, sub};
 use orrastra_geometry::Bench;
-use orrastra_scene::{Rotation, Turn, standing};
+use orrastra_scene::{Rotation, STILL, Turn, standing};
 
 type P3 = [f64; 3];
 
@@ -19,15 +19,30 @@ pub struct Room {
     pub rotation: P3,
 }
 
-/// One piece, in the space of its shape: it is what of the shape is in `within`, but for what is in `without`.
+/// The space around one piece, in that of its shape: what is in `within`, but for what is in `without`.
 #[derive(Clone, Debug)]
 pub struct Loose {
     pub within: Room,
     pub without: Vec<Room>,
 }
 
-/// Cells along the longest side of a shape that is looked through. What is nearer than one of them counts as one piece.
-const CELLS: u32 = 200;
+/// What a shape falls into.
+#[derive(Clone, Debug)]
+pub struct Pieces {
+    /// The spaces of all pieces but the largest. No two share a spot, and what of the shape is in none of them is the largest piece, so
+    /// that nothing is ever lost.
+    pub beside: Vec<Loose>,
+    /// So many more are there that others reach around, so that no flat cut parts them: these stay with those.
+    pub caught: usize,
+    /// So many bits were too thin to tell which hang together. They stay with the largest.
+    pub thin: usize,
+    /// As thin as that, in the shape's own meters.
+    pub thinnest: f64,
+}
+
+/// Cells along the longest side of a shape that is looked through, and where that shows thin things, the second time. What is nearer
+/// than a cell counts as one piece.
+const CELLS: [u32; 2] = [200, 800];
 /// Each piece becomes an object with a shape of its own.
 const MOST: usize = 200;
 
@@ -43,24 +58,56 @@ struct Piece {
     ends: [P3; 2],
     ways: Vec<P3>,
     volume: f64,
+    skin: f64,
 }
 
-/// The pieces of a shape, the largest first. The second number is how many more there are that others reach around, so that no flat
-/// cut parts them: these stay with those.
-pub fn loose(shape: &Arc<Shape>, bench: &Bench) -> Result<(Vec<Loose>, usize)> {
+impl Piece {
+    /// The cells can miss parts of something this thin, and then it seems to be in bits. A plate is as thick as this says, a bar
+    /// twice as thick.
+    fn is_thin(&self, cell: f64) -> bool {
+        2.0 * self.volume < 0.9 * cell * self.skin
+    }
+}
+
+/// The pieces of a shape.
+pub fn loose(shape: &Arc<Shape>, bench: &Bench) -> Result<Pieces> {
     let gauge = Arc::new(Gauge::new(shape));
     ensure!(!gauge.is_endless(), "it goes on without an end");
     let [low, high] = gauge.whole();
     ensure!((0..3).all(|k| low[k] <= high[k]), "there is nothing in it");
-    let cell = sub(high, low).into_iter().fold(0.0, f64::max) / f64::from(CELLS);
-    let mesher = Mesher::new([low.map(|x| x - 1.7 * cell), high.map(|x| x + 2.0 * cell)], CELLS)?;
+    let longest = sub(high, low).into_iter().fold(0.0, f64::max);
+    let mut cell = longest / f64::from(CELLS[0]);
+    let mut pieces = found(&gauge, [low, high], CELLS[0], bench)?;
+    if pieces.iter().any(|p| p.is_thin(cell)) {
+        cell = longest / f64::from(CELLS[1]);
+        pieces = found(&gauge, [low, high], CELLS[1], bench)?;
+    }
+    let (thin, pieces): (Vec<Piece>, Vec<Piece>) = pieces.into_iter().partition(|p| p.is_thin(cell));
+    ensure!(
+        !pieces.is_empty(),
+        "all of it is thinner than {:.3} m, too thin for its size to tell what hangs together",
+        2.0 * cell
+    );
+    let (beside, caught) = spaces(pieces, &thin, [low, high], cell, bench)?;
+    Ok(Pieces {
+        beside,
+        caught,
+        thin: thin.len(),
+        thinnest: 2.0 * cell,
+    })
+}
+
+/// What hangs together on a mesh of so many cells, the largest first.
+fn found(gauge: &Arc<Gauge>, [low, high]: [P3; 2], cells: u32, bench: &Bench) -> Result<Vec<Piece>> {
+    let cell = sub(high, low).into_iter().fold(0.0, f64::max) / f64::from(cells);
+    let around = [low.map(|x| x - 1.7 * cell), high.map(|x| x + 2.0 * cell)];
+    let (mesher, gauge) = (Mesher::new(around, cells)?, gauge.clone());
     let made = bench.job.share(mesher.pieces(), move |i| {
         let mut probe = gauge.probe();
         let piece = mesher.piece(i, &mut probe);
         probe.check()?;
         Ok(piece)
     });
-    let mesher = Mesher::new([low.map(|x| x - 1.7 * cell), high.map(|x| x + 2.0 * cell)], CELLS)?;
     let mesh = mesher.join(made?, true);
     // what hangs together, by its points
     let mut heads: Vec<u32> = (0..mesh.place.len() as u32).collect();
@@ -87,6 +134,7 @@ pub fn loose(shape: &Arc<Shape>, bench: &Bench) -> Result<(Vec<Loose>, usize)> {
                 ends: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
                 ways: vec![],
                 volume: 0.0,
+                skin: 0.0,
             };
             (piece, HashMap::new())
         };
@@ -103,6 +151,7 @@ pub fn loose(shape: &Arc<Shape>, bench: &Bench) -> Result<(Vec<Loose>, usize)> {
             continue;
         };
         piece.volume += dot(a, cross(b, c)) / 6.0;
+        piece.skin += much / 2.0;
         if much > 1e-3 * cell * cell {
             let way = scale(out, 1.0 / much);
             let same = seen.entry(way.map(|x| (x * 60.0).round() as i8)).or_insert((0.0, way));
@@ -122,6 +171,17 @@ pub fn loose(shape: &Arc<Shape>, bench: &Bench) -> Result<(Vec<Loose>, usize)> {
         })
         .collect();
     pieces.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+    Ok(pieces)
+}
+
+/// The spaces of all pieces but the first, and how many stay with another. None of them cuts through what is thin.
+fn spaces(
+    mut pieces: Vec<Piece>,
+    thin: &[Piece],
+    [low, high]: [P3; 2],
+    cell: f64,
+    bench: &Bench,
+) -> Result<(Vec<Loose>, usize)> {
     ensure!(
         pieces.len() <= MOST,
         "it is in {} pieces, and no more than {MOST} can become objects at once",
@@ -157,31 +217,35 @@ pub fn loose(shape: &Arc<Shape>, bench: &Bench) -> Result<(Vec<Loose>, usize)> {
             let [least, most] = other.ends;
             (0..3).all(|k| least[k] - cell <= high[k] && most[k] + cell >= low[k])
         };
-        let mut others: Vec<&Piece> = pieces
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| *j != i)
-            .map(|p| p.1)
-            .collect();
-        others.retain(|other| reaches(other));
         let mut without = vec![];
-        while let Some(other) = others.first() {
-            let Some((way, at)) = apart(piece, other) else { break };
-            // a box that begins at the plane between them, and goes on past all there is
-            let Some(turn): Option<Turn> = standing(way, None) else {
-                break;
-            };
+        // a box that begins at the plane between them, and goes on past all there is
+        let mut beyond = |way: P3, at: f64| {
+            let turn: Turn = standing(way, None).unwrap_or(STILL);
             let middle = (0..3).map(|k| (low[k] + high[k]) / 2.0 * way[k]).sum::<f64>();
             without.push(Room {
                 center: std::array::from_fn(|k| (low[k] + high[k]) / 2.0 + way[k] * (at - middle + whole / 2.0)),
                 size: [whole; 3],
                 rotation: Rotation::of(&turn),
             });
-            others.retain(|other| other.spots.iter().any(|p| dot(*p, way) < at));
+        };
+        // two that are near have the same plane between them, whichever is asked, so their spaces never share a spot
+        for (j, _) in pieces.iter().enumerate().filter(|(j, other)| *j != i && reaches(other)) {
+            match (j < i, apart(&pieces[i.min(j)], &pieces[i.max(j)])) {
+                (_, None) => {}
+                (false, Some((way, at))) => beyond(way, at),
+                (true, Some((way, at))) => beyond(way.map(|x| -x), -at),
+            }
+        }
+        let mut others: Vec<&Piece> = thin.iter().filter(|other| reaches(other)).collect();
+        while let Some(other) = others.pop() {
+            if let Some((way, at)) = apart(piece, other) {
+                beyond(way, at);
+                others.retain(|other| other.spots.iter().any(|p| dot(*p, way) < at));
+            }
         }
         Loose { within, without }
     };
-    let made = pieces.iter().enumerate().map(rooms).collect();
+    let made = pieces.iter().enumerate().skip(1).map(rooms).collect();
     Ok((made, caught))
 }
 
