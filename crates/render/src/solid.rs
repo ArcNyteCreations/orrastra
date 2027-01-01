@@ -105,6 +105,8 @@ pub struct Looks {
     pub sides: bool,
     pub cavity: Option<Cavity>,
     pub shine: Shine,
+    /// Dark lines along edges and around the faces of meshes, which cover so much of what is under them, from 0 to 1.
+    pub wires: Option<f32>,
     /// The grid stands behind everything instead of lying on the ground.
     pub side: bool,
     /// From one strong line of the grid to the next, in meters.
@@ -123,7 +125,7 @@ impl Looks {
         Arc::ptr_eq(&self.tints, &o.tints)
             && (self.clear, self.grid, self.axes, self.side, self.major) == (o.clear, o.grid, o.axes, o.side, o.major)
             && (self.stripes, self.sides, self.tones, self.cavity) == (o.stripes, o.sides, o.tones, o.cavity)
-            && self.shine == o.shine
+            && (self.shine, self.wires) == (o.shine, o.wires)
     }
 }
 
@@ -142,6 +144,7 @@ struct Told {
     rows: u32,
     again: u32,
     look: u64,
+    faces: u64,
 }
 
 /// `Look` in shaders/studio.slang.
@@ -185,6 +188,10 @@ struct LookOnCard {
     lamps_back: [f32; 3],
     ball_side: u32,
     ball: u64,
+    shapes: u64,
+    faces: u64,
+    wires: f32,
+    wires_wide: u32,
 }
 
 /// A subject where a pane can see it.
@@ -206,6 +213,8 @@ pub struct Pane {
     /// See [`Looks::tints`].
     tints: Option<(Arc<[u32]>, Buffer)>,
     ball: Option<(&'static MatCap, Buffer)>,
+    /// For [`Looks::wires`], which triangle each pixel sees.
+    faces: Option<Buffer>,
     begins: Buffer,
     color: Image,
     /// The light of all pictures of a view at rest together, each taken a part of a pixel beside the others.
@@ -232,6 +241,7 @@ impl Pane {
             marked: None,
             tints: None,
             ball: None,
+            faces: None,
             begins: Buffer::new(card, many(w.div_ceil(SIDE), h.div_ceil(SIDE), 4), Memory::Card)?,
             color: Image::new(card, size, Format::Color)?,
             mean: None,
@@ -253,8 +263,20 @@ impl Pane {
         let behind = self.behind.as_ref().map_or(0, Buffer::bytes);
         let mean = self.mean.as_ref().map_or(0, Image::bytes);
         let tints = self.tints.as_ref().map_or(0, |t| t.1.bytes());
-        let ball = self.ball.as_ref().map_or(0, |b| b.1.bytes());
+        let ball = self.ball.as_ref().map_or(0, |b| b.1.bytes()) + self.faces.as_ref().map_or(0, Buffer::bytes);
         self.seen.bytes() + behind + self.begins.bytes() + self.color.bytes() + mean + tints + ball
+    }
+
+    /// Before it sees: whether its picture will have [`Looks::wires`].
+    pub(crate) fn has_wires(&mut self, on: bool) -> Result<()> {
+        if on && self.faces.is_none() {
+            let [w, h] = self.size.map(u64::from);
+            self.faces = Some(Buffer::new(&self.card, w * h * 8, Memory::Card)?);
+        }
+        if !on {
+            self.faces = None;
+        }
+        Ok(())
     }
 
     /// What it saw last, row by row. Waits for the card.
@@ -294,6 +316,15 @@ enum Way<'a> {
     Through(&'a LookOnCard),
 }
 
+/// The program in there, made when it is wanted for the first time.
+fn one_of<'a>(there: &'a OnceLock<Compute>, card: &Arc<Card>, code: Code, name: &'static str) -> Result<&'a Compute> {
+    if let Some(made) = there.get() {
+        return Ok(made);
+    }
+    let made = Compute::new(card, code, name)?;
+    Ok(there.get_or_init(|| made))
+}
+
 fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
     let mut work = begun_beside(turns, load)?;
     let fresh = Buffer::of(work.card(), all)?;
@@ -326,6 +357,7 @@ pub(crate) struct Solid {
     paint: Compute,
     /// Made when someone wants it for the first time.
     cavity: OnceLock<Compute>,
+    wires: OnceLock<Compute>,
     finish: Compute,
     /// Rays that go on, from one to the other and back.
     left: [Buffer; 2],
@@ -347,6 +379,7 @@ impl Solid {
             through: Each::default(),
             paint,
             cavity: OnceLock::new(),
+            wires: OnceLock::new(),
             finish,
             left: [list()?, list()?],
             empty: Buffer::of(card, &[0u32, 1, 1, 0])?,
@@ -405,6 +438,10 @@ impl Solid {
             begins: pane.begins.address(),
             size: pane.size,
             shift: aim.shift,
+            faces: match way {
+                Way::Seen => pane.faces.as_ref().map_or(0, Buffer::address),
+                _ => 0,
+            },
             ..Told::default()
         };
         // no material is asked here
@@ -544,14 +581,20 @@ impl Solid {
         if pane.many > 0 && pane.mean.is_none() {
             pane.mean = Some(Image::new(&pane.card, pane.size, Format::Light)?);
         }
-        let look = self.look(turns, load, aim, looks, pane)?;
+        let mut look = self.look(turns, load, aim, looks, pane)?;
         let cavity = looks.cavity.filter(|_| looks.clear.is_none());
-        let cavity = cavity.map(|_| self.cavity(&pane.card)).transpose()?;
+        let cavity = cavity.map(|_| one_of(&self.cavity, &pane.card, orrastra_gpu::code!("look"), "cavity"));
+        let wires = looks.wires.filter(|_| pane.faces.is_some());
+        let wires = wires.map(|_| one_of(&self.wires, &pane.card, orrastra_gpu::code!("wires"), "wires"));
+        let (cavity, wires) = (cavity.transpose()?, wires.transpose()?);
         if looks.clear.is_some() {
             let there = pane.there.as_ref().context("nothing was seen yet")?;
             self.follow(turns, load, &there.there, aim, pane, Way::Through(&look))?;
         }
         let mut work = begun_beside(turns, load)?;
+        if let Some(there) = pane.there.as_ref().filter(|_| wires.is_some()) {
+            look.shapes = work.put(&[there.there.told.shapes])?;
+        }
         let told = work.put(&[look])?;
         let [w, h] = pane.size.map(|s| s.div_ceil(8));
         work.part("look");
@@ -561,16 +604,11 @@ impl Solid {
         if let Some(cavity) = cavity {
             work.compute(cavity, &[told], [w, h, 1]);
         }
+        if let Some(wires) = wires {
+            work.compute(wires, &[told], [w, h, 1]);
+        }
         self.end(&mut work, look, pane, into)?;
         work.send()
-    }
-
-    fn cavity(&self, card: &Arc<Card>) -> Result<&Compute> {
-        if let Some(made) = self.cavity.get() {
-            return Ok(made);
-        }
-        let made = Compute::new(card, orrastra_gpu::code!("look"), "cavity")?;
-        Ok(self.cavity.get_or_init(|| made))
     }
 
     /// Only the line around what a click would pick is another one than in the last picture.
@@ -720,6 +758,10 @@ impl Solid {
             lamps_back,
             ball_side: matcap::SIDE as u32,
             ball: pane.ball.as_ref().map_or(0, |b| b.1.address()),
+            shapes: 0,
+            faces: pane.faces.as_ref().map_or(0, Buffer::address),
+            wires: looks.wires.unwrap_or(0.0),
+            wires_wide: if pane.size[1] > 1500 { 2 } else { 1 },
         })
     }
 }

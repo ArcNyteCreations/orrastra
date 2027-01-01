@@ -181,6 +181,7 @@ pub fn seen(parts: &Parts, camera: &Camera) -> Shown {
         by_material: false,
         cavity: None,
         shine: Default::default(),
+        wires: None,
         grid: false,
         axes: false,
         xray: None,

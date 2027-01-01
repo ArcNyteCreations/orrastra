@@ -252,6 +252,15 @@ public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float f
 
 // The place where a ray met one of them: what Touched in forms.slang holds.
 // `part`: how much each corner counts.
+// Where the corners of a triangle are in the world, from the middle of its thing.
+public void corners_of(Shapes* s, uint thing, uint triangle, out float3 p[3])
+{
+    Thing t = s.things[thing];
+    Plain* m = (Plain*)s.forms[t.form].data;
+    Out o = outward(t);
+    for (uint k = 0; k < 3; k++) p[k] = by(o, m.points[m.corners[3 * triangle + k]].at);
+}
+
 public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off, out float3 part)
 {
     Thing t = thing_at(s, met.thing, a.time);

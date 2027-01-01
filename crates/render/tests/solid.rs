@@ -14,8 +14,8 @@ use orrastra_field::{Gauge, Shape, ShapeKind};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
 use orrastra_render::{
-    Cavity, Given, Lamp, LampKind, Limits, Looks, MATCAPS, Material, Pane, Part, Plainly, Projection, Renderer, Seen,
-    Shine, Subject, Thing, Tracer, View, Wanted,
+    Cavity, Given, Kind, Lamp, LampKind, Limits, Looks, MATCAPS, Material, Pane, Part, Plainly, Projection, Renderer,
+    Seen, Shine, Subject, Thing, Tracer, View, Wanted,
 };
 
 use exact::Exact;
@@ -502,5 +502,71 @@ fn light_is_what_was_chosen() {
     );
     assert!(!alike(&before, &seen(studio(0.0, true), 1.5)), "they stay");
     assert!(alike(&before, &seen(studio(1.5, true), 1.5)), "turned after the eye");
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Wires go along the edges of a recipe and of each face of a mesh, and nowhere else: not across a square made of two triangles, and not
+/// along the round side of something small.
+#[test]
+fn wires_follow_edges() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let mut seen = |subject: &Arc<Subject>, view: View| {
+        let mut looks = Looks {
+            wires: Some(1.0),
+            ..Looks::default()
+        };
+        let with = plain(&mut tracer, &card, subject, view, looks.clone(), false);
+        looks.wires = None;
+        let without = plain(&mut tracer, &card, subject, view, looks, false);
+        let darker = with.chunks(4).zip(without.chunks(4)).map(|(a, b)| a[0] + 40 < b[0]);
+        darker.collect::<Vec<_>>()
+    };
+    let mut above = look([0.0, -0.001, 5.0], [0.0; 3], 0.0);
+    above.kind = Projection::Flat { half: 1.0, before: 0.0 };
+    let many = |dark: &[bool], x: std::ops::Range<usize>, y: std::ops::Range<usize>| {
+        y.flat_map(|y| x.clone().map(move |x| y * 300 + x))
+            .filter(|i| dark[*i])
+            .count()
+    };
+    // a plate of 4 by 4 squares, 0.4 m each: 40 pixels
+    let at = |i: u32| (i as f32 - 2.0) * 160.0;
+    let points: Vec<_> = (0..25).map(|i| ([at(i % 5), at(i / 5), 0.0], None)).collect();
+    let squares = (0..16).flat_map(|i| {
+        let a = i / 4 * 5 + i % 4;
+        [[a, a + 1, a + 6], [a, a + 6, a + 5]]
+    });
+    let squares: Vec<_> = squares.collect();
+    let plate = Subject {
+        forms: vec![Arc::new(trials::plain(Kind::Triangles, &points, &squares).unwrap())],
+        things: vec![Thing {
+            form: 0,
+            place: upright([0.0; 3], 1.0 / 400.0),
+            material: 0,
+            id: 0,
+            object: 0,
+        }],
+        materials: vec![Material::plain([1.0; 3])],
+        ..Default::default()
+    };
+    let dark = seen(&Arc::new(plate), above);
+    // inside of a square, which the line between its triangles crosses, and over the line to the next
+    assert_eq!(many(&dark, 155..185, 65..95), 0);
+    assert!(many(&dark, 185..195, 65..95) >= 30);
+    // a round pin, 0.2 m wide and seen from the side, on a block
+    let pin = trials::put(
+        trials::hole(0.1, 0.5),
+        [0.0, 0.0, 0.5],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    );
+    let block = trials::block([0.8, 0.8, 0.5]);
+    let places = [(0, upright([0.0; 3], 1.0)), (1, upright([0.0, 0.0, -0.5], 1.0))];
+    let subject = Arc::new(trials::subject(&[pin, block], &places, DAY));
+    let mut beside = look([0.0, -5.0, 2.0], [0.0; 3], 0.0);
+    beside.kind = Projection::Flat { half: 1.0, before: 0.0 };
+    let dark = seen(&subject, beside);
+    assert_eq!(many(&dark, 143..157, 40..80), 0, "along its side");
+    assert!(many(&dark, 90..210, 100..200) > 100, "the edges of the block");
     assert_eq!(card.mistakes(), 0);
 }

@@ -21,6 +21,7 @@ fn counts(look: &SolidLook, shading: Shading, id: &str) -> bool {
         "matcap" | "flip" => look.has("light", "matcap"),
         "cavity_kind" | "ridge" | "valley" => look.is("cavity"),
         "reach" => look.is("cavity") && !look.has("cavity_kind", "screen"),
+        "wires_opacity" => look.is("wires"),
         _ => true,
     }
 }

@@ -134,6 +134,7 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_sides" => view.sides,
         "toggle_xray" => view.xray,
         "toggle_cavity" => view.solid.is("cavity"),
+        "toggle_wires" => view.solid.is("wires"),
         "flip_matcap" => view.solid.is("flip"),
         "color_by_random" | "color_by_material" => {
             view.shading == Shading::Color && view.solid.has("color_by", id.trim_start_matches("color_by_"))

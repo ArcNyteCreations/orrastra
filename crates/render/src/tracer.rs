@@ -624,6 +624,7 @@ impl Tracer {
     /// the one with this number, from 0 on, of those whose mean is shown.
     pub fn plain(&mut self, pane: &mut Pane, plainly: &Plainly, number: Option<u32>, into: &Image) -> Result<()> {
         let Plainly { subject, view, looks } = plainly;
+        pane.has_wires(looks.wires.is_some())?;
         self.see(pane, subject, view, number)?;
         self.see_marked(pane, view, looks, number)?;
         let aim = self.aim(view, pane.size(), number);

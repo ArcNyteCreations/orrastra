@@ -32,6 +32,7 @@ struct Told
     uint2 size; float2 shift;
     uint rows, again;                        // `again`: only the pixels that the list had no room for
     Look* look;
+    uint2* faces;                            // see `Look.faces`. 0: nobody wants them
 };
 [[vk::push_constant]] Told told;
 
@@ -59,6 +60,10 @@ void keep(uint2 at, Asked a, Met met)
     if (met.thing != NONE)
         s = { met.far, pack_way16(touched(&told.subject.shapes, a, met).up), told.subject.shapes.things[met.thing].id, step_of(met) };
     told.seen[at.y * told.size.x + at.x] = s;
+    if (told.faces == nullptr) return;
+    Shapes* all_ = &told.subject.shapes;
+    bool has = met.thing != NONE && all_.forms[all_.things[met.thing].form].kind == TRIANGLES;
+    told.faces[at.y * told.size.x + at.x] = has ? uint2(met.thing, met.box) : uint2(NONE);
 }
 
 // In place of a thing: no room was left in the list, and this pixel is asked once more after it.

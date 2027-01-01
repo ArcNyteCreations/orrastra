@@ -29,18 +29,6 @@ void paint(uint2 at : SV_DispatchThreadID)
     pictures[v.color][at] = color;
 }
 
-// Where a pixel sees something, from the eye.
-struct Place { float3 at, up; bool there; };
-
-Place place(Look* v, int2 at)
-{
-    at = clamp(at, int2(0), int2(v.size) - 1);
-    Seen s = v.seen[at.y * int(v.size.x) + at.x];
-    Ray r = ray(v, float2(at) + 0.5 + v.shift);
-    float3 up = unpack_way16(s.facing);
-    return { r.from + r.way * s.far, dot(up, r.way) > 0.0 ? -up : up, s.id != NONE && (s.step & WIRE) == 0 };
-}
-
 // How much a surface turns from one side of a pixel to the other: above 0 along an edge that stands out, below along a corner. What lies
 // behind something else is another surface, however near it is in the picture.
 float turning(Look* v, int2 at, float pixel)
