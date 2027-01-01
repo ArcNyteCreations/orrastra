@@ -153,7 +153,7 @@ impl Weighed {
 }
 
 /// Four digits are more than a shape and a table of densities know.
-fn in_kilos(weight: Weight) -> String {
+pub(crate) fn in_kilos(weight: Weight) -> String {
     let four = |x: f64| -> f64 { format!("{x:.3e}").parse().unwrap_or(x) };
     let about = if weight.about { "about " } else { "" };
     let said = match four(weight.kilos) {

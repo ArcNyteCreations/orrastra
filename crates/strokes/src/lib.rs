@@ -13,4 +13,4 @@ mod stroke;
 pub use brush::{Brush, CURVES, Curve, brush_settings};
 pub use dabs::Dab;
 pub use laying::{Laying, Sample, Surface, Touch};
-pub use stroke::{Eye, Point, Stroke, Symmetry};
+pub use stroke::{Eye, Point, Stroke, Symmetry, has_size};

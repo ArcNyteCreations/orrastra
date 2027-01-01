@@ -332,13 +332,13 @@ impl Stroke {
     }
 }
 
-/// Whether there is a way back from it that all dabs can go, whichever way they are turned. A shape that is flatter than a
-/// billionth of its length has none.
-fn has_size(world: &Turn) -> bool {
+/// Whether there is a way back from it that all dabs can go, whichever way they are turned. Something 1,000 times as long as
+/// thick is fine, and so is a wire of 100,000 times. Ask before a stroke begins: one on something flatter can't be read again.
+pub fn has_size(world: &Turn) -> bool {
     let longest = lengths(world).into_iter().fold(0.0, f64::max);
     world.iter().flatten().all(|x| x.is_finite())
         && (1e-9..=1e9).contains(&longest)
-        && volume(world).abs() > 1e-9 * longest.powi(3)
+        && volume(world).abs() > 1e-11 * longest.powi(3)
 }
 
 /// More copies than this round an axis are a mistake.

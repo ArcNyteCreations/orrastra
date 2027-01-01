@@ -18,7 +18,8 @@ use winit::window::{CursorIcon, Window, WindowAttributes};
 use crate::hands::Hands;
 use crate::outside::Clipboard;
 use crate::play::Player;
-use crate::{What, lost, outside, registry};
+use crate::screen::Eyedropper;
+use crate::{What, lost, outside, registry, screen};
 
 /// A 4K screen.
 const TARGET: PhysicalSize<u32> = PhysicalSize::new(3840, 2160);
@@ -53,6 +54,8 @@ pub struct Open {
     painter: Option<Painter<Picture>>,
     access: accesskit_winit::Adapter,
     pub hands: Hands,
+    /// While a color is taken from the screen.
+    eyedropper: Option<Eyedropper>,
     /// Something happened that the last picture does not show.
     pub stale: bool,
     /// More than the mouse moved: other windows may have to show something else too.
@@ -183,6 +186,7 @@ impl Open {
             painter: None,
             access,
             hands: Hands::default(),
+            eyedropper: None,
             stale: true,
             acts: false,
             again: None,
@@ -276,6 +280,9 @@ impl Open {
             let (at, size) = (LogicalPosition::new(r[0], r[1]), LogicalSize::new(r[2], r[3]));
             self.window.set_ime_cursor_area(at, size);
         }
+        if asks.eyedropper != self.eyedropper.is_some() {
+            self.eyedropper = asks.eyedropper.then(Eyedropper::new).flatten();
+        }
         self.hands.endless(asks.endless);
         self.hands.go_round(&self.window, self.scale);
         if self.cursor != asks.cursor {
@@ -328,7 +335,9 @@ impl Open {
             self.moved(all);
         }
         loop {
-            let input = self.hands.input([size.width, size.height], scale, time);
+            let mut input = self.hands.input([size.width, size.height], scale, time);
+            input.under = self.eyedropper.as_ref().and_then(Eyedropper::look);
+            all.inside.ui_of(self.number).sees_screen = screen::SEEN;
             let (picture, tree) = all.inside.picture_in(self.number, input);
             let asks = &mut all.inside.ui_of(self.number).asks;
             let (copies, pastes) = (asks.copy.take(), std::mem::take(&mut asks.paste));

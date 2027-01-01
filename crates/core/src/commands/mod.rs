@@ -4,6 +4,7 @@
 
 mod bring;
 pub(crate) mod cameras;
+mod checks;
 mod collections;
 mod constraints;
 pub(crate) mod copies;
@@ -677,6 +678,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         simulations::list(),
         renders::list(),
         rulers::list(),
+        checks::list(),
         scripts::list(),
         help::list(),
     ]

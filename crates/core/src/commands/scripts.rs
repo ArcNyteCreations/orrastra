@@ -507,10 +507,12 @@ pub(crate) fn takes(input: &Setting) -> String {
         Kind::Color(_) => "red, green and blue, where 1 is white".into(),
         Kind::Parts => "points, edges and faces, as app.get_parts() gives them".into(),
         Kind::Object => "an object, by its id or its name".into(),
+        Kind::Strokes => "strokes of brushes, by their ids".into(),
+        Kind::Made => "nothing: Orrastra writes it".into(),
         Kind::Switch => "True or False".into(),
         Kind::Switches => "3 times True or False".into(),
         Kind::Choice(all) => all.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(" or "),
-        Kind::Text => String::new(),
+        Kind::Text | Kind::Drawn(_) => String::new(),
     };
     let unit = Some(&input.unit).filter(|u| !u.is_empty()).map(|u| format!(" in {u}"));
     let mut line = format!("  {}: {takes}{}", input.id, unit.unwrap_or_default());

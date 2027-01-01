@@ -346,12 +346,13 @@ impl Inside {
         }
     }
 
-    /// For another use: what was found for the last one says nothing.
+    /// For another use: what was found for the last one says nothing. What a person has clicked stays: a tool can run between two clicks.
     pub(crate) fn forget_snaps(&mut self) {
-        let (placing, laying) = (self.snaps.placing.take(), self.snaps.laying.take());
+        let old = std::mem::take(&mut self.snaps);
         self.snaps = Snaps {
-            placing,
-            laying,
+            placing: old.placing,
+            laying: old.laying,
+            side: old.side,
             ..Snaps::default()
         };
     }
@@ -454,8 +455,9 @@ impl Inside {
                 return true;
             }
         }
-        // what lies there after that would be under the pointer itself
-        if fresh && what != Placed::OtherSide || !holds {
+        // what stands there after that would be under the pointer itself
+        let waits = matches!(what, Placed::OtherSide | Placed::New(_));
+        if fresh && !waits || !holds {
             self.put(&placing, landing, &spot);
         }
         if holds {

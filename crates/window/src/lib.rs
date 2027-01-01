@@ -9,7 +9,9 @@ mod bars;
 mod cameras;
 mod cutting;
 mod dragging;
+mod drawn;
 pub mod drops;
+mod faults;
 mod files;
 mod form;
 mod gizmo;
@@ -25,6 +27,7 @@ mod messages;
 mod mirror;
 mod navigate;
 mod nodes;
+mod numbers;
 mod overlays;
 mod panels;
 mod pen;
@@ -233,6 +236,7 @@ struct Inside {
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
+    faults: faults::Faults,
     cutter: cutting::Cutter,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
@@ -273,6 +277,8 @@ struct Inside {
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
+    /// Those of what is picked, for Statistics.
+    numbers: Worked<numbers::Numbers>,
     /// The objects a field that takes one offers, for a version and a query.
     named: Worked<Named>,
     named_for: (u64, (u64, String)),
@@ -302,6 +308,8 @@ struct Inside {
     ai: ai::Page,
     /// The add-on that is shown.
     addon: Option<Name>,
+    /// The ramp in the settings, as it looks.
+    shown_ramp: drawn::ShownRamp,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     recover: recover::Recover,
@@ -578,6 +586,7 @@ impl Window {
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
+                faults: faults::Faults::default(),
                 cutter: Default::default(),
                 gizmo: gizmo::Gizmo::default(),
                 added: BTreeMap::new(),
@@ -617,6 +626,7 @@ impl Window {
                 units: now.scene.units(),
                 same: Worked::default(),
                 weighed: Worked::default(),
+                numbers: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
                 named_for: (0, (0, String::new())),
@@ -639,6 +649,7 @@ impl Window {
                 scripting: Default::default(),
                 ai: ai::Page::new(&desk),
                 addon: None,
+                shown_ramp: drawn::ShownRamp::default(),
                 leaving: None,
                 sight: sight::Sight::default(),
                 seen: vec![],
@@ -959,6 +970,9 @@ impl Window {
         }
         inside.window = window;
         let views = inside.show(ui);
+        if let Some((color, on)) = ui.asks.swatch.take() {
+            inside.desk.prefer([Preferences::keep_swatch(color, on)]);
+        }
         let (thumbnails, wanted) = inside.recover.thumbnails(!views.is_empty());
         let (frame, access) = ui.end(&inside.title(window));
         self.forget_windows();
@@ -1011,6 +1025,7 @@ impl Inside {
             self.chosen = chosen;
         }
         ui.tips = self.chosen.is("tooltips");
+        ui.swatches = self.chosen.swatches();
         self.over = None;
         let done = self.desk.done(); // first: what is done meanwhile counts with the next picture
         let now = self.desk.now();

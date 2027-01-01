@@ -8,6 +8,7 @@ import shapes;
 import records;
 import subject;
 import light;
+import lamps;
 import forms;
 import camera;
 import random;
@@ -81,10 +82,11 @@ float out_at(float u)
 static const uint OPEN = 0;      // How much of what is around is open.
 static const uint ROUNDED = 1;   // Which way it would face if its edges were round: the mean of how its own surfaces around face.
 static const uint AHEAD = 2;     // What a ray meets that starts anywhere: which way that faces, toward where it came from, and how far it is.
-static const uint LIT = 3;       // The light of a lamp, or of all (below 0), on a white surface, and how much of it is no shadow.
+static const uint LIT = 3;       // The light of a lamp, or of all (below 0), on a white surface, and how much of it is no shadow. Of suns only by now: lamp 0 is the strongest.
 // Whether a drawn line is here, for what the camera sees itself: rays to all sides, as far as the line is wide, say what is beside it
 // (Choudhury and Parker, 2009). The width is in pixels of a picture 1080 high.
 static const uint LINE = 4;
+static const uint SUNS_MOST = 16; // that LIT asks
 static const uint HITS = 4;      // that one ray of ROUNDED goes through
 
 // What rays from here say. `x` has the numbers of the question. `yes` and `other` are what it is about: in OPEN the inside, and only its own
@@ -138,27 +140,12 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         break;
     }
     case LIT:
-    {
-        if (x[0] > 0.5 || !any(l.sunlight > 0.0)) return 0.0;
+        if (x[0] > 0.5) return 0.0;
         n = { x[1], x[2], x[3] };
-        float2 u = chance_for(h, 0, 1);
-        float less = u.x * l.sun_wide * saturate(x[5]), r = sqrt(less * (2.0 - less));
-        float3 z = l.sun, e = across(z);
-        to = normalize(e * (r * cos(2.0 * PI * u.y)) + cross(z, e) * (r * sin(2.0 * PI * u.y)) + z * (1.0 - less));
-        taken = max(dot(n, to), 0.0);
-        if (yes && taken > 0.0)
-        {
-            float a2 = max(x[4] * x[4] * x[4] * x[4], 1.0e-6), nh = max(dot(n, normalize(to + h.back)), 0.0), low = nh * nh * (a2 - 1.0) + 1.0;
-            taken *= 0.25 * a2 / (low * low);
-        }
-        if (taken <= 0.0 || dot(to, h.faces) <= 0.0) return 0.0;
-        a.from = off_from(h, to);
-        a.way = to;
         a.far = ENDLESS;
         a.any = true;
-        rays = 1;
+        rays = min(l.suns_many, SUNS_MOST);
         break;
-    }
     default:
         if (seen_by == nullptr || h.bounce > 0 || (h.history & PASSES) != 0 || !(x[0] > 0.0)) return 0.0;
         on = on_picture(*seen_by, h.at).xy;
@@ -188,6 +175,23 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
             a.near = 0.0;
             a.far = 2.0 * high;
         }
+        else if (which == LIT)
+        {
+            Lamp* sun = l.lamps + k;
+            if (x[0] >= 0.0 && sun.number != l.sun_number) continue;
+            float2 u = chance_for(h, k, rays);
+            a.way = around(sun.at, u, u.x * sun.half_x * saturate(x[5]));
+            taken = max(dot(n, a.way), 0.0);
+            if (yes && taken > 0.0)
+            {
+                float a2 = max(x[4] * x[4] * x[4] * x[4], 1.0e-6), nh = max(dot(n, normalize(a.way + h.back)), 0.0), low = nh * nh * (a2 - 1.0) + 1.0;
+                taken *= 0.25 * a2 / (low * low);
+            }
+            if (taken <= 0.0 || dot(a.way, h.faces) <= 0.0) continue;
+            to = falls_from(sun) * (taken / PI);
+            sum += to;
+            a.from = off_from(h, a.way);
+        }
         else if (which == LINE)
         {
             // the whole width for its outline, which lies inside of it, and half of it for lines that have both sides
@@ -196,7 +200,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
             if (share <= 0.0) continue;
         }
         Met met;
-        bool there = probe(a, rays == 1 ? GOES_ALONE : GOES, met);
+        bool there = probe(a, rays == 1 || which == LIT ? GOES_ALONE : GOES, met);
         Touched t = {};
         if (there && which != OPEN && which != LIT) t = touched(s, a, met);
         float3 up = dot(t.up, a.way) > 0.0 ? -t.up : t.up;
@@ -218,7 +222,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         case AHEAD:
             if (there) answer = other ? float4(thing.object == h.number ? 1.0 : 0.0) : float4(up, met.far);
             break;
-        case LIT: if (!solid) answer = { l.sunlight * (taken / PI), 1.0 }; break;
+        case LIT: if (!solid) answer.xyz += to; break;
         default:
         {
             bool same = there && (many == 0 ? thing.object == h.number : many == 1 ? thing.material == h.material : all.all[thing.material].group == all.all[h.material].group);
@@ -244,6 +248,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         float3 o = n + sum * ((h.inside ? -1.0 : 1.0) / long_) - h.faces;
         return float4(dot(o, o) > 1.0e-12 ? normalize(o) : n, 0.0);
     }
+    if (which == LIT && any(sum > 0.0)) answer.w = dot(answer.xyz, 1.0) / dot(sum, 1.0);
     return answer;
 }
 

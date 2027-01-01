@@ -392,6 +392,8 @@ pub(crate) struct Packed {
     pub parts: Vec<Packed>,
     pub cost: u64,
     pub group: u32,
+    /// Whether its formulas send rays themselves.
+    pub sends: bool,
 }
 
 impl Material {

@@ -148,17 +148,14 @@ impl Scene {
         piece
     }
 
-    /// What was sculpted in the old app, by name: nodes in this piece, and shapes of their own when it is the whole scene. Their
-    /// data lies in a folder beside the scene and can't come along before there is something to sculpt with.
+    /// What was sculpted in the old app as a shape of its own, by name, when this is the whole scene. Its data lies in a folder
+    /// beside the scene and can't come along. A node has its strokes, which do.
     fn sculpted(&self, piece: &Scene) -> Vec<Name> {
-        let nodes = piece.nodes().in_order().into_iter();
-        let nodes = nodes.filter(|(_, n)| *n.kind == *"sculpt_layer");
-        let mut all: Vec<Name> = nodes.map(|(id, _)| id.clone()).collect();
-        if !piece.objects().is_empty() && piece.objects().len() == self.objects().len() {
-            let shapes = self.top("bricks").and_then(Value::list).unwrap_or_default();
-            all.extend(shapes.iter().filter_map(|b| b.map()?.text("name").cloned()));
+        if piece.objects().is_empty() || piece.objects().len() != self.objects().len() {
+            return vec![];
         }
-        all
+        let shapes = self.top("bricks").and_then(Value::list).unwrap_or_default();
+        shapes.iter().filter_map(|b| b.map()?.text("name").cloned()).collect()
     }
 
     /// What should have come with this piece and could not.

@@ -17,6 +17,7 @@ use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, V3, Value, one_file
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
+use crate::check::Report;
 use crate::commands::drops::{self, FinishedShapes, Landed, Underway};
 use crate::commands::{
     Args, Command, HIDE_OTHERS, Run, command, hidden_as_written, own_commands, pick_by, pick_these, read_hidden,
@@ -595,6 +596,7 @@ pub(crate) struct Shared {
     jobs: Jobs,
     engine: Engine,
     nets: Arc<Nets>,
+    report: Mutex<Option<Arc<Report>>>,
     /// The person has something in hand, and nobody else may change the scene under it.
     held: AtomicBool,
     ai: Ai,
@@ -691,6 +693,7 @@ impl Desk {
                 jobs,
                 engine,
                 nets: Arc::default(),
+                report: Mutex::default(),
                 held: AtomicBool::new(false),
                 ai: Ai::new(folders.as_ref().map(|f| f.local.join("ai")), rights.clone()),
                 python: Python::new(of_gb(rights.memory())),
@@ -836,6 +839,17 @@ impl Desk {
     /// All points, edges and faces of the shapes that were asked last.
     pub fn nets(&self) -> &Arc<Nets> {
         &self.shared.nets
+    }
+
+    /// What the last check of shapes found, until it is sent away.
+    pub fn report(&self) -> Option<Arc<Report>> {
+        lock(&self.shared.report).clone()
+    }
+
+    pub fn put_report(&self, report: Option<Arc<Report>>) {
+        let old = std::mem::replace(&mut *lock(&self.shared.report), report);
+        self.used(old);
+        self.wake();
     }
 
     pub(crate) fn journal(&self) -> Option<&Journal> {
@@ -1435,6 +1449,7 @@ impl Desk {
             "{} was not opened",
             file_name(path)
         );
+        self.wait_for_frames(|| true);
         Ok(())
     }
 
@@ -1453,6 +1468,7 @@ impl Desk {
         self.put(put, self.now().version);
         self.settle();
         ensure!(self.now().opened != before, "The scene of this render was not opened");
+        self.wait_for_frames(|| true);
         Ok(())
     }
 
@@ -1611,6 +1627,7 @@ impl Desk {
             journal.whole(); // it may still start from the file as it was opened, and this is about to be another
         }
         let older = self.preferences().number("save_versions") as usize;
+        let scene = &orrastra_nodes::with_tiles(scene);
         let files = orrastra_scene::save(scene, to, orrastra_scene::How { from, older })?;
         let stamp = Stamp::of(to).ok();
         let mut saves = lock(&self.shared.saves);
