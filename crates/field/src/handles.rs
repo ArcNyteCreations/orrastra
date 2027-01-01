@@ -5,6 +5,7 @@
 //! A side is followed as if it had no end ([`crate::gauge`]'s routes), so where two or three meet is worked out exactly. What
 //! is found that way counts only if there is surface on each of them right beside it.
 
+mod bevels;
 mod net;
 mod sizes;
 
@@ -23,6 +24,8 @@ pub use sizes::Bearing;
 
 type P3 = [f64; 3];
 type P2 = [f64; 2];
+
+pub use bevels::{Bevels, Made, Unbeveled};
 
 /// How many rays go out beside the pointer, on two rings.
 const RINGS: [(f64, u32); 2] = [(0.55, 6), (1.0, 12)];
@@ -451,16 +454,19 @@ impl Twin {
         })
     }
 
-    /// Where a handle is now, by its name. `rest` says which place of it is meant, as the solid of the part `on` sees it: from
-    /// there the shortest way onto all of its sides. Where the name fits more than once, one has to be twice as near as the next.
-    pub fn stands(&self, handle: &Handle, on: usize, rest: P3) -> Standing {
-        let mut find = self.finder(1e-6 * self.real.long());
+    /// Every way the parts of a name can be put together, where that is, how far from the place that is meant, and the handle there
+    /// if it shows.
+    #[allow(clippy::type_complexity)]
+    fn places(
+        &self,
+        find: &mut Finder,
+        handle: &Handle,
+        on: usize,
+        rest: P3,
+    ) -> Result<Vec<(f64, P3, Option<Reached>)>, Gone> {
         let mut parts = vec![];
         for face in &handle.of {
-            match find.of.find(face) {
-                Ok(found) => parts.push(found),
-                Err(gone) => return Standing::Gone(gone),
-            }
+            parts.push(find.of.find(face)?);
         }
         // each way of each part with each of the others
         let mut sets: Vec<(Option<Arc<Route>>, Vec<Side>)> = vec![(None, vec![])];
@@ -504,6 +510,17 @@ impl Twin {
             let p = found.as_ref().map_or(p, |found| found.at);
             all.push((long(sub(p, start)), p, found));
         }
+        Ok(all)
+    }
+
+    /// Where a handle is now, by its name. `rest` says which place of it is meant, as the solid of the part `on` sees it: from
+    /// there the shortest way onto all of its sides. Where the name fits more than once, one has to be twice as near as the next.
+    pub fn stands(&self, handle: &Handle, on: usize, rest: P3) -> Standing {
+        let mut find = self.finder(1e-6 * self.real.long());
+        let mut all = match self.places(&mut find, handle, on, rest) {
+            Ok(all) => all,
+            Err(gone) => return Standing::Gone(gone),
+        };
         let Some(least) = all.iter().map(|(far, ..)| *far).min_by(f64::total_cmp) else {
             return Standing::Gone(Gone::Apart);
         };
@@ -1309,7 +1326,10 @@ fn without_bevels(shape: &Arc<Shape>, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) ->
 fn is_edge(shape: &Arc<Shape>) -> bool {
     let mut left = vec![shape];
     while let Some(next) = left.pop() {
-        if matches!(next.kind, ShapeKind::Edge { .. } | ShapeKind::Rim { .. }) {
+        if matches!(
+            next.kind,
+            ShapeKind::Edge { .. } | ShapeKind::Rim { .. } | ShapeKind::Bevel(_)
+        ) {
             return true;
         }
         left.extend(next.from());

@@ -2,7 +2,7 @@
 //! The strip: the settings of a command, one control each. The same one shows for a tool that runs, for the last thing done and
 //! for a finished step. It knows which of them it is of, so nobody else has to.
 
-use orrastra_core::{Ask, State, names_things};
+use orrastra_core::{Ask, State, is_left_over, names_things};
 use orrastra_scene::{Kind, Map, Name, Setting, Value};
 
 use crate::Input;
@@ -162,7 +162,8 @@ impl Strip {
             controls: kind
                 .settings
                 .iter()
-                .filter(|s| state.scene.reads(found, &s.id) && counts(&kind.id, s, |id| Some(value(kind.setting(id)?))))
+                .filter(|s| state.scene.reads(found, &s.id) && !is_left_over(s, found.setting(&s.id)))
+                .filter(|s| counts(&kind.id, s, |id| Some(value(kind.setting(id)?))))
                 .map(|s| Control::plain(s, value(s)))
                 .collect(),
         })

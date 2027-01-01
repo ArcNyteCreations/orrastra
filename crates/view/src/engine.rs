@@ -216,7 +216,8 @@ impl Parts {
     }
 
     /// Whether the engine is too slow for what is seen to turn a view of it: a smooth surface took a thousand times as long as the same shape
-    /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured.
+    /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured. So is one of a shape with bevels
+    /// that has no smooth surface, and that by its recipe: the engine takes seven times as long with them.
     fn takes_long(&self, hidden: &HashSet<Name>) -> bool {
         let is_slow = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.has_pieces());
         let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
