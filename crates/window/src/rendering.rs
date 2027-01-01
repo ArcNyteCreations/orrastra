@@ -17,7 +17,7 @@ use orrastra_render::{
 };
 use orrastra_scene::Name;
 use orrastra_ui::Ui;
-use orrastra_view::{Lag, Left, Parts, Rendering, Shown, Subjects};
+use orrastra_view::{Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
 
 use crate::view_pen::RESTS;
 use crate::{Inside, Worked, version_of};
@@ -595,6 +595,7 @@ impl Inside {
         let of = version_of((self.parts.version, Arc::as_ptr(&parts).addr(), hidden, news));
         let version = (self.now.version, of, 0);
         let (grade, desk) = (scene.grade(), self.desk.clone());
+        let none = Surfaces::default(); // light follows what is exact
         self.rendering
             .subjects
             .keep_up(&self.desk, "Rendered view", version, move |before, job| {
@@ -605,7 +606,7 @@ impl Inside {
                 }
                 // while a hand drags, they are often a step behind: with the newest scene its paint would miss what was just wired
                 let scene = if fed { &results.scene } else { &scene };
-                let next = old.next(&parts, scene, &results, &views, &engine.bench(job))?;
+                let next = old.next(&parts, scene, &results, &views, &none, &engine.bench(job))?;
                 for wrong in next.wrong.iter().filter(|w| !old.wrong.contains(w)) {
                     desk.tell(wrong, true);
                 }

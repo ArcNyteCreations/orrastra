@@ -133,7 +133,7 @@ Every kind of shape, change and seam the scene has today (`field/src/shape.rs`).
 | `Deform` (bend, twist, taper) | mesh | recipe, with steps shortened by how much it stretches; past a named stretch, distances in cells | 3, 11 |
 | `Relief` | mesh | by noise or a formula: the short list of instructions; by a picture: displacement | 3, 11 |
 | `Tiles` (the filters, which keep distances, and sculpts) | mesh | recipe: a step that reads distances in cells | 11, built |
-| `Surface` (smooth surfaces) | mesh | recipe: curved sheets, up to 16 beside each other in a step, that agree at their borders | 11, built |
+| `Surface` (smooth surfaces) | mesh | recipe: curved sheets, up to 16 beside each other in a step, that agree at their borders. Plain views read its distances from tiles instead | 11, built |
 | `Material`, `Inside` | carried along | say which material a hit has, and what is inside | 5, 13 |
 | `Unknown` | nothing, kept in the file | the same | |
 
@@ -497,7 +497,7 @@ The list, the tree and its refit, the table of what arrived, links, how each kin
 *Passes if* against a reference: 200 glowing recipes of odd form are within 1.5 times the grain of the same as meshes; behind the keyhole, equal samples give less grain than asking every lamp alike; a lamp switched on shows in the next picture; links hold on bounced paths; on the owner's PC, with leave, the hall of 2,000 lamps at 4K.
 
 It comes in steps, as other pieces wait for the first. **Built:** the list, the tree, and how a point, a spot, a sun and an area lamp in its forms are asked; zero and huge ones, and lamps touching or around what they light (E-032 but for the flag on a lamp inside a solid, which needs the scene's lamps of piece 9; E-033, L-027). Held to the same worked out by hand: 19 lamps each alone, and 1,500 of all kinds with three suns.
-**Still to come here:** lamps that a path runs into, so that mirrors show them; links; glowing meshes and recipes as lamps; the table of what arrived; a sky picture; a change of lamps alone without making the shapes ready again; lamps other than suns in what a material asks of them (cel shading, Light Info), which comes with the scene's lamps of piece 9. The tree is built by the processor and not, as planned, on the card, and built anew instead of refitted: 3,000 lamps take 18 ms in a build that is not made quick. If glowing recipes with millions of cells need more, the plan's way is open.
+Lamps are seen in mirrors, through glass and by the camera. **Still to come here:** links; glowing meshes and recipes as lamps; the table of what arrived; a sky picture; a change of lamps alone without making the shapes ready again; lamps other than suns in what a material asks of them (cel shading, Light Info), which comes with the scene's lamps of piece 9. The tree is built by the processor and not, as planned, on the card, and built anew instead of refitted: 3,000 lamps take 18 ms in a build that is not made quick. If glowing recipes with millions of cells need more, the plan's way is open.
 
 ### 9. Lamps and sky
 
@@ -509,7 +509,7 @@ The old app's 15 commands for lights and world work. A missing sky picture or IE
 
 *Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say. (Lamps of scenes from the old app are left out: only one of its scenes matters, and that is lit anew by hand.)
 
-It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux. **Still to come, in this order:** factors, shadows and who sees a light, gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
+It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux, its shadow can be left out, and one says whether the camera sees it and how much it gives to what scatters, shines and lets light through. **Still to come, in this order:** gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
 
 ### 10. Huge scenes
 
@@ -529,7 +529,7 @@ Meshes in full: open and broken ones, their own materials, bending; points as re
 
 **Distances in tiles are a step too,** for filters and sculpts alike (`TILES`). The tiles go to the card in 1 KB each, 2 with weights, behind a tree of boxes 4 to a side that finds the tile of a place, or says how far the nearest is (field/src/tiles/on_card.rs). Where tiles begin and end the value may jump, so a ray goes right to each such place and looks again there. Between corners the value goes straight, as in the gauge; which way the surface faces is read from a curve past the corners, or the light would show each cell.
 
-*Measured* on an RTX 4080 with 40 rings at 3840 x 2160, million paths a second: exact ones 164, from tiles 73, smooth surfaces 12. The first way, with balls around a place instead of the way along the ray, gave 2.6 and 0.1. Smooth surfaces are still too slow, and one of them in the picture takes the exact rings to 102: the longer programs cost everything. That is the next piece of work here.
+*Measured* on an RTX 4080 with 40 rings at 3840 x 2160, million paths a second: exact ones 162, from tiles 66, smooth surfaces by their steps 24 (12 before what is near enough was told from afar), and laid out in tiles 72, with a cut in them 65. The longest work is 10 ms for all that comes from tiles. Code for laid out ones costs plain tiles 4 in 100: more is kept aside at each look, and no simple cure was seen. Renders still take the steps of smooth surfaces, so a final is exact and slow there; quicker steps are open.
 
 **What a material moves** is moved for real, a mesh by finer faces, our own shape by tiles (DESIGN.md, "Our own shapes move without faces"). Points with a radius are balls, and each face of a mesh can name its own material.
 

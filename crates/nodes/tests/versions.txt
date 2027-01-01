@@ -81,6 +81,7 @@ field_to_mesh 8 3e0bbfb551caf2f7
 field_torus 2 ad8d43a7bf590ed8
 field_transform 2 e06e4c0dfa464ddd
 field_wave 2 4683fd656a6944ea
+file_geometry 1 9f9daf2f8edda820
 foreach_begin 1 b2a96eab90e41648
 foreach_end 1 bbd0443f4499bbc2
 function_input 1 b98d44f36a06d8b7
@@ -98,7 +99,7 @@ instance_set_transform 1 1e088302ba119058
 instance_split 1 07f9453df46a3e30
 instance_to_points 1 aeb5ea41bee8ac4c
 instance_transform 1 3887b72ccc0f0441
-light 1 b6e0c848d0b9246c
+light 2 57522e3723f68e16
 line 1 6c29e0e2c08f96cc
 linked_scene 1 e9ddda72fefec0f6
 list_count 1 556c442baf246205

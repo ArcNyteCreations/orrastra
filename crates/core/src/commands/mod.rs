@@ -29,6 +29,7 @@ mod lines;
 mod loading;
 mod matching;
 mod materials;
+mod models;
 mod move_faces;
 mod naming;
 mod nodes;
@@ -659,6 +660,7 @@ static ALL: LazyLock<RwLock<&'static [&'static Command]>> =
 static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
+        models::list(),
         bevels::list(),
         bring::list(),
         matching::list(),

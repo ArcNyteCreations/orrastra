@@ -153,13 +153,11 @@ mod tests {
     const SIZE: [u32; 2] = [128, 72];
 
     fn make(tracer: &mut Tracer, denoiser: &mut Denoiser, frame: i64, samples: u32) -> (Beside, Saved) {
-        let lamp = Lamp {
-            light: [60.0, 50.0, 40.0],
-            kind: LampKind::Point {
-                at: [-2.0, -1.0, 1.9],
-                radius: 0.3,
-            },
+        let place = LampKind::Point {
+            at: [-2.0, -1.0, 1.9],
+            radius: 0.3,
         };
+        let lamp = Lamp::new([60.0, 50.0, 40.0], place);
         let things = [(0, upright([0.0, 0.0, -0.5], 0.01)), (1, upright([0.0; 3], 0.001))];
         let subject = subject(&[block([500.0, 400.0, 20.0]), block([500.0; 3])], &things, lamp);
         let view = look([1.0 + 0.03 * frame as f64, -3.0, 1.5], [0.0; 3], 0.5);

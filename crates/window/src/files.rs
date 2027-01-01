@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use orrastra_core::{Broken, Camera, Desk, Job, Recent, RowKind, State, Urgency, unused};
+use orrastra_exchange::{ENDINGS as MODELS, is_model};
 use orrastra_scene::one_file::{self, Along};
 use orrastra_scene::{Name, Scene, User, Value, data, outside};
 use orrastra_ui::accesskit::Role;
@@ -158,11 +159,19 @@ impl Inside {
         let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
         if ending.eq_ignore_ascii_case("orrastra") || ending.eq_ignore_ascii_case("orrun") {
             self.open_box(ui, Boxed::Dropped(path.into()));
+        } else if is_model(path) {
+            self.import_model(path);
         } else {
             let name = outside::file_name(&path.to_string_lossy()).to_owned();
-            let text = format!("{name} is no scene. Orrastra can only open scenes this way for now");
+            let kinds = MODELS.map(|ending| format!(".{ending}")).join(" and ");
+            let text = format!("{name} can't be opened this way. Scenes and models ({kinds}) can");
             self.desk.tell(&text, true);
         }
+    }
+
+    pub fn import_model(&self, path: &Path) {
+        outside::trust(&path.to_string_lossy()); // the person chose it there
+        self.with_file("import_scene", path);
     }
 
     /// A scene was chosen to bring something in from.
@@ -220,6 +229,7 @@ impl Inside {
             "collect_files" if self.now.file.is_some() => self.open_box(ui, Boxed::Along("collect_files")),
             "bring_in" => self.file = Some(File::Bring),
             "link_scene" => self.file = Some(File::Link),
+            "import_scene" => self.file = Some(File::Model),
             "make_town" => self.file = Some(File::Town),
             "find_files" => self.file = Some(File::Folder),
             "open_older" => self.file = Some(File::Older),

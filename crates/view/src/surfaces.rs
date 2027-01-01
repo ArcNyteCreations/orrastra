@@ -15,6 +15,7 @@ use orrastra_scene::{Name, V3};
 use orrastra_store::Lost;
 
 use crate::Parts;
+use crate::laid::Laid;
 use crate::parts::{Bodies, Source, Stood};
 
 /// How many cells of a mesh lie along the longest side of its shape, first and last.
@@ -47,6 +48,8 @@ pub struct Surfaces {
     last: HashMap<Name, Ready>,
     /// The same of what has some of its meshes, but not all.
     begun: HashMap<Name, Ready>,
+    /// Smooth surfaces as the picture engine draws them in plain views.
+    pub(crate) laid: Arc<Laid>,
     maker: Arc<Maker>,
     /// See [`Surfaces::exact`].
     is_exact: bool,
@@ -94,6 +97,7 @@ impl Surfaces {
         let made = self.levels.iter().filter(|(_, (_, made))| !is_moved(made));
         Surfaces {
             all: self.all.clone(),
+            laid: self.laid.clone(),
             levels: made.map(|(key, made)| (*key, made.clone())).collect(),
             is_exact: true,
             number: self.number + 1,
@@ -121,6 +125,25 @@ impl Surfaces {
             },
         };
         !parts.needs.iter().all(has)
+    }
+
+    /// Whether a smooth surface has no tiles yet for the picture engine. It takes longer than a mesh of it, so a hand doesn't wait for it.
+    pub fn lacks_tiles(&self, parts: &Parts) -> bool {
+        self.laid.lacks(shapes(parts))
+    }
+
+    /// The same meshes, and more of those tiles. For jobs only.
+    pub fn with_tiles(&self, parts: &Parts, bench: &Bench) -> Result<Surfaces> {
+        Ok(Surfaces {
+            all: self.all.clone(),
+            levels: self.levels.clone(),
+            last: self.last.clone(),
+            begun: self.begun.clone(),
+            laid: Arc::new(self.laid.more(&shapes(parts).collect::<Vec<_>>(), bench)?),
+            maker: self.maker.clone(),
+            is_exact: self.is_exact,
+            number: self.number + 1,
+        })
     }
 
     /// These and more: what has no mesh gets a rough one, then each a finer one, as far as it gets in [`AT_ONCE`]. What `parts`
@@ -197,6 +220,7 @@ impl Surfaces {
             last,
             begun,
             levels,
+            laid: self.laid.clone(),
             maker: self.maker.clone(),
             is_exact: self.is_exact,
             number: self.number + 1,
@@ -261,6 +285,14 @@ impl Surfaces {
     pub(crate) fn get(&self, shape: &Arc<Shape>) -> Option<&Arc<Surface>> {
         self.all.get(&key(shape)).filter(|made| Arc::ptr_eq(&made.shape, shape))
     }
+}
+
+/// The shapes that the `Viewer` needs a mesh of: every smooth surface is in one of them.
+fn shapes(parts: &Parts) -> impl Iterator<Item = &Arc<Shape>> {
+    parts.needs.iter().filter_map(|need| match need {
+        Source::Shape(shape) => Some(shape),
+        Source::Geometry(_) => None,
+    })
 }
 
 /// See [`Levels::moved`].

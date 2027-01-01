@@ -165,13 +165,13 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
 }
 
 /// A sun for scenes that have none here yet.
-const SUN: Lamp = Lamp {
-    light: [4.0, 3.8, 3.4],
-    kind: LampKind::Sun {
+const SUN: Lamp = Lamp::new(
+    [4.0, 3.8, 3.4],
+    LampKind::Sun {
         to: [0.35, -0.5, 0.75],
         wide: 0.53,
     },
-};
+);
 
 fn color_view(name: &str) -> Result<&'static View> {
     let all = || views().iter().map(|v| v.name).collect::<Vec<_>>().join(", ");

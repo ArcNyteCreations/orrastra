@@ -209,10 +209,8 @@ fn every_kind_of_lamp_is_as_bright_as_its_watts_say() {
     let (view, size) = (down(), [16, 16]);
     let mut wrong = vec![];
     for (name, kind) in lamps {
-        let lamp = Lamp {
-            light: [30.0, 20.0, 10.0],
-            kind,
-        };
+        let mut lamp = Lamp::new([30.0, 20.0, 10.0], kind);
+        lamp.seen = false; // some stand between the camera and the floor
         // narrow ones have edges, which only many pieces see
         let wants = wants(&[lamp], &view, size, 150);
         tracer
@@ -228,6 +226,109 @@ fn every_kind_of_lamp_is_as_bright_as_its_watts_say() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// A path finds lamps in two ways, and both have to come to the same: on shiny floors as rough as these it does both for each lamp, and is
+/// held here to asking alone. In a mirror a lamp is as bright as to the camera itself, and that is its watts over its surface.
+#[test]
+fn a_lamp_is_as_bright_in_what_shines_as_it_is() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let metal = |roughness: f32| {
+        let principled = Principled {
+            base_color: [0.9, 0.7, 0.5],
+            metallic: 1.0,
+            roughness,
+            ..Default::default()
+        };
+        Material::new(Look::Principled(principled))
+    };
+    let (view, size) = (look([0.0, -3.0, 2.5], [0.0, -0.1, FLOOR], 0.12), [20, 20]);
+    let mut shown = |lamps: &[Lamp], material: &Material, samples| {
+        let mut subject = floor(lamps.to_vec());
+        subject.materials = vec![material.clone()];
+        tracer
+            .begin(&subject, false, &view, size, quality(samples), None)
+            .unwrap();
+        let light = light(&mut tracer);
+        light.as_flattened().iter().map(|x| f64::from(*x)).sum::<f64>() / f64::from(size[0] * size[1]) / 3.0
+    };
+    let area = |round, spread| LampKind::Area {
+        at: [0.0, 1.5, 1.6],
+        axes: [[-1.0, 0.0, 0.0], [0.0, -0.6, 0.8]],
+        size: [1.2, 0.8],
+        round,
+        spread,
+    };
+    let kinds = [
+        (
+            "ball",
+            LampKind::Point {
+                at: [0.0, 1.0, 1.5],
+                radius: 0.3,
+            },
+        ),
+        (
+            "spot",
+            LampKind::Spot {
+                at: [0.0, 1.0, 1.5],
+                radius: 0.2,
+                way: [0.0, -0.6, -1.0],
+                wide: 90.0,
+                blend: 0.5,
+            },
+        ),
+        ("sheet", area(false, 180.0)),
+        ("disk of a narrow beam", area(true, 70.0)),
+        (
+            "sun",
+            LampKind::Sun {
+                to: [0.0, 0.8, 0.6],
+                wide: 20.0,
+            },
+        ),
+    ];
+    let mut wrong = vec![];
+    for (name, kind) in kinds {
+        let strong = if name == "sun" { 3.0 } else { 60.0 };
+        let mut lamp = Lamp::new([strong; 3], kind);
+        lamp.seen = false;
+        // so little else that it counts for nothing, but enough to be asked alone
+        let asked = Lamp {
+            shares: [1.0, 1.0, 1.001],
+            ..lamp
+        };
+        for roughness in [0.2, 0.5] {
+            let [both, one] = [lamp, asked].map(|l| shown(&[l], &metal(roughness), 256));
+            println!("{name} {roughness}: {both:.4} {one:.4}");
+            // a path starts some millimeters above this floor, and is nearer to the lamp by that
+            if (both / one - 1.0).abs() > 0.02 {
+                wrong.push(format!("{name} {roughness}: {both} {one}"));
+            }
+        }
+        // what a mirror shows follows from the same ways without the mirror: the lamp under the floor
+        let mirror = metal(0.0);
+        let there = shown(&[lamp], &mirror, 256);
+        let half = Lamp {
+            shares: [1.0, 0.5, 1.0],
+            ..lamp
+        };
+        let [dim, none] = [
+            half,
+            Lamp {
+                shares: [1.0, 0.0, 1.0],
+                ..lamp
+            },
+        ]
+        .map(|l| shown(&[l], &mirror, 256));
+        println!("{name} in a mirror: {there:.4}, {dim:.4}, {none}");
+        if !(there > 0.1 && (dim / there - 0.5).abs() < 0.01 && none == 0.0) {
+            wrong.push(format!("{name} in a mirror: {there} {dim} {none}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// Thousands of lamps of all kinds, near and far, strong and dim, and suns before each other: together they give what each gives alone.
 #[test]
 fn no_lamp_is_forgotten() {
@@ -240,6 +341,7 @@ fn no_lamp_is_forgotten() {
         sun([0.4, 0.1, 0.8], [0.2; 3], 10.0),
         sun([0.0, 0.0, -1.0], [9.0; 3], 0.5),
     ]);
+    lamps.iter_mut().for_each(|lamp| lamp.seen = false);
     let (sound, at) = (lamps.clone(), [0.0, 0.0, 2.0]);
     // and what is no lamp changes nothing
     lamps.extend(
@@ -250,10 +352,7 @@ fn no_lamp_is_forgotten() {
             ([9.0; 3], at, f64::INFINITY),
             ([9.0; 3], [0.0, 0.0, 1e20], 0.1),
         ]
-        .map(|(light, at, radius)| Lamp {
-            light,
-            kind: LampKind::Point { at, radius },
-        }),
+        .map(|(light, at, radius)| Lamp::new(light, LampKind::Point { at, radius })),
     );
     let (view, size) = (down(), [12, 12]);
     let wants = wants(&sound, &view, size, 10);
@@ -263,5 +362,60 @@ fn no_lamp_is_forgotten() {
     let [all, each] = off(&light(&mut tracer), &wants);
     println!("{all:.4} {each:.4}");
     assert!(all < 0.005 && each < 0.03, "{all} {each}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// The camera sees a lamp as bright as its watts make its surface, or not at all; and one without shadow lights what is behind a wall.
+#[test]
+fn a_lamp_is_seen_and_throws_shadows_if_it_is_told_to() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let (view, size) = (down(), [16, 16]);
+    let mut shown = |lamp: Lamp, view: &View, wall: bool| {
+        let mut subject = floor(vec![lamp]);
+        if wall {
+            subject.materials.push(Material::plain([0.0; 3]));
+            subject.things.push(Thing {
+                place: within(&upright([0.0, 0.0, 2.0], 1.0), &subject.things[0].place),
+                material: 1,
+                ..subject.things[0]
+            });
+        }
+        tracer.begin(&subject, false, view, size, quality(64), None).unwrap();
+        light(&mut tracer)
+    };
+    // it covers the picture and shines up at the camera; the floor is dark
+    let up = LampKind::Area {
+        at: [0.0, 0.0, 2.0],
+        axes: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+        size: [4.0, 5.0],
+        round: false,
+        spread: 180.0,
+    };
+    let seen = Lamp::new([100.0; 3], up);
+    let bright = (100.0 / PI / 20.0) as f32;
+    for pixel in shown(seen, &view, false) {
+        assert!((pixel[0] / bright - 1.0).abs() < 1e-3, "{pixel:?} {bright}");
+    }
+    assert!(
+        shown(Lamp { seen: false, ..seen }, &view, false)
+            .as_flattened()
+            .iter()
+            .all(|x| *x == 0.0)
+    );
+
+    let over = Lamp::new(
+        [100.0; 3],
+        LampKind::Point {
+            at: [0.0, 0.0, 3.0],
+            radius: 0.1,
+        },
+    );
+    let below = look([0.0, 0.0, 1.2], [0.0, 0.1, 0.0], 0.2);
+    let mut mean = |lamp, wall| shown(lamp, &below, wall).as_flattened().iter().sum::<f32>();
+    assert_eq!(mean(over, true), 0.0);
+    let through = mean(Lamp { shadow: false, ..over }, true) / mean(over, false);
+    assert!((through - 1.0).abs() < 1e-3, "{through}");
     assert_eq!(stage.card.mistakes(), 0);
 }
