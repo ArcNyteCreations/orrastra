@@ -1736,7 +1736,8 @@ pub fn change(edit: &mut Edit, id: &str, args: &Args) -> Result<()> {
 
 /// The same with inputs that are complete.
 fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
-    if command.makes() {
+    // most that only delete never need one
+    if command.makes() && !args.text("new").is_empty() {
         edit.begin(args.text("new"))?;
     }
     edit.frame = args.frame();
@@ -1836,6 +1837,8 @@ struct Going {
     redo: VecDeque<Step>,
     /// It could not be done where the hand was last, and that was said.
     refused: bool,
+    /// What it told the person last.
+    said: Option<crate::edit::Said>,
     /// Something else changed the scene since. What the drag says then no longer counts.
     over: bool,
 }
@@ -2245,6 +2248,7 @@ impl Now {
                     stepped: false,
                     redo: VecDeque::new(),
                     refused: false,
+                    said: None,
                     over: false,
                 })
             }
@@ -2271,11 +2275,10 @@ impl Now {
         }
         if stepped {
             self.undo.pop_back();
-        } else if let Some(said) = &edit.said {
-            said.tell(desk); // once is enough for a drag
         }
         desk.used(std::mem::replace(&mut self.state, before));
         let changed = edit.changed;
+        let said = edit.said.take();
         let mut going = self.drag.take().expect("it goes on");
         if changed {
             if !stepped {
@@ -2292,6 +2295,12 @@ impl Now {
             desk.note(&format!("{why:#}"));
         }
         going.refused = refused.is_some();
+        if let Some(said) = said
+            && going.said.as_ref() != Some(&said)
+        {
+            said.tell(desk); // once is enough for a drag, also of what comes up on the way
+            going.said = Some(said);
+        }
         self.drag = Some(going);
         Ok(())
     }

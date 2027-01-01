@@ -140,6 +140,7 @@ impl Inside {
         self.search_box(ui, whole);
         self.form_box(ui, whole);
         self.strip_box(ui, whole);
+        self.solid_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
         self.files_box(ui, whole);

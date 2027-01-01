@@ -597,6 +597,15 @@ fn each_id(all: &Map, how: How) -> Map {
                 one.set("target", setting(one.text("target")?, how)?.as_str().into());
                 Some(Value::Map(one))
             }),
+            "params" if all.text("type").is_some_and(|t| **t == *crate::OF_OBJECTS) => value.map().map(|settings| {
+                let mut new = settings.clone();
+                for name in ["object", "collection", "from"] {
+                    if let Some(id) = settings.get(name).and_then(|v| one_id(v, how)) {
+                        new.set(name, id);
+                    }
+                }
+                Value::Map(new)
+            }),
             _ => value.changed(&[], &mut |v| match v {
                 Value::Text(t) if ours(t) => one_id(v, how),
                 Value::Text(t) => faces_in(t, how),

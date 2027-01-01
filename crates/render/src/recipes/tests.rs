@@ -165,7 +165,9 @@ fn wrong(
 ) -> Option<String> {
     let mut probe = gauge.probe();
     let begins = add(from, scale(way, enter));
-    let there = probe.hit(begins, way, 1e3).map(|found| found.far + enter);
+    // A few shapes are bent so much that the value is as good as 0 before the surface, and this goes on there in tiny steps. With 20,000 of
+    // them 39 rays of 22,000 took nine tenths of the time. All others were there after 5,000.
+    let there = probe.hit_in(5_100, begins, way, 1e3).map(|found| found.far + enter);
     probe.check().ok()?;
     let at = |far: f64| add(from, scale(way, far));
     if let Some(far) = hit

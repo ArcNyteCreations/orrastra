@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use orrastra_core::{Camera, Job, SHAPE, command, hidden_as_written, read_hidden};
+use orrastra_core::{Camera, Editor, Job, SHAPE, command, hidden_as_written, read_hidden};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Turn, V3, Value, flipped, unit, way};
@@ -431,6 +431,7 @@ impl Inside {
                 ui.again(0.0);
             }
         }
+        self.kind_keys(ui);
         if !view || ui.focus.is_some() {
             return;
         }
@@ -456,18 +457,27 @@ impl Inside {
                 let read = read_hidden(&written).into();
                 self.grab.away = (written, read);
             }
-            for (key, id) in [("1", "shape_points"), ("2", "shape_edges"), ("3", "shape_faces")] {
-                if ui.key(key) {
-                    self.go(ui, id);
-                    self.turn_parts();
-                    ui.again(0.0);
-                }
-            }
             self.part_keys(ui);
             self.bevel_waits(ui);
         }
         self.brush_keys(ui);
         self.sculpt_keys(ui);
+    }
+
+    /// 1, 2 and 3 as the bar below promises them for as long as the Shape tool is on, also with the mouse still on its button. Only the
+    /// node editor and a field that is written in have them for themselves.
+    fn kind_keys(&mut self, ui: &mut Ui) {
+        let elsewhere = ui.is_typing() || self.drag.is_some() || matches!(self.here(ui), Some((_, Editor::Nodes)));
+        if self.look.tool != Some(SHAPE) || elsewhere {
+            return;
+        }
+        for (key, id) in [("1", "shape_points"), ("2", "shape_edges"), ("3", "shape_faces")] {
+            if ui.key(key) {
+                self.go(ui, id);
+                self.turn_parts();
+                ui.again(0.0);
+            }
+        }
     }
 
     /// The key of Only Origins: a tap switches it, held down it lends it. Escape leaves it.
@@ -525,8 +535,59 @@ impl Inside {
     /// Takes the part a drag began on, if it is one of what the hand is at. With anything else behind, a box begins there.
     pub(crate) fn part_under_hand(&mut self, parts: &Parts) -> Option<Found> {
         let on = self.lit_objects(parts);
-        let counts = |f: &mut Found| f.grip.is_some() && on.as_ref().is_none_or(|on| on.contains(&f.object));
-        self.grab.under_hand.take_if(counts)
+        let counts = |f: &Found| f.grip.is_some() && on.as_ref().is_none_or(|on| on.contains(&f.object));
+        let found = self.clicked_here().or_else(|| self.pressed_on()).filter(counts)?;
+        self.grab.under_hand = None;
+        Some(found)
+    }
+
+    /// Why a drag on a part that lit up draws a box all the same: the hand is at other objects. Said once.
+    pub(crate) fn says_why_a_box(&mut self, parts: &Parts) {
+        let Some(on) = self.lit_objects(parts) else { return };
+        let Some(found) = self
+            .pressed_on()
+            .filter(|f| f.grip.is_some() && !on.contains(&f.object))
+        else {
+            return;
+        };
+        (self.grab.under_hand, self.picking.pressed) = (None, None);
+        let label = |id| self.now.scene.label(id);
+        let picked = match &on[..] {
+            [one] => format!("{} is picked", label(one)),
+            _ => "Other objects are picked".into(),
+        };
+        let here = label(&found.object);
+        self.desk.note(&format!(
+            "{picked}, so this drag draws a box to pick with. To pull {here}, click it first"
+        ));
+    }
+
+    /// What lay under the pointer when the button went down.
+    pub(crate) fn pressed_on(&self) -> Option<Found> {
+        let known = || {
+            let pressed = self.picking.pressed.as_ref()?;
+            let (_, found) = self.picking.under.as_ref().filter(|(spot, _)| spot.same(pressed))?;
+            found.first().cloned()
+        };
+        self.grab.under_hand.clone().or_else(known)
+    }
+
+    /// The part that the click before this one picked, when the button went down in the same place again: there lights up what lies
+    /// behind it, but the hand holds what it has just picked.
+    fn clicked_here(&self) -> Option<Found> {
+        let pressed = self.picking.pressed.as_ref()?;
+        let (_, deep) = self.picking.deep.as_ref().filter(|d| d.0.goes_on(pressed))?;
+        let (_, found) = self
+            .picking
+            .under
+            .as_ref()
+            .filter(|(spot, _)| spot.same_place(pressed))?;
+        let is_picked = |f: &&Found| {
+            let name = f.grip.as_ref().map(|g| g.anchor.name());
+            self.now.parts.iter().any(|p| Some(p.name()) == name)
+        };
+        let picked = found.iter().find(is_picked).or_else(|| found.get(*deep))?;
+        picked.grip.is_some().then(|| picked.clone())
     }
 
     /// A picked part as it is on the shape that is shown now: the shape may have changed since it was picked.

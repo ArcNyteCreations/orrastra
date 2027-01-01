@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
+use half::f16;
 use orrastra_gpu::{Buffer, Card, Code, Compute, Memory, Turns, Work};
 
 mod network;
@@ -19,8 +20,21 @@ use network::{BLOCK, From, Network};
 
 const CODE: Code = orrastra_gpu::code!("denoise");
 
-/// Bytes of a pixel that comes in: `Grainy` in render/shaders/grainy.slang. And of one that comes out.
-const GRAINY: u64 = 24;
+/// A pixel that comes in, as render/shaders/grainy.slang has it.
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Grainy {
+    pub light: [f32; 3],
+    /// How much brighter the mean of every other sample is.
+    pub off: f32,
+    /// Which way the surface faces: the mean of ways of length 1, or of 0 where nothing is.
+    pub facing: [f16; 3],
+    /// How much of white light it gives back.
+    pub color: [f16; 3],
+}
+
+/// Bytes of a pixel that comes in, and of one that comes out.
+const GRAINY: u64 = size_of::<Grainy>() as u64;
 const MADE: u64 = 12;
 
 /// The network halves the picture four times.
@@ -52,6 +66,27 @@ pub struct Denoiser {
     weights: Buffer,
     add: Buffer,
     side: u32,
+    load: Load,
+}
+
+/// What a picture cost the card, in milliseconds. The last works of a small picture are missing.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Load {
+    pub works: u32,
+    pub took: f32,
+    pub longest: f32,
+}
+
+impl Load {
+    fn count(&mut self, work: &Work) -> f32 {
+        let time = work.times().iter().map(|t| t.1).sum();
+        if time > 0.0 {
+            self.works += 1;
+            self.took += time;
+            self.longest = self.longest.max(time);
+        }
+        time
+    }
 }
 
 struct Programs {
@@ -207,6 +242,7 @@ struct Line<'a> {
     /// What those cost that the card may still be busy with.
     sent: VecDeque<u64>,
     most: u64,
+    load: &'a mut Load,
 }
 
 impl Line<'_> {
@@ -215,7 +251,7 @@ impl Line<'_> {
             .turns
             .begin(Duration::MAX)?
             .context("the graphics card did not finish")?;
-        let time: f32 = work.times().iter().map(|t| t.1).sum();
+        let time = self.load.count(&work);
         if self.sent.len() == IN_LINE {
             let cost = self.sent.pop_front().expect("just counted");
             if time > 0.0 && cost > 0 {
@@ -258,12 +294,18 @@ impl Denoiser {
             programs,
             network,
             side: SIDES[0],
+            load: Load::default(),
         })
     }
 
     /// Never takes tiles larger than this, for tests and small cards. None of it changes the picture.
     pub fn tiles_of(&mut self, side: u32) {
         self.side = side;
+    }
+
+    /// Of the last picture.
+    pub fn load(&self) -> Load {
+        self.load
     }
 
     /// The light of each pixel of `grainy` without its grain, row by row. `goes` hears before each work how far it is, from 0 to 1, and may
@@ -279,6 +321,7 @@ impl Denoiser {
             pixels > 0 && grainy.bytes() >= pixels * GRAINY,
             "there is no such picture"
         );
+        self.load = Load::default();
         let (places, each) = places(&self.network);
         let into = Buffer::new(&self.card, pixels * MADE, Memory::Card)?;
         let (tiles, grids) = self.room(size, each)?;
@@ -391,6 +434,7 @@ impl Denoiser {
             turns: &mut self.turns,
             sent: VecDeque::new(),
             most: FIRST,
+            load: &mut self.load,
         };
         line.turns.finish()?;
         let (mut steps, mut from) = (steps, 0);
@@ -458,14 +502,15 @@ impl Denoiser {
         Ok(true)
     }
 
-    /// Strip by strip.
-    fn bring_down(
+    /// What is in a buffer, strip by strip. None when `goes` ends it.
+    pub fn bring_down<T: Pod>(
         &mut self,
         from: &Buffer,
         goes: &mut dyn FnMut(f32) -> Result<bool>,
-    ) -> Result<Option<Vec<[f32; 3]>>> {
-        let mut all = Vec::with_capacity((from.bytes() / MADE) as usize);
-        let strip = STRIP / MADE * MADE;
+    ) -> Result<Option<Vec<T>>> {
+        let each = size_of::<T>() as u64;
+        let mut all = Vec::with_capacity((from.bytes() / each) as usize);
+        let strip = STRIP / each * each;
         let mut at = 0;
         while at < from.bytes() {
             if !goes(1.0)? {
@@ -477,10 +522,11 @@ impl Denoiser {
                 .turns
                 .begin(Duration::MAX)?
                 .context("the graphics card did not finish")?;
+            self.load.count(&work);
             work.copy(from, at, &to, 0, bytes);
             work.send()?;
             self.turns.finish()?;
-            all.extend(to.read::<[f32; 3]>());
+            all.extend(to.read::<T>());
             at += bytes;
         }
         Ok(Some(all))

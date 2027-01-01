@@ -226,6 +226,7 @@ fn written(piece: &Loose) -> Value {
 
 fn by_boxes(edit: &mut Edit, args: &Args) -> Result<()> {
     let all = args.objects(&edit.state)?;
+    let was = edit.state.scene.clone();
     let wrong = || anyhow!("Pieces are lists of boxes, and a box is nine numbers");
     let pieces = args.0.get("pieces").and_then(Value::list).ok_or_else(wrong)?.to_vec();
     ensure!(pieces.len() == all.len(), "Each object needs a list of pieces");
@@ -255,6 +256,7 @@ fn by_boxes(edit: &mut Edit, args: &Args) -> Result<()> {
         shapes.insert(0, (cut(edit, &copy, &out, "subtract", &spaces)?, copies));
         made.extend(each_an_object(edit, id, shapes)?);
     }
+    super::tied::stays_open(edit, &was)?; // two of them can't be in a collection that they are cut with
     edit.pick(made);
     Ok(())
 }

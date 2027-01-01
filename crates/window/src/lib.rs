@@ -48,6 +48,7 @@ mod side;
 mod sight;
 mod simulations;
 mod snapping;
+mod solid;
 mod sooner;
 mod steps;
 mod strip;
@@ -1177,7 +1178,7 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&views, &bench)
+                parts.plainly(&scene, &views, &bench)
             });
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
