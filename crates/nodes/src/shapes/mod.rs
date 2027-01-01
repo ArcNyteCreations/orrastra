@@ -380,6 +380,7 @@ fn straight(outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Pulled {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }
 }
 

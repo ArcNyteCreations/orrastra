@@ -297,7 +297,7 @@ pub struct Inside {
     pub spacing: f64,
 }
 
-/// An outline pulled along Z, up and down from its middle.
+/// An outline pulled along Z or another of its axes, up and down from its middle.
 #[derive(Clone, Debug)]
 pub struct Pulled {
     /// Where its middle is.
@@ -318,15 +318,36 @@ pub struct Pulled {
     pub ends: Ends,
     /// Only this much inside the outline is kept. 0: all of it.
     pub wall: f64,
-    /// For each point of a drawn outline, what the side that starts there is called. Where there is none, its number.
+    /// For each point of a drawn outline, what the side that starts there is called. Where there is none, its number. A side of what was
+    /// a box keeps its name, `+x` to `-z`, and the edge between two of them has none of its own.
     pub names: Vec<Arc<str>>,
     /// The ids of the points themselves, which stay when the outline is turned round.
     pub points: Vec<Arc<str>>,
+    /// Which of its own axes it is pulled along: 2 is Z. The outline lies in the two that come after it, so along X it is drawn in Y
+    /// and Z.
+    pub along: usize,
 }
 
 impl Pulled {
+    /// Which of its own axes its outline is wide and high along, and which it is pulled along.
+    pub fn ways(&self) -> [usize; 3] {
+        [1, 2, 3].map(|i| (self.along + i) % 3)
+    }
+
+    /// Where it is, with the outline in X and Y.
+    pub fn spot(&self) -> Spot {
+        let own = Spot::new(self.at, self.degrees, 1.0);
+        Spot {
+            axes: self.ways().map(|k| own.axes[k]),
+            ..own
+        }
+    }
+
     /// The side a name like `s3` or `s` and the id of a point speaks of, by the number of the point it starts at.
     pub fn side(&self, name: &str) -> Option<usize> {
+        if name.starts_with(['+', '-']) {
+            return self.names.iter().position(|n| **n == *name);
+        }
         let id = name.strip_prefix('s')?;
         self.names.iter().position(|n| **n == *id).or_else(|| id.parse().ok())
     }

@@ -687,7 +687,10 @@ impl Twin {
     pub fn axis(&self, face: &Reached) -> Option<[P3; 2]> {
         let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
         let find = self.finder(1e-6 * self.real.long());
-        let ([low, high], line) = self.real.leaf(&side.route).axis(side.side, face.rest)?;
+        let ([low, high], line) = self
+            .real
+            .leaf(&side.route)
+            .axis(side.side, self.real.lies_at(&side.route, face.rest))?;
         let there = |p: P3| find.forth(&side.route, p, None);
         let (a, b) = (there(low)?, there(high)?);
         let along = |[a, b]: [P3; 2], s: f64| add(a, scale(sub(b, a), s));
@@ -766,12 +769,11 @@ fn axes(of: &Gauge, route: &Route, p: P3, step: f64) -> [P3; 3] {
     let step = if of.bends(route) { step } else { of.long() };
     let rows = slopes(of, route, p, step);
     let all = dot(rows[0], cross(rows[1], rows[2]));
-    [
-        cross(rows[1], rows[2]),
-        cross(rows[2], rows[0]),
-        cross(rows[0], rows[1]),
-    ]
-    .map(|v| scale(v, 1.0 / all))
+    let found = [(1, 2), (2, 0), (0, 1)].map(|(i, k)| scale(cross(rows[i], rows[k]), 1.0 / all));
+    let mut own = found;
+    let ways = of.leaf(route).ways();
+    (0..3).for_each(|k| own[ways[k]] = found[k]);
+    own
 }
 
 /// How each number of a place as the solid on a way sees it changes with the place.

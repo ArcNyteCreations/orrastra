@@ -81,6 +81,7 @@ fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
     for part in &parts {
         let object = part.object.clone().or_else(|| edit.state.active.clone());
         let object = object.ok_or_else(|| anyhow!("Say which object the part is on"))?;
+        draws(edit, part, by)?;
         let Pulled { step, sides, goes } = Pulled::of(edit, part, &object, distance, by)?;
         // two corners of one side move it once
         let mut fresh = |s: &&String| done.insert((step.clone(), part.handle.of[part.on].solid, (*s).clone()));
@@ -97,6 +98,33 @@ fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
             edit.say(format!("{title} can't go any further that way, so it stopped there"));
         }
     }
+    Ok(())
+}
+
+/// One edge of a box goes alone: for that the box becomes an outline drawn across this edge. It is the same solid, and keeps its names.
+fn draws(edit: &mut Edit, part: &Anchor, by: V3) -> Result<()> {
+    let on = &part.handle.of[part.on];
+    let id = on.by.clone();
+    if part.handle.kind != HandleKind::Edge || by == [0.0; 3] || id.contains('/') {
+        return Ok(());
+    }
+    let Ok(mut node) = edit.node(&id) else { return Ok(()) };
+    let own = |f: &&orrastra_field::Face| f.by == on.by && f.solid == on.solid && f.copies == on.copies;
+    let sides: Vec<&str> = part.handle.of.iter().filter(own).map(|f| f.side.as_str()).collect();
+    let mut solid = Solid::new(edit, &mut node, part)?;
+    if !solid.is_block() {
+        return Ok(());
+    }
+    let sides = solid.sides(&sides)?;
+    let [Some((i, _)), Some((k, _))] = [0, 1].map(|n| sides.get(n).and_then(|s| along(s))) else {
+        return Ok(()); // the other side is another solid's, and stays
+    };
+    solid.draw(3 - i - k)?;
+    let title = solid.title;
+    edit.put_node(&id, node);
+    edit.say(format!(
+        "{title} is a drawn outline now, so that one edge can go alone. Its points are in the settings"
+    ));
     Ok(())
 }
 
@@ -289,6 +317,85 @@ impl<'a> Solid<'a> {
         *self.node.kind == *"cut" && ["cut", "slice"].contains(&&*self.word("mode"))
     }
 
+    /// It has the size of a box, and no other outline.
+    fn is_block(&self) -> bool {
+        *self.node.kind == *"field_box" || *self.node.kind == *"field_outline" && self.outline() == Some("box")
+    }
+
+    /// Which of its axes its outline lies in, and which it is pulled along.
+    fn ways(&self) -> [usize; 3] {
+        let along = match &*self.node.kind {
+            "field_outline" => ["x", "y"].iter().position(|a| *a == self.word("along")),
+            _ => None,
+        };
+        [1, 2, 3].map(|i| (along.unwrap_or(2) + i) % 3)
+    }
+
+    /// From the axes of the outline to its own.
+    fn own(&self, [u, v, w]: V3) -> V3 {
+        let mut all = [0.0; 3];
+        self.ways().into_iter().zip([u, v, w]).for_each(|(k, x)| all[k] = x);
+        all
+    }
+
+    /// Makes a box an outline that is pulled along this axis.
+    fn draw(&mut self, axis: usize) -> Result<()> {
+        let name = ["x", "y", "z"][axis];
+        let is_box = *self.node.kind == *"field_box";
+        ensure!(
+            is_box || self.ways()[2] == axis,
+            "{} is an outline, and only its edges along {} can go alone yet",
+            self.title,
+            ["X", "Y", "Z"][self.ways()[2]]
+        );
+        ensure!(
+            !is_box || self.word("corner_style") != "flat" || self.number("corner_radius") == 0.0,
+            "{} has flat bevels of its own, and one edge can't go alone then. Set its Corner Radius to 0, and bevel it in a step after it",
+            self.title
+        );
+        ensure!(
+            is_box || self.word("mirror") == "none",
+            "An outline that is mirrored can't be pulled yet. Its numbers are in the settings"
+        );
+        if self.driven.iter().any(|s| s == "size") || self.node.locked("size") {
+            bail!(
+                "The size of {} has keys, an expression or a lock, and an outline has no such number. Take that off first",
+                self.title
+            );
+        }
+        // an outline that is more than a slab has numbers for names already
+        let is_slab = is_box
+            || ["corner", "cap", "wall", "turn"]
+                .iter()
+                .all(|id| self.number(id) == 0.0)
+                && self.word("copies") == "none";
+        let size = self.list("size");
+        let [u, v] = [1, 2].map(|i| (axis + i) % 3);
+        let [w, h] = [u, v].map(|k| 0.5 * size[k]);
+        let letter = |k: usize| ["x", "y", "z"][k];
+        let corners = [
+            ([-w, -h], "-", v),
+            ([w, -h], "+", u),
+            ([w, h], "+", v),
+            ([-w, h], "-", u),
+        ];
+        let points = corners.map(|(at, sign, k)| {
+            let id = is_slab.then(|| Value::from(format!("{sign}{}", letter(k)).as_str()));
+            Value::List(at.map(|x| neat(x).into()).into_iter().chain(id).collect())
+        });
+        let size = Value::List(size.into_iter().map(Value::from).collect());
+        self.node.kind = "field_outline".into();
+        self.kind = orrastra_scene::kind("field_outline").expect("it is in the list");
+        self.node.set("size", size);
+        self.node.set("shape", "lasso".into());
+        self.node.set(
+            "points",
+            Value::List(points.to_vec().into()).write_short().as_str().into(),
+        );
+        self.node.set("along", name.into());
+        Ok(())
+    }
+
     /// Which outline it is pulled from, if any: "box", "circle", "ngon" or "drawn".
     fn outline(&self) -> Option<&'static str> {
         if !["cut", "field_outline"].contains(&&*self.node.kind) {
@@ -304,9 +411,9 @@ impl<'a> Solid<'a> {
 
     /// Straight out from the middle of the outline to where it is held.
     fn away(&self) -> V3 {
-        let off = self.list("off");
+        let (off, [u, v, _]) = (self.list("off"), self.ways());
         let at = |i: usize| self.rest[i] - off.get(i).copied().unwrap_or_default();
-        unit([at(0), at(1), 0.0]).unwrap_or([1.0, 0.0, 0.0])
+        self.own(unit([at(u), at(v), 0.0]).unwrap_or([1.0, 0.0, 0.0]))
     }
 
     /// Which way a side faces where it is held, along the solid's own axes.
@@ -317,7 +424,7 @@ impl<'a> Solid<'a> {
         if *self.node.kind == *EXTRUDE {
             return Ok(self.out.unwrap_or([0.0, 0.0, 1.0]));
         }
-        if let Some((axis, sign)) = along(side) {
+        if let Some((axis, sign)) = along(side).filter(|_| !self.is_drawn(side)) {
             return Ok(std::array::from_fn(|i| if i == axis { sign } else { 0.0 }));
         }
         Ok(match (&*self.node.kind, self.outline()) {
@@ -337,15 +444,23 @@ impl<'a> Solid<'a> {
                 let i: f64 = side.trim_start_matches('s').parse().unwrap_or_default();
                 let (sin, cos) = libm::sincos(slice * (2.0 * i + 1.0));
                 // a cut counts them to the right, an outline to the left
-                [if *self.node.kind == *"cut" { sin } else { -sin }, cos, 0.0]
+                self.own([if *self.node.kind == *"cut" { sin } else { -sin }, cos, 0.0])
             }
             (_, Some("drawn")) => {
                 let points = self.points()?;
                 let (_, out) = points.side(side)?;
-                [out[0], out[1], 0.0]
+                self.own([out[0], out[1], 0.0])
             }
             _ => self.away(),
         })
+    }
+
+    /// A side of a drawn outline that was one of a box, and still is called so.
+    fn is_drawn(&self, side: &str) -> bool {
+        let axis = along(side.strip_suffix(INSIDE).unwrap_or(side)).map(|(axis, _)| axis);
+        *self.node.kind == *"field_outline"
+            && self.outline() == Some("drawn")
+            && axis.is_some_and(|a| a != self.ways()[2])
     }
 
     /// The sides of the solid that these names of the shape stand for, each once.
@@ -362,6 +477,25 @@ impl<'a> Solid<'a> {
                 if !sides.contains(&one) {
                     sides.push(one);
                 }
+            }
+        }
+        // two sides of what was a box are the point where they meet
+        let drawn: Vec<String> = sides.iter().filter(|s| self.is_drawn(s)).cloned().collect();
+        if let [a, b] = &drawn[..]
+            && !a.ends_with(INSIDE)
+            && !b.ends_with(INSIDE)
+        {
+            let points = self.points()?;
+            let (i, k, n) = (points.find(a)?, points.find(b)?, points.at.len());
+            let at = match () {
+                () if (i + 1) % n == k => Some(b),
+                () if (k + 1) % n == i => Some(a),
+                () => None,
+            };
+            if let Some(at) = at {
+                let point = format!("p{at}");
+                sides.retain(|s| s != a && s != b);
+                sides.insert(0, point);
             }
         }
         Ok(sides)
@@ -427,16 +561,18 @@ impl<'a> Solid<'a> {
     fn pull(&mut self, sides: &[&str], goes: V3) -> Result<()> {
         let is_edge = self.handle == HandleKind::Edge;
         let kind = self.node.kind.clone();
-        let is_block = *kind == *"field_box" || *kind == *"field_outline" && self.outline() == Some("box");
         ensure!(
-            !(is_edge && is_block),
-            "One edge of a box can't go alone yet. Pull a face or a corner of it"
+            !(is_edge && sides.len() > 1 && (self.is_block() || sides.iter().any(|s| self.is_drawn(s)))),
+            "{} is an outline, and only its edges along {} can go alone yet",
+            self.title,
+            ["X", "Y", "Z"][self.ways()[2]]
         );
         if *kind == *"field_outline" && self.word("mirror") != "none" {
             bail!("An outline that is mirrored can't be pulled yet. Its numbers are in the settings");
         }
         // two sides of an outline that meet are its point
         let around = sides.iter().filter(|s| along(s).is_none()).count();
+        let [u, v, _] = self.ways();
         for side in sides {
             if let Some(outer) = side.strip_suffix(INSIDE) {
                 let faces = self.faces(outer)?;
@@ -535,15 +671,15 @@ impl<'a> Solid<'a> {
                     let deep = self.within("depth", deep);
                     self.set("depth", deep.into())?;
                 }
-                ("cut" | "field_outline", Some((axis, sign))) => {
+                ("cut" | "field_outline", Some((axis, sign))) if !self.is_drawn(&side) => {
                     let went = self.grow_one("size", axis, sign * goes[axis])?;
                     self.shift("size", axis, sign * went)?;
                 }
-                ("cut" | "field_outline", None) if self.outline() == Some("drawn") => {
+                ("cut" | "field_outline", _) if self.outline() == Some("drawn") => {
                     let mut points = self.points()?;
                     let was = points.at.clone();
                     if side.starts_with('p') {
-                        points.pull_point(&side, [goes[0], goes[1]])?;
+                        points.pull_point(&side, [goes[u], goes[v]])?;
                     } else {
                         let by = far(self)?;
                         points.pull_side(&side, by)?;
@@ -559,8 +695,8 @@ impl<'a> Solid<'a> {
                         }
                         _ => dot(self.away(), goes),
                     };
-                    let went = self.grow_one("size", 0, 2.0 * by)?;
-                    self.grow_one("size", 1, went)?;
+                    let went = self.grow_one("size", u, 2.0 * by)?;
+                    self.grow_one("size", v, went)?;
                     break; // both sides of a corner are one number
                 }
                 _ => bail!(
@@ -593,7 +729,11 @@ struct Points {
 impl Points {
     /// The number of the point that a side or a point is called after.
     fn find(&self, name: &str) -> Result<usize> {
-        let id = name.get(1..).unwrap_or_default();
+        let id = if name.starts_with('p') || along(name).is_none() {
+            name.get(1..).unwrap_or_default()
+        } else {
+            name
+        };
         let is = |p: &Value| {
             p.outline_point()
                 .is_some_and(|(_, own)| own.is_some_and(|own| *own == *id))

@@ -46,6 +46,7 @@ fn plate() -> Arc<Shape> {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     };
     Shape::new(ShapeKind::Pulled(plate), &"plate".into())
 }
@@ -494,6 +495,7 @@ fn the_center_of_a_rim_faces_along_the_axis() {
             wall: 0.0,
             names: vec![],
             points: vec![],
+            along: 2,
         }),
         &"round".into(),
     );

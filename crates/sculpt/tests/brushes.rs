@@ -51,6 +51,7 @@ fn block(half: [f64; 2], tall: f64, round: f64) -> Arc<Shape> {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }))
 }
 

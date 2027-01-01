@@ -212,6 +212,7 @@ fn pulled(outline: Contour, at: P3, degrees: f64, half: [f64; 2], tall: f64) -> 
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }
 }
 

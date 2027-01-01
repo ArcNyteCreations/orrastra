@@ -191,12 +191,16 @@ pub(crate) trait Recipes {
                 if self.word(node, "shape") != "lasso" || points.is_empty() {
                     both(size)
                 } else {
-                    let end =
-                        |i: usize, f: fn(f64, f64) -> f64| points.iter().map(|p| p[i]).reduce(f).unwrap_or_default();
-                    (
-                        [end(0, f64::min), end(1, f64::min), -size[2]],
-                        [end(0, f64::max), end(1, f64::max), size[2]],
-                    )
+                    let along = ["x", "y", "z"].iter().position(|a| *a == self.word(node, "along"));
+                    let along = along.unwrap_or(2);
+                    let (mut low, mut high) = both(size);
+                    for i in 0..2 {
+                        let all = points.iter().map(|p| p[i]);
+                        let k = (along + 1 + i) % 3;
+                        low[k] = all.clone().reduce(f64::min).unwrap_or_default();
+                        high[k] = all.reduce(f64::max).unwrap_or_default();
+                    }
+                    (low, high)
                 }
             }
             _ => return None,
