@@ -7,7 +7,7 @@ use orrastra_core::{Args, Edit, State, change, command};
 use orrastra_field::{Eye, Gauge, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Anchor, Data};
-use orrastra_scene::{Map, Matrix, Name, V3, Value, back, flipped, minus, unit, way};
+use orrastra_scene::{Map, Matrix, Name, Scene, V3, Value, back, flipped, minus, unit, way};
 
 #[path = "../../nodes/tests/works/mod.rs"]
 mod works;
@@ -709,6 +709,8 @@ fn one_edge_of_a_box_goes_alone() {
             // so little that it is the same solid
             bench.pull(&[edge], ("by", [1e-13; 3].into())).unwrap();
             assert_eq!(bench.setting("shape"), "lasso".into());
+            // and it is one in the file as well: the view was right until the scene was opened again
+            bench.edit.state.scene = Scene::read(&bench.edit.state.scene.write()).unwrap();
             let (a, b) = (Gauge::new(&was), Gauge::new(&bench.shape()));
             let (mut a, mut b) = (a.probe(), b.probe());
             for i in 0..500 {

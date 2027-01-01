@@ -385,7 +385,7 @@ impl<'a> Solid<'a> {
             Value::List(at.map(|x| neat(x).into()).into_iter().chain(id).collect())
         });
         let size = Value::List(size.into_iter().map(Value::from).collect());
-        self.node.kind = "field_outline".into();
+        self.node.become_a("field_outline");
         self.kind = orrastra_scene::kind("field_outline").expect("it is in the list");
         self.node.set("size", size);
         self.node.set("shape", "lasso".into());

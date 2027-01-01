@@ -166,6 +166,8 @@ pub(crate) struct Finder<'a> {
     fine: f64,
     /// How often it was asked how far a place is from a side.
     asked: Cell<usize>,
+    /// Of sides that lie in one plane, the one of the earlier solid comes first, not the one whose node's id comes first.
+    by_step: bool,
 }
 
 impl Eye {
@@ -801,6 +803,7 @@ impl<'a> Finder<'a> {
             probe: of.probe(),
             fine: fine.max(1e-9 * of.long()),
             asked: Cell::new(0),
+            by_step: false,
         }
     }
 
@@ -940,7 +943,9 @@ impl<'a> Finder<'a> {
                 turns.push(0.0);
             }
             let next = turns.iter().skip(1).copied().chain([turns[0] + std::f64::consts::TAU]);
-            let out = turns.iter().zip(next).find_map(|(a, b)| {
+            // sides in one plane leave slits between them, where the middle still lies in both borders
+            let mut sectors = turns.iter().zip(next).filter(|(a, b)| b - **a > 1e-3);
+            let out = sectors.find_map(|(a, b)| {
                 let middle = 0.5 * (a + b);
                 let to = add(scale(x, middle.cos()), scale(y, middle.sin()));
                 // farther out in a narrow one, to stay clear of its borders
@@ -951,7 +956,7 @@ impl<'a> Finder<'a> {
                 all.push(((*s).clone(), out));
             }
         }
-        all.sort_by_cached_key(|(s, _)| self.of.name(&s.route, s.side));
+        all.sort_by_cached_key(|(s, _)| (self.by_step.then_some(s.route.leaf), self.of.name(&s.route, s.side)));
         all
     }
 
