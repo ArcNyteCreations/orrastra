@@ -320,7 +320,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 22 | Layers with thickness | `paint/thick` | 0: 5; 20 | 11, 17 |
 | 23 | Materials by hand | `window/panels/material.rs` after stage 3; `material/given` (the strength table) | 1 | 5, 6, 17, 25 |
 | 24 | Library and links | `core/library`, `scene/links`; `window/panels/library.rs` | | 5 for materials in it |
-| 25 | Import | new `exchange/in` | 24 for paths and versions | 11, 25 |
+| 25 | Import | new `exchange` | 24 for paths and versions | 11, 25 |
 | 26 | Export | `exchange/out` | 0: 7; 25 | 25 |
 | 27 | UVs, quads, retopology | new `flat` | 0: 7; 7 | 11 |
 | 28 | Cameras by hand | `tools/camera`; `window/panels/camera.rs` after stage 3 | 2 | 16, 27 |
@@ -768,6 +768,8 @@ The old app's four places for a material become the one of stage 3's piece 5; he
 ### 25. Import
 
 *A person can* drop any usual file on the window and get it in the right size, the right way up, with its names, tree, materials and UVs, and bring in a newer version later.
+
+**There now:** glTF as one object (DESIGN.md, *Model files*).
 
 *Passes if* a set of free files from other programs opens with a list of what was left out that is complete; a broken or huge file ends in words and can be stopped; a newer version keeps paint, materials and places.
 

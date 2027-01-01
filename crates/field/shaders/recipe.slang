@@ -317,7 +317,7 @@ struct Counts
     }
 };
 
-OnSheet on_sheet(float4* points, uint2 order, float2 t, float3 l)
+OnSheet on_sheet_any(float4* points, uint2 order, float2 t, float3 l)
 {
     float2 less = 1.0 - t;
     float4 at = 0.0, u = 0.0, v = 0.0, uu = 0.0, uv = 0.0, vv = 0.0;
@@ -347,6 +347,54 @@ OnSheet on_sheet(float4* points, uint2 order, float2 t, float3 l)
     float3 s = at.xyz * over, su = (u.xyz - s * u.w) * over, sv = (v.xyz - s * v.w) * over;
     return { l - s, su, sv, (uu.xyz - 2.0 * su * u.w - s * uu.w) * over, (uv.xyz - su * v.w - sv * u.w - s * uv.w) * over,
         (vv.xyz - 2.0 * sv * v.w - s * vv.w) * over };
+}
+
+// The same with as many points along each side as the program knows. All of them are read at once then: a card waits long for each read, but no
+// longer for many that don't wait for each other.
+OnSheet on_sheet_of<let M : int, let N : int>(float4* points, float2 t, float3 l)
+{
+    const uint2 order = uint2(M, N);
+    float4 all_[M * N];
+    [ForceUnroll]
+    for (int i = 0; i < M * N; i++) all_[i] = points[i];
+    float2 less = 1.0 - t;
+    float4 at = 0.0, u = 0.0, v = 0.0, uu = 0.0, uv = 0.0, vv = 0.0;
+    Counts us = Counts(order.x);
+    [ForceUnroll]
+    for (int i = 0; i < M; i++)
+    {
+        float4 row = 0.0, once = 0.0, twice = 0.0;
+        Counts vs = Counts(order.y);
+        [ForceUnroll]
+        for (int j = 0; j < N; j++)
+        {
+            float4 p = all_[i * N + j];
+            twice = twice * less.y - 2.0 * once + vs.by.z * p;
+            once = once * less.y - row + vs.by.y * p;
+            row = row * less.y + vs.by.x * p;
+            vs.next(t.y);
+        }
+        uu = uu * less.x - 2.0 * u + us.by.z * row;
+        uv = uv * less.x - v + us.by.y * once;
+        u = u * less.x - at + us.by.y * row;
+        vv = vv * less.x + us.by.x * twice;
+        v = v * less.x + us.by.x * once;
+        at = at * less.x + us.by.x * row;
+        us.next(t.x);
+    }
+    // the points come times their weights
+    float over = 1.0 / at.w;
+    float3 s = at.xyz * over, su = (u.xyz - s * u.w) * over, sv = (v.xyz - s * v.w) * over;
+    return { l - s, su, sv, (uu.xyz - 2.0 * su * u.w - s * uu.w) * over, (uv.xyz - su * v.w - sv * u.w - s * uv.w) * over,
+        (vv.xyz - 2.0 * sv * v.w - s * vv.w) * over };
+}
+
+OnSheet on_sheet(float4* points, uint2 order, float2 t, float3 l)
+{
+    // what is round, and what most other programs write
+    if (all(order == 3)) return on_sheet_of<3, 3>(points, t, l);
+    if (all(order == 4)) return on_sheet_of<4, 4>(points, t, l);
+    return on_sheet_any(points, order, t, l);
 }
 
 // A step downhill from there, by Newton's method, no farther than to the next edge: the same as in src/nurbs.rs. `less`: how much less the
@@ -387,6 +435,12 @@ float2 downhill(OnSheet s, float2 t, out float less)
 // its sheets, and where on that.
 static uint near_step = NUMBER, near_sheet = 0;
 static float2 near_at = 0.5;
+// Which way the surface faces there, in the space of the list. 0: nobody knows from that alone.
+static float3 near_up = 0.0;
+// Whether the last list that was asked is one smooth surface and nothing else. Then the value is how far that is, to the last digit.
+static bool is_smooth = false;
+// Whether it is enough to know that the surface is not near. Only for a ray that is outside.
+static bool at_least = false;
 
 // How far a place is at least from a sheet that reaches so far from the middle of its ball, and no farther than `slab.w` from the plane
 // through that.
@@ -397,16 +451,58 @@ float off_sheet(float4 ball, float4 slab, float3 l)
     return length(float2(max(abs(up) - slab.w, 0.0), max(length(off - up * slab.xyz) - ball.w, 0.0)));
 }
 
+// So many times as far as a sheet is thick, how far its slab is says enough.
+static const float ROUGH = 1.0;
+
 // How far a place is from a smooth surface, below 0 where that looks away from it. It is some steps of `list`, or `one` alone, and each of
 // those has up to 16 sheets that lie beside each other. First comes where each sheet is and how far it reaches from there: that says which
 // can be the nearest, and only on those the place is looked for. All that is one loop, as a card waits for the longest of many.
 // `beside`: a place right beside the last one, and what counts is the surface that was the nearest there.
-float to_smooth(Recipe* r, uint* list, uint many, uint one, float3 p, bool beside, out uint owner)
+// `rough`: where it is not near, something below how far it is will do.
+float to_smooth(Recipe* r, uint* list, uint many, uint one, float3 p, bool beside, bool rough, out uint owner)
 {
     static const uint GOES = 12;
     uint step = one, on = 0;
     bool known = false;
     float least = FAR;
+    near_up = 0.0;
+    owner = one;
+    if (rough && near_step != NUMBER)
+    {
+        // beside the one that was the nearest there is nothing to win
+        Step* s = r.steps + near_step;
+        float4* balls = r.data + uint(s.a) + near_sheet;
+        float4 slab = balls[uint(s.g)];
+        rough = off_sheet(balls[0], slab, own(s, p)) - s.d > ROUGH * slab.w;
+    }
+    if (rough)
+    {
+        float low = FAR, wide = 0.0;
+        for (uint k = 0; k < many; k++)
+        {
+            Step* s = r.steps + (many == 1 ? one : list[k] & NUMBER);
+            float3 l = own(s, p);
+            if (length(l) - s.f > low) continue;
+            float4* balls = r.data + uint(s.a);
+            uint all_ = uint(s.g);
+            solids += 1 + all_ / 4;
+            for (uint i = 0; i < all_; i += 4)
+            {
+                float4 far_, wide_;
+                [ForceUnroll]
+                for (uint j = 0; j < 4; j++)
+                {
+                    uint at = min(i + j, all_ - 1);
+                    float4 slab = balls[all_ + at];
+                    far_[j] = off_sheet(balls[at], slab, l) - s.d;
+                    wide_[j] = slab.w;
+                }
+                low = min(low, min(min(far_.x, far_.y), min(far_.z, far_.w)));
+                wide = max(wide, max(max(wide_.x, wide_.y), max(wide_.z, wide_.w)));
+            }
+        }
+        if (low > ROUGH * wide) return low;
+    }
     for (uint k = 0; k < many && !known; k++)
     {
         uint i = many == 1 ? one : list[k] & NUMBER;
@@ -500,7 +596,16 @@ float to_smooth(Recipe* r, uint* list, uint many, uint one, float3 p, bool besid
             w *= 1.0 + 1.0e-4 * (1.0 - faces);
             if (side < 0.0) w = -w;
         }
-        if (abs(w) < abs(v)) { v = w; owner = near_step = step; near_sheet = on; near_at = best; }
+        if (abs(w) < abs(v))
+        {
+            v = w;
+            owner = near_step = step;
+            near_sheet = on;
+            near_at = best;
+            float3 faces = out_ != 0.0 ? up * out_ : half_ > 0.0 && w > 0.5 * half_ ? to : 0.0;
+            float long_ = length(faces);
+            near_up = long_ > 1.0e-12 ? (s.x * faces.x + s.y * faces.y + s.z * faces.z) / long_ : 0.0;
+        }
         if (beside && known && all(best > 0.0 && best < 1.0)) break;
         // the next that can be nearer
         bool found = false;
@@ -512,10 +617,22 @@ float to_smooth(Recipe* r, uint* list, uint many, uint one, float3 p, bool besid
             if (next == 0 && length(l) - s.f > abs(v)) continue;
             balls = r.data + uint(s.a);
             all_ = uint(s.g);
-            for (; next < all_ && !found; next++)
+            // four at a time, as a card waits as long for one read as for many
+            while (next < all_ && !found)
             {
-                found = off_sheet(balls[next], balls[all_ + next], l) <= abs(v) && (next != first_on || step != first_step);
-                if (found) on = next;
+                float4 far_ = FAR;
+                [ForceUnroll]
+                for (uint i = 0; i < 4; i++)
+                {
+                    uint k = min(next + i, all_ - 1);
+                    float off = off_sheet(balls[k], balls[all_ + k], l);
+                    if (next + i < all_ && (k != first_on || step != first_step)) far_[i] = off;
+                }
+                bool4 near = far_ <= abs(v);
+                found = any(near);
+                uint i = near.x ? 0 : near.y ? 1 : near.z ? 2 : 3;
+                if (found) on = next + i;
+                next = min(next + i + 1, all_);
             }
             if (found) break;
             next = 0;
@@ -545,6 +662,20 @@ uint smooth_steps(Recipe* r, uint first, uint many, uint k)
         if (any(float4(s.b, s.c, s.d, s.e) != same)) break;
     }
     return n;
+}
+
+// Where in a list the tiles are that stand for the smooth surface which begins at `k`: `LAID`. 0: it has none.
+uint laid_after(Recipe* r, uint first, uint many, uint k)
+{
+    while (++k < many)
+    {
+        uint word = r.lists[first + k];
+        Step* s = r.steps + (word & NUMBER);
+        if (word >> 30 != AS_WRITTEN) return 0;
+        if (kind_of(s) == TILES) return uint(s.d) == LAID ? k : 0;
+        if (kind_of(s) != SHEETS || how_of(s) == BEGINS) return 0;
+    }
+    return 0;
 }
 
 // Whether a step is sheets that are farther than `far` from all places at most `d` away. Then it is as if they weren't there, and nobody has to
@@ -613,7 +744,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case SHEETS:
             if (!ALL || !THERE_ARE_PIECES) return FAR;
             uint owner;
-            return to_smooth(r, r.lists, 1, uint((uint64_t(s) - uint64_t(r.steps)) / sizeof(Step)), p, false, owner);
+            return to_smooth(r, r.lists, 1, uint((uint64_t(s) - uint64_t(r.steps)) / sizeof(Step)), p, false, false, owner);
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
         case FACET: return facet(r, s, l);
@@ -1223,7 +1354,9 @@ InTiles in_tiles(float4* tree, float3 g, float3 way, bool mixes, float below)
 }
 
 // What tiles do to the shape: `Within` in src/tiles.rs.
-public static const uint ADD = 0, CUT = 1, INSTEAD = 2, SHIFT = 3, BLEND = 4;
+public static const uint ADD = 0, CUT = 1, INSTEAD = 2, SHIFT = 3, BLEND = 4, LAID = 5;
+// What is in a tile that holds nothing: see `Tile::hole`.
+public static const float HOLE = 1.0e25;
 
 public float within(uint how, float v, float own)
 {
@@ -1245,6 +1378,23 @@ Value tiled(Recipe* r, Step* s, float3 p, Value a)
     InTiles t = in_tiles(r.data + uint(s.a), g, way, mixes, a.v);
     float jump = is_ray ? a.jump : min(a.jump, t.jump / s.b);
     to_jump = min(to_jump, t.next);
+    if (how == LAID)
+    {
+        bool is_hole = !t.none && t.v > HOLE;
+        float grows = s.c;
+        if (t.none)
+        {
+            float4* ends = r.data + uint(s.e);
+            InTiles e = in_tiles(ends, g / 7.0, way / 7.0, false, 0.0);
+            grows = ends[1].w * s.b / 7.0;
+            if (is_ray) to_jump = min(to_jump, e.next);
+            else jump = min(jump, 7.0 * e.jump / s.b);
+            t.none = e.none;
+            t.v = e.v;
+        }
+        if (t.none || is_hole) return { a.v, a.v > 0.0 ? min(a.clear, jump) : max(a.clear, -jump), a.grows, jump, -FAR };
+        return sure(t.v, 0.0, grows, jump, -FAR);
+    }
     if (t.none) return { a.v, a.v > 0.0 ? min(a.clear, jump) : max(a.clear, -jump), a.grows, jump, -FAR };
     if (mixes)
     {
@@ -1318,6 +1468,24 @@ public Around tiles_around(Recipe* r, Step* s, float3 p, float d)
     float3 g = own(s, p) * s.b;
     float far = d * s.b, steep = s.c / s.b;
     Around a = in_ball(r.data + uint(s.a), g, far, steep);
+    if (uint(s.d) == LAID)
+    {
+        // `gap`: the shape itself counts too
+        bool is_hole = a.any_ && a.high > HOLE;
+        if (a.gap)
+        {
+            float4* ends = r.data + uint(s.e);
+            Around e = in_ball(ends, g / 7.0, far / 7.0, ends[1].w);
+            // they fill their box, which the tree around them may not
+            float3 into = g / 7.0 - ends[1].xyz;
+            a.gap = any(into < far / 7.0 || into + far / 7.0 > float3(s.f, s.g, s.h));
+            a.low = min(a.low, e.low);
+            if (!is_hole) a.high = max(a.high, e.high);
+            a.any_ = a.any_ || e.any_;
+        }
+        a.gap = a.gap || is_hole;
+        return a;
+    }
     if (s.e < 0.0 || !a.any_) return a;
     Around e = in_ball(r.data + uint(s.e), g, far, steep);
     if (!e.any_) return a;
@@ -1385,7 +1553,7 @@ Slope slope_at(float4* tree, float3 g, bool bends)
             float3 at = select(other, to, from);
             if (any(at < one.corner || at > one.corner + 7.0)) one = find(tree, at, 0);
             // nothing goes on past their end
-            goes = !one.none && all(at >= 0.0 && at <= end);
+            goes = !one.none && one.row.x < HOLE && all(at >= 0.0 && at <= end);
             if (!goes) break;
             float4 here = in_tile_and_on(tree, one.row, 0, at - one.corner) * (one.row.y - one.row.x) + float4(0.0, 0.0, 0.0, one.row.x);
             float3 much = select(other, after, before), on = select(other, 0.5 + past, 0.5 - past);
@@ -1409,6 +1577,17 @@ Slope slope_of(Recipe* r, Step* s, float3 p)
     float3 g = own(s, p) * s.b;
     uint how = uint(s.d);
     Slope t = slope_at(r.data + uint(s.a), g, true);
+    if (how == LAID)
+    {
+        if (t.none)
+        {
+            t = slope_at(r.data + uint(s.e), g / 7.0, false);
+            t.up /= 7.0;
+        }
+        t.none = t.none || t.v > HOLE;
+        t.up = (t.up.x * s.x + t.up.y * s.y + t.up.z * s.z) * s.b;
+        return t;
+    }
     if (!t.none && s.e >= 0.0)
     {
         Slope e = slope_at(r.data + uint(s.e), g, false);
@@ -1443,6 +1622,7 @@ float tiled(Recipe* r, Step* s, uint k, float3 p, float v, bool notes, bool asks
     }
     if (t.none) return v;
     float here = t.v + dot(t.up, off);
+    if (how == LAID) return here;
     if (how > CUT) return within(how, how == BLEND ? v * (1.0 - t.weight - dot(t.more, off)) : v, here);
     if (asks) own_ = how == ADD ? here < v : here > v;
     return own_ ? here : v;
@@ -1523,6 +1703,7 @@ float3 mirrored(Step* s, float3 l, float3 way)
 public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
 {
     looks++;
+    is_smooth = false;
     if ((many & SIMPLE) != 0) return simple(r, first, many & ~SIMPLE, p, owner);
     Value now = plain(FAR, 1.0), aside[ASIDE] = {};
     float3 places[FOLDS] = {};
@@ -1551,8 +1732,24 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
             else if (is_past(s, how, p, 0.0, how == UNION ? now.v : abs(now.v))) continue;
             else if (THERE_ARE_PIECES && kind == SHEETS)
             {
+                uint tiles = how == BEGINS && as_ != OPPOSITE ? laid_after(r, first, many, k) : 0;
+                if (tiles != 0)
+                {
+                    // most places need none of its steps
+                    Value v = tiled(r, r.steps + (r.lists[first + tiles] & NUMBER), p, plain(FAR, 1.0));
+                    if (v.v < FAR)
+                    {
+                        if (k > 0 && up < ASIDE) { aside[up] = now; owners[up] = owner; }
+                        up++;
+                        now = v;
+                        owner = i;
+                        k = tiles;
+                        continue;
+                    }
+                }
                 if (how == BEGINS && as_ != OPPOSITE) steps = smooth_steps(r, first, many, k);
-                two = plain(to_smooth(r, r.lists + first + k, steps, i, p, false, other), 1.0);
+                is_smooth = steps == many;
+                two = plain(to_smooth(r, r.lists + first + k, steps, i, p, false, is_smooth && at_least, other), 1.0);
                 k += steps - 1;
             }
             else two = plain(solid<true>(r, s, p), steep(s));
@@ -1570,7 +1767,18 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
             if (takes != swaps) owner = other;
         }
         else if (kind < MIRROR)
+        {
+            if (THERE_ARE_PIECES && as_ != AS_WRITTEN)
+            {
+                // tiles that stand for the shape below, which isn't in the list
+                if (k > 0 && up < ASIDE) { aside[up] = now; owners[up] = owner; }
+                up++;
+                now = plain(FAR, 1.0);
+                owner = i;
+                is_smooth = many == 1;
+            }
             now = changed(r, s, p, now);
+        }
         else if (kind != BACK)
         {
             places[min(deep, FOLDS - 1)] = p;
@@ -1601,6 +1809,7 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
 {
     const bool SOLIDS = DEEP == 1;
     looks++;
+    is_smooth = false;
     float now = FAR, aside[UP] = {};
     float3 places[DEEP] = {};
     uint folds[DEEP] = {};
@@ -1626,9 +1835,22 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
             else if (!SOLIDS && asks && is_past(s, how, p, 0.0, how == UNION ? now : abs(now))) continue;
             else if (!SOLIDS && THERE_ARE_PIECES && kind == SHEETS)
             {
-                uint owner;
+                uint owner, tiles = how == BEGINS && as_ != OPPOSITE ? laid_after(r, first, many, k) : 0;
+                if (tiles != 0)
+                {
+                    float v = tiled(r, r.steps + (r.lists[first + tiles] & NUMBER), tiles, p, FAR, notes, asks, second);
+                    if (v < FAR)
+                    {
+                        if (k > 0 && up < UP) aside[up] = now;
+                        up++;
+                        now = v;
+                        k = tiles;
+                        continue;
+                    }
+                }
                 if (how == BEGINS && as_ != OPPOSITE) steps = smooth_steps(r, first, many, k);
-                b = to_smooth(r, r.lists + first + k, steps, i, p, !notes, owner);
+                is_smooth = steps == many;
+                b = to_smooth(r, r.lists + first + k, steps, i, p, !notes, false, owner);
                 k += steps - 1;
             }
             else
@@ -1665,6 +1887,12 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
         else if (SOLIDS) continue;
         else if (kind < MIRROR)
         {
+            if (THERE_ARE_PIECES && as_ != AS_WRITTEN)
+            {
+                if (k > 0 && up < UP) aside[up] = now;
+                up++;
+                now = FAR;
+            }
             if (asks) second = now < 0.0;
             if (THERE_ARE_PIECES && kind == TILES) now = tiled(r, s, k, p, now, notes, asks, second);
             else now = kind == SHELL ? (second ? -now : now) - s.a : changed(r, s, p, now);
@@ -1720,6 +1948,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         // a list that is SIMPLE needs next to no memory for it
         if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks, sides);
         else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks, sides);
+        if (THERE_ARE_PIECES && is_smooth && any(near_up != 0.0)) return near_up;
         all_ += beside * v;
     }
     if (THERE_ARE_PIECES) to_sides = 0.0;
@@ -1832,7 +2061,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
         }
         if (doing == CHECKS && sides < AROUND) p += APART * corner_of(sides);
         uint its;
-        if (THERE_ARE_PIECES) { along = doing == LOOKS ? way : 0.0; to_jump = FAR; }
+        if (THERE_ARE_PIECES) { along = doing == LOOKS ? way : 0.0; to_jump = FAR; at_least = doing == LOOKS && !inside; }
         Value now = value(r, first, many, p, its);
         // as with a cell, no step leaves the part within which nothing jumps
         if (doing == LOOKS) stop = THERE_ARE_PIECES ? min(end, far + to_jump + 1.0e-3) : end;
@@ -1931,6 +2160,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
             }
             else
             {
+                if (THERE_ARE_PIECES && is_smooth) return { far < leave ? MET : PASSED, far, owner };
                 // Whether the surface is as near as the value says. Inside of a cut it may not be: where the cutter ends in the open, the
                 // value is how far that end is, and holes seen from far away would close.
                 begun_v = v;

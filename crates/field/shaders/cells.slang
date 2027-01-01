@@ -299,7 +299,30 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
         {
             if (THERE_ARE_PIECES && kind == TILES)
             {
+                if (as_ != AS_WRITTEN)
+                {
+                    aside[up++] = now;
+                    now = { FAR, FAR, plain(FAR, 1.0), n };
+                }
                 Around t = tiles_around(r, s, p, d);
+                if (uint(s.d) == LAID)
+                {
+                    now.mid = changed(r, s, p, now.mid);
+                    if (!t.any_) continue;
+                    if (!t.gap)
+                    {
+                        // all that is below it is as if it weren't there
+                        n = now.begin;
+                        notes[n++] = i | ALONE << 30;
+                        now.low = t.low;
+                        now.high = t.high;
+                        continue;
+                    }
+                    now.low = min(now.low, t.low);
+                    now.high = t.high > HOLE ? now.high : max(now.high, t.high);
+                    notes[n++] = word;
+                    continue;
+                }
                 now.mid = changed(r, s, p, now.mid);
                 if (!t.any_) continue;
                 float2 left = 1.0 - t.weights, ends = float2(now.low, now.high);

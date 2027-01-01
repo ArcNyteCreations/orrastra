@@ -613,7 +613,15 @@ fn faces_are_extruded_and_inset_by_their_keys() {
             let (stop, shown) = (label(&s, "The rim stops at "), label(&s, "Width "));
             let same = stop.iter().zip(&shown).any(|(stop, shown)| shown.starts_with(stop));
             assert!(same, "{stop:?}, but {shown:?} at the mouse");
-            s.key("Escape");
+            s.key("Return");
+            let stop: f64 = stop.unwrap().parse().unwrap();
+            let is_kept = |n: &orrastra_core::State| {
+                let all = n.scene.nodes().iter().filter(|(_, n)| *n.kind == *"extrude_faces");
+                let mut wide = all.filter_map(|(_, n)| n.setting("inset")?.number());
+                wide.any(|w| (w - stop).abs() < 1e-3)
+            };
+            s.until(is_kept);
+            s.key("Ctrl+Z");
         } else {
             s.key("D");
             s.write(typed);

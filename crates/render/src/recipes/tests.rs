@@ -784,7 +784,34 @@ fn tiles_are_met() {
         let weights = vec![Tile::ALL; Tiles::CORNERS];
         blended.put(at, Some(Tile::new(tile.corners().into(), Some(weights)).into()));
     }
+    // tiles in all the room, fine ones at the surface, and some places where the shape stays itself
+    let mut laid = filled(1.0 / 64.0, &waves);
+    let tiles: Vec<_> = laid.iter().map(|(at, _)| at).collect();
+    for at in tiles.into_iter().filter(|at| at[2] > 4) {
+        laid.put(at, Some(Tile::hole().into()));
+    }
+    let mut large = Tiles::new(laid.cell * Tiles::CELLS as f64);
+    for i in 0..216 {
+        let tile = [i % 6, i / 6 % 6, i / 36].map(|x| x - 3);
+        let at = |i| Tiles::corner(tile, i).map(|x| x as f64 * large.cell);
+        let corners = (0..Tiles::CORNERS).map(|i| waves(at(i)) as f32).collect();
+        large.set(tile, corners);
+    }
+    laid.ends = Some(large.into());
+    let laid = with(Within::Laid, laid);
+    let joined = |a: &Arc<Shape>, b: &Arc<Shape>| {
+        let (a, b) = (a.clone(), vec![b.clone()]);
+        let (how, seam) = (Operation::Subtract, Seam::SHARP);
+        dice::shape(ShapeKind::Joined { a, b, how, seam })
+    };
+    let aside = dice::shape(ShapeKind::Placed(
+        Spot::new([0.9, 0.2, 0.0], [0.0; 3], 1.0),
+        ball.clone(),
+    ));
     let shapes = [
+        joined(&laid, &aside),
+        joined(&aside, &laid),
+        laid,
         with(Within::Blend, blended),
         with(Within::Instead, filled(1.0 / 128.0, &waves)),
         with(Within::Cut, cut),
@@ -794,6 +821,20 @@ fn tiles_are_met() {
     let mut bench = Bench::new();
     let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut Dice(5));
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+
+    // where there are tiles the steps they stand for cost nothing: once all of them were still asked
+    let parts = bench.parts(&[&ball, &shapes[2]].map(Gauge::new));
+    let costs = parts.iter().map(|parts| {
+        let of = |i| {
+            parts.as_ref().unwrap()[0]
+                .ray([9.0, 0.001 * f64::from(i), -0.5], [-1.0, 0.0, 0.0])
+                .0
+        };
+        let hits = bench.meet(&(0..500).map(of).collect::<Vec<_>>());
+        hits.iter().map(|hit| hit.solids).sum::<u32>()
+    });
+    let costs: Vec<_> = costs.collect();
+    assert!(4 * costs[1] < costs[0], "{costs:?}");
 
     // of large cells too the light shows none: each place of a ball faces away from its middle
     let round = with(Within::Instead, filled(1.0 / 16.0, &|p| long(p) - 1.0));

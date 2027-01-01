@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Smooth surfaces for a plain view: how far off they are, worked out into tiles that a card gets through several times as quickly as through
+//! their own steps. A render, and a view that follows light, take the steps.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Instant;
+
+use anyhow::Result;
+use orrastra_field::{Change, Gauge, Shape, ShapeKind, Tile, Tiles, Within};
+use orrastra_geometry::Bench;
+
+use crate::moved::shapes::{Bent, CELLS, HALF, I3, Moving, every, near, place};
+use crate::surfaces::AT_ONCE;
+
+/// About so many tiles lie along a surface. With these a ball of 1 m is off by less than 0.05 mm, a tenth of what a pixel sees of it when it
+/// fills a screen of 3840 x 2160.
+const TILES: f64 = 4_000.0;
+/// So many at least, when there are many surfaces.
+const FEWEST: f64 = 500.0;
+/// So many at most lie along its longest side.
+const ALONG: f64 = 96.0;
+/// So many tiles all surfaces of a scene together get, as long as each has its [`FEWEST`]. They take 1 KB each on the card.
+const ALL: f64 = 250_000.0;
+
+/// By where it lies, each with what came of it. It is held so that no other can lie there.
+type Known<T> = HashMap<usize, (Arc<Shape>, T)>;
+
+/// Smooth surfaces with tiles over them. It never changes: the next one replaces it.
+#[derive(Clone, Default)]
+pub(crate) struct Laid {
+    surfaces: Known<Arc<Shape>>,
+    /// Shapes all of whose smooth surfaces are there.
+    done: Known<()>,
+}
+
+/// A smooth surface has no tiles yet.
+#[derive(Debug)]
+pub(crate) struct NotLaid;
+
+impl std::error::Error for NotLaid {}
+
+impl std::fmt::Display for NotLaid {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("A smooth surface is not ready for this view yet")
+    }
+}
+
+impl Laid {
+    /// Whether one of these shapes has a smooth surface that isn't there. Quick.
+    pub fn lacks<'a>(&self, mut shapes: impl Iterator<Item = &'a Arc<Shape>>) -> bool {
+        shapes.any(|shape| !self.done.contains_key(&key(shape)))
+    }
+
+    /// With the smooth surfaces of these shapes, as far as it gets in [`AT_ONCE`], and without all others.
+    pub fn more(&self, shapes: &[&Arc<Shape>], bench: &Bench) -> Result<Laid> {
+        let began = Instant::now();
+        let (mut next, mut seen) = (Laid::default(), HashSet::new());
+        let all: Vec<_> = shapes.iter().map(|shape| smooth(shape, &mut HashSet::new())).collect();
+        for surface in all.iter().flatten().filter(|surface| seen.insert(key(surface))) {
+            if let Some(known) = self.surfaces.get(&key(surface)) {
+                next.surfaces.insert(key(surface), known.clone());
+            }
+        }
+        let tiles = (ALL / seen.len().max(1) as f64).clamp(FEWEST, TILES);
+        for (shape, surfaces) in shapes.iter().zip(all) {
+            for surface in surfaces {
+                if next.surfaces.contains_key(&key(&surface)) {
+                    continue;
+                }
+                if began.elapsed() > AT_ONCE {
+                    return Ok(next);
+                }
+                let made = laid(&surface, tiles, bench)?.unwrap_or_else(|| surface.clone());
+                next.surfaces.insert(key(&surface), (surface, made));
+            }
+            next.done.insert(key(shape), (Arc::clone(shape), ()));
+        }
+        Ok(next)
+    }
+
+    /// A shape with the tiles of its smooth surfaces. None: it has none of those. Fails with [`NotLaid`].
+    pub fn shape(&self, shape: &Arc<Shape>) -> Result<Option<Arc<Shape>>> {
+        self.within(shape, &mut HashMap::new())
+    }
+
+    /// `known`: what came of parts that the shape has more than once.
+    fn within(&self, shape: &Arc<Shape>, known: &mut HashMap<usize, Option<Arc<Shape>>>) -> Result<Option<Arc<Shape>>> {
+        if matches!(shape.kind, ShapeKind::Surface(_)) {
+            let (_, made) = self.surfaces.get(&key(shape)).ok_or(NotLaid)?;
+            return Ok(Some(made.clone()));
+        }
+        if let Some(known) = known.get(&key(shape)) {
+            return Ok(known.clone());
+        }
+        let made: Vec<_> = parts(shape)
+            .map(|part| self.within(part, known))
+            .collect::<Result<_>>()?;
+        let made = if made.iter().any(Option::is_some) {
+            let mut made = made.into_iter();
+            let mut next = |was: &Arc<Shape>| made.next().flatten().unwrap_or_else(|| was.clone());
+            let kind = match &shape.kind {
+                ShapeKind::Placed(spot, of) => ShapeKind::Placed(*spot, next(of)),
+                ShapeKind::Joined { a, b, how, seam } => ShapeKind::Joined {
+                    a: next(a),
+                    b: b.iter().map(&mut next).collect(),
+                    how: *how,
+                    seam: *seam,
+                },
+                ShapeKind::Between { a, b, amount, grown } => ShapeKind::Between {
+                    a: next(a),
+                    b: next(b),
+                    amount: *amount,
+                    grown: *grown,
+                },
+                ShapeKind::Changed { of, change } => ShapeKind::Changed {
+                    of: next(of),
+                    change: change.clone(),
+                },
+                _ => unreachable!("it has no parts"),
+            };
+            Some(Shape::new(kind, &shape.by))
+        } else {
+            None
+        };
+        known.insert(key(shape), made.clone());
+        Ok(made)
+    }
+}
+
+fn key(shape: &Arc<Shape>) -> usize {
+    Arc::as_ptr(shape).addr()
+}
+
+/// The smooth surfaces in a shape, each once.
+fn smooth(shape: &Arc<Shape>, seen: &mut HashSet<usize>) -> Vec<Arc<Shape>> {
+    if !seen.insert(key(shape)) {
+        return vec![];
+    }
+    if matches!(shape.kind, ShapeKind::Surface(_)) {
+        return vec![shape.clone()];
+    }
+    parts(shape).flat_map(|part| smooth(part, seen)).collect()
+}
+
+/// What a shape is made of directly.
+fn parts(shape: &Shape) -> impl Iterator<Item = &Arc<Shape>> {
+    let (one, more): (Option<&Arc<Shape>>, &[Arc<Shape>]) = match &shape.kind {
+        ShapeKind::Placed(_, of) | ShapeKind::Changed { of, .. } => (Some(of), &[]),
+        ShapeKind::Joined { a, b, .. } => (Some(a), b),
+        ShapeKind::Between { a, b, .. } => (Some(a), std::slice::from_ref(b)),
+        _ => (None, &[]),
+    };
+    one.into_iter().chain(more)
+}
+
+/// A smooth surface as distances in tiles, which a ray gets through several times as quickly as through the surface's own steps. Where it
+/// is more than bent, as at creases, there are no tiles and its steps stay.
+fn laid(shape: &Arc<Shape>, tiles: f64, bench: &Bench) -> Result<Option<Arc<Shape>>> {
+    let gauge = Arc::new(Gauge::new(shape));
+    let [low, high] = gauge.whole();
+    if gauge.is_endless() || (0..3).any(|k| high[k] <= low[k]) {
+        return Ok(None);
+    }
+    let longest = (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max);
+    let rough = longest / 24.0;
+    let seen = near(&gauge, [low, high], rough, bench)?.len() as f64;
+    let size = (rough * (seen / tiles).sqrt()).max(longest / ALONG);
+    let moving = Arc::new(Moving {
+        gauge: gauge.clone(),
+        ways: Arc::default(),
+        cell: size / CELLS as f64,
+    });
+    let some: Arc<[I3]> = near(&gauge, [low, high], size, bench)?.into();
+    let (way, all) = (moving.clone(), some.clone());
+    let made = bench.job.share(some.len().div_ceil(64), move |i| {
+        let mut probe = way.gauge.probe();
+        let all = all[i * 64..].iter().take(64);
+        let all: Vec<_> = all.map(|tile| (*tile, way.bent(*tile, &mut probe))).collect();
+        probe.check()?;
+        Ok(all)
+    })?;
+    let mut fine = Tiles::new(moving.cell);
+    let mut sharp = HashSet::new();
+    let mut waves = vec![];
+    for (tile, bent) in made.into_iter().flatten() {
+        match bent {
+            Some(bent) => waves.push((tile, bent)),
+            None => {
+                sharp.insert(tile);
+            }
+        }
+    }
+    let waves: Arc<[(I3, Bent)]> = waves.into();
+    let corners = bench.job.share(waves.len(), {
+        let waves = waves.clone();
+        move |i| {
+            let all = every([0; 3], [CELLS; 3]).map(|at| waves[i].1.at(at.map(|x| x as f64 / HALF)).0 as f32);
+            Ok(all.collect::<Vec<_>>())
+        }
+    })?;
+    for ((tile, _), corners) in waves.iter().zip(corners) {
+        fine.set(*tile, corners);
+    }
+    let room = 2.0 * size;
+    let block = size * CELLS as f64;
+    let [from, to] = [low.map(|x| x - room), high.map(|x| x + room)].map(|p| p.map(|x| (x / block).floor() as i64));
+    let blocks: Arc<[I3]> = every(from, to).collect();
+    let (way, all) = (moving.clone(), blocks.clone());
+    let filled = bench.job.share(blocks.len(), move |i| {
+        let mut probe = way.gauge.probe();
+        let all = every([0; 3], [CELLS; 3]).map(|at| probe.value(place(all[i], at, size)) as f32);
+        let all: Vec<f32> = all.collect();
+        probe.check()?;
+        Ok(all)
+    })?;
+    let mut coarse = Tiles::new(size);
+    for (block, corners) in blocks.iter().zip(filled) {
+        coarse.set(*block, corners);
+    }
+    let hole = Arc::new(Tile::hole());
+    sharp.into_iter().for_each(|tile| fine.put(tile, Some(hole.clone())));
+    fine.ends = Some(coarse.into());
+    let all = vec![(Within::Laid, Arc::new(fine))];
+    let room = [low, high]; // it gets no larger
+    Ok(Some(Shape::new(
+        ShapeKind::Changed {
+            of: shape.clone(),
+            change: Change::Tiles { all, room },
+        },
+        &shape.by,
+    )))
+}
+
+/// The tiles are as near to the surface as its doc says, with a cut beside it, where it folds and where it has no thickness.
+#[test]
+fn a_laid_surface_is_where_it_was() {
+    use orrastra_field::nurbs::Surface;
+    use orrastra_field::{Operation, Seam, SeamKind, Spot};
+    use orrastra_geometry::vector::plus;
+    let (bench, _all) = crate::moved::bench();
+    let name: Arc<str> = "a".into();
+    let mut folded = Surface::torus(0.35, 0.14);
+    for (i, p) in folded.points.iter_mut().enumerate() {
+        p[2] += 0.05 * ((i * 7919 % 13) as f64 / 13.0 - 0.5);
+    }
+    let mut thin = Surface::sheet([1.0; 2], [7, 7]);
+    for (i, p) in thin.points.iter_mut().enumerate() {
+        p[2] = 0.2 * ((i * 7919 % 13) as f64 / 13.0 - 0.5);
+    }
+    for (what, surface, most) in [
+        ("ring", Surface::torus(0.35, 0.14), 5e-5),
+        ("folded", folded, 1e-3),
+        ("thin", thin, 1e-3),
+    ] {
+        let smooth = Shape::new(ShapeKind::Surface(surface), &name);
+        let ball = Shape::new(ShapeKind::Surface(Surface::sphere(0.1)), &name);
+        let aside = Spot {
+            at: [0.35, 0.0, 0.1],
+            ..Spot::HERE
+        };
+        let cut = Shape::new(
+            ShapeKind::Joined {
+                a: smooth,
+                b: vec![Shape::new(ShapeKind::Placed(aside, ball), &name)],
+                how: Operation::Subtract,
+                seam: Seam {
+                    kind: SeamKind::Sharp,
+                    size: 0.0,
+                    steps: 0,
+                },
+            },
+            &name,
+        );
+        let mut all = Laid::default();
+        assert!(all.shape(&cut).unwrap_err().is::<NotLaid>());
+        while all.lacks([&cut].into_iter()) {
+            all = all.more(&[&cut], &bench).unwrap();
+        }
+        let made = all.shape(&cut).unwrap().unwrap();
+        let (was, is) = (Gauge::new(&cut), Gauge::new(&made));
+        let (mut was, mut is) = (was.probe(), is.probe());
+        let mut seen = 0;
+        for i in 0..2_000 {
+            let at = [0.618_034, 0.754_878, 0.569_840].map(|by| (f64::from(i) * by).fract() * 1.3 - 0.65);
+            let far = was.value(at);
+            // half of them onto it
+            let at = if i % 2 == 0 {
+                plus(at, was.normal(at, 1e-4), -far)
+            } else {
+                at
+            };
+            let (a, b) = (was.value(at), is.value(at));
+            let near = if a.abs() < 1e-3 { most } else { 0.5 * a.abs() };
+            seen += i32::from(a.abs() < 1e-3);
+            assert!((a - b).abs() <= near, "{what}, {at:?}: {a} and {b}");
+        }
+        assert!(seen > 500, "{what}: {seen}");
+    }
+}

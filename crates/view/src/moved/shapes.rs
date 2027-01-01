@@ -12,8 +12,8 @@ use orrastra_geometry::vector::{less, plus};
 
 use super::Moved;
 
-type P3 = [f64; 3];
-type I3 = [i64; 3];
+pub(crate) type P3 = [f64; 3];
+pub(crate) type I3 = [i64; 3];
 
 /// About so many tiles the moved surface gets, a cell of them about as large as what faces are cut into.
 const TILES: f64 = 8_000.0;
@@ -27,26 +27,26 @@ const MANY_BLOCKS: f64 = 8_000.0;
 /// So much of a surface may be thinner than its cells: the tips and edges that are there on any shape.
 const TIPS: f64 = 0.02;
 const SIDE: i64 = Tiles::SIDE as i64;
-const CELLS: i64 = Tiles::CELLS as i64;
+pub(crate) const CELLS: i64 = Tiles::CELLS as i64;
 
 /// How the parts of a shape move: by the number of what they are made of, and last those that say nothing.
-type Ways = Arc<[Option<Arc<Moved>>]>;
+pub(crate) type Ways = Arc<[Option<Arc<Moved>>]>;
 
 /// How far off the surface is, which way it faces there, and what it is made of.
-type Seen = (f64, P3, Option<u32>);
+pub(crate) type Seen = (f64, P3, Option<u32>);
 
 /// Half a tile, in cells.
-const HALF: f64 = 0.5 * CELLS as f64;
+pub(crate) const HALF: f64 = 0.5 * CELLS as f64;
 
 /// How far off the surface is at 27 places of a tile, from side to side and halfway between, and what it is all made of.
-struct Bent {
+pub(crate) struct Bent {
     far: [f64; 27],
     of: Option<u32>,
 }
 
 impl Bent {
     /// What is seen at a place from 0 to 2 along each axis.
-    fn at(&self, at: P3) -> Seen {
+    pub fn at(&self, at: P3) -> Seen {
         // of a parabola through 0, 1 and 2: what each of the three counts, and for the slope
         let [(x, dx), (y, dy), (z, dz)] = at.map(|t| {
             let value = [0.5 * (t - 1.0) * (t - 2.0), t * (2.0 - t), 0.5 * t * (t - 1.0)];
@@ -64,10 +64,10 @@ impl Bent {
     }
 }
 
-struct Moving {
-    gauge: Arc<Gauge>,
-    ways: Ways,
-    cell: f64,
+pub(crate) struct Moving {
+    pub gauge: Arc<Gauge>,
+    pub ways: Ways,
+    pub cell: f64,
 }
 
 /// How large cells can be where a shape is thin, and whether it ends near there as a tip does.
@@ -217,7 +217,7 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
 }
 
 /// The tiles of this size that the surface may go through.
-fn near(gauge: &Arc<Gauge>, [low, high]: [P3; 2], size: f64, bench: &Bench) -> Result<Vec<I3>> {
+pub(crate) fn near(gauge: &Arc<Gauge>, [low, high]: [P3; 2], size: f64, bench: &Bench) -> Result<Vec<I3>> {
     let [low, high] = [low, high].map(|p| p.map(|x| (x / size).floor() as i64));
     let gauge = gauge.clone();
     let rows = (high[0] - low[0] + 1) as usize;
@@ -235,17 +235,17 @@ fn near(gauge: &Arc<Gauge>, [low, high]: [P3; 2], size: f64, bench: &Bench) -> R
     Ok(made.concat())
 }
 
-fn every(from: I3, to: I3) -> impl Iterator<Item = I3> {
+pub(crate) fn every(from: I3, to: I3) -> impl Iterator<Item = I3> {
     (from[0]..=to[0]).flat_map(move |x| (from[1]..=to[1]).flat_map(move |y| (from[2]..=to[2]).map(move |z| [x, y, z])))
 }
 
 /// Of a corner of a tile, in the order [`Tiles::corner`] has them.
-fn index([x, y, z]: I3) -> usize {
+pub(crate) fn index([x, y, z]: I3) -> usize {
     ((x * SIDE + y) * SIDE + z) as usize
 }
 
 /// A corner of a tile, counted from the tile's first.
-fn place(tile: I3, at: I3, cell: f64) -> P3 {
+pub(crate) fn place(tile: I3, at: I3, cell: f64) -> P3 {
     [0, 1, 2].map(|k| (tile[k] * CELLS + at[k]) as f64 * cell)
 }
 
@@ -353,7 +353,7 @@ impl Moving {
     }
 
     /// What is seen all over a tile, from 27 places in it: away from edges a surface is hardly more than bent there. None where it is.
-    fn bent(&self, tile: I3, probe: &mut Probe) -> Option<Bent> {
+    pub fn bent(&self, tile: I3, probe: &mut Probe) -> Option<Bent> {
         let mut ask = |at: P3| {
             let at = [0, 1, 2].map(|k| ((tile[k] * CELLS) as f64 + at[k] * HALF) * self.cell);
             let (far, owner) = probe.owner(at);
@@ -420,8 +420,8 @@ fn shapes_are_moved() {
     let (bench, _all) = super::bench();
     let name: Arc<str> = "a".into();
     let ball = Shape::new(ShapeKind::Surface(nurbs::Surface::sphere(0.5)), &name);
-    let [n, p] = ["N", "P"].map(|name| Formula::attribute(name, ValueKind::Vector, [0.0; 3]));
-    let waves = n * ((p.pick(0) * 20.0).math(Math::Sine) * 0.05 + 0.1);
+    let [n, p, own] = ["N", "P", "obj_own"].map(|name| Formula::attribute(name, ValueKind::Vector, [0.0; 3]));
+    let waves = |by: &Formula| &n * ((by.pick(0) * 20.0).math(Math::Sine) * 0.05 + 0.1);
     let aside = Formula::vector([0.3, 0.0, 0.1]);
     let round = |at: P3| long(at) - (0.6 + 0.05 * (10.0 * unit(at)[0]).sin());
     let off = |at: P3| long(less(at, [0.3, 0.0, 0.1])) - 0.5;
@@ -432,7 +432,8 @@ fn shapes_are_moved() {
         ..Object::default()
     };
     for (by, object, truth) in [
-        (waves, Object::default(), &round as &dyn Fn(P3) -> f64),
+        (waves(&p), Object::default(), &round as &dyn Fn(P3) -> f64),
+        (waves(&own), turned, &round),
         (aside.clone(), Object::default(), &off),
         (aside, turned, &off_turned),
     ] {
@@ -472,6 +473,7 @@ fn a_thin_sheet_stays() {
             at: [0.0, 0.0, up],
             degrees: [0.0; 3],
             off: [0.0; 3],
+            along: 2,
             outline: Contour::Box,
             half: [5.0; 2],
             tall: 0.5 * thick,
@@ -483,7 +485,6 @@ fn a_thin_sheet_stays() {
             wall: 0.0,
             names: vec![],
             points: vec![],
-            along: 2,
         };
         let shape = Shape::new(ShapeKind::Pulled(pulled), &"a".into());
         let by = Formula::attribute("N", ValueKind::Vector, [0.0; 3]) * (0.05 * thick);
@@ -525,6 +526,7 @@ fn a_plate_on_a_large_block_stays() {
             at,
             degrees: [0.0; 3],
             off: [0.0; 3],
+            along: 2,
             outline: Contour::Box,
             half,
             tall,
@@ -536,7 +538,6 @@ fn a_plate_on_a_large_block_stays() {
             wall: 0.0,
             names: vec![],
             points: vec![],
-            along: 2,
         };
         Shape::new(ShapeKind::Pulled(pulled), &"a".into())
     };

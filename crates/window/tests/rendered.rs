@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_gpu::{Card, Format, Image, Turns};
-use orrastra_render::{Limits, Look, Quality, Tracer};
+use orrastra_render::{Limits, Look, Quality, Subject, Tracer};
 use orrastra_scene::Value;
 use orrastra_ui::{Button, Event, Rect};
 use orrastra_view::Shown;
@@ -316,4 +316,41 @@ fn a_rendered_view_has_what_nodes_say_of_a_material() {
     shows(&mut s, 0.5);
     s.window.desk().run("remove_paint", []);
     shows(&mut s, 0.25);
+}
+
+/// A smooth surface gets its tiles beside the window, and then the engine draws it in Solid too. Whoever changes it waits for nothing.
+#[test]
+fn a_smooth_surface_comes_to_the_engine() {
+    let mut s = Stage::new();
+    s.window
+        .desk()
+        .run("add_object", [("type", "field_nurbs_surface".into())]);
+    s.until(|n| n.scene.objects().len() == 1);
+    let node = s.now().scene.nodes().iter().next().unwrap().0.clone();
+    let args = [
+        ("node", Value::Text(node.clone())),
+        ("param", "shape".into()),
+        ("value", "torus".into()),
+    ];
+    s.window.desk().run("set_node_param", args);
+    let mut last: Option<Arc<Subject>> = None;
+    for minor in [0.02, 0.04] {
+        let args = [
+            ("node", Value::Text(node.clone())),
+            ("param", "minor".into()),
+            ("value", minor.into()),
+        ];
+        s.window.desk().run("set_node_param", args);
+        let began = Instant::now();
+        last = loop {
+            let picture = s.step(vec![]);
+            let subject = picture.shown().unwrap().rendering.as_ref().map(|r| r.subject.clone());
+            let is_new = |a: &Arc<Subject>| last.as_ref().is_none_or(|b| !Arc::ptr_eq(a, b));
+            if subject.as_ref().is_some_and(|a| a.things.len() == 1 && is_new(a)) {
+                break subject;
+            }
+            assert!(began.elapsed() < PATIENCE, "it stays with its mesh");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+    }
 }

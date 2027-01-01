@@ -323,10 +323,7 @@ fn drawn_looks_show_what_they_say() {
         scene.set_object(look, object);
     }
     let desk = Desk::open(|| {});
-    let sun = |to, light| Lamp {
-        light: [light; 3],
-        kind: LampKind::Sun { to, wide: 0.01 },
-    };
+    let sun = |to, light| Lamp::new([light; 3], LampKind::Sun { to, wide: 0.01 });
     let one = Subject {
         sky: [0.0; 3],
         lamps: vec![sun([-0.6, -0.48, 0.64], 3.0)],
