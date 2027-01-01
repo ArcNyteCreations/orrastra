@@ -113,7 +113,8 @@ impl Opening<'_> {
         let mut begins: HashMap<[i64; 2], f64> = HashMap::new();
         for sheet in &mut sheets.of {
             for (axis, many) in many.into_iter().enumerate() {
-                (-many..=many).for_each(|i| sheet.split(axis, i as f64 * step));
+                let lines: Vec<f64> = (-many..=many).map(|i| i as f64 * step).collect();
+                sheet.split(axis, &lines);
             }
             *sheet = each(sheet, |middle, mut corner| {
                 let cell = [0, 1].map(|k| (middle[k] / step).floor() as i64);
@@ -148,7 +149,7 @@ impl Opening<'_> {
             })
             .collect();
         for sheet in &mut sheets.of {
-            cuts.iter().for_each(|y| sheet.split(1, *y));
+            sheet.split(1, &cuts);
             *sheet = each(sheet, |middle, mut corner| {
                 let (far, seen) = strips[cuts.partition_point(|y| *y < middle[1])];
                 corner.at[0] += far;

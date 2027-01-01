@@ -519,8 +519,8 @@ impl Stand {
             ways: [right, top, front],
             bend: (angle.abs() > 1e-6).then(|| wide / angle),
             wide,
-            // a quarter of a degree each
-            cuts: (4.0 * of.number("curve").abs()).ceil().max(2.0),
+            // a degree each
+            cuts: of.number("curve").abs().ceil().max(2.0),
         })
     }
 
@@ -533,9 +533,11 @@ impl Stand {
             .points
             .iter()
             .fold([f64::MAX, f64::MIN], |[a, b], p| [a.min(p.at[0]), b.max(p.at[0])]);
-        let step = self.wide / self.cuts;
+        // what reaches far past a narrow window goes round and round, and would be cut without end
+        let step = (self.wide / self.cuts).max((ends[1] - ends[0]) / 2000.0);
         let [first, last] = [(ends[0] / step).ceil(), (ends[1] / step).floor()];
-        (first as i64..=last as i64).for_each(|i| sheet.split(0, i as f64 * step));
+        let lines: Vec<f64> = (first as i64..=last as i64).map(|i| i as f64 * step).collect();
+        sheet.split(0, &lines);
     }
 
     /// From the window into the scene.

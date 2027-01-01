@@ -79,46 +79,68 @@ impl Sheet {
         std::array::from_fn(|k| (at[0][k] + at[1][k] + at[2][k]) / 3.0)
     }
 
-    /// The same faces, with none reaching across the line where `axis` is `at`.
-    pub fn split(&mut self, axis: usize, at: f64) {
-        let side = |p: &Lit| {
-            let d = p.at[axis] - at;
-            if d.abs() < 1e-9 { 0 } else { d.signum() as i32 }
-        };
-        let sides: Vec<i32> = self.points.iter().map(side).collect();
-        let mut cut: HashMap<[usize; 2], usize> = HashMap::new();
+    /// The same faces, with none reaching across one of these lines, where `axis` is as much as each says. From the lowest to the highest.
+    pub fn split(&mut self, axis: usize, lines: &[f64]) {
+        const ON: f64 = 1e-9;
+        // where two faces meet both are cut at the same points
+        let mut cut: HashMap<([usize; 2], usize), usize> = HashMap::new();
         for i in 0..self.faces.len() {
-            let face = self.faces[i];
-            let on = face.map(|p| sides[p]);
-            if !on.contains(&-1) || !on.contains(&1) {
+            let mut face = self.faces[i];
+            let far = |p: usize| self.points[p].at[axis];
+            let first = (0..3).min_by(|a, b| far(face[*a]).total_cmp(&far(face[*b])));
+            face.rotate_left(first.unwrap_or(0));
+            // from the lowest corner over the middle one to the highest, and straight there
+            let [low, x, y] = face;
+            let turned = far(x) > far(y);
+            let (middle, high) = if turned { (y, x) } else { (x, y) };
+            let (from, to) = (far(low) + ON, far(high) - ON);
+            let all = lines.partition_point(|at| *at <= from)..lines.partition_point(|at| *at < to);
+            if all.is_empty() {
                 continue;
             }
-            // turned so that its first corner is alone on its side, or on the line with the others apart
-            let first = (on.iter().position(|s| *s == 0)).unwrap_or_else(|| {
-                (0..3)
-                    .find(|k| on.iter().filter(|s| **s == on[*k]).count() == 1)
-                    .unwrap_or(0)
-            });
-            let [a, b, c] = [0, 1, 2].map(|k| face[(first + k) % 3]);
+            let apart = far(middle);
             let points = &mut self.points;
-            let mut new = |p: usize, q: usize| {
+            let mut on = |p: usize, q: usize, line: usize| {
                 let key = [p.min(q), p.max(q)];
-                *cut.entry(key).or_insert_with(|| {
+                *cut.entry((key, line)).or_insert_with(|| {
                     let [p, q] = key.map(|i| points[i]);
-                    let (from, to) = (p.at[axis] - at, q.at[axis] - at);
+                    let (from, to) = (p.at[axis] - lines[line], q.at[axis] - lines[line]);
                     let mut made = p.between(q, from / (from - to));
-                    made.at[axis] = at;
+                    made.at[axis] = lines[line];
                     points.push(made);
                     points.len() - 1
                 })
             };
-            let pieces = if sides[a] == 0 {
-                let m = new(b, c);
-                vec![[a, b, m], [a, m, c]]
-            } else {
-                let (m, n) = (new(a, b), new(a, c));
-                vec![[a, m, n], [m, b, c], [m, c, n]]
-            };
+            let mut pieces: Vec<[usize; 3]> = vec![];
+            // the piece that is begun, along the way over the middle and back along the other
+            let (mut over, mut back, mut is_past) = (vec![low], low, false);
+            for line in all.clone().map(Some).chain([None]) {
+                let at = line.map_or(f64::INFINITY, |line| lines[line]);
+                let is_on = (at - apart).abs() < ON;
+                if !is_past && (at > apart || is_on) {
+                    over.push(middle);
+                    is_past = true;
+                }
+                let ends = line.map(|line| {
+                    let side = match is_on {
+                        true => middle,
+                        false if is_past => on(middle, high, line),
+                        false => on(low, middle, line),
+                    };
+                    [side, on(low, high, line)]
+                });
+                let [side, other] = ends.unwrap_or([high; 2]);
+                over.extend([side, other, back]);
+                over.dedup();
+                if over.len() > 1 && over[0] == over[over.len() - 1] {
+                    over.pop();
+                }
+                for k in 2..over.len() {
+                    let [a, b, c] = [over[0], over[k - 1], over[k]];
+                    pieces.push(if turned { [a, c, b] } else { [a, b, c] });
+                }
+                (over, back) = (vec![side], other);
+            }
             self.faces[i] = pieces[0];
             self.faces.extend(&pieces[1..]);
             self.parts.resize(self.faces.len(), self.parts[i]);
@@ -144,8 +166,7 @@ impl Sheet {
 
     /// Only what lies between two lines.
     pub fn clip(&mut self, axis: usize, low: f64, high: f64) {
-        self.split(axis, low);
-        self.split(axis, high);
+        self.split(axis, &if low < high { [low, high] } else { [high, low] });
         self.keep(|p| p[axis] > low && p[axis] < high);
     }
 
@@ -390,4 +411,40 @@ pub(super) fn diamond(s: f64) -> Area {
 
 pub(super) fn disc(r: f64) -> Area {
     outline(2.0 * r, 2.0 * r, "round", r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As many pieces as there are strips, which fill what was there and face the same way. They grew with the square of the lines before,
+    /// and a window bent by 60 degrees took 17 seconds.
+    #[test]
+    fn a_face_is_cut_once_for_each_line() {
+        for corners in [[0, 1, 2], [1, 2, 0], [2, 1, 0], [1, 0, 2]] {
+            for middle in [0.0, 0.25, 0.3, 1.0] {
+                let at = [[0.0, 0.0], [middle, 1.0], [1.0, 0.1]];
+                let mut sheet = Sheet::default();
+                sheet.add(at.map(|p| lit(p, [1.0; 3], 1.0)), [corners], "it");
+                let area = |sheet: &Sheet, face: &[usize; 3]| {
+                    let [a, b, c] = face.map(|p| sheet.points[p].at);
+                    0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+                };
+                let whole = area(&sheet, &corners);
+                let lines: Vec<f64> = (-3..30).map(|i| 0.05 * f64::from(i)).collect();
+                sheet.split(0, &lines);
+                let parts: Vec<f64> = sheet.faces.iter().map(|face| area(&sheet, face) / whole).collect();
+                assert!(
+                    (parts.iter().sum::<f64>() - 1.0).abs() < 1e-9 && parts.iter().all(|x| *x > 0.0),
+                    "{parts:?}"
+                );
+                assert!(parts.len() <= 41 && sheet.points.len() <= 41, "{} pieces", parts.len());
+                for face in &sheet.faces {
+                    let x = face.map(|p| sheet.points[p].at[0]);
+                    let wide = x.into_iter().fold(f64::MIN, f64::max) - x.into_iter().fold(f64::MAX, f64::min);
+                    assert!(wide < 0.05 + 1e-9);
+                }
+            }
+        }
+    }
 }
