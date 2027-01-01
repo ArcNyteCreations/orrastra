@@ -24,7 +24,7 @@ use crate::edit::checked;
 use crate::{Desk, State, lock, memory};
 
 pub use names::{Format, file_of, frames_in};
-pub use record::{Eye, Final, Finals, Progress, Stage, Wanted, is_full};
+pub use record::{Eye, Final, Finals, Progress, Stage, Wanted, is_full, unfinished};
 pub use video::{Codec, encoder, sound as sound_of_video, step};
 
 /// The word a program is started with to render. Whoever has a `main` looks for it before anything else.
@@ -159,36 +159,65 @@ impl Desk {
             .store(finals.began.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
     }
 
-    /// Has pictures rendered, all of these or none. Looks first whether they can be, in a job.
+    /// Has pictures rendered, all of these or none. Looks first whether they can be, in a job, and says where they go.
     pub(crate) fn render(&self, state: &State, wishes: Vec<Wish>) {
         let state = state.clone();
         self.shared.finals.coming.fetch_add(wishes.len(), Ordering::AcqRel);
         self.quietly(move |desk| {
-            let shown = &desk.shared.finals;
-            let mut added = 0;
-            let mut add = || {
-                let finals = shown
-                    .finals
-                    .as_ref()
-                    .context("Renders need a place on the disk, and this Orrastra has none")?;
-                let all = wishes.iter().map(|wish| desk.final_of(&state, wish));
-                for (one, scene) in all.collect::<Result<Vec<_>>>()? {
-                    finals.add(&one, &scene)?;
-                    if state.place().is_none() {
-                        desk.hand_frames(state.opened, &finals.scene_file(&one.id)); // what was simulated so far goes along
-                    }
-                    let _ = shown.to.send(Message::Added(one.id));
-                    added += 1;
-                }
-                Ok(())
+            let all = desk.add_finals(&state, &wishes)?;
+            let first = all
+                .first()
+                .map(|one| one.video.as_ref().filter(|_| !one.renders).unwrap_or(&one.output));
+            let more = if all.len() > 1 {
+                format!(", and {} more", all.len() - 1)
+            } else {
+                String::new()
             };
-            let did: Result<()> = add();
-            shown.coming.fetch_sub(wishes.len() - added, Ordering::AcqRel); // the others are counted off where they arrive
-            did
+            if let Some(place) = first {
+                desk.note(&format!("It goes into {}{more}", place.display()));
+            }
+            Ok(())
         });
     }
 
-    /// The same with an answer, for a program without a window: what is to be rendered, and the scene it is of.
+    /// The same for a script, which waits until they are in the list and hears why not.
+    pub(crate) fn render_now(&self, state: &State, wishes: &[Wish]) -> Result<()> {
+        self.shared.finals.coming.fetch_add(wishes.len(), Ordering::AcqRel);
+        self.add_finals(state, wishes)?;
+        // the list is kept by a thread of its own
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.shared.finals.coming.load(Ordering::Acquire) > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+
+    /// Puts them into the list. They are counted as coming already, and counted off here or where they arrive.
+    fn add_finals(&self, state: &State, wishes: &[Wish]) -> Result<Vec<Final>> {
+        let shown = &self.shared.finals;
+        let mut added = vec![];
+        let mut add = || {
+            let finals = shown
+                .finals
+                .as_ref()
+                .context("Renders need a place on the disk, and this Orrastra has none")?;
+            let all = wishes.iter().map(|wish| self.final_of(state, wish));
+            for (one, scene) in all.collect::<Result<Vec<_>>>()? {
+                finals.add(&one, &scene)?;
+                if state.place().is_none() {
+                    self.hand_frames(state.opened, &finals.scene_file(&one.id)); // what was simulated so far goes along
+                }
+                let _ = shown.to.send(Message::Added(one.id.clone()));
+                added.push(one);
+            }
+            Ok(())
+        };
+        let did: Result<()> = add();
+        shown.coming.fetch_sub(wishes.len() - added.len(), Ordering::AcqRel);
+        did.map(|()| added)
+    }
+
+    /// For a program without a window too: what is to be rendered, and the scene it is of.
     pub fn final_of(&self, state: &State, wish: &Wish) -> Result<(Final, Scene)> {
         let mut scene = state.scene.clone();
         for (id, value) in wish.settings.iter() {

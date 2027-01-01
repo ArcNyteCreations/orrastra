@@ -29,7 +29,7 @@ mod parts;
 mod places;
 mod planes;
 mod pull;
-mod renders;
+pub(crate) mod renders;
 mod rulers;
 mod scripts;
 mod select;

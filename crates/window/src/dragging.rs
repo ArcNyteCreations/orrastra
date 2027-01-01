@@ -717,7 +717,7 @@ impl Inside {
             let caret = if at == typing.at && !typing.is_empty() { "|" } else { "" };
             let value = match typed {
                 None => {
-                    let long = format!("{:.decimals$}", as_shown.out(drag.numbers(*i)[*k]) + 0.0);
+                    let long = format!("{:.decimals$}", as_shown.out(drag.went(*i)[*k]) + 0.0);
                     let short = match decimals {
                         0 => &long,
                         _ => long.trim_end_matches('0').trim_end_matches('.'),

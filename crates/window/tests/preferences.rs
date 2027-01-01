@@ -218,6 +218,41 @@ fn menus_go_by_drag_by_arrows_and_by_letters() {
     s.click_on("Select All");
 }
 
+/// A long menu goes on beside itself, so nothing in it has to be looked for by scrolling.
+#[test]
+fn every_line_of_a_long_menu_is_in_the_window() {
+    let mut s = Stage::new();
+    s.step(vec![]);
+    for (menu, some) in [
+        ("Select", ["By Name...", "Similar Parts", "Grow", "Every Second"]),
+        (
+            "Snap",
+            [
+                "To Points",
+                "Stand On the Face",
+                "Snap Steps...",
+                "Look onto the Work Plane",
+            ],
+        ),
+    ] {
+        s.click_on(menu);
+        s.step(vec![]);
+        for text in some {
+            line(&s, text);
+        }
+        let [w, h] = s.size;
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let lines = nodes.iter().filter(|n| n.1.role() == Role::MenuItem);
+        let places: Vec<_> = lines.filter_map(|n| Some((n.1.label()?, n.1.bounds()?))).collect();
+        assert!(places.len() > 25, "{menu}: {}", places.len());
+        for (text, r) in places {
+            let inside = r.x0 >= 0.0 && r.y0 >= 0.0 && r.x1 <= f64::from(w) && r.y1 <= f64::from(h);
+            assert!(inside, "{menu} > {text} is out of the window: {r:?}");
+        }
+        s.key("Escape");
+    }
+}
+
 #[test]
 fn a_flick_looks_from_a_side() {
     let mut s = Stage::new();
