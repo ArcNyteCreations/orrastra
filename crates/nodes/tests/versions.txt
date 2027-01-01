@@ -43,6 +43,7 @@ cut 5 c4c851f3d01bb110
 edge_paths 1 bcbd2a7d7c19f658
 edge_paths_curves 1 33f515d8591a5e9d
 edge_paths_on 1 e3fb6e289aad0bab
+energy_surface 1 81ae3143891634f1
 extrude_faces 4 9ea891d0ec55aaa3
 field_array 2 dc73488c55791e0c
 field_boolean 2 b9d87d93f75aacfe

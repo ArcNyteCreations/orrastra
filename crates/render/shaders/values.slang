@@ -54,10 +54,11 @@ public static const uint LOST = 49;
 public static const uint TANGENT = 52;
 public static const uint NORMAL = 55;
 public static const uint COAT_NORMAL = 58;
-static const uint LOOK_SLOTS = 78;
+static const uint LOOK_SLOTS = 81;
 // What the formulas of a mixed one give instead: three numbers for each part from 0 on, and these.
 public static const uint MIXED_GLOW = 72;
 public static const uint MIXED_OPEN = 75;
+public static const uint MIXED_BEND = 78;
 
 // Works out all of the material's numbers there, or only what says how open it is. Then `number` has them.
 // `SENDS`: with the rays that it sends. A shadow's material sends none.

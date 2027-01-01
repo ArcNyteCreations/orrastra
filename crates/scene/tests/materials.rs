@@ -118,6 +118,37 @@ fn old_scenes_keep_their_looks() {
     assert_eq!(node.setting("material"), Some(&"oak".into()));
 }
 
+/// An Energy Surface took a geometry and gave it back with light on it. Now it says only how it looks, and a Material Output puts that
+/// on the geometry. What was wired to it, showed it or left it out does so with that one.
+#[test]
+fn old_energy_surfaces_go_through_a_material_output() {
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+        "nodes": {"ball": {"type": "box_mesh"}, "hits": {"type": "box_mesh"}, "glow_on": {"type": "field_box"},
+            "glow": {"type": "energy_surface", "params": {"scale": 0.5}, "pos": [10, 20], "net": "g", "flags": {"bypass": true}},
+            "more": {"type": "energy_surface"}, "last": {"type": "transform_geo"}},
+        "links": [{"from": "ball", "out": "geometry", "to": "glow", "in": "geometry"},
+            {"from": "hits", "out": "geometry", "to": "glow", "in": "hits"},
+            {"from": "glow", "out": "geometry", "to": "more", "in": "geometry"},
+            {"from": "more", "out": "geometry", "to": "last", "in": "geometry"}],
+        "objects": {"shield": {"node": "glow"}, "all": {"node": "last"}}, "display": "more"}}"#;
+    let scene = Scene::read(old).unwrap();
+    let into = |to: &str| {
+        let wires = scene.wires_in(to);
+        let mut all: Vec<_> = wires.map(|w| format!("{}.{} {}", w.from, w.out, w.into)).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(into("glow"), ["hits.geometry hits"]);
+    assert_eq!(into("glow_on2"), ["ball.geometry geometry", "glow.shader shader"]);
+    assert_eq!(into("more_on"), ["glow_on2.geometry geometry", "more.shader shader"]);
+    assert_eq!(into("last"), ["more_on.geometry geometry"]);
+    let node = |id: &str| scene.nodes().get(id).unwrap().clone();
+    assert!(node("glow_on2").muted() && !node("more_on").muted());
+    assert_eq!(node("glow").setting("scale"), Some(&0.5.into()));
+    let shows = |id: &str| scene.objects().get(id).unwrap().node().unwrap().to_string();
+    assert_eq!((shows("shield"), shows("all")), ("glow_on2".into(), "last".into()));
+}
+
 /// Copies from one scene to another. What is the same is shared, what only has the same id is not mixed up, and nothing changes how
 /// it looks because the other scene has another default.
 #[test]

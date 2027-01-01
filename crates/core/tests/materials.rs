@@ -57,6 +57,26 @@ fn names(all: &[&str]) -> Value {
     Value::List(all.iter().map(|n| Value::from(*n)).collect())
 }
 
+/// On what is picked, and on a new ball when nothing is.
+#[test]
+fn an_energy_surface_from_the_add_menu() {
+    let bench = Bench::new();
+    bench.run("select", [("objects", names(&["a"]))]);
+    bench.run("add_energy_surface", []);
+    bench.run("select_none", []);
+    bench.run("add_energy_surface", [("pattern", "hexagons".into())]);
+    let now = bench.0.now();
+    let ball = now.active.clone().unwrap();
+    assert!(now.scene.objects().iter().count() == 5 && &*ball != "a");
+    for (object, pattern) in [("a", "plasma"), (&*ball, "hexagons")] {
+        let (_, material) = bench.material(object);
+        let (node, out) = material.fed("surface").unwrap();
+        let node = now.scene.nodes().get(node).unwrap();
+        assert_eq!((&*node.kind, out), ("energy_surface", "shader"));
+        assert_eq!(node.setting("pattern"), Some(&pattern.into()));
+    }
+}
+
 #[test]
 fn a_material_goes_through_its_life() {
     let bench = Bench::new();
