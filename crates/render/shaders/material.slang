@@ -9,17 +9,10 @@
 module material;
 import paths;
 import shapes;
+import records;
 import values;
-
-public static const float PI = 3.14159265;
-
-// What all materials share.
-public struct Materials
-{
-    public Material* all;
-    public float* tables;        // src/tables.rs
-    public Object* objects;
-};
+import probes;
+import plain;
 
 // The place on a surface that is asked.
 public struct Spot
@@ -36,12 +29,10 @@ public struct Spot
     public bool shadow;          // by a shadow ray
     public uint bounce, history; // of the path: see paths.slang
     public float pick;           // which part of a mixed material answers, 0 to 1
+    public float3 part;          // how much each corner counts, for what has corners
     public Met met;              // which thing, box or triangle, and step it is
     public uint material;
 };
-
-// The one place that knows whose material a hit has.
-public uint material_of(Shapes* s, Met met) { return s.things[met.thing].material; }
 
 // Where a ray starts that leaves this way: on the side it leaves on.
 public float3 start_of(Spot spot, float3 to) { return spot.at + spot.up * (dot(spot.up, to) >= 0.0 ? spot.off : -spot.off); }
@@ -388,6 +379,7 @@ public struct Surface
     public float parts[PARTS];
 
     public bool whole;           // glass that reflects nothing
+    public bool as_they_are;     // its bumps: see BUMPS_AS_THEY_ARE
     public bool glass_sharp() { return facets.sharp() || abs(glass_ior - 1.0) < 1.0e-3; }
 };
 
@@ -406,9 +398,12 @@ Axes axes_of(Thing t)
     return { t.back[0] / longs.x, t.back[1] / longs.y, t.back[2] / longs.z, longs };
 }
 
-Here here_of(Axes a, Spot spot, Object* object)
+Here here_of(Shapes* s, Thing thing, Axes a, Spot spot, Materials* all)
 {
-    return { spot.own / a.longs, a.inward(spot.up), a.inward(spot.eye), spot.wide, spot.at, spot.up, spot.eye, spot.met.far, spot.inside, spot.shadow, spot.bounce, spot.history, object };
+    uint number = thing.object, many = 0;
+    float* columns = nullptr;
+    if (THERE_ARE_FORMULAS) columns = columns_at(s, thing.form, spot.met.box, many);
+    return { spot.own / a.longs, a.inward(spot.up), a.inward(spot.eye), spot.wide, spot.at, spot.up, spot.eye, spot.met.far, spot.inside, spot.shadow, spot.bounce, spot.history, all.objects + number, number, spot.material, spot.off, spot.time, spot.pick, columns, many, spot.met.thing, spot.part };
 }
 
 float2 brushed_alpha(float rough, float much, bool open_pbr)
@@ -469,17 +464,17 @@ uint part_of(Material* m, float pick, out float3 much)
     return part;
 }
 
-public Surface surface_at(Shapes* s, Materials* all, Spot spot)
+public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot)
 {
     Material* m = all.all + spot.material;
     Thing thing = thing_at(s, spot.met.thing, spot.time);
     Axes axes = axes_of(thing);
-    Here here = here_of(axes, spot, all.objects + thing.object);
+    Here here = here_of(s, thing, axes, spot, all);
     bool hidden = (m.flags & HIDDEN_BACK) != 0 && spot.inside && spot.seen;
     float3 much = 1.0, more_glow = 0.0, more_open = 0.0;
     for (uint round = 0; round < 2; round++)
     {
-        work_out(m, here, false);
+        work_out<SENDS>(m, here, false);
         if (!THERE_ARE_FORMULAS || (m.flags & MIXED) == 0) break;
         more_glow = three(m, MIXED_GLOW, 0.0, MOST_LIGHT);
         more_open = three(m, MIXED_OPEN, 0.0, MOST_LIGHT);
@@ -490,6 +485,7 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
     float* t = all.tables;
     bool open_pbr = (m.flags & OPEN_PBR) != 0, thin = (m.flags & THIN) != 0;
     Surface o = {};
+    o.as_they_are = (m.flags & BUMPS_AS_THEY_ARE) != 0;
     o.tables = t;
     float3 up = spot.up, eye = spot.eye;
 
@@ -773,7 +769,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
             // light in steps comes evenly from all sides that count
             float all = m.steps.are_there() ? m.steps.chance() : slant / PI, much = m.steps.are_there() ? m.steps.gives(to) : 1.0;
             all = much > 0.0 ? all : 0.0;
-            sum += m.steps.are_there() ? m.flat_ * (all * much) : m.flat_ * grain_gives(m.grain, m.n, spot.eye, to) * grazes(spot.up, m.n, to);
+            sum += m.steps.are_there() ? m.flat_ * (all * much) : m.flat_ * grain_gives(m.grain, m.n, spot.eye, to) * (m.as_they_are ? 1.0 : grazes(spot.up, m.n, to));
             chance += all * m.parts[FLAT_PART];
             if (maker == FLAT_PART) own = all;
         }
@@ -803,7 +799,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
     }
     if (m.parts[FLAT_BEHIND_PART] > 0.0)
     {
-        sum += m.flat_behind * grain_gives(m.grain, m.n, spot.eye, mirrored) * grazes(spot.up, m.n, to);
+        sum += m.flat_behind * grain_gives(m.grain, m.n, spot.eye, mirrored) * (m.as_they_are ? 1.0 : grazes(spot.up, m.n, to));
         chance += slant / PI * m.parts[FLAT_BEHIND_PART];
         if (maker == FLAT_BEHIND_PART) own = slant / PI;
     }
@@ -899,16 +895,14 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
 // Shadows go through what is cut out or thin and clear, and take on its color. A walk asks the first of these at each thing in a shadow's
 // way, so it must cost no more than a look at the material. When it says no, `lets_through` is asked at one surface after the other: what
 // part of the light goes on.
-public bool is_solid(Materials* all, uint material) { return (all.all[material].flags & (OPEN_SHADOWS | HIDDEN_BACK_SHADOWS)) == 0; }
-
 public float3 lets_through(Shapes* s, Materials* all, Spot spot)
 {
     Material* m = all.all + spot.material;
     if ((m.flags & HIDDEN_BACK_SHADOWS) != 0 && spot.inside) return 1.0;
     if ((m.flags & OPEN_SHADOWS) == 0) return 0.0;
     // clear thin glass has layers above it that take of the light. For all else only the formula that says how open it is count
-    if ((m.flags & THIN) != 0 && (m.words_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at(s, all, spot).open;
+    if ((m.flags & THIN) != 0 && (m.words_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at<false>(s, all, spot).open;
     Thing thing = thing_at(s, spot.met.thing, spot.time);
-    work_out(m, here_of(axes_of(thing), spot, all.objects + thing.object), true);
+    work_out<false>(m, here_of(s, thing, axes_of(thing), spot, all), true);
     return THERE_ARE_FORMULAS && (m.flags & MIXED) != 0 ? three(m, MIXED_OPEN, 0.0, MOST_LIGHT) : 1.0 - alpha_of(m);
 }

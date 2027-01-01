@@ -4,6 +4,9 @@
 //! Nodes of materials. What only a picture knows, such as where a ray came from, is read as attributes named `sh_`, `obj_` and `cam_`
 //! (`render::KNOWN`). On points these have the plain answer: seen straight on, from the front, with nothing around.
 
+mod drawn;
+mod room;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -12,6 +15,10 @@ use orrastra_geometry::{Compare, Domain, Formula, Geometry, MathTwo, ValueKind};
 
 use crate::values::{clamped, color, mixed, quick, values};
 use crate::{Call, Data, NodeCode, Sort};
+
+pub use drawn::{Lines, RAYS, TOGETHER, Unseen};
+
+pub(crate) const MORE: [&[NodeCode]; 2] = [drawn::CODES, room::CODES];
 
 /// What runs through a wire of a material: all that together answers light, however it was mixed.
 #[derive(Clone, Debug, Default)]
@@ -27,6 +34,9 @@ pub struct Shader {
     pub filling: Vec<(&'static str, Formula)>,
     /// Numbers that go into layers of the picture.
     pub layers: Vec<(Arc<str>, Formula)>,
+    /// These two stand for the whole of it, however it was mixed, and [`Shader::drawn`] works them in.
+    pub lines: Option<Lines>,
+    pub unseen: Unseen,
 }
 
 /// One surface among those that are mixed.
@@ -75,6 +85,8 @@ impl Shader {
             hole: by(&self.hole),
             filling,
             layers: self.layers.clone(),
+            lines: self.lines.clone(),
+            unseen: self.unseen.clone(),
         }
     }
 
@@ -107,6 +119,8 @@ impl Shader {
         self.glow = both(self.glow, other.glow);
         self.open = both(self.open, other.open);
         self.hole = both(self.hole, other.hole);
+        self.lines = self.lines.or(other.lines);
+        self.unseen = self.unseen.with(other.unseen);
         Ok(self)
     }
 
@@ -127,18 +141,23 @@ impl Shader {
     /// The same on a surface that is moved by this, in the world: it shines as if it was moved, but its edge stays where it is.
     pub fn moved(&self, by: &Formula) -> Shader {
         let bent = bent_by(by);
-        let given = HashMap::from([(Arc::from("N"), bent.clone())]);
-        let one = |f: &Formula| Formula::filled(std::slice::from_ref(f), &given).remove(0);
-        let part = |p: &Part| {
-            let mut has: Vec<_> = p.has.iter().map(|(name, f)| (*name, one(f))).collect();
-            if has.iter().all(|(name, _)| *name != "normal") {
-                has.push(("normal", bent.clone()));
+        let mut made = self.filled(&HashMap::from([(Arc::from("N"), bent.clone())]));
+        for part in &mut made.parts {
+            if part.has.iter().all(|(name, _)| *name != "normal") {
+                part.has.push(("normal", bent.clone()));
             }
-            Part {
-                much: one(&p.much),
-                has,
-                ..p.clone()
-            }
+        }
+        made.filling = self.filling.clone();
+        made
+    }
+
+    /// With these formulas in place of the attributes of those names.
+    fn filled(&self, given: &HashMap<Arc<str>, Formula>) -> Shader {
+        let one = |f: &Formula| Formula::filled(std::slice::from_ref(f), given).remove(0);
+        let part = |p: &Part| Part {
+            much: one(&p.much),
+            has: p.has.iter().map(|(name, f)| (*name, one(f))).collect(),
+            ..p.clone()
         };
         let alone = |f: &Option<Formula>| f.as_ref().map(one);
         Shader {
@@ -146,8 +165,10 @@ impl Shader {
             glow: alone(&self.glow),
             open: alone(&self.open),
             hole: alone(&self.hole),
-            filling: self.filling.clone(),
+            filling: self.filling.iter().map(|(name, f)| (*name, one(f))).collect(),
             layers: self.layers.iter().map(|(name, f)| (name.clone(), one(f))).collect(),
+            lines: self.lines.clone(),
+            unseen: self.unseen.clone(),
         }
     }
 
@@ -159,13 +180,16 @@ impl Shader {
 
 pub(crate) const CODES: &[NodeCode] = &[
     quick("look_bump", bump),
+    quick("look_normal_map", normal_map),
     quick("look_camera", |_| {
         let c = by_camera();
         values([c.unit(), c.pick(2), c.length()])
     }),
     quick("look_displace", displace),
     quick("look_edge", |call| {
-        let near = number("sh_edge", 1e30);
+        // how far it is to each side of the triangle it is on, in the object's own meters
+        let [a, b, c] = attribute("sh_edges", [1e30; 3]).picks();
+        let near = a.min(b.min(c)) * attribute("obj_back_x", [1.0, 0.0, 0.0]).length();
         let half = call.value("size") * 0.5;
         let half = if call.on("pixels") {
             half * number("sh_step", 1e-3)
@@ -343,6 +367,11 @@ pub(crate) fn normal() -> Formula {
 /// The way to the eye, or to wherever the ray came from.
 fn view() -> Formula {
     Formula::attribute_or("sh_view", &normal())
+}
+
+/// Which way the surface faces in the object's own space.
+pub(crate) fn own_normal() -> Formula {
+    into(&normal(), Of::Normal, Space::Object)
 }
 
 /// The place in the object's own space.
@@ -582,7 +611,19 @@ fn lobe(call: &Call) -> Result<Vec<Data>> {
             much = own;
             has.push(("base_color", white));
         }
-        "metal" => has.extend([("base_color", own), ("specular_tint", call.color("edge"))]),
+        "metal" => {
+            let [straight, edge] = match call.word("metal_by") {
+                "ior" => metal(call),
+                _ => [own, call.color("edge")],
+            };
+            has.extend([("base_color", straight), ("specular_tint", edge)]);
+            if call.wired("film_thickness", ValueKind::Number).is_some() || call.number("film_thickness") > 0.0 {
+                has.extend([
+                    ("thin_film_thickness", call.value("film_thickness")),
+                    ("thin_film_ior", call.value("film_ior")),
+                ]);
+            }
+        }
         "glass" | "refraction" => {
             much = own;
             if kind == "refraction" {
@@ -638,6 +679,45 @@ fn lobe(call: &Call) -> Result<Vec<Data>> {
     }
     made.parts.push(Part { much, lobe, thin, has });
     made.data()
+}
+
+/// How metals refract red, green and blue, and how they absorb them, as renderers have used them for long.
+const METALS: [(&str, [f64; 3], [f64; 3]); 7] = [
+    ("aluminum", [1.657, 0.880, 0.521], [9.224, 6.270, 4.837]),
+    ("chromium", [4.370, 2.917, 1.655], [5.206, 4.231, 3.755]),
+    ("copper", [0.200, 0.924, 1.102], [3.913, 2.453, 2.142]),
+    ("gold", [0.143, 0.375, 1.442], [3.983, 2.386, 1.603]),
+    ("silver", [0.155, 0.117, 0.138], [4.828, 3.122, 2.147]),
+    ("titanium", [2.757, 2.513, 2.231], [3.867, 3.404, 3.009]),
+    ("tungsten", [4.371, 3.300, 2.998], [3.501, 2.605, 2.273]),
+];
+
+/// The color of a metal straight on, and by how much it differs at the edge from what is usual: two numbers of a metal by its colors that
+/// give the light of this one straight on and at 82 degrees, and nearly so in between.
+fn metal(call: &Call) -> [Formula; 2] {
+    let known = METALS.iter().find(|(name, ..)| *name == call.word("metal"));
+    let [n, k] = match known {
+        Some((_, n, k)) => [n, k].map(|x| Formula::fixed(x, ValueKind::Color)),
+        None => [call.color("metal_ior"), call.color("extinction")],
+    };
+    let (nn, kk) = (&n * &n, &k * &k);
+    let part = |by: f64| {
+        let off = &n + by;
+        &off * &off + &kk
+    };
+    let straight = color(part(-1.0) / part(1.0));
+    let cos = 1.0 / 7.0;
+    let (cc, ss) = (cos * cos, 1.0 - cos * cos);
+    let root = |f: Formula| f.max(0.0).math(orrastra_geometry::Math::Root);
+    let less = &nn - &kk - ss;
+    let long = root(&less * &less + 4.0 * nn * kk);
+    let turned = 2.0 * cos * root(0.5 * (&long + less));
+    let across = (&long + cc - &turned) / (&long + cc + &turned);
+    let (a, b) = (cc * long + ss * ss, turned * ss);
+    let along = &across * (&a - &b) / (a + b);
+    let usual = &straight + (1.0 - &straight) * (1.0 - cos).powi(5);
+    let edge = color((0.5 * (across + along) / usual).min(1.0));
+    [straight, edge]
 }
 
 /// Two ways along the surface, square to each other.
@@ -713,6 +793,35 @@ fn bump(call: &Call) -> Result<Vec<Data>> {
     let high = call.value("distance") * if call.on("invert") { -1.0 } else { 1.0 };
     let bent = (&n - (a + b) * high).unit();
     values([(bent * &much + n * (1.0 - &much)).unit().named(ValueKind::Vector)])
+}
+
+/// As Cycles does it (kernel/svm/tex_coord.h), but where a shape has no UV map the tangent goes round the object's axis.
+fn normal_map(call: &Call) -> Result<Vec<Data>> {
+    let [x, y, z] = (call.color("colour") * 2.0 - 1.0).picks();
+    let y = if call.word("convention") == "directx" { -y } else { y };
+    let much = call.value("strength").max(0.0);
+    let n = normal();
+    let space = call.word("space");
+    if space == "tangent" {
+        let along = along(&n);
+        let other = n.cross(&along) * (y * number("sh_tangent_sign", 1.0));
+        let z = 1.0 + (z - 1.0) * much.min(1.0);
+        return values([(along * (x * &much) + other * much + n * z)
+            .unit()
+            .named(ValueKind::Vector)]);
+    }
+    let c = match space.starts_with("blender_") {
+        true => vector([x, -y, -z]),
+        false => vector([x, y, z]),
+    };
+    let to = match space.ends_with("object") {
+        true => out_of(&c, Of::Normal, Space::Object),
+        false => c.unit(),
+    };
+    // on the back of a sheet it turns with the side that is seen
+    let back = number("sh_back", 0.0).is(Compare::NotEqual, 0.0);
+    let to = back.choose(&-&to, &to);
+    values([(&n + (to - &n) * much).unit().named(ValueKind::Vector)])
 }
 
 fn displace(call: &Call) -> Result<Vec<Data>> {

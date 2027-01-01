@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use orrastra_scene::outside::{self, Print};
 use orrastra_scene::{Frames, Map, Matrix, Name, NodeKind, Opened, Scene, User, Value, still_frames};
 
-use crate::call::{SKIPPED, skips};
+use crate::call::{SKIPPED, film_frame, skips};
 use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
 use crate::linked::{self, look};
@@ -861,6 +861,7 @@ impl Plan {
                 Reads::Id
                 | Reads::TimeUnless0(_)
                 | Reads::File(_)
+                | Reads::Picture(_)
                 | Reads::Scene(_)
                 | Reads::Camera
                 | Reads::Step
@@ -918,18 +919,35 @@ impl Plan {
         let step = steps.then(|| self.within.step.clone().unwrap_or_else(|| Step::alone(now)));
         let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let mut files = vec![];
+        let mut frame = now.frame;
         let (mut by_wire, mut by_frame) = (false, false);
         for read in code.reads.iter().filter(|_| !muted) {
-            let (Reads::File(setting) | Reads::Scene(setting)) = *read else {
+            let (Reads::File(id) | Reads::Picture(id) | Reads::Scene(id)) = *read else {
                 continue;
             };
-            let place = kind.settings.iter().position(|s| *s.id == *setting);
+            let place = kind.settings.iter().position(|s| *s.id == *id);
             let path = place.and_then(|i| settings[i].text()).unwrap_or_default();
-            let wired = kind.inputs.iter().position(|i| *i.id == *setting);
+            let wired = kind.inputs.iter().position(|i| *i.id == *id);
             let wired = wired.is_some_and(|i| before.all.iter().any(|(into, ..)| *into == i));
             by_wire |= wired;
             by_frame |= wired || outside::has_frames(path);
-            files.push((setting, outside::at_frame(path, now.frame)));
+            if matches!(read, Reads::Picture(_)) {
+                let number = |id: &str| match setting(id) {
+                    Value::Bool(on) => f64::from(*on),
+                    value => value.number().unwrap_or_default(),
+                };
+                frame = film_frame(&number, now.frame);
+            }
+            let path = outside::at_frame(path, frame);
+            match outside::has_tiles(&path) {
+                // each counts for the key, and that one is missing too
+                true => {
+                    let tiles = outside::tiles(&path).into_iter();
+                    files.extend(tiles.map(|(_, path)| (id, path.to_string_lossy().into_owned())));
+                    files.push((id, path));
+                }
+                false => files.push((id, path)),
+            }
         }
         let known = |(into, from, out)| {
             let (spec, out) = self.comes(&from, before.at, out);
@@ -1016,7 +1034,7 @@ impl Plan {
             muted,
             time,
             id,
-            frame: now.frame,
+            frame,
             files,
             camera: seen.map(Box::new),
             shot,

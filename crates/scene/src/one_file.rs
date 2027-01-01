@@ -13,7 +13,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::files::{bricks, folder_of, in_words, may_write, refuses, room, shown, swap_in, write_whole};
-use crate::outside::{self, Looker, Print, file_name, has_frames};
+use crate::outside::{self, Looker, Print, file_name, is_row};
 use crate::{Map, Name, Scene, User, Value, data};
 
 /// These are small already. Pressing them again takes long and wins nothing.
@@ -186,7 +186,7 @@ fn beside_it(path: &Path) -> u64 {
 
 /// The file, or all of a row of numbered ones.
 fn files_of(looker: &mut Looker, path: &str) -> Vec<PathBuf> {
-    match has_frames(path) {
+    match is_row(path) {
         true => outside::row(path),
         false => looker.find(path).into_iter().collect(),
     }

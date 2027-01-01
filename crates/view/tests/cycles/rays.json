@@ -1,0 +1,24 @@
+{
+"size": [360, 288],
+"samples": 12,
+"across": 4,
+"from": [-3.0, -11.0, 23.0],
+"to": [3.9, -2.7, 0.0],
+"half": 0.2,
+"around": 1,
+"turn": [[0, 0, 0], [4, -5, 20], [-5, 3, -25]],
+"scale": [1.0],
+"cases": [
+{"name": "Ambient Occlusion", "shape": "step", "blender": {"type": "AmbientOcclusion", "set": {"samples": 16}, "in": {"Distance": 1.0, "Color": [0.9, 0.5, 0.2]}, "out": "Color"}, "ours": {"type": "look_ao", "out": "colour", "set": {"samples": 16, "distance": 1.0, "colour": [0.9, 0.5, 0.2]}, "in": {}}, "times": 0.5},
+{"name": "Ambient Occlusion, inside", "shape": "step", "blender": {"type": "AmbientOcclusion", "set": {"samples": 16, "inside": true}, "in": {"Distance": 0.5}, "out": "AO"}, "ours": {"type": "look_ao", "out": "open", "set": {"samples": 16, "distance": 0.5, "inside": true}, "in": {}}, "times": 0.5},
+{"name": "Ambient Occlusion, by another thing", "shape": "apart", "blender": {"type": "AmbientOcclusion", "set": {"samples": 16}, "in": {"Distance": 0.6}, "out": "AO"}, "ours": {"type": "look_ao", "out": "open", "set": {"samples": 16, "distance": 0.6}, "in": {}}, "times": 0.5},
+{"name": "Ambient Occlusion, only local", "shape": "apart", "blender": {"type": "AmbientOcclusion", "set": {"samples": 16, "only_local": true}, "in": {"Distance": 0.6}, "out": "AO"}, "ours": {"type": "look_ao", "out": "open", "set": {"samples": 16, "distance": 0.6, "own": true}, "in": {}}, "times": 0.5},
+{"name": "Bevel", "shape": "step", "blender": {"type": "Bevel", "set": {"samples": 16}, "in": {"Radius": 0.25}, "out": "Normal"}, "ours": {"type": "look_bevel", "out": "normal", "set": {"samples": 16, "radius": 0.25}, "in": {}}, "times": 0.25},
+{"name": "Bevel, only its own edges", "shape": "apart", "blender": {"type": "Bevel", "set": {"samples": 16}, "in": {"Radius": 0.25}, "out": "Normal"}, "ours": {"type": "look_bevel", "out": "normal", "set": {"samples": 16, "radius": 0.25}, "in": {}}, "times": 0.25},
+{"name": "Raycast, how far", "shape": "step", "blender": {"ray": "distance", "over": [-0.7, -0.4, 1.2], "way": [0.5, 0.2, -1.0], "length": 1.75, "own": false}, "ours": {"type": "look_ray", "out": "distance", "set": {"length": 1.75}, "in": {"direction": {"type": "value_vector", "out": "value", "set": {"vector": [0.5, 0.2, -1.0]}}, "from": {"type": "value_vector_math", "out": "value", "set": {"operation": "add", "b": [-0.7, -0.4, 1.2]}, "in": {"a": {"type": "value_position", "out": "position"}}}}}, "times": 0.25},
+{"name": "Raycast, where", "shape": "step", "blender": {"ray": "place", "over": [-0.7, -0.4, 1.2], "way": [0.5, 0.2, -1.0], "length": 1.75, "own": false}, "ours": {"type": "look_ray", "out": "position", "set": {"length": 1.75}, "in": {"direction": {"type": "value_vector", "out": "value", "set": {"vector": [0.5, 0.2, -1.0]}}, "from": {"type": "value_vector_math", "out": "value", "set": {"operation": "add", "b": [-0.7, -0.4, 1.2]}, "in": {"a": {"type": "value_position", "out": "position"}}}}}, "times": 0.05},
+{"name": "Raycast, its normal", "shape": "step", "blender": {"ray": "normal", "over": [-0.7, -0.4, 1.2], "way": [0.5, 0.2, -1.0], "length": 1.75, "own": false}, "ours": {"type": "look_ray", "out": "normal", "set": {"length": 1.75}, "in": {"direction": {"type": "value_vector", "out": "value", "set": {"vector": [0.5, 0.2, -1.0]}}, "from": {"type": "value_vector_math", "out": "value", "set": {"operation": "add", "b": [-0.7, -0.4, 1.2]}, "in": {"a": {"type": "value_position", "out": "position"}}}}}, "times": 0.25},
+{"name": "Raycast, whether", "shape": "apart", "blender": {"ray": "hit", "over": [0, 0, 0], "way": [0.9, 0.1, 0.24], "length": 1.2, "own": false}, "ours": {"type": "look_ray", "out": "hit", "set": {"length": 1.2, "own": false}, "in": {"direction": {"type": "value_vector", "out": "value", "set": {"vector": [0.9, 0.1, 0.24]}}}}, "times": 0.5},
+{"name": "Raycast, only local", "shape": "apart", "blender": {"ray": "hit", "over": [0, 0, 0], "way": [0.9, 0.1, 0.24], "length": 1.2, "own": true}, "ours": {"type": "look_ray", "out": "hit", "set": {"length": 1.2, "own": true}, "in": {"direction": {"type": "value_vector", "out": "value", "set": {"vector": [0.9, 0.1, 0.24]}}}}, "times": 0.5},
+{"name": "Raycast, whether itself", "shape": "apart", "blender": {"ray": "own", "over": [-0.1, 0.0, 0.15], "way": [0.9, 0.1, -0.5], "length": 1.2, "own": false}, "ours": {"type": "look_ray", "out": "own_hit", "set": {"length": 1.2, "own": false}, "in": {"direction": {"type": "value_vector", "out": "value", "set": {"vector": [0.9, 0.1, -0.5]}}, "from": {"type": "value_vector_math", "out": "value", "set": {"operation": "add", "b": [-0.1, 0.0, 0.15]}, "in": {"a": {"type": "value_position", "out": "position"}}}}}, "times": 0.5}
+]}

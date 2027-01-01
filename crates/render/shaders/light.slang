@@ -3,7 +3,7 @@
 // So a lamp is found in two ways, and `weigh` in material.slang sees to it that they come to its light once.
 module light;
 import shapes;
-import material;
+import records;
 
 public struct Lights
 {
