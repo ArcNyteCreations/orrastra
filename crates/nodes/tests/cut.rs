@@ -552,6 +552,16 @@ fn what_makes_a_part_thicker_leaves_its_cuts_open() {
         &[0.45, 0.51 - foot, 0.52, 0.55],
     );
 
+    // under a bridge a pocket is open only as far as that is, however often the part is made thicker
+    let slot = r#"{"center": [0, -0.13, 0], "rotation": [90, 0, 0], "size": [0.2, 0.015], "until": "through"}"#;
+    let pocket = r#"{"center": [0, 0, -0.0075], "size": [0.04, 0.04], "depth": 0.02}"#;
+    let half = ("field_offset", r#"{"amount": 0.005}"#);
+    for thicker in [vec![offset], vec![half, half]] {
+        let steps = [vec![("cut", slot), ("cut", pocket)], thicker].concat();
+        let at = [0.45, 0.4825, 0.4975, 0.55];
+        meets(&steps, [0.0, 0.0, -0.5], [0.0; 3], &at);
+    }
+
     let face = |more: &str| {
         let face = r#"{"kind": "face", "of": [{"shape": "plate", "face": "+z"}], "rest": [0.1, 0, 0.04], "at": [0.1, 0, 0.04]}"#;
         format!(r#"{{"faces": [{face}], "inset": 0.04, {more}}}"#)

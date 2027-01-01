@@ -72,8 +72,10 @@ fn reaching(kind: &ShapeKind, by: f64) -> Option<ShapeKind> {
             };
             // what stands past it comes nearer as well, so it never has to go farther than that is now
             let [low, high] = air.map(|air| air.min(2.0 * by));
+            let left = Ends::Open([air[0] - low, air[1] - high]);
             let (tall, up) = (0.5 * (low + high), 0.5 * (high - low));
             let mut more = pulled.clone();
+            more.ends = left;
             more.tall += tall;
             more.at = add(more.at, scale(pulled.spot().axes[2], up));
             more.off[pulled.ways()[2]] += up;
