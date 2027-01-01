@@ -168,6 +168,39 @@ fn a_material_is_found_by_the_filter() {
     assert!(s.find("Material").is_none(), "{}", read(&s));
 }
 
+/// The strip of a new thing closed after the first number, so its size could be typed but not its height.
+#[test]
+fn one_number_after_the_other_is_typed_in_the_strip() {
+    let mut s = stage();
+    s.window.desk().run("add_light", []);
+    s.until(|n| n.picked.len() == 1);
+    s.step(vec![]);
+    let field = |s: &Stage, label: &str| {
+        let (_, strip) = s.find("Settings of Light")?;
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let mut all = nodes.iter().filter(|(_, n)| n.label() == Some(label));
+        let r = all.find_map(|(_, n)| n.bounds().filter(|b| strip.has([b.x0 as f32, b.y0 as f32])))?;
+        Some([(r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0])
+    };
+    for (label, param, text) in [("Size", "size", "3"), ("Power", "power", "250")] {
+        let at = field(&s, label).unwrap_or_else(|| panic!("no {label} in the strip: {}", read(&s)));
+        s.click(at);
+        s.write(text);
+        s.key("Return");
+        let to: f64 = text.parse().unwrap();
+        s.until(|n| {
+            let mut all = n.scene.nodes().iter().filter_map(|(_, node)| node.all().map("params"));
+            all.any(|all| all.get(param).and_then(Value::number) == Some(to))
+        });
+        s.step(vec![]);
+    }
+    assert!(field(&s, "Size").is_some());
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    s.step(vec![]);
+    assert!(field(&s, "Size").is_none(), "{}", read(&s));
+}
+
 /// The strip had fields with names out of the file, such as field_boolean and lock_location.z.
 #[test]
 fn the_strip_shows_no_names_out_of_the_file() {

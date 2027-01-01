@@ -76,10 +76,7 @@ impl Stage {
 }
 
 fn sun(to: [f64; 3], light: [f32; 3], wide: f64) -> Lamp {
-    Lamp {
-        light,
-        kind: LampKind::Sun { to, wide },
-    }
+    Lamp::new(light, LampKind::Sun { to, wide })
 }
 
 fn card() -> Arc<Card> {

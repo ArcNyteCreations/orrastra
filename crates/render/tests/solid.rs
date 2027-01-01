@@ -50,13 +50,13 @@ fn middle(pixel: [u32; 2]) -> [f64; 2] {
     std::array::from_fn(|k| f64::from(pixel[k]) + 0.5)
 }
 
-const DAY: Lamp = Lamp {
-    light: [3.0; 3],
-    kind: LampKind::Sun {
+const DAY: Lamp = Lamp::new(
+    [3.0; 3],
+    LampKind::Sun {
         to: [0.5, -0.4, 0.8],
         wide: 0.5,
     },
-};
+);
 
 /// A block with a hole that is a little wider: four posts are left, with upright edges of nearly no thickness.
 fn knife_edges() -> (Subject, View) {

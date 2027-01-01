@@ -12,7 +12,7 @@ use orrastra_scene::{
     DISPLACEMENT, Kind, MODELS, Material, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value, material_settings,
     matter, object_settings,
 };
-use orrastra_ui::{Button, Face, Id, Item, Rect, Ui, theme as t};
+use orrastra_ui::{Face, Id, Item, Rect, Ui, theme as t};
 
 use crate::Inside;
 use crate::names;
@@ -198,9 +198,9 @@ fn default_label(scene: &Scene) -> String {
 }
 
 impl Inside {
-    /// Has a job weigh what is picked, unless the mouse is changing it just now.
-    fn keep_weighed(&mut self, ui: &Ui, object: &Name) {
-        if self.look.plays || ui.held(Button::Left) {
+    /// Has a job weigh what is picked, unless the hand is changing it just now.
+    fn keep_weighed(&mut self, ui: &mut Ui, object: &Name) {
+        if self.look.plays || self.hand_works(ui) {
             return;
         }
         let picked = if self.many() && self.now.picked.len() <= WEIGHED {

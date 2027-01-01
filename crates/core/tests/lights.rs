@@ -227,6 +227,16 @@ fn settings_of_a_light_count_as_they_say() {
     );
     // a sun has a strength of its own, and no size to go by
     near(set(&[("kind", "sun".into()), ("strength", 4.0.into())]).watts(), 8.0);
+    let all = |l: Light| (l.shadow, l.seen, l.shares);
+    assert_eq!(all(set(&[])), (true, false, [1.0; 3]), "as in Blender");
+    let told = set(&[
+        ("cast_shadow", false.into()),
+        ("visible_camera", true.into()),
+        ("diffuse", 0.5.into()),
+        ("glossy", 0.0.into()),
+        ("transmission", 2.0.into()),
+    ]);
+    assert_eq!(all(told), (false, true, [0.5, 0.0, 2.0]));
     let [r, g, b] = set(&[("use_temperature", true.into()), ("temperature", 2700.0.into())]).color;
     assert!(r > g && g > b, "a warm one is red: {r} {g} {b}");
     desk.close();

@@ -3,13 +3,16 @@
 //! stays changeable, and it goes along with the faces.
 
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::{
-    Bend, Contour, Face, Gauge, Operation, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, outline, scale, sub,
+    Bend, Contour, Face, Gauge, Operation, Pulled, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, outline,
+    scale, sub,
 };
 
+use super::arcs::round;
 use super::cut::{OFF, OVER};
 use super::outline::corner_limit;
 use super::{P3, shape, straight};
@@ -131,13 +134,13 @@ impl One<'_> {
     }
 
     /// Lines moved into the face, each side as far as `by` says.
-    fn moved(&self, by: &dyn Fn(&Rim, &RimSide) -> f64) -> Vec<Option<Rim>> {
+    fn moved(&self, by: &dyn Fn(&Rim, &RimSide) -> f64) -> Arc<Vec<Option<Rim>>> {
         self.rims.moved(by).0
     }
 
     /// As wide a rim as asked for. Between two that go together there is none, and they grow into the corner between them, where the
     /// edge opens up: outside edges do when they go out.
-    fn main(&self, out: bool, far: f64) -> Vec<Option<Rim>> {
+    fn main(&self, out: bool, far: f64) -> Arc<Vec<Option<Rim>>> {
         self.moved(&|_, side| match self.is_shared(side) {
             true if side.rises != out => -far * libm::tan(0.5 * side.leans.clamp(-1.0, 1.0).acos()).min(50.0),
             true => 0.0,
@@ -149,8 +152,12 @@ impl One<'_> {
     pub fn pulled(&self, far: f64) -> Vec<Arc<Shape>> {
         let main = self.main(true, far);
         // over what is rounded at the rim it starts as far down as that goes
-        let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * wide(&self.rims.all[0]));
-        let foot = self.foot(&near);
+        let size = wide(&self.rims.all[0]);
+        let told = self.rims.once([0, self.inset.to_bits(), 0], || {
+            let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * size);
+            Some(self.foot(&near))
+        });
+        let foot = told.unwrap_or_default();
         let larger = self.inset < 0.0;
         // what hangs over the rim starts right in the plane, and the rest holds on
         let mut all = self.bodies(&main, if larger { 0.0 } else { -foot }, far, true);
@@ -207,7 +214,8 @@ impl One<'_> {
                 if some.is_empty() {
                     continue;
                 }
-                let goes = |side: &RimSide| some.iter().any(|s| std::ptr::eq(s.0, side));
+                let some: HashSet<*const RimSide> = some.iter().map(|s| std::ptr::from_ref(s.0)).collect();
+                let goes = |side: &RimSide| some.contains(&std::ptr::from_ref(side));
                 let grown = self.moved(&|_, side| if goes(side) { -grows } else { keeps(side) });
                 all.extend(self.bodies(&grown, from, floor, false));
             }
@@ -223,6 +231,8 @@ impl One<'_> {
         let mut all: Vec<(&Rim, Solids, Solids)> = vec![];
         let deep = (to - from).abs();
         let mut more = vec![];
+        let holes = self.rims.all.iter().filter(|rim| rim.is_hole);
+        let back = OFF * holes.map(wide).fold(f64::INFINITY, f64::min);
         for (i, (rim, was)) in rims.iter().zip(&self.rims.all).enumerate() {
             if !was.is_hole {
                 let Some(rim) = rim else { continue };
@@ -249,18 +259,23 @@ impl One<'_> {
                 body.push(self.solid(rim, start, end));
                 continue;
             }
-            let past = self.ends_at(was, out).filter(|_| !is_closed);
+            let ends = || self.ends_at(was, out);
+            let past = self.rims.once([1, i as u64, out.into()], ends).filter(|_| !is_closed);
             let (begins, ends) = match past {
                 Some(past) if (end - past) * way > 0.0 => (past, end),
                 _ => (end + way, end + 2.0 * way),
             };
             body.push(self.solid(rim, begins, ends));
-            if !was.sides.iter().all(lies_in) && !is_closed {
-                // a block and a pocket in one: all along it stands back from the walls it shares
-                let back = OFF * wide(was);
+            if !is_closed {
+                // what stands there can be a pipe, or a hole have a pin in it. Up to there it stands back from the walls it shares
                 let less = self.moved(&|rim, side| if rim.is_hole && lies_in(side) { -back } else { 0.0 });
                 if let Some(less) = &less[i] {
-                    more.push((around, self.solid(less, start, end)));
+                    let until = if (end - begins) * way > 0.0 {
+                        begins + back * way.signum()
+                    } else {
+                        end
+                    };
+                    more.push((around, self.solid(less, start, until)));
                 }
             }
         }
@@ -298,28 +313,45 @@ impl One<'_> {
     }
 
     fn solid(&self, rim: &Rim, from: f64, to: f64) -> Arc<Shape> {
-        let middle = 0.5 * (from + to);
-        let mut at = [0.0, 0.0, middle];
+        let (middle, tall) = (0.5 * (from + to), 0.5 * (to - from).abs());
         let none = Bend::default();
-        let mut made = match rim.circle {
-            Some(([x, y], r)) => {
-                at = [x, y, middle];
-                straight(Contour::Circle, [r; 2], 0.0, none)
-            }
-            None => {
-                let line = outline::straight_line(rim.points.iter().copied());
-                let size = rim.corner.min(corner_limit(&line, true));
-                let points = if size > 0.0 { outline::moved(&line, size) } else { line };
-                let mut made = straight(Contour::Drawn(points), [0.0; 2], 0.0, none);
-                made.corner.size = size;
-                made.names = rim.sides.iter().map(|s| s.name.clone()).collect();
-                made.points = made.names.clone();
-                made
-            }
+        let stands = |mut made: Pulled, [x, y]: P2, tall: f64| {
+            let at = [x, y, middle];
+            (made.at, made.off, made.tall) = (at, at, tall);
+            let solid = shape(self.call, ShapeKind::Pulled(made));
+            shape(self.call, ShapeKind::Placed(self.rims.at, solid))
         };
-        (made.at, made.off, made.tall) = (at, at, 0.5 * (to - from).abs());
-        let solid = shape(self.call, ShapeKind::Pulled(made));
-        shape(self.call, ShapeKind::Placed(self.rims.at, solid))
+        let cylinder = |center: P2, radius: f64, tall: f64| {
+            let made = straight(Contour::Circle, [radius; 2], 0.0, none);
+            stands(made, center, tall)
+        };
+        if let Some((center, radius)) = rim.circle {
+            return cylinder(center, radius, tall);
+        }
+        let drawn = |line: Vec<outline::LinePoint>, names: Vec<Arc<str>>| {
+            let mut made = straight(Contour::Drawn(line), [0.0; 2], 0.0, none);
+            made.names = names.clone();
+            made.points = names;
+            made
+        };
+        if rim.corner > 0.0 {
+            let line = outline::straight_line(rim.points.iter().copied());
+            let size = rim.corner.min(corner_limit(&line, true));
+            let names = rim.sides.iter().map(|s| s.name.clone()).collect();
+            let mut made = drawn(outline::moved(&line, size), names);
+            made.corner.size = size;
+            return stands(made, [0.0; 2], tall);
+        }
+        let (points, names, rounds) = round(rim);
+        let mut made = stands(drawn(outline::straight_line(points), names), [0.0; 2], tall);
+        for (is_kept, how) in [(false, Operation::Subtract), (true, Operation::Intersect)] {
+            let all = rounds.iter().filter(|r| r.is_kept == is_kept);
+            let all: Vec<_> = all.map(|r| cylinder(r.center, r.radius, 1.1 * tall)).collect();
+            if !all.is_empty() {
+                made = joined(self.call, made, all, how);
+            }
+        }
+        made
     }
 
     /// Places on lines, in the plane of the face.
@@ -373,14 +405,11 @@ impl One<'_> {
     /// goes all the way.
     fn ends_at(&self, hole: &Rim, out: bool) -> Option<f64> {
         let size = wide(hole);
-        let inner = Rims {
-            at: self.rims.at,
-            all: vec![Rim {
-                is_hole: false,
-                ..hole.clone()
-            }],
+        let line = Rim {
+            is_hole: false,
+            ..hole.clone()
         };
-        let inner = inner.moved(&|_, _| 0.05 * size).0;
+        let inner = Rims::new(self.rims.at, vec![line]).moved(&|_, _| 0.05 * size).0;
         let mut places = self.places(inner.iter().flatten());
         // one round wall has one end
         if hole.circle.is_some() {
@@ -462,7 +491,7 @@ impl One<'_> {
                 let (i, mut least) = all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("there is one");
                 // the highest place of something round lies between two
                 let (mut low, mut high) = (on(i.saturating_sub(1)), on((i + 1).min(many - 1)));
-                for _ in 0..if least > 0.0 && least < far { 16 } else { 0 } {
+                for _ in 0..if many > 1 && least > 0.0 && least < far { 16 } else { 0 } {
                     let two = [2.0 * low + high, low + 2.0 * high].map(|x| x / 3.0);
                     let [x, y] = two.map(&deep);
                     least = least.min(x).min(y);

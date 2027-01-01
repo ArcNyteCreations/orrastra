@@ -274,6 +274,7 @@ impl Inside {
             stops: true,
             mixed: false,
             off: None,
+            edge: None,
             says: None,
             name: None,
             along: &[],

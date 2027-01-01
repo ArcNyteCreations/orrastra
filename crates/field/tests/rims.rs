@@ -191,7 +191,7 @@ fn a_hundred_cuts_on_a_face_are_found_while_it_is_dragged() {
 /// The lines moved into the face, and how far they went.
 fn inset(found: &Rims, by: f64) -> (Vec<Option<Rim>>, f64) {
     let (all, share) = found.moved(&|_, _| by);
-    (all, share * by)
+    (all.to_vec(), share * by)
 }
 
 #[test]
@@ -216,6 +216,30 @@ fn a_rim_is_as_wide_everywhere_and_stops_where_lines_would_cross() {
     let (all, went) = inset(&rims(&notched, "plate", "+z", TOP), 1.0);
     assert!((went - 0.1).abs() < 0.006, "{went}");
     assert!(all[0].as_ref().unwrap().points.len() <= 6);
+}
+
+#[test]
+fn a_round_hole_beside_a_sharp_corner_stops_the_rim() {
+    // the rim of a corner goes on far past it, and meets the hole with the middle of a side
+    for i in 0..60 {
+        let turn = f64::from(i) * std::f64::consts::TAU / 60.0;
+        let at = [0.07 * turn.cos(), 0.07 * turn.sin(), 0.0];
+        let wedge = of("wedge", bar(Contour::Sides(3), [0.0; 3], [0.02; 2], 0.05));
+        let hole = of("drill", bar(Contour::Circle, at, [0.01; 2], 0.05));
+        let made = joined("cut", Operation::Subtract, plate(), vec![wedge, hole], Seam::SHARP);
+        let (all, went) = inset(&rims(&made, "plate", "+z", TOP), 1.0);
+        let holes = || all.iter().flatten().filter(|rim| rim.is_hole);
+        let (middle, radius) = holes().find_map(|rim| rim.circle).unwrap();
+        let wedge = holes().find(|rim| rim.circle.is_none()).unwrap();
+        for (k, a) in wedge.points.iter().enumerate() {
+            let b = wedge.points[(k + 1) % wedge.points.len()];
+            for j in 0..200 {
+                let s = f64::from(j) / 200.0;
+                let far = (a[0] + s * (b[0] - a[0]) - middle[0]).hypot(a[1] + s * (b[1] - a[1]) - middle[1]);
+                assert!(far > radius - 1e-9, "{i}: {far} {radius} after {went}");
+            }
+        }
+    }
 }
 
 /// A plate with up to eight things cut into it or put on it, straight or slanted, over each other as chance has it.

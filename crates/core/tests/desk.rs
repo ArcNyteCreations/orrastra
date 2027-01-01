@@ -918,6 +918,53 @@ fn a_constraint_goes_off_without_a_jump() {
     assert!(same_place(&corners(&edit.state, "Lamp"), &held));
 }
 
+/// No silent going back: where a constraint says what a number is, moving the thing says so. A number that still counts says nothing.
+#[test]
+fn moving_what_a_constraint_holds_says_why_it_stays() {
+    let desk = Desk::open(|| ());
+    for label in ["Arm", "Lamp"] {
+        desk.run("add_cube", []);
+        desk.run("rename", [("label", label.into())]);
+    }
+    desk.run(
+        "add_constraint",
+        [("type", "copy_location".into()), ("to", "Arm".into())],
+    );
+    until(&desk, |n| {
+        n.last.as_ref().is_some_and(|l| l.command.id == "add_constraint")
+    });
+    let now = desk.now();
+    let lamp = now.scene.called("Lamp").next().unwrap().clone();
+    let rule = now
+        .scene
+        .objects()
+        .get(&lamp)
+        .unwrap()
+        .constraints()
+        .next()
+        .unwrap()
+        .id()
+        .to_owned();
+    desk.run(
+        "set_object_param",
+        [
+            ("object", "Lamp".into()),
+            ("param", format!("constraints.{rule}.use_z").as_str().into()),
+            ("value", false.into()),
+        ],
+    );
+    desk.run("move", [("by", [0.0, 0.0, 2.0].into())]);
+    let heard = |desk: &Desk| desk.messages().iter().any(|m| m.text.contains("says where it stands"));
+    until(&desk, |n| n.last.as_ref().is_some_and(|l| l.command.id == "move"));
+    assert!(!heard(&desk), "{:?}", desk.messages());
+    desk.run("move", [("by", [1.0, 0.0, 0.0].into())]);
+    until(&desk, |_| heard(&desk));
+    let now = desk.now();
+    let held = places(&now.scene, Time::first(&now.scene)).overruled(&lamp);
+    let held: Vec<&str> = held.iter().map(|(channel, _)| &**channel).collect();
+    assert_eq!(held, ["location.x", "location.y"]);
+}
+
 /// Rules for many names at once, also when they trade places, and none is there twice.
 #[test]
 fn many_get_new_names_by_a_rule() {
@@ -1625,6 +1672,78 @@ fn a_group_can_change_only_its_places_and_a_parent_only_itself() {
     go(&mut edit, "scale", one([2.0, 0.5, -1.0]));
     assert!(!at(&edit, "A").same(&parent, 1.0));
     assert!(at(&edit, "B").same(&child, 1.0));
+}
+
+/// What is near goes along by how far away it is; what hangs together goes as one, and what can't be seen or picked stays.
+#[test]
+fn what_is_near_goes_along_with_less() {
+    let mut edit = Edit::new(State::default());
+    for (label, x) in [
+        ("A", 0.0),
+        ("Near", 1.0),
+        ("Hung", 1.5),
+        ("Off", 1.2),
+        ("Hidden", 0.5),
+        ("Mine", 0.7),
+        ("Base", -0.5),
+    ] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", label.into())]));
+        go(&mut edit, "move", args([("by", [x, 0.0, 0.0].into())]));
+    }
+    go(
+        &mut edit,
+        "move",
+        args([("objects", "Off".into()), ("by", [5.0, 0.0, 0.0].into())]),
+    );
+    for (child, parent) in [("Hung", "Near"), ("Mine", "A"), ("A", "Base")] {
+        go(
+            &mut edit,
+            "parent",
+            args([("objects", child.into()), ("to", parent.into())]),
+        );
+    }
+    go(&mut edit, "hide", args([("objects", "Hidden".into())]));
+    let at = |edit: &Edit, label: &str| {
+        let scene = &edit.state.scene;
+        let stands = places(scene, Time::first(scene)).frame(&id(&edit.state, label));
+        stands.unwrap()
+    };
+    let labels = ["A", "Near", "Hung", "Off", "Hidden", "Mine", "Base"];
+    let all = |edit: &Edit| labels.map(|label| at(edit, label));
+    let was = all(&edit);
+    let near = |by: V3, falloff: &str| {
+        args([
+            ("objects", "A".into()),
+            ("by", by.into()),
+            ("pull_along", true.into()),
+            ("reach", 2.0.into()),
+            ("falloff", falloff.into()),
+        ])
+    };
+    go(&mut edit, "move", near([0.0, 0.0, 4.0], "linear"));
+    let up = |i: usize, edit: &Edit| all(edit)[i].at[2] - was[i].at[2];
+    let went: Vec<f64> = (0..labels.len()).map(|i| up(i, &edit)).collect();
+    // one meter away of two: half of it
+    for (went, want) in went.iter().zip([4.0, 2.0, 2.0, 0.0, 0.0, 4.0, 0.0]) {
+        assert!((went - want).abs() < 1e-9, "{went} {want} {labels:?}");
+    }
+    go(
+        &mut edit,
+        "move",
+        args([("objects", "A".into()), ("by", [0.0, 0.0, -4.0].into())]),
+    );
+    go(
+        &mut edit,
+        "move",
+        args([("objects", "Near".into()), ("by", [0.0, 0.0, -2.0].into())]),
+    );
+    let turned_by = |edit: &Edit| all(edit)[1].apart().map(|a| a.0[1][0]).unwrap();
+    go(&mut edit, "rotate", near([0.0, 0.0, 60.0], "linear"));
+    assert!((turned_by(&edit) - 0.5).abs() < 1e-9, "{}", turned_by(&edit)); // the sine of 30 degrees
+    go(&mut edit, "scale", near([3.0, 3.0, 3.0], "constant"));
+    let long = orrastra_scene::lengths(&at(&edit, "Near").turn);
+    assert!(long.iter().all(|l| (l - 3.0).abs() < 1e-9), "{long:?}");
 }
 
 /// The corners of a cube in the world, whatever steps its shape has.
@@ -2419,6 +2538,14 @@ fn no_command_takes_long_in_a_huge_scene() {
     ] {
         picked = yardstick.check(id, &picked, &args, 300.0);
     }
+    let near = args([
+        ("objects", "part25000".into()),
+        ("by", [1.0, 0.0, 0.0].into()),
+        ("pull_along", true.into()),
+        ("reach", 30.0.into()),
+    ]);
+    // each picture of a drag after the first
+    yardstick.check("move", &edit, &near, 5.0);
     for (id, args) in some_of_each() {
         let most = match id {
             _ if every(id) => 300.0,
