@@ -557,6 +557,7 @@ impl Tracer {
         );
         ensure!((1..1 << 18).contains(&quality.samples), "1 to 262,143 samples a pixel");
         ensure!((1..=63).contains(&quality.bounces), "1 to 63 bounces");
+        ensure!(subject.crowds.is_empty(), "crowds are for plain views");
         self.engine = None;
         self.exposed.clear();
         self.saving = None;

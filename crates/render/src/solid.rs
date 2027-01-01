@@ -403,9 +403,9 @@ fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
 
 fn code(has: Has) -> Code {
     if has.pieces {
-        orrastra_gpu::code!("solid_pieces")
+        orrastra_gpu::code!("solid_pieces_turned")
     } else {
-        orrastra_gpu::code!("solid")
+        orrastra_gpu::code!("solid_turned")
     }
 }
 
@@ -427,7 +427,7 @@ pub(crate) fn later(own_walk: bool) -> Vec<(Code, &'static str)> {
     all.push((code(pieces), "through"));
     all.push((orrastra_gpu::code!("look"), "deepen"));
     all.push((orrastra_gpu::code!("look"), "cavity"));
-    all.push((orrastra_gpu::code!("wires"), "wires"));
+    all.push((orrastra_gpu::code!("wires_turned"), "wires"));
     all
 }
 
@@ -717,7 +717,7 @@ impl Solid {
         let mut look = self.look(turns, load, aim, looks, pane)?;
         let cavity = cavity.map(|_| one_of(&self.cavity, &pane.card, orrastra_gpu::code!("look"), "cavity"));
         let wires = looks.wires.filter(|_| pane.faces.is_some());
-        let wires = wires.map(|_| one_of(&self.wires, &pane.card, orrastra_gpu::code!("wires"), "wires"));
+        let wires = wires.map(|_| one_of(&self.wires, &pane.card, orrastra_gpu::code!("wires_turned"), "wires"));
         let (cavity, wires) = (cavity.transpose()?, wires.transpose()?);
         if looks.clear.is_some() {
             let there = pane.there.as_ref().context("nothing was seen yet")?;

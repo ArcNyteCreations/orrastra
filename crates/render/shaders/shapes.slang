@@ -73,6 +73,13 @@ public struct Shapes
     public float4* ways;                         // see `Placing`
 };
 
+// Whether pages may have a space of their own. Only plain views have such, and the programs for what follows light are made without it.
+#ifdef TURNED
+public static const bool THERE_ARE_TURNED = true;
+#else
+public static const bool THERE_ARE_TURNED = false;
+#endif
+
 // The number of a thing among all is that of its page, and in so many low bits its own in there. The same with nodes, in a `Stand`.
 public static const uint IN_PAGE = 22;
 public static const uint IN_PAGE_MOST = (1 << IN_PAGE) - 1;
@@ -166,16 +173,16 @@ public uint material_of(Shapes* s, uint thing)
 {
     Page* p = s.pages + page_of(thing);
     uint material = p.things[thing & IN_PAGE_MOST].material;
-    return p.made_of == nullptr ? material : p.made_of[material];
+    return !THERE_ARE_TURNED || p.made_of == nullptr ? material : p.made_of[material];
 }
 
-public uint id_of(Shapes* s, uint thing) { return s.pages[page_of(thing)].id + kept(s, thing).id; }
-public uint object_of(Shapes* s, uint thing) { return s.pages[page_of(thing)].object + kept(s, thing).object; }
+public uint id_of(Shapes* s, uint thing) { return (THERE_ARE_TURNED ? s.pages[page_of(thing)].id : 0) + kept(s, thing).id; }
+public uint object_of(Shapes* s, uint thing) { return (THERE_ARE_TURNED ? s.pages[page_of(thing)].object : 0) + kept(s, thing).object; }
 
 // A thing of a page where that page stands.
 Thing in_place(Page* p, Thing t)
 {
-    if (p.turned == 0) return t;
+    if (!THERE_ARE_TURNED || p.turned == 0) return t;
     for (uint r = 0; r < 3; r++) t.back[r] = p.back[0] * t.back[r].x + p.back[1] * t.back[r].y + p.back[2] * t.back[r].z;
     t.at = p.at + float3(dot(p.rows[0], t.at), dot(p.rows[1], t.at), dot(p.rows[2], t.at));
     t.least *= p.least;
@@ -203,7 +210,7 @@ public Thing thing_at(Shapes* s, uint thing, float time)
 // The same ray in the space of a page: whatever it meets there is as far along it.
 public Asked within(Page* p, Asked a)
 {
-    if (p.turned == 0) return a;
+    if (!THERE_ARE_TURNED || p.turned == 0) return a;
     float3 from = a.from - p.at, way = a.way;
     a.from = float3(dot(p.back[0], from), dot(p.back[1], from), dot(p.back[2], from));
     a.way = float3(dot(p.back[0], way), dot(p.back[1], way), dot(p.back[2], way));
