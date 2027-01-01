@@ -205,6 +205,23 @@ fn a_copy_keeps_its_number_and_what_was_changed_of_it() {
     }
 }
 
+/// Its walls once began to lean half of that much lower, so its mouth was another one.
+#[test]
+fn a_copy_that_goes_deeper_has_the_same_leaning_walls() {
+    let hole = HOLE.2.replace("0.03", "0.03, \"taper\": 10");
+    let row = pattern(r#""count": 2, "spacing": 0.05, "changes": [{"copy": 1, "deeper": 0.02}]"#);
+    let shape = made(&[("hole", "cut", &hole), ("row", "pattern", &row)]).unwrap();
+    let gauge = Gauge::new(&shape);
+    let mut probe = gauge.probe();
+    for i in 0..40 {
+        for z in [0.039, 0.03, 0.02, 0.012] {
+            let x = 0.0005 * f64::from(i);
+            let [first, copy] = [-0.15, -0.1].map(|middle| probe.value([middle + x, 0.0, z]) < 0.0);
+            assert_eq!(first, copy, "{x} {z}");
+        }
+    }
+}
+
 #[test]
 fn the_copies_go_along_with_the_step_its_face_and_what_else_is_repeated() {
     // the bevel at its mouth, and a block on the same face, in a pattern of a pattern

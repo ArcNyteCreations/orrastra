@@ -6,12 +6,16 @@
 //! where parts overlap. What lies inside is taken away before anyone measures: each triangle is cut where others go through it, and only
 //! pieces with the open on one side stay.
 
+mod parted;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::V3;
 use crate::tree::Tree;
 use crate::vec3::{add, cross, dot, long, scale, sub};
+
+pub use parted::{Belt, Parted};
 
 type P3 = [f64; 3];
 
@@ -45,6 +49,16 @@ pub struct Cage {
     flats: Vec<Flat>,
     surface: Vec<Facet>,
     tree: Tree,
+    partings: Vec<Parting>,
+}
+
+/// Where two faces that are one plane meet. Their planes don't say where that is, so a third one does, square to them.
+#[derive(Debug)]
+struct Parting {
+    flats: [u32; 2],
+    ends: [P3; 2],
+    normal: P3,
+    off: f64,
 }
 
 /// One flat piece of a face, or all of it.
@@ -55,6 +69,9 @@ struct Flat {
     /// Out of the solid, and how far its plane is from the middle that way.
     normal: P3,
     off: f64,
+    triangles: Vec<[u32; 3]>,
+    /// It has a [`Parting`].
+    level: bool,
 }
 
 /// A triangle of the surface that is left.
@@ -77,6 +94,12 @@ impl CageFace {
             true => std::slice::from_ref(&self.around),
             false => &self.flats,
         }
+    }
+
+    /// From each of its points to the next.
+    pub fn edges(&self) -> impl Iterator<Item = [u32; 2]> {
+        let next = self.around.iter().cycle().skip(1);
+        self.around.iter().zip(next).map(|(a, b)| [*a, *b])
     }
 
     /// Folds it where its points don't lie in one plane any more: with its folds `out` of the solid, or into it.
@@ -291,16 +314,19 @@ impl Cage {
                 let n = way(flat, &at);
                 let normal = unit_or_none(n).unwrap_or([0.0, 0.0, 1.0]);
                 let id = flats.len() as u32;
+                let own = triangles(flat, &at);
+                for t in &own {
+                    triangles_.push((t.map(at), id));
+                    corners.push(*t);
+                }
                 flats.push(Flat {
                     face: face as u32,
                     around: flat.clone(),
                     normal,
                     off: flat.iter().map(|i| dot(normal, at(*i))).sum::<f64>() / flat.len() as f64,
+                    triangles: own,
+                    level: false,
                 });
-                for t in triangles(flat, &at) {
-                    triangles_.push((t.map(at), id));
-                    corners.push(t);
-                }
             }
         }
         let fine = FINE * size(points.iter().map(|p| p.at));
@@ -316,6 +342,7 @@ impl Cage {
                 (flat.normal, flat.off) = (scale(flat.normal, -1.0), -flat.off);
             }
         }
+        let partings = partings(&mut flats, &at, fine);
         let surface = joined(kept, fine);
         let boxes: Vec<[V3; 2]> = surface
             .iter()
@@ -333,6 +360,7 @@ impl Cage {
             flats,
             surface,
             tree,
+            partings,
         }
     }
 
@@ -414,8 +442,72 @@ impl Cage {
 
     /// How far a place is from the plane of a flat piece.
     pub(crate) fn side(&self, side: u32, p: P3) -> f64 {
-        let flat = &self.flats[side as usize];
-        dot(flat.normal, p) - flat.off
+        match self.flats.get(side as usize) {
+            Some(flat) => dot(flat.normal, p) - flat.off,
+            None => {
+                let parting = &self.partings[side as usize - self.flats.len()];
+                dot(parting.normal, p) - parting.off
+            }
+        }
+    }
+
+    /// Whether another face goes on in the plane of a flat piece.
+    pub(crate) fn is_level(&self, side: u32) -> bool {
+        self.flats.get(side as usize).is_some_and(|flat| flat.level)
+    }
+
+    /// Where two flat pieces of different faces that are one plane meet, by lines.
+    pub(crate) fn partings_of(&self, a: u32, b: u32) -> impl Iterator<Item = [P3; 2]> {
+        let all = self.partings.iter().filter(move |s| s.flats == [a.min(b), a.max(b)]);
+        all.map(|s| s.ends)
+    }
+
+    /// Where faces that are one plane meet, and the way out of that plane.
+    pub fn partings(&self) -> impl Iterator<Item = ([P3; 2], P3)> {
+        self.partings
+            .iter()
+            .map(|s| (s.ends, self.flats[s.flats[0] as usize].normal))
+    }
+
+    /// Sides to ask instead of these for where they meet near a place: for those that are one plane, what parts them there.
+    pub(crate) fn apart(&self, sides: &[u32], near: P3) -> Vec<u32> {
+        let mut all = sides.to_vec();
+        let mut left: Vec<usize> = (1..sides.len()).collect();
+        let mut done = vec![0];
+        let mut ways = vec![self.flats[sides[0] as usize].normal];
+        while !left.is_empty() {
+            let mut best: Option<(f64, usize, usize)> = None;
+            for (at, i) in left.iter().enumerate() {
+                for (k, parting) in self.partings.iter().enumerate() {
+                    let two = |j: &usize| {
+                        let (a, b) = (sides[*i], sides[*j]);
+                        parting.flats == [a.min(b), a.max(b)]
+                    };
+                    let is_new = match &ways[..] {
+                        [n] => long(cross(*n, parting.normal)) > 0.01,
+                        [n, m] => dot(cross(*n, *m), parting.normal).abs() > 1e-3,
+                        _ => false,
+                    };
+                    if !is_new || !done.iter().any(two) {
+                        continue;
+                    }
+                    let far = off_line(near, parting.ends);
+                    if best.is_none_or(|(least, ..)| far < least) {
+                        best = Some((far, at, k));
+                    }
+                }
+            }
+            let i = left.remove(best.map_or(0, |(_, at, _)| at));
+            ways.push(match best {
+                Some((.., k)) => {
+                    all[i] = (self.flats.len() + k) as u32;
+                    self.partings[k].normal
+                }
+                None => self.flats[sides[i] as usize].normal,
+            });
+            done.push(i);
+        }
+        all
     }
 
     pub(crate) fn side_name(&self, side: u32) -> &str {
@@ -450,7 +542,7 @@ impl Cage {
     /// How far a place is from a flat piece itself.
     pub(crate) fn off(&self, side: u32, p: P3) -> f64 {
         let at = |i: u32| self.points[i as usize].at;
-        let all = triangles(&self.flats[side as usize].around, &at);
+        let all = &self.flats[side as usize].triangles;
         all.iter()
             .map(|t| long(sub(p, near(t.map(at), p).0)))
             .fold(f64::INFINITY, f64::min)
@@ -470,7 +562,7 @@ impl Cage {
         }
         let at = |i: u32| self.points[i as usize].at;
         let (mut all, mut much) = ([0.0; 3], 0.0);
-        for t in triangles(&flat.around, &at) {
+        for t in &flat.triangles {
             let [a, b, c] = t.map(at);
             let area = dot(cross(sub(b, a), sub(c, a)), flat.normal);
             all = add(all, scale(add(a, add(b, c)), area / 3.0));
@@ -478,6 +570,68 @@ impl Cage {
         }
         (much != 0.0).then(|| scale(all, 1.0 / much))
     }
+}
+
+/// Two faces that turn less than this from one to the other are one plane, as for [`crate::handles`]: about half a degree.
+const LEVEL: f64 = 0.01;
+
+/// How far a place is from a straight line between two others.
+pub fn off_line(p: P3, [a, b]: [P3; 2]) -> f64 {
+    let (along, to) = (sub(b, a), sub(p, a));
+    let part = (dot(to, along) / dot(along, along).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+    long(sub(to, scale(along, part)))
+}
+
+fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Parting> {
+    let mut beside: HashMap<[u32; 2], Vec<u32>> = HashMap::new();
+    let mut all: Vec<Parting> = vec![];
+    for i in 0..flats.len() {
+        let around = flats[i].around.clone();
+        for (k, a) in around.iter().enumerate() {
+            let b = around[(k + 1) % around.len()];
+            let known = beside.entry([*a.min(&b), *a.max(&b)]).or_default();
+            for other in known.iter().map(|o| *o as usize) {
+                let (one, two) = (&flats[other], &flats[i]);
+                let turn = long(cross(one.normal, two.normal));
+                if one.face == two.face || turn > LEVEL || dot(one.normal, two.normal) < 0.0 {
+                    continue;
+                }
+                let ends = [at(*a), at(b)];
+                let along = sub(ends[1], ends[0]);
+                let Some(normal) = unit_or_none(cross(add(one.normal, two.normal), along)) else {
+                    continue;
+                };
+                if long(along) <= fine {
+                    continue;
+                }
+                (flats[other].level, flats[i].level) = (true, true);
+                let two = [other as u32, i as u32];
+                // a straight one with points on it is one
+                let goes_on = |s: &&mut Parting| {
+                    s.flats == two
+                        && ends.iter().any(|p| s.ends.iter().any(|q| long(sub(*p, *q)) <= fine))
+                        && ends.iter().all(|p| (dot(s.normal, *p) - s.off).abs() <= fine)
+                };
+                if let Some(parting) = all.iter_mut().find(goes_on) {
+                    let way = sub(parting.ends[1], parting.ends[0]);
+                    let far = |p: &P3| dot(*p, way);
+                    let four = [parting.ends[0], parting.ends[1], ends[0], ends[1]];
+                    let low = four.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+                    let high = four.iter().max_by(|a, b| far(a).total_cmp(&far(b)));
+                    parting.ends = [*low.expect("four"), *high.expect("four")];
+                    continue;
+                }
+                all.push(Parting {
+                    flats: two,
+                    ends,
+                    normal,
+                    off: dot(normal, ends[0]),
+                });
+            }
+            known.push(i as u32);
+        }
+    }
+    all
 }
 
 /// How far a place is from a box at least, for [`Tree::search`].

@@ -121,6 +121,15 @@ impl Spot {
         }
     }
 
+    /// The same place, for these kinds of parts, whatever is picked.
+    pub fn of_all(self, kinds: Kinds) -> Spot {
+        Spot {
+            kinds: Some(kinds),
+            on: None,
+            ..self
+        }
+    }
+
     pub fn same_place(&self, o: &Spot) -> bool {
         (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
     }

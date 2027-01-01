@@ -19,6 +19,8 @@ use crate::canvas::names;
 use crate::graph::{self, FRAMES, Item, NOTES, item, map};
 use crate::keyed::Keyed;
 
+/// Under this an asset says which of its nodes an older version has.
+const CAME: &str = "came";
 const READS_OTHERS: &str =
     "It has a step that reads other objects, and an asset can't take those along. Use Stop Following Cutters first";
 
@@ -188,6 +190,7 @@ pub(super) fn list() -> Vec<Command> {
                         version: 1,
                         name,
                         help: a.text("help"),
+                        came: Map::default(),
                     };
                     close(e, &group, asset, &node, None)?;
                     e.say_done(format!(
@@ -591,6 +594,8 @@ struct Saved<'a> {
     version: i64,
     name: &'a str,
     help: &'a str,
+    /// Of the nodes that an older version has too: in which one they came up, and what they are called there.
+    came: Map,
 }
 
 /// One input of a group.
@@ -1025,7 +1030,7 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, old: Option<&
                 ("label", Value::Text(label.clone())),
             ])
         };
-        let definition = map([
+        let mut definition = map([
             ("format", "orrun-asset".into()),
             ("format_version", 1.into()),
             ("type", asset.id.into()),
@@ -1037,6 +1042,9 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, old: Option<&
             ("outputs", sockets(outputs.iter().map(output).collect())),
             ("params", sockets(shown.iter().map(param).collect())),
         ]);
+        if !asset.came.is_empty() {
+            definition.set(CAME, Value::Map(asset.came));
+        }
         let mut all = match scene.graph("assets") {
             Some(Value::Map(all)) => all.clone(),
             _ => Map::default(),
@@ -1273,8 +1281,8 @@ fn rename_parts(edit: &mut Edit, new: impl Fn(&str, &str) -> Option<Name>) {
         .map(|p| p.renamed(new).unwrap_or_else(|| p.clone()));
     let picked: std::sync::Arc<[_]> = picked.collect();
     edit.state.parts = picked;
-    super::parts::rename_hidden(edit, new);
-    crate::rulers::rename(edit, new);
+    super::parts::change_hidden(edit, |was| orrastra_nodes::Anchor::rename_written(was, new));
+    crate::rulers::change_parts(edit, |was| orrastra_nodes::Anchor::rename_written(was, new));
     let scene = edit.state.scene.clone();
     for (id, node) in scene.nodes().iter() {
         let settings = scene.kind(node).map_or(&[][..], |k| &k.settings);
@@ -1489,6 +1497,20 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// The version of an asset where a node in it came up, and what it is called there. Each version has names of its own, and nodes may use
+/// any of them. A file from before this was written down says it of itself.
+fn first_called(scene: &Scene, asset: &str, version: i64, node: &str) -> (i64, Name) {
+    let Some(Value::Map(all)) = scene.graph("assets") else {
+        return (version, node.into());
+    };
+    let of = all.map(asset).and_then(|all| all.map(&version.to_string()));
+    let came = of.and_then(|of| of.map(CAME)?.get(node)?.list());
+    match came {
+        Some([at, Value::Text(name)]) => (at.number().unwrap_or(version as f64) as i64, name.clone()),
+        _ => (version, node.into()),
+    }
+}
+
 fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
     let scene = &edit.state.scene;
     let given = args.given("group")?.and_then(|g| g.first().cloned());
@@ -1514,6 +1536,23 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
     let newest = scene.assets().into_iter().find(|a| a.kind.id == kind);
     let newest = newest.ok_or_else(|| anyhow!("The asset {kind} is gone"))?;
     let back = args.is("back");
+    // those in it that are open go back first, or what names parts of them would name nodes that are gone
+    let open_inside = |edit: &Edit| -> Option<Name> {
+        let scene = &edit.state.scene;
+        let mut inside = scene.groups_within(&group);
+        inside.retain(|id| **id != group && scene.group(id).is_some_and(|g| g.get("asset").is_some()));
+        let deepest = inside.iter().find(|id| {
+            let deeper = scene.groups_within(id);
+            !inside.iter().any(|other| other != *id && deeper.contains(other))
+        });
+        deepest.map(|id| (**id).clone())
+    };
+    while let Some(first) = open_inside(edit).filter(|_| back) {
+        let given = [("group".into(), Value::Text(first)), ("back".into(), true.into())];
+        finish(edit, &given.into_iter().collect())?;
+    }
+    let scene = &edit.state.scene;
+    let of = edit.group(&group)?;
     ensure!(
         back || !super::tied::has_reader(scene, &scene.nodes_within(&group)),
         READS_OTHERS
@@ -1521,12 +1560,6 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
     let old = was.get("version").and_then(Value::number).unwrap_or(1.0) as i64;
     let version = if back { old } else { newest.version + 1 };
     let (name, help) = (newest.kind.name.clone(), newest.help.clone());
-    let saved = Saved {
-        id: &kind,
-        version,
-        name: &name,
-        help: &help,
-    };
     // what those inside are called in the version that was opened, and here
     let inner = |a: &orrastra_scene::Asset| a.nodes.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
     let mut opened = Node::new(&kind, Map::default(), [0.0; 2]);
@@ -1534,6 +1567,20 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
     let before = scene.asset(&opened).map(inner).unwrap_or_default();
     let here = of.map("asset").map(|a| names(a, "nodes")).unwrap_or_default();
     let called: HashMap<Name, Name> = here.iter().cloned().zip(before.iter().cloned()).collect();
+    // in their order, so the same command writes the same file
+    let came = here
+        .iter()
+        .zip(&before)
+        .map(|(now, was)| (now.clone(), first_called(scene, &kind, old, was)))
+        .map(|(now, (version, was))| (now, Value::List([version.into(), Value::Text(was)].into())))
+        .collect();
+    let saved = Saved {
+        id: &kind,
+        version,
+        name: &name,
+        help: &help,
+        came,
+    };
     if let (true, Some(came)) = (back, of.map("asset").filter(|a| a.get("nodes").is_some())) {
         let came = names(came, "nodes");
         let added = scene.nodes_within(&group).iter().filter(|n| !came.contains(n)).count();
@@ -1570,14 +1617,26 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
             .nodes()
             .iter()
             .filter(|(_, n)| n.kind == kind && n.version() != version);
-        let others: Vec<(Name, bool)> = others.map(|(id, n)| (id.clone(), n.version() == old)).collect();
-        let same: HashSet<Name> = others.iter().filter(|o| o.1).map(|o| o.0.clone()).collect();
+        let others: Vec<(Name, i64)> = others.map(|(id, n)| (id.clone(), n.version())).collect();
+        let now: HashMap<(i64, Name), Name> = edit
+            .state
+            .scene
+            .nodes()
+            .get(&id)
+            .and_then(|node| edit.state.scene.asset(node))
+            .into_iter()
+            .flat_map(inner)
+            .map(|name| (first_called(&edit.state.scene, &kind, version, &name), name))
+            .collect();
+        let (at, scene) = (
+            others.iter().cloned().collect::<HashMap<_, _>>(),
+            edit.state.scene.clone(),
+        );
         let others: Vec<Name> = others.into_iter().map(|o| o.0).collect();
         rename_parts(edit, |id, inside| {
-            same.get(id)?;
             let (inner, deeper) = inside.split_once('/').unwrap_or((inside, ""));
             let slash = if deeper.is_empty() { "" } else { "/" };
-            let now = &here[before.iter().position(|b| **b == *inner)?];
+            let now = now.get(&first_called(&scene, &kind, *at.get(id)?, inner))?;
             Some(format!("{id}/{now}{slash}{deeper}").into())
         });
         for other in &others {

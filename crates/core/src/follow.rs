@@ -221,12 +221,12 @@ fn change(edit: &mut Edit, id: &Name, what: &str, new: impl Fn(&Value) -> Option
     }
 }
 
-/// Has them go by other ids of nodes.
-pub(crate) fn rename(edit: &mut Edit, new: impl Fn(&str) -> Option<Name> + Copy) {
+/// Has them go by other names of parts.
+pub(crate) fn change_parts(edit: &mut Edit, new: impl Fn(&Value) -> Option<Value> + Copy) {
     let all: Vec<Name> = edit.state.scene.followers().cloned().collect();
     for id in &all {
         for what in ["parent_part", "origin_part"] {
-            change(edit, id, what, |was| Anchor::rename_written(was, new));
+            change(edit, id, what, new);
         }
     }
 }

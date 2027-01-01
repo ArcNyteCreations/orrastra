@@ -99,8 +99,10 @@ fn area(line: &[P2]) -> f64 {
 
 impl Twin {
     /// The lines around a flat face. `rest` is a place on it as its solid has it, and of several faces of this name the one that is
-    /// nearest to `near` counts, with all that are one plane with it. None when it isn't flat, or its line doesn't close.
-    pub fn rims(&self, face: &Face, rest: P3, near: P3) -> Result<Option<Rims>, Gone> {
+    /// nearest to `near` counts, with all that are one plane with it. Faces of the same free shape in its plane are faces of their own,
+    /// unless they are in `with`: what is made out of several of them is made as of one. None when it isn't flat, or its line doesn't
+    /// close.
+    pub fn rims(&self, face: &Face, rest: P3, near: P3, with: &[Face]) -> Result<Option<Rims>, Gone> {
         let mut find = self.finder(1e-6 * self.real.long());
         // a copy of a node has another id, and the same lines
         find.by_step = true;
@@ -132,13 +134,26 @@ impl Twin {
             size: 1.0,
             axes,
         };
-        let pieces = self.around(&mut find, &first, &at);
+        let pieces = self.around(&mut find, &first, &at, with);
         Ok(chained(pieces, 1e-5 * self.real.long()).map(|loops| Rims::new(at, self.ordered(&find, loops))))
     }
 
     /// Every piece of an edge that ends this side, or one that goes on in its plane.
-    fn around(&self, find: &mut Finder, first: &Side, at: &Spot) -> Vec<Piece> {
+    fn around(&self, find: &mut Finder, first: &Side, at: &Spot, with: &[Face]) -> Vec<Piece> {
         let out = at.axes[2];
+        let mut goes_with: Vec<Side> = vec![first.clone()];
+        for face in with.iter().filter(|_| find.is_level(first)) {
+            let Ok((routes, sides)) = find.of.find(face) else {
+                continue;
+            };
+            for route in routes.into_iter().filter(|route| *route == *first.route) {
+                let route = Arc::new(route);
+                goes_with.extend(sides.iter().flatten().map(|side| Side {
+                    route: route.clone(),
+                    side: *side,
+                }));
+            }
+        }
         let (routes, _) = find.of.all_routes(MOST);
         let solids = routes.into_iter().filter_map(|route| lies(find, route));
         // only what comes to the plane
@@ -165,6 +180,11 @@ impl Twin {
                     continue;
                 }
                 let own = flush == *first;
+                let is_with = goes_with.contains(&flush);
+                // another face of the same cage in this plane is a face of its own
+                if !is_with && find.is_level(&flush) && flush.route == first.route {
+                    continue;
+                }
                 let alone = Lies {
                     sides: vec![*side],
                     ..solid.clone()
@@ -179,7 +199,14 @@ impl Twin {
                     } else {
                         find.between(&alone, other, &mut found);
                     }
-                    pieces.extend(found.edges.into_iter().filter_map(|run| piece(find, run, at, own)));
+                    let found = found
+                        .edges
+                        .into_iter()
+                        .filter_map(|run| piece(find, run, at, own, &flush));
+                    // no line between two that go as one
+                    pieces.extend(
+                        found.filter(|p| !(is_with && p.side.leans > 1.0 - 1e-9 && goes_with.contains(&p.beside))),
+                    );
                 }
             }
         }
@@ -234,7 +261,9 @@ impl Twin {
                 for piece in all {
                     let which = solids.iter().position(|r| *r == piece.beside.route).unwrap_or(0);
                     let side = &piece.side.beside.side;
-                    piece.side.name = if which == 0 {
+                    // what is made out of a face calls its own ends -z and +z
+                    let is_end = matches!(side.as_str(), "-z" | "+z");
+                    piece.side.name = if which == 0 && !is_end {
                         side.as_str().into()
                     } else {
                         format!("{side}.{which}").into()
@@ -314,10 +343,12 @@ impl Twin {
 }
 
 /// A run as it lies in the plane, the face on its left.
-fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool) -> Option<Piece> {
+fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool, face: &Side) -> Option<Piece> {
     let out = at.axes[2];
-    let i = (0..2).find(|i| dot(run.is.out[*i], out) > 1.0 - 1e-9)?;
-    let along = cross(run.is.out[0], run.is.out[1]);
+    let lies = |i: &usize| dot(run.is.out[*i], out) > 1.0 - 1e-9;
+    let i = (0..2).find(|i| lies(i) && run.is.sides[*i] == *face);
+    let i = i.or_else(|| (0..2).find(lies))?;
+    let along = find.along([&run.is.sides[0], &run.is.sides[1]], run.is.at);
     let near = run.line.windows(2).min_by(|a, b| {
         let far = |w: &[P3]| {
             let to = sub(w[1], w[0]);
@@ -453,22 +484,27 @@ fn chained(mut left: Vec<Piece>, near: f64) -> Option<Vec<Vec<Piece>>> {
     Some(loops)
 }
 
-/// One after the other without gaps, and two that go straight on beside the same side as one.
+/// One after the other without gaps, and two that go on beside the same side as one.
 fn joined(all: Vec<Piece>) -> Vec<Piece> {
     let mut made: Vec<Piece> = vec![];
     for piece in all {
         match made.last_mut().filter(|last| goes_on(last, &piece)) {
             Some(last) => {
-                last.line[1] = piece.line[1];
+                last.goes_on(&piece.line);
                 last.own |= piece.own;
             }
             None => made.push(piece),
         }
     }
-    if made.len() > 2 && goes_on(&made[made.len() - 1], &made[0]) {
-        let last = made.pop().expect("there are more than two");
-        made[0].line[0] = last.line[0];
-        made[0].own |= last.own;
+    let n = made.len();
+    if (n > 2 || n == 2 && made[0].line.len() > 2) && goes_on(&made[n - 1], &made[0]) {
+        let mut last = made.pop().expect("there are two at the least");
+        last.goes_on(&made[0].line);
+        last.own |= made[0].own;
+        made[0] = last;
+    }
+    if let [one] = &mut made[..] {
+        one.closed = true;
     }
     let n = made.len();
     for i in 0..n {
@@ -485,13 +521,25 @@ fn joined(all: Vec<Piece>) -> Vec<Piece> {
     made
 }
 
+impl Piece {
+    fn goes_on(&mut self, line: &[P2]) {
+        match line.len() {
+            2 => self.line[1] = line[1],
+            _ => self.line.extend(&line[1..]),
+        }
+    }
+}
+
+/// Both are straight and no corner is between them, or both are round.
 fn goes_on(a: &Piece, b: &Piece) -> bool {
-    let (Ok([p, q]), Ok([_, r])) = (<[P2; 2]>::try_from(&a.line[..]), <[P2; 2]>::try_from(&b.line[..])) else {
+    if a.beside != b.beside || (a.line.len() > 2) != (b.line.len() > 2) {
         return false;
-    };
+    }
+    let [p, q, r] = [a.line[a.line.len() - 2], a.line[a.line.len() - 1], b.line[1]];
+    let most = if a.line.len() > 2 { 2.0 * ARC } else { 1e-7 };
     let (to, on) = (less(q, p), less(r, q));
-    let turn = to[0] * on[1] - to[1] * on[0];
-    a.beside == b.beside && turn.abs() <= 1e-7 * libm::hypot(to[0], to[1]) * libm::hypot(on[0], on[1])
+    let (turn, same) = (to[0] * on[1] - to[1] * on[0], to[0] * on[0] + to[1] * on[1]);
+    same > 0.0 && turn.abs() <= most * libm::hypot(to[0], to[1]) * libm::hypot(on[0], on[1])
 }
 
 fn less(a: P2, b: P2) -> P2 {

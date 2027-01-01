@@ -15,6 +15,7 @@ use orrastra_view::Parts;
 
 use crate::Inside;
 use crate::left::Left;
+use crate::looping::loop_says;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::repeating::Next;
 use crate::side::shown_unit;
@@ -460,6 +461,10 @@ impl Inside {
         if let Some((view, mouse)) = mouse.filter(|(view, m)| !run.inside && view.has(*m)) {
             self.told(&mut run, Input::Here(pointer(ui, view, mouse)), &camera);
             run.inside = true;
+        }
+        if run.drag.tool().command.id == "loop_cut" && ui.pressed(Button::Right) {
+            self.told(&mut run, Input::Set("slide".into(), 0.0.into()), &camera);
+            return self.end(ui, run, Input::Keep); // in the middle
         }
         if ui.key("Escape") || ui.pressed(Button::Right) || ui.away && view.is_some() {
             return self.end(ui, run, Input::GiveUp);
@@ -976,6 +981,10 @@ impl Inside {
 
     /// The wheel is for the tool when it has a number for it. False when it moves the view.
     pub(crate) fn wheel_for_the_tool(&mut self, ui: &mut Ui, by: f32) -> bool {
+        if let Some(loops) = self.loops.as_mut().filter(|_| self.drag.is_none() && !ui.input.ctrl) {
+            loops.wheel(f64::from(by));
+            return true;
+        }
         let has = |run: &Running| run.drag.by_wheel().is_some() || run.drag.chosen_by_wheel().is_some();
         if ui.input.ctrl || !self.drag.as_ref().is_some_and(has) {
             return false;
@@ -1029,6 +1038,8 @@ impl Inside {
         } else if let Some(keys) = self.mirror_moves_says(&run.drag, run.pressed) {
             keys
         } else if let Some(keys) = self.repeat_says(&run.drag, !run.typing.is_empty()) {
+            keys
+        } else if let Some(keys) = loop_says(&run.drag, !run.typing.is_empty()) {
             keys
         } else if let Some(chooses) = run.chooses {
             match chooses {

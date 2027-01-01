@@ -61,6 +61,9 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     if ["reach", "falloff"].contains(&&*setting.id) && now("pull_along").is_some() {
         return now("pull_along") == Some(true.into());
     }
+    if (of, &*setting.id) == ("loop_cut", "flip") {
+        return now("even") == Some(true.into());
+    }
     if ["extrude", "inset_faces"].contains(&of) && *setting.id == *"together" {
         let parts = now("parts");
         return parts.as_ref().and_then(Value::list).is_some_and(|all| all.len() > 1);

@@ -118,8 +118,13 @@ pub(super) fn along_curve(call: &Call) -> Result<Vec<Data>> {
     let ShapeKind::Sweep(sweep) = &curve.kind else {
         bail!("Wire a Spline, or a Curve to Tube with one line, straight into Curve");
     };
-    let points = sweep.stops.iter().map(|stop| stop.at).collect();
-    deform(call, Deform::Curve { axis, points })
+    deform(
+        call,
+        Deform::Curve {
+            axis,
+            points: sweep.line(),
+        },
+    )
 }
 
 pub(super) fn texture(call: &Call) -> Result<Vec<Data>> {
