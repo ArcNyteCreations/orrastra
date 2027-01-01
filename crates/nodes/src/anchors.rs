@@ -42,6 +42,60 @@ impl Anchor {
         kind.expect("all of them are there").1
     }
 
+    /// The same part when nodes go by other ids: `new` says which. None when it is on none of them.
+    pub fn renamed(&self, new: impl Fn(&str) -> Option<Name>) -> Option<Anchor> {
+        let mut parts = self.handle.of.clone();
+        let mut any = false;
+        for face in &mut parts {
+            let steps = face.copies.iter_mut().map(|(step, _)| step);
+            for id in std::iter::once(&mut face.by).chain(steps) {
+                if let Some(new) = new(id) {
+                    (*id, any) = (new, true);
+                }
+            }
+        }
+        let on = parts.get(self.on)?.clone();
+        parts.sort();
+        any.then(|| Anchor {
+            on: parts.iter().position(|part| *part == on).unwrap_or(0),
+            handle: Handle {
+                kind: self.handle.kind,
+                of: parts,
+            },
+            ..self.clone()
+        })
+    }
+
+    /// The same as [`Anchor::renamed`] for one as it is written. All else in it stays, also what this version doesn't know.
+    pub fn rename_written(value: &Value, new: impl Fn(&str) -> Option<Name>) -> Option<Value> {
+        let mut all = value.map()?.clone();
+        let mut of = all.get("of")?.list()?.to_vec();
+        let mut any = false;
+        let mut swap = |id: &Value| match id {
+            Value::Text(id) => new(id).inspect(|_| any = true).map(Value::Text),
+            _ => None,
+        };
+        for face in &mut of {
+            let Value::Map(face) = face else { return None };
+            if let Some(id) = face.get("shape").and_then(&mut swap) {
+                face.set("shape", id);
+            }
+            let copies = face.get("copies").and_then(Value::list).map(<[Value]>::to_vec);
+            if let Some(mut copies) = copies {
+                for one in &mut copies {
+                    let mut pair = one.list()?.to_vec();
+                    if let Some(id) = pair.first().and_then(&mut swap) {
+                        pair[0] = id;
+                        *one = Value::List(pair.into());
+                    }
+                }
+                face.set("copies", Value::List(copies.into()));
+            }
+        }
+        all.set("of", Value::List(of.into()));
+        any.then_some(Value::Map(all))
+    }
+
     pub fn write(&self) -> Value {
         let mut all = Map::default();
         if let Some(object) = &self.object {
