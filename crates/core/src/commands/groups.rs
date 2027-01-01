@@ -1244,8 +1244,8 @@ fn point_to(edit: &mut Edit, scene: &Scene, how: impl Fn(&Name, &str) -> Option<
     }
 }
 
-/// Has picked and hidden parts, rulers, and the parts that steps name, go by the new ids of nodes. `new` gets the part of an id
-/// before the first `/`, which is how a node inside of an asset is called from outside, and what comes after it.
+/// Has picked and hidden parts, rulers, and the parts that steps name, go by the new ids of nodes. `new` gets the part of an id before the first `/`, which is
+/// how a node inside of an asset is called from outside, and what comes after it.
 fn rename_parts(edit: &mut Edit, new: impl Fn(&str, &str) -> Option<Name>) {
     let new = |id: &str| {
         let (first, inner) = id.split_once('/').unwrap_or((id, ""));
