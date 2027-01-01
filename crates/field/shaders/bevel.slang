@@ -159,11 +159,13 @@ float on_around(float own, float turn, float next) { return max(max(abs(own), ab
 // Set by what asks which way a surface faces, from places so far beside it. Where a bevel begins it lies less than that below its walls,
 // and past these its value turns around at once. Those places then have to see it go on, or a light or dark line shows there.
 public static float to_sides = 0.0;
+// It asks the same side at all of those places. Where the bevel lies next to nothing below its wall the two are as near, and it goes on there too.
+public static bool goes_by_one = false;
 
 // Past the walls it goes three times as far as the bevel lies below them.
 float over_round(float before, float done)
 {
-    return 4.0 / 3.0 * (before - clamp(min(to_sides, 30.0 * (done - before)), 0.0, max(before, 0.0))) - done;
+    return 4.0 / 3.0 * (before - clamp(goes_by_one ? to_sides : min(to_sides, 30.0 * (done - before)), 0.0, max(before, 0.0))) - done;
 }
 
 // How far a place is from what a bevel changes, below 0 inside. Farther away than `deep` it says only how far that is at least.
@@ -251,6 +253,6 @@ public float bevel(float4* rows, float3 p, float deep)
     }
     float all = max(max(max(x, y), past), max(-done, over_round(sharp - over, done)));
     // what the others beside it do farther along their own edges is theirs
-    if (!closed) all = max(all, max(-max(a.v, a.real_) - deepest.x, -max(b.v, b.real_) - deepest.y) - 0.5 * over);
+    if (!closed) all = max(all, max(-max(a.v, a.real_) - deepest.x, -max(b.v, b.real_) - deepest.y) - 0.5 * over - (goes_by_one ? to_sides : 0.0));
     return clamp(all, least, most);
 }

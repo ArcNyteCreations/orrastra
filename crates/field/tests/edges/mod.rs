@@ -8,7 +8,7 @@ use orrastra_field::{
     scale, sub, unit,
 };
 
-use crate::dice::block;
+use super::dice::block;
 
 pub type P3 = [f64; 3];
 

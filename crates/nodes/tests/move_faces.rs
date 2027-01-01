@@ -531,3 +531,49 @@ fn the_top_past_a_slot_stays() {
         }
     }
 }
+
+/// The end of a side that was pushed out and the side of it that goes on from the top once had one name, so no edge between them could be beveled.
+#[test]
+fn the_end_of_an_extruded_face_gets_bevels() {
+    for (side, at) in [
+        ("+x", [0.5, 0.0, 0.0]),
+        ("-y", [0.0, -0.5, 0.0]),
+        ("+z", [0.0, 0.0, 0.5]),
+    ] {
+        let face = face("block", side, at);
+        let shape = made(&[
+            ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
+            (
+                "go",
+                "extrude_faces",
+                format!(r#"{{"distance": 0.2, "faces": [{face}], "together": true}}"#),
+            ),
+        ]);
+        let twin = Arc::new(Twin::new(&shape));
+        let maker = NetMaker::new(&twin);
+        let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+        let end = |p: &P3| dot(*p, at) > 0.34;
+        let edges: Vec<_> = net.edges.iter().filter(|e| e.line.iter().all(end)).collect();
+        assert_eq!(edges.len(), 4, "{side}");
+        for edge in edges {
+            let anchor = Anchor {
+                object: None,
+                handle: edge.is.handle.clone(),
+                on: edge.is.on,
+                rest: edge.is.rest,
+                at: edge.is.at,
+                axes: None,
+                out: None,
+            };
+            let read = Anchor::read(&anchor.write()).unwrap_or_else(|e| panic!("{side}: {e}"));
+            let want = orrastra_field::Bevels {
+                size: 0.05,
+                flat: false,
+                ratio: 1.0,
+                held: true,
+                follow: true,
+            };
+            assert_eq!(shape.bevels(&[read.place()], want).without, [], "{side}");
+        }
+    }
+}
