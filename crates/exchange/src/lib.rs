@@ -54,10 +54,58 @@ pub struct Size {
     pub faces: u64,
 }
 
+/// How a surface looks. Where there is a picture too, both are multiplied.
 pub struct Material {
     pub name: Arc<str>,
     /// Linear.
     pub color: [f32; 3],
+    pub opacity: f64,
+    pub see_through: SeeThrough,
+    pub metallic: f64,
+    pub roughness: f64,
+    pub ior: f64,
+    /// How much light goes through it, as through glass.
+    pub clear: f64,
+    pub coat: f64,
+    pub coat_roughness: f64,
+    /// Linear. Black gives no light.
+    pub glow: [f32; 3],
+    pub glow_strength: f64,
+    /// How much its picture of normals counts.
+    pub bump: f64,
+    /// What can be seen through is its alpha.
+    pub color_picture: Option<Shown>,
+    /// Green is how rough it is, blue how much of a metal.
+    pub rough_picture: Option<Shown>,
+    pub normal_picture: Option<Shown>,
+    pub glow_picture: Option<Shown>,
+}
+
+/// What its opacity, and the alpha of its picture, mean.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SeeThrough {
+    /// Nothing.
+    No,
+    /// Where it is below this there is nothing, elsewhere all.
+    Cut(f64),
+    Mixed,
+}
+
+/// A picture of a material.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub file: PathBuf,
+    /// What it is called in there, when the file is the model itself.
+    pub inside: Option<Arc<str>>,
+    pub outside: Outside,
+}
+
+/// What there is beside a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outside {
+    Repeat,
+    Hold,
+    Mirror,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +225,12 @@ fn fits(word: &str, name: &str) -> bool {
 /// The files that a model keeps its points in, besides itself. They need not be there.
 pub fn beside(path: &Path) -> Result<Vec<PathBuf>> {
     gltf::beside(path)
+}
+
+/// A picture that lies in a model file, by its name, or the first one. As it was packed: PNG, JPEG or WebP.
+pub fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    gltf::picture(path, name).with_context(|| format!("No picture can be read from {file}"))
 }
 
 /// Where a file lies that a model names beside itself. Never outside its folder: what is in there would be read as points.

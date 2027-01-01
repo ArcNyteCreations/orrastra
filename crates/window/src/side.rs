@@ -27,7 +27,7 @@ use crate::cameras::camera_of;
 use crate::drawn::{is_drawn, tall_drawn};
 use crate::form::numeric;
 use crate::list::Carried;
-use crate::material::{NONE_PICKED, is_offered, shown_choice};
+use crate::material::{NONE_PICKED, Slot, is_offered, shown_choice};
 use crate::messages::Help;
 use crate::names;
 use crate::nodes::shade;
@@ -179,6 +179,8 @@ pub(crate) enum Line<'a> {
     Wrong(String, Color),
     /// Which material an object has.
     Material(&'a Name, &'a Arc<Object>),
+    /// Which material stands for one of a model file.
+    Slot(&'a Slot),
     /// Which node gives a material its surface or its displacement.
     Fed(&'a Name, &'a Material, &'static str),
     Gap,
@@ -189,7 +191,7 @@ impl Line<'_> {
         match self {
             Line::Head { .. } | Line::Rule(..) => 34.0,
             Line::Set(of, s, _) if is_drawn(*of, s) => 28.0 + tall_drawn(s),
-            Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Fed(..) => 28.0,
+            Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Slot(..) | Line::Fed(..) => 28.0,
             Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
@@ -538,7 +540,12 @@ impl Inside {
             .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
         let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
         // the node that says how its material looks, with its settings under those of the material
-        let material = object.and_then(|(_, o)| scene.materials().get(o.material()?));
+        let slots = object.map_or(vec![], |(_, o)| self.slots(&scene, o));
+        let open = slots.iter().find(|slot| slot.open).map(|slot| &slot.material);
+        let material = object.and_then(|(_, o)| {
+            let own = o.material().and_then(|id| scene.materials().get(id));
+            own.or_else(|| scene.materials().get(open?))
+        });
         let shader = material.and_then(|m| {
             let node = m.fed(SURFACE)?.0;
             scene.nodes().name(node).zip(scene.nodes().get(node))
@@ -616,7 +623,7 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
-            self.material_part(ui, &mut lines, (id, o), &scene, shader.as_ref(), side.w - 36.0);
+            self.material_part(ui, &mut lines, (id, o), &scene, shader.as_ref(), &slots, side.w - 36.0);
             self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
@@ -755,6 +762,7 @@ impl Inside {
                         ui.say(Id::of(("line", i)), Role::Label, text, r, |_| {});
                     }
                     Line::Material(id, object) => self.material_row(ui, r, id, object.material()),
+                    Line::Slot(slot) => self.slot_row(ui, r, slot),
                     Line::Fed(id, material, what) => self.fed_row(ui, r, id, material, what),
                     Line::Gap => {}
                 }
