@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, Script, State, Where, change, command, commands, search};
 use orrastra_nodes::{Anchor, Time, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, minus, turned};
+use orrastra_strokes::{Brush, Point, Stroke};
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
     all.into_iter().map(|(n, v)| (n.into(), v)).collect()
@@ -68,8 +69,25 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     let of = |object: &str, param: &str, value: Value| {
         args([("object", object.into()), ("param", param.into()), ("value", value)])
     };
+    let stroke = {
+        let mut stroke = Stroke::new(Brush::default());
+        for x in [-0.1, 0.1] {
+            stroke.points.push(Point {
+                at: [x, 0.0, 1.0],
+                out: [0.0, 0.0, 1.0],
+                radius: 0.1,
+                apart: 0.02,
+                pressure: 1.0,
+                tilt: [0.0; 2],
+                turn: 0.0,
+                time: 0.0,
+            });
+        }
+        Value::Map(stroke.write()).write_short()
+    };
     vec![
         ("add_cube", args([])),
+        ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
         ("create_camera", args([("name", "Eye".into())])),
         ("aim_camera", args([("eye", [0.0, -9.0, 2.0].into())])),
         ("focus_camera", args([("on", "Cube".into())])),
@@ -858,6 +876,35 @@ fn many_get_new_names_by_a_rule() {
         let rule = args([("all", true.into()), ("find", find.into()), ("pattern", true.into())]);
         let why = refused(&mut edit, "rename_many", rule);
         assert!(why.contains(says), "{why}");
+    }
+}
+
+/// Numbers go down the scene list, however it was picked, or in the order of the picks when asked.
+#[test]
+fn many_are_numbered_as_the_list_has_them() {
+    let mut edit = Edit::new(State::default());
+    for name in ["D", "B 10", "A", "C", "B 9"] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+    }
+    let named = ["A", "B 9", "B 10", "C", "D"];
+    let by_hand = ["D", "B 10", "A", "C", "B 9"];
+    let picked = ["C", "A", "D", "B 10", "B 9"];
+    for (order, names) in [(None, named), (Some("BY_HAND"), by_hand), (Some("PICKED"), picked)] {
+        let mut edit = Edit::new(State::clone(&edit.state));
+        let ids = names.map(|l| edit.state.scene.called(l).next().unwrap().clone());
+        go(
+            &mut edit,
+            "select",
+            args([("objects", picked.join(",").as_str().into())]),
+        );
+        let mut all = args([("new_name", "Leg".into()), ("number_all", true.into())]);
+        if let Some(order) = order {
+            all.0.set("order", order.into());
+        }
+        go(&mut edit, "rename_many", all);
+        let found = ids.map(|id| edit.state.scene.label(&id).to_string());
+        assert_eq!(found, ["Leg 1", "Leg 2", "Leg 3", "Leg 4", "Leg 5"], "{order:?}");
     }
 }
 
@@ -2538,7 +2585,8 @@ fn what_steps_used_is_picked_again() {
     desk.run("select", [("objects", "Cube.002".into())]);
     desk.run("move", by());
     desk.run("select_none", []);
-    let steps = desk.now().version;
+    // what is waited for below was so before too
+    let steps = until(&desk, |s| s.picked.is_empty()).version;
     desk.run("select_used", []);
     until(&desk, |s| *s.picked == [id(s, "Cube.002")]);
     desk.run("select_used", []);
@@ -2620,7 +2668,8 @@ fn every_tool_can_be_found_on_screen() {
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
-            // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool.
+            // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt tool, whose
+            // brushes search finds by their names.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -2633,7 +2682,9 @@ fn every_tool_can_be_found_on_screen() {
                     "render_final",
                     "add_ruler",
                     "change_ruler",
-                    "set_ruler"
+                    "set_ruler",
+                    "sculpt_brush",
+                    "sculpt_stroke"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",

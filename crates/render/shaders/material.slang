@@ -37,13 +37,6 @@ public struct Spot
 // Where a ray starts that leaves this way: on the side it leaves on.
 public float3 start_of(Spot spot, float3 to) { return spot.at + spot.up * (dot(spot.up, to) >= 0.0 ? spot.off : -spot.off); }
 
-// The chance of a way that is the only one, as in a mirror or through clear glass, or toward a lamp without size. `gives` answers nothing
-// for a way that only `goes_on` can find: no lamp that is asked shines along it, and what the path meets there counts whole.
-public static const float ONLY_WAY = 1.0e30;
-
-// Two ways to find the same light, one that took it with this chance and another that would have with that: the part that is counted here.
-public float weigh(float chance, float other) { return chance >= ONLY_WAY ? 1.0 : chance / max(chance + other, 1.0e-30); }
-
 static const float SHARP = 3.0e-4;
 static const float MOST_LIGHT = 1.0e12;
 
@@ -807,7 +800,7 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
 }
 
 // The light it gives by itself toward the eye. The path counts it whole, which is right as long as no lamp that is asked is a thing: the first
-// that is one has to be weighed here as the sun is, and `lamp_chance` then needs to know what was met and how far.
+// that is one has to be weighed here as `met` in light.slang does with suns, and that then needs to know what was met and how far.
 public float3 glows(Surface m, Spot spot) { return m.glow; }
 
 // What is given out for the pixel: of white light, what comes back by scattering and as in a mirror or through it, and how rough it is, 0

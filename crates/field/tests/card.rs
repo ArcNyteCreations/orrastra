@@ -317,8 +317,15 @@ fn the_cells_lose_nothing() {
     let programs = Programs::new();
     let mut dice = Dice(1);
     let (mut all, mut near, mut off) = (0, 0, 0);
-    for n in 0..30 {
-        let recipe = dice.recipe();
+    for n in 0..36 {
+        let mut recipe = dice.recipe();
+        if n >= 30 {
+            // the pieces of these: only what lies inside another solid
+            let mut keep = dice.recipe().steps.swap_remove(0);
+            (keep.solid.half, keep.solid.outline) = ([55.0, 45.0], Outline::Box);
+            (keep.join, keep.seam) = (Join::Keep, dice.edge(20.0));
+            recipe.steps.push(keep);
+        }
         let rays: Vec<[V3; 2]> = (0..RAYS)
             .map(|_| {
                 let to = [dice.roll(-100.0, 100.0), dice.roll(-70.0, 70.0), dice.roll(-40.0, 40.0)];

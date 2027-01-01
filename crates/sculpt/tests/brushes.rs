@@ -123,6 +123,16 @@ fn no_pen() -> (&'static str, Value) {
     ("pressure_strength", Value::Bool(false))
 }
 
+#[track_caller]
+fn lower(a: f64, b: f64) {
+    assert!(a < b, "{a} is not below {b}");
+}
+
+#[track_caller]
+fn same(a: f64, b: f64, by: f64) {
+    assert!((a - b).abs() < by, "{a}, not {b}");
+}
+
 /// The largest step in the value from one side of a tile's border to the other, near the surface, as a part of its cell.
 fn largest_gap(gauge: &Gauge, cell: f64, [low, high]: [P3; 2]) -> f64 {
     let mut probe = gauge.probe();
@@ -228,13 +238,13 @@ fn grab_takes_what_is_under_it_along() {
 fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
     let below = block([0.5, 0.5], 1.0, 0.0);
     let seen = Arc::new(Below::new(&below, &STILL));
+    let first = stroke("Draw", 0.08, &[], along(0.08, -0.1, 0.1, 0.45, 1.0));
+    let clay = laid(&below, vec![first]);
     for brush in brushes() {
         let name = brush.get("name").text().unwrap().to_owned();
-        let first = stroke("Draw", 0.08, &[], along(0.08, -0.2, 0.2, 0.45, 1.0));
-        let then = stroke(&name, 0.06, &[], along(0.06, -0.1, 0.1, 0.47, 1.0));
-        let seen = seen.clone();
+        let then = stroke(&name, 0.06, &[], along(0.06, -0.04, 0.04, 0.47, 1.0));
+        let (seen, clay) = (seen.clone(), clay.clone());
         let same = work(move |job| {
-            let clay = play(job, &seen, &Clay::on(&seen), &first).unwrap();
             let whole = play(job, &seen, &clay, &then).unwrap();
             let mut hand = Sculpting::new(job, &seen, &clay, &then).unwrap();
             for from in (0..then.points.len()).step_by(3) {
@@ -272,8 +282,6 @@ fn each_brush_does_what_it_is_called() {
         let (seen, before) = (seen.clone(), before.clone());
         look(&work(move |job| play(job, &seen, &before, &over).unwrap()))
     };
-    let lower = |a: f64, b: f64| assert!(a < b, "{a} is not below {b}");
-    let same = |a: f64, b: f64, by: f64| assert!((a - b).abs() < by, "{a}, not {b}");
     let all = |name: &str| [after(name, &[], false), after(name, &[], true)];
 
     for name in ["Draw", "Inflate", "Clay", "Clay Strips", "Draw Sharp"] {
@@ -425,6 +433,129 @@ fn clay_on_something_round_has_no_ripples() {
             );
         }
     }
+}
+
+/// The brushes that are found by searching. Each is laid as it comes, and what it is for is looked at.
+#[test]
+fn each_rarer_brush_does_what_it_is_called() {
+    let mm = |gauge: &Gauge, x: f64, y: f64| 1000.0 * (high(gauge, x, y) - 1.0);
+    let strong = [no_pen(), ("strength", Value::from(1.0))];
+    let flat = block([0.5, 0.5], 1.0, 0.0);
+    let on_flat = |strokes: Vec<Stroke>| with(&flat, &laid(&flat, strokes));
+    let over = |name: &str, y: f64, invert: bool| {
+        let mut one = stroke(name, 0.1, &strong, along(0.1, -0.2, 0.2, y, 1.0));
+        one.invert = invert;
+        one
+    };
+    let bank = || stroke("Draw", 0.05, &strong, along(0.05, -0.2, 0.2, 0.0, 1.0));
+    let groove = || Stroke {
+        invert: true,
+        ..stroke("Draw", 0.05, &strong, along(0.05, -0.2, 0.2, 0.1, 1.0))
+    };
+
+    for name in ["Blob", "Clay Thumb"] {
+        lower(10.0, mm(&on_flat(vec![over(name, 0.0, false)]), 0.0, 0.0));
+        lower(mm(&on_flat(vec![over(name, 0.0, true)]), 0.0, 0.0), -10.0);
+    }
+    let ridge = on_flat(vec![over("Multiplane Scrape", 0.0, false)]);
+    for y in [-0.04, 0.04] {
+        lower(mm(&ridge, 0.1, y), mm(&ridge, 0.1, 0.0) - 10.0);
+    }
+    let rough = on_flat(vec![over("Randomize", 0.0, false)]);
+    let all: Vec<f64> = (-15..=15).map(|i| mm(&rough, 0.01 * f64::from(i), 0.0)).collect();
+    let [low, top] = [
+        all.iter().copied().fold(0.0, f64::min),
+        all.iter().copied().fold(0.0, f64::max),
+    ];
+    assert!(low < -3.0 && top > 3.0 && top < 30.0, "{low} to {top}");
+
+    // a ball and a cube as large as the ring, drawn along for 0.2 m
+    for (solid, side) in [("sphere", 0.0), ("cube", 50.0)] {
+        for invert in [false, true] {
+            let settings = [no_pen(), ("solid", solid.into()), ("seam", 0.0.into())];
+            let mut one = stroke("Boolean", 0.05, &settings, along(0.05, -0.1, 0.1, 0.0, 1.0));
+            one.invert = invert;
+            let now = on_flat(vec![one]);
+            let sign = if invert { -1.0 } else { 1.0 };
+            same(mm(&now, 0.0, 0.0), 50.0 * sign, 0.3);
+            same(mm(&now, 0.0, 0.045), sign * f64::max(side, 21.8), 0.5);
+            same(mm(&now, 0.0, 0.06), 0.0, 0.01);
+        }
+    }
+
+    // a bank is turned across, and a quarter of a turn back gives it again
+    let drag = |name: &str, radius: f64, far: f64| {
+        let places = [[0.0, 0.0, 1.0], [far, 0.0, 1.0]].map(|at| [at, [0.0, 0.0, 1.0]]);
+        stroke(name, radius, &[("falloff", "constant".into())], places.into_iter())
+    };
+    let quarter = 0.1 * std::f64::consts::FRAC_PI_2;
+    let turned = on_flat(vec![bank(), drag("Rotate", 0.1, quarter)]);
+    lower(12.0, mm(&turned, 0.0, 0.07));
+    same(mm(&turned, 0.07, 0.0), 0.0, 0.5);
+    let mut back = drag("Rotate", 0.1, quarter);
+    back.invert = true;
+    let back = on_flat(vec![bank(), drag("Rotate", 0.1, quarter), back]);
+    same(mm(&back, 0.07, 0.0), mm(&on_flat(vec![bank()]), 0.07, 0.0), 0.7);
+    // the end of a post leans over the way it is dragged
+    let post = block([0.03, 0.03], 1.0, 0.01);
+    let leans = with(&post, &laid(&post, vec![drag("Pose", 0.1, 0.05)]));
+    let side = |z: f64| leans.probe().hit([1.0, 0.0, z], [-1.0, 0.0, 0.0], 2.0).unwrap().at[0];
+    lower(0.035, side(0.98));
+    same(side(0.5), 0.03, 1e-6);
+
+    // a plate of 20 mm gets a wall of 30
+    let plate = block([0.3, 0.3], 0.01, 0.0);
+    let wall = [no_pen(), ("wall", Value::from(0.03))];
+    let thick = with(
+        &plate,
+        &laid(
+            &plate,
+            vec![stroke("Thickness", 0.1, &wall, along(0.1, -0.1, 0.1, 0.0, 0.01))],
+        ),
+    );
+    let top = high(&thick, 0.0, 0.0);
+    let low = thick.probe().hit([0.0, 0.0, -1.0], [0.0, 0.0, 1.0], 2.0).unwrap().at[2];
+    same(1000.0 * (top - low), 30.0, 1.0);
+
+    // inner corners fill and outer ones stay, and the other way round
+    let was = on_flat(vec![bank(), groove()]);
+    let filled = on_flat(vec![bank(), groove(), over("Fillet", 0.05, false)]);
+    lower(mm(&was, 0.0, 0.1) + 1.0, mm(&filled, 0.0, 0.1));
+    same(mm(&filled, 0.0, 0.0), mm(&was, 0.0, 0.0), 0.3);
+    let rounded = on_flat(vec![bank(), groove(), over("Fillet", 0.05, true)]);
+    lower(mm(&rounded, 0.0, 0.0), mm(&was, 0.0, 0.0) - 1.0);
+    same(mm(&rounded, 0.0, 0.1), mm(&was, 0.0, 0.1), 0.3);
+    // a soft bank is no edge, the rim of a block is one
+    let soft = on_flat(vec![bank(), groove(), over("Edge", 0.05, false)]);
+    same(mm(&soft, 0.0, 0.0), mm(&was, 0.0, 0.0), 0.5);
+    let rim = |strokes: Vec<Stroke>| {
+        let now = on_flat(strokes);
+        now.probe()
+            .hit(
+                [0.0, 1.0, 1.5],
+                [0.0, -1.0, -1.0].map(|x| x * std::f64::consts::FRAC_1_SQRT_2),
+                2.0,
+            )
+            .unwrap()
+            .at[2]
+    };
+    lower(rim(vec![over("Edge", 0.5, false)]), 0.998);
+
+    // small bumps go, and something round stays as large as it was
+    let ball = block([0.1, 0.1], 0.2, 0.0999);
+    let top = |name: &str| {
+        let over = stroke(name, 0.1, &strong, along(0.1, -0.06, 0.06, 0.0, 0.2));
+        high(&with(&ball, &laid(&ball, vec![over])), 0.0, 0.0)
+    };
+    same(1000.0 * top("Relax"), 200.0, 1.2);
+    lower(1000.0 * top("Smooth"), 195.0);
+    let bumps = |more: Option<Stroke>| {
+        let now = on_flat([over("Randomize", 0.0, false)].into_iter().chain(more).collect());
+        let all = (-10..=10).map(|i| mm(&now, 0.01 * f64::from(i), 0.0).powi(2));
+        all.sum::<f64>().sqrt()
+    };
+    let relaxed = bumps(Some(over("Relax", 0.0, false)));
+    lower(relaxed, 0.85 * bumps(None));
 }
 
 /// Near an edge of the shape below, a tile holds whole distances, and elsewhere what was added. Where that changes, nothing shows:

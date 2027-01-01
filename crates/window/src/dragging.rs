@@ -47,6 +47,8 @@ pub(crate) struct Running {
     /// Began with a button held down: it ends when that is let go of.
     pub pressed: bool,
     pub typing: Typing,
+    /// A letter after a number was taken for a key, but a unit can begin with it: I, and then the N of inches.
+    begun: Option<Box<Begun>>,
     /// What it works on, with all it holds.
     pub(crate) held: Arc<HashSet<Name>>,
     /// The next click says which place lands, or what it turns about.
@@ -65,6 +67,13 @@ pub(crate) struct Running {
     pub up_to: Option<Receiver<Option<(Name, Value)>>>,
 }
 
+/// How it was before that letter.
+struct Begun {
+    drag: Drag,
+    typing: Typing,
+    letter: char,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Chooses {
     Base,
@@ -81,7 +90,7 @@ struct Waits {
 }
 
 /// Numbers typed while a tool runs, one for each place in [`Drag::slots`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Typing {
     all: Vec<Number>,
     at: usize,
@@ -278,6 +287,7 @@ impl Inside {
             seen: None,
             pressed: true,
             typing: Typing::default(),
+            begun: None,
             held: Arc::default(),
             chooses: None,
             waits: None,
@@ -461,6 +471,7 @@ impl Inside {
                 }
             }
         }
+        self.goes_on_in_unit(ui, &mut run);
         self.goes_up_to(ui, &mut run, mouse);
         if run.waits.is_none() && run.chooses.is_none() {
             for key in run.drag.keys() {
@@ -468,8 +479,14 @@ impl Inside {
                     && ui.key(key)
                     && let Some(input) = run.drag.key(key)
                 {
+                    let letter = letter_of(key);
+                    let could = key.len() == 1 && !run.typing.is_empty() && self.in_unit(&run, letter).is_some();
+                    let typing = std::mem::take(&mut run.typing);
+                    run.begun = could.then(|| {
+                        let drag = run.drag.clone();
+                        Box::new(Begun { drag, typing, letter })
+                    });
                     self.told(&mut run, input, &camera);
-                    run.typing = Typing::default();
                 }
             }
         }
@@ -575,16 +592,45 @@ impl Inside {
         self.drag = Some(run);
     }
 
-    /// Whether a key is one of the tool now: while a number is typed, a letter that can go on in its unit belongs to the number.
+    /// Whether a key is one of the tool now. While a number is typed, a letter that goes on in its unit belongs to the number. One
+    /// that only begins a unit is a key, and stops being one with the next letter of the unit.
     pub(crate) fn is_free(&self, run: &Running, key: &str) -> bool {
         let typing = &run.typing;
-        let (Some(number), Some((slot, _))) = (typing.all.get(typing.at), run.drag.slots().get(typing.at).copied())
-        else {
+        let Some(number) = typing.all.get(typing.at).filter(|_| !typing.is_empty()) else {
             return true;
         };
-        let unit = shown_unit(&self.units, unit_of(&run.drag, slot));
-        let letter = key.chars().last().unwrap_or_default().to_ascii_lowercase();
-        typing.is_empty() || !number.sums && !unit.takes(&number.text, letter)
+        let begins = !number.text.ends_with(char::is_alphabetic);
+        !number.sums
+            && match self.in_unit(run, letter_of(key)) {
+                None => true,
+                Some(whole) => begins && !whole && run.drag.key(key).is_some(),
+            }
+    }
+
+    /// See [`Unit::takes`], for the number that is typed.
+    fn in_unit(&self, run: &Running, letter: char) -> Option<bool> {
+        let typing = &run.typing;
+        let (number, slots) = (typing.all.get(typing.at)?, run.drag.slots());
+        let unit = shown_unit(&self.units, unit_of(&run.drag, slots.get(typing.at)?.0));
+        unit.takes(&number.text, letter)
+    }
+
+    /// The letter that was taken for a key began a unit after all: all is as before it, and the number goes on.
+    fn goes_on_in_unit(&self, ui: &Ui, run: &mut Running) {
+        let text = ui.letters();
+        if run.begun.is_none() || ui.keys.is_empty() && text.is_empty() {
+            return;
+        }
+        let Some(mut begun) = run.begun.take() else { return };
+        let Some(next) = text.chars().next() else { return };
+        begun.typing.take(&begun.letter.to_string());
+        let key = run.drag.key(&next.to_uppercase().to_string()).is_some();
+        let now = (run.drag.clone(), std::mem::replace(&mut run.typing, begun.typing));
+        run.drag.back_to(begun.drag);
+        // F and E are two keys, F and T are feet
+        if !self.in_unit(run, next).is_some_and(|whole| whole || !key) {
+            (run.drag, run.typing) = now;
+        }
     }
 
     /// Tells the tool what was done, and does what it answers. True when it is over.
@@ -778,12 +824,7 @@ impl Inside {
                 true => as_shown.kept,
                 false => as_shown.shown,
             };
-            let decimals = match unit_of(drag, *i) {
-                "m" => 4.0,
-                "°" => 2.0,
-                _ => 3.0,
-            };
-            let decimals = (decimals - as_shown.out(1.0).log10()).ceil().clamp(0.0, 9.0) as usize;
+            let decimals = decimals(&as_shown);
             let typed = typing.all.get(at).filter(|n| !n.is_empty());
             let caret = if at == typing.at && !typing.is_empty() { "|" } else { "" };
             let value = match typed {
@@ -888,6 +929,20 @@ impl Inside {
         });
         Some([format!("{name}   {numbers}{}", on.unwrap_or_default()), keys])
     }
+}
+
+/// So many digits behind the point say all that a hand can mean: a tenth of a millimeter.
+pub(crate) fn decimals(unit: &Unit) -> usize {
+    let decimals = match unit.kept {
+        "m" => 4.0,
+        "°" => 2.0,
+        _ => 3.0,
+    };
+    (decimals - unit.out(1.0).log10()).ceil().clamp(0.0, 9.0) as usize
+}
+
+fn letter_of(key: &str) -> char {
+    key.chars().last().unwrap_or_default().to_ascii_lowercase()
 }
 
 /// A dotted line.

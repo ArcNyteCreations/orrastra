@@ -393,6 +393,11 @@ impl Inside {
                 found = self.bounds(parts, Some(Seen::All), i);
             }
         }
+        self.frame_box(ui, i, view, found);
+    }
+
+    /// Has a view go to where it shows this box. None: to where it began.
+    pub(crate) fn frame_box(&mut self, ui: &Ui, i: usize, view: Rect, found: Option<(V3, V3)>) {
         // The part of the view that nothing lies over.
         let mut free = view;
         if view.w > 420.0 && view.h > 260.0 {
@@ -1013,6 +1018,24 @@ impl Inside {
     }
 
     /// Finds what a grip holds, and makes it as far off as the view looks.
+    /// The left button, which is down, turns the view from now on.
+    pub(crate) fn turns_with_left(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        let i = self.look.at;
+        let mut grip = Grip {
+            way: Way::Turn,
+            button: Button::Left,
+            began: true,
+            held: [0.0; 3],
+            late: None,
+            upside_down: self.look.views[i].camera.upside_down(),
+            centers: false,
+        };
+        self.look.views[i].glide = None;
+        let at = spot(ui, view, ui.start);
+        self.take_hold(&mut grip, i, at, None, parts);
+        self.hand.grip = Some(grip);
+    }
+
     fn take_hold(&mut self, grip: &mut Grip, i: usize, at: [f64; 2], reach: Option<Reach>, parts: &Parts) {
         grip.held = match grip.way {
             Way::Turn => self.pivot(i, at, reach, parts),

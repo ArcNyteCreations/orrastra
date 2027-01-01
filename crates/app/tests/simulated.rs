@@ -4,9 +4,11 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use orrastra_core::{Desk, Folders, Going, SIMULATE, Start, simulate_here};
+use orrastra_core::{Desk, Final, Finals, Folders, Going, SIMULATE, Start, simulate_here};
 use orrastra_scene::{Map, Name, Node, Scene, Value, Wire};
 use orrastra_store::Shelf;
 
@@ -95,6 +97,7 @@ fn main() -> ExitCode {
     }
     killed_at_any_moment_it_goes_on_with_the_same_bytes();
     a_bake_is_made_whatever_is_done_meanwhile();
+    every_scene_that_is_opened_has_its_frames_soon();
     ExitCode::SUCCESS
 }
 
@@ -179,7 +182,96 @@ fn killed_at_any_moment_it_goes_on_with_the_same_bytes() {
     // two simulations, and each frame also under the key that holds when the code gets better
     assert_eq!(calm.len(), 4 * LAST as usize);
     assert!(kept == calm, "{} frames against {}", kept.len(), calm.len());
+    whoever_is_early_waits_for_the_frames(&shot);
     a_script_has_damaged_frames_made_again(here.path(), &shot);
+}
+
+/// A scene is there a moment before its frames can be looked up. Here the moment lasts, for somebody holds their folder alone, as
+/// while another Orrastra deletes some. What read then found none, and called them not simulated.
+fn whoever_is_early_waits_for_the_frames(shot: &Path) {
+    let runs = |file: &Path| file.with_file_name("shot.orrastra.data").join("runs");
+    // a scene of its own, and who holds its frames
+    let held = |home: &Path| {
+        let file = home.join("shot.orrastra");
+        fs::copy(shot, &file).unwrap();
+        fs::create_dir_all(runs(&file)).unwrap();
+        for from in fs::read_dir(runs(shot)).unwrap().map(|f| f.unwrap().path()) {
+            fs::copy(&from, runs(&file).join(from.file_name().unwrap())).unwrap();
+        }
+        let holds = fs::File::create(runs(&file).join("held")).unwrap();
+        holds.lock().unwrap();
+        (file, holds)
+    };
+    let new = |home: &Path| {
+        let [person, local] = ["person", "local"].map(|name| home.join(name));
+        Desk::open_in(Some(Folders { person, local }), Start::default(), || {})
+    };
+    let moment = Duration::from_millis(300);
+
+    // a program without a window, and a render: its picture would lack what is baked
+    for renders in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let (file, holds) = held(home.path());
+        let desk = new(home.path());
+        let open = || {
+            if !renders {
+                return desk.open_now(&file);
+            }
+            let finals = Finals::new(home.path().join("renders"));
+            let one = Final {
+                id: "one".into(),
+                title: "".into(),
+                home: None,
+                beside: Some(file.clone()),
+                eye: None,
+                camera: None,
+                frames: [LAST].into(),
+                still: true,
+                output: home.path().join("one.png"),
+                renders: true,
+                video: None,
+                card: "".into(),
+                limits: [1 << 30; 2],
+                servers: [].into(),
+                scripts: [].into(),
+                every: 1.0,
+            };
+            finals.add(&one, &Scene::read(&fs::read_to_string(&file)?)?)?;
+            desk.open_final(&finals, &one)
+        };
+        std::thread::scope(|all| {
+            let opens = all.spawn(open);
+            std::thread::sleep(moment);
+            let early = opens.is_finished();
+            drop(holds);
+            opens.join().unwrap().unwrap();
+            assert!(!early, "it went on before the frames were there, renders: {renders}");
+        });
+        assert!(all_there(&desk));
+        desk.close();
+    }
+
+    // a script in the window
+    for (reads, right) in [
+        ("len(app.get_data(node='a end', attribute='P', frame=30))", "784"),
+        ("app.simulated_frames()['a end']", "[[1, 30]]"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (file, holds) = held(home.path());
+        let (desk, begins) = (new(home.path()), home.path().join("begins"));
+        desk.run("load_scene", [("path", file.to_str().unwrap().into())]);
+        until("the scene", || desk.now().file.as_ref() == Some(&file));
+        let code = format!("open({begins:?}, 'w').close()\nprint({reads})");
+        desk.run("run_script", [("code", (&*code).into())]);
+        until("the script", || begins.exists());
+        std::thread::sleep(moment);
+        drop(holds);
+        until("its end", || !desk.behind() && desk.python().running().is_none());
+        let (log, _) = desk.python().log();
+        let said: Vec<&str> = log.iter().map(|line| line.text.trim()).collect();
+        assert!(said.contains(&right), "{said:?}");
+        desk.close();
+    }
 }
 
 fn a_script_has_damaged_frames_made_again(home: &Path, shot: &Path) {
@@ -243,6 +335,27 @@ fn a_bake_is_made_whatever_is_done_meanwhile() {
     let baked = |end: &str| desk.now().scene.nodes().get(end).unwrap().all().get("baked").is_some();
     until("the bake", || baked("a end") && baked("b end"));
     assert_eq!(desk.now().file.as_ref(), Some(&other));
+    desk.close();
+}
+
+/// Who keeps the frames heard of a new scene while still at the one before, and never went to it: 5 of 1,000 scripts stood still.
+fn every_scene_that_is_opened_has_its_frames_soon() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("plain.orrastra");
+    fs::write(&file, Scene::new().write()).unwrap();
+    let desk = desk(home.path(), &file);
+    let opened = Arc::<AtomicUsize>::default();
+    let (opens, counts) = (desk.clone(), opened.clone());
+    // not in a scope, which would wait for one that stands still
+    std::thread::spawn(move || {
+        for _ in 0..500 {
+            // so it is at work when the next scene comes: without these it takes thousands to see the fault
+            (0..4).for_each(|_| opens.run("stop_simulating", []));
+            opens.open_now(&file).unwrap();
+            counts.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    until("the frames of every scene", || opened.load(Ordering::Relaxed) == 500);
     desk.close();
 }
 

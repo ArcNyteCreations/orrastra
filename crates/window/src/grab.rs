@@ -463,6 +463,7 @@ impl Inside {
             self.part_keys(ui);
         }
         self.brush_keys(ui);
+        self.sculpt_keys(ui);
     }
 
     /// The key of Only Origins: a tap switches it, held down it lends it. Escape leaves it.

@@ -15,6 +15,11 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 pub struct Hands {
     /// What happened, with the mouse and the keys as they were then.
     events: VecDeque<(Event, Option<[f32; 2]>, ModifiersState)>,
+    /// Where the mouse came by and when, and how many events had come before.
+    path: VecDeque<([f32; 2], Instant, u64)>,
+    /// So many events came, and so many were given.
+    came: u64,
+    gave: u64,
     /// Where the mouse and the keys were in the last input given.
     given: (Option<[f32; 2]>, ModifiersState),
     mouse: Option<[f32; 2]>,
@@ -86,6 +91,9 @@ impl Hands {
         for at in all.chain([&mut self.mouse]).flatten() {
             *at = at.map(|x| x * by);
         }
+        for (at, ..) in &mut self.path {
+            *at = at.map(|x| x * by);
+        }
     }
 
     /// Whether the mouse goes on where the window ends. False in the end puts it back to where it really is.
@@ -128,18 +136,30 @@ impl Hands {
     }
 
     pub fn add(&mut self, event: Event) {
+        self.came += 1;
         self.events.push_back((event, self.mouse, self.keys));
+    }
+
+    /// A pen tells of itself hundreds of times a second, and a stroke needs all of it.
+    fn came_by(&mut self, at: [f32; 2]) {
+        /// More than a hand does while the longest picture is made.
+        const MOST: usize = 10_000;
+        if self.path.len() == MOST {
+            self.path.pop_front();
+        }
+        self.path.push_back((at, Instant::now(), self.came));
     }
 
     /// Whether [`Hands::input`] has not given everything yet.
     pub fn more(&self) -> bool {
-        !self.events.is_empty() || self.given != (self.mouse, self.keys)
+        !self.events.is_empty() || !self.path.is_empty() || self.given != (self.mouse, self.keys)
     }
 
     /// What happened next: at most one key or button at a time, so that each is seen where the mouse was, and after what
     /// the one before it did. That matters when a picture takes long and much has happened since.
     pub fn input(&mut self, size: [u32; 2], scale: f32, time: f64) -> Input {
         let (mut events, mut mouse, mut keys) = (vec![], self.mouse, self.keys);
+        let mut all_before = self.came;
         while let Some((event, _, _)) = self.events.front() {
             let alone = matches!(
                 event,
@@ -150,9 +170,20 @@ impl Hands {
             }
             let (event, at, held) = self.events.pop_front().expect("it is there");
             (mouse, keys) = (at, held);
+            self.gave += 1;
+            // what came after a button went down belongs to the next picture
+            all_before = self.gave - u64::from(alone);
             events.push(event);
         }
         self.given = (mouse, keys);
+        let now = Instant::now();
+        let many = self
+            .path
+            .iter()
+            .take_while(|(.., before)| *before <= all_before)
+            .count();
+        let path = self.path.drain(..many);
+        let path = path.map(|(at, when, _)| (at, time - now.saturating_duration_since(when).as_secs_f64()));
         Input {
             size: size.map(|s| s as f32 / scale),
             scale,
@@ -163,7 +194,9 @@ impl Hands {
             alt: keys.alt_key(),
             down: self.down.clone(),
             push: self.push,
+            path: path.collect(),
             events,
+            under: None,
         }
     }
 
@@ -177,10 +210,11 @@ impl Hands {
     pub fn take(&mut self, event: WindowEvent, scale: f32) -> bool {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.mouse = Some(
-                    self.endless
-                        .moved([position.x as f32 / scale, position.y as f32 / scale]),
-                );
+                let at = self
+                    .endless
+                    .moved([position.x as f32 / scale, position.y as f32 / scale]);
+                self.mouse = Some(at);
+                self.came_by(at);
             }
             WindowEvent::CursorLeft { .. } => return self.leave(),
             WindowEvent::ModifiersChanged(keys) => self.keys = keys.state(),
@@ -322,6 +356,24 @@ fn a_click_counts_where_it_was_made() {
         seen.push((input.mouse.unwrap()[0], input.events.len()));
     }
     assert_eq!(seen, [(5.0, 1), (5.0, 1), (90.0, 0)]);
+}
+
+/// A stroke goes through all places between two pictures, and begins where the button went down.
+#[test]
+fn the_way_of_the_mouse_is_whole() {
+    let mut hands = Hands::default();
+    hands.came_by([1.0, 0.0]);
+    hands.add(Event::Press(Button::Left, 1));
+    hands.came_by([2.0, 0.0]);
+    hands.came_by([3.0, 0.0]);
+    hands.add(Event::Release(Button::Left));
+    hands.came_by([4.0, 0.0]);
+    let mut seen = vec![];
+    while hands.more() {
+        let input = hands.input([100, 100], 1.0, 9.0);
+        seen.push(input.path.iter().map(|(at, _)| at[0]).collect::<Vec<_>>());
+    }
+    assert_eq!(seen, [vec![1.0], vec![2.0, 3.0], vec![4.0]]);
 }
 
 /// At the window's edge the mouse is put to the other side, while word of where it was may still be under way.

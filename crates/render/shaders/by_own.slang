@@ -3,12 +3,16 @@
 import bounce;
 import shadow;
 import engine;
+import light;
 import walk;
 
 [[vk::push_constant]] Told told;
 
 [shader("compute")] [numthreads(64, 1, 1)]
-void bounce(uint i : SV_DispatchThreadID) { one_bounce<OwnWalk>(told, i); }
+void bounce(uint i : SV_DispatchThreadID) { one_bounce<OwnWalk, LoneSun>(told, i); }
+
+[shader("compute")] [numthreads(64, 1, 1)]
+void bounce_lamps(uint i : SV_DispatchThreadID) { one_bounce<OwnWalk, AllLamps>(told, i); }
 
 [shader("compute")] [numthreads(64, 1, 1)]
 void shadows(uint i : SV_DispatchThreadID) { one_shadow<OwnWalk>(told, i); }

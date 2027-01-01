@@ -10,7 +10,7 @@ use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 use orrastra_core::{Desk, State};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_ui::accesskit::{Node, TreeUpdate};
-use orrastra_ui::{Button, Event, Input, Letters, Rect, Stroke, rect};
+use orrastra_ui::{Button, Event, Input, Letters, Rect, Stroke, Under, rect};
 use orrastra_window::{Pen, Picture, Window};
 
 /// How long to wait for something that has to come. Only a test that hangs gets there: GitHub's slow machines, with other
@@ -37,6 +37,8 @@ pub struct Stage {
     pub held: [bool; 3], // Ctrl, Shift, Alt
     pub down: Vec<String>,
     pub push: [f32; 6],
+    /// What an eyedropper would see.
+    pub under: Option<Under>,
     pub began: Instant,
     /// Whether a screen reader listens.
     pub listens: bool,
@@ -76,6 +78,7 @@ impl Stage {
             held: [false; 3],
             down: vec![],
             push: [0.0; 6],
+            under: None,
             began: Instant::now(),
             listens: true,
             tree: None,
@@ -94,7 +97,9 @@ impl Stage {
             alt: self.held[2],
             down: self.down.clone(),
             push: self.push,
+            path: vec![],
             events,
+            under: self.under,
         };
         self.window.ui_of(self.at).access_on = self.listens;
         let (picture, tree) = self.window.picture_in(self.at, input);

@@ -132,16 +132,20 @@ pub fn cutter_says(cutter: &Map, unit: impl Fn(f64) -> String) -> String {
         "drawn" => "Drawn".into(),
         _ => format!("Box {} x {}", unit(size[0]), unit(size[1])),
     };
+    let depth = || unit(cutter.get("depth").and_then(Value::number).unwrap_or(0.02));
     let deep = match text("until") {
         "through" => "through".into(),
-        _ => format!(
-            "{} deep",
-            unit(cutter.get("depth").and_then(Value::number).unwrap_or(0.02))
-        ),
+        "wall" => "through the first wall".into(),
+        "both" => format!("{} both ways", depth()),
+        _ => format!("{} deep", depth()),
+    };
+    let band = match cutter.get("band").and_then(Value::number) {
+        Some(wide) if wide > 0.0 => format!(", a band of {}", unit(wide)),
+        _ => String::new(),
     };
     let mode = match text("mode") {
         "" | "cut" => String::new(),
         mode => format!(", {mode}"),
     };
-    format!("{shape}, {deep}{mode}")
+    format!("{shape}{band}, {deep}{mode}")
 }

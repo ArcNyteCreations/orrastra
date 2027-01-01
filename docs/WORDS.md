@@ -166,6 +166,7 @@ wrong way costs a reader more than no name at all.
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | ruler, `core::Ruler` | What a person measures between two places. It stays in the scene (`rulers`) | `nodes::Measure`: numbers of a shape, for formulas |
+| fault, `core::Fault` | One thing that Check Shapes found wrong, or the gap between two objects, which is none. A `Report` holds them | An error: something that could not be done |
 | tip, `core::Tip` | A place a ruler holds on to: its start, end or corner. A part of a shape by its handle, or a place | |
 | reading, `core::Reading` | What a ruler says now: a length, a radius or an angle, and from where to where | |
 | bearing, `field::Bearing` | What a handle is without its ends: a place, a line, a plane or the middle line of a round wall | |
@@ -284,6 +285,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
 | `sculpt::Clay`, `Sculpting`, `Strokes`, `Below` | What all strokes left on a shape; one stroke while it is laid; the strokes as a node has them; the shape below them, as it lies in the world |
+| `core::Sculpts` | Which brush the Sculpt tool has in the hand, and how each is set |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
@@ -291,12 +293,16 @@ wrong way costs a reader more than no name at all.
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
+| `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender |
+| in `render/src/lights`: `Lamps`, `Tree`, `Branch`, `Shine` | All lamps as the card has them; what a path goes down to choose one; one box of it; where the light of what is in a box gets to |
 | `render::Slot`, `Relief` | A number of a look that a formula can give; noise as a relief of the surface, whose finest part becomes roughness |
 | `render::Mixture`, `Part`, `Lobe` | Surfaces that share the light; one of them, with how much; whether a surface is all of a look or only one way it takes light |
 | `render::Object` | What nodes can ask of the object a thing belongs to |
 | `nodes::Shader`, `Part`, `Lobe` | What a wire between shader nodes carries, before the picture engine knows of it |
 | `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
 | in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
+| in `render/shaders`: `ILamps`, `LoneSun`, `AllLamps` | What a path asks of the lamps; the program for a picture with one sun or no lamp; the one for all others |
+| in `render/shaders`: `Asks`, `Sent` | The lamp a path asks, its light divided by the chance of that; the way to a place on one given lamp |
 | in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
 | `field::Written`, step, unit | A shape as rows of numbers that the card reads; one row; a thousandth of its size, the length everything in it is counted in |
 | cell, list, block | A small cube of a shape's space; the steps that matter in it; 64 cells beside each other, worked out together |

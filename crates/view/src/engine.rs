@@ -10,7 +10,7 @@ use orrastra_field::Written;
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_levels::{Levels, MeshKind};
 use orrastra_nodes::{Results, Time, Want};
-use orrastra_render::{Column, Form, Kind, Object, Point, Projection, Rows, Subject, Sun, Thing, View};
+use orrastra_render::{Column, Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
 use orrastra_scene::{Matrix, Name, Scene};
 
 use crate::columns;
@@ -172,11 +172,13 @@ impl Parts {
             things: all.things,
             objects,
             materials: materials.all,
-            sun: Some(Sun {
-                to: [0.4, -0.3, 0.85],
+            lamps: vec![Lamp {
                 light: [2.2; 3],
-                wide: 3.0,
-            }),
+                kind: LampKind::Sun {
+                    to: [0.4, -0.3, 0.85],
+                    wide: 3.0,
+                },
+            }],
             sky: [0.25; 3],
         };
         Ok((subject, materials.wrong.into_iter().collect(), all.geometries))

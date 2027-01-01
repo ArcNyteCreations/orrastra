@@ -231,19 +231,19 @@ fn number_of(handle: &Handle) -> u64 {
     sum.finish()
 }
 
-fn dot(a: V3, b: V3) -> f64 {
+pub(crate) fn dot(a: V3, b: V3) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
 }
 
-fn cross(a: V3, b: V3) -> V3 {
+pub(crate) fn cross(a: V3, b: V3) -> V3 {
     std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])
 }
 
-fn long(a: V3) -> f64 {
+pub(crate) fn long(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
 
-fn unit(a: V3) -> V3 {
+pub(crate) fn unit(a: V3) -> V3 {
     let l = long(a).max(1e-300);
     a.map(|x| x / l)
 }
@@ -340,7 +340,7 @@ impl Among {
         !self.hidden.contains(item)
     }
 
-    fn net(&self, item: Item) -> &Net {
+    pub(crate) fn net(&self, item: Item) -> &Net {
         &self.bodies[item.body].known.net
     }
 
@@ -390,7 +390,7 @@ impl Among {
         }
     }
 
-    fn edges(&self, item: Item) -> Vec<u32> {
+    pub(crate) fn edges(&self, item: Item) -> Vec<u32> {
         let net = self.net(item);
         match item.kind {
             HandleKind::Point => net.points[item.i as usize].edges.clone(),
@@ -1042,30 +1042,11 @@ pub fn by_trait(a: &Among, args: &Args) -> Result<Made> {
             .filter(|i| a.edges(*i).len() == number)
             .collect(),
         "SHORT" => a.all(HandleKind::Edge).filter(|i| a.length(*i) <= size).collect(),
-        "THIN_WALL" => a
+        "THIN_WALL" => a.all(HandleKind::Face).filter(|i| a.thin(*i, size).is_some()).collect(),
+        "SLIVER" => a
             .all(HandleKind::Face)
-            .filter(|i| a.thick(*i).is_some_and(|t| t <= size))
+            .filter(|i| a.wide(*i).is_some_and(|w| w <= size))
             .collect(),
-        "SLIVER" => {
-            // as wide as a strip of its area with its border, and that is next to nothing
-            let wide = |i: Item| {
-                let around: f64 = a
-                    .edges(i)
-                    .iter()
-                    .map(|e| {
-                        a.length(Item {
-                            kind: HandleKind::Edge,
-                            i: *e,
-                            ..i
-                        })
-                    })
-                    .sum();
-                a.area(i).map(|area| 2.0 * area / around.max(1e-300))
-            };
-            a.all(HandleKind::Face)
-                .filter(|i| wide(*i).is_some_and(|w| w <= size))
-                .collect()
-        }
         "LOOSE" | "HOLLOW" => {
             let hollow = args.text("has") == "HOLLOW";
             let mut parts = vec![];
@@ -1109,7 +1090,7 @@ pub fn by_trait(a: &Among, args: &Args) -> Result<Made> {
 
 impl Among {
     /// The pieces of a body that don't touch each other, as faces.
-    fn pieces(&self, body: usize) -> Vec<Vec<Item>> {
+    pub(crate) fn pieces(&self, body: usize) -> Vec<Vec<Item>> {
         let mut seen = HashSet::new();
         let faces: Vec<Item> = self.all(HandleKind::Face).filter(|f| f.body == body).collect();
         let mut pieces = vec![];
@@ -1123,7 +1104,18 @@ impl Among {
         pieces
     }
 
-    fn spots(&self, piece: &[Item]) -> Vec<[V3; 2]> {
+    /// As wide as a strip of its area with its border: next to nothing for a sliver.
+    pub(crate) fn wide(&self, face: Item) -> Option<f64> {
+        let edge = |i| Item {
+            kind: HandleKind::Edge,
+            i,
+            ..face
+        };
+        let around: f64 = self.edges(face).into_iter().map(|i| self.length(edge(i))).sum();
+        self.area(face).map(|area| 2.0 * area / around.max(1e-300))
+    }
+
+    pub(crate) fn spots(&self, piece: &[Item]) -> Vec<[V3; 2]> {
         piece
             .iter()
             .flat_map(|f| self.net(*f).faces[f.i as usize].spots.clone())
@@ -1131,7 +1123,7 @@ impl Among {
     }
 
     /// How far a piece reaches from corner to corner.
-    fn size(&self, piece: &[Item]) -> f64 {
+    pub(crate) fn size(&self, piece: &[Item]) -> f64 {
         let on = self.spots(piece);
         let edges = piece.iter().flat_map(|f| self.edges(*f).into_iter().map(|e| (*f, e)));
         let lines = edges.flat_map(|(f, e)| self.net(f).edges[e as usize].line.clone());
@@ -1144,7 +1136,7 @@ impl Among {
     }
 
     /// Whether these faces are the wall around an empty room: where the piece ends they look back into it.
-    fn is_hollow(&self, piece: &[Item]) -> bool {
+    pub(crate) fn is_hollow(&self, piece: &[Item]) -> bool {
         let on = self.spots(piece);
         let ends = (0..6).filter_map(|way| {
             let (k, sign) = (way / 2, if way % 2 == 0 { 1.0 } else { -1.0 });
@@ -1154,28 +1146,94 @@ impl Among {
         ends.sum::<i32>() > 0
     }
 
-    /// How thick the material is behind a face, where it is thinnest among the places that are known.
-    fn thick(&self, face: Item) -> Option<f64> {
+    /// Where the material behind a face is thinnest, if that is no more than `limit`. From the places that are known it goes
+    /// along the face to where it gets thinner. Only where the other side faces away too: beside the edge of a wedge all is thin.
+    pub(crate) fn thin(&self, face: Item, limit: f64) -> Option<Thin> {
+        const ALIKE: f64 = 0.7; // farther round it is another part of the face, or another face
+        const TRIES: usize = 48;
         let known = &self.bodies[face.body].known;
         let mut probe = known.twin.gauge().probe();
         let [low, high] = known.twin.gauge().size();
         let most = long(minus(high, low));
-        let spots = &known.net.faces[face.i as usize].spots;
-        let through = spots.iter().map(|[p, out]| {
-            let mut far = 1e-6 * most;
-            for _ in 0..200 {
-                let v = probe.value(std::array::from_fn(|k| p[k] - far * out[k]));
-                if v >= -1e-7 * most || far > most {
-                    break;
-                }
-                far += 0.9 * v.abs().max(1e-6 * most);
+        let mut best: Option<Thin> = None;
+        let mut look = |p: V3, out: V3| {
+            let one = self.thick_at(&mut probe, most, face.body, p, out);
+            let thinner = one.is_wall && one.thick <= limit && best.is_none_or(|b| one.thick < b.thick);
+            if thinner {
+                best = Some(one);
             }
-            // as thick as it is straight through
-            let place = &self.bodies[face.body].place;
-            far * dot(place.way(*out), self.plane(face.body, *out).0)
-        });
-        through.min_by(f64::total_cmp)
+            one
+        };
+        let spots = &known.net.faces[face.i as usize].spots;
+        let mut from: Vec<Thin> = spots.iter().map(|[p, out]| look(*p, *out)).collect();
+        from.sort_by(|a, b| a.thick.total_cmp(&b.thick));
+        let wide = spots.iter().map(|s| long(minus(s[0], spots[0][0]))).fold(0.0, f64::max);
+        let mut slide = known.twin.gauge().probe();
+        for one in from.into_iter().take(2).filter(|one| one.thick <= 10.0 * limit) {
+            let (mut here, mut step) = (one, 0.25 * wide.max(0.02 * most));
+            let mut tries = 0;
+            while step > 1e-4 * most && tries < TRIES {
+                let along = unit(cross(
+                    here.out,
+                    if here.out[0].abs() < 0.8 {
+                        [1.0, 0.0, 0.0]
+                    } else {
+                        [0.0, 1.0, 0.0]
+                    },
+                ));
+                let across = cross(here.out, along);
+                let ways = [along, along.map(|x| -x), across, across.map(|x| -x)];
+                let next = ways.into_iter().find_map(|way| {
+                    tries += 1;
+                    let mut p: V3 = std::array::from_fn(|k| here.at[k] + step * way[k]);
+                    let mut out = here.out;
+                    for _ in 0..4 {
+                        out = slide.normal(p, 1e-6 * most);
+                        let v = slide.value(p);
+                        p = std::array::from_fn(|k| p[k] - v * out[k]);
+                    }
+                    let is_on = slide.value(p).abs() <= 1e-7 * most && dot(out, one.out) > ALIKE;
+                    let there = is_on.then(|| look(p, out))?;
+                    (there.thick < here.thick * (1.0 - 1e-6)).then_some(there)
+                });
+                match next {
+                    Some(next) => here = next,
+                    None => step *= 0.4,
+                }
+            }
+        }
+        best
     }
+
+    /// How thick the material is straight behind a place on a face.
+    fn thick_at(&self, probe: &mut orrastra_field::Probe, most: f64, body: usize, p: V3, out: V3) -> Thin {
+        let behind = |far: f64| std::array::from_fn(|k| p[k] - far * out[k]);
+        let far = probe.thick(p, out.map(|x| -x), most);
+        // none where it ends in the middle of a wall: then it is no other side
+        let (far, is_through) = (far.unwrap_or(most), far.is_some());
+        let other = probe.normal(behind(far), 1e-6 * most);
+        Thin {
+            // as thick as it is straight through
+            thick: far * dot(self.bodies[body].place.way(out), self.plane(body, out).0),
+            at: p,
+            out,
+            end: behind(far),
+            is_wall: is_through && dot(other, out) < -0.9,
+        }
+    }
+}
+
+/// A place where there is little behind a face, in the shape's space.
+#[derive(Clone, Copy)]
+pub(crate) struct Thin {
+    /// In the world.
+    pub thick: f64,
+    pub at: V3,
+    pub out: V3,
+    /// Where it ends on the other side.
+    pub end: V3,
+    /// The other side faces away from this one.
+    is_wall: bool,
 }
 
 /// Keeps some of what is picked, then leaves some out, and so on, as they follow each other from the active one.

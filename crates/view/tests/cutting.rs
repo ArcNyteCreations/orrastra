@@ -99,6 +99,7 @@ fn shape(recipe: &Recipe) -> Arc<Shape> {
                 how: match step.join {
                     Join::Add => Operation::Union,
                     Join::Cut => Operation::Subtract,
+                    Join::Keep => Operation::Intersect,
                 },
                 seam: Seam {
                     kind: if step.seam.flat {
