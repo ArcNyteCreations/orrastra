@@ -10,7 +10,7 @@ use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Results;
 use orrastra_render::{Limits, Pane, Tracer};
 use orrastra_scene::{Material, Name, Object, SURFACE, Scene, Wire, matter};
-use orrastra_view::{Parts, Viewer};
+use orrastra_view::{Parts, Surfaces, Viewer};
 use stage::{made, pixels, seen, shape};
 
 /// Shapes, meshes, lines and dots, their colors, what is picked and under the mouse, the grid, X-ray, stripes, fronts and backs of
@@ -176,7 +176,9 @@ fn shapes_have_the_color_of_their_material() {
     let parts = made(&desk, &scene, &Parts::default()).0;
     let hidden = Arc::new(std::collections::HashSet::new());
     let of = (scene, hidden.clone());
-    let parts = stage::in_a_job(&desk, move |bench| parts.plainly(&of.0, &[of.1], bench));
+    let parts = stage::in_a_job(&desk, move |bench| {
+        parts.plainly(&of.0, &[of.1], &Surfaces::default(), bench)
+    });
     let mut camera = Camera {
         target: [0.0; 3],
         distance: 2.0,
