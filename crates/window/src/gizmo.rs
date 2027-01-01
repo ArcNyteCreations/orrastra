@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use orrastra_core::{Axes, Camera, Handling, State};
 use orrastra_scene::Time;
+use orrastra_sculpt::Middles;
 use orrastra_tools::{Grip, Hold, Lock, Shown, TRANSFORM, grip_at, grips, tool};
 use orrastra_ui::{Button, Color, Cursor, Rect, Touch, Ui, theme as t};
 use orrastra_view::Parts;
@@ -31,10 +32,15 @@ struct Of {
     pivot: Option<[f64; 3]>,
     /// They are worked out beside the window, and give the middle of a box.
     parts: usize,
+    /// Of the part that the mask leaves free.
+    middles: Option<Middles>,
 }
 
 impl Inside {
     fn gizmo_tool(&self) -> Option<&'static str> {
+        if self.carries_part() {
+            return (self.drag.is_none() && self.part_middles().is_ok()).then_some(TRANSFORM);
+        }
         let origins = self.look.only_origins;
         let tool = self.look.tool.or(origins.then_some(TRANSFORM))?;
         let is_one = [TRANSFORM, "move", "rotate", "scale"].contains(&tool);
@@ -53,11 +59,12 @@ impl Inside {
             _ => Camera::FIRST,
         };
         let (time, pivot) = (self.time(), self.look.pivot_at);
+        let middles = self.part_middles().ok().filter(|_| self.carries_part());
         let place = Arc::as_ptr(&parts.all).cast::<()>() as usize;
         let same = |of: &Of| {
             Arc::ptr_eq(&of.now, &self.now)
-                && (of.tool, of.time, of.handling, of.camera, of.pivot, of.parts)
-                    == (id, time, handling, by_view, pivot, place)
+                && (of.tool, of.time, of.handling, of.camera, of.pivot, of.parts, of.middles)
+                    == (id, time, handling, by_view, pivot, place, middles)
         };
         if let Some((of, answer)) = self.gizmo.coming.take() {
             match answer.try_recv() {
@@ -75,9 +82,14 @@ impl Inside {
                 camera: by_view,
                 pivot,
                 parts: place,
+                middles,
             };
-            let tool = tool(if id == TRANSFORM { "move" } else { id })?;
-            let hold = self.hold_of(self.now.picked.clone(), &tool);
+            let (id, objects) = match (middles, &self.now.active) {
+                (Some(_), Some(object)) => ("sculpt_move", [object.clone()].into()),
+                _ if id == TRANSFORM => ("move", self.now.picked.clone()),
+                _ => (id, self.now.picked.clone()),
+            };
+            let hold = self.hold_of(objects, &tool(id)?);
             self.gizmo.coming = Some((of, self.work_out(move |_| Ok(hold()))));
         }
         let point = 2.0 / f64::from(view.h.max(1.0));
@@ -109,7 +121,7 @@ impl Inside {
         if !(touch.pressed && ui.pressed(Button::Left)) {
             return ui.held(Button::Left);
         }
-        let copies = grip.tool == "move" && ui.input.shift && !self.look.only_origins;
+        let copies = grip.tool == "move" && ui.input.shift && !self.look.only_origins && !self.carries_part();
         let id = match copies {
             true if self.chosen.is("duplicate_shares") => "duplicate_linked",
             true => "duplicate",

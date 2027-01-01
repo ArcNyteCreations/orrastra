@@ -2,13 +2,14 @@
 //! Sculpting: the tool, which brush it holds, and a stroke as a command.
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Map, Name, Node, Scene, Turn, Value, lengths};
-use orrastra_sculpt::{clears, inverts, masks, masks_all};
+use orrastra_scene::{Map, Name, Node, STILL, Scene, Setting, Turn, Value, axis_of, lengths, turned, way};
+use orrastra_sculpt::{Carry, clears, inverts, masks, whole};
 use orrastra_strokes::Stroke;
 
 use super::nodes::STEP;
+use super::places::{self, factor};
 use super::steps::{put_on, shape_of};
-use super::{Args, Command, Run, Where, maybe, new, one_of, plain, text};
+use super::{Args, Command, Run, Where, maybe, new, one_of, plain, switch, text, three};
 use crate::tools::SCULPT;
 use crate::{Edit, Kit};
 
@@ -123,8 +124,60 @@ pub(super) fn list() -> Vec<Command> {
         inputs: vec![maybe(text("object", "Object", "The active one when left out")), new()],
         ..plain(id, name, ("Tools", 7), help, run)
     });
+    let goes = |id, name, help, by, about: bool, run| {
+        let mut inputs = vec![
+            maybe(text("object", "Object", "The active one when left out")),
+            by,
+            places::orientation(&["GLOBAL", "LOCAL", "AXES"]),
+            places::axes(),
+        ];
+        if about {
+            inputs.push(Setting {
+                help: "The point it goes about; the object's origin when left out".into(),
+                ..places::about()
+            });
+        }
+        inputs.extend([
+            switch("rough", "Rough", "Quick and less fine, while a hand still moves it"),
+            maybe(text("id", "Id", "What the step calls it. One of that name is replaced")),
+            new(),
+        ]);
+        Command {
+            words: "sculpt mask transpose part limb pose",
+            long: true,
+            inputs,
+            ..plain(id, name, ("Tools", 7), help, run)
+        }
+    };
+    let goes = [
+        goes(
+            "sculpt_move",
+            "Move Unmasked Part",
+            "Move what is not masked on the object. What is masked by half goes half the way",
+            three("by", "By", "m", 2.0),
+            false,
+            Run::Change(|edit, args| carry(edit, args, Goes::Moves)),
+        ),
+        goes(
+            "sculpt_rotate",
+            "Rotate Unmasked Part",
+            "Turn what is not masked on the object. What is masked by half turns half as far",
+            three("by", "By", "°", 180.0),
+            true,
+            Run::Change(|edit, args| carry(edit, args, Goes::Turns)),
+        ),
+        goes(
+            "sculpt_scale",
+            "Scale Unmasked Part",
+            "Size what is not masked on the object, along the object's own axes or those that are given",
+            factor("by", "By"),
+            true,
+            Run::Change(|edit, args| carry(edit, args, Goes::Sizes)),
+        ),
+    ];
     let mut all = vec![tool, off];
     all.extend(masks);
+    all.extend(goes);
     all.extend(mirrors);
     all.extend([brush, stroke]);
     all
@@ -175,7 +228,7 @@ fn take_off(edit: &mut Edit, args: &Args) -> Result<()> {
         .into_iter()
         .flat_map(Map::iter);
     let radius = |stroke: Stroke| {
-        if masks(&stroke.brush) {
+        if masks(&stroke.brush) || whole(&stroke.brush) {
             return None;
         }
         let long = lengths(&stroke.world).into_iter().fold(0.0, f64::max);
@@ -230,7 +283,7 @@ fn lay(edit: &mut Edit, args: &Args) -> Result<()> {
     let text = args.text("stroke");
     let stroke = read(text)?;
     ensure!(
-        !stroke.points.is_empty() || masks_all(&stroke.brush),
+        !stroke.points.is_empty() || whole(&stroke.brush),
         "This stroke comes by nowhere"
     );
     let id = match args.text("id") {
@@ -275,8 +328,54 @@ fn mask(edit: &mut Edit, args: &Args, stroke: Stroke) -> Result<()> {
     put_in(edit, [&object, &shape], &id, (&text, &world))
 }
 
+enum Goes {
+    Moves,
+    Turns,
+    Sizes,
+}
+
+/// Moves, turns or sizes what is not masked.
+fn carry(edit: &mut Edit, args: &Args, how: Goes) -> Result<()> {
+    let (object, shape) = shape_of(edit, args)?;
+    let world = edit.world(&object);
+    ensure!(
+        is_masked(&edit.state.scene, &object, &world.turn),
+        "Nothing of {} is masked. Mask with the Mask brush what is to stay, and the rest can be moved",
+        edit.label(&object)
+    );
+    let (by, own) = (args.three("by"), places::own_axes(edit, &object));
+    let axes = places::axes_of(args).unwrap_or(own);
+    let about = args.0.get("about").and_then(Value::numbers).unwrap_or(world.at);
+    let back = world.back();
+    let back = back.ok_or_else(|| anyhow!("{} is flat, so no part of it can go", edit.label(&object)))?;
+    let mut carry = Carry {
+        pivot: back.point(about),
+        shift: [0.0; 3],
+        turn: [0.0; 3],
+        size: STILL,
+        rough: args.is("rough"),
+    };
+    match how {
+        Goes::Moves => carry.shift = way(&axes, by),
+        // about one axis it may go round more than once
+        Goes::Turns if by.iter().filter(|x| **x != 0.0).count() == 1 => carry.turn = way(&axes, by),
+        Goes::Turns => carry.turn = way(&axes, axis_of(&turned(by))),
+        Goes::Sizes => {
+            ensure!(by.iter().all(|x| *x > 0.0), "A part is sized by more than 0");
+            let axes = if args.text("orientation") == "AXES" { axes } else { own };
+            carry.size = Carry::sized(&axes, by);
+        }
+    }
+    let text = Value::Map(carry.stroke(&world.turn).write()).write_short();
+    let id = match args.text("id") {
+        "" => edit.id()?,
+        id => id.into(),
+    };
+    put_in(edit, [&object, &shape], &id, (&text, &world.turn))
+}
+
 /// Whether a stroke has masked something since the mask was cleared last.
-fn is_masked(scene: &Scene, object: &str, world: &Turn) -> bool {
+pub fn is_masked(scene: &Scene, object: &str, world: &Turn) -> bool {
     let node = sculpted_by(scene, object, world).and_then(|node| scene.nodes().get(&node));
     let strokes = node.and_then(|node| node.setting("strokes")?.map());
     let brushes = strokes

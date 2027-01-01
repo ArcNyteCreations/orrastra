@@ -40,15 +40,18 @@ pub enum Pivot {
     Individual,
     /// The middle of the box around them.
     Bounds,
+    /// Of a part that is moved while the rest is masked: where the mask begins. Of objects as [`Pivot::Median`].
+    Border,
 }
 
 impl Pivot {
-    pub const ALL: [(Pivot, &str); 5] = [
+    pub const ALL: [(Pivot, &str); 6] = [
         (Pivot::Median, "median"),
         (Pivot::Active, "active"),
         (Pivot::Cursor, "cursor"),
         (Pivot::Individual, "individual"),
         (Pivot::Bounds, "bounds"),
+        (Pivot::Border, "border"),
     ];
 }
 

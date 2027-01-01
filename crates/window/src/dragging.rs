@@ -6,8 +6,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, SHAPE, Targets, command, cutter_of, nearby};
-use orrastra_nodes::Time;
+use orrastra_core::{
+    Args, Ask, Axes, Camera, Kept, Pivot, Pointer, PreferenceChange, SHAPE, Targets, command, cutter_of, nearby,
+};
+use orrastra_nodes::{Time, places};
 use orrastra_scene::{Map, Name, Scene, Units, Value, flipped};
 use orrastra_tools::{ALONE, Around, Drag, End, Follows, Guide, Held, Hold, Input, Let, Lock, Tool, tool};
 use orrastra_ui::{Button, Color, Cursor, Entry, Face, Id, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
@@ -31,12 +33,15 @@ const OF_OBJECTS: [&str; 3] = ["move", "rotate", "scale"];
 /// The same for their origins alone, in the same order. An origin has no size.
 const OF_ORIGINS: [Option<&str>; 3] = [Some("move_origin"), Some("rotate_origin"), None];
 
-/// What this tool is for whole objects, when it is one of theirs or of their origins.
+/// The same for the part of a sculpt that its mask leaves free.
+const OF_PARTS: [&str; 3] = ["sculpt_move", "sculpt_rotate", "sculpt_scale"];
+
+/// What this tool is for whole objects, when it is one of theirs, of their origins or of a part.
 fn for_objects(id: &str) -> Option<&'static str> {
     let at = OF_OBJECTS
         .iter()
-        .zip(OF_ORIGINS)
-        .position(|(a, b)| *a == id || b == Some(id));
+        .zip(OF_ORIGINS.into_iter().zip(OF_PARTS))
+        .position(|(a, (b, c))| *a == id || b == Some(id) || c == id);
     at.map(|i| OF_OBJECTS[i])
 }
 
@@ -257,6 +262,13 @@ impl Inside {
             };
             id = of_origins;
         }
+        let part = self.masked_object();
+        if let (Some(i), Some(_)) = (OF_OBJECTS.iter().position(|of| *of == id), &part) {
+            if let Err(why) = self.part_middles() {
+                return self.desk.tell(why, true);
+            }
+            id = OF_PARTS[i];
+        }
         let Some(tool) = tool(id) else { return };
         let (hold, objects, kept) = if tool.command.id == "bevel" {
             match self.hold_of_edges(&self.parts.get()) {
@@ -264,7 +276,10 @@ impl Inside {
                 Err(why) => return self.desk.tell(&why, true),
             }
         } else {
-            let objects: Arc<[Name]> = self.in_reach().into();
+            let objects: Arc<[Name]> = match part.filter(|_| OF_PARTS.contains(&id)) {
+                Some(object) => [object].into(),
+                None => self.in_reach().into(),
+            };
             let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
                 return self.desk.tell("Nothing is picked", true);
             };
@@ -355,8 +370,10 @@ impl Inside {
             ..Around::default()
         };
         let (now, time, tool, handling) = (self.now.clone(), self.time(), tool.clone(), self.look.handling);
+        let of_part = OF_PARTS.contains(&tool.command.id);
+        let part = self.part_middles().ok().filter(|_| of_part);
         // an origin lands by itself, not by a corner of its shape
-        let most = if OF_ORIGINS.contains(&Some(tool.command.id)) {
+        let most = if of_part || OF_ORIGINS.contains(&Some(tool.command.id)) {
             0
         } else {
             CORNERS
@@ -371,7 +388,24 @@ impl Inside {
                 corners: mine().take(most).flat_map(|p| p.corners()).collect(),
                 ..around
             };
-            Hold::of_objects(&now, time, &objects, &tool, handling, around)
+            let chosen = around.pivot;
+            let mut hold = Hold::of_objects(&now, time, &objects, &tool, handling, around)?;
+            if of_part {
+                let frame = places(&now.scene, time).frame(&objects[0])?;
+                hold.middle = match (chosen, handling.pivot, part) {
+                    (Some(chosen), ..) => chosen,
+                    (None, Pivot::Active | Pivot::Cursor, _) | (_, _, None) => hold.middle,
+                    (None, Pivot::Border, Some(part)) => frame.point(part.border.unwrap_or(part.free)),
+                    (None, _, Some(part)) => frame.point(part.free),
+                };
+                hold.given = Map::default();
+                hold.given.set("object", Value::Text(objects[0].clone()));
+                hold.given.set("about", hold.middle.into());
+                hold.given.set("rough", true.into());
+                // one part: where it goes and how it is sized go along the same axes
+                (hold.apart, hold.bases, hold.origins) = (None, vec![hold.middle], vec![]);
+            }
+            Some(hold)
         }
     }
 
@@ -796,7 +830,11 @@ impl Inside {
             .iter()
             .any(|n| matches!(n.follows, Follows::Turn | Follows::Times));
         for (key, chooses, can) in [
-            ("B", Chooses::Base, of_objects && !OF_ORIGINS.contains(&Some(id))),
+            (
+                "B",
+                Chooses::Base,
+                of_objects && !OF_ORIGINS.contains(&Some(id)) && !OF_PARTS.contains(&id),
+            ),
             ("V", Chooses::Pivot, of_objects && turns),
         ] {
             if can && ui.key(key) {
@@ -825,7 +863,17 @@ impl Inside {
         let keeps = matches!(how, Input::Keep);
         let camera = self.look.view().camera;
         self.told(&mut run, how, &camera);
-        if keeps && run.drag.tool().command.id == "draw_cut" {
+        let id = run.drag.tool().command.id;
+        // the hand was shown a quick one
+        if let Some(asked) = run.drag.asked().filter(|_| keeps && OF_PARTS.contains(&id)) {
+            let fine = asked.iter().filter(|(name, _)| ***name != *"rough");
+            self.desk.ask(Ask {
+                id: id.into(),
+                args: Args(fine.map(|(name, value)| (name.clone(), value.clone())).collect()),
+                drag: Some(run.drag.number()),
+            });
+        }
+        if keeps && id == "draw_cut" {
             self.left = Left::Asked;
             if draws_face(&run) {
                 self.look.tool = Some(SHAPE); // the new face is picked, and this pulls it
@@ -1034,12 +1082,12 @@ impl Inside {
         if run.drag.tool().command.id == "draw_cut" {
             return Some(self.cutter_says(run, numbers));
         }
-        let name = run.drag.tool().command.name;
+        let (id, name) = (run.drag.tool().command.id, run.drag.tool().command.name);
         let keep = if run.pressed { "Let go" } else { "Click, Enter" };
         let others = self.other_tools(&run.drag).into_iter();
         let other: String = others.map(|(key, tool)| format!("   {key}: {tool}")).collect();
         let snap = match self.look.handling.snapping.on {
-            true if OF_ORIGINS.contains(&Some(run.drag.tool().command.id)) => "Ctrl: don't snap   A: land between",
+            true if OF_ORIGINS.contains(&Some(id)) || OF_PARTS.contains(&id) => "Ctrl: don't snap   A: land between",
             true => "Ctrl: don't snap   B: what lands   A: land between",
             false => "Ctrl: snap, steps",
         };

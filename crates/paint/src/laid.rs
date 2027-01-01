@@ -43,6 +43,39 @@ pub(crate) struct Press {
     pub sides: u8,
     /// How much paint a place gets that it goes over once, as the exponent of what is left. Without end for all of it.
     thins: f64,
+    /// How far from its middle it reaches at most.
+    far: f64,
+}
+
+impl Press {
+    /// Whether it can reach anything at most this far from a place. Sometimes it says so where it can't.
+    pub fn is_near(&self, at: V3, far: f64) -> bool {
+        let way = minus(at, self.dab.at);
+        way.iter().map(|x| x * x).sum::<f64>() <= (self.far + far).powi(2)
+    }
+}
+
+/// A box, from its lowest corner to its highest.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Room([V3; 2]);
+
+impl Room {
+    fn around(dabs: &[Press]) -> Room {
+        let mut room = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        for Press { dab, far, .. } in dabs {
+            for k in 0..3 {
+                room[0][k] = room[0][k].min(dab.at[k] - far);
+                room[1][k] = room[1][k].max(dab.at[k] + far);
+            }
+        }
+        Room(room)
+    }
+
+    /// Whether any of it is at most this far from a place along each axis.
+    pub fn is_near(&self, at: V3, far: f64) -> bool {
+        let [low, high] = &self.0;
+        (0..3).all(|k| low[k] <= at[k] + far && high[k] >= at[k] - far)
+    }
 }
 
 /// A stroke and what it lays.
@@ -65,7 +98,10 @@ pub struct Laid {
     all_sides: bool,
     detail: f64,
     /// The radius of its smallest dab, in the shape's own space.
-    thin: f64,
+    pub(crate) thin: f64,
+    /// What all of it can reach, and what each [`RUN`] of its dabs can.
+    pub(crate) room: Room,
+    pub(crate) rooms: Vec<Room>,
 }
 
 /// Where what a stroke lies on went since: from this of its points on.
@@ -77,6 +113,8 @@ const RIM: f64 = 1.0 / 16.0;
 const ACROSS: f64 = 6.0;
 /// And across the radius of the smallest dab, however much paint there is.
 const FEWEST: f64 = 4.0;
+/// So many dabs, one after the other, are looked for together.
+pub(crate) const RUN: usize = 16;
 
 impl Laid {
     /// `detail`: 1 is as fine as the brush needs, 2 twice as fine.
@@ -111,7 +149,12 @@ impl Laid {
         let dabs = dabs.map(|dab| {
             let lays = if builds { dab.flow * dab.strength } else { dab.flow };
             let thins = -(1.0 - lays.min(1.0)).ln() * dab.share;
-            Press { sides: 0, thins, dab }
+            Press {
+                sides: 0,
+                thins,
+                far: 0.0,
+                dab,
+            }
         });
         let laid = Laid {
             dabs: dabs.collect(),
@@ -124,6 +167,8 @@ impl Laid {
             all_sides: brush.is("all_sides"),
             detail,
             thin: 0.0,
+            room: Room::around(&[]),
+            rooms: vec![],
         };
         Ok(laid.looked())
     }
@@ -132,7 +177,8 @@ impl Laid {
     fn looked(mut self) -> Laid {
         let rim = (RIM / self.detail).min(1.0);
         (self.cell, self.thin, self.asks_out) = (f64::INFINITY, f64::INFINITY, false);
-        for Press { dab, sides, .. } in &mut self.dabs {
+        for Press { dab, sides, far, .. } in &mut self.dabs {
+            *far = dab.reach();
             dab.hardness = dab.hardness.min(1.0 - rim);
             let radius = dab.radius * shortest(dab);
             self.thin = self.thin.min(radius);
@@ -148,6 +194,8 @@ impl Laid {
                 (0..6).filter(|s| on(*s)).fold(0, |all, s| all | 1 << s)
             };
         }
+        self.room = Room::around(&self.dabs);
+        self.rooms = self.dabs.chunks(RUN).map(Room::around).collect();
         self
     }
 
@@ -172,6 +220,23 @@ impl Laid {
             dabs,
             paints: self.paints.clone(),
             copies: self.copies.clone(),
+            rooms: vec![],
+            ..*self
+        };
+        Some(laid.looked())
+    }
+
+    /// The same stroke with each of its dabs moved by what this says of its middle and the way it faces there.
+    pub fn led(&self, by: impl Fn(V3, V3) -> Matrix) -> Option<Laid> {
+        let one = |press: &Press| {
+            let dab = press.dab.moved(&by(press.dab.at, press.dab.out()))?;
+            Some(Press { dab, ..*press })
+        };
+        let laid = Laid {
+            dabs: self.dabs.iter().map(one).collect::<Option<_>>()?,
+            paints: self.paints.clone(),
+            copies: self.copies.clone(),
+            rooms: vec![],
             ..*self
         };
         Some(laid.looked())
@@ -244,6 +309,9 @@ impl Laid {
     pub(crate) fn covers<'a>(&self, dabs: impl Iterator<Item = &'a Press>, at: V3, out: Option<V3>, wider: f64) -> f64 {
         let (mut most, mut strong, mut thins) = (0f64, 0f64, 0.0);
         for press in dabs {
+            if !press.is_near(at, wider.max(0.0)) {
+                continue;
+            }
             let at = if wider == 0.0 {
                 at
             } else {
@@ -262,6 +330,9 @@ impl Laid {
             most = most.max(much);
             strong = strong.max(if self.builds { much } else { much * press.dab.strength });
             thins += much * press.thins;
+            if strong >= 1.0 && thins == f64::INFINITY {
+                return 1.0; // no more can lie there
+            }
         }
         if most <= 0.0 {
             return 0.0;

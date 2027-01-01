@@ -2,16 +2,18 @@
 //! What brushes may not touch. A mask is painted with the same strokes as the mask of a layer of paint, and stands among the strokes of a
 //! sculpt: it protects from those that come after it.
 
+use std::slice;
 use std::sync::Arc;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use orrastra_field::{Gauge, Probe, Shape, changed, dot};
 use orrastra_geometry::Coat;
 use orrastra_jobs::Job;
 use orrastra_paint::{CHANNELS, Gathered, Ground, Laid, Look, MASK, Near};
-use orrastra_scene::{Map, Value};
+use orrastra_scene::{Map, Turn, Value};
 use orrastra_strokes::{Brush, Stroke};
 
+use crate::carry::{CARRIES, Ways};
 use crate::clay::P3;
 
 /// What a mask stroke does to all of the object, by its brush's `does`.
@@ -35,27 +37,29 @@ impl PartialEq for Mask {
     }
 }
 
-/// Whether a stroke of a brush changes the mask of all of an object: it has no points.
-pub fn masks_all(brush: &Brush) -> bool {
-    [Some(INVERTS), Some(CLEARS)].contains(&brush.get("does").text())
+/// Whether a stroke of a brush works on all of an object at once: it has no points.
+pub fn whole(brush: &Brush) -> bool {
+    [INVERTS, CLEARS, CARRIES].contains(&brush.get("does").text().unwrap_or_default())
 }
 
 /// Whether strokes of a brush change the mask, and not the shape.
 pub fn masks(brush: &Brush) -> bool {
-    masks_all(brush) || brush.get("paint").map().is_some_and(|all| all.get(MASK).is_some())
+    brush.has("does", INVERTS)
+        || brush.has("does", CLEARS)
+        || brush.get("paint").map().is_some_and(|all| all.get(MASK).is_some())
 }
 
 /// The stroke that masks what is free and frees what is masked, all over an object.
 pub fn inverts() -> Stroke {
-    whole(INVERTS)
+    all_over(INVERTS)
 }
 
 /// The stroke that takes the mask off.
 pub fn clears() -> Stroke {
-    whole(CLEARS)
+    all_over(CLEARS)
 }
 
-fn whole(does: &str) -> Stroke {
+fn all_over(does: &str) -> Stroke {
     let mut brush = Brush::default();
     brush.set("does", does.into()).expect("any text will do");
     Stroke::new(brush)
@@ -71,7 +75,7 @@ impl Mask {
         self.strokes.len() == o.strokes.len() && self.strokes.iter().zip(&*o.strokes).all(|(a, b)| same(a, b))
     }
 
-    /// With one more stroke, for which [`masks`] holds.
+    /// With one more stroke, for which [`masks`] holds or that carries parts away: the mask lies on them.
     pub(crate) fn with(&self, stroke: &Stroke) -> Result<Mask> {
         let does = stroke.brush.get("does");
         match does.text() {
@@ -82,6 +86,7 @@ impl Mask {
                     ..self.clone()
                 });
             }
+            Some(CARRIES) => return self.carried(stroke),
             _ => {}
         }
         // to free a place is to paint none there, and where all is turned round the strokes are too
@@ -98,6 +103,18 @@ impl Mask {
         let new = Arc::new(Laid::new(&stroke, 1.0)?);
         Ok(Mask {
             strokes: self.strokes.iter().cloned().chain([new]).collect(),
+            inverted: self.inverted,
+        })
+    }
+
+    /// Where what it lies on went. Each dab goes as its middle does.
+    fn carried(&self, stroke: &Stroke) -> Result<Mask> {
+        let ways = Ways::seen(slice::from_ref(stroke), [1.0; 3], Turn::clone)?;
+        let by = |at: P3, out: P3| ways.at(self.near(at, 0.0).free(at, out, 0.0)).there;
+        let strokes = self.strokes.iter().map(|laid| laid.led(by).map(Arc::new));
+        let strokes: Option<Vec<_>> = strokes.collect();
+        Ok(Mask {
+            strokes: strokes.context("A part can't be made flat")?.into(),
             inverted: self.inverted,
         })
     }
@@ -175,6 +192,11 @@ impl Masked<'_> {
     /// How much brushes may do here, where that is the same everywhere.
     pub fn same(&self) -> Option<f64> {
         self.near.is_empty().then_some(if self.inverted { 0.0 } else { 1.0 })
+    }
+
+    /// The radius of the smallest dab near here, in the shape's own space.
+    pub fn thin(&self) -> f64 {
+        self.near.thin()
     }
 
     /// How much they may do at a place of the surface that faces this way, and as far around it as `cell`: a brush only knows corners that lie

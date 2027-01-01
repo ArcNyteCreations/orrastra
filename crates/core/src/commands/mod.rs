@@ -90,7 +90,7 @@ pub use pull::{LoopLines, MOST_CUTS, loop_lines};
 pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
-pub use sculpts::sculpted_by;
+pub use sculpts::{is_masked, sculpted_by};
 pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
 pub(crate) use step_list::moved;

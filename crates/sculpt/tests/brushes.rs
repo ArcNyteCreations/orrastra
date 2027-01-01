@@ -10,7 +10,7 @@ use orrastra_field::{
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{Map, STILL, Turn, Value, sized};
-use orrastra_sculpt::{Below, Clay, Sculpting, brushes, clears, inverts, play};
+use orrastra_sculpt::{Below, Carry, Clay, Sculpting, brushes, carries, clears, inverts, play};
 use orrastra_store::Budget;
 use orrastra_strokes::{Point, Stroke};
 
@@ -332,7 +332,7 @@ fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
     // its coarser tiles are cut up on the way
     let first = stroke("Draw", 0.3, &[], along(0.3, -0.1, 0.1, 0.45, 1.0));
     let clay = laid(&below, vec![first]);
-    for brush in brushes() {
+    for brush in brushes().iter().filter(|brush| !carries(brush)) {
         let name = brush.get("name").text().unwrap().to_owned();
         let then = stroke(&name, 0.06, &[], along(0.06, -0.05, 0.05, 0.47, 1.02));
         let (seen, clay) = (seen.clone(), clay.clone());
@@ -1021,6 +1021,173 @@ fn a_small_mask_holds_under_a_large_brush() {
             }
         }
     }
+}
+
+/// A beam from X of -1 to 1 whose left half is masked, or whose right half is when the mask is turned round.
+fn half_masked() -> (Arc<Shape>, Stroke) {
+    let paint: Map = [("mask".into(), 1.0.into())].into_iter().collect();
+    let settings = [
+        no_pen(),
+        ("paint", Value::Map(paint)),
+        ("strength", 1.0.into()),
+        ("hardness", 0.7.into()),
+        ("all_sides", true.into()),
+    ];
+    let over = [-0.95, -0.9].map(|x| [[x, 0.0, 0.25], [0.0, 0.0, 1.0]]);
+    (
+        block([1.0, 0.25], 0.5, 0.04),
+        stroke("Draw", 0.9, &settings, over.into_iter()),
+    )
+}
+
+/// How far the surface goes from a place this way.
+fn reaches(gauge: &Gauge, from: P3, way: P3) -> f64 {
+    let hit = gauge
+        .probe()
+        .hit(std::array::from_fn(|k| from[k] + 3.0 * way[k]), way.map(|x| -x), 3.0);
+    hit.map_or(f64::NAN, |hit| {
+        3.0 - (0..3)
+            .map(|k| (from[k] + 3.0 * way[k] - hit.at[k]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    })
+}
+
+/// What is not masked goes, turns and grows as a whole, what is masked stays to the last bit, and what lies between bends along without a
+/// hole. Going on from there takes the same part again.
+#[test]
+fn what_is_not_masked_goes_as_one() {
+    let (below, mask) = half_masked();
+    let still = Carry {
+        pivot: [0.0, 0.0, 0.25],
+        shift: [0.0; 3],
+        turn: [0.0; 3],
+        size: STILL,
+        rough: true,
+    };
+    let after = |all: &[Carry]| {
+        let all = all.iter().map(|carry| carry.stroke(&STILL));
+        with(
+            &below,
+            &laid(&below, std::iter::once(mask.clone()).chain(all).collect()),
+        )
+    };
+    let [out, side, up] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let holds = |gauge: &Gauge| {
+        let was = Gauge::new(&below);
+        for i in 0..40 {
+            let p = [-1.0 + 0.0137 * f64::from(i), 0.25, 0.1 + 0.0071 * f64::from(i)];
+            // but for the last digit that tiles have
+            same(gauge.probe().value(p), was.probe().value(p), 3e-5);
+        }
+    };
+
+    let goes = Carry {
+        shift: [0.6, 0.0, 0.0],
+        ..still
+    };
+    let gauge = after(&[Carry { rough: false, ..goes }]);
+    holds(&gauge);
+    same(reaches(&gauge, [0.0, 0.1, 0.25], out), 1.6, 2e-3);
+    for i in 0..30 {
+        let from = [-0.9 + 0.08 * f64::from(i), 0.0, 0.25];
+        same(reaches(&gauge, from, side), 0.25, 2e-3);
+        same(reaches(&gauge, from, up), 0.25, 2e-3);
+    }
+    // in two steps, and up in the second
+    let more = Carry {
+        shift: [0.3, 0.0, 0.5],
+        ..still
+    };
+    let gauge = after(&[goes, more]);
+    holds(&gauge);
+    same(reaches(&gauge, [1.7, 0.0, 0.75], out), 0.2, 2e-3);
+    same(reaches(&gauge, [1.7, 0.0, 0.75], up), 0.25, 2e-3);
+
+    // the end points along Y now
+    let turns = Carry {
+        turn: [0.0, 0.0, 90.0],
+        ..still
+    };
+    let gauge = after(&[turns]);
+    holds(&gauge);
+    same(reaches(&gauge, [0.0, 0.5, 0.25], side), 0.5, 2e-3);
+    same(reaches(&gauge, [0.0, 0.8, 0.25], out), 0.25, 2e-3);
+    assert!(gauge.probe().value([0.8, 0.0, 0.25]) > 0.1, "it is no longer there");
+
+    let grows = Carry {
+        size: Carry::sized(&STILL, [1.0, 2.0, 2.0]),
+        ..still
+    };
+    let gauge = after(&[grows]);
+    holds(&gauge);
+    same(reaches(&gauge, [0.8, 0.0, 0.25], side), 0.5, 3e-3);
+    same(reaches(&gauge, [0.8, 0.0, 0.25], up), 0.5, 3e-3);
+}
+
+/// A spot that is smaller than the cells of what goes stays too. While the hand moves it, about.
+#[test]
+fn a_small_masked_spot_stays_where_all_else_goes() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let mut small = mask();
+    small.points.truncate(1);
+    small.points[0].at = [0.013, 0.007, 1.0];
+    small.points[0].radius = 0.03;
+    for rough in [true, false] {
+        let goes = Carry {
+            pivot: [0.0; 3],
+            shift: [0.0, 0.0, 0.1],
+            turn: [0.0; 3],
+            size: STILL,
+            rough,
+        };
+        let after = with(&below, &laid(&below, vec![small.clone(), goes.stroke(&STILL)]));
+        for i in 0..25 {
+            let [x, y] = [0.003 + 0.005 * f64::from(i % 5), -0.003 + 0.005 * f64::from(i / 5)];
+            same(high(&after, x, y), 1.0, if rough { 0.05 } else { 1e-5 });
+        }
+        same(high(&after, 0.2, 0.2), 1.1, 1e-3);
+    }
+}
+
+/// Each move began with what the last one left, so posing bit by bit was coarser and slower each time.
+#[test]
+fn a_part_that_goes_round_in_many_steps_is_as_it_was() {
+    let (below, mask) = half_masked();
+    let turns = Carry {
+        pivot: [0.0, 0.0, 0.25],
+        shift: [0.0; 3],
+        turn: [0.0, 0.0, 45.0],
+        size: STILL,
+        rough: true,
+    };
+    let all = std::iter::once(mask).chain((0..8).map(|i| {
+        let turn = if i < 4 { 45.0 } else { -45.0 };
+        let turn = [0.0, 0.0, turn];
+        Carry { turn, ..turns }.stroke(&STILL)
+    }));
+    let gauge = with(&below, &laid(&below, all.collect()));
+    for i in 0..40 {
+        let p = [-1.0 + 0.05 * f64::from(i), 0.24, 0.49 - 0.01 * f64::from(i)];
+        same(gauge.probe().value(p), Gauge::new(&below).probe().value(p), 1e-4);
+    }
+}
+
+/// The mask goes with what it lies on: turned round, the part that was painted is the one that goes, as often as one likes.
+#[test]
+fn a_mask_goes_with_its_part() {
+    let (below, mask) = half_masked();
+    let goes = Carry {
+        pivot: [0.0; 3],
+        shift: [-0.7, 0.0, 0.0],
+        turn: [0.0; 3],
+        size: STILL,
+        rough: true,
+    };
+    let goes = || goes.stroke(&STILL);
+    let gauge = with(&below, &laid(&below, vec![mask, inverts(), goes(), goes(), goes()]));
+    same(reaches(&gauge, [-2.0, 0.0, 0.25], [-1.0, 0.0, 0.0]), 1.1, 5e-3);
+    same(reaches(&gauge, [0.0, 0.0, 0.25], [1.0, 0.0, 0.0]), 1.0, 1e-9);
 }
 
 /// A large brush over an edge beside small strokes went through coarse and fine tiles. Where they met there were steps, and teeth
