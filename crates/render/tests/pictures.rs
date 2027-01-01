@@ -1906,14 +1906,21 @@ fn what_a_pixel_shows_is_found_in_another_picture() {
         subject,
         given: &there[i],
     };
-    let into = Buffer::new(&stage.card, u64::from(size[0] * size[1]) * 8, Memory::Read).unwrap();
+    let into = Buffer::new(&stage.card, u64::from(size[0] * size[1]) * 8, Memory::Card).unwrap();
     let mut finder = Finder::new(&stage.card).unwrap();
     let went = finder.find(&sight(0, &now), &sight(1, &known), &into, &mut || Ok(true));
     assert!(went.unwrap());
+    // the card may still be at it
+    let here = Buffer::new(&stage.card, into.bytes(), Memory::Read).unwrap();
+    let mut turns = Turns::new(&stage.card).unwrap();
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    work.copy(&into, 0, &here, 0, into.bytes());
+    work.send().unwrap();
+    turns.finish().unwrap();
     let axis = |view: &View| view.axes[2].map(|x| -x);
     let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
     let (mut found, mut all) = ([0; 3], [0; 3]);
-    for (i, to) in into.read::<[f32; 2]>().into_iter().enumerate() {
+    for (i, to) in here.read::<[f32; 2]>().into_iter().enumerate() {
         let pixel = [i as u32 % size[0], i as u32 / size[0]];
         let g = &given[0][i];
         if g.thing == u32::MAX {

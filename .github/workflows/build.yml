@@ -342,10 +342,10 @@ jobs:
           # Renders from start to file. Each is a process with a card of its own. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip killed_again --skip pause_stop'
+            later: '-- --skip killed_again --skip pause_stop --skip an_animation'
           - part: files stopped
             crates: -p orrastra-output --test finals
-            later: '-- killed_again pause_stop'
+            later: '-- killed_again pause_stop an_animation'
             pack: files
           - part: core
             crates: -p orrastra-core -p orrastra-field -p orrastra-cutting
@@ -436,8 +436,10 @@ jobs:
           - part: render window  # and looking around, which takes a minute of its own
             crates: -p orrastra-window --test '[lr]*'
             pack: window tests
-          - part: programs  # renders into files, and the app started, used by an AI, and killed
-            crates: -p orrastra-output -p orrastra -p orrastra-mcp
+          - part: programs  # the app started, used by an AI, and killed
+            crates: -p orrastra -p orrastra-mcp
+          - part: files  # renders into files
+            crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
             later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever'
@@ -496,7 +498,7 @@ jobs:
         id: build
         run: cargo ${{ matrix.crates && format('test --no-run --locked {0}', matrix.crates) || 'build --locked' }}
       - name: Get what makes the videos
-        if: matrix.part == 'programs'
+        if: matrix.part == 'files'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

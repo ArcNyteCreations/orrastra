@@ -363,6 +363,7 @@ fn cameras(home: &Path) {
         ("spp", 4.into()),
         ("output", "a_####.png".into()),
         ("metadata", false.into()),
+        ("denoise_steady", false.into()), // a picture goes by others then, and a cut ends that
     ]);
     let file = home.join("shot.orrastra");
     fs::write(&file, scene.write()).unwrap();
