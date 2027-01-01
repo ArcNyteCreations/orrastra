@@ -372,7 +372,7 @@ fn put_after(edit: &mut Edit, camera: &Name, before: &Name, kind: &str) -> Resul
 }
 
 /// The box around an object, or around all that has one by itself.
-fn subject(edit: &Edit, object: Option<&Name>) -> (V3, V3) {
+pub(super) fn subject(edit: &Edit, object: Option<&Name>) -> (V3, V3) {
     const MANY: usize = 5_000;
     const ONE: (V3, V3) = ([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]);
     let opened = edit.state.scene.with_assets_opened();
@@ -403,7 +403,7 @@ fn subject(edit: &Edit, object: Option<&Name>) -> (V3, V3) {
     known.or_else(all).unwrap_or(ONE)
 }
 
-fn joined(a: (V3, V3), b: (V3, V3)) -> (V3, V3) {
+pub(super) fn joined(a: (V3, V3), b: (V3, V3)) -> (V3, V3) {
     (
         std::array::from_fn(|k| a.0[k].min(b.0[k])),
         std::array::from_fn(|k| a.1[k].max(b.1[k])),

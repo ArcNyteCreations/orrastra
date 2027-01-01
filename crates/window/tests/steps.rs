@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The step list: what a person does with the steps of a shape by hand.
+//! The step list and the layers: what a person does with the steps of a shape and the paint on it by hand.
 
 mod stage;
 
@@ -33,12 +33,14 @@ fn plate(s: &mut Stage) {
     s.until(|n| n.picked.len() == 1);
 }
 
-/// The rows of the step list from above, as they read, and what is said of each.
+/// The rows of the list from above, as they read, and what is said of each.
 fn rows(s: &Stage) -> Vec<(String, Node)> {
     let nodes = &s.tree.as_ref().unwrap().nodes;
-    let list = nodes
-        .iter()
-        .find(|(_, n)| n.label().is_some_and(|l| l.starts_with("Steps, ")));
+    let list = nodes.iter().find(|(_, n)| {
+        ["Steps, ", "Layers, "]
+            .iter()
+            .any(|l| n.label().is_some_and(|n| n.starts_with(l)))
+    });
     let inside = list.expect("the list is there").1.children().to_vec();
     let all = nodes
         .iter()
@@ -162,4 +164,93 @@ fn a_click_in_the_view_finds_the_step() {
     s.until(|_| true);
     assert_eq!(marked(&s), ["Drill"]);
     Camera::new(&s).save(&mut s, "steps-found");
+}
+
+/// Layers of paint are added, masked, put into a folder, looked at alone, blended and deleted in their panel.
+#[test]
+fn layers_are_stacked_by_hand() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1400.0];
+    s.window.show(Editor::Layers, true);
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    assert!(s.says("Layers, 0"));
+    for (layer, name) in [
+        ("fill", "Ground"),
+        ("fill", "Rust"),
+        ("folder", "Wear"),
+        ("fill", "Top"),
+    ] {
+        desk.run("add_paint_layer", [("layer", layer.into())]);
+        desk.run("rename_nodes", [("label", name.into())]);
+    }
+    s.until(|n| n.scene.nodes().len() == 5);
+    assert_eq!(names(&s), ["Top", "Wear", "Rust", "Ground"]);
+
+    // a mask from the button, by its form
+    s.click(row(&s, "Rust"));
+    let rust = id(&s, "Rust");
+    s.until(|n| *n.nodes == [rust.clone()]);
+    s.click_on("Add a Mask");
+    Camera::new(&s).save(&mut s, "layers-form");
+    s.key("Return");
+    s.until(|n| n.scene.nodes().len() == 6);
+    assert_eq!(names(&s), ["Top", "Wear", "Rust", "Edge Wear", "Ground"]);
+    assert!(s.find("Blending Mode").is_some(), "the head shows how the mask works");
+
+    // over the middle of a folder is into it
+    let (from, to) = (row(&s, "Rust"), row(&s, "Wear"));
+    s.go(from);
+    s.press();
+    s.go([to[0], to[1] + 6.0]);
+    s.go(to);
+    assert!(s.says("Rust: inside Wear"));
+    Camera::new(&s).save(&mut s, "layers-carried");
+    s.release();
+    s.until(|n| n.undo.as_deref() == Some("Move Layer"));
+    s.click(row(&s, "Ground"));
+    let [x, y] = row(&s, "Top");
+    s.drag(row(&s, "Ground"), [x, y - 9.0]);
+    s.until(|n| n.scene.wires_out(&rust).count() == 1);
+    assert_eq!(names(&s), ["Ground", "Top", "Wear", "Rust", "Edge Wear"]);
+
+    // only one of them, and back
+    let off = |n: &orrastra_core::State| n.scene.nodes().iter().filter(|(_, n)| n.muted()).count();
+    for many in [2, 0] {
+        s.hold("Alt");
+        s.click_on("On, Top");
+        s.hold("");
+        s.until(|n| off(n) == many);
+    }
+
+    s.click(row(&s, "Top"));
+    let top = id(&s, "Top");
+    s.until(|n| *n.nodes == [top.clone()]);
+    assert!(s.find("Blend").is_some() && s.find("Opacity").is_some());
+    desk.run(
+        "set_node_param",
+        [
+            ("node", (&*top).into()),
+            ("param", "blend".into()),
+            ("value", "multiply".into()),
+        ],
+    );
+    desk.run(
+        "set_node_param",
+        [
+            ("node", (&*top).into()),
+            ("param", "opacity".into()),
+            ("value", 0.5.into()),
+        ],
+    );
+    s.until(|n| n.scene.nodes().get(&top).unwrap().setting("opacity") == Some(&0.5.into()));
+    assert_eq!(rows(&s)[1].1.value(), Some("multiply, 50 %"));
+    Camera::new(&s).save(&mut s, "layers");
+
+    s.go(row(&s, "Wear"));
+    s.click(row(&s, "Wear"));
+    s.key("Delete");
+    s.until(|n| n.scene.nodes().len() == 3);
+    assert_eq!(names(&s), ["Ground", "Top"]);
 }

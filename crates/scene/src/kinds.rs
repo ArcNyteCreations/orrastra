@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::{Map, Name, Value};
+use crate::{Map, Name, Node, Value};
 
 /// A type of node.
 #[derive(Clone, Debug)]
@@ -151,6 +151,27 @@ impl Setting {
             Kind::Made => {
                 (!matches!(value, Value::Map(_))).then(|| format!("{} is written by Orrastra itself", self.name))
             }
+        }
+    }
+}
+
+impl Node {
+    /// Whether anything reads a setting of it while the others are as they are.
+    pub fn reads(&self, setting: &str) -> bool {
+        if *self.kind != *"light" {
+            return true;
+        }
+        let word = |id, usual| self.setting(id).and_then(Value::text).unwrap_or(usual);
+        let of = word("kind", "point");
+        match setting {
+            "temperature" => self.setting("use_temperature") == Some(&Value::Bool(true)),
+            "strength" | "angle" => of == "sun",
+            "power" | "normalize" => of != "sun",
+            "radius" => matches!(of, "point" | "spot"),
+            "spot_angle" | "spot_blend" => of == "spot",
+            "shape" | "size" | "spread" => of == "area",
+            "size_y" => of == "area" && matches!(word("shape", "square"), "rectangle" | "ellipse"),
+            _ => true,
         }
     }
 }

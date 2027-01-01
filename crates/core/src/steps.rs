@@ -50,7 +50,10 @@ pub(crate) fn main_wire(scene: &Scene, id: &str) -> Option<Arc<Wire>> {
         return wires().next().cloned(); // of a type we don't have it is a guess, but better than to end there
     };
     let gives = kind.outputs.first().map(|o| &o.carries);
+    // a folder holds layers too, which are not those below it
+    let only = gives.is_some_and(|g| matches!(&**g, "layers" | "mask"));
     let same = kind.inputs.iter().filter(|i| Some(&i.carries) == gives);
+    let same = same.take(if only { 1 } else { usize::MAX });
     let shapes = kind.inputs.iter().filter(|i| is_shape(i)); // it turns one sort of shape into another
     same.chain(shapes)
         .find_map(|i| wires().find(|w| w.into == i.id))
@@ -60,6 +63,15 @@ pub(crate) fn main_wire(scene: &Scene, id: &str) -> Option<Arc<Wire>> {
 impl Steps {
     /// Those of what ends in `last`.
     pub fn of(scene: &Scene, last: &Name) -> Steps {
+        Steps::in_order(scene, last, false)
+    }
+
+    /// Layers of paint, and what goes into each, the topmost first.
+    pub fn layers(scene: &Scene, top: &Name) -> Steps {
+        Steps::in_order(scene, top, true)
+    }
+
+    fn in_order(scene: &Scene, last: &Name, last_first: bool) -> Steps {
         let mut all = Steps::default();
         let mut seen: HashSet<Name> = HashSet::new();
         // what goes into which step, by the place of the chain
@@ -95,7 +107,10 @@ impl Steps {
         let mut left: Vec<(usize, usize, usize, Option<Name>)> = vec![(0, 0, 0, None)];
         while let Some((chain, at, depth, into)) = left.pop() {
             let of = &all.chains[chain];
-            let Some(id) = of.steps.get(at) else { continue };
+            if at == of.steps.len() {
+                continue;
+            }
+            let id = &of.steps[if last_first { of.steps.len() - 1 - at } else { at }];
             left.push((chain, at + 1, depth, into.clone()));
             let within = inside.get(id).map_or(&[][..], |c| c);
             // they were met last to first
@@ -105,7 +120,7 @@ impl Steps {
                 depth,
                 into,
                 holds: !within.is_empty(),
-                first: at == 0 && of.before.is_none(),
+                first: !last_first && at == 0 && of.before.is_none(),
             });
         }
         all

@@ -38,6 +38,7 @@ fn icon(name: &str) -> &'static str {
         "cut" => "select_subtract",
         "cutter" => "mod_boolean",
         "join" => "select_extend",
+        "view_camera" => "view_camera",
         _ => "info",
     }
 }
@@ -738,6 +739,7 @@ impl Inside {
         let mut left = bar.shrink(6.0, 0.0);
         for (id, icon) in [
             ("toggle_steps", "collapsemenu"),
+            ("toggle_layers", "shading_texture"),
             ("toggle_nodes", "nodetree"),
             ("toggle_python", "console"),
             ("toggle_meter", "time"),
@@ -964,6 +966,10 @@ impl Inside {
             },
             () if here == Some(Editor::Steps) => {
                 "Left: pick, drag to change the order   Double-click: name   Right: menu".into()
+            }
+            () if here == Some(Editor::Layers) => {
+                "Left: pick, drag to another place or into a folder   Alt+Eye: only this one   Double-click: name   Right: menu"
+                    .into()
             }
             () if matches!(here, Some(Editor::Objects | Editor::Settings)) => {
                 "Left: click to type, drag to change   Ctrl+Wheel: step   Right: menu   Shift: fine".into()

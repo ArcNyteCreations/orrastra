@@ -267,7 +267,8 @@ impl Stage {
             let all = self.tree.iter().flat_map(|t| &t.nodes).filter_map(|n| n.1.label());
             panic!("there is no {label} in {:?}", all.collect::<Vec<_>>());
         };
-        self.click(r.middle());
+        // the tree counts in pixels, the mouse in points
+        self.click(r.middle().map(|x| x / self.scale));
     }
 }
 

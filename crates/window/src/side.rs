@@ -9,7 +9,8 @@ use orrastra_core::{
     shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
-use orrastra_nodes::{Facts, Followed, Time, places, try_at};
+use orrastra_nodes::light::light_of;
+use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
     Setting, Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings,
@@ -368,6 +369,9 @@ impl Inside {
             (Some((id, _)), _) if camera_of(&scene, id).is_some() => {
                 (id.clone(), scene.label(id).clone(), "view_camera")
             }
+            (Some((id, o)), _) if light_of(&scene, o).is_some() => {
+                (id.clone(), scene.label(id).clone(), "outliner_ob_light")
+            }
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
             (None, Some(node)) => (node.clone(), scene.title(node).into(), "nodetree"),
             (None, None) => (Name::from(""), Name::from("Scene"), "grid"),
@@ -542,7 +546,9 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
-            let all = all.filter(|s| !matches!(s.kind, Kind::Made)).collect();
+            let all = all
+                .filter(|s| !matches!(s.kind, Kind::Made) && node.reads(&s.id))
+                .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
             // what a camera is asked for most
@@ -1092,7 +1098,7 @@ impl Inside {
     ) {
         // an empty has no shape its origin could be a point of
         let empty = object.node().is_none();
-        let shapeless = empty || camera_of(&self.now.scene, id).is_some();
+        let shapeless = object.node().is_none_or(|node| never_a_shape(&self.now.scene, node));
         if part == "Empty" && !empty || part == "Origin" && shapeless {
             return;
         }
@@ -2493,7 +2499,12 @@ fn shared(scene: &Scene, time: Time, id: &Name, node: &Name, unit: &Unit) -> Vec
     let mut all = vec![];
     let many = scene.objects_of(node).count();
     if many > 1 {
-        all.push(format!("{many} objects share this shape and change together"));
+        let what = if never_a_shape(scene, node) {
+            "these settings"
+        } else {
+            "this shape"
+        };
+        all.push(format!("{many} objects share {what} and change together"));
     }
     if let Some(place) = places(scene, time).world(id) {
         let size = lengths(&place.turn).map(|x| (x * 1e4).round() / 1e4);
