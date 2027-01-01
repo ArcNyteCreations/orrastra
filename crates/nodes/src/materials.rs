@@ -495,7 +495,7 @@ pub(crate) fn out_of(v: &Formula, of: Of, from: Space) -> Formula {
 }
 
 /// The way along the surface, as Blender's radial tangent: round the z axis of the object.
-fn along(n: &Formula) -> Formula {
+pub(crate) fn along(n: &Formula) -> Formula {
     let middle = attribute("obj_low", [0.0; 3]) + attribute("obj_size", [0.0; 3]) * 0.5;
     let [x, y, _] = (own() - middle).picks();
     let round = into_world(&vector([-y, x, 0.0.into()]));
@@ -766,6 +766,18 @@ fn bent_by(by: &Formula) -> Formula {
     same.choose(&bent, &-&bent).named(ValueKind::Vector)
 }
 
+/// How steeply a height rises, and which way along the surface.
+fn rises(height: &Formula, far: &Formula) -> Formula {
+    let [a, b] = across().map(|way| &way * ((beside(height, &way, far) - height) / far));
+    a + b
+}
+
+/// Which way a surface faces with a relief of this height on it, in meters.
+pub(crate) fn raised(n: &Formula, height: &Formula) -> Formula {
+    let bent = n - rises(height, &step(FILTER.into()));
+    bent.unit().named(ValueKind::Vector)
+}
+
 fn bump(call: &Call) -> Result<Vec<Data>> {
     let mut n = faces(call);
     if let Some(map) = call.wired("normal_map", ValueKind::Color) {
@@ -787,11 +799,9 @@ fn bump(call: &Call) -> Result<Vec<Data>> {
         return values([n]);
     };
     let far = step(call.value("width"));
-    let rises = across().map(|way| &way * ((beside(&height, &way, &far) - &height) / &far));
-    let [a, b] = rises;
     let much = call.value("strength").max(0.0);
     let high = call.value("distance") * if call.on("invert") { -1.0 } else { 1.0 };
-    let bent = (&n - (a + b) * high).unit();
+    let bent = (&n - rises(&height, &far) * high).unit();
     values([(bent * &much + n * (1.0 - &much)).unit().named(ValueKind::Vector)])
 }
 

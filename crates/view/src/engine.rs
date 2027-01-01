@@ -186,8 +186,10 @@ impl Parts {
     pub fn looks(&self, scene: &Scene, time: Time) -> Vec<Want> {
         let used = crate::parts::seen(scene, time, self.renders).map(|(_, object)| scene.material_of(object));
         let used: HashMap<_, _> = used.collect(); // each once, of a thousand objects
-        let feeds = used.values().flat_map(|m| m.feeds());
-        let nodes = feeds.filter_map(|(_, node, _)| Some(scene.nodes().full(node)?.0));
+        let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
+        let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
+        let nodes = feeds.chain(paint.map(|p| &**p));
+        let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {
             node: node.clone(),
