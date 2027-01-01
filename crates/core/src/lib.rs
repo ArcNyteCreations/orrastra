@@ -99,7 +99,7 @@ pub use sculpts::Sculpts;
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
-pub use solid::{SolidLook, solid_settings};
+pub use solid::{MATCAPS, SolidLook, solid_settings};
 pub use steps::{StepRow, Steps};
 pub use tools::{
     Axes, Base, CURSOR, Handling, MEASURE, Pivot, Pointer, SCULPT, SHAPE, Snapping, Target, Targets, round_to,

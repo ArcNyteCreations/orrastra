@@ -11,7 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Painting, Work};
 use orrastra_jobs::{Jobs, Urgency};
 use orrastra_levels::{MeshKind, Spot};
-use orrastra_render::Cavity;
+use orrastra_render::{Cavity, Shine};
 use orrastra_scene::Name;
 use orrastra_scene::{Turn, back};
 use orrastra_store::CardShare;
@@ -62,9 +62,11 @@ pub struct Shown {
     pub eye: Eye,
     /// Each object in its own color.
     pub colors: bool,
-    /// In place of that, the one color of what it is made of, and edges lighter and corners darker. Only the picture engine shows these two.
+    /// In place of that, the one color of what it is made of; edges lighter and corners darker; and another light. Only the picture engine
+    /// shows these three.
     pub by_material: bool,
     pub cavity: Option<Cavity>,
+    pub shine: Shine,
     pub grid: bool,
     /// The lines of X and Y, on the grid.
     pub axes: bool,
@@ -94,7 +96,7 @@ impl Shown {
             && Arc::ptr_eq(&self.hidden, &o.hidden)
             && (self.eye, self.colors, self.grid) == (o.eye, o.colors, o.grid)
             && (self.axes, self.xray) == (o.axes, o.xray)
-            && (self.by_material, self.cavity) == (o.by_material, o.cavity)
+            && (self.by_material, self.cavity, self.shine) == (o.by_material, o.cavity, o.shine)
             && (self.stripes, self.sides) == (o.stripes, o.sides)
             && self.rendering.is_some() == o.rendering.is_some()
     }

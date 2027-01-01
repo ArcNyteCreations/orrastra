@@ -14,8 +14,8 @@ use orrastra_field::{Gauge, Shape, ShapeKind};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
 use orrastra_render::{
-    Cavity, Given, Lamp, LampKind, Limits, Looks, Pane, Part, Plainly, Projection, Renderer, Seen, Subject, Tracer,
-    View, Wanted,
+    Cavity, Given, Lamp, LampKind, Limits, Looks, MATCAPS, Material, Pane, Part, Plainly, Projection, Renderer, Seen,
+    Shine, Subject, Thing, Tracer, View, Wanted,
 };
 
 use exact::Exact;
@@ -432,5 +432,75 @@ fn cavity_shows_a_pocket() {
         (200..8000).contains(&lighter) && (100..8000).contains(&darker),
         "{lighter} {darker}"
     );
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// With a MatCap each side of a shape has the color its ball has there, also at the border of a wide view, and the other way round when it
+/// is flipped. Flat shows nothing but the color, and lights that stay in the world change what is lit when the view turns.
+#[test]
+fn light_is_what_was_chosen() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let subject = Subject {
+        forms: vec![Arc::new(trials::ball(400.0, 60, true).unwrap())],
+        things: vec![Thing {
+            form: 0,
+            place: upright([0.0; 3], 1.0 / 400.0),
+            material: 0,
+            id: 0,
+            object: 0,
+        }],
+        materials: vec![Material::plain([1.0; 3])],
+        ..Default::default()
+    };
+    let subject = Arc::new(subject);
+    let view = |side: f64| {
+        let mut view = look([5.0 * side.sin(), -5.0 * side.cos(), 0.0], [0.0; 3], 0.0);
+        view.kind = Projection::Flat { half: 1.0, before: 0.0 };
+        view
+    };
+    let mut seen = |shine, side| {
+        let looks = Looks {
+            shine,
+            tints: [Looks::tint([0.62; 3], false, false)].into(),
+            ..Looks::default()
+        };
+        let dots = plain(&mut tracer, &card, &subject, view(side), looks, false);
+        // a hundred pixels are its radius
+        move |x: f32, y: f32| {
+            let at = (100.0 - y * 100.0) as usize * 300 + (150.0 + x * 100.0) as usize;
+            [0, 1, 2].map(|k| f32::from(dots[at * 4 + k]) / 255.0)
+        }
+    };
+    let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 0.03);
+    let places = [[0.0, 0.0], [-0.6, 0.3], [0.7, 0.2], [0.1, -0.8], [-0.2, 0.85]];
+    for of in &MATCAPS {
+        for flipped in [false, true] {
+            let is = seen(Shine::Ball { of, flipped }, 0.3);
+            for [x, y] in places {
+                let should = of.at([if flipped { -x } else { x }, y]);
+                assert!(
+                    near(is(x, y), should),
+                    "{} at {x} {y}: {:?}, not {should:?}",
+                    of.name,
+                    is(x, y)
+                );
+            }
+        }
+    }
+    let flat = seen(Shine::Flat, 0.0);
+    assert!(places.iter().all(|[x, y]| near(flat(*x, *y), flat(0.0, 0.0))));
+    let studio = |turned, stays| Shine::Studio { turned, stays };
+    let alike = |a: &dyn Fn(f32, f32) -> [f32; 3], b: &dyn Fn(f32, f32) -> [f32; 3]| {
+        places.iter().all(|[x, y]| near(a(*x, *y), b(*x, *y)))
+    };
+    let (before, usual) = (seen(studio(0.0, false), 0.0), seen(studio(0.0, false), 1.5));
+    assert!(alike(&before, &usual), "the lights go with the eye");
+    assert!(
+        alike(&before, &seen(studio(0.0, true), 0.0)),
+        "from the front both are the same"
+    );
+    assert!(!alike(&before, &seen(studio(0.0, true), 1.5)), "they stay");
+    assert!(alike(&before, &seen(studio(1.5, true), 1.5)), "turned after the eye");
     assert_eq!(card.mistakes(), 0);
 }

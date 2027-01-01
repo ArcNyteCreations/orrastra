@@ -17,6 +17,19 @@ pub fn solid_settings() -> &'static [Setting] {
     &ALL
 }
 
+/// The balls that `orrastra_render::MATCAPS` draws, by their names.
+pub const MATCAPS: [&str; 9] = [
+    "clay",
+    "studio gray",
+    "red wax",
+    "chrome",
+    "jade",
+    "ceramic",
+    "skin",
+    "toon",
+    "normals",
+];
+
 static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let one = |id: &str, name: &str, help: &str, kind, default| Setting {
         id: id.into(),
@@ -43,6 +56,9 @@ static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     };
     let strength = || number(1.0, [0.0, 2.5], 0.1);
     let (colors, which) = choice(&["random", "material"]);
+    let (lights, studio) = choice(&["studio", "matcap", "flat"]);
+    let (balls, clay) = choice(&MATCAPS);
+    let (turn, none) = number(0.0, [-180.0, 180.0], 1.0);
     let (kinds, both) = choice(&["both", "world", "screen"]);
     let ((ridge, much), (valley, as_much)) = (strength(), strength());
     let (reach, far) = number(0.1, [0.001, 100.0], 0.01);
@@ -53,6 +69,45 @@ static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
             "In Color, each object has a color of its own, or the plain color of its material",
             colors,
             which,
+        ),
+        one(
+            "light",
+            "Light",
+            "Studio: a few soft lights. MatCap: each side gets the color a ball has there, so forms are read without any light to set up. \
+             Flat: only colors",
+            lights,
+            studio,
+        ),
+        Setting {
+            unit: "°".into(),
+            ..one(
+                "light_turn",
+                "Light Rotation",
+                "Turns the lights of the studio around what stands there",
+                turn,
+                none,
+            )
+        },
+        one(
+            "light_stays",
+            "World Space Lighting",
+            "The lights stay where they are when the view turns, instead of going with it",
+            Kind::Switch,
+            false.into(),
+        ),
+        one(
+            "matcap",
+            "MatCap",
+            "The ball whose colors all sides get. Chrome shows kinks best, clay and wax small dents",
+            balls,
+            clay,
+        ),
+        one(
+            "flip",
+            "Flip MatCap",
+            "As in a mirror: its light comes from the other side",
+            Kind::Switch,
+            false.into(),
         ),
         one(
             "cavity",

@@ -9,6 +9,10 @@ public static const uint NONE_MADE = 0xffffffff; // in place of an image; every 
 public static const uint PICKED = 1, ACTIVE = 2;
 // In `Look.grid`.
 public static const uint GRID = 1, AXES = 2, BEHIND = 4, STRIPES = 8, SIDES = 16, MATERIALS = 32;
+// In `Look.shine`.
+public static const uint STUDIO = 0, FLAT = 1, BALL = 2;
+// What has no color of its own gets that of the ball as it is.
+public static const float GRAY = 0.62;
 // In `Look.cavity`.
 public static const uint SCREEN = 1, WORLD = 2;
 // In `Seen.step`, beside the number of the step: a line or a dot, which is brighter than any side of a surface of the same color, so that it shows on it.
@@ -38,6 +42,10 @@ public struct Look
     public uint light; public uint2 light_size;  // what a click would pick covers. `light`: what the engine makes of the view
     public uint tones_many;                      // how many of the tints are by material
     public uint cavity; public float ridge, valley, reach;
+    public float3 lamps_right; public uint shine;  // where the lights of the studio stand, and which light it is
+    public float3 lamps_up; public float flip;
+    public float3 lamps_back; public uint ball_side;
+    public uint* ball;                           // a picture of a ball, so many dots each way
 };
 
 public uint tint(Look* v, uint id) { return id < v.tints_many ? v.tints[id] : 0x009f9e9e; }
@@ -49,10 +57,30 @@ public float mark(uint flags)
     return (flags & ACTIVE) != 0 ? 0.25 : 0.5;
 }
 
-// One light from the upper left, a soft one from the right, and sky from above.
-float4 lit(Look* v, float3 own, uint flags, float3 up)
+float3 dot_of(Look* v, int2 at)
 {
-    float3 n = float3(dot(up, v.right), dot(up, v.up), dot(up, v.back));
+    at = clamp(at, int2(0), int2(v.ball_side) - 1);
+    uint c = v.ball[at.y * int(v.ball_side) + at.x];
+    return float3(c & 255, (c >> 8) & 255, (c >> 16) & 255) / 255.0;
+}
+
+// The ball's color where it faces the eye as this surface does.
+float3 of_ball(Look* v, float3 up, float3 way)
+{
+    float3 right = normalize(cross(way, v.up));
+    float2 p = float2(dot(up, right) * v.flip, -dot(up, cross(right, way))) * 0.5 + 0.5;
+    p = p * v.ball_side - 0.5;
+    int2 at = int2(floor(p));
+    float2 beside = p - at;
+    return lerp(lerp(dot_of(v, at), dot_of(v, at + int2(1, 0)), beside.x), lerp(dot_of(v, at + int2(0, 1)), dot_of(v, at + int2(1, 1)), beside.x), beside.y);
+}
+
+// By the studio: one light from the upper left, a soft one from the right, and sky from above.
+float4 lit(Look* v, float3 own, uint flags, float3 up, float3 way)
+{
+    if (v.shine == FLAT) return float4(sqrt(saturate(own)), mark(flags));
+    if (v.shine == BALL) return float4(saturate(of_ball(v, up, way) * sqrt(own / GRAY)), mark(flags));
+    float3 n = float3(dot(up, v.lamps_right), dot(up, v.lamps_up), dot(up, v.lamps_back));
     float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55)))) + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5))))
                 + 0.10 * saturate(up.z);
     return float4(sqrt(saturate(own * light)), mark(flags));
@@ -67,7 +95,7 @@ public float4 colored(Look* v, uint id, uint step, float3 up, float3 way)
     float3 own = float3(t & 255, (t >> 8) & 255, (t >> 16) & 255) / 255;
     if ((step & WIRE) != 0)
     {
-        float4 color = lit(v, own, flags, normalize(v.up + v.back));
+        float4 color = lit(v, own, flags, normalize(v.up + v.back), way);
         return float4(lerp(color.rgb, 1.0, 0.6), color.a);
     }
     bool front = dot(up, way) <= 0.0;
@@ -81,7 +109,7 @@ public float4 colored(Look* v, uint id, uint step, float3 up, float3 way)
         float stripe = smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(12 * atan2(beside.y, beside.x)));
         own *= lerp(0.5, lerp(0.05, 1.3, stripe), saturate(length(beside) * 8)); // all of them meet in the middle
     }
-    return lit(v, own, flags, up);
+    return lit(v, own, flags, up, way);
 }
 
 // Seen through: thin where it faces the eye, thicker along its outline.

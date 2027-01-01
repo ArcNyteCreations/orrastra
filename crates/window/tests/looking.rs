@@ -205,7 +205,7 @@ fn solid_options_change_the_view() {
     let mut camera = Camera::new(&s);
     let wide = s.size[0] as usize;
     // whether the edge of the cube that is nearest is lighter than both sides beside it
-    let mut comes = |s: &mut Stage, lighter: bool| {
+    let comes = |camera: &mut Camera, s: &mut Stage, lighter: bool| {
         let began = std::time::Instant::now();
         loop {
             let now = camera.take(s);
@@ -232,9 +232,30 @@ fn solid_options_change_the_view() {
         rest(s);
     };
     set(&mut s, true);
-    comes(&mut s, true);
+    comes(&mut camera, &mut s, true);
     set(&mut s, false);
-    comes(&mut s, false);
+    comes(&mut camera, &mut s, false);
+    // each ball that can be picked is there, and the view gets its color
+    let names = orrastra_render::MATCAPS.iter().map(|ball| ball.name);
+    assert!(names.eq(orrastra_core::MATCAPS));
+    s.window.look().view_mut().solid.set("light", "matcap".into()).unwrap();
+    let orrastra_core::Run::Window(run) = orrastra_core::command("solid_options").unwrap().run else {
+        panic!("it is about the window");
+    };
+    run(s.window.look(), &Args::default());
+    rest(&mut s);
+    s.click_on("MatCap red wax");
+    let began = std::time::Instant::now();
+    loop {
+        let now = camera.take(&mut s);
+        let side = &now[(430 * wide + 660) * 4..];
+        if side[0] / 2 > side[1] {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 60, "{:?} is no red wax", &side[..3]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    camera.save(&mut s, "solid matcap");
 }
 
 #[test]

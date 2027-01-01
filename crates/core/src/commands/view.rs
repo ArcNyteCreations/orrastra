@@ -562,7 +562,7 @@ fn set_solid() -> Command {
     Command {
         menu: None,
         inputs: solid_settings().iter().cloned().map(maybe).collect(),
-        words: "shading viewport cavity color",
+        words: "shading viewport cavity color matcap light",
         ..plain(
             "set_solid",
             "Set Solid",
@@ -640,10 +640,23 @@ fn shown() -> Vec<Command> {
             },
         ),
         (
+            "flip_matcap",
+            "Flip MatCap",
+            &[],
+            "shading mirror solid light",
+            1,
+            "In Solid and Color with a MatCap, its light comes from the other side",
+            |l, _| {
+                let solid = &mut l.view_mut().solid;
+                let on = !solid.is("flip");
+                solid.set("flip", on.into()).expect("it is a switch");
+            },
+        ),
+        (
             "solid_options",
             "Solid Options",
             &[],
-            "shading viewport cavity ridge valley reach color popover settings",
+            "shading viewport cavity ridge valley reach color popover settings matcap studio light flat rotation",
             1,
             "How shapes look in Solid and Color, in this view",
             |l, _| l.opens = Some(Opens::Solid),

@@ -61,6 +61,7 @@ impl Shown {
             stripes: self.stripes,
             sides: self.sides,
             cavity: self.cavity,
+            shine: self.shine,
             side: self.eye.side,
             major: (self.eye.grid() * 10.0) as f32,
         }

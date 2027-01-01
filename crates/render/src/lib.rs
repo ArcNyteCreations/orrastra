@@ -13,6 +13,7 @@
 mod camera;
 pub mod judge;
 mod lights;
+mod matcap;
 mod material;
 mod pace;
 mod paths;
@@ -33,12 +34,13 @@ pub mod trials;
 
 pub use camera::{Bend, Part, Projection, Ray, View};
 pub use lights::{Lamp, LampKind};
+pub use matcap::{MATCAPS, MatCap};
 pub use material::{Column, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};
 pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};
 pub use renderer::{Drawn, Follows, Heard, OnCard, Order, Renderer, Shown, Wanted};
 pub use screen::{Lay, ToScreen};
-pub use solid::{Cavity, Looks, Pane, Seen};
+pub use solid::{Cavity, Looks, Pane, Seen, Shine};
 pub use subject::{Form, Kind, Object, Rows, Subject, Thing};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
 pub use tracer::{Done, Given, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};
