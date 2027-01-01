@@ -76,10 +76,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Render Image",
                 menu(0),
                 "Render the frame you are at into a file. You can go on working, or close Orrastra, meanwhile",
-                outside(|d, s, a| {
-                    d.render(s, vec![wish(a, true)?]);
-                    Ok(())
-                }),
+                outside(|d, s, a| render(d, s, "render_still", a)),
             )
         },
         Command {
@@ -94,10 +91,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Render Animation",
                 menu(0),
                 "Render all frames, each into a file. You can go on working, or close Orrastra, meanwhile",
-                outside(|d, s, a| {
-                    d.render(s, vec![wish(a, false)?]);
-                    Ok(())
-                }),
+                outside(|d, s, a| render(d, s, "render_animation", a)),
             )
         },
         Command {
@@ -111,10 +105,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Render All Cameras",
                 menu(0),
                 "Render all frames once through each camera, into files with the camera's name",
-                outside(|d, s, a| {
-                    d.render(s, takes(s, a)?);
-                    Ok(())
-                }),
+                outside(|d, s, a| render(d, s, "render_takes", a)),
             )
         },
         Command {
@@ -128,10 +119,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Render View",
                 menu(0),
                 "Render the frame you are at as this view sees it, without a camera",
-                outside(|d, s, a| {
-                    d.render(s, vec![wish(a, true)?]);
-                    Ok(())
-                }),
+                outside(|d, s, a| render(d, s, "render_view", a)),
             )
         },
         Command {
@@ -146,10 +134,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Render to Files",
                 menu(0),
                 "Renders these frames into files. A script goes on at once; renders(wait=True) waits for the files",
-                outside(|d, s, a| {
-                    d.render(s, vec![wish(a, false)?]);
-                    Ok(())
-                }),
+                outside(|d, s, a| render(d, s, "render_final", a)),
             )
         },
         Command {
@@ -180,10 +165,7 @@ pub(super) fn list() -> Vec<Command> {
                 menu(0),
                 "Make a video of pictures that are rendered already, without rendering again. The pictures stay. The other settings are in the scene's \
                  settings, under Render Video",
-                outside(|d, s, a| {
-                    d.render(s, vec![video(d, a)?]);
-                    Ok(())
-                }),
+                outside(|d, s, a| render(d, s, "make_video", a)),
             )
         },
         Command {
@@ -541,6 +523,22 @@ fn compared(scene: &Scene) -> String {
     } else {
         said.join(". ")
     }
+}
+
+/// What these commands want rendered. None when it is another command.
+pub(crate) fn wishes(desk: &Desk, state: &State, id: &str, args: &Args) -> Result<Option<Vec<Wish>>> {
+    Ok(Some(match id {
+        "render_still" | "render_view" => vec![wish(args, true)?],
+        "render_animation" | "render_final" => vec![wish(args, false)?],
+        "render_takes" => takes(state, args)?,
+        "make_video" => vec![video(desk, args)?],
+        _ => return Ok(None),
+    }))
+}
+
+fn render(desk: &Desk, state: &State, id: &str, args: &Args) -> Result<()> {
+    desk.render(state, wishes(desk, state, id, args)?.unwrap_or_default());
+    Ok(())
 }
 
 fn renders(desk: &Desk, _: &Scene, args: &Args, host: &Host) -> Result<Value> {
