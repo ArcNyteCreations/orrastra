@@ -232,7 +232,7 @@ fn piece(edit: &mut Edit, of: &Name, cut: &Name) -> Result<Name> {
 
 /// An object for what was cut out of another one.
 pub(super) fn piece_of(edit: &mut Edit, of: &Name, shows: &Name) -> Result<Name> {
-    let id = edit.id()?;
+    let (id, was) = (edit.id()?, edit.state.scene.clone());
     let mut object = edit.object(of)?;
     // it stands where the other does now, and has nothing that moves it
     for moves in ["action", "expr", "constraints", "parent_later"] {
@@ -242,6 +242,7 @@ pub(super) fn piece_of(edit: &mut Edit, of: &Name, shows: &Name) -> Result<Name>
     object.set("label", label.as_str().into());
     object.set("node", Value::Text(shows.clone()));
     edit.put_object(&id, object);
+    super::tied::stays_open(edit, &was)?; // the part may lie in the collection it is cut with, but not its piece
     Ok(id)
 }
 

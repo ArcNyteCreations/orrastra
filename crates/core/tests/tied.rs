@@ -516,4 +516,52 @@ fn a_part_in_its_own_collection_is_not_copied_into_a_circle() {
     go(&mut edit, "move_to_collection", given);
     assert!(!is_there(&edit.state.scene, "Part", TOP));
     assert!(refused(&edit, "duplicate", [("objects", "Part".into())]).contains("circle"));
+
+    // neither can a piece of it lie there, however it is cut off
+    go(&mut edit, "add_sphere", [("size", [1.0; 3].into())]);
+    go(&mut edit, "rename", [("label", "Second".into())]);
+    put(&mut edit, "Second", [1.0, 0.0, 0.0]);
+    pick(&mut edit, "Second,Part");
+    assert!(refused(&edit, "slice_with", []).contains("circle"));
+    let slice = [
+        ("objects", "Part".into()),
+        ("mode", "slice".into()),
+        ("location", [0.7, 0.7, 1.0].into()),
+        ("size", [0.2, 0.2].into()),
+        ("depth", 0.25.into()),
+    ];
+    assert!(refused(&edit, "draw_cut", slice).contains("circle"));
+    let list = |all: Vec<Value>| Value::List(all.into());
+    let space = [0.9, 0.0, 0.0, 0.3, 3.0, 3.0, 0.0, 0.0, 0.0].map(Value::from);
+    let pieces = list(vec![list(vec![list(vec![list(space.into())])])]);
+    let part = list(vec![Value::Text(id(&edit.state.scene, "Part"))]);
+    let given = [("objects", part), ("pieces", pieces)];
+    assert!(refused(&edit, "separate_boxes", given).contains("circle"));
+}
+
+/// A piece that is seen from a part that goes, in a cut that is seen from another object that goes with it. Which of the two comes first is
+/// chance, as ids are.
+#[test]
+fn two_that_go_at_once_leave_a_hole_where_it_was() {
+    for _ in 0..12 {
+        let mut edit = scene();
+        pick(&mut edit, "Ball,Part");
+        go(&mut edit, "slice_with", []);
+        go(&mut edit, "add_cube", [("size", [3.0; 3].into())]);
+        go(&mut edit, "rename", [("label", "Block".into())]);
+        put(&mut edit, "Block", [0.0; 3]);
+        go(&mut edit, "duplicate_linked", [("objects", "Block".into())]);
+        go(&mut edit, "rename", [("label", "Other".into())]);
+        put(&mut edit, "Other", [0.5, 0.0, 0.0]);
+        pick(&mut edit, "Part Piece,Other");
+        go(&mut edit, "cut_with", []);
+        let holes = |scene: &Scene| {
+            let all = (-14..=14).map(|i| is_there(scene, "Block", [0.1 * f64::from(i), 0.0, 0.9]));
+            all.collect::<Vec<bool>>()
+        };
+        let was = holes(&edit.state.scene);
+        assert!(was.contains(&false));
+        go(&mut edit, "delete", [("objects", "Part,Other".into())]);
+        assert_eq!(holes(&edit.state.scene), was);
+    }
 }

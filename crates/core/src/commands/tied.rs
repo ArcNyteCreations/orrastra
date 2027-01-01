@@ -516,22 +516,28 @@ fn as_one(edit: &mut Edit, reader: &Name, all: Vec<(Name, Name)>) -> Result<Vec<
 /// Before some objects go, or stay behind: what was seen from one of them gets another place to be seen from, or stays as it is now. What was made
 /// with one goes on without, and that is said.
 pub(super) fn let_go(edit: &mut Edit, gone: impl Fn(&Name) -> bool) -> Result<()> {
-    let scene = &edit.state.scene;
     let is_gone = |id: &str| !id.is_empty() && gone(&Name::from(id));
-    let readers: Vec<Name> = scene
-        .nodes_of_objects()
-        .filter(|id| is_gone(word(scene, id, "from")) || is_gone(word(scene, id, "object")))
-        .cloned()
-        .collect();
-    let (mut without, mut stays) = (vec![], vec![]);
-    for reader in readers {
+    let (mut without, mut stays, mut seen) = (vec![], vec![], HashSet::new());
+    let mut next: Vec<Name> = vec![];
+    loop {
         let scene = &edit.state.scene;
+        let Some(reader) = next.pop() else {
+            // again after these: a shape that is copied here can have such a step in it, and then the copy has one too
+            let goes = |id: &&Name| is_gone(word(scene, id, "from")) || is_gone(word(scene, id, "object"));
+            let all = scene.nodes_of_objects().filter(goes);
+            next = all.filter(|id| seen.insert((*id).clone())).cloned().collect();
+            if next.is_empty() {
+                break;
+            }
+            continue;
+        };
         let mut users = shown_by(scene, &reader);
         users.retain(|id| !gone(id));
         let Some(user) = users.first().cloned() else {
             continue; // it goes along, or nobody sees it
         };
         if is_gone(word(scene, &reader, "object")) {
+            without.retain(|id| *id != user); // each is named once
             without.push(user.clone());
         }
         let from = Name::from(word(scene, &reader, "from"));
@@ -542,6 +548,7 @@ pub(super) fn let_go(edit: &mut Edit, gone: impl Fn(&Name) -> bool) -> Result<()
                 None => {
                     loosen(edit, &reader)?;
                     without.retain(|id| *id != user); // it keeps what it had
+                    stays.retain(|id| *id != user);
                     stays.push(user);
                 }
             }
