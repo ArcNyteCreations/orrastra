@@ -266,7 +266,7 @@ fn copies_are_a_crowd_that_stays() {
         shape("grid", r#"{"size": [90, 90, 0], "rows": 60, "columns": 60}"#),
     );
     scene.set_node("bar", shape("field_box", "{}"));
-    let (plain, lit) = ((Arc::default(), false), (Arc::default(), true));
+    let (plain, lit) = ((Arc::default(), Tells::Plain), (Arc::default(), Tells::Lit));
     let views = [plain.clone(), lit.clone()];
     let (mut parts, mut made_before, mut all) = (Parts::default(), Subjects::default(), vec![]);
     for (bar, copies) in [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0)] {
