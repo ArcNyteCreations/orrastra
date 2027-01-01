@@ -162,6 +162,7 @@ pub(super) fn work_out(
     time: Time,
     given_up: Arc<GivenUp>,
 ) -> Result<Vec<(Name, V3)>> {
+    check(id, args)?; // a script comes straight here
     let picked = args.objects(state)?;
     match id {
         "align_objects" => align(desk, state, args, time, picked, given_up),

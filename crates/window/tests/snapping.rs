@@ -1023,6 +1023,15 @@ fn turned_things_stand_in_line_and_spread_out() {
     let went = minus(frame(&s.now().scene, "Cube.001").at, was.at);
     assert!(far(went, [0.0, 0.0, went[2]]) < 1e-12, "{went:?}");
     does(&mut s, "undo", []);
+    // and a script hears why
+    let script = Script {
+        code: "app.align_objects()".into(),
+        ..Script::default()
+    };
+    let desk = s.window.desk().clone();
+    assert!(!desk.python().wait(&desk, script));
+    let mistake = desk.python().mistake().expect("it says what is wrong");
+    assert!(mistake.why.contains("Along which axis"), "{}", mistake.why);
     let how = [
         ("x", false.into()),
         ("z", true.into()),
