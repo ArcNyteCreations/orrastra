@@ -561,6 +561,11 @@ impl<'s> Making<'_, 's, '_> {
             !s.over && s.cards == cards && s.card.is_some() && !wants && (s.order.is_none() || Some(s.orders) == mine)
         };
         if idle && same(&state) {
+            // also those of plain views, each of which is made when first needed
+            if !steps && self.rest.is_none() && self.card.has_new_programs() {
+                let card = self.card.clone();
+                self.scope.spawn(move || card.save_programs());
+            }
             let long = Duration::from_millis(if self.rest.is_some() { 3 } else { 500 });
             let long = if steps { long.min(RESTS) } else { long };
             state = self
