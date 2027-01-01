@@ -86,6 +86,26 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            menu: None,
+            ..ruler(
+                "set_ruler",
+                "Set Ruler",
+                "Make a ruler say this. Between two objects the one at the end moves along it. On one object the setting changes that \
+                 counts most for what is measured",
+                vec![
+                    text("ruler", "Ruler", "Its id, as app.get_rulers() gives it"),
+                    super::number("value", "Value", "In meters, or degrees", 1.0),
+                    super::one_of(
+                        "moves",
+                        "Moves",
+                        "Which end moves, or whose step changes first",
+                        &["END", "START"],
+                    ),
+                ],
+                Run::Outside(super::fit::set_ruler),
+            )
+        },
+        Command {
             refuses: NONE,
             ..ruler(
                 "remove_rulers",

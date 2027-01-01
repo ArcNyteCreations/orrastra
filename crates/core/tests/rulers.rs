@@ -458,6 +458,77 @@ fn rulers_of_a_newer_build_stay_in_the_file() {
     assert_eq!((now.len(), now.get("two").is_some()), (1, true));
 }
 
+/// Has the shapes of all objects worked out, as the 3D view does.
+fn show(desk: &Desk) {
+    let scene = desk.now().scene.clone();
+    let nodes = scene.objects().iter().filter_map(|(_, o)| o.node().cloned());
+    let wants: Vec<_> = nodes.map(|node| orrastra_nodes::Want { node, facts: false }).collect();
+    let (time, version) = (desk.time(&scene), desk.now().version);
+    desk.engine()
+        .want("view", version, &scene, time, orrastra_core::Urgency::Hand, move |_| {
+            wants
+        });
+    done(desk);
+}
+
+/// Typing what a ruler says moves the other object, or changes the one setting that counts, and nothing beside it.
+#[test]
+fn a_typed_value_is_what_the_ruler_says_then() {
+    let desk = Desk::open(|| {});
+    says(
+        &desk,
+        r#"
+app.add_cube()
+cube = app.get_active()
+app.scale(by=[2, 1, 1])
+app.rotate(by=[0, 0, 30])
+app.add_cylinder()
+app.scale(by=[0.5, 0.5, 1])
+app.move(by=[0.1, 0.1, 0.3])
+app.parts_all(kind="EDGE")
+rim = next(p for p in app.get_parts() if p["of"][0]["face"] == "-z")
+app.parts_all(kind="FACE")
+wall = next(p for p in app.get_parts() if p["of"][0]["face"] == "wall")
+app.select(objects=cube)
+app.parts_all(kind="FACE")
+of = lambda face: next(p for p in app.get_parts() if p["of"][0]["face"] == face)
+low, top, left = of("-z"), of("+z"), of("-x")
+app.add_ruler(start=low, end=top)
+app.add_ruler(start=rim)
+app.add_ruler(start=left, end=wall)
+app.select(objects=[wall["object"], cube])
+app.cut()
+app.add_cube()
+app.move(by=[4, 1, 0])
+app.parts_all(kind="POINT")
+app.add_ruler(start=low, end=app.get_parts()[0])
+"#,
+    );
+    let ids: Vec<_> = orrastra_core::rulers(&desk.now().scene)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let new = [
+        "length 0.770000",
+        "radius 0.200000",
+        "length 0.900000",
+        "length 0.600000",
+    ];
+    for (i, id) in ids.into_iter().enumerate() {
+        show(&desk);
+        let (was, before) = (says(&desk, ""), desk.now().scene.write());
+        let value: f64 = new[i].split(' ').nth(1).unwrap().parse().unwrap();
+        desk.run("set_ruler", [("ruler", Value::Text(id)), ("value", value.into())]);
+        done(&desk);
+        let now = says(&desk, "");
+        assert!(now[i] == new[i], "{was:?} became {now:?}");
+        // one step, and back again
+        desk.run("undo", []);
+        done(&desk);
+        assert_eq!(desk.now().scene.write(), before);
+    }
+}
+
 /// Upright around the origin, with round ends.
 fn round_ends(name: &str, outline: Contour, z: f64, half: f64, tall: f64, round: f64) -> Arc<Shape> {
     let (none, ends) = (

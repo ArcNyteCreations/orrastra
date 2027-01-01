@@ -257,6 +257,8 @@ pub struct View {
     pub origins: bool,
     pub names: bool,
     pub counts: bool,
+    /// How long, how big and how far apart the picked points, edges and faces are.
+    pub sizes: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -452,6 +454,7 @@ impl Default for View {
             origins: false,
             names: false,
             counts: false,
+            sizes: true,
             xray: false,
             clear: 0.5,
             shows: all,
@@ -551,6 +554,7 @@ impl View {
             ("origins", self.origins),
             ("names", self.names),
             ("counts", self.counts),
+            ("sizes", self.sizes),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -581,6 +585,7 @@ impl View {
             origins: is("origins", false),
             names: is("names", false),
             counts: is("counts", false),
+            sizes: is("sizes", true),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),

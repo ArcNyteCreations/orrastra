@@ -114,6 +114,7 @@ impl Inside {
                 let dragged = self.drag.is_some();
                 self.view_buttons(ui, *i, *area, top_of(whole, *area));
                 self.strip(ui, *area);
+                self.ruler_field(ui, *area);
                 let touch = ui.touch(id, *area);
                 if self.navigate(ui, *i, *area, &touch, parts) {
                     return;
@@ -160,9 +161,9 @@ impl Inside {
                 self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
-                self.ruler_marks(ui, i, *area, c);
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 self.handles(ui, i, *area, c, parts);
+                self.ruler_marks(ui, i, *area, c);
                 if i == self.look.at {
                     self.gizmo_marks(ui, *area, c, parts);
                     self.tool_marks(ui, *area, c);

@@ -11,6 +11,7 @@ mod cut;
 pub(crate) mod drops;
 mod expressions;
 mod files;
+mod fit;
 mod frames;
 mod groups;
 mod help;
