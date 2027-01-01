@@ -123,6 +123,9 @@ impl Inside {
                     return;
                 }
                 self.run_tool(ui, Some((*area, parts)));
+                if !dragged && self.looks_for_loops(ui, *area, parts) {
+                    return;
+                }
                 if !dragged && (self.measures(ui, *area, &touch, parts) || self.places(ui, *area, &touch, parts)) {
                     return;
                 }
@@ -168,6 +171,7 @@ impl Inside {
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.mirror_marks(ui, i, *area, c);
                 self.crossing_marks(ui, *area, c, parts);
+                self.loop_marks(ui, *area, c, parts);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 let row = if i == self.look.at { self.brushing.row } else { 0.0 };
                 self.words(

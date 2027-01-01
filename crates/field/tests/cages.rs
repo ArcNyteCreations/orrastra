@@ -9,7 +9,10 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use dice::{Dice, block, shape};
-use orrastra_field::{Cage, CageFace, CagePoint, Gauge, ShapeKind, add, cross, dot, long, scale, sub};
+use orrastra_field::{
+    Belt, Cage, CageFace, CagePoint, Contour, Eye, Face, Gauge, Kinds, NetMaker, Operation, Parted, Pulled, Seam,
+    Shape, ShapeKind, Standing, Twin, add, cross, dot, long, scale, sub, unit,
+};
 
 type P3 = [f64; 3];
 
@@ -144,4 +147,115 @@ fn a_large_cage_is_quick() {
     let cage = Cage::new(points, faces);
     assert!(began.elapsed().as_secs() < 2, "{:?}", began.elapsed()); // 0.1 on a cloud machine
     assert!(cage.crossings.is_empty());
+}
+
+/// From a meter away, this way out.
+fn looks_at(at: P3, out: P3) -> Eye {
+    let right = unit(cross(out, [0.3, 0.1, 1.0]));
+    Eye {
+        from: add(at, out),
+        right: scale(right, 2000.0),
+        up: scale(cross(out, right), 2000.0),
+        ahead: scale(out, -1.0),
+        flat: false,
+    }
+}
+
+/// A box with loops cut through it, and what of them there is to grab.
+#[test]
+fn a_loop_cut_gives_edges_and_changes_nothing() {
+    let half = [0.5, 0.3, 0.2];
+    let (points, faces) = Cage::block(half, [0.0; 3]);
+    let mut cut = Parted::new(points, faces);
+    // along X twice, then along Y once, across the first two
+    for (edge, shares) in [([0, 1], vec![0.25, 0.5]), ([0, 2], vec![0.5])] {
+        let belt = Belt::of(&cut.faces, edge).unwrap();
+        assert!(belt.closed);
+        cut.loops(&belt, &vec![shares; belt.edges.len()]);
+    }
+    let cage = Arc::new(Cage::new(cut.points, cut.faces));
+    assert!(cage.crossings.is_empty());
+    // 3 by 2 on two sides, 3 on two and 2 on two
+    assert_eq!(cage.faces.len(), 22);
+    let cut = shape(ShapeKind::Cage(cage));
+    let solid = Gauge::new(&shape(ShapeKind::Pulled(block(half))));
+    let gauge = Gauge::new(&cut);
+    let (mut a, mut b, mut dice) = (gauge.probe(), solid.probe(), Dice(7));
+    for _ in 0..2000 {
+        let p = dice.place(0.9);
+        assert!((a.value(p) - b.value(p)).abs() < 1e-12, "{p:?}");
+    }
+    let twin = Arc::new(Twin::new(&cut));
+    let maker = NetMaker::new(&twin);
+    let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+    assert_eq!([net.faces.len(), net.edges.len(), net.points.len()], [22, 44, 24]);
+    assert!(net.faces.iter().all(|f| f.edges.len() == 4 && f.flush.is_empty()));
+    let all: f64 = net.faces.iter().map(|f| f.area.unwrap()).sum();
+    assert!((all - 2.0 * (1.0 * 0.6 + 1.0 * 0.4 + 0.6 * 0.4)).abs() < 1e-9, "{all}");
+    // each is found again by its name, and a pointer finds it too
+    for part in net.edges.iter().map(|e| &e.is).chain(net.points.iter().map(|p| &p.is)) {
+        let Standing::Here(found) = twin.stands(&part.handle, part.on, part.rest) else {
+            panic!("{part:?} is not there");
+        };
+        assert!(long(sub(found.at, part.at)) < 1e-6, "{part:?}");
+        let out = part.out.iter().fold([0.0; 3], |a, b| add(a, *b));
+        let eye = looks_at(part.at, scale(out, 1.0 / long(out)));
+        let under = twin.under(&eye, [0.0; 2], 8.0, Kinds::ALL);
+        assert!(under.iter().any(|u| u.handle == part.handle), "{part:?}: {under:?}");
+    }
+    // a face alone is bounded by its own four sides
+    let face = &net.faces[0].is;
+    let rims = twin.rims(&face.handle.of[0], face.rest, face.at, &[]).unwrap().unwrap();
+    assert_eq!((rims.all.len(), rims.all[0].points.len()), (1, 4));
+}
+
+/// What takes all pieces of a face gets it as it was, and a round hole through the lines between them is one circle.
+#[test]
+fn pieces_of_a_face_go_as_one() {
+    let (points, faces) = Cage::block([0.5, 0.3, 0.2], [0.0; 3]);
+    let mut cut = Parted::new(points, faces);
+    for edge in [[0, 1], [0, 2]] {
+        let belt = Belt::of(&cut.faces, edge).unwrap();
+        cut.loops(&belt, &vec![vec![0.5]; belt.edges.len()]);
+    }
+    let with: Vec<Face> = cut
+        .faces
+        .iter()
+        .filter(|f| f.id.starts_with("+z"))
+        .map(|f| Face {
+            by: "cage".into(),
+            solid: 0,
+            side: f.id.to_string(),
+            copies: vec![],
+        })
+        .collect();
+    assert_eq!(with.len(), 4);
+    let cage = Shape::new(
+        ShapeKind::Cage(Arc::new(Cage::new(cut.points, cut.faces))),
+        &"cage".into(),
+    );
+    let drill = Pulled {
+        outline: Contour::Circle,
+        ..block([0.1, 0.1, 1.0])
+    };
+    let drill = Shape::new(ShapeKind::Pulled(drill), &"drill".into());
+    let made = Shape::new(
+        ShapeKind::Joined {
+            a: cage,
+            b: vec![drill],
+            how: Operation::Subtract,
+            seam: Seam::SHARP,
+        },
+        &"cut".into(),
+    );
+    let on = [0.3, 0.2, 0.2];
+    let all = made.rims(&with[0], on, on, &with).unwrap();
+    assert_eq!(all.all.len(), 2);
+    // the walls beside it have two pieces each
+    assert_eq!(all.all[0].points.len(), 8);
+    assert!((all.all[1].circle.unwrap().1 - 0.1).abs() < 1e-9);
+    // and one of them alone has a quarter of it
+    let one = made.rims(&with[0], on, on, &[]).unwrap();
+    assert_eq!(one.all.len(), 1);
+    assert!(one.all[0].points.len() > 10 && one.all[0].circle.is_none());
 }

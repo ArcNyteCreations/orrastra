@@ -67,6 +67,7 @@ impl Compute {
     /// `code` is a compiled Slang file, `entry` one of its functions marked `[shader("compute")]`.
     pub fn new(card: &Arc<Card>, code: Code, entry: &str) -> Result<Compute> {
         let name = CString::new(entry)?;
+        let _alone = card.kept.alone(code.0.as_ptr().addr(), entry);
         with_module(card, code, |module| {
             let stage = vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::COMPUTE)

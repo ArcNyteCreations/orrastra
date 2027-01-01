@@ -61,7 +61,7 @@ fn rims(shape: &Arc<Shape>, by: &str, side: &str, rest: P3) -> Rims {
         copies: vec![],
     };
     Twin::new(shape)
-        .rims(&face, rest, rest)
+        .rims(&face, rest, rest, &[])
         .unwrap()
         .expect("it has a line around it")
 }
@@ -316,7 +316,7 @@ fn of_chance_shapes_the_lines_hold_just_the_face() {
             if solid.is_some() {
                 continue;
             }
-            let Ok(Some(found)) = twin.rims(&face, p, p) else {
+            let Ok(Some(found)) = twin.rims(&face, p, p, &[]) else {
                 open += 1;
                 println!("seed {seed}: no line around {face:?} at {p:?}");
                 continue;

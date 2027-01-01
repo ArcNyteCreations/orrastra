@@ -11,7 +11,7 @@ use orrastra_jobs::Urgency;
 use orrastra_nodes::{Data, Time};
 use orrastra_scene::{Object, Scene, Value};
 
-use works::{Works, node, want};
+use works::{Works, node, want, wire};
 
 fn hung(works: &Works, scene: &Scene, frame: f64) -> (Arc<Shape>, Arc<Geometry>) {
     let results = works.ask_at(scene, Time { frame, fps: 24.0 }, vec![want("it")], Urgency::View);
@@ -164,5 +164,83 @@ fn a_chain_in_a_narrow_loop_hangs_all_the_way_down() {
                 assert!(d < 0.008, "{across} across, {long} long: {d} at {p:?}");
             }
         }
+    }
+}
+
+/// How smooth a wire is never hangs on how many points its middle line gets, and a link is two half circles and what is straight between them.
+#[test]
+fn wires_are_round_and_bend_in_true_curves() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let thick = 0.1;
+    let hang = |kind: &str, points: f64, sag: f64| {
+        let mut scene = Scene::new();
+        let settings = [
+            ("kind", kind.into()),
+            ("thickness", thick.into()),
+            ("sag", sag.into()),
+            ("points", points.into()),
+            ("end", [2.0, 0.0, 2.5].into()),
+        ];
+        node(&mut scene, "it", "hanging_cable", settings);
+        hung(&works, &scene, 0.0)
+    };
+    let (coarse, fine) = (hang("cable", 2.0, 2.0).0, hang("cable", 4000.0, 2.0).1);
+    let gauge = Gauge::new(&coarse);
+    let mut probe = gauge.probe();
+    for p in &places(&fine)[50..3950] {
+        let d = probe.value(*p);
+        assert!((d + 0.5 * thick).abs() < 0.02 * 0.5 * thick, "{d} at {p:?}");
+    }
+    // one link of a chain that is pulled straight, the middle one of 13: 0.3 by 0.34 outside what it takes from the next
+    let chain = hang("chain", 2.0, 0.0).0;
+    let gauge = Gauge::new(&chain);
+    let mut probe = gauge.probe();
+    let size = 4.0 / (4.0f64 / 0.3).round() / 0.3;
+    let (bend, half) = (0.5 * 2.4 * thick * size, 0.5 * 4.0 * thick * size);
+    for i in 0..=90 {
+        let (sin, cos) = f64::from(i).to_radians().sin_cos();
+        let (x, out) = (half - bend + bend * cos, bend * sin);
+        let on = [[x, out, 2.5], [x, 0.0, 2.5 + out]].map(|p| probe.value(p));
+        let least = on[0].min(on[1]);
+        assert!((least + 0.5 * thick * size).abs() < 1e-6, "{i}: {on:?}");
+    }
+}
+
+/// What is laid along a cable follows its bends, however few parts of circles those are.
+#[test]
+fn a_thing_laid_along_a_cable_bends_with_it() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    let hangs = [
+        ("kind", "cable".into()),
+        ("thickness", 0.4.into()),
+        ("sag", 1.5.into()),
+        ("end", [2.0, 0.0, 2.5].into()),
+    ];
+    node(&mut scene, "it", "hanging_cable", hangs);
+    node(
+        &mut scene,
+        "rod",
+        "field_cylinder",
+        [("radius", 0.05.into()), ("height", 8.0.into())],
+    );
+    node(&mut scene, "bent", "field_curve_deform", [("axis", "z".into())]);
+    wire(&mut scene, "rod.field", "bent.field");
+    wire(&mut scene, "it.field", "bent.curve");
+    let (_, line) = hung(&works, &scene, 0.0);
+    let results = works.ask_at(
+        &scene,
+        Time { frame: 0.0, fps: 24.0 },
+        vec![want("bent")],
+        Urgency::View,
+    );
+    let Some([Data::Field(bent)]) = results.all[&want("bent")].data.as_deref() else {
+        panic!("{:?}", results.wrong);
+    };
+    let gauge = Gauge::new(bent);
+    let mut probe = gauge.probe();
+    for p in &places(&line)[1..40] {
+        let d = probe.value(*p);
+        assert!(d < -0.045, "{d} at {p:?}");
     }
 }

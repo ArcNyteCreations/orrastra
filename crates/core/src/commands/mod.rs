@@ -79,6 +79,7 @@ pub(crate) use patterns::forget;
 pub use patterns::{Repeats, copies_now, repeats};
 pub(crate) use places::set_origin;
 pub use planes::kept_planes;
+pub use pull::{LoopLines, MOST_CUTS, loop_lines};
 pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};

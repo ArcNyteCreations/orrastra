@@ -171,7 +171,7 @@ fn search_says_what_is_not_here_yet() {
         assert_eq!(s.now().scene.nodes().len(), 0);
     };
     later(&mut s, "black hole", "Add Black Hole");
-    later(&mut s, "loop cut", "Loop Cut");
+    later(&mut s, "knife", "Knife");
 }
 
 #[test]

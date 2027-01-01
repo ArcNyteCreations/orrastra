@@ -17,6 +17,9 @@ pub(crate) const DEEPEST: usize = 200;
 /// How many nodes are looked at for one box. A shape used twice counts twice, and so on: that can grow without end.
 pub(crate) const LOOKS: usize = 20_000;
 
+/// What is left at the least of a part that is pushed away as a whole, as the node that does it has it.
+const LEFT: f64 = 1e-3;
+
 /// Where one of [`PLACES`] puts a shape, by its settings.
 pub(crate) fn put(kind: &str, of: impl Fn(&str) -> V3) -> Matrix {
     match kind {
@@ -114,6 +117,55 @@ pub(crate) trait Recipes {
         Matrix::NONE
     }
 
+    /// Whether this is a box to which nothing was done but whole sides moved straight, so each of its flat faces is a
+    /// whole side.
+    fn whole_sides(&self, node: &str) -> bool {
+        let mut node = node;
+        for _ in 0..DEEPEST {
+            let plain = match self.kind(node) {
+                "field_box" => {
+                    return self.number(node, "corner_radius") == 0.0 && self.three(node, "rotation") == [0.0; 3];
+                }
+                _ if self.is_off(node) => true,
+                "extrude_faces" => self.number(node, "inset") == 0.0,
+                "move_faces" => self.number(node, "tilt_x") == 0.0 && self.number(node, "tilt_y") == 0.0,
+                _ => false,
+            };
+            match self.first(node) {
+                Some(next) if plain => node = next,
+                _ => break,
+            }
+        }
+        false
+    }
+
+    /// The box after the sides that a step moves. None when one of its faces looks along no axis.
+    fn sides_moved(&self, node: &str, mut low: V3, mut high: V3) -> Option<(V3, V3)> {
+        if self.is_off(node) {
+            return Some((low, high));
+        }
+        let far = self.number(node, "distance");
+        let mut moved = [false; 6];
+        for face in self.setting(node, "faces").and_then(Value::list)? {
+            let out: V3 = face.map()?.get("out")?.numbers()?;
+            let axis = (0..3).find(|&i| out[i].abs() > 1.0 - 1e-6)?;
+            let up = out[axis] > 0.0;
+            // one that is picked twice goes once
+            if std::mem::replace(&mut moved[2 * axis + usize::from(up)], true) {
+                continue;
+            }
+            // something of the part stays, as where the shape is made
+            let thick = high[axis] - low[axis];
+            let far = far.max(LEFT.min(0.01 * thick) - thick);
+            if up {
+                high[axis] += far;
+            } else {
+                low[axis] -= far;
+            }
+        }
+        Some((low, high))
+    }
+
     /// The box around a shape, as the old app reckoned it where its middle was the origin. None where that takes more than
     /// looking at its settings.
     fn bounds(&self, node: &str, deep: usize, left: &Cell<usize>) -> Option<(V3, V3)> {
@@ -146,8 +198,16 @@ pub(crate) trait Recipes {
         if kind == "hardware" && ["hole", "vent"].contains(&self.word(node, "what")) {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
-        // faces that go in leave less
         let tilts = |id| self.number(node, id) != 0.0;
+        // a side of a box pushed or pulled as a whole takes the box with it
+        if matches!(kind, "extrude_faces" | "move_faces")
+            && self.whole_sides(node)
+            && let Some((low, high)) = self.bounds(self.first(node)?, deep + 1, left)
+            && let Some(moved) = self.sides_moved(node, low, high)
+        {
+            return Some(moved);
+        }
+        // faces that go in leave less
         if kind == "extrude_faces" && self.number(node, "distance") <= 0.0
             || kind == "move_faces"
                 && self.number(node, "distance") <= 0.0

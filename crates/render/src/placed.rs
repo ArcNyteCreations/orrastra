@@ -210,9 +210,7 @@ impl SubjectThere {
             lamps: !lamps.are_plain(),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
-                pieces: all_forms
-                    .iter()
-                    .any(|f| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces())),
+                pieces: subject.has_pieces(),
                 moves: !subject.moves.is_empty(),
                 crowds: !subject.crowds.is_empty(),
             },

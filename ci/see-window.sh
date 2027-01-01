@@ -38,7 +38,7 @@ wmctrl -c "$other"
 for _ in $(seq 50); do wmctrl -l | grep -q "$other" || break; sleep 0.2; done
 if wmctrl -l | grep "$other"; then echo "the second window did not close"; exit 1; fi
 wmctrl -c "Orrastra"
-# closing waits for the program for the card that is just being made, which takes a busy machine without a card 14 seconds
+# The software driver makes the engine's programs while it draws, which took over 10 seconds on a busy machine.
 for _ in $(seq 300); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if kill -0 $app 2>/dev/null; then echo "it did not close"; exit 1; fi
 wait $app  # its own exit code
