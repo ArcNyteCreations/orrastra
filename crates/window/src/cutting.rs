@@ -295,7 +295,7 @@ impl Inside {
             }
         }
         // points are clicked, all else is dragged
-        let clicks = ["cut_line", AGAIN].contains(&id);
+        let clicks = ["cut_line", "cut_path", "cut_slot", AGAIN].contains(&id);
         if press.end.is_some() && !press.went && !clicks {
             self.click_with_cutter(ui, press.asked.spot);
             return true;
@@ -396,7 +396,8 @@ impl Inside {
         let mut given = self.stands_at(id, &start);
         given.set("objects", Value::List(objects.into_iter().map(Value::Text).collect()));
         given.set("new", new); // the same step all the while it is drawn
-        if self.chosen.of_tool(tool.command.id).get("depth").is_none() {
+        let has_its_own = tool.first.iter().any(|(name, _)| *name == "depth");
+        if !has_its_own && self.chosen.of_tool(tool.kept_as()).get("depth").is_none() {
             // the first one ever: it suits the part, a ring as well as a hull
             let deep = 0.05 * start.wide;
             let step = 10f64.powf(deep.log10().floor());
@@ -593,6 +594,8 @@ impl Inside {
         const PICKS: &str = "Click: pick a cut, or another object";
         let how = match id {
             "cut_line" => "Click the corners on a face".to_owned(),
+            "cut_path" => "Click where the line goes".to_owned(),
+            "cut_slot" => "Click where the slot begins".to_owned(),
             "cut_side" => format!("Drag a line across a part: what lies on its left goes   {PICKS}"),
             AGAIN => "Click on a face: a cut like this one".to_owned(),
             "cut_lasso" => format!("Draw on a face with the button held down   {PICKS}"),
@@ -609,6 +612,14 @@ impl Inside {
         let keys = match drag.follows() {
             _ if !run.typing.is_empty() => {
                 "Enter: keep   Escape: leave it   Tab: next number   =: sums   Backspace: delete".into()
+            }
+            Some(Follows::Drawn { free: false }) if id == "cut_slot" => {
+                "Click: where it ends   A: arc   Shift: straight   Ctrl: snap   Escape: leave it".into()
+            }
+            Some(Follows::Drawn { free: false }) if drag.is_line() => {
+                "Click: next point   Last point, Enter: end it   First point: close it   A: arc   Shift: straight   Ctrl: snap   \
+                 Backspace: point back   Escape: leave it"
+                    .into()
             }
             Some(Follows::Drawn { free: false }) => {
                 "Click: next point   First point, Enter: close it   A: arc   Shift: straight   Ctrl: snap   Backspace: point back   \
@@ -628,7 +639,7 @@ impl Inside {
                 "Let go: how deep   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
             }
             _ => {
-                const SAYS: [(&str, &str); 11] = [
+                const SAYS: [(&str, &str); 15] = [
                     ("until", "through"),
                     ("gap", "gap"),
                     ("depth", "depth"),
@@ -640,6 +651,10 @@ impl Inside {
                     ("turn", "turn"),
                     ("taper", "taper"),
                     ("wedge", "wedge"),
+                    ("profile", "profile"),
+                    ("ends", "ends"),
+                    ("follow", "follow the surface"),
+                    ("around", "round the whole part"),
                 ];
                 let mut all = vec!["Click: keep".to_owned()];
                 let tool = drag.tool();

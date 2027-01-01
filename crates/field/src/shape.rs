@@ -143,6 +143,23 @@ pub enum SeamKind {
     Engrave,
     Groove,
     Tongue,
+    /// These three sink what the second shape covers into the first, by as much everywhere, however that is bent: as deep as the size
+    /// with upright walls; or a V and a round, as deep as the size in the middle of a line that is twice as wide.
+    Sunk,
+    SunkV,
+    SunkRound,
+}
+
+impl SeamKind {
+    /// Whether the second shape is only a guide, and the first stays on both sides of it.
+    pub(crate) fn marks(self) -> bool {
+        use SeamKind::*;
+        matches!(self, Engrave | Groove | Tongue) || self.sinks()
+    }
+
+    pub fn sinks(self) -> bool {
+        matches!(self, SeamKind::Sunk | SeamKind::SunkV | SeamKind::SunkRound)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

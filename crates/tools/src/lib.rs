@@ -19,6 +19,7 @@ mod vectors;
 use std::sync::{Arc, LazyLock};
 
 use orrastra_core::{Command, command};
+use orrastra_scene::Value;
 
 pub use drag::{Around, Drag, End, Guide, Hold, Input, Lock, Speaks, Told};
 pub use gizmo::{Grip, Shown, TRANSFORM, grip_at, grips};
@@ -41,6 +42,8 @@ pub struct Tool {
     pub numbers: Vec<Number>,
     /// Settings that are always the same with this tool.
     pub always: Vec<(&'static str, &'static str)>,
+    /// What these settings are the first time, where that isn't what the command begins with.
+    pub first: Vec<(&'static str, Value)>,
     /// Keys that change a setting while the tool runs, which one, and the choices they go through. A switch has none, nor has a
     /// number that has a second key here.
     pub keys: Vec<(&'static str, &'static str, &'static [&'static str])>,
@@ -49,6 +52,16 @@ pub struct Tool {
     pub keeps: Vec<&'static str>,
     /// What it makes is made at once and stays when the tool is given up, where it was made.
     pub leaves: bool,
+}
+
+impl Tool {
+    /// What its settings are remembered under: those of its command, but a thin line is nothing like the other cuts.
+    pub fn kept_as(&self) -> &'static str {
+        match self.always.contains(&("shape", "line")) {
+            true => self.id,
+            false => self.command.id,
+        }
+    }
 }
 
 /// A setting that the hand moves.
@@ -118,6 +131,13 @@ impl Follows {
 }
 
 const ROUND: &[&str] = &["round", "flat"];
+/// Of a line with two ends, also where the other keys are BoxCutter's.
+const LINE_KEYS: &[(&str, &str, &[&str])] = &[
+    ("E", "ends", ROUND),
+    ("L", "profile", &["square", "v", "round"]),
+    ("H", "follow", &[]),
+    ("N", "around", &[]),
+];
 const FALLOFFS: &[&str] = &["smooth", "sphere", "sharp", "linear", "constant"];
 
 /// Every tool there is, in the order they are shown.
@@ -132,6 +152,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             key: None,
         }],
         always: vec![],
+        first: vec![],
         keys: vec![],
         keeps: vec![],
         leaves: false,
@@ -169,6 +190,10 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             key,
         };
         let mut numbers = first;
+        let is_line = shape == "line";
+        if id == "cut_slot" {
+            numbers.push(number("band", Follows::Apart, 0.0, None));
+        }
         // what lies on one side of a line goes all the way
         if id != "cut_side" {
             numbers.extend([
@@ -180,6 +205,10 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 number("taper", Follows::Around(2), 0.0, Some("P")),
                 number("wedge", Follows::In, 0.0, Some("W")),
             ]);
+        }
+        if id == "cut_slot" {
+            let has_key = |n: &Number| n.input != "band" || n.key.is_none();
+            numbers.retain(has_key);
         }
         numbers.extend([
             number("bevel", Follows::Away, 0.0, Some("B")),
@@ -193,15 +222,41 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         if id == "cut_again" {
             // it is as it was, all of it
             keeps.extend(["mode", "shape", "size", "points", "lift", "past"]);
+            keeps.extend(["ends", "profile", "follow", "around"]);
         }
         if !["cut_side", "cut_circle"].contains(&id) {
             numbers.push(number("corner", Follows::Away, 0.0, Some("Q")));
             keeps.extend(["corner", "corner_style"]);
         }
+        let mut first = vec![];
+        if is_line {
+            keeps.extend(["ends", "profile", "follow"]);
+            // a slot begins as wide as it is drawn
+            keeps.retain(|name| id != "cut_slot" || *name != "band");
+            keeps.retain(|name| *name != "band_side");
+        }
+        if id == "cut_path" {
+            first = vec![("band", 0.004.into()), ("depth", 0.002.into()), ("follow", true.into())];
+        }
         if shape == "ngon" || id == "cut_again" {
             numbers.push(number("sides", Follows::Wheel, 6.0, None));
             keeps.push("sides");
         }
+        let mut keys: Vec<(&str, &str, &[&str])> = vec![
+            (
+                "C",
+                "mode",
+                &["cut", "add", "intersect", "slice", "extract", "make", "mark"],
+            ),
+            ("S", "mode", &["slice", "cut"]),
+            ("T", "until", &["depth", "through", "both", "wall"]),
+            ("Shift+B", "bevel_style", ROUND),
+            ("Shift+F", "floor_style", ROUND),
+            ("Shift+Q", "corner_style", ROUND),
+            ("Shift+I", "band_side", &["inside", "middle", "outside"]),
+            ("Shift+W", "wedge_side", &["+x", "+y", "-x", "-y"]),
+        ];
+        keys.extend(LINE_KEYS.iter().filter(|_| is_line));
         Tool {
             id,
             command: command("draw_cut").expect("it is in the list"),
@@ -211,20 +266,8 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 "cut_again" => vec![],
                 _ => vec![("shape", shape)],
             },
-            keys: vec![
-                (
-                    "C",
-                    "mode",
-                    &["cut", "add", "intersect", "slice", "extract", "make", "mark"],
-                ),
-                ("S", "mode", &["slice", "cut"]),
-                ("T", "until", &["depth", "through", "both", "wall"]),
-                ("Shift+B", "bevel_style", ROUND),
-                ("Shift+F", "floor_style", ROUND),
-                ("Shift+Q", "corner_style", ROUND),
-                ("Shift+I", "band_side", &["inside", "middle", "outside"]),
-                ("Shift+W", "wedge_side", &["+x", "+y", "-x", "-y"]),
-            ],
+            first,
+            keys,
             keeps,
             leaves: false,
         }
@@ -298,6 +341,8 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         cut("cut_line", "drawn", drawn("points", Follows::Drawn { free: false })),
         cut("cut_lasso", "drawn", drawn("points", Follows::Drawn { free: true })),
         cut("cut_side", "drawn", drawn("points", Follows::Side)),
+        cut("cut_path", "line", drawn("points", Follows::Drawn { free: false })),
+        cut("cut_slot", "line", drawn("points", Follows::Drawn { free: false })),
         cut("cut_again", "", vec![]),
         with_near("move", Follows::Place, 0.0),
         with_near("rotate", Follows::Turn, 0.0),

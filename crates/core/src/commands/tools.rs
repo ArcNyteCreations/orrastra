@@ -296,6 +296,37 @@ fn cuts() -> impl Iterator<Item = Command> {
         ),
         (
             (
+                "details_pie",
+                "Lines and Hardware...",
+                &["Shift+K"],
+                "panel line slot groove seam detail pie",
+                "Panel lines and slots. Hold the key, flick the mouse and let go; then draw on a face",
+            ),
+            |l, _| l.opens = Some(Opens::Pie(Pie::Details)),
+        ),
+        (
+            (
+                "tool_cut_path",
+                "Panel Line",
+                &[],
+                "groove seam gap shut line path engrave boxcutter decalmachine",
+                "Click along a surface: a thin line is cut, as deep everywhere, over edges and around curves. Click the last point \
+                 again to end it, or the first to close it",
+            ),
+            |l, _| hold(l, "cut_path"),
+        ),
+        (
+            (
+                "tool_cut_slot",
+                "Slot",
+                &[],
+                "oblong obround groove keyway long hole vent",
+                "Click where it begins and where it ends, then how wide it is and how deep. A bends it into an arc",
+            ),
+            |l, _| hold(l, "cut_slot"),
+        ),
+        (
+            (
                 "tool_cut_again",
                 "Cut Like Last Time",
                 &[],

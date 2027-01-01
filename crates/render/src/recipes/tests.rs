@@ -358,13 +358,43 @@ fn leaning_shapes() -> Vec<Arc<Shape>> {
     (0..40).map(one).collect()
 }
 
+/// Lines sunk into chance shapes, which follow every bend and edge of them, and a second one across the first.
+fn sunk_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(34);
+    let kinds = [SeamKind::Sunk, SeamKind::SunkV, SeamKind::SunkRound];
+    let one = |i: usize| {
+        let sink = |a, dice: &mut Dice| {
+            let size = dice.roll(0.02, 0.1);
+            let mut line = dice::block([size, 9.0, 9.0]);
+            line.at[0] = dice.roll(-0.3, 0.3);
+            let (kind, steps) = (kinds[i % 3], 0);
+            let line = shape(ShapeKind::Pulled(line)).placed([0.0; 3], dice.place(90.0), 1.0);
+            let (b, how) = (vec![line], Operation::Subtract);
+            shape(ShapeKind::Joined {
+                a,
+                b,
+                how,
+                seam: Seam { kind, size, steps },
+            })
+        };
+        let of = match i % 2 {
+            0 => trials::block([1.0, 0.9, 0.5]),
+            _ => chance_shape(5000 + i as u64),
+        };
+        let once = sink(of, &mut dice);
+        sink(once, &mut dice)
+    };
+    (0..60).map(one).collect()
+}
+
 /// However a shape is put together, the card meets the surface where the gauge does.
 #[test]
 fn chance_shapes_are_met_where_they_are() {
     let mut bench = Bench::new();
     let (mut bad, mut seen) = (vec![], HashSet::new());
-    for seed in 0..4 {
+    for seed in 0..5 {
         let (recipes, rays) = match seed {
+            4 => (sunk_shapes(), 200),
             3 => (leaning_shapes(), 300),
             _ => ((0..100).map(|i| chance_shape(1000 * seed + i)).collect(), 40),
         };

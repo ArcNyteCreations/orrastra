@@ -161,7 +161,8 @@ impl Joint {
             SeamKind::Round => m.max(r),
             SeamKind::Chamfer => m.max(1.7072 * r),
             SeamKind::Smooth | SeamKind::Columns | SeamKind::Stairs | SeamKind::Pipe => m + r,
-            SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue => 2.0 * (m + r),
+            kind if kind.marks() => 2.0 * (m + r),
+            _ => unreachable!("all others are above"),
         }
     }
 

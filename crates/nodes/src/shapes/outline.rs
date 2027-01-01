@@ -182,6 +182,10 @@ impl Line {
         }
     }
 
+    fn is_open(&self) -> bool {
+        self.points.last().is_some_and(|p| is_lifted(p[2]))
+    }
+
     /// The other way round. Each side keeps its name, though it starts at its other end now.
     fn turn_round(&mut self) {
         let Line { points, names, ids } = self;
@@ -208,7 +212,7 @@ impl Line {
 /// All lines as the field takes them.
 pub(super) fn joined(mut lines: Vec<Line>) -> Line {
     if lines.len() > 1 {
-        for line in &mut lines {
+        for line in lines.iter_mut().filter(|line| !line.is_open()) {
             let [x, y, _] = line.points[0];
             line.points.push([x, y, LIFTED]);
             for names in [&mut line.names, &mut line.ids] {
@@ -234,6 +238,155 @@ pub(super) fn drawn(text: &str) -> Result<Vec<Line>> {
             .for_each(|line| (line.names, line.ids) = (vec![], vec![]));
     }
     Ok(lines)
+}
+
+/// Lines that end where their last points are, with corners as large as there is room for. One whose last point is its first again is
+/// closed.
+pub(super) fn open_lines(text: &str, corner: f64, flat: bool) -> Result<Vec<Line>> {
+    let written = Value::read(text)?
+        .outline()
+        .context("A line is a list of points [x, y]")?;
+    let has_ids = written.iter().flatten().any(|p| p.id.is_some());
+    let mut many = 0;
+    let mut lines = vec![];
+    for points in &written {
+        ensure!(points.len() >= 2, "A line needs at least 2 points");
+        let mut line = Line::default();
+        for p in points {
+            let at = [p.at[0], p.at[1], p.bend];
+            ensure!(
+                at.iter().all(|x| x.is_finite()) && !is_lifted(p.bend.abs()),
+                "A point of the line is no place"
+            );
+            // two in one place have no way between them
+            if line.points.last().is_none_or(|last| last[..2] != at[..2]) {
+                line.points.push(at);
+                let id = p.id.clone().unwrap_or_else(|| many.to_string().into());
+                line.ids.push(id);
+            }
+            many += 1;
+        }
+        ensure!(line.points.len() >= 2, "A line needs two places");
+        line.points.last_mut().expect("there are two")[2] = LIFTED;
+        line.names = line.ids.clone();
+        let mut line = if corner > 0.0 {
+            with_corners(&line, corner, flat)
+        } else {
+            line
+        };
+        if !has_ids {
+            (line.names, line.ids) = (vec![], vec![]);
+        }
+        lines.push(line);
+    }
+    ensure!(!lines.is_empty(), "A line needs at least 2 points");
+    Ok(lines)
+}
+
+/// Each corner between two straight sides of an open line goes back as far along both, or as far as they have room: round it is a part
+/// of the circle that touches them there.
+fn with_corners(line: &Line, size: f64, flat: bool) -> Line {
+    let Line { points, names, ids } = line;
+    let (mut new, last) = (Line::default(), points.len() - 1);
+    for i in 0..=last {
+        let [x, y, bend] = points[i];
+        let is_straight = |k: usize| points[k][2] == 0.0;
+        let keep = |new: &mut Line| {
+            new.points.push([x, y, bend]);
+            new.names.push(names[i].clone());
+            new.ids.push(ids[i].clone());
+        };
+        if i == 0 || i == last || !is_straight(i - 1) || !is_straight(i) {
+            keep(&mut new);
+            continue;
+        }
+        let flat_of = |k: usize| [points[k][0], points[k][1]];
+        let ((back, a), (on, b)) = (way([x, y], flat_of(i - 1)), way([x, y], flat_of(i + 1)));
+        // from straight on, above 0 to the left
+        let turn = libm::atan2(back[1] * on[0] - back[0] * on[1], -back[0] * on[0] - back[1] * on[1]);
+        if turn.abs() < 1e-4 || turn.abs() > 3.1 {
+            keep(&mut new);
+            continue;
+        }
+        let asked = if flat { size } else { size * libm::tan(0.5 * turn.abs()) };
+        let goes = asked.min(0.499 * a.min(b));
+        let bend = if flat { 0.0 } else { libm::tan(0.25 * turn) };
+        new.points.push([x + goes * back[0], y + goes * back[1], bend]);
+        new.points.push([x + goes * on[0], y + goes * on[1], 0.0]);
+        for (new, old) in [(&mut new.names, names), (&mut new.ids, ids)] {
+            new.push(format!("{}, corner", old[i]).into());
+            new.push(old[i].clone());
+        }
+    }
+    new
+}
+
+/// An open line goes on this far, straight from both ends.
+pub(super) fn go_on(line: &mut Line, far: f64) {
+    let n = line.points.len();
+    let [first, last] = ends_of(&line.points);
+    let (Some(first), Some(last)) = (first, last) else {
+        return;
+    };
+    let to = |[at, way]: [P2; 2]| [0, 1].map(|k| at[k] + far * way[k]);
+    let ([x, y], [u, v]) = (to(first), to(last));
+    line.points[n - 1][2] = 0.0;
+    line.points.push([u, v, LIFTED]);
+    line.points.insert(0, [x, y, 0.0]);
+    for names in [&mut line.names, &mut line.ids] {
+        if !names.is_empty() {
+            names.insert(0, "before".into());
+            names.push("beyond".into());
+        }
+    }
+}
+
+/// Where an open line ends, and which way out of it that is. None for a closed one.
+fn ends_of(points: &[LinePoint]) -> [Option<[P2; 2]>; 2] {
+    let n = points.len();
+    if points[0][..2] == points[n - 1][..2] {
+        return [None; 2];
+    }
+    let end = |i: usize, t: f64| {
+        let (ends, bend) = side(points, i);
+        line::along(ends, bend, t)
+    };
+    let ([a, from], [b, to]) = (end(0, 0.0), end(n - 2, 1.0));
+    [Some([a, from.map(|x| -x)]), Some([b, to])]
+}
+
+/// The ends of lines this wide to each side that no other part of them lies on.
+pub(super) fn free_ends(lines: &[Line], half: f64) -> Vec<[P2; 2]> {
+    let of = |(i, line): (usize, &Line)| {
+        let n = line.points.len();
+        let own = ends_of(&line.points).into_iter().zip([0, n - 2]);
+        let is_free = |([at, way], own): &([P2; 2], usize)| {
+            let p = [0, 1].map(|k| at[k] + 0.5 * half * way[k]);
+            lines.iter().enumerate().all(|(k, line)| {
+                let all = sides(&line.points).filter(|side| (i, *own) != (k, *side));
+                all.into_iter()
+                    .all(|side| line::from_side(p, &line.points, side)[0] > half)
+            })
+        };
+        let own = own.filter_map(|(end, own)| Some((end?, own)));
+        own.filter(is_free).map(|(end, _)| end).collect::<Vec<_>>()
+    };
+    lines.iter().enumerate().flat_map(of).collect()
+}
+
+/// Places all along open lines, close enough to see what they go over.
+pub(super) fn along_lines(lines: &[Line]) -> Vec<P2> {
+    const LOOKS: usize = 64;
+    let many: usize = lines.iter().map(|line| sides(&line.points).count()).sum();
+    let each = LOOKS.div_ceil(many.max(1));
+    let of = |line: &Line| {
+        let along = |i: usize| {
+            let (ends, bend) = side(&line.points, i);
+            (0..=each).map(move |k| line::along(ends, bend, k as f64 / each as f64)[0])
+        };
+        sides(&line.points).flat_map(along).collect::<Vec<_>>()
+    };
+    lines.iter().flat_map(of).collect()
 }
 
 /// For the sides and for the points of a drawn outline, as the shape counts them: what each is called in the list as it is written,

@@ -11,7 +11,7 @@ use orrastra_field::{
     add, cross, dot, goes_round, long, scale, stand, sub, unit,
 };
 
-use super::outline::{Line, corner_limit, cut_corners, drawn, joined};
+use super::outline::{Line, along_lines, corner_limit, cut_corners, drawn, free_ends, go_on, joined, open_lines};
 use super::{P3, ZERO, shape, straight};
 use crate::{Anchor, Call, Data};
 
@@ -116,7 +116,16 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         Ok(less.and_then(|less| pulled(call, &less, there, round, reach, -gap)))
     };
     use Operation::{Intersect, Subtract, Union};
+    let sunk = match sinks(call) {
+        Some(seam) => {
+            let reach = along_surface(call, &of, &solid, there, seam.size)?;
+            let line = pulled(call, &solid, there, round, reach, 0.0);
+            line.map(|line| sunk(call, &of, line, seam))
+        }
+        None => None,
+    };
     match mode {
+        "cut" if sinks(call).is_some() => both(sunk, None),
         "cut" => both(joined(whole(0.0), Subtract), None),
         "add" => {
             let mut solid = whole(0.0);
@@ -145,6 +154,166 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         }
         other => bail!("A cut has no mode {other}"),
     }
+}
+
+/// The seam of a line that is as deep below the surface wherever that goes. None for a cut whose floor is a plane.
+fn sinks(call: &Call) -> Option<Seam> {
+    let band = call.number("band");
+    if call.word("mode") != "cut" || band <= 0.0 {
+        return None;
+    }
+    let (kind, size) = match call.word("profile") {
+        "v" => (SeamKind::SunkV, 0.5 * band),
+        "round" => (SeamKind::SunkRound, 0.5 * band),
+        _ if call.on("follow") || goes_around(call) => (SeamKind::Sunk, call.number("depth")),
+        _ => return None,
+    };
+    (size > 0.0).then_some(Seam { kind, size, steps: 0 })
+}
+
+fn goes_around(call: &Call) -> bool {
+    call.word("shape") == "line" && call.on("around")
+}
+
+/// How far up and down a line goes that follows the surface: over what stands in its way, but not through what hangs over it.
+fn along_surface(call: &Call, of: &Arc<Shape>, solid: &Outlined, there: Spot, deep: f64) -> Result<Reach> {
+    let over = there.outside([solid.aside[0], solid.aside[1], 0.0]);
+    let (up, room) = (there.axes[2], 4.0 * deep);
+    let [low, high] = of.hold();
+    let far = long(sub(high, low)) + long(sub(over, scale(add(low, high), 0.5))) + room;
+    let until = match goes_around(call) {
+        true => "through",
+        false => call.word("until"),
+    };
+    if until == "through" {
+        return Ok(Reach {
+            from: far,
+            floor: -far,
+            comes_out: true,
+        });
+    }
+    if call.on("wrap") {
+        // the surface is where the line is
+        return Ok(Reach {
+            from: room,
+            floor: -room,
+            comes_out: false,
+        });
+    }
+    let gauge = Gauge::new(of);
+    let (sin, cos) = libm::sincos(solid.of.turn);
+    let above = 1e-3 * deep;
+    let (mut climbs, mut roof, mut floor) = (0f64, f64::INFINITY, f64::INFINITY);
+    let every = solid.points.len().div_ceil(64).max(1);
+    for [x, y] in solid.points.iter().step_by(every) {
+        let start = Spot { at: over, ..there }.outside([x * cos - y * sin, x * sin + y * cos, above]);
+        let mut probe = gauge.probe();
+        let stands = probe.value(start) <= 0.0;
+        let met = probe.crossings(start, up, far, 1e-6 * far);
+        let mut met = met.into_iter();
+        if stands {
+            climbs = climbs.max(met.next().unwrap_or(0.0));
+        }
+        roof = roof.min(met.next().unwrap_or(f64::INFINITY));
+        let met = probe.crossings(start, scale(up, -1.0), far, 1e-6 * far);
+        let (begins, ends) = match (stands, &met[..]) {
+            (true, [ends, ..]) => (0.0, *ends),
+            (false, [begins, ends, ..]) => (*begins, *ends),
+            _ => continue, // the line goes past the part here
+        };
+        floor = floor.min(match until {
+            "wall" => ends - 1.01 * deep,
+            _ => 0.5 * (begins + ends),
+        });
+    }
+    // what is thinner than the line is deep is cut apart
+    let floor = if floor.is_finite() {
+        floor.max(1.01 * deep)
+    } else {
+        room
+    };
+    let from = match roof > climbs {
+        true => climbs + room.min(0.5 * (roof - climbs)),
+        false => climbs + room,
+    };
+    Ok(Reach {
+        from,
+        floor: -floor,
+        comes_out: false,
+    })
+}
+
+/// A line sunk into the shape. Where it crosses one that is there, it is as deep as alone: it goes by the surface as it was before
+/// all lines, and the two are laid over each other.
+fn sunk(call: &Call, of: &Arc<Shape>, line: Arc<Shape>, seam: Seam) -> Arc<Shape> {
+    let sink = |a: Arc<Shape>, line| {
+        let (b, how) = (vec![line], Operation::Subtract);
+        shape(call, ShapeKind::Joined { a, b, how, seam })
+    };
+    let Some(bare) = without_lines(of, &line, seam.size) else {
+        return sink(of.clone(), line);
+    };
+    let with = |a: Arc<Shape>, lines| {
+        let (b, how, seam) = (vec![lines], Operation::Intersect, Seam::SHARP);
+        shape(call, ShapeKind::Joined { a, b, how, seam })
+    };
+    // one right after another like it: both at once, or ten lines would take the whole shape ten times
+    if let ShapeKind::Joined { a, b, how, .. } = &of.kind
+        && *how == Operation::Intersect
+        && let [one] = &b[..]
+        && let ShapeKind::Joined {
+            a: bare,
+            b,
+            seam: before,
+            ..
+        } = &one.kind
+        && *before == seam
+    {
+        let (a_line, b) = (b[0].clone(), vec![line]);
+        let (how, seam) = (Operation::Union, Seam::SHARP);
+        let lines = shape(
+            call,
+            ShapeKind::Joined {
+                a: a_line,
+                b,
+                how,
+                seam,
+            },
+        );
+        return with(a.clone(), sink(bare.clone(), lines));
+    }
+    with(of.clone(), sink(bare, line))
+}
+
+/// The shape without the lines that were sunk into it. None where none of them comes near this one.
+fn without_lines(of: &Arc<Shape>, line: &Arc<Shape>, deep: f64) -> Option<Arc<Shape>> {
+    let is_sunk = |shape: &Shape| matches!(&shape.kind, ShapeKind::Joined { seam, .. } if seam.kind.sinks());
+    let here = line.hold();
+    let meets = |other: &Arc<Shape>| {
+        let [low, high] = other.hold();
+        (0..3).all(|k| low[k] - deep <= here[1][k] && here[0][k] - deep <= high[k])
+    };
+    let (mut at, mut steps, mut met) = (of, vec![], false);
+    while let ShapeKind::Joined { a, b, how, .. } = &at.kind {
+        match &b[..] {
+            _ if is_sunk(at) => met |= b.iter().any(meets),
+            [one] if *how == Operation::Intersect && is_sunk(one) => {
+                let ShapeKind::Joined { b, .. } = &one.kind else { break };
+                met |= b.iter().any(meets);
+            }
+            _ => steps.push(at),
+        }
+        at = a;
+    }
+    met.then(|| {
+        steps.into_iter().rev().fold(at.clone(), |a, step| {
+            let ShapeKind::Joined { b, how, seam, .. } = &step.kind else {
+                return a;
+            };
+            let (b, how, seam) = (b.clone(), *how, *seam);
+            Shape::new(ShapeKind::Joined { a, b, how, seam }, &step.by)
+        })
+    })
 }
 
 /// A round wall that an outline is laid around.
@@ -398,7 +567,25 @@ fn pulled(
         high,
         ..solid.of.clone()
     };
-    let solid = shape(call, ShapeKind::Pulled(of));
+    let mut made = shape(call, ShapeKind::Pulled(of.clone()));
+    let caps = solid.ends.iter().map(|[at, way]| {
+        // the round end goes, from where the line ends on
+        let half = 0.5 * solid.of.wall;
+        let (size, far) = (1.5 * half, [0, 1].map(|k| at[k] + 1.5 * half * way[k]));
+        let (sin, cos) = libm::sincos(solid.of.turn);
+        let cap = Pulled {
+            at: [x + far[0] * cos - far[1] * sin, y + far[0] * sin + far[1] * cos, middle],
+            turn: solid.of.turn + libm::atan2(way[1], way[0]),
+            ..straight(Contour::Box, [size; 2], deep, none)
+        };
+        shape(call, ShapeKind::Pulled(cap))
+    });
+    let b: Vec<_> = caps.collect();
+    if !b.is_empty() {
+        let (a, how, seam) = (made, Operation::Subtract, Seam::SHARP);
+        made = shape(call, ShapeKind::Joined { a, b, how, seam });
+    }
+    let solid = made;
     let Some(WallRound { at, flat, radius, far }) = round else {
         return Some(shape(call, ShapeKind::Placed(there, solid)));
     };
@@ -508,6 +695,8 @@ struct Outlined {
     wide: f64,
     /// The largest bevel its floor has room for.
     most: f64,
+    /// Of an open line with flat ends: where it ends, and which way it came there.
+    ends: Vec<[P2; 2]>,
     /// How far its middle lies from the place of the cut, in its own axes, which are turned as it is, and on the face.
     off: P2,
     aside: P2,
@@ -523,7 +712,9 @@ impl Outlined {
 /// Each side of it is moved out by `more`. None when there is nothing in it.
 fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
     let band = call.number("band");
+    let word = call.word("shape");
     let grown = match call.word("band_side") {
+        _ if word == "line" => more + 0.5 * band,
         "middle" => more + 0.5 * band,
         "outside" => more + band,
         _ => more,
@@ -531,16 +722,16 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
     let wall = if band > 0.0 { band + 2.0 * more } else { 0.0 };
     let [x, y] = call.numbers("size").map(|x: f64| 0.5 * x + grown);
     let (mut corner, flat) = (call.number("corner"), call.word("corner_style") == "flat");
-    let word = call.word("shape");
     // any outline that is drawn goes by the distance to its line, or what is thinner than that would cross itself. Going out it gets
     // round around its corners, so the gap is as wide there
-    let off_line = if word == "drawn" { grown } else { 0.0 };
+    let off_line = if ["drawn", "line"].contains(&word) { grown } else { 0.0 };
     if corner > 0.0 && !flat {
         corner = (corner + grown - off_line).max(0.0);
     }
     let is_gone = match word {
         "circle" | "ngon" => x <= 0.0,
         "drawn" => call.word("points").trim().is_empty(),
+        "line" => call.word("points").trim().is_empty() || band <= 0.0,
         _ => x.min(y) <= 0.0,
     };
     if is_gone || band > 0.0 && wall <= 0.0 {
@@ -556,7 +747,7 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
     };
     let mut half = [x, y];
     // what a drawn one has: lines, and a list of places all around it for the others
-    let mut lines = vec![];
+    let (mut lines, mut ends) = (vec![], vec![]);
     let (contour, points): (Contour, Vec<P2>) = match word {
         "circle" => (Contour::Circle, regular(16, x)),
         "ngon" => {
@@ -589,6 +780,20 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
                 .flat_map(|line| in_pieces(&line.points, std::f64::consts::FRAC_PI_8));
             (Contour::Drawn(vec![]), points.collect())
         }
+        "line" => {
+            lines = open_lines(call.word("points"), corner, flat)?;
+            corner = 0.0;
+            if call.on("around") {
+                // from anywhere on the part to beyond its other end
+                let [low, high] = call.shape("field")?.hold();
+                let [at, center] = [scale(add(low, high), 0.5), call.numbers("center")];
+                let far = long(sub(high, low)) + long(sub(at, center));
+                lines.iter_mut().for_each(|line| go_on(line, far));
+            } else if call.word("ends") == "flat" {
+                ends = free_ends(&lines, 0.5 * band);
+            }
+            (Contour::Drawn(vec![]), along_lines(&lines))
+        }
         _ => (Contour::Box, vec![[-x, -y], [x, -y], [x, y], [-x, y]]),
     };
     let far = |p: &P2| libm::hypot(p[0], p[1]);
@@ -606,6 +811,7 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
         // nobody asks for it then, and with many points it takes a while
         _ if !is_round => f64::INFINITY,
         Contour::Circle => 0.999 * x,
+        _ if word == "line" => f64::INFINITY,
         Contour::Drawn(_) => corner_limit(&whole.points, true),
         _ => corner_limit(&straight_line(points.iter().copied()), true),
     };
@@ -653,6 +859,7 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
         points,
         wide: wide + off_line,
         most,
+        ends,
         off,
         aside,
     }))

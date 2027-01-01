@@ -216,6 +216,8 @@ pub enum Pie {
     Pivot,
     /// The outlines of the cutter.
     Cut,
+    /// Lines, slots and small parts.
+    Details,
 }
 
 /// What the next click in the view gives a place to.

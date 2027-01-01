@@ -810,3 +810,72 @@ fn another_object_cuts_and_is_moved_by_its_box() {
     s.click([corner[0] - 60.0, corner[1]]);
     s.until(|n| n.scene.objects().get(ball).unwrap().transform().location != place);
 }
+
+/// A panel line is clicked over the edge of a part, a slot has two clicks, and a line goes along the edges of a picked face.
+#[test]
+fn lines_and_slots_are_drawn() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    s.key("Shift+K");
+    s.click_on("Panel Line");
+    assert_eq!(s.window.look().tool, Some("cut_path"));
+    for p in [[-0.3, 0.3, 1.0], [-0.3, -0.1, 1.0], [0.2, -0.1, 1.0]] {
+        let p = at(&mut s, p);
+        s.go(p);
+        s.until(|_| true);
+        s.click(p);
+    }
+    photo(&mut s, &mut camera, "line-drawn");
+    s.key("Return");
+    let deep = at(&mut s, [0.2, -0.1, 0.98]);
+    s.go(deep);
+    s.until(|_| true);
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    let line = cuts(&s).remove(0);
+    assert_eq!(line.setting("shape").and_then(Value::text), Some("line"));
+    assert_eq!(line.setting("follow"), Some(&true.into()));
+    photo(&mut s, &mut camera, "line-cut");
+
+    run(&mut s, "tool_cut_slot");
+    for p in [[-0.1, 0.1, 1.0], [0.3, 0.1, 1.0], [0.3, 0.16, 1.0]] {
+        let p = at(&mut s, p);
+        s.go(p);
+        s.until(|_| true);
+        s.click(p);
+    }
+    let deep = at(&mut s, [0.3, 0.16, 0.9]);
+    s.go(deep);
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "slot-of-two-clicks");
+    s.click(deep);
+    s.until(|n| n.scene.nodes().len() == 3 && n.nodes.len() == 1);
+    s.key("Escape");
+
+    let now = s.now();
+    let (object, box_) = (
+        &now.picked[0],
+        now.scene.nodes().iter().find(|(_, n)| *n.kind != *"cut").unwrap().0,
+    );
+    let face = format!(
+        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{box_}", "face": "+x"}}], "rest": [0.5, 0, 0]}}]"#
+    );
+    let parts = Value::read(&face).unwrap();
+    s.window.desk().run("select_parts", [("parts", parts)]);
+    s.until(|n| n.parts.len() == 1);
+    s.window
+        .desk()
+        .run("line_inside_face", [("inset", 0.1.into()), ("width", 0.02.into())]);
+    s.until(|n| n.scene.nodes().len() == 4);
+    photo(&mut s, &mut camera, "line-inside-a-face");
+    let all = cuts(&s);
+    let text = |n: &Node| n.setting("points").and_then(Value::text).unwrap_or_default().to_owned();
+    let round = all.iter().filter_map(|n| Value::read(&text(n)).ok()?.outline());
+    let round = round.filter(|lines| lines[0].len() == 5).collect::<Vec<_>>();
+    assert!(
+        round.len() == 1
+            && round[0][0]
+                .iter()
+                .all(|p| p.at.iter().all(|x| (x.abs() - 0.4).abs() < 1e-6))
+    );
+}

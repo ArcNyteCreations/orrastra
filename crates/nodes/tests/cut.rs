@@ -681,3 +681,116 @@ fn an_outline_with_many_points_is_quick() {
         holds(&made, &[([0.1, 0.0, 0.021], false), ([0.1, 0.0, 0.019], true)]);
     }
 }
+
+/// How deep a line is at a place on the surface, which faces this way.
+fn deep(shape: &Arc<Shape>, at: P3, out: P3) -> f64 {
+    let from = [0, 1, 2].map(|k| at[k] + 0.01 * out[k]);
+    let hit = Gauge::new(shape).probe().hit(from, out.map(|x| -x), 1.0);
+    hit.expect("the part").far - 0.01
+}
+
+#[track_caller]
+fn is_deep(shape: &Arc<Shape>, all: &[(P3, P3, f64)]) {
+    for (at, out, want) in all {
+        let found = deep(shape, *at, *out);
+        assert!((found - want).abs() < 1e-7, "{found}, not {want}, at {at:?}");
+    }
+}
+
+const UP: P3 = [0.0, 0.0, 1.0];
+
+#[test]
+fn a_line_is_cut_from_end_to_end() {
+    let line = |more: &str| {
+        let all = r#""shape": "line", "band": 0.01, "depth": 0.004, "points": "[[-0.05, 0], [0, 0], [0, 0.05]]""#;
+        cut(&[], &format!("{{{all}{more}}}"))
+    };
+    let (on, beside) = ([0.07, 0.0, 0.04], [0.07, 0.0051, 0.04]);
+    let past = [0.0451, 0.0, 0.04]; // just before its round end
+    let round = line("");
+    is_deep(&round, &[(on, UP, 0.004), (beside, UP, 0.0), (past, UP, 0.004)]);
+    // nothing leads from its one end to the other
+    is_deep(
+        &round,
+        &[([0.075, 0.025, 0.04], UP, 0.0), ([0.1, 0.0549, 0.04], UP, 0.004)],
+    );
+    let flat = line(r#", "ends": "flat""#);
+    is_deep(
+        &flat,
+        &[(on, UP, 0.004), (past, UP, 0.0), ([0.0501, 0.0049, 0.04], UP, 0.004)],
+    );
+    // a corner goes round the same way the line does
+    let corner = line(r#", "corner": 0.03"#);
+    is_deep(
+        &corner,
+        &[([0.1, 0.0, 0.04], UP, 0.0), ([0.1 - 0.0088, 0.0088, 0.04], UP, 0.004)],
+    );
+    // as deep as half its width in the middle, and a V gets there evenly
+    let v = line(r#", "profile": "v""#);
+    is_deep(&v, &[(on, UP, 0.005), ([0.07, 0.002, 0.04], UP, 0.003)]);
+    let round = line(r#", "profile": "round""#);
+    is_deep(&round, &[(on, UP, 0.005), ([0.07, 0.003, 0.04], UP, 0.004)]);
+    // one that ends on itself has nothing cut off there
+    let t = r#"{"shape": "line", "band": 0.01, "depth": 0.004, "ends": "flat", "points":
+        "[[-0.05, 0], [0.05, 0], [0.05, 0.03], [0, 0.03], [0, 0]]"}"#;
+    is_deep(
+        &cut(&[], t),
+        &[([0.1, 0.004, 0.04], UP, 0.004), ([0.1, -0.004, 0.04], UP, 0.004)],
+    );
+    // and a slot goes through
+    holds(
+        &line(r#", "until": "through""#),
+        &[([0.07, 0.0, -0.039], false), ([0.07, 0.006, 0.0], true)],
+    );
+}
+
+/// Over an edge and around a curve a line stays as deep, and lines that cross are no deeper there.
+#[test]
+fn a_line_follows_the_surface() {
+    let over = r#""shape": "line", "band": 0.01, "depth": 0.004, "follow": true, "points": "[[-0.05, 0], [0.2, 0]]""#;
+    let side = [1.0, 0.0, 0.0];
+    let down = [0.0, 0.0, -1.0];
+    let half = cut(&[], &format!("{{{over}}}"));
+    is_deep(&half, &[([0.1, 0.0, 0.04], UP, 0.004), ([0.2, 0.0, 0.02], side, 0.004)]);
+    is_deep(&half, &[([0.2, 0.0, -0.01], side, 0.0), ([0.1, 0.0, -0.04], down, 0.0)]);
+    let whole = cut(&[], &format!("{{{over}, \"around\": true}}"));
+    for (x, out) in [(0.2, side), (-0.2, [-1.0, 0.0, 0.0])] {
+        is_deep(&whole, &[([x, 0.0, 0.0], out, 0.004), ([x, 0.006, 0.0], out, 0.0)]);
+    }
+    is_deep(
+        &whole,
+        &[([-0.15, 0.0, -0.04], down, 0.004), ([-0.15, 0.0, 0.04], UP, 0.004)],
+    );
+
+    // a ball, where only the way out of it says what deep is
+    let ball = [("plate", "field_sphere", with(r#"{"radius": 0.2}"#))];
+    let line = cut(
+        &ball,
+        &format!("{{{over}, \"on\": [], \"center\": [0, 0, 0.2], \"around\": true}}"),
+    );
+    for turn in [0.3f64, 1.2, 2.0, 4.0, 5.5] {
+        let out = [turn.cos(), 0.0, turn.sin()];
+        is_deep(&line, &[(out.map(|x| 0.2 * x), out, 0.004)]);
+    }
+
+    let first = with(
+        r#"{"shape": "line", "band": 0.008, "depth": 0.006, "follow": true, "center": [0.1, 0, 0.04],
+        "points": "[[0, -0.1], [0, 0.1]]"}"#,
+    );
+    let hole = with(r#"{"shape": "circle", "size": [0.02, 0.02], "until": "through", "center": [-0.1, 0, 0.04]}"#);
+    for before in [
+        vec![("first", "cut", first.clone())],
+        vec![("first", "cut", first), ("hole", "cut", hole)],
+    ] {
+        let both = cut(&before, &format!("{{{over}}}"));
+        // the deeper one where they cross, and each alone beside that
+        is_deep(&both, &[([0.1, 0.0, 0.04], UP, 0.006), ([0.1, 0.02, 0.04], UP, 0.006)]);
+        is_deep(
+            &both,
+            &[([0.1045, 0.0, 0.04], UP, 0.004), ([0.1039, 0.0049, 0.04], UP, 0.006)],
+        );
+        if before.len() > 1 {
+            holds(&both, &[([-0.1, 0.0, 0.0], false)]);
+        }
+    }
+}

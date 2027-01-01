@@ -400,7 +400,7 @@ impl<'a> Solid<'a> {
         Ok(())
     }
 
-    /// Which outline it is pulled from, if any: "box", "circle", "ngon" or "drawn".
+    /// Which outline it is pulled from, if any: "box", "circle", "ngon", "drawn" or "line".
     fn outline(&self) -> Option<&'static str> {
         if !["cut", "field_outline"].contains(&&*self.node.kind) {
             return None;
@@ -409,6 +409,7 @@ impl<'a> Solid<'a> {
             "circle" => "circle",
             "ngon" => "ngon",
             "drawn" | "lasso" => "drawn",
+            "line" => "line",
             _ => "box",
         })
     }
@@ -422,6 +423,12 @@ impl<'a> Solid<'a> {
 
     /// Which way a side faces where it is held, along the solid's own axes.
     fn faces(&self, side: &str) -> Result<V3> {
+        if self.outline() == Some("line") && along(side).is_none() {
+            return self
+                .points()?
+                .beside_line(self.on_outline())
+                .map(|[x, y]| self.own([x, y, 0.0]));
+        }
         if let Some(outer) = side.strip_suffix(INSIDE) {
             return Ok(self.faces(outer)?.map(|x| -x));
         }
@@ -451,14 +458,17 @@ impl<'a> Solid<'a> {
                 self.own([if *self.node.kind == *"cut" { sin } else { -sin }, cos, 0.0])
             }
             (_, Some("drawn")) => {
-                let points = self.points()?;
-                let (off, [u, v, _]) = (self.list("off"), self.ways());
-                let at = [u, v].map(|i| self.rest[i] - off.get(i).copied().unwrap_or_default());
-                let out = points.faces(side, at)?;
+                let out = self.points()?.faces(side, self.on_outline())?;
                 self.own([out[0], out[1], 0.0])
             }
             _ => self.away(),
         })
+    }
+
+    /// Where it is held, from the middle of the outline.
+    fn on_outline(&self) -> [f64; 2] {
+        let (off, [u, v, _]) = (self.list("off"), self.ways());
+        [u, v].map(|i| self.rest[i] - off.get(i).copied().unwrap_or_default())
     }
 
     /// A side of a drawn outline that was one of a box, and still is called so.
@@ -579,6 +589,11 @@ impl<'a> Solid<'a> {
         // two sides of an outline that meet are its point
         let around = sides.iter().filter(|s| along(s).is_none()).count();
         let [u, v, _] = self.ways();
+        if self.outline() == Some("line") && sides.iter().all(|side| along(side).is_none()) {
+            let (mut points, goes) = (self.points()?, self.upright(sides[0], goes));
+            points.pull_line(self.on_outline(), [goes[u], goes[v]], self.number("band"))?;
+            return self.set("points", points.write());
+        }
         for side in sides {
             if let Some(outer) = side.strip_suffix(INSIDE) {
                 let faces = self.faces(outer)?;
@@ -769,6 +784,71 @@ impl Points {
         found.ok_or_else(|| {
             anyhow!("The outline has no point {id} any more. It may be the end of a corner that was cut flat")
         })
+    }
+
+    /// The side of a line that is nearest to a place: its line, its number there, and how far on it that is, from 0 to 1.
+    fn near_line(&self, at: [f64; 2]) -> Result<(usize, usize, f64)> {
+        let mut near = (f64::INFINITY, None);
+        for (k, line) in self.lines.iter().enumerate() {
+            for (i, two) in line.windows(2).enumerate() {
+                let bend = two[0].bend;
+                let of = |t| {
+                    let [x, y] = outline::along([two[0].at, two[1].at], bend, t)[0];
+                    libm::hypot(x - at[0], y - at[1])
+                };
+                let on = match bend == 0.0 {
+                    true => {
+                        let (to, off) = (less(two[1].at, two[0].at), less(at, two[0].at));
+                        (dot(to, off) / dot(to, to).max(1e-300)).clamp(0.0, 1.0)
+                    }
+                    false => {
+                        let all = (0..=64).map(|k| f64::from(k) / 64.0);
+                        all.min_by(|a, b| of(*a).total_cmp(&of(*b))).unwrap_or_default()
+                    }
+                };
+                if of(on) < near.0 {
+                    near = (of(on), Some((k, i, on)));
+                }
+            }
+        }
+        near.1.ok_or_else(|| anyhow!("The line has no sides"))
+    }
+
+    /// Which way out of a line a place beside it is.
+    fn beside_line(&self, at: [f64; 2]) -> Result<[f64; 2]> {
+        let (k, i, on) = self.near_line(at)?;
+        let [a, b] = [0, 1].map(|n| &self.lines[k][i + n]);
+        let [p, way] = outline::along([a.at, b.at], a.bend, on);
+        let to = less(at, p);
+        let long = libm::hypot(to[0], to[1]);
+        Ok(match long > 1e-9 {
+            true => to.map(|x| x / long),
+            false => [-way[1], way[0]],
+        })
+    }
+
+    /// A line goes along with the hand where it is held: near a point that point, else the side with both its ends. What is round stays
+    /// as much so.
+    fn pull_line(&mut self, at: [f64; 2], by: [f64; 2], wide: f64) -> Result<()> {
+        let (k, i, on) = self.near_line(at)?;
+        let line = &mut self.lines[k];
+        let n = line.len();
+        let is_closed = n > 2 && line[0].at == line[n - 1].at;
+        let long = outline::long([line[i].at, line[i + 1].at], line[i].bend);
+        let near = (wide / long.max(1e-300)).clamp(0.15, 0.34);
+        let mut goes: Vec<usize> = match on {
+            on if on < near => vec![i],
+            on if on > 1.0 - near => vec![i + 1],
+            _ => vec![i, i + 1],
+        };
+        if is_closed && goes.iter().any(|p| *p == 0 || *p == n - 1) {
+            goes.retain(|p| *p != 0 && *p != n - 1);
+            goes.extend([0, n - 1]);
+        }
+        goes.into_iter()
+            .for_each(|p| line[p].at = [0, 1].map(|k| line[p].at[k] + by[k]));
+        self.at = self.lines.iter().flatten().map(|p| p.at).collect();
+        Ok(())
     }
 
     /// One line of straight sides.

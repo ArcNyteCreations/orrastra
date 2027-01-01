@@ -82,19 +82,32 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     // a line has no floor and no far edge
     let marks = is("mode", "mark");
     let deep = !out && !marks;
+    let line = is("shape", "line");
+    let on = |id: &str| now(id) == Some(Value::Bool(true));
+    // a band or a line that is cut can go along the surface, and then its floor is no plane
+    let banded = (is("mode", "cut") || now("mode").is_none()) && some("band");
+    let around = line && on("around");
+    let by_width = banded && !is("profile", "square") && now("profile").is_some();
+    let sunk = banded && (by_width || around || on("follow"));
     match &*setting.id {
         "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" => false,
-        "depth" => !out && !is("until", "face"),
+        "depth" => !by_width && (sunk || !out && !is("until", "face")),
+        "until" => !around,
+        "profile" => banded,
+        "follow" => banded && !by_width && !around,
+        "around" => line,
+        "ends" => line && !around,
+        "taper" | "lift" => !sunk,
         "past" => is("until", "face"),
-        "band_side" => some("band"),
+        "band_side" => some("band") && !line,
         "gap" => marks || is("mode", "slice"),
-        "bevel" => !marks,
-        "floor" | "wedge" => deep,
-        "wedge_side" => deep && some("wedge"),
-        "floor_style" => deep && some("floor"),
-        "bevel_style" => !marks && some("bevel"),
+        "bevel" => !marks && !sunk,
+        "floor" | "wedge" => deep && !sunk,
+        "wedge_side" => deep && !sunk && some("wedge"),
+        "floor_style" => deep && !sunk && some("floor"),
+        "bevel_style" => !marks && !sunk && some("bevel"),
         "sides" => is("shape", "ngon"),
-        "size" => !is("shape", "drawn"),
+        "size" => !is("shape", "drawn") && !line,
         "corner" => !is("shape", "circle"),
         "corner_style" => !is("shape", "circle") && some("corner"),
         _ => true,

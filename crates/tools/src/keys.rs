@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The keys of another program, for hands that know it.
 
-use crate::{ROUND, Tool};
+use crate::{LINE_KEYS, ROUND, Tool};
 
 /// Our keys for the numbers of a cut, and those of BoxCutter. There B is for the corners of the outline and Q for the far edge; the
 /// edge on the face, which it doesn't have, gets the F that is free then.
@@ -35,5 +35,13 @@ pub fn as_in_boxcutter(tool: &Tool) -> Tool {
         ("Shift+I", "band_side", &["inside", "middle", "outside"]),
         ("Shift+W", "wedge_side", &["+x", "+y", "-x", "-y"]),
     ];
+    if tool.always.contains(&("shape", "line")) {
+        // E is its depth
+        tool.keys
+            .extend(LINE_KEYS.iter().map(|&(key, input, through)| match key {
+                "E" => ("Shift+E", input, through),
+                _ => (key, input, through),
+            }));
+    }
     tool
 }

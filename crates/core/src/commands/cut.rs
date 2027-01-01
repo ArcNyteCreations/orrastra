@@ -469,7 +469,7 @@ fn outline(args: &Args) -> Result<Outline> {
     let mut size: [f64; 2] = args.0.get("size").and_then(Value::numbers).unwrap_or_default();
     let round = ["circle", "ngon"].contains(&args.text("shape"));
     let points = match args.text("shape") {
-        "drawn" => read_lines(args.text("points")),
+        "drawn" | "line" => read_lines(args.text("points")),
         _ => Some(vec![]),
     };
     let points = points.ok_or_else(|| anyhow!("The points of a drawn outline are a list: [[x, y], ...]"))?;
@@ -493,11 +493,18 @@ fn outline(args: &Args) -> Result<Outline> {
     } else {
         0.5 * size[0].hypot(size[1])
     };
-    if args.text("shape") == "drawn" {
-        let is_round = |line: &[OutlinePoint]| line.len() == 2 && line.iter().any(|p| p.bend != 0.0);
+    if let "drawn" | "line" = args.text("shape") {
+        let is_line = args.text("shape") == "line";
+        ensure!(!is_line || number(args, "band") > 0.0, "Give the line a width, in Band");
+        let is_round = |line: &[OutlinePoint]| line.len() == 2 && (is_line || line.iter().any(|p| p.bend != 0.0));
         ensure!(
             points.iter().all(|line| line.len() > 2 || is_round(line)),
-            "A drawn outline needs at least 3 points"
+            "{}",
+            if is_line {
+                "A line needs at least 2 points"
+            } else {
+                "A drawn outline needs at least 3 points"
+            }
         );
         let [low, high] = bounds(&one_line(&points));
         wide = [low[0], high[0]]
@@ -638,6 +645,7 @@ fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &A
     let band = number(args, "band");
     let wide = outline.wide
         + match args.text("band_side") {
+            _ if args.text("shape") == "line" => 0.5 * band,
             "middle" => 0.5 * band,
             "outside" => band,
             _ => 0.0,

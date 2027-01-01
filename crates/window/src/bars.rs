@@ -175,7 +175,7 @@ pub fn place_of(c: &Command) -> Option<String> {
 }
 
 /// What lies round the mouse, in the places it has in Blender: left, right, below, above, then the corners.
-const PIES: [(Pie, [&str; 8]); 5] = [
+const PIES: [(Pie, [&str; 8]); 6] = [
     (
         Pie::View,
         [
@@ -240,6 +240,10 @@ const PIES: [(Pie, [&str; 8]); 5] = [
             "tool_cut_again",
             "cut_shapes",
         ],
+    ),
+    (
+        Pie::Details,
+        ["tool_cut_path", "tool_cut_slot", "line_inside_face", "", "", "", "", ""],
     ),
 ];
 

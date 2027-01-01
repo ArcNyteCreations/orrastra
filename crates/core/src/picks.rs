@@ -357,7 +357,10 @@ impl Among {
     /// The line around the face picked last and around its holes, in meters of the world.
     pub(crate) fn outline(&self) -> Result<FaceOutline> {
         let face = self.picked.iter().rev().find(|i| i.kind == HandleKind::Face);
-        let face = *face.ok_or_else(|| anyhow!("Pick a face first"))?;
+        self.outline_of(*face.ok_or_else(|| anyhow!("Pick a face first"))?)
+    }
+
+    pub(crate) fn outline_of(&self, face: Item) -> Result<FaceOutline> {
         let place = &self.bodies[face.body].place;
         let net = self.net(face);
         ensure!(

@@ -412,14 +412,18 @@ impl Drag {
     pub fn new(tool: Arc<Tool>, hold: Hold, kept: &Map, number: u64, camera: &Camera, from: Pointer) -> Drag {
         let set = kept.iter().filter(|(name, _)| tool.keeps.contains(&&***name));
         let mut set: Map = set.map(|(name, value)| (name.clone(), value.clone())).collect();
+        for (name, value) in tool.first.iter().filter(|(name, _)| kept.get(name).is_none()) {
+            set.set(name, value.clone());
+        }
         if hold.through && tool.keeps.contains(&UNTIL) {
             set.set(UNTIL, THROUGH.into());
         }
+        let begins_with = |name: &str| tool.first.iter().find(|(n, _)| *n == name).map(|(_, value)| value);
         let begins = |n: &Number| {
             let kept = kept
                 .get(n.input)
-                .filter(|_| n.key.is_none() && tool.keeps.contains(&n.input));
-            let given = hold.given.get(n.input).or(kept);
+                .filter(|_| (n.key.is_none() || begins_with(n.input).is_some()) && tool.keeps.contains(&n.input));
+            let given = hold.given.get(n.input).or(kept).or(begins_with(n.input));
             let of = |i: usize| match given {
                 Some(Value::List(all)) => all.get(i).and_then(Value::number),
                 given => given.and_then(Value::number),
@@ -461,6 +465,10 @@ impl Drag {
         drag.at = drag.next_by_hand(0);
         if drag.follows() == Some(Follows::Side) {
             drag.drawing.side = Some(2.0 * drag.hold.wide);
+        }
+        if drag.is_line() {
+            drag.drawing.open = true;
+            drag.drawing.many = (drag.tool.id == "cut_slot").then_some(2);
         }
         if drag.draws() {
             drag.drawing.goes([0.0; 2], Some(0.0)); // the press is its first point
@@ -518,6 +526,11 @@ impl Drag {
         self.follows().is_some_and(Follows::draws)
     }
 
+    /// Whether what it draws is a line with two ends.
+    pub fn is_line(&self) -> bool {
+        self.tool.always.contains(&("shape", "line"))
+    }
+
     /// Whether it does so click by click.
     pub fn draws_points(&self) -> bool {
         self.follows() == Some(Follows::Drawn { free: false })
@@ -531,7 +544,13 @@ impl Drag {
 
     /// The first number from here on that the pointer moves.
     fn next_by_hand(&self, from: usize) -> usize {
-        let moves = |i: &usize| !self.tool.numbers[*i].follows.by_wheel() && self.tool.numbers[*i].key.is_none();
+        // a V or a round is as deep as its width says
+        let profile = self.setting_now("profile");
+        let by_width = profile.is_some_and(|p| ["v", "round"].iter().any(|one| p.text() == Some(one)));
+        let moves = |i: &usize| {
+            let number = &self.tool.numbers[*i];
+            !number.follows.by_wheel() && number.key.is_none() && !(by_width && number.input == "depth")
+        };
         (from..self.moved.len()).find(moves).unwrap_or(self.moved.len())
     }
 
@@ -601,7 +620,7 @@ impl Drag {
                     }
                     _ => {}
                 }
-                if self.draws() || self.follows() == Some(Follows::Across) {
+                if self.draws() || matches!(self.follows(), Some(Follows::Across | Follows::Apart)) {
                     let [x, y] = self.under_hand();
                     self.foot = along(along(self.hold.middle, self.hold.axis(0), x), self.hold.axis(1), y);
                 }
@@ -779,7 +798,10 @@ impl Drag {
             // Enter closes the outline first
             Input::Keep if self.draws_points() => {
                 if !self.drawing.close() {
-                    return refused("An outline needs three points: click them, and then the first one again");
+                    return refused(match self.is_line() {
+                        true => "A line needs two points: click where it ends",
+                        false => "An outline needs three points: click them, and then the first one again",
+                    });
                 }
                 return self.take(Input::Next, camera);
             }
@@ -879,10 +901,14 @@ impl Drag {
 
     /// Where the pointer is on the plane it draws on.
     fn under_hand(&self) -> [f64; 2] {
+        self.under(self.last.at)
+    }
+
+    fn under(&self, pointer: [f64; 2]) -> [f64; 2] {
         let [x, y, _] = self.seen.place(self.hold.middle);
         let by = self
             .seen
-            .moved_across(self.hold.middle, self.hold.axis(2), [x, y], self.last.at);
+            .moved_across(self.hold.middle, self.hold.axis(2), [x, y], pointer);
         [dot(by, self.hold.axis(0)), dot(by, self.hold.axis(1))]
     }
 
@@ -1225,6 +1251,12 @@ impl Drag {
                 let goes = |i: usize| i < 2 && (moved.lock == Lock::Free || moved.lock == Lock::Axis(i));
                 std::array::from_fn(|i| if goes(i) { dot(by, hold.axis(i)) } else { 0.0 })
             }
+            Follows::Apart if self.is_line() => {
+                let to = plus(base, by);
+                let off = minus(to, hold.middle);
+                let on = [0, 1].map(|i| dot(off, hold.axis(i)));
+                [2.0 * self.drawing.far_from(on), 0.0, 0.0]
+            }
             Follows::Away | Follows::Apart => [long(by), 0.0, 0.0],
             Follows::Wheel | Follows::Reach | Follows::Drawn { .. } | Follows::Side => return None,
         })
@@ -1336,6 +1368,11 @@ impl Drag {
             Some(Follows::Away) => {
                 let far = |p: [f64; 2]| (p[0] - x).hypot(p[1] - y);
                 [(far(to) - far(self.start)) * camera.half_at(at), 0.0, 0.0]
+            }
+            // the hand holds the side of it
+            Some(Follows::Apart) if self.is_line() => {
+                let [now, was] = [to, self.start].map(|p| self.drawing.far_from(self.under(p)));
+                [2.0 * (now - was), 0.0, 0.0]
             }
             Some(Follows::Apart) => {
                 let [x, y] = [0, 1].map(|i| to[i] - self.start[i]);
@@ -1736,7 +1773,7 @@ impl Drag {
                 let pieces = |line: &[LinePoint]| in_pieces(line, std::f64::consts::TAU / f64::from(ROUND));
                 let points = match drawn {
                     Some(n) => {
-                        open = !self.drawing.is_closed() && n.follows != Follows::Side;
+                        open = self.is_line() || !self.drawing.is_closed() && n.follows != Follows::Side;
                         pieces(&self.drawing.points(n.follows == Follows::Drawn { free: true }))
                     }
                     None => {

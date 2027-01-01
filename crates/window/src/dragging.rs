@@ -263,7 +263,7 @@ impl Inside {
             let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
                 return self.desk.tell("Nothing is picked", true);
             };
-            (hold, objects, self.chosen.of_tool(tool.command.id))
+            (hold, objects, self.chosen.of_tool(tool.kept_as()))
         };
         let here = self.view_is_here();
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
@@ -293,7 +293,7 @@ impl Inside {
 
     /// A tool as it is when it begins, with the pointer here.
     pub(crate) fn starts(&mut self, ui: &mut Ui, tool: Arc<Tool>, hold: Hold, start: Pointer) -> Running {
-        let kept = self.chosen.of_tool(tool.command.id);
+        let kept = self.chosen.of_tool(tool.kept_as());
         self.starts_with(ui, tool, hold, start, &kept)
     }
 
@@ -712,7 +712,7 @@ impl Inside {
             Some(End::Kept(kept)) if !kept.is_empty() => {
                 let tool = run.drag.tool();
                 let id = tool.command.id;
-                let kept = PreferenceChange::Set(Kept::Tools, id.into(), Some(Value::Map(kept.clone())));
+                let kept = PreferenceChange::Set(Kept::Tools, tool.kept_as().into(), Some(Value::Map(kept.clone())));
                 // what took off a side is far larger than the part, and nothing to cut with again
                 let cutter = run.drag.asked().filter(|_| id == "draw_cut" && tool.id != "cut_side");
                 let cutter = cutter.map(|asked| self.chosen.cut_with(cutter_of(asked, 1.0)));
