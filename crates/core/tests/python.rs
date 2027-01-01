@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Desk, LineKind, Who};
+use orrastra_core::{Desk, Folders, LineKind, Start, Who};
 use orrastra_scene::{Time, Value};
 
 /// Runs a script to its end, and gives what it printed and why it failed.
@@ -61,6 +61,32 @@ fn a_script_weighs_things() {
          print(app.list_materials()[steel]['look']['principled']['roughness'], app.list_materials()[steel]['objects'])",
     );
     assert_eq!(said, "[3925, 1050, -1] It has no shape 4975\n0.1 1");
+}
+
+/// What it changed itself is in the render, and it hears why one can't be. The process that would make the picture ends at once here.
+#[test]
+fn a_script_asks_for_renders() {
+    let home = tempfile::tempdir().unwrap();
+    let folders = Folders {
+        person: home.path().join("person"),
+        local: home.path().join("local"),
+    };
+    let desk = Desk::open_in(Some(folders), Start::default(), || {});
+    let out = home.path().join("out_####.png");
+    let said = run(
+        &desk,
+        &format!(
+            "try:\n    app.render_final(frames='1-3')\nexcept Exception as e:\n    print('no' if 'camera' in str(e) else e)\n\
+             app.create_camera()\n\
+             app.render_final(frames='1-3', output={:?})\n\
+             one = app.renders()[0]\n\
+             app.pause_render(render=one['id'])\n\
+             print(len(app.renders()), one['output'])",
+            out.to_string_lossy()
+        ),
+    );
+    assert_eq!(said, format!("no\n1 {}", out.display()));
+    desk.close();
 }
 
 #[test]
