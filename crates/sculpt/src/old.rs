@@ -108,6 +108,7 @@ fn stroke(old: &Map, gauge: &Gauge) -> Result<Stroke> {
         "grain_size",
         (0.25 * number("stamp_scale", 1.0).clamp(0.004, 40.0)).into(),
     )?;
+    brush.set("connected", false.into())?;
     brush.set("cavity", number("cavity", 0.0).clamp(-1.0, 1.0).into())?;
     brush.set("ridge", number("angle", 60.0).clamp(1.0, 179.0).into())?;
     if &**does == "thickness" {
