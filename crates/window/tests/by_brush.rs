@@ -164,6 +164,84 @@ fn a_hand_sculpts_a_cube() {
 }
 
 #[test]
+fn a_sculpt_is_taken_off_as_an_object() {
+    let mut s = cube();
+    let [from, _, to] = TOP.map(|p| at(&mut s, p));
+    s.drag(from, to);
+    rest(&mut s, &[1]);
+    let places = [TOP[1], [0.0, 0.0, 0.9], [0.0, 0.45, 1.0]];
+    let raised = -far(&mut s, &places)[0];
+    s.window.desk().run("sculpt_take_off", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    let picture = s.step(vec![]);
+    let parts = &picture.shown().unwrap().parts;
+    assert_eq!(parts.all.len(), 2);
+    let new = s.now().active.clone().unwrap();
+    let of = |is_new: bool| {
+        let part = parts.all.iter().find(|p| (p.object == new) == is_new).unwrap();
+        Gauge::new(part.shape.shape().unwrap())
+    };
+    let cube = of(false);
+    assert!(
+        cube.probe().distance([0.0, 0.0, 0.5]).abs() < 1e-9,
+        "the cube is as it was"
+    );
+    let off = of(true);
+    let mut probe = off.probe();
+    // the hill is there, and neither the cube nor a skin of it
+    assert!(probe.distance([0.0, 0.0, 0.5 + 0.5 * raised]) < 0.0);
+    for p in [[0.0, 0.0, 0.4], [0.0, 0.45, 0.5], [0.5, 0.0, 0.0]] {
+        assert!(probe.distance(p) > 1e-4, "{p:?}");
+    }
+}
+
+#[test]
+fn brushes_are_as_they_were_left_after_the_next_start() {
+    let mut s = cube();
+    let set = |l: &mut Look| {
+        l.sculpts.take("Clay");
+        l.sculpts.set("strength", 0.3.into()).unwrap();
+        l.sculpts.set("pixels", 77.0.into()).unwrap();
+        l.sculpts.take("Grab");
+        l.sculpts.mirror[0] = true;
+    };
+    set(s.window.look());
+    s.step(vec![]);
+    let was = s.window.look().sculpts.clone();
+    let mut next = orrastra_window::Window::new(s.window.desk().clone());
+    let now = &next.look().sculpts;
+    assert_eq!(
+        (&**now.name(), now.size().1, now.mirror),
+        ("Grab", 77.0, [true, false, false])
+    );
+    let clay = |sculpts: &orrastra_core::Sculpts| {
+        let mut all = sculpts.clone();
+        all.take("Clay");
+        all.brush(false).write()
+    };
+    assert_eq!(clay(now), clay(&was));
+}
+
+#[test]
+fn a_click_draws_a_straight_stroke_from_the_last_one() {
+    let mut s = cube();
+    let places = [[-0.3, -0.3, 1.0], [0.3, -0.3, 1.0], [0.3, 0.3, 1.0]];
+    let [from, corner, to] = places.map(|p| at(&mut s, p));
+    s.drag(corner, from);
+    rest(&mut s, &[1]);
+    // the one before is not at rest yet when the click comes
+    s.drag(from, corner);
+    let halfway = [[0.3, 0.0, 1.0], [0.0, 0.0, 1.0]];
+    s.hold("Ctrl+Shift");
+    s.click(to);
+    s.hold("");
+    rest(&mut s, &[3]);
+    let raised = far(&mut s, &[places[1], halfway[0], places[2], halfway[1]]);
+    assert!(raised[..3].iter().all(|d| *d < -5e-3), "not along the line: {raised:?}");
+    assert!(raised[3].abs() < 1e-3, "{raised:?}");
+}
+
+#[test]
 fn a_press_beside_the_shape_turns_the_view_and_one_on_another_object_takes_that() {
     let mut s = cube();
     let was = camera(s.window.look());

@@ -45,10 +45,6 @@ pub use tree::{Tree, TreeStep};
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
 pub use written::{StepOnCard, Written};
 
-/// Another one whenever the code of this crate changes. With the same one, two shapes that are written down alike are alike, and two
-/// that are not may differ.
-pub const BUILD: &str = env!("FIELD_BUILD");
-
 /// How a step meets what the steps before it made.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Join {

@@ -12,6 +12,7 @@ use orrastra_scene::{across, unit, way};
 use orrastra_strokes::{Dab, Stroke, has_size};
 
 use crate::Below;
+use crate::apart::Apart;
 use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border};
 use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
@@ -152,9 +153,15 @@ impl Sculpting {
         let job = self.job.clone();
         let ends = press.reach.map(|p| Slot::of(p, fine).at);
         let size = Slot { fine, at: [0; 3] }.size();
+        let solid = (self.rule.does == Does::Boolean).then(|| {
+            // nothing changes farther from it than the seam
+            let seam = 4.0 * self.rule.seam * press.dab.radius / SOLID * press.longest();
+            (self.rule.solid, seam + 2.0 * crate::clay::cell(fine))
+        });
         let comes_to = |[low, high]: [I3; 2], size: f64| {
             let [middle, half] = middle(low, high, size);
-            press.comes_to(middle, half)
+            let meets = |(solid, seam)| press.solid(solid, middle) <= long(half) + seam;
+            press.comes_to(middle, half) && solid.is_none_or(meets)
         };
         let pages = ends.map(|at| at.map(|x| x.div_euclid(PAGE)));
         boxes(pages, &job, &mut |all, one| {
@@ -180,7 +187,7 @@ impl Sculpting {
             let below = &self.now.ground.below;
             Ok(below.probe().distance(middle).abs() <= near
                 || self.rule.does.levels() && press.plane.over(middle).abs() <= near
-                || self.rule.does == Does::Boolean && press.solid(self.rule.cube, middle).abs() <= near
+                || self.rule.does == Does::Boolean && press.solid(self.rule.solid, middle).abs() <= near
                 || self.now.any(fine, all))
         })
     }
@@ -408,7 +415,7 @@ impl Sculpting {
         let toward = if rule.does.levels() {
             press.plane.over(middle)
         } else if rule.does == Does::Boolean {
-            let solid = press.solid(rule.cube, middle);
+            let solid = press.solid(rule.solid, middle);
             if rule.sign > 0.0 {
                 far.min(solid)
             } else {
@@ -605,6 +612,12 @@ impl Sculpting {
         slots.dedup();
         let (now, of, pulls): (_, Arc<[Slot]>, _) = (self.now.clone(), slots.clone().into(), Arc::new(pulls));
         let rule = self.rule.clone();
+        let apart = if rule.connected {
+            let of = |press| Apart::of(&self.job, &self.began, press, rule.fine);
+            pulls.iter().map(of).collect::<Result<Vec<_>>>()?
+        } else {
+            vec![]
+        };
         let made = self.job.share(slots.len(), move |i| {
             let (slot, ground) = (of[i], &now.ground);
             let mut probe = ground.below.probe();
@@ -613,13 +626,14 @@ impl Sculpting {
                 // a look at some places says whether the surface went through here, or does now
                 let half = 0.5 * 3f64.sqrt() * slot.size();
                 let mut look = |p: P3| {
-                    let (was, is) = (probe.value(p), ground.value(&mut probe, pulled(&rule, &pulls, p)));
+                    let (from, most) = pulled(&rule, &pulls, p);
+                    let (was, is) = (probe.value(p), comes(ground, &mut probe, apart.get(most), p, from));
                     was * is <= 0.0 || was != is && was.abs().min(is.abs()) <= half
                 };
                 let corner = |i: usize| slot.corner([0, 7, 56, 63, 448, 455, 504, 511][i]);
                 let seen = look(slot.middle()) || (0..8).any(|i| look(corner(i)));
                 // the brush can reach only into the middle of a side
-                let reached = |i: usize| pulled(&rule, &pulls, slot.corner(i)) != slot.corner(i);
+                let reached = |i: usize| pulled(&rule, &pulls, slot.corner(i)).0 != slot.corner(i);
                 if !seen && (probe.value(slot.middle()).abs() > half || !(0..MANY).any(reached)) {
                     return Ok(None);
                 }
@@ -627,9 +641,9 @@ impl Sculpting {
             let (mut block, _) = Block::new(&now, slot, &mut probe, rule.does);
             for (i, now) in block.now.iter_mut().enumerate() {
                 let p = slot.corner(i);
-                let from = pulled(&rule, &pulls, p);
+                let (from, most) = pulled(&rule, &pulls, p);
                 if from != p {
-                    *now = ground.value(&mut probe, from) as f32;
+                    *now = comes(ground, &mut probe, apart.get(most), p, from) as f32;
                 }
             }
             probe.check()?;
@@ -642,16 +656,25 @@ impl Sculpting {
     }
 }
 
-/// Where that came from which was pulled here. A long pull is done in steps so short that nothing folds over itself: in each, a
+/// What is at a place where something else came by a pull.
+fn comes(ground: &Ground, probe: &mut Probe, apart: Option<&Option<Apart>>, p: P3, from: P3) -> f64 {
+    match apart {
+        Some(Some(apart)) => apart.joined(p, from, |p| ground.value(probe, p)),
+        _ => ground.value(probe, from),
+    }
+}
+
+/// Where that came from which was pulled here, and by which of them the most. A long pull is done in steps so short that nothing folds over itself: in each, a
 /// place goes along by how much of the brush reaches where it was, and the brush goes along whole.
-fn pulled(rule: &Rule, pulls: &[Press], p: P3) -> P3 {
+fn pulled(rule: &Rule, pulls: &[Press], p: P3) -> (P3, usize) {
     let mut whole = [0.0; 3];
-    let (mut most, mut sum) = (0f64, 0f64);
-    for press in pulls {
+    let (mut most, mut sum, mut which) = (0f64, 0f64, 0);
+    for (n, press) in pulls.iter().enumerate() {
         if rule.does != Does::Grab {
             let by = turned(rule, press, p);
             let far = long(by);
             whole = add(whole, scale(by, far));
+            which = if far > most { n } else { which };
             (most, sum) = (most.max(far), sum + far);
             continue;
         }
@@ -678,10 +701,12 @@ fn pulled(rule: &Rule, pulls: &[Press], p: P3) -> P3 {
         let by = sub(at, p);
         let far = long(by);
         whole = add(whole, scale(by, far));
+        which = if far > most { n } else { which };
         (most, sum) = (most.max(far), sum + far);
     }
     // where two copies meet, as much as the stronger one, in between their ways
-    if sum > 0.0 { add(p, scale(whole, 1.0 / sum)) } else { p }
+    let from = if sum > 0.0 { add(p, scale(whole, 1.0 / sum)) } else { p };
+    (from, which)
 }
 
 /// The way to where that came from which *Rotate* or *Pose* turned here. A turn keeps how far a place is from the middle of the
@@ -824,7 +849,7 @@ impl Rule {
                     .min(laid * high.abs() * press.longest())
             }
             Does::Boolean => {
-                let solid = press.solid(self.cube, p);
+                let solid = press.solid(self.solid, p);
                 let near = solid.min(f64::from(site.own.added[i]));
                 site.block.added[i] = near as f32;
                 let start = self.sign * f64::from(site.own.start[i]);
