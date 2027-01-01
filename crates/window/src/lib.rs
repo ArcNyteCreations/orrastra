@@ -1155,13 +1155,19 @@ impl Inside {
         let (surfaces, parts) = (self.surfaces.get(), self.parts.get());
         // while it plays each frame needs its rough ones first
         let finer = !ui.held(Button::Left) && !self.look.plays;
-        if surfaces.lack(&parts, finer) {
+        let lays = finer && !surfaces.lack(&parts, false) && surfaces.lacks_tiles(&parts);
+        if lays || surfaces.lack(&parts, finer) {
             let urgency = if finer { Urgency::View } else { Urgency::Hand };
             let next = (surfaces.number + 1, 0, 0);
             let bench = engine.clone();
             self.surfaces
                 .keep_up_at(urgency, &self.desk, "Surfaces", next, move |old, job| {
-                    old.more(&parts, &bench.bench(job))
+                    let bench = bench.bench(job);
+                    if lays {
+                        old.with_tiles(&parts, &bench)
+                    } else {
+                        old.more(&parts, &bench)
+                    }
                 });
         }
         if !ui.held(Button::Left) && surfaces.has_unkept() {
@@ -1201,7 +1207,7 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&scene, &views, &bench)
+                parts.plainly(&scene, &views, &surfaces, &bench)
             });
         if drags {
             self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later
