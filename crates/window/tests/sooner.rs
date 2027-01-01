@@ -136,7 +136,7 @@ fn a_dragged_number_is_seen_sooner_and_as_it_will_be() {
 }
 
 /// A shape that the card can't draw as it is showed nothing new for as long as the hand went on: each mesh came for a shape that
-/// was old by then, and was thrown away.
+/// was old by then, and was thrown away. The picture engine draws it without one, so it goes the short way too.
 #[test]
 fn a_shape_drawn_as_a_mesh_follows_a_hand_that_does_not_rest() {
     let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
@@ -163,9 +163,12 @@ fn a_shape_drawn_as_a_mesh_follows_a_hand_that_does_not_rest() {
     s.press();
     // by command: how high the top is with it
     let mut asked = vec![(s.window.desk().asked(), first)];
-    let (began, mut seen) = (Instant::now(), vec![first]);
-    while seen.len() < 6 {
-        assert!(began.elapsed().as_secs() < 60, "it stands still after {seen:?}");
+    let (began, mut seen, mut sooner) = (Instant::now(), vec![first], 0);
+    while seen.len() < 6 || sooner < 10 {
+        assert!(
+            began.elapsed().as_secs() < 60,
+            "it stands still after {seen:?}, {sooner} ahead"
+        );
         let up = asked.len() as f64 * 0.01;
         let args = [
             ("node".into(), "box".into()),
@@ -179,7 +182,9 @@ fn a_shape_drawn_as_a_mesh_follows_a_hand_that_does_not_rest() {
             drag: Some(7),
         });
         asked.push((s.window.desk().asked(), first + up));
-        let is = top(&s.step(vec![]));
+        let picture = s.step(vec![]);
+        let is = top(&picture);
+        sooner += i32::from(picture.shown().unwrap().parts.ahead == Some(s.window.desk().asked()));
         let has = s.window.answers().has;
         let least = asked.iter().rev().find(|a| a.0 <= has).expect("the first is in it").1;
         assert!(is > least - 0.005, "the clock says {least} is seen, but it is {is}");
@@ -321,4 +326,129 @@ fn what_follows_a_face_goes_with_it_in_the_same_picture() {
     s.until(|_| true);
     let (top, at, _) = stand(&mut s);
     assert!((top - sooner.0).abs() < 1e-9 && at.iter().zip(sooner.1).all(|(a, b)| (a - b).abs() < 1e-9));
+}
+
+/// An edge that goes alone makes another step of a box, with its first move. That drag went the long way from then on.
+#[test]
+fn a_step_that_becomes_another_goes_sooner_too() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    let (cube, node) = {
+        let now = s.now();
+        let node = now.scene.objects().get(&now.picked[0]).unwrap().node().unwrap().clone();
+        (now.picked[0].clone(), node)
+    };
+    for (param, value) in [("size", [1.0; 3]), ("center", [0.0; 3])] {
+        let how = [
+            ("node", Value::Text(node.clone())),
+            ("param", param.into()),
+            ("value", value.into()),
+        ];
+        desk.run("set_node_param", how);
+    }
+    let edge = format!(
+        r#"[{{"object": "{cube}", "kind": "edge", "of": [{{"shape": "{node}", "face": "+x"}}, {{"shape": "{node}", "face": "+z"}}],
+            "rest": [0.5, 0, 0.5], "at": [0.5, 0, 0.5]}}]"#
+    );
+    let edge = Value::read(&edge).unwrap();
+    s.until(|_| true);
+    s.go([5.0, 5.0]);
+    s.press();
+    let (mut up, mut sooner) = (0.0, 0);
+    let top = |picture: &Picture| {
+        let part = &picture.shown().unwrap().parts.all[0];
+        part.shape
+            .bodies
+            .iter()
+            .map(|b| b.bounds[1][2])
+            .fold(f64::MIN, f64::max)
+    };
+    while sooner < 10 {
+        assert!(
+            up < 20.0,
+            "only {sooner} pictures were ahead of the scene; {:?}",
+            desk.notice()
+        );
+        up += 0.01;
+        let args = [("parts".into(), edge.clone()), ("by".into(), [0.0, 0.0, up].into())];
+        desk.ask(Ask {
+            id: "pull".into(),
+            args: args.into_iter().collect(),
+            drag: Some(9),
+        });
+        let picture = s.step(vec![]);
+        if picture.shown().unwrap().parts.ahead == Some(desk.asked()) {
+            sooner += 1;
+            assert!((top(&picture) - 0.5 - up).abs() < 1e-3, "{} at {up}", top(&picture));
+        }
+    }
+    s.release();
+    s.until(|_| true);
+    assert!((top(&s.step(vec![])) - 0.5 - up).abs() < 1e-3);
+    assert!(*s.now().scene.nodes().get(&node).unwrap().kind != *"field_box");
+}
+
+/// Tilting makes a step that the `Viewer` draws as a mesh. While the hand went on that never came, so nothing new was seen for seconds.
+#[test]
+fn a_face_tilts_with_the_hand() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    let (cube, node) = {
+        let now = s.now();
+        let node = now.scene.objects().get(&now.picked[0]).unwrap().node().unwrap().clone();
+        (now.picked[0].clone(), node)
+    };
+    for (param, value) in [("size", [1.0; 3]), ("center", [0.0; 3])] {
+        let how = [
+            ("node", Value::Text(node.clone())),
+            ("param", param.into()),
+            ("value", value.into()),
+        ];
+        desk.run("set_node_param", how);
+    }
+    let face = format!(
+        r#"[{{"object": "{cube}", "kind": "face", "of": [{{"shape": "{node}", "face": "+z"}}], "rest": [0, 0, 0.5], "at": [0, 0, 0.5]}}]"#
+    );
+    let face = Value::read(&face).unwrap();
+    s.until(|_| true);
+    let first = s.step(vec![]);
+    let before = hole(&mut camera, &first, &s);
+    s.go([5.0, 5.0]);
+    s.press();
+    let new = Value::Text(orrastra_scene::new_id(1 << 90)); // as the tool does
+    let (mut ahead, mut last) = (0, None);
+    for i in 1..40 {
+        let args = [
+            ("parts".into(), face.clone()),
+            ("tilt_x".into(), (0.5 * f64::from(i)).into()),
+            ("new".into(), new.clone()),
+        ];
+        desk.ask(Ask {
+            id: "tilt_faces".into(),
+            args: args.into_iter().collect(),
+            drag: Some(9),
+        });
+        let picture = s.step(vec![]);
+        let is_ahead = picture.shown().unwrap().parts.ahead == Some(desk.asked());
+        ahead += i32::from(is_ahead);
+        last = is_ahead.then_some(picture);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(ahead > 20, "only {ahead} of 39 moves were seen at once"); // a busy machine may be late
+    let sooner = last.map(|last| hole(&mut camera, &last, &s));
+    s.release();
+    s.until(|_| true);
+    let picture = s.step(vec![]);
+    assert!(picture.shown().unwrap().parts.is_settled());
+    let after = hole(&mut camera, &picture, &s);
+    assert!(after != before, "nothing tilted");
+    if let Some(sooner) = sooner {
+        let off = after.iter().zip(&sooner).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+        assert!(off == 0, "{off} of {} are not the same", after.len());
+    }
 }

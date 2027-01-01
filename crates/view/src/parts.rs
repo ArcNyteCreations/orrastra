@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
+use orrastra_field::{Gauge, Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
@@ -225,6 +225,8 @@ pub struct Parts {
     pub(crate) renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+    /// Only the picture engine can draw that shape: the `Viewer` would need a mesh of it, and there is none yet.
+    pub by_steps: bool,
     /// What the picture engine gets of it for plain views.
     pub plain: Arc<Subjects>,
 }
@@ -501,7 +503,9 @@ impl Parts {
                 behind.insert(id.clone());
                 stands_at(id, before, place, origin);
                 // while a hand goes on dragging, each value it was at is shown as soon as it is ready
-                let newer = before.filter(|before| before.node == *node).and_then(|before| {
+                // what the hand had last can already be seen: the engine needs no mesh of it
+                let goes_on = |before: &&Arc<Part>| before.node == *node && !before.shape.from.same(&shape.from);
+                let newer = before.filter(goes_on).and_then(|before| {
                     let ready = surfaces.since(before.shape.number, node)?;
                     let (place, origin) = ready.stood.get(id)?.at(ready.of)?;
                     Some((before, ready, place, place.back()?, origin))
@@ -615,6 +619,7 @@ impl Parts {
             waits: waits.then_some(since),
             renders: old.renders,
             ahead: None,
+            by_steps: false,
             plain: old.plain.clone(),
         })
     }
@@ -636,11 +641,11 @@ impl Parts {
     }
 
     /// The same, but what shows this node shows what the node will make, before its scene and the results say so. None when that
-    /// can't be drawn at once; then it comes with [`Parts::of`].
+    /// can't be drawn at once; then it comes with [`Parts::of`]. See [`Parts::by_steps`] for what the `Viewer` can't draw.
     pub fn ahead(&self, node: &Name, makes: &[Data], number: u64, surfaces: &Surfaces, bench: &Bench) -> Option<Parts> {
         let from = makes.iter().find_map(source_of)?;
         let mut all = self.all.to_vec();
-        let mut new: Option<Arc<Bodies>> = None;
+        let (mut new, mut by_steps) = (None::<Arc<Bodies>>, self.ahead == Some(number) && self.by_steps);
         for part in all.iter_mut().filter(|p| p.node == *node) {
             let shape = match &new {
                 Some(shape) => shape.clone(),
@@ -649,8 +654,12 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
-                    if made.waits() || made.wrong || made.bodies.is_empty() {
+                    let mut made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
+                    if made.waits() {
+                        made = made.by_steps(&part.shape)?;
+                        by_steps = true;
+                    }
+                    if made.wrong || made.bodies.is_empty() {
                         return None;
                     }
                     new.insert(Arc::new(made)).clone()
@@ -668,12 +677,13 @@ impl Parts {
             settled: false,
             waits: None,
             ahead: Some(number),
+            by_steps,
             ..self.clone()
         })
     }
 
-    /// The same with these where a scene has them that the view will only get later. For [`Parts::ahead`]: whoever follows a shape goes in the
-    /// same picture. None when one is not drawn the way it was.
+    /// The same with these where a scene has them that the view will only get later, and of the nodes they have there. For [`Parts::ahead`],
+    /// which makes the shape of such a node: whoever follows a shape goes in the same picture. None when one is not drawn the way it was.
     pub fn standing(&self, scene: &Scene, time: Time, ids: &[Name]) -> Option<Parts> {
         let is_seen = |id: &&Name| self.places.contains_key(*id) || self.empty(id).is_some();
         let ids: Vec<Name> = ids.iter().filter(is_seen).cloned().collect();
@@ -682,8 +692,10 @@ impl Parts {
             match stand {
                 Stand::Shape(place, origin) => {
                     let part = &mut all[*self.places.get(id)? as usize];
-                    if (part.place, part.origin) != (place, origin) {
+                    let node = scene.objects().get(id)?.node()?;
+                    if (part.place, part.origin, &part.node) != (place, origin, node) {
                         *part = Arc::new(Part {
+                            node: node.clone(),
                             place,
                             back: place.back()?,
                             origin,
@@ -1052,6 +1064,20 @@ impl Bodies {
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
         let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
         surfaces.chain(self.later.then(|| self.from.clone()))
+    }
+
+    /// The same as the picture engine draws it, which needs no mesh. Until there is one the `Viewer` has that of `old`. None when the engine
+    /// has no steps for a part of it.
+    fn by_steps(self, old: &Bodies) -> Option<Bodies> {
+        let gauge = Gauge::new(self.shape()?);
+        let bounds = gauge.said();
+        let drawn = Drawn::by_steps(&gauge).filter(|_| bounds.iter().flatten().all(|x| x.is_finite()))?;
+        let bodies = old.bodies.iter().take(1).cloned();
+        Some(Bodies {
+            bodies: bodies.map(|body| Placed { bounds, ..body }).collect(),
+            drawn: OnceLock::from(drawn),
+            ..self
+        })
     }
 
     /// Some of it is not ready yet.

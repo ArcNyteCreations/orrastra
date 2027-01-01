@@ -72,6 +72,8 @@ struct Held {
     shown: Vec<(Name, Ahead)>,
     /// What goes along with a part of it, and with that.
     along: HashSet<Name>,
+    /// Those, and the objects that show a step which the drag makes: the view may still have them of the step before.
+    stands: Vec<Name>,
     /// A shape came that takes longer.
     ended: AtomicBool,
     /// The drag makes something else by now: a cut that became a slice has a piece. Then a new way is looked for.
@@ -259,21 +261,21 @@ impl Held {
         }
         let from = &from.scene;
         let changed = new.differs(from);
-        let makes: Vec<_> = changed
-            .iter()
-            .filter(|n| from.nodes().get(n).is_none())
-            .cloned()
-            .collect();
+        // one that became another type is a new one too: a box that is pulled by one corner
+        let kind = |scene: &Scene, n: &Name| scene.nodes().get(n).map(|n| n.kind.clone());
+        let is_made = |n: &&Name| kind(from, n) != kind(&new, n) && kind(&new, n).is_some();
+        let makes: Vec<_> = changed.iter().filter(is_made).cloned().collect();
         let (node, base) = if !makes.is_empty() {
-            // a new step: from now on only its settings change, and what else is new hangs on it. Until the view has all, it comes the
-            // long way
+            // a new step: from now on only its settings change, and what else is new hangs on it. Until the view has all objects, it comes
+            // the long way
             let goes_in = |node: &Name| new.wires_in(node).any(|w| makes.contains(&w.from));
             let mut first = makes.iter().filter(|n| !goes_in(n));
             let (Some(node), None) = (first.next(), first.next()) else {
                 return Ready::Never;
             };
-            let has = |node: &Name| parts.all.iter().any(|p| p.node == *node);
-            if !makes.iter().all(|n| new.objects_of(n).next().is_none() || has(n)) {
+            let [objects, ..] = new.differs_beside(from);
+            let is_there = |id: &Name| from.objects().get(id).is_some() || parts.places.contains_key(id);
+            if !objects.iter().all(is_there) {
                 return Ready::NotYet;
             }
             (node.clone(), new)
@@ -306,6 +308,11 @@ impl Held {
         if along.len() > ALONG || !along.is_empty() && from.nodes_of_objects().any(reads) {
             return Ready::Never;
         }
+        let mut stands: Vec<Name> = along.iter().cloned().collect();
+        if !makes.is_empty() {
+            let of_it = shown.iter().flat_map(|node| from.objects_of(node));
+            stands.extend(of_it.filter(|id| !along.contains(*id)).cloned());
+        }
         let ways = shown.into_iter().map(|of| {
             let way = engine.ahead(from, time, &node, &of)?;
             Some((of, way))
@@ -319,6 +326,7 @@ impl Held {
             node,
             shown,
             along,
+            stands,
             time,
             ended: AtomicBool::new(false),
             other: AtomicBool::new(false),
@@ -376,6 +384,9 @@ impl Held {
             return None;
         }
         let (old, now) = (self.base.nodes().get(&self.node)?, new.nodes().get(&self.node)?);
+        if old.kind != now.kind {
+            return None;
+        }
         let settings = &self.base.kind(old)?.settings;
         let mut change = Map::default();
         for s in settings.iter() {
@@ -416,10 +427,9 @@ impl Short {
             held.other.store(true, Ordering::Release);
             return None;
         };
-        let along: Vec<Name> = held.along.iter().cloned().collect();
-        let stand = match along.is_empty() {
+        let stand = match held.stands.is_empty() {
             true => Some(old.clone()),
-            false => old.standing(&scene, held.time, &along),
+            false => old.standing(&scene, held.time, &held.stands),
         };
         let made = stand.and_then(|stand| {
             held.shown.iter().try_fold(stand, |parts, (node, ahead)| {
@@ -428,5 +438,12 @@ impl Short {
         });
         held.ended.fetch_or(made.is_none(), Ordering::AcqRel);
         made
+    }
+
+    /// The `Viewer` has to draw what it can't without a mesh, so from now on all comes the long way.
+    pub fn ends(&self) {
+        if let Some(Ready::Yes(held)) = self.ready.get() {
+            held.ended.store(true, Ordering::Release);
+        }
     }
 }

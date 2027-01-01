@@ -51,15 +51,23 @@ impl Form {
 
     /// What is drawn of a shape, each with all its places in the shape's space. What the card has no steps for is left out:
     /// [`Written::all`] says why.
-    pub fn all_of(shape: &Arc<Shape>) -> Vec<(Arc<Form>, Vec<Rows>)> {
-        let (all, _) = Written::all(&Gauge::new(shape));
+    pub fn all_of(shape: &Arc<Shape>) -> Forms {
+        Form::all_in(&Gauge::new(shape)).0
+    }
+
+    /// The same, and whether nothing is left out.
+    pub fn all_in(gauge: &Gauge) -> (Forms, bool) {
+        let (all, left_out) = Written::all(gauge);
         let form = |(written, spots): (Written, Vec<Spot>)| {
             let places = spots.iter().map(|spot| written.place(spot)).collect();
             (Arc::new(Form::recipe(written)), places)
         };
-        all.into_iter().map(form).collect()
+        (all.into_iter().map(form).collect(), left_out.is_empty())
     }
 }
+
+/// Forms, each with all its places.
+pub type Forms = Vec<(Arc<Form>, Vec<Rows>)>;
 
 /// A form in its place.
 #[derive(Clone, Copy, Debug, PartialEq)]

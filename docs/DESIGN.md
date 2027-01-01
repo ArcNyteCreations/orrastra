@@ -833,7 +833,8 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **A dragged number is seen before the scene has it** (`window/sooner.rs`). The desk keeps what is dragged now (`core::Dragged`): the newest command and the state the drag began with. A job runs the command on a copy of that state. When it changes one node,
   and all from there to the view is quick, the job makes an `Ahead` for each shape the view shows of it, at most four. From then on each move goes straight to the view (`Parts::ahead`), and the scene, the results and the journal follow. When the hand rests for 0.1 s or lets go, the view
   goes back to what the results say, as soon as they are there; the shape is the same, so nothing jumps. What goes along with a part of such a shape, its own origin too, goes in the same picture (`Scene::followers_of`, `Parts::standing`): its place comes from the scene the command leaves on that copy. Where another
-  shape is made of one of them as it stands, all goes the long way. The long way stays for all else: a node on show in the editor, playing, shapes that are drawn as a mesh, moved objects.
+  shape is made of one of them as it stands, all goes the long way. A step that the drag makes, or that it turns into another type, is shown from its first move on, before the view has it. A shape the
+  `Viewer` draws as a mesh goes too, as long as the picture engine draws every plain view and has steps for all of it (`Parts::by_steps`); the mesh comes when the hand rests. The long way stays for all else: a node on show in the editor, playing, moved objects.
 - **What only tells about a shape waits for the hand**: weight, statistics, checks, slow marks and the fine surface ask `hand_works`
   (`window/sooner.rs`). With the mouse they wait until the button is let go, with a key (E, I, R hold no button) until the hand rests for
   0.3 s.

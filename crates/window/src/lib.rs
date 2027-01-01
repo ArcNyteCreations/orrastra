@@ -1273,11 +1273,15 @@ impl Inside {
         self.parts
             .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
                 let (results, bench) = (engine.results("view"), engine.bench(job));
-                let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
-                let parts = match ahead {
-                    Some(parts) => parts,
-                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
-                };
+                let ahead = |short: &sooner::Short| short.parts(old, shown, &results, &surfaces, &bench);
+                if let Some((short, parts)) = short.as_ref().and_then(|short| Some((short, ahead(short)?))) {
+                    let parts = parts.plainly(&scene, &views, &surfaces, &bench)?;
+                    if !parts.by_steps || parts.plain.has_all(&views) {
+                        return Ok(parts);
+                    }
+                    short.ends();
+                }
+                let parts = Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?;
                 parts.plainly(&scene, &views, &surfaces, &bench)
             });
         if drags {
