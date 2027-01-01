@@ -192,12 +192,17 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         let mut numbers = first;
         let is_line = shape == "line";
         if id == "cut_slot" {
-            numbers.push(number("band", Follows::Apart, 0.0, None));
+            numbers.push(number("band", Follows::Apart, 0.0, Some("I")));
         }
         // what lies on one side of a line goes all the way
         if id != "cut_side" {
             numbers.extend([
-                number("depth", Follows::In, 0.02, (id == "cut_again").then_some("D")),
+                number(
+                    "depth",
+                    Follows::In,
+                    0.02,
+                    (is_line || id == "cut_again").then_some("D"),
+                ),
                 number("floor", Follows::Away, 0.0, Some("F")),
                 number("turn", Follows::Around(2), 0.0, Some("R")),
                 number("band", Follows::Away, 0.0, Some("I")),
@@ -207,8 +212,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             ]);
         }
         if id == "cut_slot" {
-            let has_key = |n: &Number| n.input != "band" || n.key.is_none();
-            numbers.retain(has_key);
+            numbers.retain(|n| n.input != "band" || n.follows == Follows::Apart);
         }
         numbers.extend([
             number("bevel", Follows::Away, 0.0, Some("B")),
@@ -231,12 +235,13 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         let mut first = vec![];
         if is_line {
             keeps.extend(["ends", "profile", "follow"]);
-            // a slot begins as wide as it is drawn
-            keeps.retain(|name| id != "cut_slot" || *name != "band");
             keeps.retain(|name| *name != "band_side");
         }
         if id == "cut_path" {
             first = vec![("band", 0.004.into()), ("depth", 0.002.into()), ("follow", true.into())];
+        }
+        if id == "cut_slot" {
+            first = vec![("band", 0.01.into()), ("depth", 0.01.into())];
         }
         if shape == "ngon" || id == "cut_again" {
             numbers.push(number("sides", Follows::Wheel, 6.0, None));

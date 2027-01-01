@@ -889,7 +889,9 @@ A *final* is one render into files, of a still or an animation. The window's sid
   surface lies deeper by what its profile says, and its depth is counted straight into the part at every place. So it goes over edges and round walls by
   itself. The part before the line is what counts: lines one after another with the same numbers sink once, not twice, where they cross. How far up and
   down it looks for the surface is worked out from the part: half of what lies below the plane it was drawn on, all of it with *Round the Whole Part*.
-- **A line remembers its own numbers** (`Tool::kept_as`), apart from the other cuts: a panel line is thin whatever was cut before it.
+- **A line remembers its own numbers** (`Tool::kept_as`), apart from the other cuts: a panel line is thin whatever was cut before it, and the hand never changes them: a line is done with its last point, and its depth goes
+  with the hand only after its key.
+- **A face goes on under its panel lines.** What runs along its edges, or cuts with its outline, goes by the shape without them (`without_lines`, core/src/picks.rs), so lines that cross don't take it apart.
 - **Hardware is one step by the standards** (`hardware`, `nodes/shapes/hardware.rs`; vents, panels and handles in `plates.rs`): a hole, a screw with its hole, a rivet, a vent, a panel or a handle, at one or more places of one face. It is named by a size, M1.6 to M24 or #4 to 3/4 inch, and heads, sinks,
   clearance and tapped holes come from the tables in `sizes.rs` (ISO 273, 4762, 7380, 10642, 4017; the inch sizes by ASME); *own* scales the nearest one. So a new size changes the screw and its hole together. `put_hardware` drops one, `hardware_along_edges` a row beside the edges of the picked faces.
 - **Hardware is a tool like the cuts** (`hardware` and `plate` in `crates/tools`): a screw is one click, and the wheel goes through the sizes while it is held; a vent, a panel or a handle fills the box that is drawn.

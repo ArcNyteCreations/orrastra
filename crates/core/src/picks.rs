@@ -9,7 +9,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_field::{FaceOutline, Handle, HandleKind, Net, NetMaker, Reached, Shape, Tree, Twin};
+use orrastra_field::outline::is_lifted;
+use orrastra_field::{
+    Contour, FaceOutline, Handle, HandleKind, Net, NetMaker, Operation, Reached, Shape, ShapeKind, Tree, Twin,
+};
 use orrastra_jobs::Job;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Matrix, Name, V3, Value, minus};
@@ -24,6 +27,7 @@ pub struct Known {
     shared: HashMap<Handle, Vec<u32>>,
     /// Edges that go on in each other without a point between them, as over the middle of a mirror.
     goes_on: HashMap<u32, Vec<u32>>,
+    shape: Option<Arc<Shape>>,
 }
 
 impl Known {
@@ -50,7 +54,20 @@ impl Known {
             net,
             shared,
             goes_on,
+            shape: None,
         }
+    }
+
+    /// The same face before panel lines were cut into it. `all`: also those that are cut straight in. None where there are none.
+    fn without_lines(&self, face: u32, all: bool) -> Option<(Net, u32)> {
+        let bare = without_lines(self.shape.as_ref()?, all)?;
+        let make = NetMaker::new(&Arc::new(Twin::new(&bare)));
+        let net = make.join((0..make.many()).map(|i| make.piece(i)).collect());
+        let was = &self.net.faces[face as usize].is;
+        let same = net.faces.iter().enumerate().filter(|(_, f)| f.is.handle == was.handle);
+        let far = |f: &orrastra_field::NetFace| long(minus(f.is.at, was.at));
+        let (i, _) = same.min_by(|a, b| far(a.1).total_cmp(&far(b.1)))?;
+        Some((net, i as u32))
     }
 
     /// Which part of those with one name is meant at a place: the nearest, as its number. 0 when there is only one.
@@ -78,6 +95,51 @@ impl Known {
             }
         };
         long(minus(at, p))
+    }
+}
+
+/// The shape without its panel lines. None when it has none.
+fn without_lines(shape: &Arc<Shape>, all: bool) -> Option<Arc<Shape>> {
+    let less = |of: &Arc<Shape>| without_lines(of, all);
+    let sunk = |of: &Shape| matches!(&of.kind, ShapeKind::Joined { seam, .. } if seam.kind.sinks());
+    let kind = match &shape.kind {
+        ShapeKind::Joined { a, b, how, seam } => {
+            // lines that cross others are laid over the shape as it was before them
+            let laid = *how == Operation::Intersect && b.iter().all(|b| sunk(b));
+            let cut = all && *how == Operation::Subtract && b.iter().all(is_line);
+            if sunk(shape) || laid || cut {
+                return Some(less(a).unwrap_or_else(|| a.clone()));
+            }
+            let (new_a, new_b): (_, Vec<_>) = (less(a), b.iter().map(less).collect());
+            if new_a.is_none() && new_b.iter().all(Option::is_none) {
+                return None;
+            }
+            let b = b.iter().zip(new_b).map(|(b, new)| new.unwrap_or_else(|| b.clone()));
+            ShapeKind::Joined {
+                a: new_a.unwrap_or_else(|| a.clone()),
+                b: b.collect(),
+                how: *how,
+                seam: *seam,
+            }
+        }
+        ShapeKind::Placed(spot, of) => ShapeKind::Placed(*spot, less(of)?),
+        ShapeKind::Changed { of, change } => ShapeKind::Changed {
+            of: less(of)?,
+            change: change.clone(),
+        },
+        _ => return None,
+    };
+    Some(Shape::new(kind, &shape.by))
+}
+
+/// Whether it is what cuts a line with two ends.
+fn is_line(shape: &Arc<Shape>) -> bool {
+    match &shape.kind {
+        ShapeKind::Pulled(of) => {
+            of.wall > 0.0 && matches!(&of.outline, Contour::Drawn(line) if line.iter().any(|p| is_lifted(p[2])))
+        }
+        ShapeKind::Placed(_, of) | ShapeKind::Changed { of, .. } | ShapeKind::Joined { a: of, .. } => is_line(of),
+        _ => false,
     }
 }
 
@@ -158,7 +220,15 @@ impl Nets {
         }
         let twin = Arc::new(Twin::new(shape));
         let net = make(NetMaker::new(&twin))?;
-        let known = slot.get_or_init(|| Arc::new(Known::new(twin, net))).clone();
+        let known = slot
+            .get_or_init(|| {
+                let shape = Some(shape.clone());
+                Arc::new(Known {
+                    shape,
+                    ..Known::new(twin, net)
+                })
+            })
+            .clone();
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut parts, mut first) = (0, true);
         all.retain(|(_, slot)| {
@@ -367,8 +437,13 @@ impl Among {
             net.faces[face.i as usize].flat,
             "This face is round. Only flat faces have an outline to cut with"
         );
-        net.outline(face.i, 1e-6, |p| place.point(p))
-            .filter(|o| !o.lines.is_empty())
+        let outline = |net: &Net, i| net.outline(i, 1e-6, |p| place.point(p)).filter(|o| !o.lines.is_empty());
+        // a face goes on under its panel lines
+        let known = &self.bodies[face.body].known;
+        let bare = |all| known.without_lines(face.i, all).and_then(|(net, i)| outline(&net, i));
+        bare(false)
+            .or_else(|| outline(net, face.i))
+            .or_else(|| bare(true))
             .ok_or_else(|| anyhow!("The line around this face is not closed, so there is nothing to cut with"))
     }
 

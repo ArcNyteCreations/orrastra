@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use orrastra_core::{Args, Camera, Target, Targets, cutter_says};
+use orrastra_core::{Args, Camera, Target, Targets, cutter_says, way_of};
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Scene, Turn, Units, V3, Value, flipped, minus, neat, turned, unit};
@@ -629,7 +629,7 @@ impl Inside {
                 "Click: where it ends   A: arc   Shift: straight   Ctrl: snap   Escape: leave it".into()
             }
             Some(Follows::Drawn { free: false }) if drag.is_line() => {
-                "Click: next point   Last point, Enter: end it   First point: close it   A: arc   Shift: straight   Ctrl: snap   \
+                "Click: next point   Last point, Enter: end it   First point: close it   I: width   D: depth   A: arc   Shift: straight   Ctrl: snap   \
                  Backspace: point back   Escape: leave it"
                     .into()
             }
@@ -733,11 +733,19 @@ impl Inside {
             if value.is_empty() || value == usual {
                 String::new()
             } else {
-                let (first, rest) = value.split_at(1);
-                first.to_uppercase() + rest + "   "
+                capital(value) + "   "
             }
         };
-        let how = word("mode") + &word("until");
+        let number = |input: &str| {
+            let number = drag.asked().and_then(|a| a.get(input)?.number());
+            number.unwrap_or_default()
+        };
+        let text = |input: &str| drag.asked().and_then(|a| a.text(input)).map_or("", |t| t);
+        // pulled out of the face a cut puts something on
+        let how = match way_of(text("mode"), text("until"), number("depth")) {
+            way if way == text("mode") => word("mode"),
+            way => capital(way) + "   ",
+        } + &word("until");
         [format!("{}   {how}{numbers}", name(id)).trim_end().to_owned(), keys]
     }
 }
@@ -765,4 +773,9 @@ fn wheel(id: &str) -> &'static str {
 
 fn name(id: &str) -> &'static str {
     orrastra_core::command(&format!("tool_{id}")).map_or("Cut", |c| c.name)
+}
+
+fn capital(word: &str) -> String {
+    let (first, rest) = word.split_at(word.len().min(1));
+    first.to_uppercase() + rest
 }

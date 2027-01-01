@@ -827,30 +827,43 @@ fn lines_and_slots_are_drawn() {
     }
     photo(&mut s, &mut camera, "line-drawn");
     s.key("Return");
-    let deep = at(&mut s, [0.2, -0.1, 0.98]);
-    s.go(deep);
-    s.until(|_| true);
-    s.key("Return");
     s.until(|n| n.nodes.len() == 1);
     let line = cuts(&s).remove(0);
+    assert_eq!(
+        line.setting("depth").and_then(Value::number),
+        Some(0.002),
+        "the hand doesn't change it"
+    );
     assert_eq!(line.setting("shape").and_then(Value::text), Some("line"));
     assert_eq!(line.setting("follow"), Some(&true.into()));
     photo(&mut s, &mut camera, "line-cut");
 
     run(&mut s, "tool_cut_slot");
-    for p in [[-0.1, 0.1, 1.0], [0.3, 0.1, 1.0], [0.3, 0.16, 1.0]] {
+    for p in [[-0.1, 0.1, 1.0], [0.3, 0.1, 1.0]] {
         let p = at(&mut s, p);
         s.go(p);
         s.until(|_| true);
         s.click(p);
     }
-    let deep = at(&mut s, [0.3, 0.16, 0.9]);
-    s.go(deep);
-    s.until(|_| true);
-    photo(&mut s, &mut camera, "slot-of-two-clicks");
-    s.click(deep);
     s.until(|n| n.scene.nodes().len() == 3 && n.nodes.len() == 1);
+    photo(&mut s, &mut camera, "slot-of-two-clicks");
     s.key("Escape");
+
+    // two lines that cross cut the face up, and a line along its edges goes round it all the same
+    for (across, follow) in [(0.3, true), (-0.3, true), (0.2, false)] {
+        let points = format!("[[-0.3, {across}], [0.3, {}]]", -across);
+        let line = [
+            ("shape", Value::from("line")),
+            ("points", points.as_str().into()),
+            ("location", [0.5, 0.0, 0.0].into()),
+            ("rotation", [90.0, 0.0, 90.0].into()),
+            ("band", 0.01.into()),
+            ("depth", 0.01.into()),
+            ("follow", follow.into()),
+        ];
+        s.window.desk().run("draw_cut", line);
+    }
+    s.until(|n| n.scene.nodes().len() == 6);
 
     let now = s.now();
     let (object, box_) = (
@@ -866,7 +879,7 @@ fn lines_and_slots_are_drawn() {
     s.window
         .desk()
         .run("line_inside_face", [("inset", 0.1.into()), ("width", 0.02.into())]);
-    s.until(|n| n.scene.nodes().len() == 4);
+    s.until(|n| n.scene.nodes().len() == 7);
     photo(&mut s, &mut camera, "line-inside-a-face");
     let all = cuts(&s);
     let text = |n: &Node| n.setting("points").and_then(Value::text).unwrap_or_default().to_owned();

@@ -632,12 +632,17 @@ impl Drag {
                     self.foot = along(along(self.hold.middle, self.hold.axis(0), x), self.hold.axis(1), y);
                 }
                 let next = self.next_by_hand(self.at + 1);
+                let is_drawn = self.is_line() && self.draws();
                 let done = self.numbers(self.at);
                 self.go_on();
                 self.moved[self.at].done = Some(done);
                 (self.at, self.snap, self.base) = (next, None, None);
                 self.added.clear();
                 self.grip = grip(camera, self.hold.middle, self.last.at);
+                if is_drawn && next >= self.moved.len() {
+                    // as wide and as deep as it says: the hand has nothing more to give
+                    return self.take(Input::Keep, camera);
+                }
             }
             Input::Hand(i) => {
                 if self.tool.numbers.get(i).is_none_or(|n| n.key.is_none()) {
@@ -1318,7 +1323,7 @@ impl Drag {
         let line = |at: V3, axis: V3| {
             // from where the number has brought it: there the hand holds it
             let from = along(at, axis, self.moved[self.at].before[0]);
-            [camera.moved_along(from, axis, self.start, to), 0.0, 0.0]
+            [camera.pulled_along(from, axis, self.start, to), 0.0, 0.0]
         };
         let [x, y, _] = camera.place(at);
         let turned = |about: V3| {

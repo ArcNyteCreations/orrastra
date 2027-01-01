@@ -244,19 +244,21 @@ fn a_cut_is_where_the_hand_drew_it() {
     assert!(near, "{found:?}");
 
     // a line has two ends, and begins as thin as a panel line; its own first point makes it go round
-    let mut path = hand("cut_path", &kept);
+    let mut path = hand("cut_path", &Map::default());
     path.to([0.5, 0.0, 0.0]);
     same(&points(&path), &[[0.0, 0.0], [0.5, 0.0]]);
     path.has("band", &[0.004]);
     path.does(Input::Next);
+    path.key("L");
     path.to([0.5, 0.4, 0.0]);
     path.does(Input::Next);
     let mut round = path.drag.clone();
-    path.does(Input::Next);
+    assert!(
+        path.does(Input::Next).end.is_some(),
+        "it is as deep as it says, not as the hand goes on"
+    );
     same(&points(&path), &[[0.0, 0.0], [0.5, 0.0], [0.5, 0.4]]);
-    assert!(path.drag.is_last() && !path.drag.draws(), "the depth is next");
-    path.key("L");
-    assert!(path.does(Input::Next).end.is_some());
+    path.has("depth", &[0.002]);
     assert_eq!(
         path.asked.as_ref().unwrap().args.0.text("profile").map(|p| &**p),
         Some("v")
@@ -266,14 +268,13 @@ fn a_cut_is_where_the_hand_drew_it() {
     let asked = told.ask.expect("it goes round").args.0.text("points").unwrap().clone();
     let all = Value::read(&asked).unwrap().outline().unwrap();
     assert!(all[0].len() == 4 && all[0][0].at == all[0][3].at, "{asked}");
-    // a slot has two clicks, and then as wide as the hand goes
-    let mut slot = hand("cut_slot", &kept);
+    // a slot has two clicks, and is as wide and as deep as the last one
+    let mut slot = hand("cut_slot", &Map::default());
     slot.to([0.4, 0.0, 0.0]);
-    slot.does(Input::Next);
+    assert!(slot.does(Input::Next).end.is_some());
     same(&points(&slot), &[[0.0, 0.0], [0.4, 0.0]]);
-    assert!(!slot.drag.is_last());
-    slot.to([0.4, 0.1, 0.0]);
-    slot.has("band", &[0.2]); // the hand holds its side
+    slot.has("band", &[0.01]);
+    slot.has("depth", &[0.01]);
 
     // in one go: a square drawn with a hand that is not quite straight becomes four sides
     let mut free = hand("cut_lasso", &kept);

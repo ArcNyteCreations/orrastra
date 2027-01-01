@@ -609,8 +609,10 @@ impl Inside {
             });
             let Some((number, _)) = nonsense.filter(|_| !run.pressed) else {
                 if ends && run.drag.draws_points() {
-                    self.told(&mut run, Input::Keep, &camera); // closes it
-                    self.drag = Some(run);
+                    // closes it, and a line is done then
+                    if !self.told(&mut run, Input::Keep, &camera) {
+                        self.drag = Some(run);
+                    }
                     return ui.again(0.0);
                 }
                 if ends || run.drag.is_last() {
