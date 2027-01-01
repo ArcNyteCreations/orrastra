@@ -754,6 +754,29 @@ fn a_side_is_laid_on_another() {
         let now = length(minus(corners(&edit.state, "Lid")[0], corners(&edit.state, "Box")[0]));
         assert!((now - lid).abs() < 1e-9);
     }
+    // both look the same way, but for what rounding or a click leaves: half round, about an edge, so what was in line stays in line
+    for off in [0.0, 1e-12, 1e-9, 1e-5] {
+        let mut edit = Edit::new(State::default());
+        for (name, x) in [("Shelf", 0.0), ("Box", 7.0)] {
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "rename", args([("label", name.into())]));
+            go(&mut edit, "rotate", args([("by", [12.0, 20.0, 35.0].into())]));
+            go(&mut edit, "move", args([("by", [x, 1.0, 2.0].into())]));
+        }
+        let (its, mut mine) = (side(&edit, "Shelf"), side(&edit, "Box"));
+        mine[1][1] += off;
+        let input = args([
+            ("objects", "Box".into()),
+            ("my_side", nine(mine)),
+            ("its_side", nine(its)),
+        ]);
+        go(&mut edit, "lay_on", input);
+        let now = side(&edit, "Box");
+        assert!(length(minus(now[0], its[0])) < 1e-9);
+        let tilt = length(orrastra_scene::across(now[1], its[1])) / length(now[1]) / length(its[1]);
+        assert!(tilt < 1.1 * off + 1e-10, "{off}: {tilt}");
+        assert!(angle(now[2], its[2]).abs() > 1.0 - 1e-9, "{off}: {now:?}");
+    }
 }
 
 /// A constraint is turned off and the object stays where that had it; turned on again it is ruled by it as before.

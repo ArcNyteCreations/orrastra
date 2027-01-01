@@ -3,7 +3,8 @@
 
 use anyhow::{Result, anyhow};
 use orrastra_scene::{
-    Kind, Range, STILL, Setting, Turn, V3, Value, across, after, dot, flipped, minus, plus, standing, turned, unit,
+    Kind, Range, STILL, Setting, Turn, V3, Value, across, after, dot, flipped, minus, onto, plus, standing, turned,
+    unit,
 };
 
 use super::places::{Numbers, say_held, tops, turn_by};
@@ -83,9 +84,9 @@ fn lay_on(edit: &mut Edit, args: &Args) -> Result<()> {
     let to = if args.is("flush") { its.1 } else { its.1.map(|x| -x) };
     let turn = match (args.is("keep_turn"), args.is("edges")) {
         (true, _) => STILL,
-        (_, false) => least(mine.1, to),
+        (_, false) => least(mine.1, to, mine.2),
         (_, true) => {
-            let least = least(mine.1, to);
+            let least = least(mine.1, to, mine.2);
             let edge = |way: V3| standing(to, Some(way)).map(|t| t.map(|row| row[0]));
             let now = edge(orrastra_scene::way(&least, mine.2));
             let spin = match (now, edge(its.2)) {
@@ -121,17 +122,14 @@ fn about(axis: V3, angle: f64) -> Turn {
     after(&stands, &after(&spin, &flipped(&stands)))
 }
 
-/// The smallest turn that takes one way to another.
-fn least(from: V3, to: V3) -> Turn {
-    let axis = across(from, to);
-    let angle = axis.iter().map(|x| x * x).sum::<f64>().sqrt().atan2(dot(from, to));
-    match unit(axis) {
-        Some(axis) => about(axis, angle),
-        None if dot(from, to) > 0.0 => STILL,
-        // half round, about whatever lies across: upright things stay upright then where they can
-        None => {
-            let over = standing(from, None).unwrap_or(STILL);
-            about(over.map(|row| row[0]), std::f64::consts::PI)
-        }
+/// The smallest turn that takes one way to another. Half round there is none that is smallest: then it goes about the edge of the
+/// side, so that what stood in line with something stays in line.
+fn least(from: V3, to: V3, edge: V3) -> Turn {
+    if dot(from, to) > -1.0 + 1e-6 {
+        return onto(from, to);
     }
+    let over = standing(from, Some(edge)).unwrap_or(STILL);
+    let half = about(over.map(|row| row[0]), std::f64::consts::PI);
+    // and the little that is left
+    after(&onto(from.map(|x| -x), to), &half)
 }

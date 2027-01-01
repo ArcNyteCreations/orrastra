@@ -3,7 +3,7 @@
 
 mod stage;
 
-use orrastra_core::{Script, State};
+use orrastra_core::{Aim, Script, State};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, Scene, V3, Value, minus};
 use orrastra_ui::{Button, Event, Rect, rect};
@@ -677,7 +677,7 @@ fn an_origin_goes_where_a_click_says() {
             s.window.desk().run("select_none", []);
             s.until(|n| n.picked.is_empty());
         }
-        s.window.look().aim = Some(orrastra_core::Aim::Origin);
+        s.window.look().aim = Some(Aim::Origin);
         let on = over(&mut s, middle);
         photo(&mut s, &mut camera, "origin-click");
         s.click(on);
@@ -689,33 +689,53 @@ fn an_origin_goes_where_a_click_says() {
     }
 }
 
-/// Two clicks: the top of the small cube, then the top of the plate, and it lies there upside down.
+/// Two clicks: the top of the small cube, then the top of the plate, and it lies there upside down, also when it was moved between them.
+/// A click beside everything asks again, and what goes along with it is no place to lie on.
 #[test]
 fn a_face_is_laid_on_another_by_two_clicks() {
     let mut s = Stage::new();
     two(&mut s);
-    let top = |s: &Stage, label: &str| -> [V3; 2] {
+    let top = |s: &Stage, label: &str| -> [V3; 3] {
         let [a, b] = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]].map(|c| corner(s, label, c));
-        let below = corner(s, label, [1.0, 1.0, -1.0]);
-        [
-            std::array::from_fn(|i| 0.5 * (a[i] + b[i])),
-            orrastra_scene::unit(minus(a, below)).unwrap(),
-        ]
+        let [below, beside] = [[1.0, 1.0, -1.0], [-1.0, 1.0, 1.0]].map(|c| corner(s, label, c));
+        let way = |from| orrastra_scene::unit(minus(a, from)).unwrap();
+        [std::array::from_fn(|i| 0.5 * (a[i] + b[i])), way(below), way(beside)]
     };
-    s.window.look().aim = Some(orrastra_core::Aim::Side);
-    let [small, plate] = ["Cube.001", "Cube"].map(|label| top(&s, label));
-    let on = over(&mut s, small[0]);
     let mut camera = Camera::new(&s);
-    photo(&mut s, &mut camera, "face-first");
-    s.click(on);
-    let began = std::time::Instant::now();
-    while s.window.look().aim != Some(orrastra_core::Aim::OtherSide) {
+    let click = |s: &mut Stage, p: V3, then: Option<Aim>| {
+        let on = over(s, p);
+        s.click(on);
+        let began = std::time::Instant::now();
         s.step(vec![]);
-        assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.look().aim);
-    }
-    let on = over(&mut s, plate[0]);
+        for _ in 0..40 {
+            s.step(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        while s.window.look().aim != then {
+            s.step(vec![]);
+            assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.look().aim);
+        }
+    };
+    s.window.look().aim = Some(Aim::Side);
+    click(&mut s, [0.0, 0.0, 2.2], Some(Aim::Side));
+    let [small, plate] = ["Cube.001", "Cube"].map(|label| top(&s, label));
+    click(&mut s, small[0], Some(Aim::OtherSide));
+
+    // onto what hangs on it nothing is laid
+    let desk = s.window.desk().clone();
+    desk.run("parent", [("objects", "Cube".into()), ("to", "Cube.001".into())]);
+    s.until(|_| true);
+    click(&mut s, plate[0], Some(Aim::OtherSide));
+    assert_eq!(top(&s, "Cube.001"), small);
+    assert!(desk.messages().iter().any(|m| m.text.contains("goes along with")));
+    desk.run("undo", []);
+    desk.run("select", [("objects", "Cube.001".into())]);
+    // turned as the plate is, so their edges are in line and stay so
+    desk.run("move", [("by", [0.0, -0.4, 1.0].into())]);
+    desk.run("rotate", [("by", [0.0, -14.0, 25.0].into())]);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "rotate"));
     photo(&mut s, &mut camera, "face-second");
-    s.click(on);
+    click(&mut s, plate[0], None);
     s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "lay_on"));
     photo(&mut s, &mut camera, "face-to-face");
     let now = top(&s, "Cube.001");
@@ -723,6 +743,11 @@ fn a_face_is_laid_on_another_by_two_clicks() {
     assert!(
         far(now[1], plate[1].map(|x| -x)) < 1e-7,
         "{now:?} doesn't face {plate:?}"
+    );
+    let along = orrastra_scene::dot(now[2], plate[2]).abs();
+    assert!(
+        along < 1e-6 || along > 1.0 - 1e-6,
+        "{now:?} is turned against {plate:?}"
     );
 }
 

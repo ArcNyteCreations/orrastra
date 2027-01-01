@@ -91,19 +91,21 @@ pub(super) fn list() -> Vec<Command> {
             vec![switch(
                 "stay",
                 "Stay",
-                "The object stays where the constraint had it: that place becomes its own",
+                "When it is turned off, the object stays where the constraint had it: that place becomes its own",
             )],
             |e, a| {
-                let id = a.is("stay").then(|| whose(e, a)).transpose()?;
-                let was = id.as_ref().map(|id| e.frame_of(id));
+                let id = whose(e, a)?;
+                let was = e.frame_of(&id);
+                let mut stays = a.is("stay");
                 change_all(e, a, |all, at| {
                     let muted = all[at].muted();
+                    stays &= !muted;
                     match muted {
                         true => drop(all[at].0.take("mute")),
                         false => all[at].0.set("mute", true.into()),
                     }
                 })?;
-                if let (Some(id), Some(was)) = (id, was) {
+                if stays {
                     let near = e.object(&id)?.transform();
                     let held = put_at(e, &id, &was, near)?;
                     if held || !e.frame_of(&id).same(&was, 1.0) {
