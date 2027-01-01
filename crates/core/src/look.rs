@@ -225,6 +225,10 @@ pub enum Aim {
     New(&'static str),
     /// What is picked, which then turns towards it.
     Towards,
+    /// The side of what is picked, or of what is clicked, that is then laid on another.
+    Side,
+    /// That other side.
+    OtherSide,
     /// The work plane, which then faces the view.
     PlaneFacing,
 }

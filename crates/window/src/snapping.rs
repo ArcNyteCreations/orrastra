@@ -77,6 +77,8 @@ pub(crate) struct Snaps {
     placing: Option<Placing>,
     /// The work plane by what is picked, once that is worked out, and whether the view then looks onto it.
     laying: Option<(bool, Receiver<Laid>)>,
+    /// The side that is to be laid on the next one that is clicked.
+    side: Option<Landing>,
 }
 
 /// A work plane, or why there is none.
@@ -100,6 +102,8 @@ enum Placed {
     Plane,
     Origin,
     Towards,
+    Side,
+    OtherSide,
     New(&'static str),
     PlaneFacing,
 }
@@ -349,6 +353,8 @@ impl Inside {
             (_, Some(Aim::Plane)) => Some(Placed::Plane),
             (_, Some(Aim::Origin)) => Some(Placed::Origin),
             (_, Some(Aim::Towards)) => Some(Placed::Towards),
+            (_, Some(Aim::Side)) => Some(Placed::Side),
+            (_, Some(Aim::OtherSide)) => Some(Placed::OtherSide),
             (_, Some(Aim::New(id))) => Some(Placed::New(id)),
             (_, Some(Aim::PlaneFacing)) => Some(Placed::PlaneFacing),
             _ if self.look.tool == Some(CURSOR) => Some(Placed::Cursor),
@@ -432,14 +438,17 @@ impl Inside {
                 return true;
             }
         }
-        if fresh || !holds {
+        // what lies there after that would be under the pointer itself
+        if fresh && what != Placed::OtherSide || !holds {
             self.put(&placing, landing, &spot);
         }
         if holds {
             ui.again(0.0);
             self.snaps.placing = Some(placing);
         } else {
-            self.look.aim = None;
+            // a click beside it asks for the other side again
+            let goes_on = matches!(placing.what, Placed::Side | Placed::OtherSide) && self.snaps.side.is_some();
+            self.look.aim = goes_on.then_some(Aim::OtherSide);
         }
         true
     }
@@ -457,6 +466,15 @@ impl Inside {
                 return;
             }
             Placed::Origin => return self.put_origin(placing, landing),
+            Placed::Side => {
+                self.snaps.side = landing.filter(|l| l.out.is_some() && l.object.is_some());
+                if self.snaps.side.is_none() && placing.since.is_some() {
+                    self.desk
+                        .note("Click a face or an edge: that side is laid on the next one you click");
+                }
+                return;
+            }
+            Placed::OtherSide => return self.lay_on(placing, landing),
             Placed::Towards => {
                 let Some(landing) = landing else {
                     return self.desk.note("There is nothing here to turn towards");
@@ -523,6 +541,40 @@ impl Inside {
         });
     }
 
+    /// Lays the side that was clicked first on this one.
+    fn lay_on(&mut self, placing: &Placing, landing: Option<Landing>) {
+        let Some(mine) = self.snaps.side.clone() else { return };
+        let Some(its) = landing.filter(|l| l.out.is_some()) else {
+            return self.desk.note("Click a face or an edge of what it is to be laid on");
+        };
+        let side = |l: &Landing| -> Value {
+            let all = [l.at, l.out.unwrap_or_default(), l.along.unwrap_or_default()].concat();
+            Value::List(all.into_iter().map(Value::from).collect())
+        };
+        let mut args = Args::default();
+        let first = mine.object.clone().unwrap_or_default();
+        // one of what is picked takes the others along
+        if !self.is_picked.contains(&first) {
+            args.0.set("objects", Value::List([Value::Text(first.clone())].into()));
+        }
+        let goes = |id: &Name| *id == first || self.is_picked.contains(&first) && self.is_picked.contains(id);
+        if its.object.as_ref().is_some_and(goes) {
+            return self
+                .desk
+                .note("That is the thing that moves. Click a face of something else");
+        }
+        let is_edge = |l: &Landing| [Target::Edge, Target::Middle].contains(&l.target);
+        args.0.set("my_side", side(&mine));
+        args.0.set("its_side", side(&its));
+        args.0.set("edges", (is_edge(&mine) && is_edge(&its)).into());
+        self.snaps.side = None;
+        self.desk.ask(Ask {
+            id: "lay_on".into(),
+            args,
+            drag: Some(placing.drag),
+        });
+    }
+
     /// Works out where the work plane lies by the points, edges and faces that are picked.
     pub(crate) fn lay_by_picks(&mut self, looks: bool, parts: &Parts) {
         let picked = self.now.parts.clone();
@@ -576,7 +628,7 @@ impl Inside {
         }
         if let Some(landing) = &self.snaps.shown {
             let turn = match self.look.aim {
-                Some(Aim::Plane | Aim::Origin | Aim::New(_)) => axes_of(landing),
+                Some(Aim::Plane | Aim::Origin | Aim::New(_) | Aim::Side | Aim::OtherSide) => axes_of(landing),
                 Some(Aim::PlaneFacing) => Some(flipped(&camera.axes())),
                 _ => None,
             };
@@ -595,6 +647,8 @@ impl Inside {
             Some(Aim::Plane | Aim::PlaneFacing) => "Work plane",
             Some(Aim::Origin) => "Origin",
             Some(Aim::Towards) => "Turn towards",
+            Some(Aim::Side) => "Face to face: the side that moves",
+            Some(Aim::OtherSide) => "Face to face: the side it is laid on",
             Some(Aim::New(id)) => orrastra_core::command(id).map_or(id, |c| c.name),
             None if self.look.tool == Some(CURSOR) => "3D cursor",
             None => return None,

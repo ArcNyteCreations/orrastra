@@ -511,16 +511,31 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             |l, _| l.aim = (l.aim != Some(Aim::Origin)).then_some(Aim::Origin),
         ),
     ];
-    let towards: Vec<(Said, Does)> = vec![(
+    let towards: Vec<(Said, Does)> = vec![
         (
-            "turn_towards_here",
-            "Turn Towards a Place...",
-            &["Shift+T"],
-            "look at aim point camera surface",
-            "Click a place: what is picked turns towards it, about its own origin",
+            (
+                "turn_towards_here",
+                "Turn Towards a Place...",
+                &["Shift+T"],
+                "look at aim point camera surface",
+                "Click a place: what is picked turns towards it, about its own origin",
+            ),
+            |l, _| l.aim = (l.aim != Some(Aim::Towards)).then_some(Aim::Towards),
         ),
-        |l, _| l.aim = (l.aim != Some(Aim::Towards)).then_some(Aim::Towards),
-    )];
+        (
+            (
+                "face_to_face",
+                "Face to Face...",
+                &[],
+                "align match touch mate flush lay on side",
+                "Click a face of an object, then one of another: the first is laid on the second. On edges they come in line too",
+            ),
+            |l, _| {
+                let on = matches!(l.aim, Some(Aim::Side | Aim::OtherSide));
+                l.aim = (!on).then_some(Aim::Side);
+            },
+        ),
+    ];
     let adds: Vec<(Said, Does)> = vec![(
         (
             "toggle_add_by_click",

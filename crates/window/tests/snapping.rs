@@ -689,6 +689,43 @@ fn an_origin_goes_where_a_click_says() {
     }
 }
 
+/// Two clicks: the top of the small cube, then the top of the plate, and it lies there upside down.
+#[test]
+fn a_face_is_laid_on_another_by_two_clicks() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let top = |s: &Stage, label: &str| -> [V3; 2] {
+        let [a, b] = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]].map(|c| corner(s, label, c));
+        let below = corner(s, label, [1.0, 1.0, -1.0]);
+        [
+            std::array::from_fn(|i| 0.5 * (a[i] + b[i])),
+            orrastra_scene::unit(minus(a, below)).unwrap(),
+        ]
+    };
+    s.window.look().aim = Some(orrastra_core::Aim::Side);
+    let [small, plate] = ["Cube.001", "Cube"].map(|label| top(&s, label));
+    let on = over(&mut s, small[0]);
+    let mut camera = Camera::new(&s);
+    photo(&mut s, &mut camera, "face-first");
+    s.click(on);
+    let began = std::time::Instant::now();
+    while s.window.look().aim != Some(orrastra_core::Aim::OtherSide) {
+        s.step(vec![]);
+        assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.look().aim);
+    }
+    let on = over(&mut s, plate[0]);
+    photo(&mut s, &mut camera, "face-second");
+    s.click(on);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "lay_on"));
+    photo(&mut s, &mut camera, "face-to-face");
+    let now = top(&s, "Cube.001");
+    assert!(far(now[0], plate[0]) < 1e-9, "{now:?} is not at {plate:?}");
+    assert!(
+        far(now[1], plate[1].map(|x| -x)) < 1e-7,
+        "{now:?} doesn't face {plate:?}"
+    );
+}
+
 /// A pinned pivot outlives another selection, and becomes the origin when asked to.
 #[test]
 fn a_pivot_is_pinned_and_made_the_origin() {
