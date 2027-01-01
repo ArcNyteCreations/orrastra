@@ -19,3 +19,8 @@ void shadows(uint i : SV_DispatchThreadID) { one_shadow<Hardware>(told, i); }
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void glance(uint2 at : SV_DispatchThreadID) { one_glance<Hardware>(told, at); }
+
+[[vk::push_constant]] Learns learns;
+
+[shader("compute")] [numthreads(8, 8, 1)]
+void learn(uint2 at : SV_DispatchThreadID) { one_learn<Hardware>(learns, at); }

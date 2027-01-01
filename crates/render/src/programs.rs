@@ -99,6 +99,8 @@ pub(crate) struct First {
     /// For the shapes, see [`crate::recipes::Recipes`].
     pub sorting: Arc<Sorting>,
     glance: Each<Compute>,
+    /// For [`crate::Tracer::grainy`], once somebody asks.
+    learn: Each<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
 }
@@ -120,6 +122,7 @@ impl First {
         Ok(First {
             sorting: Arc::new(Sorting::new([take, cut, share, settle])),
             glance: Each::default(),
+            learn: Each::default(),
             screen: Arc::new(screen),
         })
     }
@@ -129,6 +132,11 @@ impl First {
         let has = has.without_probes();
         let make = || Compute::new(card, by(card, own, has), "glance");
         self.glance.get(has, make)
+    }
+
+    pub fn learn(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+        let has = has.without_probes();
+        self.learn.get(has, || Compute::new(card, by(card, own, has), "learn"))
     }
 }
 

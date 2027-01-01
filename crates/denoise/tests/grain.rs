@@ -6,20 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bytemuck::{Pod, Zeroable};
 use half::f16;
-use orrastra_denoise::Denoiser;
+use orrastra_denoise::{Denoiser, Grainy};
 use orrastra_gpu::{Buffer, Card};
-
-/// As in render/shaders/grainy.slang.
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-struct Grainy {
-    light: [f32; 3],
-    off: f32,
-    facing: [i16; 2],
-    color: [u8; 4],
-}
 
 const SIZE: [u32; 2] = [150, 90];
 
@@ -36,25 +25,23 @@ fn ball(size: [u32; 2], off: f32) -> Vec<Grainy> {
         let out = (x * x + y * y).sqrt() / (0.35 * h);
         let on = (x / 12.0).floor() as i32 + (y / 12.0).floor() as i32;
         let color = if out < 1.0 {
-            [200, 60, 30, 0]
+            [200, 60, 30]
         } else {
-            [[40, 40, 50, 0], [220, 210, 200, 0]][on.rem_euclid(2) as usize]
+            [[40, 40, 50], [220, 210, 200]][on.rem_euclid(2) as usize]
         };
-        // as `pack_way16` has it: a way with z > 0 stays as it is, over the sum of its sides
-        let n = if out < 1.0 {
-            let n = [x, y].map(|k| k / (0.35 * h));
-            let z = (1.0 - out * out).sqrt();
-            n.map(|k| k / (n[0].abs() + n[1].abs() + z))
+        let facing = if out < 1.0 {
+            [x / (0.35 * h), y / (0.35 * h), (1.0 - out * out).sqrt()]
         } else {
-            [0.0; 2]
+            [0.0, 0.0, 1.0]
         };
+        let color = color.map(|c: u8| f32::from(c) / 255.0);
         let bright = 3.0 * (1.2 + (y / h * PI).sin()) * if out < 1.0 { 1.3 - out } else { 1.0 };
         let grain = -(0..4).map(|_| next().max(1e-6).ln()).sum::<f32>() / 4.0;
         Grainy {
-            light: [0, 1, 2].map(|k| f32::from(color[k]) / 255.0 * bright * grain),
+            light: [0, 1, 2].map(|k| color[k] * bright * grain),
             off,
-            facing: n.map(|k| (k * 32767.0).round() as i16),
-            color,
+            facing: facing.map(f16::from_f32),
+            color: color.map(f16::from_f32),
         }
     };
     (0..size[0] * size[1]).map(pixel).collect()
@@ -89,7 +76,7 @@ fn it_comes_out_as_from_open_image_denoise() {
     assert_eq!(card.mistakes(), 0);
 }
 
-/// Where the grain is too weak to be grainy the plain mean stays, to the bit.
+/// Where the grain is too weak to be seen the plain mean stays, to the bit.
 #[test]
 fn what_is_clean_stays_as_it_is() {
     let card = card();
@@ -132,16 +119,10 @@ fn take_intels_answer() {
         return fs::write(intels(), all).unwrap();
     }
     let grainy = ball(SIZE, 0.0);
-    let way = |s: &Grainy| {
-        let [x, y] = s.facing.map(|k| f32::from(k) / 32767.0);
-        let z = 1.0 - x.abs() - y.abs();
-        [x, y, z].map(|k| k / (x * x + y * y + z * z).sqrt())
-    };
-    let color = |s: &Grainy| [0, 1, 2].map(|k| f32::from(s.color[k]) / 255.0);
     for (name, all) in [
         ("ball", grainy.iter().map(|s| s.light).collect::<Vec<_>>()),
-        ("color", grainy.iter().map(color).collect()),
-        ("facing", grainy.iter().map(way).collect()),
+        ("color", grainy.iter().map(|s| s.color.map(f16::to_f32)).collect()),
+        ("facing", grainy.iter().map(|s| s.facing.map(f16::to_f32)).collect()),
     ] {
         let mut file = head.clone().into_bytes();
         file.extend(bytemuck::cast_slice::<_, u8>(&rows(all)));
