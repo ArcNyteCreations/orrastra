@@ -420,6 +420,10 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
         let node = copy_shape(edit, &node, &mut HashMap::new())?;
         made.push(places::put_shape(edit, &node, &out, &here.of(&there), &edit.label(id))?);
     }
+    if made.is_empty() {
+        take_out(edit, reader);
+        return Ok(());
+    }
     let made = as_one(edit, reader, made)?;
     let goes: Vec<Wire> = edit.state.scene.wires_out(reader).map(|w| Wire::clone(w)).collect();
     for wire in &goes {
@@ -434,6 +438,31 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
     }
     edit.remove_node(reader);
     Ok(())
+}
+
+/// Takes a step away that has nothing to give any more. Where several were joined, the others stay joined, and when none is left that step
+/// goes too: without a first one it would be an error.
+fn take_out(edit: &mut Edit, step: &Name) {
+    let users: HashSet<Name> = edit.state.scene.wires_out(step).map(|w| w.to.clone()).collect();
+    edit.remove_node(step);
+    for user in users {
+        edit.wires_into(&user, |all| all.retain(|w| w.from != *step));
+        let scene = &edit.state.scene;
+        let joins = scene.nodes().get(&user).is_some_and(|n| *n.kind == *"field_boolean")
+            && word(scene, &user, "mode") == "union";
+        if !joins || scene.wires_in(&user).any(|w| *w.into == *"a") {
+            continue;
+        }
+        if scene.wires_in(&user).next().is_some() {
+            edit.wires_into(&user, |all| {
+                if let Some(first) = all.iter_mut().find(|w| *w.into == *"b") {
+                    *first = Wire::new(&first.from, &first.out, &user, "a");
+                }
+            });
+        } else if scene.objects_of(&user).next().is_none() {
+            take_out(edit, &user);
+        }
+    }
 }
 
 /// Several as the one shape a step gave, for a step that keeps what lies in all it is given.

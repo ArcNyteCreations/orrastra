@@ -318,6 +318,11 @@ fn several_stay_as_one() {
                 let scene = &then.state.scene;
                 let at = [[0.6, 0.0, 0.9], [-0.6, 0.0, 0.9], [0.9, 0.9, -0.9]].map(|p| is_there(scene, label, p));
                 assert_eq!(at, left, "{command}, {gone} deleted");
+                // and what is made permanent then is whole
+                go(&mut then, "untie", [("objects", label.into())]);
+                let scene = &then.state.scene;
+                let at = [[0.6, 0.0, 0.9], [-0.6, 0.0, 0.9], [0.9, 0.9, -0.9]].map(|p| is_there(scene, label, p));
+                assert_eq!(at, left, "{command}, {gone} deleted, and then apart");
             }
         }
         for (id, what) in [
@@ -342,6 +347,36 @@ fn a_copy_alone_keeps_its_hole_in_another_scene() {
         let there = taken(&edit.state.scene, label);
         assert_eq!(is_there(&there, label, TOP), !hole, "{label}");
         assert_eq!(is_there(&there, label, [0.9, 0.9, 0.9]), hole, "{label}");
+    }
+}
+
+/// The step that pulls a face knows it by the step that made it, which has another id in each copy.
+#[test]
+fn a_part_with_a_pulled_face_keeps_both_when_it_is_copied() {
+    let mut edit = scene();
+    let part = id(&edit.state.scene, "Part");
+    let step = edit.state.scene.objects().get(&part).unwrap().node().unwrap().clone();
+    let face = format!(
+        r#"[{{"object": "{part}", "kind": "face", "of": [{{"shape": "{step}", "face": "+y"}}], "rest": [0, 1, 0], "at": [0, 1, 0]}}]"#
+    );
+    let face = ("parts", Value::read(&face).unwrap());
+    go(&mut edit, "extrude", [face, ("distance", 0.5.into())]);
+    pick(&mut edit, "Ball,Part");
+    go(&mut edit, "slice_with", []);
+    go(&mut edit, "duplicate", [("objects", "Part".into())]);
+    for (label, hole) in [("Part", true), ("Part.001", true), ("Part Piece", false)] {
+        let there = taken(&edit.state.scene, label);
+        for scene in [&edit.state.scene, &there] {
+            assert_eq!(is_there(scene, label, TOP), !hole, "{label}");
+            assert_eq!(is_there(scene, label, [0.9, 1.4, 0.0]), hole, "{label}");
+            assert!(!is_there(scene, label, [0.9, 1.6, 0.0]), "{label}");
+        }
+    }
+    // and it goes on following: a cut made after that, and a pull after the cut
+    put(&mut edit, "Ball", [0.0, 1.5, 0.0]);
+    for label in ["Part", "Part.001"] {
+        assert!(!is_there(&edit.state.scene, label, [0.0, 1.4, 0.0]), "{label}");
+        assert!(is_there(&edit.state.scene, label, TOP), "{label}");
     }
 }
 
