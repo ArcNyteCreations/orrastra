@@ -723,6 +723,8 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 ### 20. Paint layers and rules
 
+**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers. **Left:** the object that carries its paint; the noise of paint on the card; measuring curvature, cracks, openness and thickness, which rules go by; strokes and paths as a layer; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the panel; test 6. No crate `paint` yet: it comes with the strokes.
+
 *A person can* stack layers of paint, pictures and rules such as edge wear, dust and drips, with masks, and change any of them later.
 
 The old 23 `mask_*` and 16 `tex_*` types are nodes with their answers.

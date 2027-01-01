@@ -352,7 +352,10 @@ impl Inside {
 
     /// Picks these parts. The objects that are picked stay, so that a click beside them doesn't end the work on them.
     pub(crate) fn pick_parts(&mut self, parts: Vec<Anchor>, how: &'static str) {
-        let mut what = PickParts::new(parts.into(), how, self.objects_stay(), self.now.clone());
+        // a part of another object leaves the objects from before
+        let on_picked = |p: &Anchor| p.object.as_ref().is_some_and(|o| self.is_picked.contains(o));
+        let stay = self.objects_stay() && parts.iter().all(on_picked);
+        let mut what = PickParts::new(parts.into(), how, stay, self.now.clone());
         // one of the same name is picked: whether this is the same one or the other half of an edge that was cut apart, its shape knows
         let twice = |p: &Anchor| self.now.parts.iter().any(|o| o.name() == p.name());
         let part = what.parts.first().filter(|p| how != "new" && twice(p));

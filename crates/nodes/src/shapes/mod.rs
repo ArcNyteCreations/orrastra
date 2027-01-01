@@ -190,10 +190,18 @@ pub(crate) const CODES: &[NodeCode] = &[
         change(call, Change::Offset(call.number("amount")))
     }),
     quick("field_outline", outline::outline),
-    quick("field_paint", |call| {
-        ensure!(call.all("layers").next().is_none(), "Orrastra can't paint yet");
-        Ok(vec![Data::Field(call.shape("field")?)])
-    }),
+    NodeCode {
+        version: 3,
+        ..quick("field_paint", |call| {
+            let shape = call.shape("field")?;
+            if call.all("layers").next().is_none() {
+                return Ok(vec![Data::Field(shape)]);
+            }
+            // paint is not on shapes yet: it goes on without, marked as not all there
+            let bare = ShapeKind::Placed(Spot::new([0.0; 3], [0.0; 3], 1.0), shape);
+            Ok(vec![Data::Field(Shape::partly(bare, call.id()))])
+        })
+    },
     long("field_parts", parts::parts),
     NodeCode {
         sort: Sort::Whole(curves::lines_need),

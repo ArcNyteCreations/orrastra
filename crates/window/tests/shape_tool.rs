@@ -169,7 +169,7 @@ fn the_shape_tool_goes_by_keys_alone() {
     assert_eq!(s.window.look().tool, Some(SHAPE));
     lit(&mut s, "Face on Cube");
     s.key("2");
-    lit(&mut s, "Cube ");
+    lit(&mut s, "Shape: only edges. Cube ");
     s.key("Right");
     let edge = lit(&mut s, "Edge on Cube");
     s.key("Return");
