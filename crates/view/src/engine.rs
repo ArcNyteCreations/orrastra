@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use anyhow::Result;
 use orrastra_color::Colors;
@@ -56,23 +56,35 @@ pub struct Subjects {
     coats: Coats,
     /// What of the materials can't be drawn as it says, and why.
     pub wrong: Vec<String>,
-    /// The engine failed at a plain view: one for all that come from each other.
-    refused: Arc<AtomicBool>,
+    /// One for all that come from each other.
+    pub by_rays: Arc<ByRays>,
+}
+
+/// What whoever draws plain views and whoever works out [`Parts`] tell each other.
+#[derive(Default)]
+pub struct ByRays {
+    /// The engine failed at one, and [`Viewer`](crate::Viewer) draws instead.
+    pub refused: AtomicBool,
+    /// The engine has shown a picture, and so many windows still wait for their first. Until then `Viewer` draws those.
+    pub shown: AtomicBool,
+    pub waiting: AtomicUsize,
+    /// Shapes of many pieces are about to come, as sculpts are.
+    pub expects_pieces: AtomicBool,
+}
+
+impl ByRays {
+    /// Whether the engine draws all there is, so that nothing needs a mesh that it has steps for.
+    pub fn is_all(&self) -> bool {
+        self.shown.load(Ordering::Relaxed)
+            && self.waiting.load(Ordering::Relaxed) == 0
+            && !self.refused.load(Ordering::Relaxed)
+    }
 }
 
 /// What a view leaves out, and whether it follows light.
 pub type Left = (Arc<HashSet<Name>>, bool);
 
 impl Subjects {
-    /// The engine can't draw a plain view of it, and [`Viewer`](crate::Viewer) does instead. From now on all shapes get their meshes.
-    pub fn refuse(&self) {
-        self.refused.store(true, Ordering::Relaxed);
-    }
-
-    pub fn is_refused(&self) -> bool {
-        self.refused.load(Ordering::Relaxed)
-    }
-
     /// Those for views that leave these out. There is none for a plain view of a scene that is too large or takes too
     /// long. For jobs only, see
     /// [`Parts::subject`].
@@ -123,7 +135,7 @@ impl Subjects {
             geometries,
             coats,
             wrong,
-            refused: self.refused.clone(),
+            by_rays: self.by_rays.clone(),
         })
     }
 

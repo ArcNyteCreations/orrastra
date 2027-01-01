@@ -125,7 +125,8 @@ impl Does {
     pub fn moves(self) -> bool {
         matches!(
             self,
-            Does::Crease
+            Does::Draw
+                | Does::Crease
                 | Does::Pinch
                 | Does::Nudge
                 | Does::SnakeHook

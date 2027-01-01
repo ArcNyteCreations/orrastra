@@ -999,8 +999,8 @@ impl Inside {
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
         let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
-        let refused = self.parts.get().plain.is_refused();
-        let of = version_of((results, surfaces, held, &self.wanted.preview, views, refused));
+        let by_rays = self.parts.get().plain.by_rays.is_all();
+        let of = version_of((results, surfaces, held, &self.wanted.preview, views, by_rays));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -1173,9 +1173,9 @@ impl Inside {
                 if was && !parts.is_by_rays() {
                     // something came that the engine doesn't draw: now the meshes are needed
                     let all = Parts::of(&scene, shown, time, &results, &surfaces, &parts, &bench)?;
-                    return all.plainly(&views, &bench);
+                    return Ok(all.plainly(&views, &bench)?.after(old));
                 }
-                Ok(parts)
+                Ok(if old.before.is_some() { parts.after(old) } else { parts })
             });
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {

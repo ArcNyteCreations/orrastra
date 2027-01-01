@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The programs of a render, in the order they are made: what a first picture needs, then the rest.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute};
@@ -64,11 +64,18 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 6]);
+pub(crate) struct Each<T> {
+    all: [OnceLock<T>; 6],
+    /// Whoever needs one that is being made waits for that.
+    making: Mutex<()>,
+}
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
-        Each(Default::default())
+        Each {
+            all: Default::default(),
+            making: Mutex::new(()),
+        }
     }
 }
 
@@ -81,11 +88,15 @@ impl<T> Each<T> {
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
-        &self.0[has.asks as usize + 3 * usize::from(has.pieces)]
+        &self.all[has.asks as usize + 3 * usize::from(has.pieces)]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
         let place = self.of(has);
+        if let Some(made) = place.get() {
+            return Ok(made);
+        }
+        let _making = self.making.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(made) = place.get() {
             return Ok(made);
         }

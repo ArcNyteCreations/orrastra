@@ -226,6 +226,8 @@ pub struct Parts {
     pub(crate) by_rays: bool,
     /// What the picture engine gets of it for plain views.
     pub plain: Arc<Subjects>,
+    /// The last one that the engine could draw, while meshes are still to come that this one needs to be seen.
+    pub before: Option<Arc<Parts>>,
 }
 
 /// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
@@ -614,6 +616,7 @@ impl Parts {
             renders: old.renders,
             ahead: None,
             plain: old.plain.clone(),
+            before: None,
             by_rays: old.by_rays,
         })
     }
@@ -626,7 +629,7 @@ impl Parts {
             .next(&self, &Scene::new(), &Results::default(), &views, bench)?;
         if !views.is_empty() {
             let was = self.by_rays;
-            self.by_rays = !next.is_refused() && views.iter().all(|view| next.get(view).is_some());
+            self.by_rays = next.by_rays.is_all() && views.iter().all(|view| next.get(view).is_some());
             if was && !self.by_rays {
                 (self.settled, self.from) = (false, [u64::MAX; 2]); // so the next one looks at each shape again
             }
@@ -676,6 +679,20 @@ impl Parts {
     pub fn is_worked_out(results: &Results, version: u64, node: &Name) -> bool {
         let outcome = results.all.get(&want(node));
         results.version == version && outcome.is_some_and(|o| o.wrong.is_some() || !o.old && o.data.is_some())
+    }
+
+    /// Whether some shape in it can't be seen yet without the engine.
+    fn waits(&self) -> bool {
+        self.all.iter().any(|part| part.shape.waits() || part.shape.is_bare())
+    }
+
+    /// The same, with this one to be seen until all of it can be.
+    pub fn after(mut self, old: &Parts) -> Parts {
+        self.before = self.waits().then(|| match &old.before {
+            Some(before) => before.clone(),
+            None => Arc::new(old.clone()),
+        });
+        self
     }
 
     /// Whether the picture engine draws all plain views of it, and shapes have no mesh that it has steps for.
@@ -1027,6 +1044,13 @@ impl Bodies {
     /// Some of it is not ready yet.
     fn waits(&self) -> bool {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
+    }
+
+    /// Something in it has no mesh, as the engine has steps for it.
+    fn is_bare(&self) -> bool {
+        self.surfaces
+            .iter()
+            .any(|(_, made)| made.as_ref().is_some_and(|made| made.bare))
     }
 
     /// No mesh in it has a finer one by now, no levels were made anew that were only moved, and nothing of it was lost on the disk.

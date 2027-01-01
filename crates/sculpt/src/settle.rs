@@ -2,15 +2,15 @@
 //! From the distances a stroke worked on to the tiles that are kept: only what is another shape than the recipe below, and in the
 //! form that shows no line of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::{Tile, Tiles};
 use orrastra_jobs::Job;
 
-use crate::blocks::{Block, MANY, Now, border, on};
-use crate::clay::{Clay, I3, P3, Slot, touching, value, ways, weight};
+use crate::blocks::{Block, Blocks, MANY, Now, border, on};
+use crate::clay::{Clay, Ground, I3, P3, Slot, touching, value, ways, weight};
 
 /// Less than this part of a cell is no change.
 const NOTHING: f64 = 1e-5;
@@ -23,19 +23,111 @@ const NEAR: f64 = 2.5;
 
 type Made = (Vec<f32>, Vec<u16>);
 
-pub(crate) fn settle(job: &Arc<Job>, now: &Now) -> Result<Clay> {
+/// What came of it the last time. Most of a stroke stays as it was with the next dabs, and is not worked out again.
+pub(crate) struct Settled {
+    ground: Arc<Ground>,
+    blocks: Arc<Blocks>,
+    /// The tiles that are the stroke's own.
+    own: Arc<HashSet<Slot>>,
+    pub clay: Clay,
+    /// Since then these were cut into finer ones.
+    parted: Vec<Slot>,
+}
+
+/// What a tile becomes depends on the blocks as far as this many of its own size away: the edges around it, and what lies beside those.
+const REACH: i64 = 2;
+
+impl Settled {
+    /// Tiles that no dab had reached are cut up, and nothing else is new in the ground.
+    pub fn split(&mut self, from: &Arc<Ground>, to: &Arc<Ground>, all: impl Iterator<Item = Slot>) {
+        if Arc::ptr_eq(&self.ground, from) {
+            self.ground = to.clone();
+            for slot in all {
+                self.clay.split(slot);
+                self.parted.push(slot);
+            }
+        }
+    }
+
+    /// Those that may become another tile than the last time, the coarser ones first.
+    fn anew(&self, now: &Now, slots: &[Slot]) -> Vec<Slot> {
+        let same = |slot: &Slot| self.blocks.get(slot).is_some_and(|b| Arc::ptr_eq(b, &now.blocks[slot]));
+        let mut other: HashSet<Slot> = slots.iter().copied().filter(|slot| !same(slot)).collect();
+        other.extend(self.parted.iter().flat_map(|slot| slot.parts()));
+        let mut all: Vec<Slot> = vec![];
+        let mut coarser: HashMap<i32, HashSet<I3>> = HashMap::new();
+        for slot in &self.parted {
+            coarser.entry(slot.fine).or_default().insert(slot.at);
+        }
+        for level in slots.chunk_by(|a, b| a.fine == b.fine) {
+            let fine = level[0].fine;
+            // what is as fine or finer, by the places it is in, and all around those
+            let places: HashSet<I3> = other
+                .iter()
+                .filter(|s| s.fine >= fine)
+                .map(|s| s.around(fine).at)
+                .collect();
+            let wide = 2 * REACH + 1;
+            let near = |at: &I3| {
+                let at = *at;
+                (0..wide.pow(3)).map(move |i| {
+                    [
+                        at[0] + i % wide - REACH,
+                        at[1] + i / wide % wide - REACH,
+                        at[2] + i / wide.pow(2) - REACH,
+                    ]
+                })
+            };
+            let places: HashSet<I3> = places.iter().flat_map(near).collect();
+            // and the sides of a tile go by the coarser ones beside it
+            let beside = |slot: &Slot| {
+                let coarser = coarser.iter().filter(|(large, _)| **large <= slot.fine);
+                { coarser }.any(|(large, all)| {
+                    let by = slot.fine - large;
+                    let [low, high] = [-REACH, REACH].map(|far| slot.at.map(|x| (x + far) >> by));
+                    (low[0]..=high[0])
+                        .any(|x| (low[1]..=high[1]).any(|y| (low[2]..=high[2]).any(|z| all.contains(&[x, y, z]))))
+                })
+            };
+            let here: Vec<Slot> = level
+                .iter()
+                .copied()
+                .filter(|s| places.contains(&s.at) || beside(s))
+                .collect();
+            coarser.entry(fine).or_default().extend(here.iter().map(|s| s.at));
+            all.extend(here);
+        }
+        all
+    }
+}
+
+pub(crate) fn settle(job: &Arc<Job>, now: &Now, last: Option<&Settled>) -> Result<Settled> {
     let mut slots: Vec<Slot> = now.blocks.keys().copied().collect();
     slots.sort_unstable(); // the coarser ones first
+    // tiles were cut up, or a brush that pulls began again with other blocks
+    let goes_on = |last: &&Settled| {
+        Arc::ptr_eq(&last.ground, &now.ground) && last.blocks.keys().all(|slot| now.blocks.contains_key(slot))
+    };
+    let last = last.filter(goes_on);
+    if let Some(last) = last {
+        slots = last.anew(now, &slots);
+    }
     let slots: Arc<[Slot]> = slots.into();
     let changed = |block: &Block| block.now[..] != block.start[..];
 
     let (all, of) = (slots.clone(), now.clone());
-    let first = job.share(slots.len(), move |i| {
-        let block = &of.blocks[&all[i]];
-        Ok((evened(&of, all[i], block), edges_of(&of, all[i], block)))
+    let first = job.share(slots.len(), move |i| Ok(evened(&of, all[i], &of.blocks[&all[i]])))?;
+    let with_edges: HashSet<Slot> = slots
+        .iter()
+        .flat_map(|slot| ways().map(|way| slot.beside(way)).chain([*slot]))
+        .filter(|slot| now.blocks.contains_key(slot))
+        .collect();
+    let with_edges: Arc<[Slot]> = with_edges.into_iter().collect();
+    let (all, of) = (with_edges.clone(), now.clone());
+    let edges = job.share(with_edges.len(), move |i| {
+        Ok(edges_of(&of, all[i], &of.blocks[&all[i]]))
     })?;
-    let (first, edges): (Vec<_>, Vec<_>) = first.into_iter().unzip();
-    let some = slots.iter().copied().zip(edges).filter(|(_, all)| !all.is_empty());
+    let some = with_edges.iter().copied().zip(edges).filter(|(_, all)| !all.is_empty());
     let edges: Arc<HashMap<Slot, Vec<I3>>> = Arc::new(some.collect());
     let (all, of) = (slots.clone(), now.clone());
     let made = job.share(slots.len(), move |i| {
@@ -47,21 +139,47 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now) -> Result<Clay> {
         Ok(Some(kept(slot, block, &first[i], &edges)))
     })?;
 
-    let mut clay = now.ground.clay.clone();
+    let before = &now.ground.clay;
+    let (mut clay, mut own) = last.map_or_else(
+        || (before.clone(), HashSet::new()),
+        |l| (l.clay.clone(), HashSet::clone(&l.own)),
+    );
     let mut new: Vec<(Slot, Made)> = vec![];
     for (slot, made) in slots.iter().zip(made) {
+        own.remove(slot);
         match made {
-            None => {} // as it was
+            None => clay.put(*slot, before.get(*slot).cloned()), // as it was
             Some(None) => clay.put(*slot, None),
-            Some(Some(made)) => new.push((*slot, made)),
+            Some(Some(made)) => {
+                own.insert(*slot);
+                new.push((*slot, made));
+            }
         }
     }
-    let is_new: HashMap<Slot, ()> = new.iter().map(|(slot, _)| (*slot, ())).collect();
-    for (slot, (mut values, mut weights)) in new {
-        agree(&clay, slot, &is_new, &mut values, &mut weights);
-        clay.put(slot, Some(Tile::new(values, Some(weights)).into()));
+    // those of a size go by coarser ones, and by none of their own size that is new
+    let own = Arc::new(own);
+    let new = Arc::new(new);
+    let mut from = 0;
+    for level in new.chunk_by(|a, b| a.0.fine == b.0.fine) {
+        let (all, own, there) = (new.clone(), own.clone(), clay.clone());
+        let tiles = job.share(level.len(), move |i| {
+            let (slot, (values, weights)) = &all[from + i];
+            let (mut values, mut weights) = (values.clone(), weights.clone());
+            agree(&there, *slot, &own, &mut values, &mut weights);
+            Ok(Arc::new(Tile::new(values, Some(weights))))
+        })?;
+        for ((slot, _), tile) in level.iter().zip(tiles) {
+            clay.put(*slot, Some(tile));
+        }
+        from += level.len();
     }
-    Ok(clay)
+    Ok(Settled {
+        ground: now.ground.clone(),
+        blocks: now.blocks.clone(),
+        own,
+        clay,
+        parted: vec![],
+    })
 }
 
 /// What a stroke changed, brought back toward true distances where it became too steep or too flat. The surface stays where it
@@ -169,12 +287,12 @@ fn kept(slot: Slot, block: &Block, now: &[f32], edges: &HashMap<Slot, Vec<I3>>) 
 
 /// Takes over what lies on the sides from a coarser tile there, which goes straight between fewer corners, and from one the stroke
 /// left alone.
-fn agree(clay: &Clay, slot: Slot, new: &HashMap<Slot, ()>, values: &mut [f32], weights: &mut [u16]) {
+fn agree(clay: &Clay, slot: Slot, new: &HashSet<Slot>, values: &mut [f32], weights: &mut [u16]) {
     let fines: Vec<i32> = clay.kinds().take_while(|f| *f <= slot.fine).collect();
     let alone = fines.iter().all(|f| *f == slot.fine)
         && !ways().any(|way| {
             let other = slot.beside(way);
-            !new.contains_key(&other) && clay.get(other).is_some()
+            !new.contains(&other) && clay.get(other).is_some()
         });
     if alone {
         return;
@@ -183,7 +301,7 @@ fn agree(clay: &Clay, slot: Slot, new: &HashMap<Slot, ()>, values: &mut [f32], w
         let p = slot.corner(i);
         let all = |fine: i32| touching(p, fine).chain([Slot::of(p, fine)]);
         let other = fines.iter().flat_map(|f| all(*f)).find_map(|other| {
-            let old = other.fine < slot.fine || other != slot && !new.contains_key(&other);
+            let old = other.fine < slot.fine || other != slot && !new.contains(&other);
             let tile = clay.get(other).filter(|_| old)?;
             let low = other.low();
             let on: P3 = std::array::from_fn(|k| ((p[k] - low[k]) / other.cell()).clamp(0.0, 7.0));

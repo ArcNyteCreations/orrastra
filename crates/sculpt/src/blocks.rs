@@ -179,10 +179,14 @@ impl Now {
 
     /// What the blocks have at a place, if it is in one.
     pub fn worked(&self, p: P3, of: &impl Fn(&Block) -> &[f32]) -> Option<f64> {
+        self.find(p, |slot| self.read(slot, p, of).map(f64::from))
+    }
+
+    /// The first answer of a block that a place is in, the finest first, or that it touches.
+    pub fn find<T>(&self, p: P3, one: impl Fn(Slot) -> Option<T>) -> Option<T> {
         let fines = || self.fines.iter().copied();
-        let one = |slot: Slot| self.read(slot, p, of).map(f64::from);
         let inside = fines().find_map(|fine| one(Slot::of(p, fine)));
-        inside.or_else(|| fines().find_map(|fine| touching(p, fine).find_map(one)))
+        inside.or_else(|| fines().find_map(|fine| touching(p, fine).find_map(&one)))
     }
 
     /// What is there now at a place that has a tile. None where only the shape below is.

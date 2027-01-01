@@ -688,6 +688,16 @@ impl Tracer {
         Ok(())
     }
 
+    /// Makes what shapes of many pieces need in plain views, before one is there. For another thread. None before the first plain view.
+    pub(crate) fn pieces(&self) -> Option<impl FnOnce() -> Result<()> + Send + use<>> {
+        let (card, sorting) = (self.card.clone(), self.first.sorting.clone());
+        let views = self.solid.as_ref()?.pieces(&card);
+        Some(move || {
+            sorting.get(&card, true)?;
+            views()
+        })
+    }
+
     fn solid(&mut self) -> Result<()> {
         if self.solid.is_none() {
             self.solid = Some(Solid::new(&self.card, self.limits.own_walk || !self.card.asks_rays())?);

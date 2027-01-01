@@ -199,8 +199,8 @@ fn default_label(scene: &Scene) -> String {
 
 impl Inside {
     /// Has a job weigh what is picked, unless the mouse is changing it just now.
-    fn keep_weighed(&mut self, ui: &Ui, object: &Name) {
-        if self.look.plays || ui.held(Button::Left) {
+    fn keep_weighed(&mut self, ui: &mut Ui, object: &Name) {
+        if self.look.plays || ui.held(Button::Left) || self.is_sculpting(ui) {
             return;
         }
         let picked = if self.many() && self.now.picked.len() <= WEIGHED {

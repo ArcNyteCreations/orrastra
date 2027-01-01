@@ -154,12 +154,12 @@ impl Numbers {
 impl Inside {
     /// The numbers of what is picked, a line each, as far as they are known. Has them counted anew after a change, but not while the
     /// mouse makes it.
-    pub(crate) fn numbers_say(&mut self, ui: &Ui) -> Vec<String> {
+    pub(crate) fn numbers_say(&mut self, ui: &mut Ui) -> Vec<String> {
         let picked = &self.now.picked;
         if picked.is_empty() || picked.len() > MOST {
             return vec![];
         }
-        if !self.look.plays && !ui.held(Button::Left) {
+        if !self.look.plays && !ui.held(Button::Left) && !self.is_sculpting(ui) {
             let (time, number) = (self.time(), self.results_number());
             let version = (self.now.version, number, version_of((time.frame.to_bits(), picked)));
             let (engine, nets, state) = (self.desk.engine().clone(), self.desk.nets().clone(), self.now.clone());

@@ -240,12 +240,20 @@ impl Clay {
         }
     }
 
-    /// Whether some finer one lies in there.
-    pub(crate) fn has_finer(&self, slot: Slot) -> bool {
+    /// Whether some finer one lies in there, or so much beside it.
+    pub(crate) fn has_finer(&self, slot: Slot, beside: [P3; 2]) -> bool {
+        let (from, size) = (slot.low(), slot.size());
         self.levels.range(slot.fine + 1..).any(|(fine, tiles)| {
             let by = fine - slot.fine;
             let low = slot.at.map(|x| x << by);
-            tiles.any(low, low.map(|x| x + (1 << by) - 1))
+            let small = Slot { fine: *fine, at: low }.size();
+            tiles.any(
+                std::array::from_fn(|k| low[k].min(((from[k] + beside[0][k]) / small).floor() as i64)),
+                std::array::from_fn(|k| {
+                    let own = low[k] + (1 << by) - 1;
+                    own.max(((from[k] + size + beside[1][k]) / small).ceil() as i64 - 1)
+                }),
+            )
         })
     }
 

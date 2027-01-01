@@ -24,6 +24,9 @@ const GRACE: Duration = Duration::from_millis(300);
 const BATCH: usize = 64;
 /// Results that are kept though nobody wants them now, for undo and for going back and forth.
 const SPARE: usize = 20_000;
+/// And so many old shapes with tiles in them. Each step of a stroke makes one, and who sculpts keeps the last ones for undo
+/// (`orrastra_sculpt::keep`).
+const TILED: usize = 32;
 /// About what a small geometry takes in memory beside its blocks: names, columns, where its blocks are. Counted, for a zone
 /// can make 100,000 of them.
 const BESIDE: u64 = 2 << 10;
@@ -136,6 +139,10 @@ pub(crate) struct State {
     bytes: u64,
     /// All results, the oldest first, each with its `Made::place`. Going through `made` for the oldest would hold up a drag.
     by_age: VecDeque<(u64, Key)>,
+    /// Those with tiles, in the order they came.
+    tiled: VecDeque<Key>,
+    /// Not before there are so many, old ones of them go.
+    tiled_most: usize,
     clearing: Option<Clearing>,
     /// Not before the count is here, results are thrown away again.
     swept: u64,
@@ -874,6 +881,8 @@ impl State {
             blocks: HashMap::new(),
             bytes: 0,
             by_age: VecDeque::new(),
+            tiled: VecDeque::new(),
+            tiled_most: 2 * TILED,
             clearing: None,
             swept: 0,
             spent: vec![],
@@ -1330,6 +1339,9 @@ impl State {
             known.0 += 1;
         }
         let used = self.next();
+        if data.iter().flat_map(|d| d.iter()).any(has_tiles) && !self.tiled.contains(&key) {
+            self.tiled.push_back(key);
+        }
         let made = Made {
             data,
             used,
@@ -1367,7 +1379,7 @@ impl State {
             self.swept = self.count + self.made.len() as u64; // it may go through all, so not after each
             self.clearing = Some(self.clear(hold));
         }
-        let mut gone = vec![];
+        let mut gone = self.sweep_tiled();
         let Some(clearing) = self.clearing.take() else {
             return gone;
         };
@@ -1400,14 +1412,37 @@ impl State {
         gone
     }
 
-    fn clear(&self, hold: u64) -> Clearing {
+    /// Lets go of old shapes with tiles. Only when there are twice as many as may stay, as it looks at all that is wanted.
+    fn sweep_tiled(&mut self) -> Vec<Made> {
+        if self.tiled.len() < self.tiled_most {
+            return vec![];
+        }
+        let stay = self.stay();
+        let old = self.tiled.len().saturating_sub(TILED);
+        let mut gone = vec![];
+        for key in self.tiled.drain(..old).collect::<Vec<_>>() {
+            if stay.contains(&key) {
+                self.tiled.push_back(key);
+            } else if let Some(made) = self.made.remove(&key) {
+                self.uncount(&made.data);
+                self.outside.remove(&key);
+                gone.push(made);
+            }
+        }
+        self.tiled_most = 2 * self.tiled.len().max(TILED);
+        gone
+    }
+
+    /// What somebody wants or needs now.
+    fn stay(&self) -> HashSet<Key> {
         let inputs = self.tasks.values().flat_map(|t| &t.spec.inputs).map(|(_, s, _)| s.key);
         let rounds = self.whos.values().flat_map(|w| &w.rounds);
-        let stay: HashSet<Key> = rounds
-            .flat_map(|r| &r.wants)
-            .map(|(_, s)| s.key)
-            .chain(inputs)
-            .collect();
+        let wanted = rounds.flat_map(|r| &r.wants).map(|(_, s)| s.key);
+        wanted.chain(inputs).collect()
+    }
+
+    fn clear(&self, hold: u64) -> Clearing {
+        let stay = self.stay();
         // what has to stay may be more than all we want to hold: the others are not to pay for it
         let kept = stay.iter().filter_map(|key| self.made.get(key)).map(|made| made.bytes);
         Clearing {
@@ -1483,6 +1518,10 @@ impl State {
         });
         who.results.clone()
     }
+}
+
+fn has_tiles(data: &Data) -> bool {
+    matches!(data, Data::Field(shape) if shape.is_tiled())
 }
 
 fn beside(data: &Did) -> u64 {

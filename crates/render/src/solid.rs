@@ -249,7 +249,7 @@ fn rays(own_walk: bool, has: Has) -> [(Code, &'static str); 3] {
 pub(crate) struct Solid {
     own_walk: bool,
     /// What begins with blocks, what asks for all pixels, and what goes on with the slow ones.
-    follow: Each<[Compute; 3]>,
+    follow: Arc<Each<[Compute; 3]>>,
     /// Made when one looks through something for the first time.
     through: Each<Compute>,
     paint: Compute,
@@ -270,7 +270,7 @@ impl Solid {
         let list = || Buffer::new(card, HEAD + LEFTS * LEFT, Memory::Card);
         Ok(Solid {
             own_walk,
-            follow: Each::new([begin, see, go_on]),
+            follow: Arc::new(Each::new([begin, see, go_on])),
             through: Each::default(),
             paint,
             finish,
@@ -278,6 +278,19 @@ impl Solid {
             empty: Buffer::of(card, &[0u32, 1, 1, 0])?,
             counts: Buffer::new(card, 2 * HEAD, Memory::Read)?,
         })
+    }
+
+    /// Makes what shapes of many pieces need, before one is there. For another thread.
+    pub fn pieces(&self, card: &Arc<Card>) -> impl FnOnce() -> Result<()> + Send + use<> {
+        let (card, follow, own_walk) = (card.clone(), self.follow.clone(), self.own_walk);
+        let has = Has {
+            pieces: true,
+            ..Has::default()
+        };
+        move || {
+            follow.get(has, || side_by_side(&card, rays(own_walk, has)))?;
+            Ok(())
+        }
     }
 
     pub fn bytes(&self) -> u64 {

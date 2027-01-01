@@ -145,6 +145,8 @@ struct State {
     newest: Option<Shown>,
     /// What the thread has on the card, in bytes.
     bytes: u64,
+    /// See [`Renderer::expect_pieces`].
+    pieces: bool,
     over: bool,
 }
 
@@ -163,6 +165,7 @@ impl Default for State {
             read: None,
             newest: None,
             bytes: 0,
+            pieces: false,
             over: false,
         }
     }
@@ -250,6 +253,14 @@ impl Renderer {
     /// Something goes on beside the views, as when someone types. Edges get smooth only after that: it takes the card's time.
     pub fn stir(&self) {
         lock(&self.shared).stirred = Instant::now();
+    }
+
+    /// Shapes of many pieces are about to come, such as sculpts. Their programs are made beside the views, so the first one is seen at once.
+    pub fn expect_pieces(&self) {
+        let mut state = lock(&self.shared);
+        if !std::mem::replace(&mut state.pieces, true) {
+            self.shared.1.notify_all();
+        }
     }
 
     /// The newest plain picture of a view.
@@ -395,6 +406,7 @@ fn on_card(
             own_walk: limits.own_walk,
             rest: None,
             begun: false,
+            pieces: false,
             came: began,
             began,
             order: None,
@@ -426,6 +438,8 @@ struct Making<'a, 's, 'e> {
     /// The programs that follow light, while they are made. That begins with the first order, and a first look comes before they are there.
     rest: Option<Receiver<Result<Rest>>>,
     begun: bool,
+    /// Those for shapes of many pieces are made or being made.
+    pieces: bool,
     /// When the card came, and when the order did.
     came: Instant,
     began: Instant,
@@ -575,6 +589,7 @@ impl<'s> Making<'_, 's, '_> {
             .map(|o| (state.orders, o));
         let rests = state.order.is_none() && self.order.is_some();
         let read = state.read.take();
+        let pieces = state.pieces;
         let others = !Arc::ptr_eq(&state.colors, &self.colors);
         self.colors = state.colors.clone();
         self.changed = self.changed.max(state.stirred);
@@ -602,6 +617,19 @@ impl<'s> Making<'_, 's, '_> {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => return Err(anyhow!("Making the programs broke")),
             }
+        }
+        if pieces
+            && !self.pieces
+            && let Some(make) = tracer.pieces()
+        {
+            self.pieces = true;
+            let card = self.card.clone();
+            self.scope.spawn(move || {
+                // what went wrong comes again when one is needed
+                if make().is_ok() {
+                    card.save_programs();
+                }
+            });
         }
         // what one sees at once comes before light
         if self.draws(tracer)? {

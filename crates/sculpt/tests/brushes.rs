@@ -238,11 +238,12 @@ fn grab_takes_what_is_under_it_along() {
 fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
     let below = block([0.5, 0.5], 1.0, 0.0);
     let seen = Arc::new(Below::new(&below, &STILL));
-    let first = stroke("Draw", 0.08, &[], along(0.08, -0.1, 0.1, 0.45, 1.0));
+    // its coarser tiles are cut up on the way
+    let first = stroke("Draw", 0.3, &[], along(0.3, -0.1, 0.1, 0.45, 1.0));
     let clay = laid(&below, vec![first]);
     for brush in brushes() {
         let name = brush.get("name").text().unwrap().to_owned();
-        let then = stroke(&name, 0.06, &[], along(0.06, -0.04, 0.04, 0.47, 1.0));
+        let then = stroke(&name, 0.06, &[], along(0.06, -0.12, 0.12, 0.47, 1.02));
         let (seen, clay) = (seen.clone(), clay.clone());
         let same = work(move |job| {
             let whole = play(job, &seen, &clay, &then).unwrap();
@@ -319,7 +320,7 @@ fn each_brush_does_what_it_is_called() {
         one.points.extend(back);
         high(&with(&below, &laid(&below, vec![one])), 0.0, 0.05) - 1.0
     };
-    same(1000.0 * there_and_back(&[]), 14.7, 0.2);
+    same(1000.0 * there_and_back(&[]), 14.4, 0.2);
     lower(0.025, there_and_back(&[("build_up", true.into())]));
 }
 
@@ -435,7 +436,6 @@ fn clay_on_something_round_has_no_ripples() {
     }
 }
 
-/// The brushes that are found by searching. Each is laid as it comes, and what it is for is looked at.
 /// Each dab ended as steep as a wall, and a hand saw them as teeth along the rim.
 #[test]
 fn clay_ends_without_teeth() {
@@ -452,6 +452,7 @@ fn clay_ends_without_teeth() {
     }
 }
 
+/// The brushes that are found by searching. Each is laid as it comes, and what it is for is looked at.
 #[test]
 fn each_rarer_brush_does_what_it_is_called() {
     let mm = |gauge: &Gauge, x: f64, y: f64| 1000.0 * (high(gauge, x, y) - 1.0);
@@ -659,4 +660,43 @@ fn a_brush_that_reaches_far_is_done_soon() {
     thin.world = sized([1000.0, 0.01, 0.01]);
     let many: usize = laid(&below, vec![thin]).sizes().map(|(_, many)| many).sum();
     assert!(many < 5_000, "{many} tiles");
+}
+
+/// What a small brush left goes up whole under a large one. In many small steps it was torn to splinters, and where it came
+/// into coarser tiles it got stairs.
+#[test]
+fn a_large_stroke_lifts_what_is_small_without_tearing_it() {
+    const RING: f64 = 0.13;
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let place = |by: f64, turn: f64| {
+        let (sin, cos) = turn.sin_cos();
+        [by * RING * cos, 0.6 * by * RING * sin]
+    };
+    let ring = |name: &str, radius: f64, on: Option<&Gauge>| {
+        let many = (4.0 * RING / (0.2 * radius)).round() as usize;
+        let one = |i: usize| {
+            let [x, y] = place(1.0, i as f64 * 0.2 * radius / RING);
+            [[x, y, on.map_or(1.0, |on| high(on, x, y))], [0.0, 0.0, 1.0]]
+        };
+        stroke(name, radius, &[], (0..=many).map(one))
+    };
+    let small = ring("Clay", 0.0125, None);
+    let before = with(&below, &laid(&below, vec![small.clone()]));
+    let large = ring("Draw", 0.09, Some(&before));
+    let after = with(&below, &laid(&below, vec![small, large]));
+    let mut most = 0f64;
+    for by in [0.94, 1.0, 1.06] {
+        let rises: Vec<f64> = (0..600)
+            .map(|i| {
+                let [x, y] = place(by, 1.0 + f64::from(i) / 300.0);
+                high(&after, x, y) - high(&before, x, y)
+            })
+            .collect();
+        lower(0.01, rises[300]);
+        most = rises
+            .windows(2)
+            .fold(most, |most, two| most.max((two[1] - two[0]).abs()));
+    }
+    // from one place to the next, 0.4 mm on
+    lower(most, 0.0001);
 }
