@@ -6,8 +6,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command, cutter_of};
-use orrastra_scene::{Map, Name, Units, Value, flipped};
+use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command, cutter_of, nearby};
+use orrastra_nodes::Time;
+use orrastra_scene::{Map, Name, Scene, Units, Value, flipped};
 use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, Tool, tool};
 use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
 use orrastra_view::Parts;
@@ -52,6 +53,10 @@ pub(crate) struct Running {
     begun: Option<Box<Begun>>,
     /// What it works on, with all it holds.
     pub(crate) held: Arc<HashSet<Name>>,
+    /// The scene as it was when it took hold of them.
+    began: Option<(Scene, Time)>,
+    /// What goes along within this reach, and what is held.
+    along: Option<(f64, Arc<HashSet<Name>>)>,
     /// The next click says which place lands, or what it turns about.
     chooses: Option<Chooses>,
     /// It is done, but what lies under the pointer isn't known yet: from there and since then.
@@ -193,6 +198,23 @@ impl Typing {
     }
 }
 
+impl Running {
+    /// All that goes with the hand, so nothing of it is there to land on.
+    fn moving(&mut self) -> Arc<HashSet<Name>> {
+        let (Some(reach), Some((scene, time))) = (self.drag.reach(), &self.began) else {
+            return self.held.clone();
+        };
+        if let Some((_, along)) = self.along.as_ref().filter(|(of, _)| *of == reach) {
+            return along.clone();
+        }
+        let held: Vec<Name> = self.held.iter().cloned().collect();
+        let near = nearby(scene, *time, &held, reach).into_iter().map(|(id, _)| id);
+        let along: Arc<HashSet<Name>> = Arc::new(near.chain(held.iter().cloned()).collect());
+        self.along = Some((reach, along.clone()));
+        along
+    }
+}
+
 impl Inside {
     /// What a tool works on: all that is picked, or what of it `on` holds.
     fn in_reach(&self) -> Vec<Name> {
@@ -253,6 +275,7 @@ impl Inside {
         run.inside = from.is_some();
         run.pressed = pressed.is_some();
         run.held = Arc::new(objects.iter().cloned().collect());
+        run.began = Some((self.now.scene.clone(), self.time()));
         if let Some(ask) = run.drag.first() {
             self.desk.ask(ask);
         }
@@ -298,6 +321,8 @@ impl Inside {
             typing: Typing::default(),
             begun: None,
             held: Arc::default(),
+            began: None,
+            along: None,
             chooses: None,
             waits: None,
             taken: None,
@@ -360,7 +385,7 @@ impl Inside {
             (None, Some((to, from))) => Seeks {
                 to,
                 from: Some(from),
-                held: run.held.clone(),
+                held: run.moving(),
                 among: match OF_ORIGINS.contains(&Some(run.drag.tool().command.id)) {
                     true => Among::Shapes,
                     false => Among::Others,
@@ -786,6 +811,10 @@ impl Inside {
                     }
                     continue;
                 }
+                Guide::Reach(at, reach) => {
+                    crate::sculpting::ring(ui, camera, area, at, camera.axes()[2], reach, t::CYAN);
+                    continue;
+                }
                 Guide::Arm(from) => {
                     if let (Some(a), Some(b)) = (on_screen(camera, area, from), ui.mouse().filter(|m| area.has(*m))) {
                         dots(ui, a, b, t::TEXT_SOFT);
@@ -903,7 +932,7 @@ impl Inside {
 
     /// The wheel is for the tool when it has a number for it. False when it moves the view.
     pub(crate) fn wheel_for_the_tool(&mut self, ui: &mut Ui, by: f32) -> bool {
-        let has = |run: &Running| run.drag.tool().numbers.iter().any(|n| n.follows == Follows::Wheel);
+        let has = |run: &Running| run.drag.by_wheel().is_some();
         if ui.input.ctrl || !self.drag.as_ref().is_some_and(has) {
             return false;
         }
@@ -964,8 +993,13 @@ impl Inside {
                  Overlap"
             )
         } else if run.typing.is_empty() {
+            let near = match run.drag.tool().keys.iter().any(|k| k.1 == "pull_along") {
+                true if run.drag.reach().is_some() => "   Wheel: reach   Shift+O: falloff   O: only what is picked",
+                true => "   O: pull nearby along",
+                false => "",
+            };
             format!(
-                "{keep}: keep   Escape: back   X Y Z: one axis   Shift+X: all but X   Digits: exact   {snap}   \
+                "{keep}: keep   Escape: back{near}   X Y Z: one axis   Shift+X: all but X   Digits: exact   {snap}   \
                  Shift: fine   Arrows: nudge{other}"
             )
         } else {
