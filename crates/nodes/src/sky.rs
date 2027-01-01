@@ -103,10 +103,14 @@ fn of_file(bench: &Bench, path: &Path, saturation: f64) -> Result<Keyed> {
     Ok((made, key))
 }
 
-fn blurred((sky, of): &Keyed, over: f64) -> Result<Arc<LightPicture>> {
+/// `sun`: as [`LightPicture::blurred`] takes it.
+fn blurred((sky, of): &Keyed, over: f64, sun: Option<(V3, V3)>) -> Result<Arc<LightPicture>> {
     let mut key = KeyMaker::new("blurred sky");
     key.key(of).number(over.to_bits());
-    once(key.done(), || Ok(sky.blurred(over)))
+    for x in sun.iter().flat_map(|(to, light)| to.iter().chain(light)) {
+        key.number(x.to_bits());
+    }
+    once(key.done(), || Ok(sky.blurred(over, sun)))
 }
 
 fn sky(call: &Call) -> Result<Sky> {
@@ -115,6 +119,7 @@ fn sky(call: &Call) -> Result<Sky> {
     let much = number("strength") * number("exposure").exp2();
     let light = call.numbers::<3>("color").map(|c| c * much);
     let (mut picture, mut turn, mut sun, mut is_dim) = (None::<Keyed>, 0.0, None, false);
+    let mut smeared = None;
     match kind {
         "picture" => {
             if let Some(path) = typed(call, "image")? {
@@ -146,7 +151,10 @@ fn sky(call: &Call) -> Result<Sky> {
             turn = 90.0 - round;
             let angle = number("sun_size");
             let falls = sunlight(&air, high, angle).map(|x| x * number("sun_strength"));
+            let gray = 0.2126 * falls[0] + 0.7152 * falls[1] + 0.0722 * falls[2];
+            let falls = falls.map(|x| (gray + (x - gray) * number("saturation")).max(0.0));
             if call.on("sun_disc") && falls.iter().any(|x| *x > 0.0) {
+                smeared = Some((way_to(high, 90.0), falls));
                 sun = Some(Sun {
                     to: way_to(high, round),
                     light: std::array::from_fn(|k| falls[k] * light[k]),
@@ -156,8 +164,8 @@ fn sky(call: &Call) -> Result<Sky> {
         }
     }
     let blur = number("blur");
-    let soft = |picture: Option<Keyed>| match picture {
-        Some(sky) if blur > 0.0 => blurred(&sky, blur).map(Some),
+    let soft = |picture: Option<Keyed>, sun| match picture {
+        Some(sky) if blur > 0.0 => blurred(&sky, blur, sun).map(Some),
         other => Ok(other.map(|(sky, _)| sky)),
     };
     let brighter = number("background_strength");
@@ -172,13 +180,13 @@ fn sky(call: &Call) -> Result<Sky> {
             let picture = path.map(|path| of_file(call.bench, &path, 1.0)).transpose()?;
             Some(Background {
                 light: [brighter; 3],
-                picture: soft(picture)?,
+                picture: soft(picture, None)?,
                 turn: number("background_rotation"),
             })
         }
         _ if blur > 0.0 && picture.is_some() => Some(Background {
             light,
-            picture: soft(picture.clone())?,
+            picture: soft(picture.clone(), smeared)?,
             turn,
         }),
         _ => None,

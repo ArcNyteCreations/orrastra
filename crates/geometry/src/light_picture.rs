@@ -56,6 +56,8 @@ impl LightPicture {
         let size @ [wide, high] = picture.size();
         let kept = |x: f32| if x > 0.0 { x.min(BRIGHTEST) } else { 0.0 };
         let light = |[r, g, b, _]: [f32; 4]| {
+            // as half numbers write what is too bright for them
+            let [r, g, b] = [r, g, b].map(|x| if x == f32::INFINITY { MOST } else { x });
             let gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             [r, g, b].map(|x| kept(gray + (x - gray) * saturation))
         };
@@ -194,8 +196,9 @@ impl LightPicture {
         std::array::from_fn(mixed)
     }
 
-    /// The same, smoothed over about this angle in degrees: for a backdrop out of focus.
-    pub fn blurred(&self, over: f64) -> LightPicture {
+    /// The same, smoothed over about this angle in degrees: for a backdrop out of focus. `sun`: what stands in front of it and is smeared with
+    /// it, by the way to it and what falls of it on what faces it.
+    pub fn blurred(&self, over: f64, sun: Option<([f64; 3], [f64; 3])>) -> LightPicture {
         let wide = ((360.0 / over * 4.0) as usize).clamp(16, 1024);
         let size = [wide, wide / 2];
         // as large dots as the blur lets one see nothing of, each the mean of all that lie in it
@@ -221,10 +224,18 @@ impl LightPicture {
         };
         let places = (0..size[1]).flat_map(|j| (0..size[0]).map(move |i| (i, j)));
         let empty = |i: usize, j: usize| self.at(way(i, j)).map(f64::from);
-        let plain: Vec<[f64; 3]> = places
+        let mut plain: Vec<[f64; 3]> = places
             .zip(&sums)
             .map(|((i, j), (sum, all))| if *all > 0.0 { sum.map(|x| x / all) } else { empty(i, j) })
             .collect();
+        if let Some(([x, y, z], light)) = sun {
+            let u = 0.5 - libm::atan2(y, x) / TAU;
+            let v = 0.5 + libm::atan2(z, x.hypot(y)) / FRAC_PI_2 / 2.0;
+            let [i, j] = [(u, size[0]), (v, size[1])].map(|(x, many)| ((x * many as f64) as usize).min(many - 1));
+            let [low, top] = [j, j + 1].map(|j| height_of(j as f64 / size[1] as f64, false).sin());
+            let wide = TAU / size[0] as f64 * (top - low);
+            (0..3).for_each(|k| plain[j * size[0] + i][k] += light[k] / wide);
+        }
         // a bell over it, up and then across, wider across where the picture is drawn wider
         let reach = over.to_radians() / 2.0;
         let bell = |steps: f64| {
@@ -263,6 +274,21 @@ impl LightPicture {
                 let [r, g, b] = over(&upright, &mut at).map(|x| x as f32);
                 made.push([r, g, b, 1.0]);
             }
+        }
+        // neither its larger dots nor the bell keep the light to the last bit, so all of it together is set right
+        let band = |j: usize| height_of((j as f64 + 0.5) / size[1] as f64, false).cos();
+        let whole = (0..size[1]).map(band).sum::<f64>() * size[0] as f64;
+        let by: [f32; 3] = std::array::from_fn(|k| {
+            let of = made
+                .iter()
+                .enumerate()
+                .map(|(n, dot)| f64::from(dot[k]) * band(n / size[0]));
+            let is = of.sum::<f64>() / whole;
+            let wants = self.mean[k] + sun.map_or(0.0, |(_, light)| light[k] / (2.0 * TAU));
+            if is > 0.0 { (wants / is) as f32 } else { 1.0 }
+        });
+        for dot in &mut made {
+            (0..3).for_each(|k| dot[k] *= by[k]);
         }
         LightPicture::new(&Picture::new(size[0], Dots::Reals(made)), false, 1.0)
     }

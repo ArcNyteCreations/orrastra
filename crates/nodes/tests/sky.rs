@@ -3,10 +3,12 @@
 
 mod works;
 
-use orrastra_geometry::Dots;
+use orrastra_geometry::{Dots, LightPicture, Picture};
+use orrastra_nodes::Data;
 use orrastra_nodes::sky::{Air, sunlight};
+use orrastra_scene::Scene;
 
-use works::Works;
+use works::{Works, node, want};
 
 type Seen = ([usize; 2], [f64; 3]);
 
@@ -47,4 +49,60 @@ fn a_clear_sky_is_as_its_model_was_published() {
         }
         same(sunlight(&air, high, 0.545), sun, "itself");
     }
+}
+
+/// Light too bright for a file's half numbers is as bright as they get, and a blurred picture has as much light as before, with its sun in it.
+#[test]
+fn no_light_of_a_sky_is_lost() {
+    let (wide, high) = (256, 128);
+    let dot = |i: usize| match i {
+        // straight ahead, at the level
+        20_608 => [f32::INFINITY, 1000.0, 10.0, 1.0],
+        _ => [1.0, 1.0, if i > 16_384 { 2.0 } else { 0.0 }, 1.0],
+    };
+    let dots = Dots::Reals((0..wide * high).map(dot).collect());
+    let picture = LightPicture::new(&Picture::new(wide, dots), false, 1.0);
+    let mean = picture.mean();
+    assert!(mean[0] > 1.5 && mean[1] > 1.0 && mean[2] > 0.9, "{mean:?}");
+
+    let sun = [3.0, 2.0, 1.0];
+    for over in [2.0, 30.0, 90.0] {
+        let blurred = picture.blurred(over, Some(([0.6, 0.0, 0.8], sun))).mean();
+        for k in 0..3 {
+            let wants = mean[k] + sun[k] / (4.0 * std::f64::consts::PI);
+            assert!(
+                (blurred[k] / wants - 1.0).abs() < 0.05,
+                "blurred by {over}: {blurred:?}, {k} not {wants}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sky_without_colors_has_a_sun_without_them() {
+    let works = Works::new(4, 1 << 28, &[]);
+    let mut scene = Scene::new();
+    node(
+        &mut scene,
+        "a",
+        "sky",
+        [
+            ("sun_elevation", 5.0.into()),
+            ("saturation", 0.0.into()),
+            ("blur", 20.0.into()),
+        ],
+    );
+    let results = works.work(&scene, ["a"]);
+    let Some([Data::Sky(sky)]) = results.all[&want("a")].data.as_deref() else {
+        panic!()
+    };
+    let [r, g, b] = sky.sun.unwrap().light;
+    assert!(r > 1.0 && (r - b).abs() < 1e-9 && (r - g).abs() < 1e-9, "{r} {g} {b}");
+    // out of focus the sun is still there
+    let behind = sky.background.as_ref().unwrap().picture.as_ref().unwrap().mean()[1];
+    let before = sky.picture.as_ref().unwrap().mean()[1];
+    assert!(
+        (behind - before - g / (4.0 * std::f64::consts::PI)).abs() < 0.01 * behind,
+        "{before} {behind} {g}"
+    );
 }
