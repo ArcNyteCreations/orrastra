@@ -159,7 +159,11 @@ impl Rest {
     /// What a rendered view will want once a material reads something, as paint and worn edges do, or there are lamps or shapes of many
     /// pieces.
     pub fn later(card: &Card, own: bool) -> Vec<(Code, &'static str)> {
-        let has = |asks, pieces| Has { asks, pieces };
+        let has = |asks, pieces| Has {
+            asks,
+            pieces,
+            moves: false,
+        };
         let plain = Has::default();
         let mut all = vec![(by(card, own, plain), "bounce_lamps")];
         for has in [
