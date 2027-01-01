@@ -1488,7 +1488,9 @@ impl Inside {
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
             ("loop_cut", _) => self.begins_loops(ui),
-            ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
+            ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces" | "bridge_faces", _) => {
+                self.extrudes(ui, command.id)
+            }
             ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {

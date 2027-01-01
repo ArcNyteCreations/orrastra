@@ -89,7 +89,12 @@ fn moving_turning_and_mirroring_change_nothing_else() {
 /// Half of the way after a corner was at 0, neither inside nor outside, and a mesh of it had a hole there.
 #[test]
 fn a_bar_is_full_on_both_sides_of_a_corner() {
-    let square = Profile::Drawn(outline::straight_line([[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]]));
+    let square = Profile::Drawn(outline::straight_line([
+        [-0.1, -0.1],
+        [0.1, -0.1],
+        [0.1, 0.1],
+        [-0.1, 0.1],
+    ]));
     let ends = [[1.0, 1.0, 0.0], [1.0, -0.6, 0.8], [0.2, 0.6, 0.0], [1.8, 0.6, 0.0]];
     for (end, profile) in ends
         .iter()
@@ -545,11 +550,19 @@ fn an_outline_bends_in_parts_of_circles() {
         let s = dice.roll(0.05, 0.12);
         // a box, a half round with a hole, and one that leans to a side
         let line: Vec<outline::LinePoint> = match i % 3 {
-            0 => vec![[-s, -0.5 * s, 0.0], [s, -0.5 * s, 0.0], [s, 0.5 * s, 0.0], [-s, 0.5 * s, 0.0]],
+            0 => vec![
+                [-s, -0.5 * s, 0.0],
+                [s, -0.5 * s, 0.0],
+                [s, 0.5 * s, 0.0],
+                [-s, 0.5 * s, 0.0],
+            ],
             1 => {
                 let (h, no) = (0.3 * s, outline::LIFTED);
                 let hole = [[-h, 0.3 * s, 1.0], [h, 0.3 * s, 1.0], [-h, 0.3 * s, no]];
-                [[-s, 0.0, 0.0], [s, 0.0, 1.0], [-s, 0.0, no]].into_iter().chain(hole).collect()
+                [[-s, 0.0, 0.0], [s, 0.0, 1.0], [-s, 0.0, no]]
+                    .into_iter()
+                    .chain(hole)
+                    .collect()
             }
             _ => vec![[-s, -s, 0.0], [s, -s, 0.3], [0.0, 1.2 * s, 0.0]],
         };
@@ -564,7 +577,10 @@ fn an_outline_bends_in_parts_of_circles() {
                     return ([at[0] + 0.3 * t, at[1]], way);
                 }
                 let (r, to) = (radius * angle.signum(), way + t * angle);
-                ([at[0] + r * (to.sin() - way.sin()), at[1] - r * (to.cos() - way.cos())], to)
+                (
+                    [at[0] + r * (to.sin() - way.sin()), at[1] - r * (to.cos() - way.cos())],
+                    to,
+                )
             };
             places.extend((0..=300).map(|t| go(f64::from(t) / 300.0)));
             let ([x, y], _) = go(0.5);
@@ -575,7 +591,14 @@ fn an_outline_bends_in_parts_of_circles() {
         }
         let first = orrastra_field::first_axis([1.0, 0.0, 0.0]);
         let sweep = Sweep {
-            stops: stops.iter().map(|at| Stop { at: *at, size: 1.0, tilt: 0.0 }).collect(),
+            stops: stops
+                .iter()
+                .map(|at| Stop {
+                    at: *at,
+                    size: 1.0,
+                    tilt: 0.0,
+                })
+                .collect(),
             middles,
             profile: match i % 3 {
                 0 if i % 2 == 0 => Profile::Box([s, 0.5 * s], 0.0),
@@ -620,5 +643,34 @@ fn an_outline_bends_in_parts_of_circles() {
             let least = if v > 0.0 { near - 0.012 } else { 0.5 * near - 0.012 };
             assert!(v.abs() > least, "{i}: {v} and {near} at {p:?}");
         }
+    }
+}
+
+/// The size of a part is what a person reads and snaps to: no room around it, also where it bends.
+#[test]
+fn what_bends_says_how_big_it_is() {
+    let s = 0.5f64.sqrt();
+    let stop = |at| Stop {
+        at,
+        size: 1.0,
+        tilt: 0.0,
+    };
+    let turn = shape(ShapeKind::Sweep(Sweep {
+        stops: vec![stop([0.0; 3]), stop([1.0, 0.0, 1.0])],
+        middles: vec![[1.0 - s, 0.0, s]],
+        profile: Profile::Box([0.1, 0.2], 0.0),
+        flat: true,
+        closed: false,
+    }));
+    let [low, high] = Gauge::new(&turn).size();
+    // the first axis of the outline is square to the way, in the plane it bends in
+    let first = orrastra_field::first_axis([0.0, 0.0, 1.0]);
+    let [across, over] = if first[1].abs() > 0.5 { [0.2, 0.1] } else { [0.1, 0.2] };
+    for (is, right) in low
+        .into_iter()
+        .chain(high)
+        .zip([-across, -over, 0.0, 1.0, over, 1.0 + across])
+    {
+        assert!((is - right).abs() < 1e-6, "{low:?} to {high:?}");
     }
 }

@@ -3,6 +3,7 @@
 
 mod arcs;
 mod between;
+mod bridge;
 pub(crate) mod cage;
 mod curves;
 mod cut;
@@ -98,6 +99,10 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         version: 4,
         ..quick("extrude_faces", extrude::extrude)
+    },
+    NodeCode {
+        version: 1,
+        ..quick("bridge_faces", bridge::bridge)
     },
     NodeCode {
         version: 3,

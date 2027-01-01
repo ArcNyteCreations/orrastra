@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use crate::outline::{LinePoint, drawn, side, sides};
+use crate::outline::{LinePoint, bounds, drawn, side, sides};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 use crate::{Tree, V3};
 
@@ -38,6 +38,26 @@ pub enum Profile {
 }
 
 impl Profile {
+    /// How far it goes along a way in its plane.
+    fn goes_to(&self, [x, y]: [f64; 2]) -> f64 {
+        match self {
+            Profile::Round(r) => r * x.hypot(y),
+            Profile::Box(half, round) => {
+                let round = round.min(half[0].min(half[1]));
+                (half[0] - round) * x.abs() + (half[1] - round) * y.abs() + round * x.hypot(y)
+            }
+            Profile::Drawn(points) => {
+                let turned: Vec<LinePoint> = points
+                    .iter()
+                    .map(|p| [p[0] * x + p[1] * y, p[1] * x - p[0] * y, p[2]])
+                    .collect();
+                // the way is shorter than 1 where the plane leans
+                let long = x.hypot(y);
+                if long > 1e-12 { bounds(&turned)[1][0] } else { 0.0 }
+            }
+        }
+    }
+
     /// From its middle to the farthest point.
     fn reach(&self) -> f64 {
         match self {
@@ -249,15 +269,65 @@ impl Swept {
         }
     }
 
+    /// Tight, but for one of very many legs or one that turns more than once on a leg.
     pub fn bounds(&self) -> [P3; 2] {
-        let all = self.legs.iter().map(Leg::room).reduce(|a, b| {
-            [
-                std::array::from_fn(|i| a[0][i].min(b[0][i])),
-                std::array::from_fn(|i| a[1][i].max(b[1][i])),
-            ]
+        const MANY: usize = 200;
+        let turns = |l: &Leg| (l.to.tilt - l.from.tilt).abs() > std::f64::consts::TAU;
+        let is_round = matches!(self.of.profile, Profile::Round(_));
+        if self.legs.len() > MANY || !is_round && self.legs.iter().any(turns) {
+            let [low, high] = around(self.legs.iter().map(Leg::room));
+            return [low.map(|x| x - self.reach), high.map(|x| x + self.reach)];
+        }
+        let each = (0..self.legs.len()).map(|i| {
+            let (leg, turn) = (&self.legs[i], self.turn(i));
+            let out = |way: P3| self.goes_to(i, way);
+            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let own = [axes.map(|a| -out(scale(a, -1.0))), axes.map(out)];
+            // around a corner, and over an end that is a ball
+            let ends = [
+                (leg.from, !self.of.flat && self.neighbor(i, false).is_none()),
+                (
+                    leg.to,
+                    turn.is_some() || !self.of.flat && self.neighbor(i, true).is_none(),
+                ),
+            ];
+            let balls = ends.into_iter().filter(|end| end.1).map(|(stop, _)| {
+                let r = self.reach;
+                [stop.at.map(|x| x - r), stop.at.map(|x| x + r)]
+            });
+            around([own].into_iter().chain(balls))
         });
-        let [low, high] = all.expect("it has a leg");
-        [low.map(|x| x - self.reach), high.map(|x| x + self.reach)]
+        let more = 1e-9 * self.reach;
+        let [low, high] = around(each);
+        [low.map(|x| x - more), high.map(|x| x + more)]
+    }
+
+    /// How far a leg goes along a way, of length 1.
+    fn goes_to(&self, i: usize, way: P3) -> f64 {
+        let leg = &self.legs[i];
+        let at = |share: f64| {
+            let (place, [_, x, y]) = leg.at(share);
+            let size = leg.size(share * leg.long);
+            let (sin, cos) = libm::sincos(leg.from.tilt + (leg.to.tilt - leg.from.tilt) * share);
+            let [a, b] = [dot(x, way), dot(y, way)];
+            dot(place, way) + size * self.of.profile.goes_to([cos * a + sin * b, cos * b - sin * a])
+        };
+        let ends = at(0.0).max(at(1.0));
+        if leg.bend.is_none() && leg.from.tilt == leg.to.tilt {
+            return ends; // what grows does so evenly
+        }
+        const LOOKS: usize = 32;
+        let all = (0..=LOOKS).map(|k| (k, at(k as f64 / LOOKS as f64)));
+        let (k, best) = all.max_by(|a, b| a.1.total_cmp(&b.1)).expect("there are some");
+        let [mut low, mut high] = [k.saturating_sub(1), (k + 1).min(LOOKS)].map(|k| k as f64 / LOOKS as f64);
+        let mut best = best.max(ends);
+        for _ in 0..40 {
+            let two = [2.0 * low + high, low + 2.0 * high].map(|x| x / 3.0);
+            let [a, b] = two.map(&at);
+            best = best.max(a).max(b);
+            if a < b { low = two[0] } else { high = two[1] }
+        }
+        best
     }
 
     pub fn value(&self, p: P3) -> f64 {
@@ -349,7 +419,10 @@ impl Swept {
 
     /// Where a leg ends and the next one starts another way.
     fn turn(&self, i: usize) -> Option<Turn> {
-        let (z, next) = (self.legs[i].axes_at(true)[0], self.legs[self.neighbor(i, true)?].axes_at(false)[0]);
+        let (z, next) = (
+            self.legs[i].axes_at(true)[0],
+            self.legs[self.neighbor(i, true)?].axes_at(false)[0],
+        );
         let out = sub(scale(z, dot(z, next)), next);
         (dot(out, out) > 1e-24).then(|| Turn {
             next,
@@ -430,7 +503,37 @@ impl Swept {
     }
 }
 
+/// The box around some.
+fn around(all: impl Iterator<Item = [P3; 2]>) -> [P3; 2] {
+    let first = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    all.fold(first, |a, b| {
+        [
+            std::array::from_fn(|i| a[0][i].min(b[0][i])),
+            std::array::from_fn(|i| a[1][i].max(b[1][i])),
+        ]
+    })
+}
+
 impl Leg {
+    /// Where its line is at a share of the way, and its axes there.
+    fn at(&self, share: f64) -> (P3, [P3; 3]) {
+        let Some(bend) = &self.bend else {
+            let to = scale(sub(self.to.at, self.from.at), share);
+            return (add(self.from.at, to), self.axes);
+        };
+        let along = self.axes[0];
+        let (sin, cos) = libm::sincos(self.long * bend.round * (share - 0.5));
+        let out = add(scale(bend.out, cos), scale(along, sin));
+        let back = sin * sin / (1.0 + cos);
+        let on = add(scale(along, sin), scale(bend.out, -back));
+        let goes = |v: P3| add(scale(out, dot(v, bend.out)), scale(bend.side, dot(v, bend.side)));
+        let z = sub(scale(along, cos), scale(bend.out, sin));
+        (
+            add(bend.middle, scale(on, 1.0 / bend.round)),
+            [z, goes(self.axes[1]), goes(self.axes[2])],
+        )
+    }
+
     /// A box round its line.
     fn room(&self) -> [P3; 2] {
         let ends = [self.from.at, self.to.at];

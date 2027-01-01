@@ -154,13 +154,7 @@ impl One<'_> {
     /// Pulled out of the shape.
     pub fn pulled(&self, far: f64) -> Vec<Arc<Shape>> {
         let main = self.main(true, far);
-        // over what is rounded at the rim it starts as far down as that goes
-        let size = wide(&self.rims.all[0]);
-        let told = self.rims.once([0, self.inset.to_bits(), 0, 0], || {
-            let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * size);
-            Some(vec![self.foot(&near)])
-        });
-        let foot = told.map_or(0.0, |told| told[0]);
+        let foot = self.holds();
         let larger = self.inset < 0.0;
         // what hangs over the rim starts right in the plane, and the rest holds on
         let mut all = self.bodies(&main, if larger { 0.0 } else { -foot }, far, true);
@@ -169,6 +163,16 @@ impl One<'_> {
             all.extend(self.bodies(&own, -foot, 0.5 * far, true));
         }
         all
+    }
+
+    /// How far under the face what is pulled out of it starts: over what is rounded at the rim, as far down as that goes.
+    pub fn holds(&self) -> f64 {
+        let size = wide(&self.rims.all[0]);
+        let told = self.rims.once([0, self.inset.to_bits(), 0, 0], || {
+            let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * size);
+            Some(vec![self.foot(&near)])
+        });
+        told.map_or(0.0, |told| told[0])
     }
 
     /// Pushed into it.

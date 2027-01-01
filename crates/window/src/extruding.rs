@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What extruding, insetting, moving and tilting faces need of the window: which faces the hand takes hold of, and how far they can go.
+//! What extruding, insetting, moving, tilting and bridging faces need of the window: which faces the hand takes hold of, and how far they can go.
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -106,6 +106,9 @@ impl Inside {
             }
             self.drag = Some(run);
         }
+        if id == "bridge_faces" {
+            return; // it says itself what it can't do
+        }
         let Some(run) = &self.drag else { return };
         let own = all.into_iter().filter(|p| p.object.as_ref() == Some(&last.object));
         let (own, place) = (own.collect::<Vec<_>>(), on.place);
@@ -156,6 +159,7 @@ impl Inside {
             "inset_faces" => "D: depth   O: outset",
             "offset_faces" => "",
             "tilt_faces" => "Y: the other way   H: what stays",
+            "bridge_faces" => "Wheel: roundness",
             _ => return None,
         };
         let keep = if pressed { "Let go" } else { "Click, Enter" };
@@ -183,7 +187,7 @@ impl Inside {
         if typing {
             return (!stops.is_empty()).then(|| format!("{stops}Enter: keep   Escape: back   Backspace: delete"));
         }
-        let several = if self.now.parts.len() > 1 && !MOVES.contains(&id) {
+        let several = if self.now.parts.len() > 1 && !MOVES.contains(&id) && id != "bridge_faces" {
             "   T: each on its own"
         } else {
             ""

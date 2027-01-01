@@ -517,6 +517,48 @@ fn a_drag_pulls_what_is_lit() {
     );
 }
 
+/// Two picked faces and Ctrl+Shift+B: the bridge is there at once, goes higher with the hand, and a click keeps it as one step.
+#[test]
+fn two_faces_are_bridged_by_their_key() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    close(&mut s);
+    s.key("Tab");
+    let before = s.now().scene.write();
+    let (top, front) = (at(&mut s, [0.1, 0.1, 1.0]), at(&mut s, [0.1, -0.5, 0.4]));
+    s.go(top);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    s.click(top);
+    s.until(|n| n.parts.len() == 1);
+    s.key("Ctrl+Shift+B");
+    assert!(s.says("Pick two flat faces first") && s.now().scene.write() == before);
+    s.go(front);
+    lit(&mut s, "Face on Cube: -Y side of Cube");
+    s.hold("Shift");
+    s.click(front);
+    s.hold("");
+    s.until(|n| n.parts.len() == 2);
+    s.key("Ctrl+Shift+B");
+    s.until(|n| n.scene.write() != before);
+    photo(&mut s, &mut camera, "bridge");
+    s.write("0.2");
+    photo(&mut s, &mut camera, "bridge-higher");
+    s.key("Return");
+    let node = |n: &State| {
+        n.scene
+            .nodes()
+            .iter()
+            .find(|(_, n)| *n.kind == *"bridge_faces")
+            .unwrap()
+            .1
+            .clone()
+    };
+    s.until(|n| node(n).setting("height") == Some(&0.2.into()));
+}
+
 /// E pulls the picked face out into a step of its own and goes on from there, I leaves a rim, and given up nothing is left.
 #[test]
 fn faces_are_extruded_and_inset_by_their_keys() {
