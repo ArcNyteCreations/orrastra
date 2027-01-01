@@ -406,3 +406,78 @@ fn a_shape_in_tiles_is_where_it_was() {
         }
     }
 }
+
+/// A shape that is folded over itself has no pieces in the air, and none of the box that its tiles stand in is seen: both happened to this one.
+#[test]
+fn nothing_comes_beside_a_shape_in_tiles() {
+    use orrastra_field::{Bend, Contour, Deform, Ends, Operation, Pulled, Seam};
+    let (bench, _all) = crate::moved::bench();
+    let name: Arc<str> = "a".into();
+    let solid = |at, degrees, half, tall| {
+        let none = Bend::default();
+        let pulled = Pulled {
+            at,
+            degrees,
+            off: [0.0; 3],
+            along: 2,
+            outline: Contour::Box,
+            half,
+            tall,
+            corner: none,
+            low: none,
+            high: none,
+            turn: 0.0,
+            ends: Ends::Edged,
+            wall: 0.0,
+            names: vec![],
+            points: vec![],
+        };
+        Shape::new(ShapeKind::Pulled(pulled), &name)
+    };
+    let joined = |a, how, b| {
+        let (b, seam) = (vec![b], Seam::SHARP);
+        Shape::new(ShapeKind::Joined { a, b, how, seam }, &name)
+    };
+    let a = solid([0.101, -0.159, 0.149], [77.0, -55.2, 57.2], [0.42, 0.246], 0.555);
+    let b = solid([0.028, -0.112, -0.198], [0.9, 60.3, -31.1], [0.326, 0.177], 0.145);
+    let c = solid([0.107, -0.047, 0.069], [49.7, -6.5, 10.7], [0.196, 0.395], 0.106);
+    let mut shape = joined(joined(a, Operation::Subtract, b), Operation::Union, c);
+    let bend = Deform::Bend {
+        axis: 0,
+        toward: 1,
+        radius: 1.057,
+    };
+    for deform in [
+        Deform::Taper { axis: 0, rate: -0.291 },
+        Deform::Twist { axis: 1, rate: -0.171 },
+        Deform::Taper { axis: 0, rate: 0.008 },
+        Deform::Taper { axis: 2, rate: 0.187 },
+        bend,
+        Deform::Taper { axis: 1, rate: -0.037 },
+    ] {
+        let change = Change::Deform(deform);
+        shape = Shape::new(ShapeKind::Changed { of: shape, change }, &name);
+    }
+    let made = in_tiles(&shape, &bench).unwrap();
+    let ShapeKind::Changed {
+        change: Change::Tiles { room: [low, high], .. },
+        ..
+    } = &made.kind
+    else {
+        panic!("no tiles")
+    };
+    let (was, is) = (Gauge::new(&shape), Gauge::new(&made));
+    let (mut was, mut is) = (was.probe(), is.probe());
+    for i in 0..20_000 {
+        let mut at = [0.618_034, 0.754_878, 0.569_840].map(|by| (f64::from(i) * by).fract());
+        // every other one where the room ends
+        if i % 2 == 0 {
+            at[i as usize / 2 % 3] = f64::from(i / 6 % 2);
+        }
+        let at = [0, 1, 2].map(|k| low[k] + at[k] * (high[k] - low[k]) + (at[k] - 0.5) * 1e-6);
+        let (a, b) = (was.value(at), is.value(at));
+        if a > 0.01 {
+            assert!(b > 1e-3, "{at:?}: {a} off, and its tiles say {b}");
+        }
+    }
+}

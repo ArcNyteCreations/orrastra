@@ -106,6 +106,8 @@ pub(crate) fn alone(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
     let Ok(Filled { coarse, mut fine, room }) = filled(gauge, ways, true, bench)? else {
         return Ok(None);
     };
+    // where the tiles end with the room a ray would meet the box at its way out
+    let less = 0.25 * coarse.cell;
     fine.ends = Some(coarse.into());
     let none = Bend::default();
     let half = [0, 1, 2].map(|k| 0.5 * (room[1][k] - room[0][k]));
@@ -115,8 +117,8 @@ pub(crate) fn alone(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
         off: [0.0; 3],
         along: 2,
         outline: Contour::Box,
-        half: [half[0], half[1]],
-        tall: half[2],
+        half: [half[0] - less, half[1] - less],
+        tall: half[2] - less,
         corner: none,
         low: none,
         high: none,
@@ -435,6 +437,10 @@ impl Moving {
                     break;
                 }
                 (far, last) = (next, (far, left));
+            }
+            // the steps are right about the side it is on
+            if far * value < 0.0 {
+                break;
             }
             // past an edge the way of a side leads nowhere, and the one to the edge was right
             if go > 0 && !(is_there && far.abs() < best.0.abs()) {
