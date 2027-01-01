@@ -78,6 +78,33 @@ fn an_energy_surface_from_the_add_menu() {
     }
 }
 
+/// Between two that are picked it hangs from one to the other and keeps its length when one moves. With none picked it hangs by itself.
+#[test]
+fn a_cable_from_the_add_menu() {
+    let bench = Bench::new();
+    bench.run("move", [("objects", names(&["b"])), ("by", [3.0, 0.0, 4.0].into())]);
+    for (picked, held) in [(&["a", "b"][..], ["a", "b"]), (&[], ["", ""])] {
+        bench.run("select_none", []);
+        if !picked.is_empty() {
+            bench.run("select", [("objects", names(picked))]);
+        }
+        bench.run("hang_cable", [("kind", "chain".into())]);
+        let now = bench.0.now();
+        let object = now.active.clone().unwrap();
+        let node = now.scene.objects().get(&object).unwrap().node().unwrap().clone();
+        let node = now.scene.nodes().get(&node).unwrap();
+        let word = |id: &str| node.setting(id).and_then(Value::text).map_or("", |t| t).to_owned();
+        assert_eq!([word("start_on"), word("end_on")], held);
+        assert_eq!((word("from").as_str(), word("kind").as_str()), (&*object, "chain"));
+        assert_eq!(bench.material(&object).1.stuff().unwrap().id, "steel");
+        if !picked.is_empty() {
+            assert_eq!(node.setting("end"), Some(&[3.0, 0.0, 4.0].into()));
+            let long = node.setting("length").unwrap().number().unwrap();
+            assert!(long > 5.0 && long < 5.5, "{long}");
+        }
+    }
+}
+
 #[test]
 fn a_material_goes_through_its_life() {
     let bench = Bench::new();

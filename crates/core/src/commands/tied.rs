@@ -172,14 +172,13 @@ fn goes_round(scene: &Scene, node: &Name) -> bool {
 
 /// Names a person or a script wrote into such a step become ids.
 pub(super) fn by_name(edit: &Edit, old: &Node, new: &mut Node) -> Result<()> {
-    if *new.kind != *OF_OBJECTS {
-        return Ok(());
-    }
-    for (setting, find) in [
-        ("object", find_object as fn(&State, &Name) -> Result<Name>),
-        ("from", find_object),
-        ("collection", collection),
-    ] {
+    let objects = find_object as fn(&State, &Name) -> Result<Name>;
+    let settings: &[_] = match &*new.kind {
+        OF_OBJECTS => &[("object", objects), ("from", objects), ("collection", collection)],
+        super::cables::KIND => &[("start_on", objects), ("end_on", objects), ("from", objects)],
+        _ => return Ok(()),
+    };
+    for &(setting, find) in settings {
         let now = new
             .setting(setting)
             .and_then(Value::text)
