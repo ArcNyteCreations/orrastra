@@ -72,6 +72,7 @@ icons![
     "scene_data",
     "select_extend",
     "select_subtract",
+    "shading_rendered",
     "shading_solid",
     "shading_texture",
     "time",

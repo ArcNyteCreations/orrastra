@@ -14,7 +14,7 @@ use orrastra_gpu::Card;
 use orrastra_nodes::Time;
 use orrastra_render::{Limits, Quality, Subject, Sun, Tracer, trials};
 use orrastra_scene::{DISPLACEMENT, Map, Material, Node, Object, SURFACE, Scene, Value, Wire, matter};
-use orrastra_view::Parts;
+use orrastra_view::{Parts, Subjects};
 use stage::made;
 
 fn at<'a>(map: &'a Map, name: &str) -> &'a Value {
@@ -196,6 +196,7 @@ fn same_values(told: &str, answers: &str, limit: f32) {
 
     let desk = Desk::open(|| {});
     let subject = Subject {
+        sun: None,
         sky: [0.0; 3],
         ..subject(&desk, &scene).1
     };
@@ -412,6 +413,14 @@ fn copies_lack_nothing_that_they_have() {
     object.set("material", "worn".into());
     scene.set_object("copies", object);
     // it fails when anything is said
-    let (_, subject) = subject(&Desk::open(|| {}), &scene);
+    let desk = Desk::open(|| {});
+    let (parts, subject) = subject(&desk, &scene);
     assert!(subject.things.len() > 1);
+
+    // and made once more it is the same for the engine, or a view would begin its picture anew
+    let (results, views) = (desk.engine().results("picture"), [Arc::default()]);
+    let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
+    let second = stage::next(&desk, &first, &parts, &scene, &results, &views);
+    let [first, second] = [first, second].map(|s| s.get(&views[0]).unwrap().clone());
+    assert!(Arc::ptr_eq(&first, &second));
 }

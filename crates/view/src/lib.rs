@@ -21,6 +21,7 @@ mod surfaces;
 mod viewer;
 
 pub use camera::through;
+pub use engine::{Rendering, Subjects};
 pub use fall::{Fall, Faller, Rest, Toward};
 pub use meet::Facet;
 pub use orrastra_render::{Projection, View};

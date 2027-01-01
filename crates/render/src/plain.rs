@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Triangles, lines and dots, as they come: what has no recipe. shaders/plain.slang is the other half.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +19,8 @@ use crate::subject::{Form, Kind};
 /// So many triangles, and so many trees of them, are built in one work. A tree of more takes a work of its own, which can't be cut up.
 const TRIANGLES: u32 = 1 << 19;
 const TREES: usize = 1 << 10;
+/// So many bytes of small forms come together, and what is larger comes alone.
+const TOGETHER: usize = 1 << 20;
 
 /// A point of it, as the card reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -220,101 +223,152 @@ fn off_line(p: V3, [a, b]: [V3; 2]) -> f32 {
     long(sub(to, scale(along, share)))
 }
 
-/// What the card has of all plain forms of a subject.
-#[derive(Default)]
+/// Where a plain form lies on the card. It stays there as long as one of these does.
+#[derive(Clone)]
 pub(crate) struct PlainThere {
-    /// For each form of the subject where its record lies, if it is plain.
-    pub at: Vec<u64>,
-    /// And if it is triangles that the ray hardware knows.
-    pub trees: Vec<Option<TriangleTree>>,
-    held: Vec<Buffer>,
+    /// Of its record.
+    pub at: u64,
+    /// If it is triangles that the ray hardware knows.
+    pub tree: Option<Arc<TriangleTree>>,
+    /// Small ones that came with it share these.
+    _held: Arc<[Buffer; 5]>,
 }
 
-impl PlainThere {
-    pub fn new(card: &Arc<Card>, turns: &mut Turns, forms: &[Arc<Form>]) -> Result<PlainThere> {
-        let plain: Vec<&Plain> = forms.iter().filter_map(|f| f.kind.plain()).collect();
-        if plain.is_empty() {
-            return Ok(PlainThere {
-                at: vec![0; forms.len()],
-                trees: forms.iter().map(|_| None).collect(),
-                held: vec![],
-            });
-        }
-        let points: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.points)).collect();
-        let corners: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.corners)).collect();
-        let boxes: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.boxes)).collect();
-        let columns: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.columns)).collect();
-        let mut held = vec![];
-        for all in [&points, &corners, &boxes, &columns] {
-            held.push(sent_all(card, turns, all)?);
-        }
-        let mut next: [u64; 4] = std::array::from_fn(|i| held[i].address());
-        let mut tables = Vec::with_capacity(plain.len());
-        for p in &plain {
-            tables.push(PlainOnCard {
-                points: next[0],
-                corners: next[1],
-                boxes: next[2],
-                columns: next[3],
-                boxes_many: p.boxes.len() as u32,
-                columns_many: (p.columns.len() / p.corners.len().max(1)) as u32,
-            });
-            next[0] += size_of_val(&*p.points) as u64;
-            next[1] += size_of_val(&*p.corners) as u64;
-            next[2] += size_of_val(&*p.boxes) as u64;
-            next[3] += size_of_val(&*p.columns) as u64;
-        }
-        held.push(sent(card, turns, bytemuck::cast_slice(&tables))?);
-        let tables_at = held[4].address();
+/// All plain forms that are on the card.
+#[derive(Default)]
+pub(crate) struct Plains {
+    /// By where each form is kept.
+    known: HashMap<usize, (Arc<Form>, PlainThere)>,
+}
 
-        let (mut at, mut trees) = (vec![], vec![]);
-        let mut triangles = vec![];
-        let table_at = |i: usize| tables_at + (i * size_of::<PlainOnCard>()) as u64;
-        let mut tables = tables.iter().enumerate();
-        for (i, form) in forms.iter().enumerate() {
-            trees.push(None);
-            let Some(plain) = form.kind.plain() else {
-                at.push(0);
-                continue;
-            };
-            let (number, table) = tables.next().expect("one for each");
-            at.push(table_at(number));
-            if matches!(form.kind, Kind::Triangles(_)) && card.asks_rays() {
-                triangles.push((
-                    i,
-                    Triangles {
-                        points: table.points,
-                        many_points: plain.points.len() as u32,
-                        corners: table.corners,
-                        many: plain.corners.len() as u32 / 3,
-                    },
-                ));
+impl Plains {
+    /// Puts these on the card, those that are not there yet, and lets go of all others. Gives one for each that is plain.
+    pub fn ready(
+        &mut self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        forms: &[Arc<Form>],
+    ) -> Result<Vec<Option<PlainThere>>> {
+        let mut old = std::mem::take(&mut self.known);
+        let (mut new, mut seen) = (vec![], HashSet::new());
+        for form in forms.iter().filter(|f| f.kind.plain().is_some()) {
+            let at = key(form);
+            match old.remove(&at) {
+                Some(there) => drop(self.known.insert(at, there)),
+                None if self.known.contains_key(&at) => {}
+                None if seen.insert(at) => new.push(form),
+                None => {}
             }
         }
-        let mut left = &triangles[..];
-        while !left.is_empty() {
-            let mut much = 0;
-            let fit = left.iter().take(TREES).take_while(|(_, t)| {
-                much += t.many;
-                much <= TRIANGLES
-            });
-            let (now, rest) = left.split_at(fit.count().max(1));
-            let of: Vec<Triangles> = now.iter().map(|(_, t)| *t).collect();
-            let mut work = turns
-                .begin(Duration::MAX)?
-                .context("the graphics card did not finish")?;
-            let made = TriangleTree::all(card, &mut work, &of)?;
-            work.send()?;
-            now.iter().zip(made).for_each(|((i, _), tree)| trees[*i] = Some(tree));
-            left = rest;
+        drop(old); // first, or the card has to hold both
+        // What came together goes together: a large one comes alone, or a small one beside it would keep it on the card.
+        let (large, small): (Vec<_>, Vec<_>) = new.into_iter().partition(|f| bytes(f) >= TOGETHER);
+        let mut loads: Vec<Vec<&Arc<Form>>> = large.into_iter().map(|f| vec![f]).collect();
+        let mut room = 0;
+        for form in small {
+            if room < bytes(form) {
+                loads.push(vec![]);
+                room = TOGETHER;
+            }
+            room -= bytes(form);
+            loads.last_mut().expect("the first had no room").push(form);
         }
-        Ok(PlainThere { at, trees, held })
+        for load in loads {
+            let there = sent_there(card, turns, &load)?;
+            let load = load.into_iter().zip(there);
+            self.known.extend(load.map(|(f, there)| (key(f), (f.clone(), there))));
+        }
+        let there = |form| self.known.get(&key(form)).map(|(_, there)| there.clone());
+        Ok(forms.iter().map(there).collect())
     }
 
     pub fn bytes(&self) -> u64 {
-        self.held.iter().map(Buffer::bytes).sum::<u64>()
-            + self.trees.iter().flatten().map(TriangleTree::bytes).sum::<u64>()
+        let all = || self.known.values().map(|(_, there)| there);
+        let trees = all().filter_map(|t| t.tree.as_ref()).map(|t| t.bytes()).sum::<u64>();
+        let held: HashMap<_, _> = all().map(|t| (Arc::as_ptr(&t._held), &t._held)).collect();
+        trees + held.values().flat_map(|h| h.iter()).map(Buffer::bytes).sum::<u64>()
     }
+}
+
+fn key(form: &Arc<Form>) -> usize {
+    Arc::as_ptr(form).addr()
+}
+
+fn bytes(form: &Form) -> usize {
+    let of = |p: &Plain| {
+        size_of_val(&*p.points) + size_of_val(&*p.corners) + size_of_val(&*p.boxes) + size_of_val(&*p.columns)
+    };
+    form.kind.plain().map_or(0, of)
+}
+
+/// Puts plain forms on the card together.
+fn sent_there(card: &Arc<Card>, turns: &mut Turns, forms: &[&Arc<Form>]) -> Result<Vec<PlainThere>> {
+    let plain: Vec<&Plain> = forms.iter().filter_map(|f| f.kind.plain()).collect();
+    let points: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.points)).collect();
+    let corners: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.corners)).collect();
+    let boxes: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.boxes)).collect();
+    let columns: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.columns)).collect();
+    let [points, corners, boxes, columns] = [&points, &corners, &boxes, &columns].map(|all| sent_all(card, turns, all));
+    let (points, corners, boxes, columns) = (points?, corners?, boxes?, columns?);
+    let mut next = [&points, &corners, &boxes, &columns].map(|b| b.address());
+    let mut tables = Vec::with_capacity(plain.len());
+    for p in &plain {
+        tables.push(PlainOnCard {
+            points: next[0],
+            corners: next[1],
+            boxes: next[2],
+            columns: next[3],
+            boxes_many: p.boxes.len() as u32,
+            columns_many: (p.columns.len() / p.corners.len().max(1)) as u32,
+        });
+        next[0] += size_of_val(&*p.points) as u64;
+        next[1] += size_of_val(&*p.corners) as u64;
+        next[2] += size_of_val(&*p.boxes) as u64;
+        next[3] += size_of_val(&*p.columns) as u64;
+    }
+    let records = sent(card, turns, bytemuck::cast_slice(&tables))?;
+    let mut trees: Vec<Option<Arc<TriangleTree>>> = vec![None; plain.len()];
+    let mut triangles = vec![];
+    for (i, ((form, plain), table)) in forms.iter().zip(&plain).zip(&tables).enumerate() {
+        if matches!(form.kind, Kind::Triangles(_)) && card.asks_rays() {
+            triangles.push((
+                i,
+                Triangles {
+                    points: table.points,
+                    many_points: plain.points.len() as u32,
+                    corners: table.corners,
+                    many: plain.corners.len() as u32 / 3,
+                },
+            ));
+        }
+    }
+    let mut left = &triangles[..];
+    while !left.is_empty() {
+        let mut much = 0;
+        let fit = left.iter().take(TREES).take_while(|(_, t)| {
+            much += t.many;
+            much <= TRIANGLES
+        });
+        let (now, rest) = left.split_at(fit.count().max(1));
+        let of: Vec<Triangles> = now.iter().map(|(_, t)| *t).collect();
+        let mut work = turns
+            .begin(Duration::MAX)?
+            .context("the graphics card did not finish")?;
+        let made = TriangleTree::all(card, &mut work, &of)?;
+        work.send()?;
+        now.iter()
+            .zip(made)
+            .for_each(|((i, _), tree)| trees[*i] = Some(Arc::new(tree)));
+        left = rest;
+    }
+    let first = records.address();
+    let held = Arc::new([points, corners, boxes, columns, records]);
+    let there = |(i, tree)| PlainThere {
+        at: first + (i * size_of::<PlainOnCard>()) as u64,
+        tree,
+        _held: held.clone(),
+    };
+    Ok(trees.into_iter().enumerate().map(there).collect())
 }
 
 /// How thick lines and dots are: half as wide, in meters, near the eye and more with each meter from it.

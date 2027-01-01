@@ -9,14 +9,14 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use orrastra_field::V3;
 use orrastra_geometry::{Dots, Picture};
-use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
+use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
 use crate::material::{Material, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
     SubjectOnCard, ThingOnCard,
 };
-use crate::plain::{PlainThere, Wires};
+use crate::plain::{PlainThere, Plains, Wires};
 use crate::recipes::{RecipeThere, Recipes};
 use crate::subject::{Form, Kind, Object, Rows, Subject};
 use crate::tables::tables;
@@ -40,7 +40,7 @@ pub(crate) struct SubjectThere {
     pub formulas: bool,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
-    _plain: PlainThere,
+    _plain: Vec<Option<PlainThere>>,
     _held: Vec<Buffer>,
     _recipes: Vec<RecipeThere>,
     _trees: Vec<PlacedTree>,
@@ -53,11 +53,14 @@ impl SubjectThere {
         self.wires.is_none_or(|w| w.holds(wires))
     }
 
-    /// `most` is how many things a page holds, and `wires` how thick lines may get.
+    /// `recipes`, `plains` and `pictures` have what is already on the card. `most` is how many things a page holds, and `wires` how thick lines may get.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         card: &Arc<Card>,
         turns: &mut Turns,
         recipes: &mut Recipes,
+        plains: &mut Plains,
+        pictures: &mut Pictures,
         subject: &Subject,
         middle: [f64; 3],
         most: usize,
@@ -71,7 +74,7 @@ impl SubjectThere {
             Ok(at)
         };
 
-        let plain = PlainThere::new(card, turns, &subject.forms)?;
+        let plain = plains.ready(card, turns, &subject.forms)?;
         let written = |form: &Arc<Form>| match &form.kind {
             Kind::Recipe(written) => Some(written.clone()),
             _ => None,
@@ -79,12 +82,13 @@ impl SubjectThere {
         let written: Vec<_> = subject.forms.iter().filter_map(written).collect();
         let there = recipes.ready(card, turns, &written)?;
         let mut next = there.iter();
-        let place = |(form, plain): (&Arc<Form>, &u64)| {
+        let place = |(form, plain): (&Arc<Form>, &Option<PlainThere>)| {
+            let plain = plain.as_ref().map_or(0, |p| p.at);
             let (kind, data) = match &form.kind {
                 Kind::Recipe(_) => (RECIPE, next.next().expect("one for each").address),
-                Kind::Triangles(_) => (TRIANGLES, *plain),
-                Kind::Lines(_) => (LINES, *plain),
-                Kind::Dots(_) => (DOTS, *plain),
+                Kind::Triangles(_) => (TRIANGLES, plain),
+                Kind::Lines(_) => (LINES, plain),
+                Kind::Dots(_) => (DOTS, plain),
             };
             FormOnCard {
                 low: form.low,
@@ -94,7 +98,9 @@ impl SubjectThere {
                 data,
             }
         };
-        let forms: Vec<FormOnCard> = subject.forms.iter().zip(&plain.at).map(place).collect();
+        let forms: Vec<FormOnCard> = subject.forms.iter().zip(&plain).map(place).collect();
+        let trees_of: Vec<Option<Arc<TriangleTree>>> =
+            plain.iter().map(|p| p.as_ref().and_then(|p| p.tree.clone())).collect();
         let forms_at = send(turns, bytemuck::cast_slice(&forms))?;
 
         let (mut things, mut boxes, mut placed) = (vec![], vec![], vec![]);
@@ -130,7 +136,7 @@ impl SubjectThere {
                 });
                 (around, rows) = box_of(&thing.place, middle, low, high);
             }
-            if plain.trees[thing.form as usize].is_some() {
+            if trees_of[thing.form as usize].is_some() {
                 rows = std::array::from_fn(|r| {
                     let [x, y, z, at] = thing.place[r];
                     [x, y, z, at - middle[r]].map(|x| x as f32)
@@ -155,25 +161,25 @@ impl SubjectThere {
             tree.nodes
         };
         let nodes_at = send(turns, bytemuck::cast_slice(&nodes))?;
-        // the numbers and formulas of all materials one after the other, and each picture once
+        // the numbers and formulas of all materials one after the other
         let packed: Vec<_> = subject.materials.iter().map(Material::packed).collect();
         let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
-        let mut pictures: HashMap<*const Picture, PictureOnCard> = HashMap::new();
+        let all = packed.iter().chain(packed.iter().flat_map(|m| &m.parts));
+        pictures.ready(card, turns, all.flat_map(|m| &m.pictures))?;
         // the parts of mixed ones come after all that things can name
         let mut next = packed.len() as u32;
         for m in packed.iter().chain(packed.iter().flat_map(|m| &m.parts)) {
-            for picture in &m.pictures {
-                if let Entry::Vacant(new) = pictures.entry(Arc::as_ptr(picture)) {
-                    new.insert(on_card(picture, |bytes| send(turns, bytes))?);
-                }
-            }
             let mut put = |bytes: &[u8]| {
                 data.resize(data.len().next_multiple_of(8), 0);
                 let at = data.len() as u64;
                 data.extend_from_slice(bytes);
                 at
             };
-            let own: Vec<_> = m.pictures.iter().map(|p| pictures[&Arc::as_ptr(p)]).collect();
+            let own: Vec<_> = m
+                .pictures
+                .iter()
+                .map(|p| pictures.known[&Arc::as_ptr(p).addr()].told)
+                .collect();
             materials.push(MaterialOnCard {
                 values: put(bytemuck::cast_slice(&m.values)),
                 words: put(bytemuck::cast_slice(&m.words)),
@@ -232,7 +238,7 @@ impl SubjectThere {
                 .flat_map(|(run, _)| run.clone().zip(run.clone().map(|i| i - run.start)))
                 .map(|(i, number)| {
                     let rows = placed[tree.order[i as usize] as usize];
-                    match &plain.trees[things[i as usize].form as usize] {
+                    match &trees_of[things[i as usize].form as usize] {
                         Some(triangles) => Placed::triangles(rows, number, 0xff, solid(&things[i as usize]), triangles),
                         None => Placed::new(rows, number, 0xff, &one),
                     }
@@ -284,9 +290,7 @@ impl SubjectThere {
             formulas: packed
                 .iter()
                 .any(|m| !m.words.is_empty() || m.flags & flags::MIXED != 0),
-            bytes: plain.bytes()
-                + held.iter().map(Buffer::bytes).sum::<u64>()
-                + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
+            bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
             _plain: plain,
             _held: held,
@@ -362,19 +366,63 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
     }
 }
 
-fn on_card(picture: &Picture, send: impl FnOnce(&[u8]) -> Result<u64>) -> Result<PictureOnCard> {
-    let [wide, high] = picture.size().map(|n| n as u32);
-    let (kind, dots) = match picture.dots() {
-        Dots::Bytes { all, screen } => (u32::from(*screen), all.as_flattened()),
-        Dots::Reals(all) => (2, bytemuck::cast_slice(all)),
-    };
-    Ok(PictureOnCard {
-        dots: send(dots)?,
-        wide,
-        high,
-        kind,
-        spare: 0,
-    })
+/// The pictures of a subject on the card, each once. They stay there for the next subject that has them too.
+#[derive(Default)]
+pub(crate) struct Pictures {
+    /// By where each is kept.
+    known: HashMap<usize, PictureThere>,
+}
+
+struct PictureThere {
+    told: PictureOnCard,
+    dots: Buffer,
+    /// No other can lie in its place as long as it is held.
+    _of: Arc<Picture>,
+}
+
+impl Pictures {
+    fn ready<'a>(
+        &mut self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        all: impl Iterator<Item = &'a Arc<Picture>>,
+    ) -> Result<()> {
+        let wanted: HashMap<_, _> = all.map(|p| (Arc::as_ptr(p).addr(), p)).collect();
+        self.known.retain(|at, _| wanted.contains_key(at)); // first, or the card has to hold both
+        for (at, picture) in wanted {
+            if let Entry::Vacant(new) = self.known.entry(at) {
+                new.insert(PictureThere::new(card, turns, picture)?);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.known.values().map(|p| p.dots.bytes()).sum()
+    }
+}
+
+impl PictureThere {
+    fn new(card: &Arc<Card>, turns: &mut Turns, picture: &Arc<Picture>) -> Result<PictureThere> {
+        let [wide, high] = picture.size().map(|n| n as u32);
+        let (kind, bytes) = match picture.dots() {
+            Dots::Bytes { all, screen } => (u32::from(*screen), all.as_flattened()),
+            Dots::Reals(all) => (2, bytemuck::cast_slice(all)),
+        };
+        let dots = sent(card, turns, bytes)?;
+        let told = PictureOnCard {
+            dots: dots.address(),
+            wide,
+            high,
+            kind,
+            spare: 0,
+        };
+        Ok(PictureThere {
+            told,
+            dots,
+            _of: picture.clone(),
+        })
+    }
 }
 
 fn object_on_card(o: &Object, middle: [f64; 3]) -> ObjectOnCard {

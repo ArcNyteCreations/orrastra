@@ -326,6 +326,8 @@ An object has one material: what it is made of, how that looks, and what lies on
   along the longest side, 128 when the hand lets go, up to 320 when something small is in it. **A detail smaller than a 320th of such a shape can be missing in the picture**, never in a click, which asks the shape itself. Of a shape without an end 50 m to each side are shown.
 - **A mesh** (`field/mesh.rs`) has one point in each cell that the surface goes through, put where the faces around it meet, so edges and corners stay sharp. Shape to Mesh is the same.
 - **Filters** (fillet, chamfer, smooth and the like of a finished shape) keep distances in tiles, only near the surface, because no formula describes them.
+- **What a brush left** is kept in such tiles too (`Within::Blend`). Each corner has a value and a weight, and the shape becomes `(1 - weight) * shape + value`: at weight 0 the value is a difference to the recipe, which stays exact below it, and at 1 the whole distance, for places where an edge of
+  the recipe passes through what was sculpted. Several lists have cells of unlike sizes, never two in one place. A copy of `Tiles` shares all of them, a changed copy those that stayed, so undo and the card need only the few that are new.
 
 ## Groups, assets and zones
 
@@ -611,6 +613,17 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **At the start** the three small programs of a first look come first, and the ones that follow paths are made meanwhile on another thread. So there is a picture before the last program is there.
 - **In the performance log** a render has columns of its own (`PerformanceLog::rendered`): paths and rays a second, its time on the card, the longest work, how long it waited for the card to take the next, and what was in line. A second in which it had the card for less than half of the time says so.
 
+## A rendered view
+
+*Rendered* beside *Solid* and *Color*, for each 3D view on its own.
+
+- **What the engine is given** is worked out in a job (`Subjects` in `view/engine.rs`) from the `Parts` of the view and the scene. Whatever comes out the same as before is the same one for the engine, so picking and names never begin a picture anew, and a shape that nobody touched stays on the card while another one moves (`Recipes`, `Plains`), and so does a picture on a surface (`Pictures`). What nodes give for materials is asked for only while a view shows it (`Parts::looks`), and until it is there the view keeps the last ones.
+- **One engine for all views of a window** (`RenderPen` in `window/rendering.rs`), on the card that draws it. Whoever shows something old comes first, the one that waited longest before the others, with as many pixels as the engine did in about 16 ms the last time. After a rest of 2 s, and when no picture came for 0.1 s, it is one in 64: the card sleeps, or the scene got heavy. After 0.15 s without a change the views get all pixels. Several share the samples: each gets 16, then each 128, then 1024. When no view needs it, the engine stops at once, and lets go of the card after 10 s.
+- **Exposure and the like** are shown anew without a new picture in the view the engine worked on last. Another view beside it begins anew, since the engine keeps the light of one picture only.
+- **A picture that moves is always a whole one** (`render::Follows`): the next change waits until every pixel has its first sample, however long that takes, no pixel begins a second one before (`Tracer::once`), and the last picture stays until the next is there. First looks without shadows are for whoever has nothing else to show; a view has its plain drawing.
+- **Lines around things, and the grid,** come from the plain drawing below (`Viewer::lay`), at the size of the view.
+- **The card's memory:** the engine says in its `CardShare` what it needs, and only the rest is shared out among the views' shapes. A scene of more than 4 million things or 64 million corners is refused in words, and the view stays as it was: the engine would get all of it at its finest.
+
 ## From light to screen
 
 `crates/color`. The engine keeps light in linear numbers with the red, green and blue of sRGB (Rec.709), where 1 is white in the view *Standard* without exposure. What is done to them before a person sees them is the last step, and it never touches the light itself.
@@ -624,7 +637,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   in the same numbers as ever, and one last step (`bright.slang`) turns them into plain light, with white as bright as the person has set it in Windows. Only *Standard*, *Raw* and our own view go past white. *AgX*, *ACES 2.0* and *Khronos PBR Neutral* were made for ordinary screens and stay below it.
 - **False color and clipping** are checks for the eye. They belong to the viewer, not to the scene, and no saved picture has them unless asked.
 
-So far `orrastra-picture` alone uses this step, and only its window goes to an HDR screen. The main window follows with piece 4.
+`orrastra-picture` and rendered views use this step. Only the window of `orrastra-picture` goes to an HDR screen so far; the main window follows with the last part of piece 4.
 
 ## Renders into files
 
@@ -761,7 +774,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **One pass does what the strength says, at any spacing:** each dab gets its `share`, so that all that go over a place add up to 1. A point knows how far the next one was to be, as dabs lie no closer than a quarter of a pixel. `strength` is the most one stroke does to a place unless the brush accumulates, `flow` how much of it a dab lays.
 - **Round in the world, kept in the shape's space.** A stroke knows how the object was stretched when it was drawn (`Stroke::world`), so a brush is round on it and stays so.
 - **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
-- **In a file** a stroke is a map: `made` (the version of the code that makes dabs; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
+- **In a file** a stroke is a map: `made` (the version of the code that makes its dabs, which it keeps; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
 - `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
 
 ## Measuring the window
