@@ -192,7 +192,8 @@ fn drips(call: &Call) -> Result<Vec<Data>> {
     let (place, n) = (ground::place(), ground::facing());
     let at = Formula::join(ways.each_ref().map(|way| place.dot(way)));
     let wall = ways.each_ref().map(|way| n.dot(way));
-    let settings = ["amount", "wander", "length", "width"].map(|id| Formula::number(call.number(id)));
+    // one without a length is none, and its end would be anywhere
+    let settings = ["amount", "wander", "length", "width"].map(|id| Formula::number(call.number(id).max(1e-6)));
     let mut from: Vec<&Formula> = settings.iter().collect();
     from.extend([&at, &wall[0], &wall[1]]);
     let runs = Formula::rows(RowMath::Drips(seed(call)), &from, ValueKind::Number);

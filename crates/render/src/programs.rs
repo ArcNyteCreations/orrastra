@@ -58,8 +58,12 @@ impl<T> Each<T> {
         Each([plain.into(), OnceLock::new(), OnceLock::new(), OnceLock::new()])
     }
 
+    fn place(&self, has: Has) -> &OnceLock<T> {
+        &self.0[usize::from(has.formulas) + 2 * usize::from(has.pieces)]
+    }
+
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
-        let place = &self.0[usize::from(has.formulas) + 2 * usize::from(has.pieces)];
+        let place = self.place(has);
         if let Some(made) = place.get() {
             return Ok(made);
         }
@@ -81,7 +85,10 @@ pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
     pub show: Compute,
-    follow: Each<[Compute; 3]>,
+    /// Without lamps but a sun, and with all.
+    bounce: [Each<Compute>; 2],
+    /// What follows shadow rays, and slow rays.
+    beside: Each<[Compute; 2]>,
 }
 
 impl First {
@@ -119,15 +126,31 @@ impl Rest {
             plan,
             make,
             show,
-            follow: Each::new([bounce, shadows, slow]),
+            bounce: [Each::new(bounce), Each::default()],
+            beside: Each::new([shadows, slow]),
         })
     }
 
-    /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays.
-    pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&[Compute; 3]> {
+    /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
+    /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
+    pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
         let by = by(card, own, has);
-        let all = [(by, "bounce"), (by, "shadows"), (slow(has), "slow")];
-        self.follow.get(has, || side_by_side(card, all))
+        let name = if lamps { "bounce_lamps" } else { "bounce" };
+        let bounces = &self.bounce[usize::from(lamps)];
+        let bounce = || bounces.get(has, || Compute::new(card, by, name));
+        let beside = || {
+            let all = [(by, "shadows"), (slow(has), "slow")];
+            self.beside.get(has, || side_by_side(card, all))
+        };
+        // side by side when both are to be made, and at no cost for every work after that
+        std::thread::scope(|s| {
+            if bounces.place(has).get().is_none() {
+                s.spawn(|| bounce().map(drop));
+            }
+            beside().map(drop)
+        })?;
+        let (bounce, [shadows, slow]) = (bounce()?, beside()?);
+        Ok([bounce, shadows, slow])
     }
 }
 

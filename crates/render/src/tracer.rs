@@ -774,8 +774,8 @@ impl Tracer {
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
-        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
-        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has)?;
+        let (has, lamps) = self.subject.as_ref().map(|s| (s.has, s.lamps)).unwrap_or_default();
+        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has, lamps)?;
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long

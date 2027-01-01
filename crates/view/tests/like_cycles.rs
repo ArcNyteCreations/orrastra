@@ -12,7 +12,7 @@ use std::time::Duration;
 use orrastra_core::{Desk, Urgency};
 use orrastra_gpu::Card;
 use orrastra_nodes::Time;
-use orrastra_render::{Limits, Quality, Subject, Sun, Tracer, trials};
+use orrastra_render::{Lamp, LampKind, Limits, Quality, Subject, Tracer, trials};
 use orrastra_scene::{DISPLACEMENT, Map, Material, Node, Object, SURFACE, Scene, Value, Wire, matter};
 use orrastra_view::{Parts, Subjects};
 use stage::made;
@@ -196,7 +196,7 @@ fn same_values(told: &str, answers: &str, limit: f32) {
 
     let desk = Desk::open(|| {});
     let subject = Subject {
-        sun: None,
+        lamps: vec![],
         sky: [0.0; 3],
         ..subject(&desk, &scene).1
     };
@@ -323,14 +323,13 @@ fn drawn_looks_show_what_they_say() {
         scene.set_object(look, object);
     }
     let desk = Desk::open(|| {});
-    let sun = Sun {
-        to: [-0.6, -0.48, 0.64],
-        light: [3.0; 3],
-        wide: 0.01,
+    let sun = |to, light| Lamp {
+        light: [light; 3],
+        kind: LampKind::Sun { to, wide: 0.01 },
     };
-    let subject = Subject {
+    let one = Subject {
         sky: [0.0; 3],
-        sun: Some(sun),
+        lamps: vec![sun([-0.6, -0.48, 0.64], 3.0)],
         ..subject(&desk, &scene).1
     };
     let card = Arc::new(Card::open(None).unwrap());
@@ -343,11 +342,14 @@ fn drawn_looks_show_what_they_say() {
         ..Quality::default()
     };
     let size = [240, 80];
-    tracer.begin(&subject, false, &view, size, quality, None).unwrap();
-    while !tracer.is_finished() {
-        tracer.work().unwrap();
-    }
-    let light = tracer.light().unwrap();
+    let mut drawn = |subject: &Subject| {
+        tracer.begin(subject, false, &view, size, quality, None).unwrap();
+        while !tracer.is_finished() {
+            tracer.work().unwrap();
+        }
+        tracer.light().unwrap()
+    };
+    let light = drawn(&one);
     let at = |x: usize, y: usize| light.pixels()[y * 240 + x];
     let near = |x, y, to: [f32; 3]| (0..3).all(|k| (at(x, y)[k] - to[k]).abs() < 0.02);
     assert!(
@@ -375,6 +377,35 @@ fn drawn_looks_show_what_they_say() {
     let room: Vec<_> = (60..180).map(|x| at(x, 14)[0]).collect();
     let (least, most) = room.iter().fold((f32::MAX, 0.0f32), |(a, b), &x| (a.min(x), b.max(x)));
     assert!(least > 0.02 && most > 3.0 * least, "sofas and walls: {least} to {most}");
+
+    // by the light of all lamps: two weak suns in one place are a strong one, and a second one from the other side lights the shade
+    let mut all = Node::new("look_cel", Map::default(), [0.0; 2]);
+    let set = two.into_iter().chain([("light", "all lamps".into())]);
+    set.for_each(|(id, value)| all.set(id, value));
+    scene.set_node("cel", all);
+    let desk = Desk::open(|| {});
+    let by = |lamps: Vec<Lamp>| Subject {
+        sky: [0.0; 3],
+        lamps,
+        ..subject(&desk, &scene).1
+    };
+    let [first, other] = [[-0.6, -0.48, 0.64], [0.6, -0.48, 0.64]];
+    let sides = [
+        vec![sun(first, 3.0)], // too weak for the step
+        vec![sun(first, 3.0), sun(first, 3.0)],
+        vec![sun(first, 6.0), sun(other, 6.0)],
+    ]
+    .map(|lamps| {
+        let light = drawn(&by(lamps));
+        [(58, 41), (66, 40)].map(|(x, y)| light.pixels()[y * 240 + x][0])
+    });
+    let (lit, shade) = (0.4, 0.05);
+    let wants = [[shade, shade], [lit, shade], [lit, lit]];
+    let off = |(a, b): (&f32, &f32)| (a - b).abs() > 0.02;
+    assert!(
+        !sides.as_flattened().iter().zip(wants.as_flattened()).any(off),
+        "{sides:?}"
+    );
 }
 
 /// A copied thing that has what its material reads was said to lack it.

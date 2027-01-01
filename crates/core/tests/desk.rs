@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, Script, State, Where, change, command, commands, search};
 use orrastra_nodes::{Anchor, Time, places};
-use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
+use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, minus, turned};
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
     all.into_iter().map(|(n, v)| (n.into(), v)).collect()
@@ -109,6 +109,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("rotate", by([0.0, 0.0, 45.0].into())),
         ("scale", by([2.0, 2.0, 2.0].into())),
         ("rename", args([("label", "Pipe".into())])),
+        (
+            "lay_on",
+            args([
+                ("my_side", Value::List(vec![1.0.into(); 9].into())),
+                ("its_side", Value::List(vec![(-1.0).into(); 9].into())),
+            ]),
+        ),
         ("rename_many", args([("find", "Pipe".into()), ("behind", "s".into())])),
         ("rename_many", args([("new_name", "Pipe".into())])),
         ("set_object_param", of("Pipe", "rotation_mode", "QUATERNION".into())),
@@ -223,6 +230,9 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
+        ("add_paint_layer", args([])),
+        ("show_paint", args([])),
+        ("remove_paint", args([])),
         ("turn_towards", args([("at", [3.0, 4.0, 5.0].into())])),
         ("randomize", args([])),
         ("match_active", args([])),
@@ -694,6 +704,106 @@ fn commands_can_be_written_down_and_done_again() {
     for c in commands().iter().filter(|c| matches!(c.run, Run::Change(_))) {
         assert!(all.iter().any(|(id, _)| *id == c.id), "{} is not in this test", c.id);
     }
+}
+
+/// A side of one thing on a side of another, in a family that is turned and sized: the spots meet and the sides face each other.
+#[test]
+fn a_side_is_laid_on_another() {
+    let mut edit = Edit::new(State::default());
+    for (name, turn) in [
+        ("Shelf", [10.0, 20.0, 30.0]),
+        ("Box", [-35.0, 5.0, 80.0]),
+        ("Lid", [0.0; 3]),
+    ] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+        go(&mut edit, "scale", args([("by", [1.0, 0.5, 2.0].into())]));
+        go(&mut edit, "rotate", args([("by", turn.into())]));
+        go(&mut edit, "move", args([("by", [3.0, turn[0], 1.0].into())]));
+    }
+    go(
+        &mut edit,
+        "parent",
+        args([("objects", "Lid".into()), ("to", "Box".into())]),
+    );
+    // a spot on the side of a cube that looks along X, the way out of it and the way of an edge
+    let side = |edit: &Edit, name: &str| -> [V3; 3] {
+        let all = corners(&edit.state, name);
+        let of = |i: usize| all[i];
+        let mid = |a: V3, b: V3| std::array::from_fn(|k| (a[k] + b[k]) / 2.0);
+        // the corners count up along X, then Y, then Z
+        [mid(of(1), of(7)), minus(of(1), of(0)), minus(of(3), of(1))]
+    };
+    let nine = |side: [V3; 3]| Value::List(side.concat().into_iter().map(Value::from).collect());
+    let length = |v: V3| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let angle = |a: V3, b: V3| (0..3).map(|k| a[k] * b[k]).sum::<f64>() / length(a) / length(b);
+    for (flush, edges, gap) in [(false, false, 0.0), (false, true, 0.0), (true, true, 0.25)] {
+        let its = side(&edit, "Shelf");
+        let input = args([
+            ("objects", "Box".into()),
+            ("my_side", nine(side(&edit, "Box"))),
+            ("its_side", nine(its)),
+            ("flush", flush.into()),
+            ("edges", edges.into()),
+            ("gap", gap.into()),
+        ]);
+        let lid = length(minus(corners(&edit.state, "Lid")[0], corners(&edit.state, "Box")[0]));
+        go(&mut edit, "lay_on", input);
+        let mine = side(&edit, "Box");
+        assert!((length(minus(mine[0], its[0])) - gap).abs() < 1e-9);
+        assert!((angle(mine[1], its[1]) - if flush { 1.0 } else { -1.0 }).abs() < 1e-9);
+        if edges {
+            assert!(angle(mine[2], its[2]).abs() > 1.0 - 1e-9);
+        }
+        // what hangs on it comes along
+        let now = length(minus(corners(&edit.state, "Lid")[0], corners(&edit.state, "Box")[0]));
+        assert!((now - lid).abs() < 1e-9);
+    }
+    // both look the same way, but for what rounding or a click leaves: half round, about an edge, so what was in line stays in line
+    for off in [0.0, 1e-12, 1e-9, 1e-5] {
+        let mut edit = Edit::new(State::default());
+        for (name, x) in [("Shelf", 0.0), ("Box", 7.0)] {
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "rename", args([("label", name.into())]));
+            go(&mut edit, "rotate", args([("by", [12.0, 20.0, 35.0].into())]));
+            go(&mut edit, "move", args([("by", [x, 1.0, 2.0].into())]));
+        }
+        let (its, mut mine) = (side(&edit, "Shelf"), side(&edit, "Box"));
+        mine[1][1] += off;
+        let input = args([
+            ("objects", "Box".into()),
+            ("my_side", nine(mine)),
+            ("its_side", nine(its)),
+        ]);
+        go(&mut edit, "lay_on", input);
+        let now = side(&edit, "Box");
+        assert!(length(minus(now[0], its[0])) < 1e-9);
+        let tilt = length(orrastra_scene::across(now[1], its[1])) / length(now[1]) / length(its[1]);
+        assert!(tilt < 1.1 * off + 1e-10, "{off}: {tilt}");
+        assert!(angle(now[2], its[2]).abs() > 1.0 - 1e-9, "{off}: {now:?}");
+    }
+}
+
+/// A constraint is turned off and the object stays where that had it; turned on again it is ruled by it as before.
+#[test]
+fn a_constraint_goes_off_without_a_jump() {
+    let mut edit = Edit::new(State::default());
+    for (name, x) in [("Lamp", 0.0), ("Hook", 4.0)] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+        go(&mut edit, "rotate", args([("by", [0.0, 20.0, x].into())]));
+        go(&mut edit, "move", args([("by", [x, 1.0, 2.0].into())]));
+    }
+    go(&mut edit, "select", args([("objects", "Lamp".into())]));
+    let follows = args([("type", "copy_location".into()), ("to", "Hook".into())]);
+    go(&mut edit, "add_constraint", follows);
+    let held = corners(&edit.state, "Lamp");
+    go(&mut edit, "mute_constraint", args([("stay", true.into())]));
+    assert!(same_place(&corners(&edit.state, "Lamp"), &held));
+    go(&mut edit, "move", args([("by", [0.0, 0.0, 5.0].into())]));
+    assert!(!same_place(&corners(&edit.state, "Lamp"), &held));
+    go(&mut edit, "mute_constraint", args([]));
+    assert!(same_place(&corners(&edit.state, "Lamp"), &held));
 }
 
 /// Rules for many names at once, also when they trade places, and none is there twice.

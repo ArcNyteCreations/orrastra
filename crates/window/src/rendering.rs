@@ -553,7 +553,7 @@ impl Inside {
         let hidden: Vec<_> = views.iter().map(|(h, _)| Arc::as_ptr(h).addr()).collect();
         // How materials look is asked of nodes only where a view shows it.
         let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
-        let fed = scene.materials().iter().any(|(_, m)| m.feeds().next().is_some());
+        let fed = scene.has_paint() || scene.materials().iter().any(|(_, m)| m.feeds().next().is_some());
         if fed && self.rendering.looks != Some((number, time)) {
             engine.want(WHO, number, &scene, time, Urgency::View, move |scene| {
                 Parts::default().looks(scene, time)

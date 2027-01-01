@@ -242,7 +242,7 @@ fn rendered_views_share_the_engine() {
     camera.save(&mut s, "two-after");
 }
 
-/// A material that a node says the look of is worked out for a rendered view, and follows that node. Nothing asks for it in Solid.
+/// What nodes say of a material, and the paint on it, is worked out for a rendered view and follows them. Nothing asks for it in Solid.
 #[test]
 fn a_rendered_view_has_what_nodes_say_of_a_material() {
     let mut s = Stage::new();
@@ -286,5 +286,22 @@ fn a_rendered_view_has_what_nodes_say_of_a_material() {
         ("value", 0.25.into()),
     ];
     s.window.desk().run("set_node_param", args);
+    shows(&mut s, 0.25);
+
+    // and so is a layer of paint, over that
+    s.window.desk().run("select_all", []);
+    s.window.desk().run("add_paint_layer", []);
+    s.until(|n| n.scene.has_paint());
+    let layer = s.now().nodes.last().unwrap().clone();
+    for (param, value) in [("set_metal", true.into()), ("metal", 0.5.into())] {
+        let args = [
+            ("node", Value::Text(layer.clone())),
+            ("param", param.into()),
+            ("value", value),
+        ];
+        s.window.desk().run("set_node_param", args);
+    }
+    shows(&mut s, 0.5);
+    s.window.desk().run("remove_paint", []);
     shows(&mut s, 0.25);
 }
