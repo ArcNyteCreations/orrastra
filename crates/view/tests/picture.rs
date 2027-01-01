@@ -136,6 +136,58 @@ fn edges_are_smooth_at_rest() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// The piece of a cut lies in the face of the part it came out of, and a copy lies in the other. What is picked is seen there, without
+/// holes: the line around it was torn into specks.
+#[test]
+fn what_is_picked_is_seen_in_the_face_of_another() {
+    let (card, desk) = (Arc::new(Card::open(None).unwrap()), Desk::open(|| {}));
+    let size = [960, 720];
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"box": {"type": "field_box"}, "cut": {"type": "cut", "params":
+            {"mode": "extract", "shape": "box", "size": [0.5, 0.4], "depth": 0.3, "center": [0, 0, 0.5]}}},
+        "objects": {"part": {"node": "cut"}, "piece": {"node": "moved"}}}}"#;
+    let mut scene = Scene::read(text).unwrap();
+    scene.set_node("moved", Node::new("field_transform", Map::default(), [0.0; 2]));
+    scene.add_wire(Wire::new("box", "field", "cut", "field"));
+    scene.add_wire(Wire::new("cut", "piece", "moved", "field"));
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    assert!(
+        !Surfaces::default().lack(&parts, true),
+        "the card draws the piece as it is"
+    );
+    let mut turns = Turns::new(&card).unwrap();
+    for (flat, tilt) in [(false, 0.15), (false, 0.6), (false, 1.4), (true, 0.6)] {
+        let camera = Camera {
+            distance: 3.0,
+            tilt,
+            flat,
+            ..Camera::FIRST
+        };
+        let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
+        let shown = Shown {
+            picked: [Name::from("piece")].into(),
+            active: Some("piece".into()),
+            ..seen(&parts, &camera)
+        };
+        let pixels = pixels(1, &mut turns, &mut viewer, &shown, size);
+        let is_line = |x: i32, y: i32| pixels[(y * size[0] as i32 + x) as usize * 4 + 2] > 245;
+        // from the middle of its face to the edge, which is at 1
+        let near = |x: f64, y: f64| {
+            let [x, y, _] = camera.place([0.25 * x, 0.2 * y, 0.5]);
+            let half = f64::from(size[1]) / 2.0;
+            let [x, y] = [f64::from(size[0]) / 2.0 + x * half, half - y * half].map(|x| x as i32);
+            (-2..=2).any(|i| (-2..=2).any(|k| is_line(x + i, y + k)))
+        };
+        let steps = || (-20..=20).map(|i| f64::from(i) / 20.0);
+        let around = steps().flat_map(|x| [[x, -1.0], [x, 1.0], [-1.0, x], [1.0, x]]);
+        let missing = around.filter(|[x, y]| !near(*x, *y)).count();
+        let inside = steps().flat_map(|x| steps().map(move |y| [0.7 * x, 0.7 * y]));
+        let specks = inside.filter(|[x, y]| near(*x, *y)).count();
+        assert_eq!([missing, specks], [0, 0], "seen from {tilt}, {flat}");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// In X-ray whatever is in front lets through what is behind it, recipes, triangles and lines alike and in any order.
 #[test]
 fn xray_shows_what_is_behind() {
