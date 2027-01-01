@@ -86,8 +86,8 @@ fn take(look: &mut Look) {
     look.view_mut().shading = Shading::Rendered;
 }
 
-/// The layer that a stroke on this object goes into, when it has one: the picked one of its paint, else the topmost, if that is of
-/// strokes and shows.
+/// The layer or the mask that a stroke on this object goes into, when it has one: the picked one of its paint, else the topmost, if that
+/// is of strokes and shows.
 pub fn painted_by(scene: &Scene, object: &str, picked: &[Name]) -> Option<Name> {
     let top = scene.objects().get(object)?.paint()?;
     let layers = Steps::layers(scene, top);
@@ -100,7 +100,7 @@ pub fn painted_by(scene: &Scene, object: &str, picked: &[Name]) -> Option<Name> 
     // the old app's are one text, and stay as they are
     let old = node.setting("strokes").and_then(Value::text);
     let takes = old.is_none_or(|text| ["", "[]"].contains(&text));
-    (*node.kind == *"paint_strokes" && shows && takes).then(|| id.clone())
+    (["paint_strokes", "mask_painted"].contains(&&*node.kind) && shows && takes).then(|| id.clone())
 }
 
 fn lay(edit: &mut Edit, args: &Args) -> Result<()> {

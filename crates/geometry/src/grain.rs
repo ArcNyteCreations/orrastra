@@ -77,19 +77,22 @@ pub(crate) struct Runs {
     pub wander: f32,
     pub length: f32,
     pub width: f32,
+    /// Each starts at 0, and there is none below it.
+    pub from_edges: bool,
 }
 
 /// Runs down a wall, 0 to 1: strongest where each starts, thinner and weaker as it goes, with a round end. `p` is across, across
 /// and down, `wall` which way the wall faces, seen from above.
 ///
 /// What lies across is cut into cells three widths wide. Each may hold a line of runs, one under the other, that starts at a height of
-/// its own.
+/// its own, or a single one from the edge above.
 pub(crate) fn drips(p: [f32; 3], wall: [f32; 2], runs: &Runs, seed: u32) -> f32 {
     let Runs {
         amount,
         wander,
         length,
         width,
+        from_edges,
     } = *runs;
     let long = (wall[0] * wall[0] + wall[1] * wall[1]).sqrt().max(1e-9);
     let wall = wall.map(|x| x / long);
@@ -99,10 +102,10 @@ pub(crate) fn drips(p: [f32; 3], wall: [f32; 2], runs: &Runs, seed: u32) -> f32 
     for i in 0..9 {
         let k = [first[0].wrapping_add(i / 3 - 1), first[1].wrapping_add(i % 3 - 1)];
         let own = |j: u32| chance([k[0], k[1], 0], seed.wrapping_add(17 * j));
-        let s = down / pitch + own(2);
+        let s = down / pitch + if from_edges { 0.0 } else { own(2) };
         let run = s.floor();
         let of_run = |j: u32| chance([k[0], k[1], run as i32], seed.wrapping_add(101 + 17 * j));
-        if of_run(0) >= amount {
+        if of_run(0) >= amount || from_edges && run > 0.0 {
             continue;
         }
         let reaches = length * (0.35 + 0.65 * of_run(1));

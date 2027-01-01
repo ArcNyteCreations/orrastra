@@ -104,6 +104,8 @@ enum Does {
     Filter(Vec<(usize, Formula)>),
     /// Reads these channels of what is below so many meters away.
     Warp(Vec<usize>, Formula),
+    /// Takes these channels of what is below as they are around a place, this far. With a number what is unlike that becomes more so.
+    Blur(Vec<usize>, f64, Option<f64>),
 }
 
 #[derive(Clone)]
@@ -152,25 +154,67 @@ impl Layers {
 
     /// The same on a surface: `find` says what strokes leave there.
     pub fn on(&self, find: &mut dyn FnMut(&Strokes) -> Result<Arc<Coat>>) -> Result<Layers> {
+        let mut laid = vec![];
+        for coat in self.awaited() {
+            let strokes = coat.awaits().and_then(|what| what.downcast_ref::<Strokes>());
+            let now = find(strokes.context("only strokes are laid later")?)?;
+            laid.push((coat, now));
+        }
+        self.on_surface(find, &laid)
+    }
+
+    fn on_surface(
+        &self,
+        find: &mut dyn FnMut(&Strokes) -> Result<Arc<Coat>>,
+        laid: &[(Arc<Coat>, Arc<Coat>)],
+    ) -> Result<Layers> {
+        let now = |f: &Formula| match laid.is_empty() {
+            true => f.clone(),
+            false => Formula::laid(std::slice::from_ref(f), laid).remove(0),
+        };
         let one = |layer: &Layer| {
             let does = match &layer.does {
                 Does::Strokes(strokes, ways) => Does::Fill(painted(strokes, &find(strokes)?, ways)),
-                Does::Through(inside) => Does::Through(inside.on(find)?),
-                Does::Apart(inside, ways) => Does::Apart(inside.on(find)?, *ways),
-                other => other.clone(),
+                Does::Through(inside) => Does::Through(inside.on_surface(find, laid)?),
+                Does::Apart(inside, ways) => Does::Apart(inside.on_surface(find, laid)?, *ways),
+                Does::Fill(all) => Does::Fill(
+                    all.iter()
+                        .map(|one| Painted {
+                            value: now(&one.value),
+                            covers: one.covers.as_ref().map(now),
+                            ..one.clone()
+                        })
+                        .collect(),
+                ),
+                Does::Filter(all) => Does::Filter(all.iter().map(|(channel, f)| (*channel, now(f))).collect()),
+                Does::Warp(channels, by) => Does::Warp(channels.clone(), now(by)),
+                Does::Blur(channels, size, sharpens) => Does::Blur(channels.clone(), *size, *sharpens),
             };
-            Ok(Layer { does, ..layer.clone() })
+            Ok(Layer {
+                much: now(&layer.much),
+                each: layer.each,
+                does,
+            })
         };
         Ok(Layers(self.0.iter().map(one).collect::<Result<_>>()?))
     }
 
+    /// The strokes of its masks, each once.
+    fn awaited(&self) -> Vec<Arc<Coat>> {
+        let all: Vec<Formula> = self.formulas().into_iter().cloned().collect();
+        Formula::awaited(&all)
+    }
+
     /// Whether something in it goes by where the surface is.
     pub fn has_strokes(&self) -> bool {
-        self.0.iter().any(|layer| match &layer.does {
-            Does::Strokes(..) => true,
-            Does::Through(inside) | Does::Apart(inside, _) => inside.has_strokes(),
-            _ => false,
-        })
+        fn lays(layers: &Layers) -> bool {
+            layers.0.iter().any(|layer| match &layer.does {
+                Does::Strokes(..) => true,
+                Does::Through(inside) | Does::Apart(inside, _) => lays(inside),
+                _ => false,
+            })
+        }
+        lays(self) || !self.awaited().is_empty()
     }
 
     /// The normal, the height and the tangent of a surface that says nothing of them.
@@ -228,17 +272,19 @@ impl Layers {
                     }
                 }
                 Does::Warp(channels, by) => {
-                    // what there is moves with how much of it is there
-                    let below = channels.iter().map(|c| &now[*c]);
-                    let below = below.flat_map(|seen| [seen.value.clone(), seen.covers.clone().unwrap_or(1.0.into())]);
-                    let moved = ground::moved(&below.collect::<Vec<_>>(), by);
-                    for (channel, there) in channels.iter().zip(moved.as_chunks::<2>().0) {
-                        let made = Seen {
-                            value: held(*channel, there[0].clone()),
-                            covers: now[*channel].covers.as_ref().map(|_| there[1].clone()),
-                            changed: true,
-                        };
-                        now[*channel].toward(*channel, &made, &much(*channel));
+                    let near = |all: &[Formula], _| ground::moved(all, by);
+                    for (channel, there) in around(now, channels, near) {
+                        now[channel].toward(channel, &there, &much(channel));
+                    }
+                }
+                Does::Blur(channels, size, sharpens) => {
+                    let near = |all: &[Formula], smooth| ground::blurred(all, *size, smooth);
+                    for (channel, mut there) in around(now, channels, near) {
+                        if let Some(more) = sharpens {
+                            there.value = held(channel, masks::sharper(&now[channel].value, &there.value, *more));
+                            there.covers.clone_from(&now[channel].covers);
+                        }
+                        now[channel].toward(channel, &there, &much(channel));
                     }
                 }
             }
@@ -248,7 +294,7 @@ impl Layers {
     /// Whether something in it reads what is below at another place, for which that is there a second time.
     fn warps(&self) -> bool {
         self.0.iter().any(|layer| match &layer.does {
-            Does::Warp(..) => true,
+            Does::Warp(..) | Does::Blur(..) => true,
             Does::Through(inside) | Does::Apart(inside, _) => inside.warps(),
             Does::Fill(_) | Does::Strokes(..) | Does::Filter(_) => false,
         })
@@ -263,11 +309,39 @@ impl Layers {
                 Does::Through(inside) | Does::Apart(inside, _) => all.extend(inside.formulas()),
                 Does::Filter(changes) => all.extend(changes.iter().map(|(_, f)| f)),
                 Does::Warp(_, by) => all.push(by),
-                Does::Strokes(..) => {}
+                Does::Strokes(..) | Does::Blur(..) => {}
             }
         }
         all
     }
+}
+
+/// These channels as `near` reads them around each place. What lies there counts by how much of it does. It is told what has to stay smooth.
+fn around(
+    now: &[Seen; MANY],
+    channels: &[usize],
+    near: impl Fn(&[Formula], bool) -> Vec<Formula>,
+) -> Vec<(usize, Seen)> {
+    let one = |channel: &usize| {
+        let seen = &now[*channel];
+        // the height is seen by how it rises
+        let smooth = matches!(holds(*channel), Holds::Height);
+        let there = match &seen.covers {
+            None => near(std::slice::from_ref(&seen.value), smooth),
+            Some(covers) => near(&[&seen.value * covers, covers.clone()], smooth),
+        };
+        let value = match &there[..] {
+            [value, covers] => value / covers.max(1e-6),
+            all => all[0].clone(),
+        };
+        let seen = Seen {
+            value: held(*channel, value),
+            covers: there.get(1).cloned(),
+            changed: true,
+        };
+        (*channel, seen)
+    };
+    channels.iter().map(one).collect()
 }
 
 impl Seen {
@@ -384,12 +458,10 @@ pub(super) const FILL: NodeCode = quick("paint_fill", |call| {
 /// What a coat gives each channel, wherever it is asked.
 fn painted(strokes: &Strokes, coat: &Arc<Coat>, ways: &[&'static str; MANY]) -> Vec<Painted> {
     let from = [own(), ground::facing_own()];
-    let all = strokes.channels().into_iter().map(|c| {
+    let all = strokes.channels().into_iter().filter_map(|c| {
         let (name, many) = orrastra_paint::CHANNELS[c];
-        let channel = CHANNELS
-            .iter()
-            .position(|id| *id == name)
-            .expect("a layer has them all");
+        // what is painted on a mask is nothing here
+        let channel = CHANNELS.iter().position(|id| *id == name)?;
         let how = RowMath::coat(coat.clone(), c as u32);
         let there = Formula::rows(how, &[&from[0], &from[1]], ValueKind::Several(4));
         let value = if many == 3 {
@@ -397,7 +469,7 @@ fn painted(strokes: &Strokes, coat: &Arc<Coat>, ways: &[&'static str; MANY]) -> 
         } else {
             there.pick(0)
         };
-        Painted {
+        Some(Painted {
             channel,
             value,
             covers: Some(there.pick(3)),
@@ -406,7 +478,7 @@ fn painted(strokes: &Strokes, coat: &Arc<Coat>, ways: &[&'static str; MANY]) -> 
             } else {
                 ways[channel]
             },
-        }
+        })
     });
     all.collect()
 }
@@ -485,8 +557,10 @@ pub(super) const FILTER: NodeCode = quick("paint_filter", |call| {
         "levels" => Does::Filter(chosen.map(|c| (c, levels(call, &below(c)))).collect()),
         "hue" => Does::Filter(chosen.filter(is_color).map(|c| (c, turned(call, &below(c)))).collect()),
         "warp" => Does::Warp(chosen.collect(), masks::push(call)),
-        _ if !shows(call) => Does::Filter(vec![]),
-        other => return masks::no_neighbors(other),
+        other => {
+            let more = (other == "sharpen").then(|| call.number("amount"));
+            Does::Blur(chosen.collect(), call.number("size").max(1e-6), more)
+        }
     };
     on_top(call, does)
 });

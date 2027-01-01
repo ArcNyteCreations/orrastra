@@ -125,7 +125,7 @@ fn paint_answers_as_the_old_app_does() {
     let look = look(first.map("under").unwrap());
 
     // these have tests of their own, below and in crates/view/tests/strokes.rs
-    let others = ["tex_image", "paint_path", "paint_strokes"];
+    let others = ["mask_painted", "tex_image", "paint_path", "paint_strokes"];
     let tried = |of: &str| text.contains(&format!("\"{of}\"")) || others.contains(&of);
     let of_paint = |of: &&str| ["mask_", "paint_", "tex_"].iter().any(|start| of.starts_with(start));
     let left: Vec<&str> = codes()
@@ -422,20 +422,20 @@ fn a_warp_moves_the_edges_as_well() {
     assert!(format!("{:?}", results.all[&want("m19")].wrong).contains("Waits"));
 }
 
-/// What can't be made yet and is switched off is in nobody's way, and a shape goes on without paint that can't be made.
+/// A shape goes on without paint that can't be made.
 #[test]
 fn a_shape_goes_on_without_its_paint() {
     let ground = one_place();
     let mut scene = Scene::new();
     node(&mut scene, "ball", "field_sphere", []);
-    node(&mut scene, "off", "paint_filter", [("enabled", false.into())]);
-    node(&mut scene, "blur", "paint_filter", []);
+    node(&mut scene, "data", "tex_data", []);
+    node(&mut scene, "red", "paint_fill", []);
     node(&mut scene, "painted", "field_paint", []);
     wire(&mut scene, "ball.field", "painted.field");
-    wire(&mut scene, "blur.layers", "painted.layers");
-    let results = ground.works.work(&scene, ["off", "blur", "painted"]);
-    given(&results, "off");
-    assert!(results.all[&want("blur")].wrong.is_some());
+    wire(&mut scene, "data.texture", "red.albedo");
+    wire(&mut scene, "red.layers", "painted.layers");
+    let results = ground.works.work(&scene, ["red", "painted"]);
+    assert!(results.all[&want("red")].wrong.is_some());
     let Data::Field(shape) = given(&results, "painted") else {
         panic!()
     };

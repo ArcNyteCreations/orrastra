@@ -1769,7 +1769,8 @@ fn paint_goes_to_the_engine_over_the_material() {
         "paint_fill",
         &[("set_albedo", false.into()), ("set_height", on), ("height", 2.0.into())],
     );
-    add("blurred", "paint_filter", &[]);
+    add("data", "tex_data", &[]);
+    add("unmade", "paint_fill", &[]);
     let layers: Vec<String> = (0..400).map(|i| format!("much{i}")).collect();
     for (i, layer) in layers.iter().enumerate() {
         add(layer, "paint_fill", &[("opacity", 0.7.into())]);
@@ -1781,7 +1782,7 @@ fn paint_goes_to_the_engine_over_the_material() {
     for (from, out, to, into) in [
         ("coat", "layers", "rough", "layers"),
         ("grain", "texture", "rough", "roughness"),
-        ("coat", "layers", "blurred", "layers"),
+        ("data", "texture", "unmade", "albedo"),
         ("red", "shader", "half", "a"),
         ("glass", "shader", "half", "b"),
     ] {
@@ -1810,7 +1811,7 @@ fn paint_goes_to_the_engine_over_the_material() {
         ("roughened", "gold", Some("rough")),
         ("raised", "gold", Some("bumpy")),
         ("parted", "mixed", Some("coat")),
-        ("wrong", "gold", Some("blurred")),
+        ("wrong", "gold", Some("unmade")),
         ("lost", "gold", Some("gone")),
         ("heavy", "gold", Some(&**layers.last().unwrap())),
     ] {
