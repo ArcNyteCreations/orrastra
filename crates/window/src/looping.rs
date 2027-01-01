@@ -173,7 +173,10 @@ impl Inside {
                     let mut lines = loop_lines(&state, &args)?;
                     if let Some(shape) = part_of(&of.spot.parts, &found.object).and_then(|part| part.shape.shape()) {
                         let on = shape.on_surface(lines.lines.iter().map(|ends| (*ends, ())).collect());
-                        lines.lines = on.into_iter().map(|(ends, ())| ends).collect();
+                        // an offset or a twist can have moved all of it: they show where they are cut then
+                        if !on.is_empty() {
+                            lines.lines = on.into_iter().map(|(ends, ())| ends).collect();
+                        }
                     }
                     anyhow::Ok((found, lines))
                 });
