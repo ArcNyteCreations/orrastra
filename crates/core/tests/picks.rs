@@ -468,6 +468,12 @@ fn a_late_answer_changes_nothing_newer() {
     done(&desk);
     assert_eq!(desk.now().parts.len(), 1);
 
+    // Select > Invert takes the parts when parts are picked, and the object stays
+    desk.run("select_invert", []);
+    done(&desk);
+    let now = desk.now();
+    assert_eq!((now.parts.len(), now.picked.len()), (5, 1), "the other five sides");
+
     desk.run("delete", []);
     desk.pick(PickParts::new(vec![side("+x")].into(), "new", true, from.clone()));
     done(&desk);

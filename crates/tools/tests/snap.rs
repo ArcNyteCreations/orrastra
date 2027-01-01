@@ -403,6 +403,79 @@ fn a_locked_axis_and_a_place_to_land_on_hold_together() {
 }
 
 #[test]
+fn land_between_counts_each_place_once() {
+    let (camera, state) = (camera(), scene());
+    let place = place();
+    let spots = [1.0, -1.0].map(|side| place.point([side * HALF[0], -HALF[1], HALF[2]]));
+    let [one, two] = spots.map(|at| landing(&camera, at, &[Target::Point], None));
+    let held = corners(&state)[0];
+    let mut drag = begin(&tool("move").unwrap(), &state, &camera, |_| {});
+    drag.take(Input::Base(held), &camera);
+    for to in [one, two] {
+        drag.take(Input::Snap(Some(to)), &camera);
+        drag.take(Input::Add, &camera);
+    }
+    // the click comes while the pointer is still on the second one
+    let middle = std::array::from_fn(|i| 0.5 * (spots[0][i] + spots[1][i]));
+    assert!(far(drag.moved(&state), middle) < 1e-12);
+}
+
+#[test]
+fn what_stands_on_a_face_stands_on_it() {
+    let camera = camera();
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", []);
+    go(&mut edit, "rotate", [("by", [10.0, 20.0, 30.0].into())]);
+    let state = edit.state;
+    // a face that leans, beside the cube
+    let place = place();
+    let corner = place.point([HALF[0], -HALF[1], HALF[2]]);
+    let out = [0.6, 0.0, 0.8];
+    let to = Landing {
+        target: Target::Face,
+        out: Some(out),
+        ..landing(&camera, corner, &[Target::Point], None)
+    };
+    let tool = tool("move").unwrap();
+    let mut drag = begin(&tool, &state, &camera, |h| h.snapping.align = true);
+    drag.take(Input::Snap(Some(to.clone())), &camera);
+    let above: Vec<f64> = drag
+        .all_moved(&state)
+        .iter()
+        .map(|c| dot(minus(*c, to.at), out))
+        .collect();
+    let low = above.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(
+        low.abs() < 1e-9 && above.iter().filter(|a| a.abs() < 1e-9).count() == 4,
+        "{above:?}"
+    );
+    // the step says where the origin went, as the label at the mouse does
+    let went = drag.drag.went(0);
+    let after = drag.after(&state);
+    let origin = |state: &State| {
+        places(&state.scene, Time::default())
+            .frame(&state.picked[0])
+            .unwrap()
+            .at
+    };
+    let moved = minus(origin(&after), origin(&state));
+    assert!(far([went[0], went[1], went[2]], moved) < 1e-9, "{went:?} {moved:?}");
+    let by = drag
+        .ask
+        .as_ref()
+        .unwrap()
+        .args
+        .0
+        .get("by")
+        .unwrap()
+        .list()
+        .unwrap()
+        .to_vec();
+    let by: Vec<f64> = by.iter().map(|v| v.number().unwrap()).collect();
+    assert!(far([by[0], by[1], by[2]], moved) < 1e-9, "{by:?} {moved:?}");
+}
+
+#[test]
 fn all_kinds_of_places_are_found_where_they_are() {
     let camera = camera();
     let place = place();

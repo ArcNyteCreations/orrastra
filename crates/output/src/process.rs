@@ -55,6 +55,7 @@ fn go_through(finals: &Finals) -> Result<()> {
         let Some(turn) = turn else {
             return Ok(()); // the other one takes care of all
         };
+        finals.has_started();
         while let Some(id) = finals.next() {
             one(finals, &id)?;
         }

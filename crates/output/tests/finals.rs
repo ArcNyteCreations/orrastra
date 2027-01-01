@@ -51,13 +51,17 @@ fn main() -> ExitCode {
         }
     }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 10] = [
+    let all: [Test; 11] = [
         ("cuts_and_takes", cameras),
         ("a_region_and_more_around", region),
         ("large_geometry_and_a_time_limit", large),
         ("the_window_goes_and_all_frames_come", window_goes),
         ("killed_again_and_again_it_comes_to_the_same_picture", killed),
         ("pause_stop_and_go_on", paused),
+        (
+            "a_window_opens_before_the_process_is_there",
+            opens_before_it_holds_its_turn,
+        ),
         ("broken_pictures_are_made_again", broken_pictures),
         ("a_simulation_is_waited_for", simulated),
         ("an_animation_is_steady_however_it_is_made", steady),
@@ -333,6 +337,21 @@ fn broken_pictures(home: &Path) {
     start(&away).wait().unwrap();
     assert_eq!(away.made("away"), [1]);
     assert_eq!(away.progress("away").unwrap().done, 0);
+}
+
+/// A window that opens while the process of the one before is on its way leaves its renders alone.
+fn opens_before_it_holds_its_turn(home: &Path) {
+    let scene = scene(&[("width", 32.into()), ("height", 18.into()), ("spp", 1.into())]);
+    let finals = ask(home, "coming", &scene, &[1], "a.png", 300.0);
+    finals.starts().unwrap(); // as the window that asked did, before it closed
+    let desk = open(home);
+    until(home, "the render in the list", || !desk.finals().is_empty());
+    assert_eq!(desk.finals()[0].now.stage, Stage::Waits);
+    assert!(!finals.wanted("coming").pause);
+    start(&finals).wait().unwrap();
+    wait(&finals, "coming");
+    assert!(!finals.is_starting());
+    desk.close();
 }
 
 fn paused(home: &Path) {
