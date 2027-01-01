@@ -18,7 +18,7 @@ use orrastra_nodes::{Time, Want};
 use orrastra_render::{
     Drawn, Follows, Heard, Limits, OnCard, Order, Plainly, Quality, Renderer, Shown as Made, Subject, View, Wanted,
 };
-use orrastra_scene::Name;
+use orrastra_scene::{Name, Scene};
 use orrastra_ui::Ui;
 use orrastra_view::{ByRays, Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces, Tells};
 
@@ -103,17 +103,29 @@ struct Plain {
     failed: bool,
 }
 
+/// How the scene wants light to be softened, in a view as in a render.
+fn softened(scene: &Scene) -> Quality {
+    let number = |id| scene.render_setting(id).number().unwrap_or_default() as f32;
+    Quality {
+        clamp_indirect: number("clamp_indirect"),
+        filter_glossy: number("filter_glossy"),
+        ..Default::default()
+    }
+}
+
 /// What the picture of a view depends on.
 #[derive(Clone)]
 struct Asked {
     subject: Arc<Subject>,
     view: View,
     size: [u32; 2],
+    quality: Quality,
 }
 
 impl Asked {
     fn same(&self, other: &Asked) -> bool {
-        Arc::ptr_eq(&self.subject, &other.subject) && (self.view, self.size) == (other.view, other.size)
+        Arc::ptr_eq(&self.subject, &other.subject)
+            && (self.view, self.size, self.quality) == (other.view, other.size, other.quality)
     }
 }
 
@@ -282,6 +294,7 @@ impl RenderPen {
                 subject: rendering.subject.clone(),
                 view: shown.view(),
                 size: *size,
+                quality: rendering.quality,
             };
             if !seen.asked.as_ref().is_some_and(|a| a.same(&asked)) {
                 self.changes += 1;
@@ -479,7 +492,7 @@ impl RenderPen {
                 size: asked.size.map(|s| s.div_ceil(fewer)),
                 quality: Quality {
                     samples: whole.unwrap_or(SAMPLES),
-                    ..Default::default()
+                    ..asked.quality
                 },
                 follows: match whole {
                     Some(_) => Follows::Resting,
@@ -782,6 +795,7 @@ impl Inside {
             colors: None,
             denoise: false,
             paints,
+            quality: Quality::default(),
             lag: Arc::default(),
         };
         if !look.shows.shapes {
@@ -811,6 +825,7 @@ impl Inside {
                 colors: Some(colors.clone()),
                 denoise,
                 paints,
+                quality: softened(&self.now.scene),
                 lag: lag.cloned().unwrap_or_default(),
             });
         }

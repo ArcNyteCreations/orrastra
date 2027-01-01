@@ -197,6 +197,30 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
         (
             "Render Quality",
             one(
+                "clamp_indirect",
+                "Clamp Indirect",
+                "The most light that one path finds by chance after its first surface. Lower takes out more bright specks, and some of the light \
+                 with them. 0 is no limit. Rendered views go by it too",
+                "",
+                number([0.0, 1.0e6], [0.0, 20.0], 0.1, 2),
+                0.0.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "filter_glossy",
+                "Filter Glossy",
+                "Blurs what mirrors and glass throw onto other things, which takes out bright specks there. In themselves they stay as sharp. 1 is a \
+                 little, 5 the most, 0 is not at all. Rendered views go by it too",
+                "",
+                number([0.0, 1000.0], [0.0, 5.0], 0.1, 2),
+                0.0.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
                 "time_limit",
                 "Time Limit",
                 "Each picture stops after so long, however clean it is, but not before each pixel has a sample. 0 is no limit",

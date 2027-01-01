@@ -69,6 +69,12 @@ pub struct Quality {
     pub samples: u32,
     /// Surfaces a path comes to at most.
     pub bounces: u32,
+    /// Light that one path finds by chance at once after its first surface, at most: Blender's Clamp Indirect. 0: as much as there is. A lamp
+    /// that it asks may bring more.
+    pub clamp_indirect: f32,
+    /// How much mirrors and glass are blurred for light on its way from something dull, so that lamps are found in them: Blender's Filter
+    /// Glossy. 0: not at all.
+    pub filter_glossy: f32,
     /// Another number gives other grain; the same one the same picture, bit for bit, on the same card and driver.
     pub seed: u32,
     /// It stops then with what it has.
@@ -80,10 +86,19 @@ impl Default for Quality {
         Quality {
             samples: 256,
             bounces: 12,
+            clamp_indirect: 0.0,
+            filter_glossy: 0.0,
             seed: 0,
             time: None,
         }
     }
+}
+
+/// How rough a mirror is for light from something dull. Blender goes by how likely the path's way was. Here it is the same for all that is
+/// dull, so a surface has one look, and a path needs no more room. At 1 the light under a ball of glass keeps most of its strength; the
+/// more, the calmer and the dimmer it gets.
+fn least_alpha(filter: f32) -> f32 {
+    (0.1 * filter).clamp(0.0, 0.5)
 }
 
 /// A plain view.
@@ -635,6 +650,8 @@ impl Tracer {
             seed: quality.seed,
             picture: pixels.picture.number(),
             inside: there.around(view.at),
+            most_bounced: quality.clamp_indirect.max(0.0),
+            least_alpha: least_alpha(quality.filter_glossy),
             shutter,
         };
         self.counted = Counts {

@@ -63,6 +63,7 @@ Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, float pick)
     spot.bounce = bounce;
     spot.history = history;
     spot.pick = pick;
+    spot.least_alpha = 0.0;
     spot.part = t.part;
     spot.met = met;
     spot.material = material_of(s, met);
@@ -179,6 +180,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         ends = false;
         return false;
     }
+    if (((p.history / DIFFUSE_ONE) & 63) != 0) spot.least_alpha = e.least_alpha;
     Surface surface = surface_at<THERE_ARE_PROBES>(s, e.subject.materials, spot);
     if (gives_out) give_out(e, given, spot, given_of(surface, spot), chance);
     if (THERE_IS_GLASS)
@@ -203,7 +205,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     bool asks_lamp = any(light > 0.0);
     if (asks_lamp && lamp.far == 0.0)
     {
-        give(e, p.pixel, sample, bounce, sum, light); // nothing can be in its way
+        give(e, p.pixel, sample, bounce, sum, light, true); // nothing can be in its way
         asks_lamp = false;
     }
     if (asks_lamp)

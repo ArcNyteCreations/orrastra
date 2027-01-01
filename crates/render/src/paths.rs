@@ -275,6 +275,8 @@ shared!(Engine {
     seed: u32,
     picture: u32,
     inside: [u32; 2],
+    most_bounced: f32,
+    least_alpha: f32,
     shutter: ShutterOnCard,
 });
 

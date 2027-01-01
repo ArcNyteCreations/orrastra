@@ -50,6 +50,7 @@ impl Stage {
             bounces: 5,
             seed,
             time: None,
+            ..Default::default()
         };
         self.tracer
             .begin(subject, false, view, self.size, quality, None)
@@ -258,6 +259,7 @@ fn a_view_at_rest_is_as_without() {
             bounces: 3,
             seed: 5,
             time: None,
+            ..Default::default()
         };
         renderer.render_in(
             place,

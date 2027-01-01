@@ -28,6 +28,7 @@ public struct Spot
     public bool seen;            // by the camera itself, not by way of another surface
     public bool shadow;          // by a shadow ray
     public uint bounce, history; // of the path: see paths.slang
+    public float least_alpha;    // of its facets, however smooth it is
     public float pick;           // which part of a mixed material answers, 0 to 1
     public float3 part;          // how much each corner counts, for what has corners
     public Met met;              // which thing, box or triangle, and step it is
@@ -515,6 +516,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     if (coat > 0.0)
     {
         float2 alpha = brushed_alpha(coat_rough, share(m, COAT_ANISOTROPIC), true);
+        alpha = max(alpha, spot.least_alpha);
         o.coat_facets = frame_of(coat_n, tangent, alpha);
         o.coat_ior = coat_ior;
         float3 all, lobe = shine_of(t, alpha, coat_cos, coat_ior, f0_of(coat_ior), dielectric_mean(coat_ior), all);
@@ -571,6 +573,8 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     float3 lost = three(m, LOST, 0.0, 1.0), along = axes.inward(tangent), across = axes.inward(cross(o.n, tangent));
     float2 alpha = brushed_alpha(rough, share(m, ANISOTROPIC), open_pbr);
     alpha = min(sqrt(alpha * alpha + 2.0 * float2(dot(lost, along * along), dot(lost, across * across))), 1.0);
+    float2 own_alpha = alpha;                        // a pane is not blurred: shadow rays go straight through it
+    alpha = max(alpha, spot.least_alpha);
     o.facets = frame_of(o.n, tangent, alpha);
     float c = clamp(dot(o.n, eye), 1.0e-4, 1.0);
     o.film = { share(m, THIN_FILM), number(m, THIN_FILM_THICKNESS, 0.0, 1.0e5), number(m, THIN_FILM_IOR, 1.0e-3, 100.0) / outside };
@@ -592,7 +596,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
             float3 on, back = pane_of(t, o.film, c, glass_ior, f0, off, tints, on);
             o.pane = back * much * made_up(t, alpha, c, edge);
             float e = max(glass_ior, 1.0 / glass_ior), less = 3.4 * (e - 1.0) * (e - 0.5) * (e - 0.5) / (e * e * e);
-            o.behind_alpha = min(sqrt(alpha.x * alpha.y) * less, 1.0);
+            o.behind_alpha = min(sqrt(own_alpha.x * own_alpha.y) * less, 1.0);
             if (o.behind_alpha < SHARP) o.open += on * much;
             else o.behind = on * much * made_up(t, o.behind_alpha, c, 1.0);
         }

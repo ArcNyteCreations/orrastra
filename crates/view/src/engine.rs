@@ -17,7 +17,7 @@ use orrastra_nodes::light::{Light, Shines, light_of, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
 use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{
-    Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Slide, Subject, Thing, View,
+    Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Quality, Rows, Slide, Subject, Thing, View,
 };
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
@@ -45,6 +45,8 @@ pub struct Rendering {
     pub denoise: bool,
     /// Paint is on something, or about to be: the engine gets ready for that.
     pub paints: bool,
+    /// How that light is softened; its number of samples counts for nothing here.
+    pub quality: Quality,
     /// Where whoever draws it says how long it lags behind.
     pub lag: Arc<Lag>,
 }

@@ -765,3 +765,147 @@ fn what_stands_in_front_of_a_lamp_shapes_its_light() {
     assert!(wrong.is_empty(), "{wrong:?}");
     assert_eq!(stage.card.mistakes(), 0);
 }
+
+/// A ball that is a mirror and one of glass over a floor, by a small lamp that isn't seen itself.
+fn two_balls() -> Subject {
+    let (ball, own) = Form::all_of(&trials::round(4.0)).remove(0);
+    let (wall, wall_own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
+    let thing = |form: u32, place, material| Thing {
+        form,
+        place,
+        material,
+        id: material,
+        object: 0,
+    };
+    let look_of = |metallic: f32, transmission_weight: f32| {
+        Material::new(Look::Principled(Principled {
+            base_color: [1.0; 3],
+            roughness: 0.0,
+            metallic,
+            transmission_weight,
+            ..Default::default()
+        }))
+    };
+    let at = |p: V| within(&upright(p, 0.1), &own[0]);
+    let mut subject = Subject {
+        forms: vec![wall, ball],
+        things: vec![
+            thing(0, within(&upright([0.0; 3], 0.1), &wall_own[0]), 0),
+            thing(1, at([-0.6, 0.0, 1.1]), 1),
+            thing(1, at([0.6, 0.0, 1.1]), 2),
+        ],
+        materials: vec![Material::plain([0.8; 3]), look_of(1.0, 0.0), look_of(0.0, 1.0)],
+        lamps: vec![Lamp::new(
+            [100.0; 3],
+            LampKind::Point {
+                at: [0.0, 1.0, 2.5],
+                radius: 0.03,
+            },
+        )],
+        sky: [0.0; 3],
+        ..Default::default()
+    };
+    subject.lamps[0].seen = false;
+    subject
+}
+
+/// A small lamp by a mirror and a ball of glass puts specks on the floor. A limit takes them away with the light they bring, and blurred
+/// mirrors keep that light.
+#[test]
+fn light_by_way_of_mirrors_makes_few_specks() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let mut subject = two_balls();
+    let view = look([0.0, 0.0, 9.0], [0.0, 0.01, 0.0], 0.25);
+    let size = [64, 64];
+    let mut seen = |subject: &Subject, clamp_indirect, filter_glossy| {
+        let quality = |seed| Quality {
+            clamp_indirect,
+            filter_glossy,
+            seed,
+            ..quality(128)
+        };
+        let [a, b] = [1, 2].map(|seed| {
+            tracer.begin(subject, false, &view, size, quality(seed), None).unwrap();
+            light(&mut tracer)
+        });
+        // the floor alone: the balls show the lamp itself
+        let on_floor = |i: &usize| {
+            let [x, y] = [i % 64, i / 64].map(|p| (p as f64 + 0.5 - 32.0) / 64.0 * 4.25);
+            (x.abs() - 0.65).hypot(y) > 0.55
+        };
+        let both: Vec<[f64; 2]> = (0..a.len())
+            .filter(on_floor)
+            .map(|i| [a[i][1], b[i][1]].map(f64::from))
+            .collect();
+        let all = both.len() as f64;
+        let mean = both.iter().map(|[a, b]| (a + b) / 2.0).sum::<f64>() / all;
+        let off = both.iter().map(|[a, b]| (a - b).powi(2)).sum::<f64>() / all;
+        (mean, off.sqrt() / mean)
+    };
+    let mut unseen = subject.clone();
+    unseen.lamps[0].shares = [1.0, 0.0, 0.0];
+    let (bare, calm) = seen(&unseen, 0.0, 0.0);
+    let (_, wild) = seen(&subject, 0.0, 0.0);
+    let (limited, much_calmer) = seen(&subject, 10.0, 0.0);
+    let (kept, calmer) = seen(&subject, 10.0, 1.0);
+    println!(
+        "{calm:.3} bare, {wild:.3} as it is, {much_calmer:.3} limited, {calmer:.3} blurred too; light {bare:.4} {limited:.4} {kept:.4}"
+    );
+    assert!(wild > 20.0 * calm && much_calmer < 2.0 * calm && calmer < wild / 8.0);
+    assert!((limited / bare - 1.0).abs() < 0.005, "{limited} {bare}");
+    // off a lamp that is large enough to be found by chance, both ways bring the same
+    subject.lamps[0].kind = LampKind::Point {
+        at: [0.0, 1.0, 2.5],
+        radius: 0.6,
+    };
+    let [(as_it_is, _), (blurred, _)] = [0.0, 1.0].map(|filter| seen(&subject, 0.0, filter));
+    println!("a large lamp: {as_it_is:.4} as it is, {blurred:.4} blurred");
+    assert!((blurred / as_it_is - 1.0).abs() < 0.02 && as_it_is > 1.02 * bare);
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// The bright place under a ball of glass keeps most of its light in a new scene, though what is found by chance is limited there.
+#[test]
+fn glass_gathers_light() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let mut subject = two_balls();
+    subject.lamps[0].light = [150.0; 3];
+    let mut bare = subject.clone();
+    bare.lamps[0].shares = [1.0, 0.0, 0.0];
+    let (view, size) = (look([4.0, -5.0, 2.5], [0.85, -0.45, 0.45], 0.28), [64, 48]);
+    let mut seen = |subject: &Subject, clamp_indirect, filter_glossy| {
+        let quality = Quality {
+            clamp_indirect,
+            filter_glossy,
+            ..quality(256)
+        };
+        tracer.begin(subject, false, &view, size, quality, None).unwrap();
+        let light = light(&mut tracer);
+        let things: Vec<u32> = tracer.given().unwrap().iter().map(|g| g.thing).collect();
+        (light, things)
+    };
+    let (bare, things) = seen(&bare, 0.0, 0.0);
+    let (new, _) = seen(&subject, 10.0, 1.0);
+    let by_balls = |i: usize| match things[i] {
+        0 => f64::from(new[i][1] - bare[i][1]),
+        _ => 0.0,
+    };
+    let floor = things.iter().filter(|t| **t == 0).count();
+    let all = (0..things.len()).map(by_balls).sum::<f64>() / floor as f64;
+    let block = |at: usize| (0..36).map(|i| by_balls(at + i / 6 * 64 + i % 6)).sum::<f64>() / 36.0;
+    let corners = (0..42).flat_map(|y| (0..58).map(move |x| y * 64 + x));
+    let brightest = corners.map(block).fold(0.0, f64::max);
+    println!("{all:.4} in the mean, {brightest:.3} at the brightest place");
+    // as it is with neither limit nor blur, after two times 8192 samples
+    let true_light = [0.0139, 0.78];
+    assert!(all > 0.8 * true_light[0] && all < 1.02 * true_light[0], "{all}");
+    assert!(
+        brightest > 0.7 * true_light[1] && brightest < 1.05 * true_light[1],
+        "{brightest}"
+    );
+    assert_eq!(stage.card.mistakes(), 0);
+}

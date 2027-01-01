@@ -48,10 +48,15 @@ fn apart(a: &[[f64; 3]], b: &[[f64; 3]]) -> [f64; 2] {
 /// What a render of the same is.
 fn render(card: &Arc<Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], samples: u32) -> Vec<u8> {
     let rendering = shown.rendering.as_ref().unwrap();
+    assert_eq!(
+        (rendering.quality.clamp_indirect, rendering.quality.filter_glossy),
+        (0.05, 0.5),
+        "what the scene says"
+    );
     let quality = Quality {
         samples,
         seed: 7,
-        ..Default::default()
+        ..rendering.quality
     };
     tracer
         .begin(&rendering.subject, false, &shown.view(), size, quality, None)
@@ -71,6 +76,9 @@ fn render(card: &Arc<Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], 
 fn a_rendered_view_is_what_a_render_is() {
     let mut s = Stage::new();
     s.size = [900.0, 560.0];
+    // so low that light is missed where it isn't kept to
+    let soft = [("clamp_indirect", 0.05.into()), ("filter_glossy", 0.5.into())];
+    s.window.desk().run("set_render_settings", soft);
     s.window.desk().run("add_cube", []);
     s.window.desk().run("add_torus", []);
     s.window.desk().run("move", [("by", [1.1, 0.0, 0.0].into())]);
