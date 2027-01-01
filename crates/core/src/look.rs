@@ -288,6 +288,8 @@ pub struct View {
     pub stripes: bool,
     /// Faces are blue from the front and red from the back.
     pub sides: bool,
+    /// In Rendered, the grain is taken out while something moves, until a view at rest has samples enough to do without.
+    pub denoise: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -486,6 +488,7 @@ impl Default for View {
             counts: false,
             sizes: true,
             stripes: false,
+            denoise: true,
             sides: false,
             xray: false,
             clear: 0.5,
@@ -589,6 +592,7 @@ impl View {
             ("sizes", self.sizes),
             ("stripes", self.stripes),
             ("sides", self.sides),
+            ("denoise", self.denoise),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -626,6 +630,7 @@ impl View {
             sizes: is("sizes", true),
             stripes: is("stripes", false),
             sides: is("sides", false),
+            denoise: is("denoise", true),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),

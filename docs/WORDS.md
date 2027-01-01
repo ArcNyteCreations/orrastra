@@ -114,6 +114,7 @@ wrong way costs a reader more than no name at all.
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |
+| calm, `render::Calm` | Takes the grain out of a view while it moves, from what the pictures before it knew. On screen that is "Denoise", too | `Denoiser`, for finished renders |
 | `Grainy` in `render/shaders` and `denoise` | What is to be known of a pixel to take its grain out | |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |

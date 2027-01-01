@@ -609,6 +609,18 @@ fn shown() -> Vec<Command> {
             |l, _| l.view_mut().shading = Shading::Rendered,
         ),
         (
+            "toggle_denoise",
+            "Denoise",
+            &["Alt+N"],
+            "grain noise raw clean shading render cycles samples",
+            0,
+            "In Rendered, take the grain out while something moves. At rest the plain samples take over, more and more. Off shows them at once",
+            |l, _| {
+                let view = l.view_mut();
+                view.denoise = !view.denoise;
+            },
+        ),
+        (
             "color_by_random",
             "Color by Object",
             &[],

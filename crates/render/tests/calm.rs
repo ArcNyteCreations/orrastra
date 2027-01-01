@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Moving pictures without their grain, held to the same ones of many samples.
+
+use std::sync::Arc;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+
+use orrastra_color::{Check, Colors, Grade, Output};
+use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_render::{
+    Calm, Follows, Heard, Limits, Looks, Material, Order, Plainly, Quality, Renderer, Shown, Subject, Tracer, View,
+    Wanted, trials,
+};
+
+const SMALL: Limits = Limits {
+    paths: 1 << 14,
+    in_line: 3,
+    work: 4.0,
+    fixed: Some([6000, 6000]),
+    page: 1 << 20,
+    own_walk: false,
+};
+const SIZE: [u32; 2] = [160, 100];
+
+type Picture = Vec<[u8; 4]>;
+
+struct Stage {
+    card: Arc<Card>,
+    colors: Colors,
+    tracer: Tracer,
+    size: [u32; 2],
+}
+
+impl Stage {
+    fn new() -> Stage {
+        let card = Arc::new(Card::open(None).unwrap());
+        let mut tracer = Tracer::new(&card, SMALL).unwrap();
+        tracer.ready().unwrap();
+        Stage {
+            colors: Colors::new(&Grade::default(), Output::Srgb, Check::None, None),
+            tracer,
+            size: SIZE,
+            card,
+        }
+    }
+
+    fn follows(&mut self, subject: &Arc<Subject>, view: &View, samples: u32, seed: u32) {
+        let quality = Quality {
+            samples,
+            bounces: 5,
+            seed,
+            time: None,
+        };
+        self.tracer
+            .begin(subject, false, view, self.size, quality, None)
+            .unwrap();
+        while !self.tracer.is_finished() {
+            self.tracer.work().unwrap();
+        }
+        self.tracer.show().unwrap();
+    }
+
+    fn shot(&mut self, calm: Option<(&mut Calm, f32)>) -> Picture {
+        let into = Image::new(&self.card, self.size, Format::Color).unwrap();
+        match calm {
+            Some((calm, samples)) => self.tracer.calm_to_screen(calm, samples, &into, &self.colors),
+            None => self.tracer.to_screen(&into, &self.colors),
+        }
+        .unwrap();
+        bytemuck::pod_collect_to_vec(&into.read(&mut Turns::new(&self.card).unwrap()).unwrap())
+    }
+
+    /// How far these moving pictures end up from the last one of many samples: with their grain, and without.
+    fn errors(&mut self, pictures: &[(Arc<Subject>, View)]) -> [f64; 2] {
+        let mut calm = Calm::new(&self.card, SIZE).unwrap();
+        for (i, (subject, view)) in pictures.iter().enumerate() {
+            self.follows(subject, view, 1, 100 + i as u32);
+            self.tracer.calm(&mut calm, subject, view).unwrap();
+        }
+        let (raw, clean) = (self.shot(None), self.shot(Some((&mut calm, 1.0))));
+        let (subject, view) = pictures.last().unwrap();
+        self.follows(subject, view, 128, 7);
+        let truth = self.shot(None);
+        assert!(
+            self.shot(Some((&mut calm, 128.0))) == truth,
+            "at rest it isn't the plain mean"
+        );
+        [raw, clean].map(|p| far(&p, &truth))
+    }
+}
+
+fn far(a: &Picture, b: &Picture) -> f64 {
+    let pixel = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).map(|k| (f64::from(a[k]) - f64::from(b[k])).powi(2)).sum::<f64>();
+    (a.iter().zip(b).map(pixel).sum::<f64>() / (3 * a.len()) as f64).sqrt()
+}
+
+/// The view after so many steps to the side, each of which turns it a little too.
+fn step(view: &View, i: u32) -> View {
+    let (by, mut to) = (f64::from(i) * 0.01, *view);
+    let (sin, cos) = by.sin_cos();
+    for k in 0..3 {
+        to.at[k] += view.axes[0][k] * by * 2.0;
+        to.axes[0][k] = view.axes[0][k] * cos + view.axes[2][k] * sin;
+        to.axes[2][k] = view.axes[2][k] * cos - view.axes[0][k] * sin;
+    }
+    to
+}
+
+#[test]
+fn moving_pictures_lose_their_grain() {
+    let mut stage = Stage::new();
+    let colors = [[0.8, 0.78, 0.7], [0.7, 0.1, 0.05], [0.1, 0.2, 0.6]].map(Material::plain);
+    let scenes = [
+        ("yard", trials::yard()),
+        ("room", trials::closed_room(colors.to_vec(), 120)),
+    ];
+    for (name, (subject, view)) in scenes {
+        let subject = Arc::new(subject);
+        let moves: Vec<_> = (0..8).map(|i| (subject.clone(), step(&view, i))).collect();
+        let first = stage.errors(&moves[..1]);
+        let later = stage.errors(&moves);
+        println!("{name}: {first:.2?} {later:.2?}");
+        assert!(
+            first[1] < first[0] * 0.8,
+            "{name}: the first picture keeps its grain: {first:.2?}"
+        );
+        assert!(
+            later[1] < later[0] * 0.5,
+            "{name}: the eighth keeps its grain: {later:.2?}"
+        );
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+#[test]
+fn what_is_gone_leaves_nothing_behind() {
+    let mut stage = Stage::new();
+    let (subject, view) = trials::yard();
+    let mut dark = subject.clone();
+    dark.lamps.clear();
+    let mut moved = subject.clone();
+    // one block slides to the side, and its shadow with it
+    for thing in moved.things.iter_mut().filter(|t| t.id == 18) {
+        thing.place[1][3] -= 0.9;
+        thing.place[2][3] += 0.8;
+    }
+    let was = Arc::new(subject);
+    for (name, is) in [("a block", moved), ("the sun", dark)] {
+        let is = Arc::new(is);
+        let of = |i: u32| (if i < 6 { &was } else { &is }).clone();
+        let changes: Vec<_> = (0..12).map(|i| (of(i), view)).collect();
+        let after = stage.errors(&changes);
+        // as it would be had the other thing never been there
+        let fresh = stage.errors(&vec![(is.clone(), view); 6]);
+        println!("{name}: {after:.2?} {fresh:.2?}");
+        assert!(
+            after[1] < fresh[1] * 1.25,
+            "{name} can still be seen: {after:.2?}, {fresh:.2?}"
+        );
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// As the window asks for it: some pictures that move, then one at rest.
+#[test]
+fn a_view_at_rest_is_as_without() {
+    let (says, hears) = channel();
+    let tell = move |heard| {
+        if let Heard::NoRoomToCalm(why) | Heard::Failed(_, why) | Heard::NotDrawn(_, _, why) = heard {
+            let _ = says.send(format!("{why:#}"));
+        }
+    };
+    let card = Arc::new(Card::open(None).unwrap());
+    let renderer = Renderer::start(SMALL, tell).unwrap();
+    let lent = renderer.use_card(&card);
+    let (subject, view) = trials::yard();
+    let subject = Arc::new(subject);
+    let shows = |place: usize, view: View, calm: bool| {
+        renderer.view(
+            place,
+            Some(Wanted {
+                plainly: Plainly {
+                    subject: subject.clone(),
+                    view,
+                    looks: Looks::default(),
+                },
+                size: SIZE,
+                lit: true,
+                calm,
+            }),
+        );
+    };
+    let orders = |place: usize, view: View, follows: Follows| {
+        let quality = Quality {
+            samples: 128,
+            bounces: 3,
+            seed: 5,
+            time: None,
+        };
+        renderer.render_in(
+            place,
+            Order {
+                subject: subject.clone(),
+                view,
+                size: SIZE,
+                quality,
+                follows,
+            },
+        )
+    };
+    let waits = |place: usize, is: &dyn Fn(&Shown) -> bool| {
+        let began = Instant::now();
+        loop {
+            if let Some(shown) = renderer.newest_in(place).filter(is) {
+                return shown;
+            }
+            assert!(began.elapsed() < Duration::from_secs(120), "{:?}", hears.try_recv());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let seen = |place: usize, calm: bool| -> Vec<u8> {
+        for i in 0..4 {
+            shows(place, step(&view, i), calm);
+            let number = orders(place, step(&view, i), Follows::Moving);
+            let shown = waits(place, &|s| s.order == number);
+            assert_eq!(shown.calm, Some(calm), "picture {i} of a move");
+        }
+        let number = orders(place, step(&view, 3), Follows::Resting);
+        waits(place, &|s| s.order == number && s.calm == Some(calm));
+        if calm {
+            // the switch shows the same picture with its grain, and back, without beginning anew
+            shows(place, step(&view, 3), false);
+            waits(place, &|s| s.order == number && s.calm != Some(true));
+            shows(place, step(&view, 3), true);
+        }
+        let last = waits(place, &|s| s.order == number && s.finished);
+        last.image.read(&mut Turns::new(&card).unwrap()).unwrap()
+    };
+    assert!(seen(1, true) == seen(2, false), "it is another picture");
+    assert!(hears.try_recv().is_err());
+    drop(lent);
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// On the graphics card of the PC: `cargo test --release --workspace --test calm how_long -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn how_long() {
+    const TIMES: u32 = 100;
+    let mut stage = Stage::new();
+    let (subject, view) = trials::yard();
+    let subject = Arc::new(subject);
+    for size in [[960, 540], [1920, 1080], [3840, 2160]] {
+        stage.size = size;
+        stage.follows(&subject, &view, 1, 5);
+        let mut calm = Calm::new(&stage.card, size).unwrap();
+        // once before, for what has to be made first
+        let mut took = [1, TIMES].map(|times| {
+            stage.tracer.load();
+            let began = Instant::now();
+            for _ in 0..times {
+                stage.tracer.calm(&mut calm, &subject, &view).unwrap();
+            }
+            stage.shot(Some((&mut calm, 1.0)));
+            began.elapsed().as_secs_f32() * 1e3
+        });
+        took[1] = (took[1] - took[0]) / (TIMES - 1) as f32;
+        let (longest, bytes) = (stage.tracer.load().longest_other, calm.bytes() >> 20);
+        println!(
+            "{size:?}: {:.2} ms a picture, {longest:.2} the longest work, {bytes} MB",
+            took[1]
+        );
+    }
+}

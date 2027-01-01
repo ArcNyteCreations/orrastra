@@ -671,7 +671,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 
 ## Taking out grain
 
-`crates/denoise`, piece 21 of [STAGE3.md](STAGE3.md). So far it cleans finished renders, one picture at a time; the moving view and frames beside each other come later.
+`crates/denoise`, piece 21 of [STAGE3.md](STAGE3.md). It cleans finished renders, one picture at a time; frames beside each other come later. A moving view has a way of its own, `render/src/calm.rs`.
 
 - **The network is Open Image Denoise 2.5's, the programs are ours** (`denoise.slang`, `network.rs`). So it runs on any card the engine runs on, also without one, needs nothing installed and shares the card's memory with the engine: no picture goes through main memory on its way in. A test holds it to what Intel's own program answers.
 - **What it gets** is one record a pixel, `Grainy` in `render/shaders/grainy.slang`, which `Tracer::grainy` makes of the sums: light, which way the surface faces, how much light it gives back, and how far the mean of every second sample is from the mean of all. The sums stay as they are.
@@ -680,6 +680,11 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **Tiles leave no seams.** They share twice as much as the network looks around itself, and one brightness is measured for the whole picture, so tiles give the same as one piece, to the bit. How large they are goes by the memory that is free.
 - **In a final** (*Denoise*) it comes after the last sample, in short works, and waits for a moving hand as the paths do. When it can't be done it is tried once more; after that the picture keeps its grain and the render says why. An EXR also has the picture as it was and what the network was told (*Denoising Data*), under the names Blender gives them; with that, depth and ids are never touched.
   A region is cleaned as if nothing was around it, so at its edge it can differ a little from the whole picture.
+
+- **A view that moves** has one sample a pixel and a few milliseconds, where the network would take half a second at 4K. So `Calm` (`render/src/calm.rs`, `calm.slang`) works without one. It takes the color of surfaces out of the light, so patterns stay sharp. Then it looks up what the pictures before knew of the same place, also of things that moved (`moved.slang`), and takes the mean of what is around on the same surface, five times and each time from twice as far, but not across light that differs by more than the grain explains. Last it steadies the edges.
+  - *Old light goes soon.* What is known counts for 32 samples while only the eye moves, for 4 when something in the scene changed, for 1 when a lamp or the sky did, and it stays near what the new samples around say. Mirrors borrow little, as their picture moves otherwise than they do: they and glass keep more grain.
+  - *At rest the plain mean wins.* It comes back with each sample, and from 128 a pixel on there is nothing else. What a picture at rest knew (from 8 samples on) helps those that move after it.
+  - *Denoise* (Alt+N, for each view) shows the samples as they are at once, without beginning anew. Without room on the card the view keeps its grain and says so once. When something changes in a scene of more than 65,536 things, that picture knows only its own samples: finding out how each moved would hold up the hand.
 
 ## The views and the engine
 

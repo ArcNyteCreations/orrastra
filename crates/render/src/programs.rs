@@ -109,6 +109,7 @@ pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
     pub show: Compute,
+    pub calm: crate::calm::Programs,
     /// Without lamps but a sun, and with all.
     bounce: [Each<Compute>; 2],
     /// What follows shadow rays, and slow rays.
@@ -154,6 +155,7 @@ impl Rest {
             ],
         )?;
         Ok(Rest {
+            calm: crate::calm::Programs::new(card)?,
             plan,
             make,
             show,
