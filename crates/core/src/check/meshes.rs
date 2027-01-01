@@ -147,11 +147,20 @@ pub fn faults(held: &Held, shape: &Checked, job: &Job) -> Result<Vec<Fault>> {
         .iter()
         .map(|(first, side)| (*first, around(corners(&side.faces), 0.0)))
         .collect();
+    // the closed ones, the biggest first: only a bigger box can hold another one
+    let big = |b: &[V3; 2]| (0..3).map(|k| b[1][k] - b[0][k]).sum::<f64>();
+    let mut closed: Vec<&[V3; 2]> = boxes
+        .iter()
+        .filter(|(one, _)| !is_open[**one])
+        .map(|(_, b)| b)
+        .collect();
+    closed.sort_by(|a, b| big(b).total_cmp(&big(a)));
     for (first, side) in &all {
+        job.check()?;
         // the wall of a room inside another piece looks into that room
         let own = boxes[first];
         let is_inside = |b: &[V3; 2]| (0..3).all(|k| b[0][k] < own[0][k] && own[1][k] < b[1][k]);
-        let is_room = || boxes.iter().any(|(other, b)| !is_open[*other] && is_inside(b));
+        let is_room = || closed.iter().take_while(|b| big(b) > big(&own)).any(|b| is_inside(b));
         // a closed piece looks outward; of an open one more of it is right than wrong
         let wrong_way = if is_open[*first] {
             side.area[1] > side.area[0]

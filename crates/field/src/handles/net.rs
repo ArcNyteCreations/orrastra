@@ -438,8 +438,28 @@ impl Twin {
                 break;
             }
         }
-        // where a round took all but one place, as the top of a ball, it took the face
-        let round = (spots.len() < 2).then(|| {
+        // the top of a ball is a place, but there is nothing flat around it
+        let wide = 3.0 * (2.0 * find.fine * find.of.long()).sqrt();
+        let is_flat = spots.len() > 1
+            || spots.first().is_some_and(|[at, out]: &[P3; 2]| {
+                let axis = (0..3)
+                    .min_by(|a, b| out[*a].abs().total_cmp(&out[*b].abs()))
+                    .unwrap_or(0);
+                let mut beside = [0.0; 3];
+                beside[axis] = 1.0;
+                let u = unit(sub(beside, scale(*out, out[axis])));
+                let v = [
+                    out[1] * u[2] - out[2] * u[1],
+                    out[2] * u[0] - out[0] * u[2],
+                    out[0] * u[1] - out[1] * u[0],
+                ];
+                (0..8).any(|i| {
+                    let (sin, cos) = (f64::from(i) * std::f64::consts::FRAC_PI_4).sin_cos();
+                    let p = add(*at, scale(add(scale(u, cos), scale(v, sin)), wide));
+                    real.value(p).abs() <= find.fine
+                })
+            });
+        let round = (!is_flat).then(|| {
             outside
                 .into_iter()
                 .find_map(|p| self.on_the_round(real, p, find).filter(|f| f.sides[0] == *side))

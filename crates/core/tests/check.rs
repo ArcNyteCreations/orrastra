@@ -172,6 +172,79 @@ fn two_solids_say_how_deep_or_how_far() {
     }
 }
 
+/// A solid that an uneven scale makes flat or long is as deep in another one as the same solid made by its size.
+#[test]
+fn a_stretched_solid_is_as_deep_as_it_looks() {
+    let desk = Desk::open(|| {});
+    let turn = turned();
+    let stretched = |by: V3| turn.map(|row| std::array::from_fn(|k| row[k] * by[k]));
+    let unit = pulled("one", Contour::Box, [0.0; 3], [0.5; 2], 0.5);
+    let round = pulled("round", Contour::Circle, [0.0; 3], [0.5; 2], 0.5);
+    let deep = |shape: &Arc<Shape>, by: V3, other: V3| {
+        let turned_at = Matrix {
+            turn,
+            at: [3.0, 1.0, -2.0],
+        };
+        let shapes = vec![
+            checked(
+                "Stretched",
+                Data::Field(shape.clone()),
+                Matrix {
+                    turn: stretched(by),
+                    ..turned_at
+                },
+            ),
+            checked(
+                "Cube",
+                Data::Field(unit.clone()),
+                Matrix {
+                    turn,
+                    at: turned_at.point(other),
+                },
+            ),
+        ];
+        let report = found(&desk, shapes, 1e-5);
+        let fault = report.faults.iter().find(|f| f.kind == FaultKind::Overlap);
+        fault.map_or(0.0, |f| f.size.unwrap())
+    };
+    // 10 mm into a side, an end or the top; and a sheet, where it can be no deeper than that is thick
+    for (shape, by, axis, wanted) in [
+        (&unit, [10.0, 10.0, 0.1], 0, 0.01),
+        (&unit, [4.0, 0.2, 0.05], 0, 0.01),
+        (&unit, [0.05, 0.05, 3.0], 2, 0.01),
+        (&unit, [2.0, 2.0, 0.5], 0, 0.01),
+        (&unit, [10.0, 10.0, 0.1], 2, 0.01),
+        (&unit, [10.0, 10.0, 0.001], 0, 0.001),
+        (&round, [0.1, 4.0, 1.0], 0, 0.01),
+    ] {
+        let mut other = [0.0; 3];
+        other[axis] = 0.5 * by[axis] + 0.5 - 0.01;
+        let is = deep(shape, by, other);
+        assert!(
+            (is - wanted).abs() < 0.03 * wanted,
+            "{by:?}, axis {axis}: {is} for {wanted}"
+        );
+    }
+    let mut seed = 7u64;
+    let mut dice = |low: f64, high: f64| {
+        seed = seed
+            .wrapping_mul(0x5851_F42D_4C95_7F2D)
+            .wrapping_add(0x1405_7B7E_F767_814F);
+        low + (high - low) * (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for round in 0..40 {
+        let by: V3 = std::array::from_fn(|_| 10f64.powf(dice(-2.0, 1.0)));
+        let other: V3 = std::array::from_fn(|k| dice(-1.0, 1.0) * (0.5 * by[k] + 0.55));
+        let same = pulled("same", Contour::Box, [0.0; 3], [0.5 * by[0], 0.5 * by[1]], 0.5 * by[2]);
+        let (is, wanted) = (deep(&unit, by, other), deep(&same, [1.0; 3], other));
+        // each is as good as the deepest to a few hundredths
+        assert!(
+            (is - wanted).abs() <= 0.05 * wanted,
+            "{round}: {by:?} at {other:?}: {is} for {wanted}"
+        );
+    }
+}
+
 /// The nearest places of two boxes or cylinders in chance places, found a second way: going back and forth between the nearest
 /// places by formulas, very often.
 #[test]

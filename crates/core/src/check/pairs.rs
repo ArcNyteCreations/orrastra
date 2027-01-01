@@ -14,6 +14,8 @@ use crate::picks::{Among, dot, long, unit};
 
 /// So many places are looked at to find where two solids are in one place.
 const PLACES: usize = 40_000;
+/// So many ways out of a solid that is sized unevenly are tried.
+const MOST_WAYS: usize = 24;
 
 /// The boxes of these solids in the world, and which two of them meet. With two solids alone it is always those.
 pub fn near(among: &Among) -> Vec<[usize; 2]> {
@@ -45,6 +47,9 @@ struct Solid<'a> {
     /// How much shorter a way in the world can be than in the shape, and how much longer.
     least: f64,
     most: f64,
+    is_even: bool,
+    /// The ways out of its flat sides, in the world. Only of a solid that is sized unevenly.
+    ways: Vec<V3>,
 }
 
 impl<'a> Solid<'a> {
@@ -56,7 +61,20 @@ impl<'a> Solid<'a> {
         let even = orrastra_scene::lengths(&one.place.turn);
         let is_even = (0..3).all(|k| (even[k] - even[0]).abs() < 1e-9 * even[0]);
         let is_even = is_even && one.place.apart().is_some();
+        let outward = |n: V3| unit(std::array::from_fn(|k| (0..3).map(|r| back.turn[r][k] * n[r]).sum()));
+        let mut ways: Vec<V3> = vec![];
+        if !is_even {
+            let axes = (0..6).map(|i| std::array::from_fn(|k| f64::from(u8::from(k == i / 2)) * [1.0, -1.0][i % 2]));
+            let flat = one.known.net.faces.iter().filter(|f| f.flat).map(|f| f.is.out[0]);
+            for way in axes.chain(flat).map(outward) {
+                if ways.len() < MOST_WAYS && ways.iter().all(|w| dot(*w, way) < 1.0 - 1e-6) {
+                    ways.push(way);
+                }
+            }
+        }
         Some(Solid {
+            is_even,
+            ways,
             probe: one.known.twin.gauge().probe(),
             place: one.place,
             least: if is_even { even[0] } else { 1.0 / norm(&back) },
@@ -72,7 +90,70 @@ impl<'a> Solid<'a> {
 
     /// The value is nowhere below this within `d`.
     fn low(&mut self, p: V3, d: f64) -> f64 {
-        self.probe.look(self.back.point(p), d / self.least)[0] * self.least
+        let low = self.probe.look(self.back.point(p), d / self.least)[0];
+        low * if low < 0.0 { self.most } else { self.least }
+    }
+
+    /// How deep a place lies in it, below 0, and the way out from there. In meters also when it is sized unevenly: then what is nearest in
+    /// the shape's own space need not be the nearest in the world, so it goes out on every way that could be.
+    fn depth(&mut self, p: V3, fine: f64) -> (f64, V3) {
+        let (value, mut out) = (self.value(p), self.out(p, fine));
+        if self.is_even || value >= 0.0 {
+            return (value, out);
+        }
+        // it is nowhere deeper than this, however it is stretched
+        let all = -value / self.least * self.most * (1.0 + 1e-9);
+        let mut far = all;
+        for i in 0..=self.ways.len() {
+            let way = if i == 0 { out } else { self.ways[i - 1] };
+            if let Some(there) = self.exit(p, way, [-value, far], fine) {
+                (far, out) = (there, way);
+            }
+        }
+        if far == all {
+            return (-all, out);
+        }
+        // on what is round the nearest place lies a little beside
+        let end = std::array::from_fn(|k| p[k] + far * out[k]);
+        let to = minus(self.nearest(end, p, fine), p);
+        let near = long(to);
+        if near < far && near > fine {
+            (-near, unit(to))
+        } else {
+            (-far, out)
+        }
+    }
+
+    /// Only how deep, which is quicker where the value says it.
+    fn deep(&mut self, p: V3, fine: f64) -> f64 {
+        if self.is_even {
+            self.value(p)
+        } else {
+            self.depth(p, fine).0
+        }
+    }
+
+    /// How far it is out of it on a way, from a place that is at least `least` deep. None when that is `most` or more.
+    fn exit(&mut self, p: V3, way: V3, [least, most]: [f64; 2], fine: f64) -> Option<f64> {
+        let (from, along) = (self.back.point(p), self.back.way(way));
+        let mut is_out = |far: f64| self.probe.value(std::array::from_fn(|k| from[k] + far * along[k])) >= 0.0;
+        // the values along the way say little where another side is nearer, so it looks at places ever farther out
+        let (mut inside, mut far) = (0.0, least);
+        while !is_out(far) {
+            if far >= most {
+                return None;
+            }
+            (inside, far) = (far, (1.3 * far).min(most));
+        }
+        while far - inside > 1e-2 * fine {
+            let middle = 0.5 * (inside + far);
+            if is_out(middle) {
+                far = middle;
+            } else {
+                inside = middle;
+            }
+        }
+        Some(far).filter(|far| *far < most)
     }
 
     fn out(&mut self, p: V3, fine: f64) -> V3 {
@@ -417,9 +498,10 @@ fn deepest(one: &mut Solid, two: &mut Solid, boxes: [[V3; 2]; 2], fine: f64, job
         half: std::array::from_fn(|k| 0.5 * (high[k] - low[k])),
     }]);
     let (mut places, mut sunk) = (0, 0);
+    let most = if one.is_even && two.is_even { PLACES } else { PLACES / 4 };
     while let Some(cell) = todo.pop() {
         let deep = best.map_or(fine, |(_, deep)| deep);
-        if places > PLACES || -cell.low <= 1.02 * deep {
+        if places > most || -cell.low <= 1.02 * deep {
             break;
         }
         if places % 256 == 0 {
@@ -446,10 +528,13 @@ fn deepest(one: &mut Solid, two: &mut Solid, boxes: [[V3; 2]; 2], fine: f64, job
             } else {
                 middle
             };
-            let here = -one.value(at).max(two.value(at));
-            if here > deep {
-                best = Some((at, here));
+            let value = one.deep(at, fine).max(two.deep(at, fine));
+            if -value > deep {
+                best = Some((at, -value));
             }
+            // no place of the box is deeper than its middle by more than the way there
+            let value = if at == middle { value } else { f64::MIN };
+            let low = low.max(value - around);
             todo.push(Cell { low, middle, half });
         }
     }
@@ -458,21 +543,21 @@ fn deepest(one: &mut Solid, two: &mut Solid, boxes: [[V3; 2]; 2], fine: f64, job
 
 /// From a place to where it is deeper in both, as long as that goes on.
 fn sink(one: &mut Solid, two: &mut Solid, mut p: V3, fine: f64) -> V3 {
-    for _ in 0..12 {
-        let (a, b) = (one.value(p), two.value(p));
-        let (more, out) = if a > b {
-            (a - b, one.out(p, fine))
+    let mut step = 0.5;
+    for _ in 0..16 {
+        let ((a, way_a), (b, way_b)) = (one.depth(p, fine), two.depth(p, fine));
+        let (more, out) = if a > b { (a - b, way_a) } else { (b - a, way_b) };
+        if more * step <= fine {
+            break;
+        }
+        let next = std::array::from_fn(|k| p[k] - step * more * out[k]);
+        if one.deep(next, fine).max(two.deep(next, fine)) < a.max(b) {
+            p = next;
+        } else if one.is_even && two.is_even {
+            break;
         } else {
-            (b - a, two.out(p, fine))
-        };
-        if more <= fine {
-            break;
+            step *= 0.5; // beyond the middle of something thin
         }
-        let next = std::array::from_fn(|k| p[k] - 0.5 * more * out[k]);
-        if one.value(next).max(two.value(next)) >= a.max(b) {
-            break;
-        }
-        p = next;
     }
     p
 }
