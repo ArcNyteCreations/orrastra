@@ -994,7 +994,7 @@ fn circle(ui: &mut Ui, c: [f32; 2], r: f32, color: Color, width: f32) {
 }
 
 /// A circle in the world that faces this way.
-fn ring(ui: &mut Ui, camera: &Camera, view: Rect, at: V3, out: V3, radius: f64, color: Color) {
+pub(crate) fn ring(ui: &mut Ui, camera: &Camera, view: Rect, at: V3, out: V3, radius: f64, color: Color) {
     let beside = if out[2].abs() < 0.9 {
         [0.0, 0.0, 1.0]
     } else {

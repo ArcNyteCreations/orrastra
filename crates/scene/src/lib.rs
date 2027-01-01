@@ -41,7 +41,7 @@ pub use base64::{base64, from_base64};
 pub use changes::Touched;
 pub use collections::{COLORS, Collection};
 pub use colors::color_settings;
-pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_kind, constraint_kinds};
+pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_kind, constraint_kinds, share};
 pub use curve_path::CurvePath;
 pub use curves::{Channel, EXTRAPOLATIONS, IN_BETWEENS, Key, SAME_FRAME, each_key, tidy, with_key, without_key};
 pub use files::{How, keep_theirs, next_name, older, open, save, write_whole};

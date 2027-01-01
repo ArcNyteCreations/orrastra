@@ -1748,6 +1748,15 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
     run(edit, args)?;
     crate::rulers::leave(edit);
     crate::follow::keep_up(edit, before.as_ref());
+    if let Some((id, what, by)) = edit.overruled.take()
+        && edit.said.is_none()
+        && edit.state.scene.objects().get(&id).is_some()
+    {
+        let label = edit.label(&id);
+        edit.say(format!(
+            "{by} says {what}, not the numbers of {label}. Switch it off or lower its Influence to change that"
+        ));
+    }
     edit.failed.take().map_or(Ok(()), |why| Err(anyhow!(why)))
 }
 

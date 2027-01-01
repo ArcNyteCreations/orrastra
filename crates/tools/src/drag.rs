@@ -75,6 +75,8 @@ pub struct Hold {
     pub through: bool,
     /// The places of it that can land on something. None: where it has hold of it.
     pub bases: Vec<V3>,
+    /// Where the held objects have their origins.
+    pub origins: Vec<V3>,
     /// Where the active object has its origin, and which way its own Z goes.
     pub stands: Option<[V3; 2]>,
 }
@@ -94,6 +96,7 @@ impl Default for Hold {
             deep: 1.0,
             through: false,
             bases: vec![],
+            origins: vec![],
             stands: None,
         }
     }
@@ -193,6 +196,7 @@ impl Hold {
             plane: scene.plane().map(|(_, degrees)| turned(degrees)),
             snapping: handling.snapping,
             bases,
+            origins: frames.iter().map(|f| f.at).collect(),
             stands: Some([frame.at, column(&own, 2)]),
             ..Hold::default()
         })
@@ -312,6 +316,8 @@ pub enum Guide {
     Beside([V3; 2]),
     /// The place of the thing that is beside what it lands on, as it stands now.
     Base(V3),
+    /// So far around this place others go along.
+    Reach(V3, f64),
 }
 
 /// What was done to one number.
@@ -370,6 +376,14 @@ pub struct Drag {
     kept: Map,
     asked: Option<Map>,
     over: bool,
+}
+
+/// Of more objects than this not each has its ring.
+const RINGS: usize = 32;
+
+fn three_digits(x: f64) -> f64 {
+    let unit = 10_f64.powf(x.abs().max(1e-9).log10().floor() - 2.0);
+    round_to(x, unit)
 }
 
 fn range(setting: &Setting) -> Option<&Range> {
@@ -473,6 +487,18 @@ impl Drag {
         setting.is_some_and(|s| crate::strip::counts(self.tool.command.id, s, |id| self.setting_now(id)))
     }
 
+    /// The number that the wheel turns, when there is one that counts.
+    pub fn by_wheel(&self) -> Option<usize> {
+        let wheels = |i: &usize| self.tool.numbers[*i].follows.by_wheel() && self.counts(*i);
+        (0..self.moved.len()).find(wheels)
+    }
+
+    /// How far around what is held others go along, in meters. None when they stay.
+    pub fn reach(&self) -> Option<f64> {
+        let i = self.by_wheel()?;
+        (self.tool.numbers[i].follows == Follows::Reach).then(|| self.numbers(i)[0])
+    }
+
     /// Whether it is an outline without depth: that changes nothing.
     fn is_empty(&self) -> bool {
         let depth = (0..self.moved.len()).find(|i| self.follows_of(*i) == Some(Follows::In));
@@ -497,7 +523,7 @@ impl Drag {
 
     /// The first number from here on that the pointer moves.
     fn next_by_hand(&self, from: usize) -> usize {
-        let moves = |i: &usize| self.tool.numbers[*i].follows != Follows::Wheel && self.tool.numbers[*i].key.is_none();
+        let moves = |i: &usize| !self.tool.numbers[*i].follows.by_wheel() && self.tool.numbers[*i].key.is_none();
         (from..self.moved.len()).find(moves).unwrap_or(self.moved.len())
     }
 
@@ -600,15 +626,21 @@ impl Drag {
                 (self.start, self.snap, self.base) = (self.last.at, None, None);
             }
             Input::Wheel(by) => {
-                let wheel = self.tool.numbers.iter().position(|n| n.follows == Follows::Wheel);
-                let Some(i) = wheel else { return Told::default() };
+                let Some(i) = self.by_wheel() else {
+                    return Told::default();
+                };
                 let step = self.setting(i).and_then(range).map_or(1.0, |r| r.step);
-                self.moved[i].typed = [None; 3];
                 // a finger on a pad gives a little of a notch at a time
                 self.wheeled += by;
                 let whole = self.wheeled.trunc();
                 self.wheeled -= whole;
-                self.moved[i].before[0] = self.within(i, self.moved[i].before[0] + whole * step);
+                let was = self.numbers(i)[0];
+                let to = match self.tool.numbers[i].follows {
+                    Follows::Reach => three_digits(was * 1.1_f64.powf(whole)),
+                    _ => was + whole * step,
+                };
+                self.moved[i].typed = [None; 3];
+                self.moved[i].before[0] = self.within(i, to);
             }
             Input::Lock(lock) => {
                 if !self.press(lock) {
@@ -795,7 +827,13 @@ impl Drag {
                         value = value.number().unwrap_or_default().abs().into(); // the next one goes in again
                     }
                     // one that was not used waits as it was
-                    let used = self.tool.numbers[i].key.is_none() || value.number() != Some(0.0);
+                    let used = match self.tool.numbers[i] {
+                        Number {
+                            follows: Follows::Reach,
+                            ..
+                        } => self.counts(i),
+                        number => number.key.is_none() || value.number() != Some(0.0),
+                    };
                     if used { value } else { self.kept.get(name)?.clone() }
                 }
                 // it went through for where it began
@@ -1000,7 +1038,7 @@ impl Drag {
         match self.follows() {
             Some(Follows::Turn | Follows::Around) => snapping.turns,
             Some(Follows::Times) => snapping.sizes,
-            Some(Follows::Wheel) | None => false,
+            Some(Follows::Wheel | Follows::Reach) | None => false,
             Some(_) => snapping.moves,
         }
     }
@@ -1167,7 +1205,7 @@ impl Drag {
                 std::array::from_fn(|i| if goes(i) { dot(by, hold.axis(i)) } else { 0.0 })
             }
             Follows::Away | Follows::Apart => [long(by), 0.0, 0.0],
-            Follows::Wheel | Follows::Drawn { .. } | Follows::Side => return None,
+            Follows::Wheel | Follows::Reach | Follows::Drawn { .. } | Follows::Side => return None,
         })
     }
 
@@ -1278,7 +1316,7 @@ impl Drag {
                 let [x, y] = [0, 1].map(|i| to[i] - self.start[i]);
                 [x.hypot(y) * camera.half_at(at), 0.0, 0.0]
             }
-            Some(Follows::Wheel | Follows::Drawn { .. } | Follows::Side) | None => [0.0; 3],
+            Some(Follows::Wheel | Follows::Reach | Follows::Drawn { .. } | Follows::Side) | None => [0.0; 3],
         }
     }
 
@@ -1362,7 +1400,9 @@ impl Drag {
             .clone()
             .filter(|i| *i == self.at)
             .chain(all.filter(|i| *i != self.at));
+        let asleep = |i: &usize| self.tool.numbers[*i].follows == Follows::Reach && !self.counts(*i);
         order
+            .filter(|i| !asleep(i))
             .flat_map(|i| self.parts_of(i).into_iter().map(move |k| (i, k)))
             .collect()
     }
@@ -1439,7 +1479,7 @@ impl Drag {
         }
         let one = |k: usize| {
             let x = match follows {
-                Follows::Wheel => come[k],
+                Follows::Wheel | Follows::Reach => come[k],
                 _ => rounded(come[k], step),
             };
             moved.typed[k].unwrap_or_else(|| self.within(number, x) + 0.0) // no minus zero
@@ -1773,6 +1813,10 @@ impl Drag {
             }
             _ => vec![],
         };
+        if let Some(reach) = self.reach() {
+            let about = self.hold.origins.iter().take(RINGS);
+            all.extend(about.map(|at| Guide::Reach(*at, reach)));
+        }
         if let Some(landing) = self.snap.as_ref().filter(|_| self.rests) {
             all.push(Guide::Landing(landing.clone()));
         }

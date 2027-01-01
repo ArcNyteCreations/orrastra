@@ -163,6 +163,43 @@ fn a_drag_lands_on_the_corner_of_another_object() {
     s.until(|n| frame(&n.scene, "Cube.001").at == was && n.redo.is_some());
 }
 
+/// O takes what stands near along, and the wheel says how near while it does.
+#[test]
+fn what_is_near_comes_along_while_o_is_on() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let places = |s: &Stage| ["Cube.001", "Cube"].map(|label| frame(&s.now().scene, label).at);
+    let was = places(&s);
+    s.go(view(&s).middle());
+    s.key("G");
+    s.key("O");
+    // both are some 2.3 meters apart, and it begins with one
+    let from = view(&s).middle();
+    s.go([from[0] + 60.0, from[1]]);
+    s.until(|n| frame(&n.scene, "Cube.001").at != was[0]);
+    assert_eq!(places(&s)[1], was[1]);
+    let looks = s.window.look().view().camera;
+    for _ in 0..16 {
+        s.step(vec![Event::Wheel([0.0, 1.0])]);
+    }
+    s.until(|n| frame(&n.scene, "Cube").at != was[1]);
+    assert_eq!(s.window.look().view().camera, looks);
+    photo(&mut s, &mut camera, "pull-along");
+    s.key("Return");
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "move"));
+    let by = |i: usize| far(places(&s)[i], was[i]);
+    assert!(by(1) > 0.05 * by(0) && by(1) < 0.9 * by(0), "{} {}", by(0), by(1));
+    // one step, and the next time the near ones stay again
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube").at == was[1] && frame(&n.scene, "Cube.001").at == was[0]);
+    s.key("G");
+    s.go([from[0] - 60.0, from[1]]);
+    s.until(|n| frame(&n.scene, "Cube.001").at != was[0]);
+    assert_eq!(places(&s)[1], was[1]);
+    s.key("Escape");
+}
+
 /// Quick hands: the click comes before it is known what is there, and lands there all the same.
 #[test]
 fn a_quick_click_lands_too() {

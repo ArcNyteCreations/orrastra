@@ -592,6 +592,7 @@ pub fn numeric<'a>(r: &orrastra_scene::Range, unit: Unit<'a>) -> Numeric<'a> {
         unit,
         mixed: false,
         off: None,
+        edge: None,
         says: None,
         name: None,
         along: &[],

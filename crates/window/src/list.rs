@@ -88,6 +88,22 @@ struct Carry {
     what: String,
 }
 
+/// The one object whose row is dragged, for the panels beside the list.
+pub(crate) struct Carrying {
+    object: Name,
+    /// When it was let go of outside the list.
+    let_go: Option<f64>,
+}
+
+/// A dragged row, as a setting that takes an object sees it.
+pub(crate) enum Carried {
+    /// It could be put on it.
+    Near,
+    Over,
+    /// It is let go of there.
+    Here(Name),
+}
+
 /// Where what is dragged would go.
 #[derive(Clone, Debug, PartialEq)]
 enum Drop {
@@ -540,6 +556,7 @@ impl Inside {
         }
         if self.list.carry.is_some() && ui.key("Escape") {
             (self.list.carry, self.list.held) = (None, None);
+            self.carrying = None;
             return;
         }
         if ui.key("Ctrl+F") {
@@ -1217,6 +1234,22 @@ impl Inside {
         self.select(&all, how);
     }
 
+    /// The one object whose row is dragged, for a setting at `r` that takes an object. Panels are drawn in any order: the list may have
+    /// seen in this very picture that it was let go of, or come later.
+    pub(crate) fn carried_onto(&mut self, ui: &Ui, r: Rect) -> Option<Carried> {
+        let Carrying { object, let_go } = self.carrying.as_ref()?;
+        let (here, held) = (ui.over(r), ui.held(Button::Left));
+        if held {
+            return Some(if here { Carried::Over } else { Carried::Near });
+        }
+        let now = let_go.is_none_or(|time| time == ui.input.time);
+        let object = object.clone();
+        if here || !now {
+            self.carrying = None;
+        }
+        (here && now).then_some(Carried::Here(object))
+    }
+
     /// Takes rows along with the mouse, and puts them where it lets go.
     fn carry_rows(&mut self, ui: &mut Ui, area: Rect, top: f32, rows: &[Row]) {
         let Some(mouse) = ui.mouse() else { return };
@@ -1229,6 +1262,13 @@ impl Inside {
         }
         let Some(carry) = &self.list.carry else { return };
         ui.asks.cursor = orrastra_ui::Cursor::Grab;
+        self.carrying = match (&carry.objects[..], carry.collections.is_empty()) {
+            ([one], true) if !ui.over(area) => Some(Carrying {
+                object: one.clone(),
+                let_go: (!ui.held(Button::Left)).then_some(ui.input.time),
+            }),
+            _ => None,
+        };
         let links = ui.input.ctrl && !carry.objects.is_empty();
         let i = ((mouse[1] - top) / t::ROW).floor().max(0.0) as usize;
         let part = (mouse[1] - top) / t::ROW - i as f32;
@@ -1246,7 +1286,7 @@ impl Inside {
                 }
             };
             let text = match &to {
-                None => format!("{}: drop it on a collection", carry.what),
+                None => format!("{}: drop it on a collection, or a setting for an object", carry.what),
                 Some(Drop::No(why)) => (*why).to_owned(),
                 Some(Drop::Stay) => carry.what.clone(),
                 Some(Drop::Child(to)) => {
