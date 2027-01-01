@@ -794,3 +794,55 @@ fn a_line_follows_the_surface() {
         }
     }
 }
+
+/// It climbs over what stands in its way, and goes down a ledge when it goes to the wall.
+#[test]
+fn a_line_goes_over_steps() {
+    let up = with(r#"{"on": [], "mode": "add", "size": [0.06, 0.1], "depth": 0.05, "center": [0.1, 0, 0.04]}"#);
+    let ledge = with(r#"{"on": [], "size": [0.1, 0.3], "depth": 0.06, "center": [-0.15, 0, 0.04]}"#);
+    let before = [("up", "cut", up), ("ledge", "cut", ledge)];
+    for (until, below) in [("depth", 0.0), ("wall", 0.003), ("through", 0.003)] {
+        let line = r#""shape": "line", "on": [], "center": [0, 0, 0.04], "band": 0.01, "depth": 0.003, "follow": true"#;
+        let made = cut(
+            &before,
+            &format!(r#"{{{line}, "until": "{until}", "points": "[[-0.3, 0], [0.3, 0]]"}}"#),
+        );
+        is_deep(&made, &[([0.0, 0.0, 0.04], UP, 0.003), ([0.1, 0.0, 0.09], UP, 0.003)]);
+        is_deep(&made, &[([0.07, 0.0, 0.065], [-1.0, 0.0, 0.0], 0.003)]);
+        is_deep(&made, &[([-0.15, 0.0, -0.02], UP, below)]);
+    }
+}
+
+/// A flat end takes nothing from a line that is near it, not from its own either.
+#[test]
+fn a_flat_end_leaves_the_lines_beside_it() {
+    for gap in [0.001, 0.003, 0.006, 0.011] {
+        let x = 0.01 + gap;
+        let hook = format!("[[{x}, 0], [{x}, 0.05], [-0.05, 0.05], [-0.05, 0], [0, 0]]");
+        for points in [
+            format!("[[[-0.05, 0], [0, 0]], [[{x}, -0.05], [{x}, 0.05]]]"),
+            hook.replace(&format!("[{x}, 0]"), &format!("[{x}, -0.05]")),
+        ] {
+            let made = cut(
+                &[],
+                &format!(r#"{{"shape": "line", "band": 0.01, "depth": 0.004, "ends": "flat", "points": "{points}"}}"#),
+            );
+            let at = |x: f64, deep: f64| ([0.1 + x, 0.0, 0.04], UP, deep);
+            is_deep(
+                &made,
+                &[
+                    at(-0.001, 0.004),
+                    at(x - 0.0049, 0.004),
+                    at(x, 0.004),
+                    at(x + 0.0049, 0.004),
+                ],
+            );
+            if gap > 0.005 {
+                is_deep(&made, &[at(0.5 * gap, 0.0), at(0.0005, 0.0)]);
+            }
+            // the flat end reaches its corners
+            let corner = ([0.0995, 0.0045, 0.04], UP, 0.004);
+            is_deep(&made, &[corner]);
+        }
+    }
+}

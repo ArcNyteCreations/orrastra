@@ -11,7 +11,7 @@ use orrastra_field::{
     add, cross, dot, goes_round, long, scale, stand, sub, unit,
 };
 
-use super::outline::{Line, along_lines, corner_limit, cut_corners, drawn, free_ends, go_on, joined, open_lines};
+use super::outline::{Line, along_lines, corner_limit, cut_corners, drawn, ends_apart, go_on, joined, open_lines};
 use super::{P3, ZERO, shape, straight};
 use crate::{Anchor, Call, Data};
 
@@ -20,6 +20,9 @@ type P2 = [f64; 2];
 /// A cut that starts right on a face leaves it standing here and there. It starts this much off it, of its size, and what is added
 /// holds on by as much.
 pub(super) const OFF: f64 = 0.02;
+
+/// Half of the square that cuts a round end flat, in half widths of the line: large enough for bevels beside it.
+const CAP: f64 = 1.5;
 /// The same where nothing of the shape is above the face: from afar a ray of the view takes half a pixel for the surface, and small
 /// cuts would look filled.
 pub(super) const OVER: f64 = 0.1;
@@ -210,14 +213,15 @@ fn along_surface(call: &Call, of: &Arc<Shape>, solid: &Outlined, there: Spot, de
         let mut probe = gauge.probe();
         let stands = probe.value(start) <= 0.0;
         let met = probe.crossings(start, up, far, 1e-6 * far);
-        let mut met = met.into_iter();
+        // from inside the first is where it starts
+        let mut met = met.into_iter().skip(usize::from(stands));
         if stands {
             climbs = climbs.max(met.next().unwrap_or(0.0));
         }
         roof = roof.min(met.next().unwrap_or(f64::INFINITY));
         let met = probe.crossings(start, scale(up, -1.0), far, 1e-6 * far);
         let (begins, ends) = match (stands, &met[..]) {
-            (true, [ends, ..]) => (0.0, *ends),
+            (true, [_, ends, ..]) => (0.0, *ends),
             (false, [begins, ends, ..]) => (*begins, *ends),
             _ => continue, // the line goes past the part here
         };
@@ -567,25 +571,40 @@ fn pulled(
         high,
         ..solid.of.clone()
     };
-    let mut made = shape(call, ShapeKind::Pulled(of.clone()));
-    let caps = solid.ends.iter().map(|[at, way]| {
-        // the round end goes, from where the line ends on
-        let half = 0.5 * solid.of.wall;
-        let (size, far) = (1.5 * half, [0, 1].map(|k| at[k] + 1.5 * half * way[k]));
-        let (sin, cos) = libm::sincos(solid.of.turn);
+    let half = 0.5 * solid.of.wall;
+    let (sin, cos) = libm::sincos(solid.of.turn);
+    // the round end goes, from where the line ends on
+    let cap = |[at, way]: &[P2; 2]| {
+        let (size, far) = (CAP * half, [0, 1].map(|k| at[k] + CAP * half * way[k]));
         let cap = Pulled {
             at: [x + far[0] * cos - far[1] * sin, y + far[0] * sin + far[1] * cos, middle],
             turn: solid.of.turn + libm::atan2(way[1], way[0]),
             ..straight(Contour::Box, [size; 2], deep, none)
         };
         shape(call, ShapeKind::Pulled(cap))
+    };
+    let joined = |a, b: Vec<_>, how| match b.is_empty() {
+        true => a,
+        false => {
+            let seam = Seam::SHARP;
+            shape(call, ShapeKind::Joined { a, b, how, seam })
+        }
+    };
+    let capped = |of: Pulled, ends: &[[P2; 2]]| {
+        let of = shape(call, ShapeKind::Pulled(of));
+        joined(of, ends.iter().map(cap).collect(), Operation::Subtract)
+    };
+    let alone = solid.alone.iter().map(|(line, ends)| {
+        let one = Pulled {
+            outline: Contour::Drawn(line.points.clone()),
+            names: line.names.clone(),
+            points: line.ids.clone(),
+            ..of.clone()
+        };
+        capped(one, ends)
     });
-    let b: Vec<_> = caps.collect();
-    if !b.is_empty() {
-        let (a, how, seam) = (made, Operation::Subtract, Seam::SHARP);
-        made = shape(call, ShapeKind::Joined { a, b, how, seam });
-    }
-    let solid = made;
+    let alone = alone.collect();
+    let solid = joined(capped(of.clone(), &solid.ends), alone, Operation::Union);
     let Some(WallRound { at, flat, radius, far }) = round else {
         return Some(shape(call, ShapeKind::Placed(there, solid)));
     };
@@ -697,6 +716,8 @@ struct Outlined {
     most: f64,
     /// Of an open line with flat ends: where it ends, and which way it came there.
     ends: Vec<[P2; 2]>,
+    /// The last sides of lines that end near another one, each with its own ends: what makes an end flat must not cut the other.
+    alone: Vec<(Line, Vec<[P2; 2]>)>,
     /// How far its middle lies from the place of the cut, in its own axes, which are turned as it is, and on the face.
     off: P2,
     aside: P2,
@@ -747,7 +768,7 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
     };
     let mut half = [x, y];
     // what a drawn one has: lines, and a list of places all around it for the others
-    let (mut lines, mut ends) = (vec![], vec![]);
+    let (mut lines, mut ends, mut alone) = (vec![], vec![], vec![]);
     let (contour, points): (Contour, Vec<P2>) = match word {
         "circle" => (Contour::Circle, regular(16, x)),
         "ngon" => {
@@ -789,10 +810,14 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
                 let [at, center] = [scale(add(low, high), 0.5), call.numbers("center")];
                 let far = long(sub(high, low)) + long(sub(at, center));
                 lines.iter_mut().for_each(|line| go_on(line, far));
-            } else if call.word("ends") == "flat" {
-                ends = free_ends(&lines, 0.5 * band);
             }
-            (Contour::Drawn(vec![]), along_lines(&lines))
+            let along = along_lines(&lines);
+            if !call.on("around") && call.word("ends") == "flat" {
+                // as far as the corners of what cuts them off, and the line beside it
+                let near = (CAP * std::f64::consts::SQRT_2 + 1.0) * grown;
+                (lines, ends, alone) = ends_apart(lines, 0.5 * band, CAP * grown, near);
+            }
+            (Contour::Drawn(vec![]), along)
         }
         _ => (Contour::Box, vec![[-x, -y], [x, -y], [x, y], [-x, y]]),
     };
@@ -860,6 +885,7 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
         wide: wide + off_line,
         most,
         ends,
+        alone,
         off,
         aside,
     }))

@@ -356,7 +356,7 @@ fn ends_of(points: &[LinePoint]) -> [Option<[P2; 2]>; 2] {
 }
 
 /// The ends of lines this wide to each side that no other part of them lies on.
-pub(super) fn free_ends(lines: &[Line], half: f64) -> Vec<[P2; 2]> {
+fn free_ends(lines: &[Line], half: f64) -> Vec<End> {
     let of = |(i, line): (usize, &Line)| {
         let n = line.points.len();
         let own = ends_of(&line.points).into_iter().zip([0, n - 2]);
@@ -369,9 +369,77 @@ pub(super) fn free_ends(lines: &[Line], half: f64) -> Vec<[P2; 2]> {
             })
         };
         let own = own.filter_map(|(end, own)| Some((end?, own)));
-        own.filter(is_free).map(|(end, _)| end).collect::<Vec<_>>()
+        own.filter(is_free)
+            .map(|([at, way], own)| End { at, way, of: (i, own) })
+            .collect::<Vec<_>>()
     };
     lines.iter().enumerate().flat_map(of).collect()
+}
+
+/// Where a line ends, which way it came there, and the line and the side that end.
+struct End {
+    at: P2,
+    way: P2,
+    of: (usize, usize),
+}
+
+/// Lines with their free ends, and apart from them each last side that has something else of them `near` the place this far `out` from its end.
+#[expect(clippy::type_complexity)]
+pub(super) fn ends_apart(
+    mut lines: Vec<Line>,
+    half: f64,
+    out: f64,
+    near: f64,
+) -> (Vec<Line>, Vec<[P2; 2]>, Vec<(Line, Vec<[P2; 2]>)>) {
+    let free = free_ends(&lines, half);
+    let is_crowded = |end: &&End| {
+        let p = [0, 1].map(|k| end.at[k] + out * end.way[k]);
+        lines.iter().enumerate().any(|(k, line)| {
+            let mut all = sides(&line.points).filter(|side| end.of != (k, *side));
+            all.any(|side| line::from_side(p, &line.points, side)[0] < near)
+        })
+    };
+    let mut apart: Vec<_> = free.iter().filter(is_crowded).map(|end| end.of).collect();
+    apart.dedup();
+    let ends = |of: &dyn Fn(&End) -> bool| -> Vec<[P2; 2]> {
+        let all = free.iter().filter(|end| of(end));
+        all.map(|end| [end.at, end.way]).collect()
+    };
+    if apart.is_empty() {
+        return (lines, ends(&|_| true), vec![]);
+    }
+    // without ids a side goes by its number among all, which it would lose
+    let all = lines.iter().map(|line| line.points.len()).sum::<usize>();
+    let mut numbers = (0..all).map(|i| Arc::<str>::from(i.to_string()));
+    for line in lines.iter_mut() {
+        let own: Vec<_> = numbers.by_ref().take(line.points.len()).collect();
+        if line.names.is_empty() {
+            (line.names, line.ids) = (own.clone(), own);
+        }
+    }
+    let part = |line: &Line, from: usize, to: usize| {
+        let mut points = line.points[from..=to].to_vec();
+        points[to - from][2] = LIFTED;
+        let [names, ids] = [&line.names, &line.ids].map(|all| all[from..=to].to_vec());
+        Line { points, names, ids }
+    };
+    let alone = apart.iter().map(|of| {
+        let one = part(&lines[of.0], of.1, of.1 + 1);
+        (one, ends(&|end| end.of == *of))
+    });
+    let mut alone: Vec<_> = alone.collect();
+    let rest = lines.iter().enumerate().filter_map(|(i, line)| {
+        let last = line.points.len() - 1;
+        let from = usize::from(apart.contains(&(i, 0)));
+        let to = last - usize::from(last > 0 && apart.contains(&(i, last - 1)));
+        (from < to).then(|| part(line, from, to))
+    });
+    let rest: Vec<_> = rest.collect();
+    if rest.is_empty() {
+        let (one, its) = alone.remove(0);
+        return (vec![one], its, alone);
+    }
+    (rest, ends(&|end| !apart.contains(&end.of)), alone)
 }
 
 /// Places all along open lines, close enough to see what they go over.
