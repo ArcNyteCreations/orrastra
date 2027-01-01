@@ -479,3 +479,64 @@ fn lights_of_a_scene_light_as_their_numbers_say() {
     );
     assert_eq!(tracer.card().mistakes(), 0);
 }
+
+/// A shape that is bent more often than a card can follow comes from distances in tiles, not as faces. Solid waits for them, a render doesn't,
+/// and its material can move it.
+#[test]
+fn what_is_too_much_for_steps_has_no_faces() {
+    use orrastra_scene::DISPLACEMENT;
+    let desk = Desk::open(|| {});
+    let names: Vec<String> = (0..6).map(|i| format!("t{i}")).collect();
+    let mut nodes = vec![("bar", "field_box", r#"{"size": [0.4, 0.4, 2]}"#)];
+    nodes.extend(
+        names
+            .iter()
+            .map(|name| (&**name, "field_simple_deform", r#"{"mode": "twist", "angle": 10}"#)),
+    );
+    let wires: Vec<String> = nodes
+        .windows(2)
+        .map(|two| format!("{}.field {}.field", two[0].0, two[1].0))
+        .collect();
+    nodes.push(("by", "look_displace", r#"{"middle": 0, "scale": 0.1, "height": 1}"#));
+    let mut scene = wired(&nodes, &wires.iter().map(|wire| &**wire).collect::<Vec<_>>());
+    let id = scene.objects().iter().next().unwrap().0.clone();
+    scene.set_object(&id, Object::new("bar", Some("t5")));
+    let wide = |subject: &orrastra_render::Subject| {
+        let [form] = &subject.forms[..] else {
+            panic!("{} forms", subject.forms.len())
+        };
+        let Kind::Recipe(written) = &form.kind else {
+            panic!("faces")
+        };
+        f64::from(written.high[2] - written.low[2]) * written.unit
+    };
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+    let before = wide(&subject);
+    assert!((2.0..2.5).contains(&before), "{before}"); // with the tiles that say what is outside
+    let hidden = Arc::new(std::collections::HashSet::new());
+    let plain = stage::next(
+        &desk,
+        &Subjects::default(),
+        &parts,
+        &scene,
+        &desk.engine().results("view"),
+        &[(hidden.clone(), false)],
+    );
+    assert!(plain.get(&(hidden, false)).is_none(), "its tiles are not there");
+    let mut material = Material::usual().clone();
+    material.feed(DISPLACEMENT, Some(("by", "move")));
+    material.set("displacement_method", "displacement".into());
+    scene.set_material("m1", Some(material));
+    let mut object = Object::new("bar", Some("t5"));
+    object.set("material", "m1".into());
+    scene.set_object(&id, object);
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(
+        (before + 0.15..before + 0.4).contains(&wide(&subject)),
+        "{}",
+        wide(&subject)
+    );
+}
