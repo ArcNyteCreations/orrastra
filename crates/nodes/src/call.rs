@@ -41,6 +41,8 @@ pub enum Reads {
     /// The same for a model file, with the files it keeps its points in. Reads the time too while what its settings choose of it moves:
     /// they are called `objects`, `offset` and `speed`.
     Model(&'static str),
+    /// Not what is wired into this input: whoever draws the result asks for that itself. So nothing is worked out anew when it changes.
+    Not(&'static str),
     /// The scene file that this setting names, with all that it reads and links itself.
     Scene(&'static str),
     /// The camera that the scene is rendered with.

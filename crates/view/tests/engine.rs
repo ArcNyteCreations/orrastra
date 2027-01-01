@@ -380,6 +380,57 @@ fn faces_say_what_they_are_made_of() {
     }
 }
 
+/// A Material Output gives a part of a geometry the look of what is wired into it, with no material in the scene. Another look makes no new
+/// geometry, and what has none says so.
+#[test]
+fn a_material_output_gives_faces_their_look() {
+    let desk = Desk::open(|| {});
+    let nodes = [
+        ("ground", "grid", r#"{"size": [2, 1, 0], "rows": 2, "columns": 3}"#),
+        ("red", "look_surface", r#"{"colour": [1, 0, 0]}"#),
+        ("blue", "look_surface", r#"{"colour": [0, 0, 1]}"#),
+        (
+            "first",
+            "attribute_create",
+            r#"{"name": "first", "element": "prim", "group": "0", "value": [1, 1, 1]}"#,
+        ),
+        ("is", "value_attribute", r#"{"name": "first"}"#),
+        ("all", "look_output", "{}"),
+        ("some", "look_output", "{}"),
+    ];
+    let wires = [
+        "ground.geometry first.geometry",
+        "first.geometry all.geometry",
+        "red.shader all.shader",
+        "all.geometry some.geometry",
+        "blue.shader some.shader",
+        "is.number some.where",
+    ];
+    let mut scene = wired(&nodes, &wires);
+    let looks = |scene: &Scene| {
+        let parts = made(&desk, scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, scene, &parts);
+        let color = |m: u32| match subject.materials[m as usize].look {
+            orrastra_render::Look::Principled(look) => look.base_color,
+            _ => panic!(),
+        };
+        let all: Vec<_> = subject.things.iter().map(|t| color(t.material)).collect();
+        let shown = desk.engine().results("view");
+        let (_, shape) = shown.all.iter().find(|(want, _)| *want.node == *"some").unwrap();
+        (all, format!("{wrong:?}"), shape.data.clone().unwrap())
+    };
+    let (all, _, before) = looks(&scene);
+    assert_eq!(all, [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]);
+    scene.set_node("blue", shape("look_surface", r#"{"colour": [0, 1, 0]}"#));
+    let (all, _, now) = looks(&scene);
+    assert_eq!(all[0], [0.0, 1.0, 0.0]);
+    assert!(Arc::ptr_eq(&before, &now));
+    scene.unplug("some", "shader");
+    let (all, wrong, _) = looks(&scene);
+    assert_eq!(all[1], [1.0, 0.0, 0.0]);
+    assert!(wrong.contains("nothing is wired into its shader"), "{wrong}");
+}
+
 /// Lights of each type over a wide floor, held to what their numbers say. They stand in turned and sized parents, as lights do.
 #[test]
 fn lights_of_a_scene_light_as_their_numbers_say() {

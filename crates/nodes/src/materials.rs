@@ -11,12 +11,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, bail, ensure};
-use orrastra_geometry::{Compare, Domain, Formula, Geometry, MathTwo, ValueKind};
+use orrastra_geometry::{Column, ColumnKind, Compare, Domain, Formula, Geometry, MathTwo, ValueKind};
 
+use crate::points::only;
 use crate::values::{clamped, color, mixed, quick, values};
-use crate::{Call, Data, NodeCode, Sort};
+use crate::{Call, Data, NodeCode, Reads, Sort};
 
 pub use drawn::{Lines, RAYS, TOGETHER, Unseen};
+
+/// What the faces of a geometry are made of.
+const MATERIAL: &str = "material";
 
 pub(crate) const MORE: [&[NodeCode]; 2] = [drawn::CODES, room::CODES];
 
@@ -259,6 +263,8 @@ pub(crate) const CODES: &[NodeCode] = &[
     }),
     NodeCode {
         sort: Sort::Rows,
+        version: 2,
+        reads: &[Reads::Id, Reads::Not("shader")],
         ..quick("look_output", output)
     },
     quick("look_pass", |call| {
@@ -858,21 +864,55 @@ fn displace(call: &Call) -> Result<Vec<Data>> {
     values([moved.named(ValueKind::Vector)])
 }
 
-/// Moves the points. Which look they get is told by the material that names what comes into `shader`.
+/// Moves the points, and has the faces say that they are of this node: whoever draws them finds what comes into `shader` by that.
 fn output(call: &Call) -> Result<Vec<Data>> {
-    ensure!(call.all("shader").next().is_some(), "Nothing is wired into shader");
     if let Some(of) = call.any("where") {
         of.check()?;
     }
     let Some(geometry) = call.geometries("geometry").next() else {
         return Ok(vec![Geometry::empty().into()]);
     };
-    let Some(moved) = call.wired("move", ValueKind::Vector) else {
-        return Ok(vec![Data::Geometry(geometry.clone())]);
+    let moved = call.wired("move", ValueKind::Vector);
+    // copies stay copies where all of them are meant
+    let one_by_one = moved.is_some() || call.any("where").is_some();
+    let mut geometry = match one_by_one && geometry.may_have_copies() {
+        true => geometry.real(call.bench)?,
+        false => Geometry::clone(geometry),
     };
-    let geometry = call.geometry("geometry")?;
-    let place = (Formula::place() + moved).named(ValueKind::Vector);
-    Ok(vec![
-        geometry.set(call.bench, Domain::Point, &[("P", place)], None)?.into(),
-    ])
+    if let Some(moved) = moved {
+        let place = (Formula::place() + moved).named(ValueKind::Vector);
+        geometry = geometry.set(call.bench, Domain::Point, &[("P", place)], None)?;
+    }
+    let only = only(call, &geometry, Domain::Face)?;
+    Ok(vec![of_this(call, geometry, only)?.into()])
+}
+
+fn of_this(call: &Call, mut geometry: Geometry, only: Option<Column>) -> Result<Geometry> {
+    let id: Arc<str> = call.id().clone();
+    let of_none = geometry.faces.many() == 0;
+    // dots have no faces that could say it
+    let rows = if of_none {
+        &mut geometry.whole
+    } else {
+        &mut geometry.faces
+    };
+    let had = rows.get(MATERIAL).filter(|c| c.kind == ColumnKind::Text).cloned();
+    let made = Column::texts_each(call.bench, &rows.cuts.clone(), move |i, rows| {
+        let many = (rows.end - rows.start) as usize;
+        let Some(only) = &only else {
+            return Ok(vec![id.clone(); many]);
+        };
+        let mut all = had
+            .as_ref()
+            .map_or_else(|| Ok(vec!["".into(); many]), |had| had.text_block(i))?;
+        let only = only.block(i, |only: &[u8]| only.to_vec())?;
+        let chosen = all.iter_mut().zip(only).filter(|(_, only)| *only != 0);
+        chosen.for_each(|(text, _)| *text = id.clone());
+        Ok(all)
+    })?;
+    rows.set(MATERIAL, made);
+    let things = geometry.things.iter();
+    let things = things.map(|thing| Ok(Arc::new(of_this(call, Geometry::clone(thing), None)?)));
+    geometry.things = things.collect::<Result<_>>()?;
+    Ok(geometry)
 }
