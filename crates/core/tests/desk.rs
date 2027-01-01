@@ -294,6 +294,16 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_parent_jump", objects("Cube")),
         ("parent_to_empty", args([])),
         ("add_empty", args([])),
+        ("add_light", args([])),
+        ("add_point_light", args([])),
+        (
+            "add_sun_light",
+            args([("looks_at", [0.0, 1.0, 2.0].into()), ("looks_wide", 3.0.into())]),
+        ),
+        (
+            "add_spot_light",
+            args([("aim", [1.0; 3].into()), ("power", 40.0.into())]),
+        ),
         ("paste", args([("piece", PIECE.into())])),
         ("select", objects("Pipe,Cube")),
         ("cut", args([])),

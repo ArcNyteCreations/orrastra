@@ -37,6 +37,7 @@ fn icon(name: &str) -> &'static str {
         "cut" => "select_subtract",
         "cutter" => "mod_boolean",
         "join" => "select_extend",
+        "view_camera" => "view_camera",
         _ => "info",
     }
 }

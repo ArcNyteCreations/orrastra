@@ -142,6 +142,16 @@ can show one node, each with its own place and origin.
 - **Whatever the card can't draw as a recipe is drawn from *levels*,** see [Levels of detail](#levels-of-detail): triangles, lines and dots, without colors of their own today.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Points, edges and faces (`State::parts`) are picked with their object and let go with it. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
+## Lights
+
+A light is an object that shows a node of the type `light` (`nodes/light.rs`), as a camera shows its node. So its keys, expressions, undo, parents, copies and scripts are those of everything else. It shines along the -Z of its object.
+
+- **Settings that do nothing don't show:** `Node::reads` says which ones the type of light reads, for the panel, the node card and the strip of the last step. Their values stay, so changing the type and back loses nothing. That is also why a sun has a *Strength* of its own, in watts for each square meter, beside the *Power* in watts.
+- **`Light::at`** is the light at a moment, `Light::stands` the same where its object puts it. The object's scale sizes an area light and no other. A larger light is softer, not stronger, unless *Normalize* is off.
+- **A new light** (`core/commands/lights.rs`) stands over the left shoulder of who looks, aimed at what is picked, or else at where they look. Distance, size and power go by how large that is and by the scene's exposure, so a white wall there is white, for a ring as for a hall. *Shift+T* aims it anew.
+- **In the view** it is an `Empty` with its light in it. An area has its real size and a cone its real width.
+- **Not yet:** the picture engine doesn't take these lights, and shows its one daylight. Lamps of older scenes are still read from `lighting` and only listed.
+
 ## Materials of objects
 
 An object has one material: what it is made of, how that looks, and what lies on it. It is a record of the scene that objects name by its id, so many can share it and a new name changes nothing

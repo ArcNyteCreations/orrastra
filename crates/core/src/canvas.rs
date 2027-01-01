@@ -275,6 +275,7 @@ impl NodeCard {
             }
         }
         let mut rows: Vec<CardRow> = kind.iter().flat_map(|k| rows(id, &k.settings, None)).collect();
+        rows.retain(|row| node.reads(&row.setting.id));
         let (open, more) = (is("open"), rows.len().saturating_sub(SHOWN));
         if more > 0 && !open {
             rows.truncate(SHOWN);
