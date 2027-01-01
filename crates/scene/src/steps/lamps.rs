@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::keys::{leave, with_constraints};
 use super::old_app::{entries, facing, with_props};
 use crate::matrix::{Matrix, Order, Rotation, STILL, neat, turned};
 use crate::{Map, Name, Object, V3, Value};
@@ -24,7 +25,13 @@ pub(super) fn from_3(mut top: Map) -> Map {
     let mut nodes = graph.map("nodes").cloned().unwrap_or_default();
     let objects = graph.map("objects").cloned().unwrap_or_default();
     let mut props = entries(graph.map("props"));
-    let is_usual = rows.len() == 1 && is_usual(&rows[0]);
+    let mut actions = graph.map("actions").cloned().unwrap_or_default();
+    let mut scene_keys = top.map("anim").cloned();
+    let touched = [top.get("graph"), top.get("anim")]
+        .into_iter()
+        .flatten()
+        .any(names_usual);
+    let is_usual = rows.len() == 1 && is_usual(&rows[0]) && !touched;
     let mut taken: HashSet<Name> = nodes.iter().chain(objects.iter()).map(|(id, _)| id.clone()).collect();
 
     let (mut made, mut left) = (vec![], vec![]);
@@ -45,6 +52,24 @@ pub(super) fn from_3(mut top: Map) -> Map {
         let label = if name.is_empty() { "Light" } else { name };
         record.set("label", label.into());
         let mut object = with_props(&id, record, &hangs.unwrap_or_default());
+        // the step to form 2 gave these to objects only, and a lamp was none
+        if let Some(keys) = scene_keys.as_mut().filter(|_| !ids.contains_key(&was)) {
+            let (channels, layers) = with_constraints(keys, &was, vec![]);
+            if !channels.is_empty() {
+                let mut action = Map::default();
+                action.set("label", label.into());
+                action.set("channels", Value::Map(channels.into_iter().collect()));
+                if !layers.is_empty() {
+                    action.set("layers", Value::List(layers.into()));
+                }
+                let mut name = id.to_string();
+                while actions.get(&name).is_some() {
+                    name.push('_');
+                }
+                object.set("action", (*name).into());
+                actions.set(&name, Value::Map(action));
+            }
+        }
         let roll = number(lamp, "roll", 0.0);
         place(&mut object, lamp, roll);
         let gives_none = is(lamp, "portal", false) && kind == "area"; // the old app used it only to find the sky
@@ -68,7 +93,11 @@ pub(super) fn from_3(mut top: Map) -> Map {
         let made = made.into_iter().map(|(id, o)| (id, Value::Map(o.all().clone())));
         let all = objects.iter().map(|(id, o)| (id.clone(), o.clone())).chain(made);
         let all: Map = all.map(|(id, o)| (id, hung(&o, &ids, &rolled))).collect();
-        graph.set("nodes", Value::Map(nodes));
+        let nodes = nodes.iter().map(|(id, node)| (id.clone(), told(node, &ids)));
+        graph.set("nodes", Value::Map(nodes.collect()));
+        if !actions.is_empty() {
+            graph.set("actions", Value::Map(actions));
+        }
         graph.set("objects", Value::Map(all));
         let props: Map = props
             .into_iter()
@@ -80,12 +109,28 @@ pub(super) fn from_3(mut top: Map) -> Map {
             graph.set("props", Value::Map(props));
         }
         top.set("graph", Value::Map(graph));
+        if let Some(keys) = scene_keys {
+            leave(&mut top, keys);
+        }
     }
     if !left.is_empty() {
         lighting.set("lights", Value::List(left.into()));
     }
     top.set("lighting", Value::Map(lighting));
     top
+}
+
+/// Whether something is said of the sun of `is_usual` besides its entry, or something hangs on it.
+fn names_usual(value: &Value) -> bool {
+    match value {
+        Value::Text(t) => &**t == "light:key",
+        Value::List(l) => l.iter().any(names_usual),
+        Value::Map(m) => m.iter().any(|(name, v)| {
+            let said = &**name == "light:key" && v.map().is_none_or(|v| !v.is_empty());
+            said || name.starts_with("constraint:light:key/") || names_usual(v)
+        }),
+        _ => false,
+    }
 }
 
 /// The sun that every scene of the old app began with. Here a scene without a light of its own has the sun of the program.
@@ -203,17 +248,28 @@ fn node(lamp: &Map, kind: &str) -> Value {
     Value::Map(node.into_iter().map(|(n, v)| (n.into(), v)).collect())
 }
 
+/// A node, where the lamps its settings name are objects now.
+fn told(node: &Value, ids: &HashMap<Name, Name>) -> Value {
+    let (Some(all), Some(settings)) = (node.map(), node.map().and_then(|n| n.get("params"))) else {
+        return node.clone();
+    };
+    let mut all = all.clone();
+    all.set("params", renamed(settings, ids));
+    Value::Map(all)
+}
+
+fn renamed(value: &Value, ids: &HashMap<Name, Name>) -> Value {
+    match value {
+        Value::Text(t) => ids.get(t).map_or_else(|| value.clone(), |id| Value::Text(id.clone())),
+        Value::List(l) => Value::List(l.iter().map(|v| renamed(v, ids)).collect()),
+        Value::Map(m) => Value::Map(m.iter().map(|(n, v)| (n.clone(), renamed(v, ids))).collect()),
+        other => other.clone(),
+    }
+}
+
 /// What an object says, where the lamps it names are objects now. What hangs on one stays where it is: the old app left out of it
 /// how the lamp is turned about its own beam.
 fn hung(object: &Value, ids: &HashMap<Name, Name>, rolled: &HashMap<Name, f64>) -> Value {
-    fn renamed(value: &Value, ids: &HashMap<Name, Name>) -> Value {
-        match value {
-            Value::Text(t) => ids.get(t).map_or_else(|| value.clone(), |id| Value::Text(id.clone())),
-            Value::List(l) => Value::List(l.iter().map(|v| renamed(v, ids)).collect()),
-            Value::Map(m) => Value::Map(m.iter().map(|(n, v)| (n.clone(), renamed(v, ids))).collect()),
-            other => other.clone(),
-        }
-    }
     let one = |all: &Map| {
         let mut all = all.clone();
         let Some(id) = all.text("parent").and_then(|p| ids.get(p)) else {

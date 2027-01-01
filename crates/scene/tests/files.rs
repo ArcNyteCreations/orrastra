@@ -728,6 +728,51 @@ fn lamps_of_an_old_scene_become_lights() {
     );
 }
 
+/// What the old app kept of a lamp outside its entry comes along: keys on its constraints, and cameras that look at it. Its first
+/// sun is left out only if nobody did anything with it.
+#[test]
+fn what_an_old_scene_says_of_a_lamp_elsewhere_still_counts() {
+    let read = |lamp: &str, props: &str| {
+        let text = format!(
+            r#"{{"format": {{"name": "orrun-scene", "version": 69}},
+                "anim": {{"channels": {{"constraint:light:w.1/a.influence": [[0, 0.0, "linear"], [10, 1.0, "linear"]]}},
+                    "layers": []}},
+                "lighting": {{"lights": [{lamp}]}},
+                "graph": {{"links": [], "objects": {{"cart": {{"node": "cart"}}, "sail": {{"node": "sail"}}}},
+                    "nodes": {{"cart": {{"type": "field_box", "params": {{"center": [10, 0, 0]}}}}, "sail": {{"type": "field_box"}},
+                        "eye": {{"type": "camera", "params": {{"follow": "light:w.1"}}}}}},
+                    "props": {{{props}}}}}}}"#
+        );
+        Scene::read(&text).unwrap()
+    };
+    let lamp = r#"{"name": "w.1", "kind": "area", "position": [0, 0, 0]}"#;
+    let rule = r#""light:w.1": {"constraints": [{"id": "a", "type": "copy_location", "target": "cart"}]}"#;
+    let scene = read(lamp, rule);
+    let id = scene.called("w.1").next().unwrap();
+    let at = |frame| {
+        let mut moment = moment();
+        moment.time.frame = frame;
+        Places::new(&scene, moment).world(id).unwrap().at[0]
+    };
+    assert_eq!([0.0, 5.0, 10.0].map(at), [0.0, 5.0, 10.0]);
+    assert!(scene.top("anim").is_none(), "nothing is left where nobody reads it");
+    let eye = scene.nodes().get("eye").unwrap();
+    assert_eq!(eye.setting("follow"), Some(&Value::Text(id.clone())));
+
+    let usual = r#"{"name": "key", "kind": "sun", "color": [1, 0.9531249999999999, 0.890625], "power": 3.2,
+        "position": [0, 0, 3], "direction": [-0.45, 0.55, -0.7], "size": 2, "spot_angle": 45, "spot_blend": 0.15, "size_y": 0,
+        "shape": "square", "spread": 180, "temperature": 6500, "use_temperature": false, "exposure": 0, "normalize": true,
+        "cast_shadow": true, "camera": true, "volume": 1, "lightgroup": "", "enabled": true}"#;
+    let suns = |props: &str| read(usual, props).called("key").count();
+    assert_eq!([suns(""), suns(r#""light:key": {}"#)], [0, 0]);
+    for touched in [
+        r#""light:key": {"show_render": false}"#,
+        r#""sail": {"parent": "light:key"}"#,
+    ] {
+        assert_eq!(suns(touched), 1, "{touched}");
+    }
+}
+
 /// The person ticked every one.
 fn ticked(scene: &Scene) -> Vec<Name> {
     scene.outside().into_keys().collect()

@@ -260,7 +260,6 @@ fn a_search_finds_rows_and_shows_what_they_are_in() {
     assert_eq!(rows(scene, &exact), ["Scene"]);
 }
 
-/// Nothing in a file may be out of sight, also when something wrote it wrongly.
 /// Lights are objects like all others, in collections and under parents, and can be looked for apart.
 #[test]
 fn lights_can_be_looked_for_apart() {
@@ -278,6 +277,7 @@ fn lights_can_be_looked_for_apart() {
     assert_eq!(rows(scene, &only(RowKind::Object)), shapes);
 }
 
+/// Nothing in a file may be out of sight, also when something wrote it wrongly.
 #[test]
 fn a_circle_in_a_file_hides_nothing() {
     let mut scene = Scene::default();

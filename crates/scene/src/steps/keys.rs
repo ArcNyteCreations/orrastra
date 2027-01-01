@@ -80,18 +80,23 @@ pub(super) fn from_1(mut top: Map) -> Map {
         return top;
     }
     if let Some(keys) = scene_keys {
-        let empty = |keys: &Map| keys.map("channels").is_none_or(Map::is_empty);
-        let layers = keys.get("layers").and_then(Value::list).unwrap_or_default();
-        let bare = empty(&keys) && layers.iter().all(|l| matches!(l, Value::Map(l) if empty(l)));
-        top.set("anim", if bare { Value::Null } else { Value::Map(keys) });
-        if bare {
-            top.take("anim");
-        }
+        leave(&mut top, keys);
     }
     let actions = actions.into_iter().map(|(id, action)| (id, Value::Map(action)));
     graph.set("actions", Value::Map(actions.collect()));
     top.set("graph", Value::Map(graph));
     top
+}
+
+/// Puts back what is left of the scene's own keys.
+pub(super) fn leave(top: &mut Map, keys: Map) {
+    let empty = |keys: &Map| keys.map("channels").is_none_or(Map::is_empty);
+    let layers = keys.get("layers").and_then(Value::list).unwrap_or_default();
+    if empty(&keys) && layers.iter().all(|l| matches!(l, Value::Map(l) if empty(l))) {
+        top.take("anim");
+    } else {
+        top.set("anim", Value::Map(keys));
+    }
 }
 
 /// The keys of a node or an object, each with what else its channel does.
@@ -118,7 +123,11 @@ fn own_channels(all: &Map) -> Vec<(Name, Value)> {
 }
 
 /// Takes the keys of an object's constraints out of the scene's.
-fn with_constraints(keys: &mut Map, id: &str, mut channels: Vec<(Name, Value)>) -> (Vec<(Name, Value)>, Vec<Value>) {
+pub(super) fn with_constraints(
+    keys: &mut Map,
+    id: &str,
+    mut channels: Vec<(Name, Value)>,
+) -> (Vec<(Name, Value)>, Vec<Value>) {
     let head = format!("{CONSTRAINT}{id}/");
     let mine = |from: &mut Map| -> Vec<(Name, Value)> {
         let Some(all) = from.map("channels").cloned() else {
