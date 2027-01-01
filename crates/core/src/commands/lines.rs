@@ -24,20 +24,17 @@ pub(super) fn list() -> Vec<Command> {
         long: true,
         ..plain(id, name, ("Object", 6), help, Run::Outside(|_, _, _| Ok(())))
     };
-    let axis = |id, label, on: bool| Setting {
-        default: on.into(),
-        ..switch(id, label, "Move them along this axis of the world")
-    };
+    let axis = |id, label| switch(id, label, "Move them along this axis of the world");
     vec![
         command(
             "align_objects",
-            "Align Objects",
+            "Align Objects...",
             "line up flush side top bottom center row match",
             "Brings a side, the center or the origin of each picked object in line with one of the last picked, or of something else",
             vec![
-                axis("x", "X", true),
-                axis("y", "Y", false),
-                axis("z", "Z", false),
+                axis("x", "X"),
+                axis("y", "Y"),
+                axis("z", "Z"),
                 Setting {
                     default: "CENTER".into(),
                     ..one_of(
@@ -93,6 +90,16 @@ pub(super) fn list() -> Vec<Command> {
 
 pub(super) fn has(id: &str) -> bool {
     ["align_objects", "spread_objects"].contains(&id)
+}
+
+/// Whether the inputs say enough to begin.
+pub(super) fn check(id: &str, args: &Args) -> Result<()> {
+    let has_way = ["x", "y", "z"].iter().any(|axis| args.is(axis));
+    ensure!(
+        id != "align_objects" || has_way,
+        "Along which axis? Switch on X, Y or Z"
+    );
+    Ok(())
 }
 
 /// One object with all that hangs on it, along one way.
@@ -175,7 +182,6 @@ fn align(
         .into_iter()
         .filter_map(|(id, way)| args.is(id).then_some(way))
         .collect();
-    ensure!(!ways.is_empty(), "Along which axis? Switch on X, Y or Z");
     let mut all = tops(scene, picked.clone());
     let (mine, side, with) = (args.text("mine"), args.text("side"), args.text("with"));
     let mut still = None;

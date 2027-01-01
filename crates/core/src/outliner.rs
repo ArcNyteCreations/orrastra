@@ -289,6 +289,13 @@ impl Outliner {
     }
 }
 
+/// All objects from the top of the list to its end, each once.
+pub(crate) fn objects_in_list(scene: &Scene, sort: Sort) -> Result<Vec<Name>> {
+    let lines = Tree::of(scene, sort, &|| Ok(()))?.lines;
+    let objects = lines.into_iter().filter(|l| l.first && l.kind.is_object());
+    Ok(objects.map(|l| l.id).collect())
+}
+
 fn of_objects(scene: &Scene) -> Vec<(Name, Arc<Object>)> {
     let all = scene.objects().iter();
     all.map(|(id, o)| (id.clone(), o.clone())).collect()
