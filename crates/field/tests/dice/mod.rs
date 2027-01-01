@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
-    Bend, Bevel, BevelEnd, BevelStop, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Operation, Pattern,
+    Bend, Bevel, BevelEnd, BevelStop, Cage, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Operation, Pattern,
     Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Wall, Within, add,
     cross, dot, scale, sub, unit,
 };
@@ -43,7 +43,7 @@ impl Dice {
         let (at, degrees) = (self.place(1.0), self.place(180.0));
         let [a, b, c] = [0; 3].map(|_| self.roll(0.2, 1.0));
         let line = vec![[a, -b], [1.5, 0.1], [0.4, 0.2], [0.3, c]];
-        shape(match self.of(12) {
+        shape(match self.of(13) {
             0 => ShapeKind::Cone {
                 at,
                 degrees,
@@ -104,6 +104,7 @@ impl Dice {
                 outside: self.of(2) == 0,
             },
             10 => ShapeKind::Bevel(Box::new(self.bevel(at, [a, b, c]))),
+            11 => ShapeKind::Cage(Arc::new(self.cage([a, b, c], at))),
             _ => {
                 let outline = match self.of(4) {
                     0 => Contour::Circle,
@@ -130,6 +131,26 @@ impl Dice {
                 })
             }
         })
+    }
+
+    /// A box with some corners pulled anywhere, often through its other side.
+    pub fn cage(&mut self, half: P3, at: P3) -> Cage {
+        let (mut points, mut faces) = Cage::block(half, at);
+        // often from one line of a grid to another, so that faces lie in one plane and edges on each other
+        let grid = self.of(2) == 0;
+        for _ in 0..1 + self.of(4) {
+            let i = self.of(8) as usize;
+            points[i].at = add(points[i].at, self.place(1.5));
+        }
+        if grid {
+            points
+                .iter_mut()
+                .for_each(|p| p.at = p.at.map(|x| (2.0 * x).round() / 2.0));
+        }
+        for face in &mut faces {
+            face.fold(&points, self.of(2) == 0);
+        }
+        Cage::new(points, faces)
     }
 
     /// Along a straight edge with a corner of any kind at both ends, or once round a pin, a hole or a cone.

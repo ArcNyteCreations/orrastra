@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command, cutter_of, nearby};
 use orrastra_nodes::Time;
 use orrastra_scene::{Map, Name, Scene, Units, Value, flipped};
-use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, Tool, tool};
+use orrastra_tools::{ALONE, Around, Drag, End, Follows, Guide, Held, Hold, Input, Let, Lock, Tool, tool};
 use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
 use orrastra_view::Parts;
 
@@ -69,6 +69,8 @@ pub(crate) struct Running {
     pub stands: Option<Parts>,
     /// The hand doesn't move it: it hasn't gone far enough yet, or the number is typed.
     still: bool,
+    /// The key that lets a part go alone is down.
+    lent: Option<Held>,
     /// The face the cut is to go up to, while it is being found.
     pub up_to: Option<Receiver<Option<(Name, Value)>>>,
 }
@@ -329,6 +331,7 @@ impl Inside {
             stands: None,
             shift: false,
             still: false,
+            lent: None,
             up_to: None,
         }
     }
@@ -524,8 +527,26 @@ impl Inside {
                         let drag = run.drag.clone();
                         Box::new(Begun { drag, typing, letter })
                     });
+                    if key == ALONE && matches!(&input, Input::Set(_, on) if *on == Value::Bool(true)) {
+                        run.lent = Some(Held::down(ui.input.time));
+                    }
                     self.told(&mut run, input, &camera);
                 }
+            }
+        }
+        if let Some(mut lent) = run.lent.take() {
+            // a hand that lets go of all at once wants what it sees
+            let over = run.pressed && !ui.held(Button::Left);
+            if ui.down(ALONE) {
+                if ui.moved() != [0.0; 2] {
+                    lent.used();
+                }
+                run.lent = Some(lent);
+            } else if !over
+                && lent.let_go(ui.input.time) == Let::Lent
+                && let Some(input) = run.drag.key(ALONE)
+            {
+                self.told(&mut run, input, &camera);
             }
         }
         let space = run.drag.tool().command.id == "draw_cut"

@@ -68,7 +68,8 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
         let mut are_faces = kinds.filter_map(|p| Some(&**p.map()?.text("kind")? == "face"));
         return match &*setting.id {
             "distance" => are_faces.any(|is| is),
-            "by" => are_faces.any(|is| !is),
+            "by" | "alone" => are_faces.any(|is| !is),
+            "turn_fold" => now("alone") == Some(true.into()),
             _ => false,
         };
     }

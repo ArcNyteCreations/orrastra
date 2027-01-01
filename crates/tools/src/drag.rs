@@ -1667,7 +1667,7 @@ impl Drag {
         }
     }
 
-    fn setting_now(&self, id: &str) -> Option<Value> {
+    pub fn setting_now(&self, id: &str) -> Option<Value> {
         let setting = self.tool.command.inputs.iter().find(|s| *s.id == *id)?;
         Some(self.value(setting))
     }

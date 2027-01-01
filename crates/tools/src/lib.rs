@@ -234,6 +234,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         id,
         command: command("pull").expect("it is in the list"),
         numbers: drawn(input, follows),
+        keys: vec![(ALONE, "alone", &[]), ("F", "turn_fold", &[])],
         ..of_objects("move", follows, 0.0)
     };
     let of_faces = |id, numbers: &[(&'static str, Follows, f64, Option<&'static str>)], keys, keeps| Tool {
@@ -302,6 +303,9 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
     ];
     all.map(Arc::new).into()
 });
+
+/// While a corner or an edge is pulled: it goes alone. Tapped it stays so, held it does until it is let go of.
+pub const ALONE: &str = "G";
 
 /// The tool of this id: for most, the command it gives. None when a hand can't use it.
 pub fn tool(id: &str) -> Option<Arc<Tool>> {

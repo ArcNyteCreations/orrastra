@@ -519,6 +519,9 @@ impl Finder<'_> {
             for t in others.iter().skip(from) {
                 let leaf = self.of.leaf(&s.route);
                 if own && !leaf.touch(s.side, t.side) {
+                    if leaf.is_fold(s.side, t.side) {
+                        piece.flush.push([s.clone(), t.clone()]);
+                    }
                     continue;
                 }
                 let is_flat = |s: &Side| self.of.leaf(&s.route).is_flat(s.side);

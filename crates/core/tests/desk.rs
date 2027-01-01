@@ -557,6 +557,17 @@ fn top_of(step: &str) -> Value {
     .unwrap()
 }
 
+/// Of the second box, which has its usual size of 1 m.
+fn corner() -> Value {
+    let of = ["+x", "+y", "+z"].map(|side| format!(r#"{{"shape": "{BALL}", "face": "{side}"}}"#));
+    let at = "[0.5, 0.5, 0.5]";
+    let corner = format!(
+        r#"[{{"kind": "point", "of": [{}], "rest": {at}, "at": {at}}}]"#,
+        of.join(", ")
+    );
+    Value::read(&corner).unwrap()
+}
+
 /// Every command of the node editor, one after the other on a few nodes.
 fn some_with_nodes() -> Vec<(&'static str, Args)> {
     let list = |all: &[&str]| Value::List(all.iter().map(|t| (*t).into()).collect());
@@ -602,6 +613,11 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("order_wire", ends(BOX, BOTH, "a")),
         ("swap_node", with(nodes(&[BALL]), &[("type", "field_box".into())])),
         ("pull", args([("parts", top()), ("distance", 0.25.into())])),
+        (
+            "pull",
+            args([("parts", corner()), ("by", [0.1; 3].into()), ("alone", true.into())]),
+        ),
+        ("back_to_box", nodes(&[BALL])),
         ("mute_nodes", nodes(&[TURN])),
         ("number_node", args([("node", BALL.into()), ("number", 3.0.into())])),
         ("select", args([("objects", "Sphere".into())])),

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stand, add, cross,
-    dot, long, scale, stand, sub, unit,
+    dot, long, rises, scale, stand, sub, unit,
 };
 
 use super::outline::{corner_limit, cut_corners, drawn, inset};
@@ -51,7 +51,10 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         ..there
     };
     let below = (mode == "add").then(|| under(&of, &solid, over)).flatten();
-    let reach = reach(call, &of, &solid, over, now, below)?;
+    // a face that is folded or tilts is no plane below all of the outline
+    let rises = |(anchor, now): &(Anchor, Stand)| rises(&of, &anchor.handle.of[0], now, over, solid.wide);
+    let rise = on.as_ref().map_or(0.0, rises);
+    let reach = reach(call, &of, &solid, over, now, rise, below)?;
     let mut bevel = call.number("bevel");
     let mut behind = None;
     // what is added never comes out on the other side of a thin part
@@ -112,13 +115,14 @@ struct Reach {
     comes_out: bool,
 }
 
-/// `below` is what lies under something that is added, see [`under`].
+/// `rise` is how far the face stands out over its plane there, and `below` what lies under something that is added, see [`under`].
 fn reach(
     call: &Call,
     of: &Arc<Shape>,
     solid: &Outlined,
     there: Spot,
     face: Option<&Stand>,
+    rise: f64,
     below: Option<[f64; 2]>,
 ) -> Result<Reach> {
     let (mode, until, out) = (call.word("mode"), call.word("until"), there.axes[2]);
@@ -149,7 +153,7 @@ fn reach(
     let round = || match face {
         Some(Stand { radius: Some(r), .. }) => r - (r * r - wide * wide).max(0.0).sqrt(),
         Some(Stand { flat: false, .. }) => ends()[1].max(0.0),
-        _ => 0.0,
+        _ => rise,
     };
     let past = call.number("past");
     if let "add" | "make" = mode {

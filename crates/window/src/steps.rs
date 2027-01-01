@@ -796,6 +796,7 @@ fn icon(node: &Node) -> &'static str {
         "field_cone" => "mesh_cone",
         "field_torus" => "mesh_torus",
         "field_capsule" => "mesh_capsule",
+        "cage" => "mesh_cube",
         "field_transform" | "transform_geometry" => "transform",
         "field_boolean" => match node.setting("mode").and_then(Value::text) {
             Some("subtract") => "select_subtract",

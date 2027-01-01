@@ -487,6 +487,8 @@ impl Gauge {
             }
             ShapeKind::Cone { at, degrees, size, .. } => leaf(self, Leaf::Cone(*size), frame(at, degrees, 1.0), 1.0),
             ShapeKind::Torus { at, degrees, size } => leaf(self, Leaf::Torus(*size), frame(at, degrees, 1.0), 1.0),
+            ShapeKind::Cage(cage) if cage.is_empty() => self.nothing(),
+            ShapeKind::Cage(cage) => leaf(self, Leaf::Cage(cage.clone()), whole, 1.0),
             ShapeKind::HalfSpace { normal, offset } => leaf(self, Leaf::HalfSpace(unit(*normal), *offset), whole, 1.0),
             ShapeKind::Revolved(points) => leaf(self, Leaf::Revolved(points.clone()), whole, 1.0),
             ShapeKind::Sweep(sweep) => {
