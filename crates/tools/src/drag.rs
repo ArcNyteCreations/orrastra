@@ -778,7 +778,8 @@ impl Drag {
                     let used = self.tool.numbers[i].key.is_none() || value.number() != Some(0.0);
                     if used { value } else { self.kept.get(name)?.clone() }
                 }
-                None => self.set.get(name)?.clone(),
+                // the face it went up to is another part's
+                None => self.set.get(name).filter(|v| v.text() != Some("face"))?.clone(),
             };
             Some(((*name).into(), value))
         });

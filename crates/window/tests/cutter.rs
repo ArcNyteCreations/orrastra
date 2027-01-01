@@ -247,6 +247,8 @@ fn the_other_ways_to_cut() {
     s.release();
     s.until(|n| n.nodes.len() == 1);
     assert_eq!(cuts(&s)[0].setting("until").unwrap().text(), Some("through"));
+    let cutters = s.window.desk().preferences().last_cutters();
+    assert!(cutters.is_empty(), "nothing to cut with again: {cutters:?}");
     s.key("Ctrl+Z");
     s.until(|n| n.scene.nodes().len() == 1);
 

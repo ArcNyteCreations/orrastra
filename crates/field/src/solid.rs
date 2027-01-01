@@ -102,7 +102,7 @@ pub struct Solid {
     /// Half the width and height of a box. The others use the first number, from the middle to a corner.
     pub half: [f32; 2],
     /// The outline's own corners. A regular shape only takes round ones. A drawn outline is pushed out by so much all around, which
-    /// rounds its corners.
+    /// rounds its corners, or in where that is below 0.
     pub corner: Edge,
     pub low: f32,
     pub high: f32,

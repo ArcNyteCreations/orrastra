@@ -164,6 +164,15 @@ fn a_cut_is_where_the_hand_drew_it() {
         Some(End::Kept(all)) => kept = all,
         other => panic!("{other:?}"),
     }
+    // up to a face, which the next one doesn't know
+    let mut up = hand("cut_box", &kept);
+    up.to([0.3, -0.3, 0.0]);
+    up.does(Input::Next);
+    up.does(Input::Set("until".into(), "face".into()));
+    match up.does(Input::Next).end {
+        Some(End::Kept(all)) => assert_eq!(all.get("until"), None),
+        other => panic!("{other:?}"),
+    }
     let mut next = hand("cut_circle", &kept);
     next.to([0.3, 0.0, 0.0]);
     next.has("depth", &[0.13]);

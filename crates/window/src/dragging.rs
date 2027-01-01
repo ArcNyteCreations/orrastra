@@ -593,9 +593,11 @@ impl Inside {
                 self.desk.tell(left, false);
             }
             Some(End::Kept(kept)) if !kept.is_empty() => {
-                let id = run.drag.tool().command.id;
+                let tool = run.drag.tool();
+                let id = tool.command.id;
                 let kept = PreferenceChange::Set(Kept::Tools, id.into(), Some(Value::Map(kept.clone())));
-                let cutter = run.drag.asked().filter(|_| id == "draw_cut");
+                // what took off a side is far larger than the part, and nothing to cut with again
+                let cutter = run.drag.asked().filter(|_| id == "draw_cut" && tool.id != "cut_side");
                 let cutter = cutter.map(|asked| self.chosen.cut_with(cutter_of(asked, 1.0)));
                 self.desk.prefer(std::iter::once(kept).chain(cutter));
             }

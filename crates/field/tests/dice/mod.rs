@@ -42,6 +42,7 @@ impl Dice {
         let (at, degrees) = (self.place(1.0), self.place(180.0));
         let [a, b, c] = [0; 3].map(|_| self.roll(0.2, 1.0));
         let line = vec![[a, -b], [1.5, 0.1], [0.4, 0.2], [0.3, c]];
+        let outline = self.of(4);
         shape(match self.of(12) {
             0 => ShapeKind::Cone {
                 at,
@@ -106,13 +107,20 @@ impl Dice {
                 at,
                 degrees,
                 off: [0.0; 3],
-                outline: match self.of(4) {
+                corner: match self.bend(0.1) {
+                    // the sides lie inside of the line
+                    Bend { size, flat: false } if outline == 2 => Bend {
+                        size: if self.of(2) == 0 { -size } else { size },
+                        flat: false,
+                    },
+                    corner => corner,
+                },
+                outline: match outline {
                     0 => Contour::Circle,
                     1 => Contour::Sides(3 + self.of(5)),
                     2 => Contour::Drawn(line),
                     _ => Contour::Box,
                 },
-                corner: self.bend(0.1),
                 low: self.bend(0.1),
                 high: self.bend(0.1),
                 wall: self.roll(-0.1, 0.1).max(0.0),

@@ -10,7 +10,7 @@ use orrastra_field::{
     dot, long, scale, stand, sub, unit,
 };
 
-use super::outline::{corner_limit, cut_corners, drawn, fits, inset};
+use super::outline::{corner_limit, cut_corners, drawn, inset};
 use super::{P3, ZERO, shape, straight};
 use crate::{Anchor, Call, Data};
 
@@ -108,6 +108,8 @@ struct Reach {
     /// Off the face. Below 0 in it.
     from: f64,
     floor: f64,
+    /// It comes out at the floor, which then lies in the air: nothing that belongs to a floor is there.
+    comes_out: bool,
 }
 
 /// `below` is what lies under something that is added, see [`under`].
@@ -158,16 +160,15 @@ fn reach(
             None => round(),
         };
         let from = -(foot + lift).max(0.0);
-        return Ok(match until {
-            "both" => Reach {
-                from: -depth,
-                floor: depth,
-            },
-            "face" => Reach {
-                from,
-                floor: up_to()?.map_or(depth, |(at, _)| at + past),
-            },
-            _ => Reach { from, floor: depth },
+        let (from, floor) = match until {
+            "both" => (-depth, depth),
+            "face" => (from, up_to()?.map_or(depth, |(at, _)| at + past)),
+            _ => (from, depth),
+        };
+        return Ok(Reach {
+            from,
+            floor,
+            comes_out: false,
         });
     }
     let room = if ends()[1] < OFF * wide { OVER } else { OFF };
@@ -178,6 +179,7 @@ fn reach(
         round()
     };
     from = (from + lift).max(0.0);
+    let mut comes_out = ["through", "wall"].contains(&until);
     let floor = match until {
         "through" => ends()[0] - from,
         "both" => {
@@ -186,11 +188,12 @@ fn reach(
         }
         "wall" => first_wall(of, solid, there, from).unwrap_or(ends()[0] - from),
         "face" => up_to()?.map_or(-depth, |(at, out)| {
-            at - past - if out && past >= 0.0 { OFF * wide } else { 0.0 }
+            comes_out = out && past >= 0.0;
+            at - past - if comes_out { OFF * wide } else { 0.0 }
         }),
         _ => -depth,
     };
-    Ok(Reach { from, floor })
+    Ok(Reach { from, floor, comes_out })
 }
 
 /// Where a cut has to end to be through the first wall everywhere, and in no other. None where nothing is behind it.
@@ -217,15 +220,19 @@ fn first_wall(of: &Arc<Shape>, solid: &Outlined, there: Spot, from: f64) -> Opti
 
 /// The outline from where it starts to its floor, which is this much deeper. None when nothing is left of it.
 fn pulled(call: &Call, solid: &Outlined, there: Spot, reach: Reach, more: f64) -> Option<Arc<Shape>> {
-    let Reach { from, floor } = reach;
+    let Reach { from, floor, comes_out } = reach;
     let up = floor > from;
+    let more = if comes_out { 0.0 } else { more };
     let floor = if up { floor + more } else { floor - more };
     let deep = (floor - from).abs();
     if deep <= 0.0 || up != (floor > from) || up != matches!(call.word("mode"), "add" | "make") {
         return None;
     }
     let edge = Bend {
-        size: call.number("floor").min(0.999 * deep).min(solid.most),
+        size: match comes_out {
+            true => 0.0,
+            false => call.number("floor").min(0.999 * deep).min(solid.most),
+        },
         flat: call.word("floor_style") == "flat",
     };
     let none = Bend::default();
@@ -357,10 +364,13 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
     let wall = if band > 0.0 { band + 2.0 * more } else { 0.0 };
     let [x, y] = call.numbers("size").map(|x: f64| 0.5 * x + grown);
     let (mut corner, flat) = (call.number("corner"), call.word("corner_style") == "flat");
-    if corner > 0.0 && !flat {
-        corner = (corner + grown).max(0.0);
-    }
     let word = call.word("shape");
+    // any outline that is drawn goes by the distance to its line, or what is thinner than that would cross itself. Going out it gets
+    // round around its corners, so the gap is as wide there
+    let off_line = if word == "drawn" { grown } else { 0.0 };
+    if corner > 0.0 && !flat {
+        corner = (corner + grown - off_line).max(0.0);
+    }
     let is_gone = match word {
         "circle" | "ngon" => x <= 0.0,
         "drawn" => call.word("points").trim().is_empty(),
@@ -401,27 +411,29 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
         "drawn" => {
             let points;
             (points, names, ids) = drawn(call.word("points"))?;
-            if grown < 0.0 && !fits(&points, -grown) {
-                return Ok(None);
-            }
-            (
-                Contour::Drawn(vec![]),
-                if grown == 0.0 { points } else { inset(&points, -grown) },
-            )
+            (Contour::Drawn(vec![]), points)
         }
         _ => (Contour::Box, vec![[-x, -y], [x, -y], [x, y], [-x, y]]),
     };
     let far = |p: &P2| libm::hypot(p[0], p[1]);
     let wide = points.iter().map(far).fold(0.0, f64::max);
+    let side = |k: usize| {
+        let all = points.iter().map(|p| p[k]);
+        all.clone().fold(f64::MIN, f64::max) - all.fold(f64::MAX, f64::min)
+    };
+    if wide <= 0.0 || side(0).min(side(1)) + 2.0 * off_line <= 0.0 {
+        return Ok(None);
+    }
     let mut most = match contour {
         Contour::Circle => 0.999 * x,
         _ => corner_limit(&points, true),
     };
-    let around = points.clone();
+    let around = points.iter().map(|p| p.map(|x| x * (1.0 + off_line / wide))).collect();
     let mut bend = Bend {
         size: corner.min(most),
         flat,
     };
+    most = (most + off_line).max(0.0);
     if wall > 0.0 {
         most = most.min(0.499 * wall);
     }
@@ -430,10 +442,11 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
             let mut points = points;
             if flat && corner > 0.0 {
                 (points, [names, ids]) = cut_corners(&points, [&names, &ids], corner);
-                bend.size = 0.0;
+                bend = Bend::default();
             } else if bend.size > 0.0 {
                 points = inset(&points, bend.size);
             }
+            bend.size += off_line;
             Contour::Drawn(points)
         }
         _ => {
@@ -458,10 +471,10 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
     let off: P2 = call.numbers("off");
     let (sin, cos) = libm::sincos(of.turn);
     let aside = [off[0] * cos - off[1] * sin, off[0] * sin + off[1] * cos];
-    Ok((wide > 0.0).then_some(Outlined {
+    Ok(Some(Outlined {
         of,
         points,
-        wide,
+        wide: wide + off_line,
         most,
         off,
         aside,

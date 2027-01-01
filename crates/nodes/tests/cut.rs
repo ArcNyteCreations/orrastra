@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use works::{Works, node, want, wire};
 
+type P2 = [f64; 2];
 type P3 = [f64; 3];
 
 /// A plate, 40 x 26 x 8 cm, whatever is done to it before the cut, and the cut on its top.
@@ -331,6 +332,103 @@ fn a_piece_is_what_the_cut_took_less_the_gap() {
     );
     let [_, piece] = both(&[], r#"{"depth": 0.03}"#);
     assert!(Gauge::new(&piece).is_empty(), "a plain cut keeps no piece");
+}
+
+/// How much of the plate is there at this height, in cm².
+fn area(shape: &Arc<Shape>, z: f64) -> f64 {
+    let gauge = Gauge::new(shape);
+    let mut probe = gauge.probe();
+    let places = (0..200 * 130).map(|i| [f64::from(i % 200) - 99.5, f64::from(i / 200) - 64.5, 500.0 * z]);
+    places.filter(|p| probe.value(p.map(|x| 0.002 * x)) < 0.0).count() as f64 * 0.04
+}
+
+/// Corners rounded by a hand have sides far shorter than the gap. Each of them moved for itself, the piece was gone.
+#[test]
+fn a_gap_may_be_larger_than_the_details_of_an_outline() {
+    let slice = |points: &[P2], gap: f64| {
+        both(
+            &[],
+            &format!(r#"{{"mode": "slice", "gap": {gap}, "depth": 0.03, "shape": "drawn", "points": "{points:?}"}}"#),
+        )
+    };
+    let middles = [
+        ([0.034, 0.024], 0.0),
+        ([-0.034, 0.024], 90.0),
+        ([-0.034, -0.024], 180.0),
+        ([0.034, -0.024], 270.0f64),
+    ];
+    let round = middles.iter().flat_map(|(at, from)| {
+        (0..10).map(move |i| {
+            let (sin, cos) = (from + 10.0 * f64::from(i)).to_radians().sin_cos();
+            [at[0] + 0.006 * cos, at[1] + 0.006 * sin]
+        })
+    });
+    let [rest, piece] = slice(&round.collect::<Vec<_>>(), 0.012);
+    let (hole, piece) = (1040.0 - area(&rest, 0.03), area(&piece, 0.03));
+    assert!((piece - 6.8 * 4.8).abs() < 0.5, "the piece has {piece}");
+    assert!((hole - 9.2 * 7.2 + 1.3).abs() < 0.5, "the hole has {hole}");
+
+    // two squares and a neck that is thinner than the gap: two pieces
+    let neck = [
+        [-0.05, -0.02],
+        [-0.01, -0.02],
+        [-0.01, -0.003],
+        [0.01, -0.003],
+        [0.01, -0.02],
+        [0.05, -0.02],
+        [0.05, 0.02],
+        [0.01, 0.02],
+        [0.01, 0.003],
+        [-0.01, 0.003],
+        [-0.01, 0.02],
+        [-0.05, 0.02],
+    ];
+    let [_, two] = slice(&neck, 0.007);
+    holds(
+        &two,
+        &[
+            ([0.07, 0.0, 0.03], true),
+            ([0.1, 0.0, 0.03], false),
+            ([0.13, 0.0, 0.03], true),
+        ],
+    );
+
+    // in the notch of a U, which the gap fills from both sides, nothing is left standing
+    let u = [
+        [-0.03, -0.03],
+        [0.03, -0.03],
+        [0.03, 0.03],
+        [0.003, 0.03],
+        [0.003, 0.0],
+        [-0.003, 0.0],
+        [-0.003, 0.03],
+        [-0.03, 0.03],
+    ];
+    let [rest, _] = slice(&u, 0.01);
+    for i in 0..21 {
+        holds(&rest, &[([0.098 + 0.0002 * f64::from(i), 0.02, 0.03], false)]);
+    }
+}
+
+/// What goes out behind is as wide there as on the face, and its piece is as long as the part is thick.
+#[test]
+fn nothing_of_a_floor_is_left_where_a_cut_comes_out() {
+    let to = r#""up_to": [{"kind": "face", "of": [{"shape": "plate", "face": "-z"}], "rest": [0, 0, -0.04], "at": [0, 0, -0.04]}]"#;
+    for until in ["through", "wall", "face"] {
+        let [rest, piece] = both(
+            &[],
+            &format!(
+                r#"{{"mode": "slice", "gap": 0.01, "until": "{until}", "floor": 0.01, "size": [0.042, 0.042], {to}}}"#
+            ),
+        );
+        for z in [0.039, -0.0399] {
+            let (hole, piece) = (1040.0 - area(&rest, z), area(&piece, z));
+            assert!(
+                (hole - 27.04).abs() < 0.1 && (piece - 10.24).abs() < 0.1,
+                "{until}: {hole}, {piece} at {z}"
+            );
+        }
+    }
 }
 
 #[test]

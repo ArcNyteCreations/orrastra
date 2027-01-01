@@ -205,9 +205,9 @@ fn piece(edit: &mut Edit, of: &Name, cut: &Name) -> Result<Name> {
     let out: V3 = turn.map(|row| row[2]);
     let along = |p: V3| (0..3).map(|i| (p[i] - at[i]) * out[i]).sum::<f64>();
     let middle = match (word("mode"), word("until")) {
-        ("make", "depth") => 0.5 * deep,
-        (_, "depth") => -0.5 * deep,
         (_, "both") => 0.0,
+        ("make", _) => 0.5 * deep,
+        (_, "depth") => -0.5 * deep,
         // as deep as the shape is there, as far as that is known without working it out
         _ => edit.state.scene.bounds(cut).map_or(0.0, |(low, high)| {
             along(std::array::from_fn(|i| 0.5 * (low[i] + high[i])))

@@ -1293,6 +1293,14 @@ fn a_piece_of_a_cut_is_an_object() {
         far(at, [3.2, 0.0, 1.3]) < 1e-9 && far(one.transform().location, at) < 1e-9,
         "{at:?}"
     );
+    // its box isn't that of what it was cut from
+    let of_piece = || args([("objects", Value::Text(piece.clone()))]);
+    assert!(refused(&mut edit, "origin_to_geometry", of_piece()).contains("Center of Mass"));
+    go(
+        &mut edit,
+        "origin_to_geometry",
+        args([("objects", Value::Text(cube.clone()))]),
+    );
     let cut = edit.object(&cube).unwrap().node().unwrap().clone();
     assert!(
         edit.state.scene.steps(one.node().unwrap(), 9).contains(&cut),

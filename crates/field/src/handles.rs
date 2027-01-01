@@ -1304,7 +1304,7 @@ fn is_edge(shape: &Arc<Shape>) -> bool {
 }
 
 fn without_bends(p: &Pulled) -> Option<Pulled> {
-    if [p.corner, p.low, p.high].iter().all(|b| b.size == 0.0) {
+    if [p.corner, p.low, p.high].iter().all(|b| b.size <= 0.0) {
         return None;
     }
     let outline = match &p.outline {
@@ -1315,7 +1315,8 @@ fn without_bends(p: &Pulled) -> Option<Pulled> {
     let none = Bend::default();
     Some(Pulled {
         outline,
-        corner: none,
+        // below 0 it is where the sides are, and no bend
+        corner: if p.corner.size < 0.0 { p.corner } else { none },
         low: none,
         high: none,
         ends: Ends::Edged,
