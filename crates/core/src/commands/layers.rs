@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_scene::{Name, Scene, Wire};
+use orrastra_scene::{Name, Node, Scene, Wire};
 
 use super::nodes::STEP;
 use super::objects::{copy_shape, delete_unused};
@@ -321,6 +321,13 @@ fn way(scene: &Scene, all: &[Name], at: &Name, place: &str) -> Result<Goes> {
     } else {
         Goes::Over
     })
+}
+
+/// Whether a node is left out: muted, or a layer or a mask that the old app switched off by a setting of its own. Switching it on by its
+/// eye clears both.
+pub fn is_off(node: &Node) -> bool {
+    let is_layer = node.kind.starts_with("paint_") || node.kind.starts_with("mask_");
+    node.muted() || is_layer && node.setting("enabled") == Some(&false.into())
 }
 
 /// Whether layers of paint, or masks, can go over or under another one, or inside it. None when they can, else why not.

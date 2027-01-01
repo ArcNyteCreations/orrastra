@@ -238,8 +238,19 @@ fn layers_are_stacked_by_hand() {
         s.until(|n| off(n) == many);
     }
 
-    s.click(row(&s, "Top"));
+    // one that was switched off by its setting, as in the old app, goes on by its eye
     let top = id(&s, "Top");
+    let args = [
+        ("node", (&*top).into()),
+        ("param", "enabled".into()),
+        ("value", false.into()),
+    ];
+    desk.run("set_node_param", args);
+    s.until(|n| n.scene.nodes().get(&top).unwrap().setting("enabled") == Some(&false.into()));
+    s.click_on("On, Top");
+    s.until(|n| n.scene.nodes().get(&top).unwrap().setting("enabled") == Some(&true.into()));
+
+    s.click(row(&s, "Top"));
     s.until(|n| *n.nodes == [top.clone()]);
     assert!(s.find("Blend").is_some() && s.find("Opacity").is_some());
     desk.run(

@@ -355,7 +355,13 @@ impl ApplicationHandler<What> for App {
             },
             What::Painter(_, News::Bright(_)) => {} // it doesn't ask for an HDR screen yet
             What::Painter(_, News::Ready) => {}     // about_to_wait makes the next one
-            What::Painter(0, News::Shown(at)) => {
+            What::Painter(number, News::Shown(at)) => {
+                if let Some(open) = self.open.get_mut(&number) {
+                    open.shown();
+                }
+                if number != 0 {
+                    return;
+                }
                 if self.trial.is_some()
                     && !all.clocks.started()
                     && let Some(open) = self.open.get(&0)
@@ -371,7 +377,6 @@ impl ApplicationHandler<What> for App {
                 }
                 all.clocks.shown(at);
             }
-            What::Painter(_, News::Shown(_)) => {}
             What::Painter(number, News::Lost) => {
                 all.inside.desk().performance().fact("The graphics card was lost");
                 if let Some(open) = self.open.get_mut(&number) {

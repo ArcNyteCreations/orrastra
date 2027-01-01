@@ -2,6 +2,7 @@
 //! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
 //! here and nowhere else.
 
+mod bevels;
 mod bring;
 pub(crate) mod cameras;
 mod checks;
@@ -53,11 +54,12 @@ mod tools;
 mod towards;
 mod view;
 
+pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
 pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
-pub use layers::layers_stay;
+pub use layers::{is_off, layers_stay};
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
 pub use planes::kept_planes;
@@ -648,6 +650,7 @@ static ALL: LazyLock<RwLock<&'static [&'static Command]>> =
 static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
+        bevels::list(),
         bring::list(),
         matching::list(),
         cameras::list(),
