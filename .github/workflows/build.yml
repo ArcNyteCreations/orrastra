@@ -255,7 +255,7 @@ jobs:
             crates: -p orrastra-window --lib --test 'w*'
           - part: panels  # every other file of the window's tests
             crates: -p orrastra-window --test '[!wr]*'
-          - part: window renders  # two renders into a file, each with a card of its own, as below
+          - part: render window  # the engine in a view, and renders into a file
             crates: -p orrastra-window --test 'r*'
             pack: panels
           - part: program  # started, used from outside, and killed
@@ -355,7 +355,10 @@ jobs:
             crates: -p orrastra-view --test like_cycles --test 'e*'
             pack: shapes
           - part: window tests
-            crates: -p orrastra-window
+            crates: -p orrastra-window --lib --test '[!r]*'
+          - part: render window
+            crates: -p orrastra-window --test 'r*'
+            pack: window tests
           - part: files
             crates: -p orrastra-output
           - part: render
@@ -364,7 +367,7 @@ jobs:
             crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ (matrix.part == 'render' || matrix.part == 'materials') && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') || matrix.part == 'materials') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code

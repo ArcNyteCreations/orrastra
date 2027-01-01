@@ -232,6 +232,7 @@ impl Pool {
             coarse,
             short: if is_full { self.limited_by } else { Short::Pace },
             left_out,
+            needs: 0,
         });
     }
 
