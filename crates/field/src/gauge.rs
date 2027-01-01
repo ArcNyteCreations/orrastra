@@ -360,6 +360,17 @@ impl Gauge {
         self.nodes.iter().any(is_bevel)
     }
 
+    /// Whether a part of it is stretched or bent: its numbers are smaller than distances all over that part.
+    pub fn is_stretched(&self) -> bool {
+        let is = |node: &Node| {
+            matches!(
+                node,
+                Node::Matrix(..) | Node::Deform(..) | Node::Relief(..) | Node::Between(..)
+            )
+        };
+        self.nodes.iter().any(is)
+    }
+
     /// Whether there is anything.
     pub fn is_empty(&self) -> bool {
         matches!(self.nodes[self.root], Node::Nothing)

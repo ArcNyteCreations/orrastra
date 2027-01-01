@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use orrastra_field::{
     Bend, Bevel, BevelEnd, BevelStop, Contour, Corner, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape,
-    ShapeKind, Wall,
+    ShapeKind, Wall, long,
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{STILL, Turn, Value, sized};
@@ -898,6 +898,39 @@ fn a_stroke_over_a_bevel_stays_smooth() {
             let (_, turns) = facing(&gauge, 1e-4, rays);
             // one cell of the tiles turns by 11 degrees on this round
             lower(turns, 14.0);
+        }
+    }
+}
+
+/// The numbers of a stretched shape are no distances, far from its bevels too.
+#[test]
+fn a_stretched_shape_with_a_bevel_is_sculpted_like_one_made_that_large() {
+    let large = [1.0, 1.6, 0.7];
+    let (made, world) = (block([0.5, 0.8], 0.7, 0.0), sized(large));
+    let far = |gauge: &Gauge, size: P3, x: f64, turn: f64| {
+        let (sin, cos) = turn.sin_cos();
+        let (from, way) = ([x, -0.8 - cos, 0.7 + sin], [0.0, cos, -sin]);
+        let [from, way] = [from, way].map(|p| std::array::from_fn(|k| p[k] / size[k]));
+        let at = gauge.probe().hit(from, way, 4.0).unwrap().at;
+        long(std::array::from_fn(|k| (at[k] - from[k]) * size[k]))
+    };
+    for name in ["Inflate", "Clay Strips", "Scrape"] {
+        // over the edge that has no bevel
+        let over = |y: f64, z: f64| stroke(name, 0.3, &[no_pen()], along(0.3, -0.2, 0.2, y, z));
+        let by_size = with(&made, &laid(&made, vec![over(-0.72, 0.7)]));
+        let stretched = Stroke {
+            world,
+            ..over(-0.45, 1.0)
+        };
+        let by_scale = with_world(&beveled(), &laid(&beveled(), vec![stretched]), &world);
+        for x in [-0.17, 0.003, 0.11] {
+            for turn in (1..40).map(|i| f64::from(i) * std::f64::consts::FRAC_PI_2 / 40.0) {
+                let [a, b] = [far(&by_size, [1.0; 3], x, turn), far(&by_scale, large, x, turn)];
+                assert!(
+                    (a - b).abs() < 6e-3,
+                    "{name}, {turn} at {x}: {a} by its size, {b} by its scale"
+                );
+            }
         }
     }
 }

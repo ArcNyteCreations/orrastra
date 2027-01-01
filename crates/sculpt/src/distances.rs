@@ -64,9 +64,9 @@ pub(crate) fn toward(far: f64, slot: Slot, value: impl FnOnce() -> f64) -> f64 {
 fn measured(below: &Below, probe: &mut Probe, slot: Slot) -> Measured {
     let cell = slot.cell();
     let most = AROUND as f64 * cell;
-    // nothing near it, or no bevel near that
+    // nothing near it, or no bevel near that, and nothing else that makes its numbers no distances
     if probe.value(slot.middle()).abs() > 1.3 * (0.87 * slot.size() + most)
-        || !below.has_bevel_near(slot.middle(), 0.87 * slot.size() + most + 2.0 * cell)
+        || !below.is_stretched() && !below.has_bevel_near(slot.middle(), 0.87 * slot.size() + most + 2.0 * cell)
     {
         return None;
     }
@@ -199,6 +199,7 @@ fn nearer(probe: &mut Probe, p: P3, mut q: P3, mut out: P3, cell: f64) -> f64 {
             if value.abs() < ON * cell {
                 break;
             }
+            out = probe.normal(on, 1e-3 * cell);
             on = sub(on, scale(out, value));
             value = probe.value(on);
         }
