@@ -442,7 +442,9 @@ pub(crate) struct Drawn {
 impl Subjects {
     /// Whether the engine draws each of the plain views that leave these out.
     pub fn has_all(&self, views: &[Arc<HashSet<Name>>]) -> bool {
-        views.iter().all(|hidden| self.get(&(hidden.clone(), false)).is_some())
+        views
+            .iter()
+            .all(|hidden| self.get(&(hidden.clone(), Tells::Plain)).is_some())
     }
 }
 
