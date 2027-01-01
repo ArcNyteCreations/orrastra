@@ -147,13 +147,13 @@ fn what_is_in_the_face_stays() {
     let less = made(&steps, &[TOP], r#"{"distance": 0.01}"#);
     meets(&less, at(0.1, -0.05), DOWN, &[0.94, 1.04]);
     meets(&less, at(0.0, 0.0), DOWN, &[0.95, 1.04]);
-    // in: the block goes down with it, and the floor of the pocket stays
+    // in: the block goes down with it, and a pocket that isn't as deep as that is gone
     let into = made(&steps, &[TOP], r#"{"distance": -0.05}"#);
     meets(&into, at(0.1, -0.05), DOWN, &[0.94, 1.04]);
     meets(&into, at(0.129, -0.05), DOWN, &[0.94, 1.04]);
     meets(&into, at(0.131, -0.05), DOWN, &[1.01, 1.04]);
-    meets(&into, at(-0.1, 0.0), DOWN, &[0.99, 1.04]);
-    meets(&into, at(-0.071, 0.0), DOWN, &[0.99, 1.04]);
+    meets(&into, at(-0.1, 0.0), DOWN, &[1.01, 1.04]);
+    meets(&into, at(-0.071, 0.0), DOWN, &[1.01, 1.04]);
     let into = made(&steps, &[TOP], r#"{"distance": -0.02}"#);
     meets(&into, at(-0.1, 0.0), DOWN, &[0.99, 1.04]);
     meets(&into, at(-0.069, 0.0), DOWN, &[0.98, 1.04]);
@@ -428,6 +428,14 @@ fn nothing_seems_to_stand_where_holes_cross_the_border() {
         let shape = made(&steps, &[("plate", "+z", [0.1, 0.1, 0.5])], r#"{"distance": -0.2}"#);
         let gauge = Gauge::new(&shape);
         let mut probe = gauge.probe();
+        // a cut that isn't as deep is gone, and there is no post where its floor was
+        for [x, y] in &holes {
+            let p = [x.clamp(-0.48, 0.48), y.clamp(-0.48, 0.48)];
+            assert!(
+                probe.value([p[0], p[1], 0.305]) > 0.0 && probe.value([p[0], p[1], 0.295]) < 0.0,
+                "{p:?}"
+            );
+        }
         for i in 0..200 {
             let u = (f64::from(i) + 0.5) / 200.0 - 0.5;
             // beside the wall of a hole the two cuts meet

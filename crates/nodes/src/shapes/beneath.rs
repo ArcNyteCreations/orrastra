@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use orrastra_field::{
-    Bevel, Bevels, Ends, Eye, HandleKind, Kinds, Operation, Reached, SeamKind, Shape, ShapeKind, Twin, Wall, add,
-    cross, dot, long, scale, sub, unit,
+    Bevel, Bevels, Ends, Eye, Gauge, HandleKind, Kinds, Operation, Reached, Rims, SeamKind, Shape, ShapeKind, Twin,
+    Wall, add, cross, dot, long, scale, sub, unit,
 };
 
 use super::P3;
@@ -38,8 +38,9 @@ pub(super) struct Beneath<'a> {
 }
 
 impl<'a> Beneath<'a> {
-    /// None when nothing at these faces has a bevel that was made after them.
-    pub fn of(shape: &'a Arc<Shape>, faces: &[Moved]) -> Option<Beneath<'a>> {
+    /// None when nothing at these faces has a bevel that was made after them. Where the faces go straight `into` the shape, a cut in one
+    /// counts as well, whichever way that goes.
+    pub fn of(shape: &'a Arc<Shape>, faces: &[Moved], into: bool) -> Option<Beneath<'a>> {
         let (mut next, mut steps, mut found) = (shape, vec![], None);
         while let ShapeKind::Joined { a, b, how, seam } = &next.kind {
             let meets = if let Some(mut all) = bevels(b) {
@@ -57,11 +58,12 @@ impl<'a> Beneath<'a> {
                 steps.push(Step::Bevels(by, all));
                 meets
             } else {
-                let here: Option<Vec<bool>> = b.iter().map(|solid| goes_along(solid, *how, faces)).collect();
+                let here: Option<Vec<bool>> = b.iter().map(|solid| goes_along(solid, *how, faces, into)).collect();
                 let Some(here) = here else { break };
                 steps.push(Step::Solids(next));
                 next = a;
-                seam.kind != SeamKind::Sharp && seam.size > 0.0 && here.contains(&true)
+                let counts = into && *how == Operation::Subtract || seam.kind != SeamKind::Sharp && seam.size > 0.0;
+                counts && here.contains(&true)
             };
             if meets {
                 found = Some((next, steps.len()));
@@ -80,8 +82,19 @@ impl<'a> Beneath<'a> {
         Some(Beneath { base, seam, steps })
     }
 
-    /// Whether something that stands on a face is lower than that goes up.
-    pub fn buries(&self, faces: &[Moved]) -> bool {
+    /// The faces in the shape as it was before the steps. None when one isn't there, or was larger.
+    pub fn lower(&self, of: &Arc<Shape>, faces: &[Moved]) -> Option<Vec<Moved>> {
+        let lower = faces.iter().map(|face| {
+            let was = face.beneath(self.base)?;
+            let look = || is_apart(of, &face.rims, &was.rims).then_some(1.0);
+            face.rims.once([2, 0, 0], look).is_none().then_some(was)
+        });
+        lower.collect()
+    }
+
+    /// Whether something would be lost or left behind: a block on a face that goes up higher than that is, or one in a pocket whose floor
+    /// goes.
+    pub fn loses(&self, faces: &[Moved]) -> bool {
         let solids = self.steps.iter().filter_map(|step| match step {
             Step::Solids(step) => match &step.kind {
                 ShapeKind::Joined { b, how, .. } if *how == Operation::Union => Some(b),
@@ -91,10 +104,20 @@ impl<'a> Beneath<'a> {
         });
         solids.flatten().any(|solid| {
             let [low, high] = solid.hold();
-            beside(solid, faces).any(|(face, _)| {
+            let middle = scale(add(low, high), 0.5);
+            let stands: Vec<_> = beside(solid, faces).map(|(face, _)| std::ptr::from_ref(face)).collect();
+            faces.iter().any(|face| {
                 let (at, way) = (&face.rims.at, face.rims.at.axes[2]);
-                let far: P3 = std::array::from_fn(|k| if way[k] > 0.0 { high[k] } else { low[k] });
-                dot(way, sub(far, at.at)) <= highest(&face.plane, face.rims.all.iter(), 1.0)
+                let end = |up: f64| {
+                    let p: P3 = std::array::from_fn(|k| if way[k] * up > 0.0 { high[k] } else { low[k] });
+                    dot(way, sub(p, at.at))
+                };
+                let new = highest(&face.plane, face.rims.all.iter(), 1.0);
+                if stands.contains(&std::ptr::from_ref(face)) {
+                    return end(1.0) <= new;
+                }
+                let [x, y, _] = at.inside(middle);
+                end(-1.0) > new && face.rims.all.iter().any(|rim| rim.is_hole && rim.has([x, y]))
             })
         })
     }
@@ -113,6 +136,33 @@ impl<'a> Beneath<'a> {
             },
         })
     }
+}
+
+/// Whether what came later has cut a face in two. Only the one that was picked goes, but beneath it they are still one.
+fn is_apart(of: &Arc<Shape>, now: &Rims, was: &Rims) -> bool {
+    const MANY: usize = 40;
+    let fine = 1e-5 * wide(&was.all[0]);
+    let gauge = Gauge::new(of);
+    let mut probe = gauge.probe();
+    let inside = |rims: &Rims, p: [f64; 2]| {
+        let (holes, lines): (Vec<_>, Vec<_>) = rims.all.iter().partition(|rim| rim.is_hole);
+        lines.iter().any(|rim| rim.has(p)) && !holes.iter().any(|rim| rim.has(p))
+    };
+    let [(left, wide), (low, tall)] = [0, 1].map(|k| {
+        let all = was.all.iter().flat_map(|rim| &rim.points).map(|p| p[k]);
+        let least = all.clone().fold(f64::MAX, f64::min);
+        (least, all.fold(f64::MIN, f64::max) - least)
+    });
+    (0..MANY * MANY).any(|i| {
+        let part = |i: usize| (i as f64 + 0.5) / MANY as f64;
+        let (x, y) = (left + wide * part(i % MANY), low + tall * part(i / MANY));
+        let [u, v, _] = now.at.inside(was.at.outside([x, y, 0.0]));
+        if !inside(was, [x, y]) || inside(now, [u, v]) {
+            return false;
+        }
+        let mut value = |up: f64| probe.value(was.at.outside([x, y, up]));
+        value(fine) > 0.0 && value(-fine) < 0.0 && value(0.0).abs() < 0.1 * fine
+    })
 }
 
 fn bevels(solids: &[Arc<Shape>]) -> Option<Vec<&Bevel>> {
@@ -157,9 +207,12 @@ fn beside<'f>(solid: &'f Shape, faces: &'f [Moved]) -> impl Iterator<Item = (&'f
 }
 
 /// Whether a solid stands on a face that moves, or is a cut in one. None when it can't be done again after that.
-fn goes_along(solid: &Shape, how: Operation, faces: &[Moved]) -> Option<bool> {
+fn goes_along(solid: &Shape, how: Operation, faces: &[Moved], into: bool) -> Option<bool> {
     if how == Operation::Intersect || faces.iter().any(|face| face.face.by == solid.by) {
         return None;
+    }
+    if into && how == Operation::Subtract {
+        return Some(beside(solid, faces).next().is_some());
     }
     let mut stands = false;
     for (_, up) in beside(solid, faces) {

@@ -70,12 +70,11 @@ pub(super) fn moved(call: &Call) -> Result<Vec<Data>> {
     if all.is_empty() {
         return Ok(vec![Data::Field(of)]);
     }
-    if let Some(beneath) = Beneath::of(&of, &all) {
-        let lower: Option<Vec<_>> = all.iter().map(|face| face.beneath(beneath.base)).collect();
-        if let Some(lower) = lower {
-            let made = made(call, beneath.base, &lower, beneath.seam);
-            return Ok(vec![Data::Field(beneath.again(made, &all))]);
-        }
+    if let Some(beneath) = Beneath::of(&of, &all, false)
+        && let Some(lower) = beneath.lower(&of, &all)
+    {
+        let made = made(call, beneath.base, &lower, beneath.seam);
+        return Ok(vec![Data::Field(beneath.again(made, &all))]);
     }
     Ok(vec![Data::Field(made(call, &of, &all, 0.0))])
 }

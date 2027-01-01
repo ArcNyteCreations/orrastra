@@ -54,7 +54,7 @@ field_curve 2 5ca9e330b641f5ae
 field_curve_deform 2 cfcc075657ba796f
 field_cylinder 2 964a24408bf177b7
 field_displace 2 458f69ccde5a3c33
-field_edge_bevel 3 83c1406758e7f9e5
+field_edge_bevel 4 83c1406758e7f9e5
 field_filter 10 aa07935a6cae03a1
 field_half_space 2 fe70c84b3c6512a5
 field_inside 2 561f9962768b395d

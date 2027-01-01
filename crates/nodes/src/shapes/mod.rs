@@ -174,7 +174,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         change(call, Change::Relief { relief, depth, scale })
     }),
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("field_edge_bevel", edges::bevels)
     },
     NodeCode {

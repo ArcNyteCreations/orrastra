@@ -55,24 +55,24 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
         }
     }
     if call.number("inset") == 0.0
-        && let Some(made) = with_bevels(call, &of, &picked, all.len(), far)
+        && let Some(made) = beneath(call, &of, &picked, all.len(), far)
     {
         return Ok(vec![Data::Field(made)]);
     }
     Ok(vec![Data::Field(extruded(call, &of, &all, far))])
 }
 
-/// The bevels around faces that go out or in as a whole are where the faces are then, or a round corner would end in a square one. None
-/// when there are none, or what stands on a face would be buried.
-fn with_bevels(call: &Call, of: &Arc<Shape>, picked: &[Anchor], many: usize, far: f64) -> Option<Arc<Shape>> {
+/// Faces that go out or in as a whole go beneath what came after them. So the bevels around them are where they are then, or a round
+/// corner would end in a square one, and a pocket is gone where the face goes in farther than that is deep. None when there is nothing of
+/// that, or something would be lost.
+fn beneath(call: &Call, of: &Arc<Shape>, picked: &[Anchor], many: usize, far: f64) -> Option<Arc<Shape>> {
     let all = planes(of, picked, far, [0.0; 2], Hinge::Middle);
-    let beneath = Beneath::of(of, &all)?;
+    let beneath = Beneath::of(of, &all, far < 0.0)?;
     let sides = all.iter().flat_map(|face| &face.rims.all).flat_map(|rim| &rim.sides);
-    if all.len() < many || sides.into_iter().any(|side| side.leans.abs() > SQUARE) || beneath.buries(&all) {
+    if all.len() < many || sides.into_iter().any(|side| side.leans.abs() > SQUARE) || beneath.loses(&all) {
         return None;
     }
-    let lower: Option<Vec<_>> = all.iter().map(|face| face.beneath(beneath.base)).collect();
-    let lower = lower?;
+    let lower = beneath.lower(of, &all)?;
     let faces: Vec<_> = lower.iter().map(|face| (face.rims.clone(), &face.face)).collect();
     Some(beneath.again(extruded(call, beneath.base, &faces, far), &all))
 }

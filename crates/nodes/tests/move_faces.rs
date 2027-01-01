@@ -452,3 +452,43 @@ fn bevels_go_on_from_one_half_of_a_tilted_face_to_the_other() {
         }
     }
 }
+
+/// Two blocks side by side, with a slot over where they meet, and the top of one goes. Beneath the slot and the bevel they have one top.
+#[test]
+fn the_top_past_a_slot_stays() {
+    let edge = r#"{"kind": "edge", "of": [{"shape": "block", "face": "+z"}, {"shape": "block", "face": "-x"}],
+        "rest": [-0.2, 0, 0.04], "at": [-0.2, 0, 0.04]}"#;
+    let left = face("block", "+z", [-0.1, 0.0, 0.04]);
+    for (kind, far) in [
+        ("move_faces", 0.02),
+        ("move_faces", -0.02),
+        ("extrude_faces", 0.02),
+        ("extrude_faces", -0.02),
+    ] {
+        let shape = made(&[
+            ("block", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            (
+                "more",
+                "cut",
+                r#"{"mode": "add", "center": [0.3, 0, -0.04], "size": [0.2, 0.26], "depth": 0.08}"#.into(),
+            ),
+            (
+                "slot",
+                "cut",
+                r#"{"center": [0.2, 0, 0.04], "size": [0.02, 0.4], "depth": 0.01}"#.into(),
+            ),
+            (
+                "bevel",
+                "field_edge_bevel",
+                format!(r#"{{"edges": [{edge}], "size": 0.005}}"#),
+            ),
+            ("go", kind, format!(r#"{{"distance": {far}, "faces": [{left}]}}"#)),
+        ]);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        for (x, top) in [(0.3, 0.04), (-0.1, 0.04 + far)] {
+            let [over, under] = [0.001, -0.001].map(|by| probe.value([x, 0.0, top + by]));
+            assert!(over > 0.0 && under < 0.0, "{kind} {far}: at {x} {over} and {under}");
+        }
+    }
+}
