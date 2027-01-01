@@ -691,7 +691,13 @@ fn an_origin_goes_where_a_click_says() {
         s.window.look().aim = Some(Aim::Origin);
         let on = over(&mut s, middle);
         photo(&mut s, &mut camera, "origin-click");
-        s.click(on);
+        s.go(on);
+        s.press();
+        for _ in 0..60 {
+            s.step(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        s.release();
         s.until(|n| far(frame(&n.scene, label).at, middle) < 1e-9);
         let z = frame(&s.now().scene, label).apart().unwrap().0.map(|row| row[2]);
         assert!(far(z, out) < 1e-7, "{z:?} is not {out:?}");
@@ -760,6 +766,60 @@ fn a_face_is_laid_on_another_by_two_clicks() {
         along < 1e-6 || along > 1.0 - 1e-6,
         "{now:?} is turned against {plate:?}"
     );
+
+    // moved by hand between the clicks
+    desk.run("undo", []);
+    s.until(|n| n.last.as_ref().is_none_or(|l| l.command.id != "lay_on"));
+    let small = top(&s, "Cube.001");
+    s.window.look().aim = Some(Aim::Side);
+    click(&mut s, small[0], Some(Aim::OtherSide));
+    for key in ["G", "Z", "1", "Return"] {
+        s.key(key);
+    }
+    s.until(|n| frame(&n.scene, "Cube.001").at[2] > small[0][2]);
+    click(&mut s, plate[0], None);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "lay_on"));
+    let now = top(&s, "Cube.001");
+    assert!(far(now[0], plate[0]) < 1e-9, "{now:?} is not at {plate:?}");
+}
+
+/// What is added by a click stands on the face under the pointer, also when the button stays down for a while.
+#[test]
+fn a_new_thing_stands_on_the_face_that_is_clicked() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    // the top, and the side towards the person: two corners across it, and one on the other side of the cube
+    let top = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0], [1.0, 1.0, -1.0]];
+    let front = [[1.0, -1.0, 1.0], [-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]];
+    for (id, label, face) in [("add_cylinder", "Cylinder", front), ("add_cone", "Cone", top)] {
+        let [a, b, beyond] = face.map(|c| corner(&s, "Cube", c));
+        let out = orrastra_scene::unit(minus(a, beyond)).unwrap();
+        // beside the middle, which is a place of its own
+        let on: V3 = std::array::from_fn(|i| 0.6 * a[i] + 0.4 * b[i]);
+        s.window.look().aim = Some(Aim::New(orrastra_core::command(id).unwrap().id));
+        over(&mut s, on);
+        s.press();
+        for _ in 0..60 {
+            s.step(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        s.release();
+        s.until(|n| n.scene.called(label).next().is_some());
+        photo(&mut s, &mut camera, label);
+        let stands = frame(&s.now().scene, label);
+        let z = stands.apart().unwrap().0.map(|row| row[2]);
+        assert!(far(z, out) < 1e-7, "{label}: {z:?} is not {out:?}");
+        // one meter high, with its origin in the middle
+        let foot = std::array::from_fn(|i| stands.at[i] - 0.5 * out[i]);
+        let off = orrastra_scene::dot(minus(foot, a), out);
+        assert!(
+            off.abs() < 1e-7 && far(foot, on) < 0.2,
+            "{label}: {foot:?} is not at {on:?}"
+        );
+        s.window.desk().run("undo", []);
+        s.until(|n| n.scene.objects().len() == 2);
+    }
 }
 
 /// A pinned pivot outlives another selection, and becomes the origin when asked to.
@@ -941,6 +1001,37 @@ fn turned_things_stand_in_line_and_spread_out() {
         .desk()
         .run("select", [("objects", "Cube.001,Cube".into()), ("how", "new".into())]);
     let still = frame(&s.now().scene, "Cube");
+    // from the menu nothing moves before an axis is chosen
+    s.until(|n| n.picked.len() == 2);
+    let (version, was) = (s.now().version, frame(&s.now().scene, "Cube.001"));
+    s.go(view(&s).middle());
+    s.key("F3");
+    s.write("Align Objects");
+    s.key("Return");
+    s.step(vec![]);
+    s.key("Return");
+    for _ in 0..20 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(s.says("Along which axis"));
+    assert_eq!(s.now().version, version);
+    let z = s.find("Z").expect("it asks again").1;
+    s.click(z.middle());
+    s.key("Return");
+    s.until(|n| frame(&n.scene, "Cube.001") != was);
+    let went = minus(frame(&s.now().scene, "Cube.001").at, was.at);
+    assert!(far(went, [0.0, 0.0, went[2]]) < 1e-12, "{went:?}");
+    does(&mut s, "undo", []);
+    // and a script hears why
+    let script = Script {
+        code: "app.align_objects()".into(),
+        ..Script::default()
+    };
+    let desk = s.window.desk().clone();
+    assert!(!desk.python().wait(&desk, script));
+    let mistake = desk.python().mistake().expect("it says what is wrong");
+    assert!(mistake.why.contains("Along which axis"), "{}", mistake.why);
     let how = [
         ("x", false.into()),
         ("z", true.into()),

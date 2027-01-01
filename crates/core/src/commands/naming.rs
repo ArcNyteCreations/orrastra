@@ -2,6 +2,7 @@
 //! New names for many objects at once.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, ensure};
 use fancy_regex::{Regex, RegexBuilder};
@@ -10,6 +11,7 @@ use orrastra_scene::{Kind, Name, Range, Setting, Value};
 use super::objects::tidy;
 use super::{Args, Command, Run, Where, objects, one_of, plain, switch, text};
 use crate::Edit;
+use crate::outliner::{Sort, objects_in_list};
 
 /// So many letters a name has at most.
 pub(super) const LONGEST: usize = 255;
@@ -56,7 +58,13 @@ pub(super) fn list() -> Vec<Command> {
             switch(
                 "number_all",
                 "Number Them",
-                "A number behind each, in the order they were picked",
+                "A number behind each. Order says which comes first",
+            ),
+            one_of(
+                "order",
+                "Order",
+                "Of the numbers: as in the scene list sorted by name or by hand, or as they were picked",
+                &["NAME", "BY_HAND", "PICKED"],
             ),
             Setting {
                 kind: Kind::Number(Range {
@@ -84,13 +92,24 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 fn rename_many(edit: &mut Edit, args: &Args) -> Result<()> {
-    let all = match args.is("all") {
+    let scene = &edit.state.scene;
+    let mut all = match args.is("all") {
         true => {
-            let all = edit.state.scene.objects().in_order();
+            let all = scene.objects().in_order();
             all.into_iter().map(|(id, _)| id.clone()).collect()
         }
         false => args.objects(&edit.state)?,
     };
+    let sort = match args.text("order") {
+        "PICKED" => None,
+        "BY_HAND" => Some(Sort::ByHand),
+        _ => Some(Sort::Name),
+    };
+    if let Some(sort) = sort.filter(|_| args.is("number_all")) {
+        let these: HashSet<Name> = all.into_iter().collect();
+        all = objects_in_list(scene, sort)?;
+        all.retain(|id| these.contains(id));
+    }
     let find = finder(args)?;
     let first = args.0.get("first_number").and_then(Value::number).unwrap_or(1.0) as i64;
     let last = first + all.len() as i64 - 1;
