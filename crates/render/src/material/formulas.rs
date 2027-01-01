@@ -210,7 +210,7 @@ fn cost(how: &RowMath, from: &[Source]) -> u64 {
         RowMath::VoronoiEdge(_) => 2 * layers(0) * cells(3, from.len() - 4),
         RowMath::VoronoiRadius => 2 * cells(3, from.len() - 1),
         RowMath::Grain(_) => 8,
-        RowMath::Spots(..) | RowMath::Drips(_) => cells(3, 3),
+        RowMath::Spots(..) | RowMath::Drips(..) => cells(3, 3),
         RowMath::Coat(..) => 8,
         RowMath::Gabor => 8 * cells(3, from.len() - 6),
         RowMath::Tiles(tiles, ..) => 1 + tiles.held().all().len() as u64 / 4,
@@ -405,7 +405,7 @@ impl Writer<'_> {
             ),
             RowMath::Grain(seed) => self.step(Does::Grain, 0, to, from, &[*seed]),
             RowMath::Spots(gives, seed) => self.step(Does::Spots, *gives as u32, to, from, &[*seed]),
-            RowMath::Drips(seed) => self.step(Does::Drips, 0, to, from, &[*seed]),
+            RowMath::Drips(from_edges, seed) => self.step(Does::Drips, u32::from(*from_edges), to, from, &[*seed]),
         }
     }
 }
