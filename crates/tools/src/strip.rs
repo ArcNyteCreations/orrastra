@@ -2,7 +2,7 @@
 //! The strip: the settings of a command, one control each. The same one shows for a tool that runs, for the last thing done and
 //! for a finished step. It knows which of them it is of, so nobody else has to.
 
-use orrastra_core::{Ask, State, is_left_over, names_things};
+use orrastra_core::{Ask, State, has_mirrors, is_left_over, names_things};
 use orrastra_scene::{Kind, Map, Name, Setting, Value};
 
 use crate::Input;
@@ -50,9 +50,12 @@ pub enum Turned {
     Ask(Ask),
 }
 
+/// It says something only of a mirrored part, which no tool knows while it runs.
+const ONE_SIDE: &str = "one_side";
+
 /// Whether a setting changes anything, with the others as they are now. Places come from the hand.
 pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
-    if matches!(setting.kind, Kind::Parts) || *setting.id == *"off" {
+    if matches!(setting.kind, Kind::Parts) || ["off", ONE_SIDE].contains(&&*setting.id) {
         return false;
     }
     if ["reach", "falloff"].contains(&&*setting.id) && now("pull_along").is_some() {
@@ -125,7 +128,7 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
             "length" => !ring && !is("fit", "spacing") && !by_hand,
             "count" => ring || !is("fit", "fill"),
             "row_spacing" | "stagger" => !ring && more,
-            "square_to" | "location" | "orientation" | "axes" => false,
+            "square_to" | "seen_at" | "location" | "orientation" | "axes" => false,
             _ => true,
         };
     }
@@ -222,7 +225,10 @@ impl Strip {
                 .command
                 .inputs
                 .iter()
-                .filter(|s| counts(last.command.id, s, |id| last.args.0.get(id).cloned()))
+                .filter(|s| {
+                    counts(last.command.id, s, |id| last.args.0.get(id).cloned())
+                        || *s.id == *ONE_SIDE && has_mirrors(&state.scene)
+                })
                 .filter_map(control)
                 .collect(),
         })

@@ -11,6 +11,7 @@ use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Node, Rotation, Scene, Setting, Turn, V3, Value, flipped, kind, turned};
 
 use super::cut::{even_size, shown};
+use super::mirrored::Image;
 use super::nodes::{STEP, insert};
 use super::step_list::{home, in_order};
 use super::steps::put_on;
@@ -55,6 +56,10 @@ pub(super) fn list() -> Vec<Command> {
                        the middle of a ring. It counts before spacing, length and direction"
                     .into(),
                 ..three("by", "By", "m", 10.0)
+            }),
+            maybe(Setting {
+                help: "Where the hand has the first. On a mirrored part that can be on the other side: then By goes along there".into(),
+                ..three("seen_at", "Seen At", "m", 10.0)
             }),
             places::orientation(&["GLOBAL", "AXES"]),
             places::axes(),
@@ -276,10 +281,21 @@ pub struct Repeats {
     pub axes: Turn,
     /// The face it is on, as it was when the step was made.
     pub on: Option<Anchor>,
+    image: Image,
 }
 
-/// That of the steps that are picked. Fails as the command would.
-pub fn repeats(state: &State) -> Result<Repeats> {
+impl Repeats {
+    /// How far something went on the part itself, as it goes where the hand is: a mirrored part shows it the other way round. Both are
+    /// in the space of the shape.
+    pub fn seen(&self) -> impl Fn(V3) -> V3 + Send + use<> {
+        let image = self.image.clone();
+        move |by| image.way(by)
+    }
+}
+
+/// That of the steps that are picked, `near` to a place in the world: a mirrored part shows them on both sides. Fails as the command
+/// would.
+pub fn repeats(state: &State, near: Option<V3>) -> Result<Repeats> {
     let edit = Edit::new(state.clone());
     let args = command(PATTERN).expect("it is in the list").ready(&Args::default());
     let (_, sources, object) = meant_steps(&edit, &args)?;
@@ -290,15 +306,30 @@ pub fn repeats(state: &State) -> Result<Repeats> {
         .as_ref()
         .map_or(([0.0; 3], turned([0.0; 3])), |s| (s.center, s.turn));
     let on = stands.filter(|s| !s.stays).and_then(|s| Anchor::read(&s.on?).ok());
-    let [x, y, _] = flipped(&turn).map(|way| unit(world.way(way)));
+    let image = image(&edit, &object, &sources[0], center, near);
+    let [mut x, y, _] = flipped(&turn).map(|way| unit(world.way(image.way(way))));
+    if image.turns_around() {
+        x = x.map(|x| -x); // so that they are no mirror image, as on the other side
+    }
     // the way out of a mirrored object is still that of its face, which is across both
     let across: V3 = std::array::from_fn(|i| x[(i + 1) % 3] * y[(i + 2) % 3] - x[(i + 2) % 3] * y[(i + 1) % 3]);
     Ok(Repeats {
         object,
-        at: world.point(center),
+        at: world.point(image.point(center)),
         axes: flipped(&[x, y, across]),
         on,
+        image,
     })
+}
+
+/// How a mirrored part shows this step nearest to a place in the world.
+fn image(edit: &Edit, object: &Name, step: &Name, own: V3, near: Option<V3>) -> Image {
+    let shape = edit.state.scene.objects().get(object).and_then(|o| o.node().cloned());
+    let near = near.zip(edit.world(object).back()).map(|(near, back)| back.point(near));
+    let shown = shape
+        .zip(near)
+        .map(|(shape, near)| Image::of(edit, &shape, step, own, near));
+    shown.unwrap_or_default()
 }
 
 fn make(edit: &mut Edit, args: &Args) -> Result<()> {
@@ -337,7 +368,9 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
         let way: V3 = std::array::from_fn(|i| (0..3).map(|k| axes[i][k] * by[k]).sum());
         let back = edit.world(&object).back();
         let back = back.ok_or_else(|| anyhow!("The scale of {} is zero", edit.label(&object)))?;
-        let own = back.way(way);
+        let near = args.0.get("seen_at").and_then(Value::numbers::<3>);
+        let seen = image(edit, &object, first, first_center.unwrap_or(center), near);
+        let own = seen.back(back.way(way));
         let [x, y] = [0, 1].map(|k| (0..3).map(|i| turn[i][k] * own[i]).sum::<f64>());
         let far = x.hypot(y);
         if args.text("layout") != "ring" {

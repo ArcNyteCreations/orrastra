@@ -742,6 +742,70 @@ fn a_cut_is_repeated_by_hand() {
     has(&ring, "center", &[0.0, 0.0, 0.5]);
 }
 
+/// On the side of a mirrored part that is the image, a cut and its copies go as the hand does, and the plane goes with its arrow.
+#[test]
+fn a_mirrored_part_is_cut_and_repeated_on_either_side() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    s.window.desk().run("mirror_part", []);
+    s.until(|n| n.scene.nodes().len() == 2);
+    let mirror = s.now().nodes[0].clone();
+
+    run(&mut s, "tool_cut_circle");
+    let [from, to] = [[-0.3, 0.1, 1.0], [-0.25, 0.1, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.write("100mm");
+    s.key("V");
+    for _ in 0..3 {
+        let to = at(&mut s, [-0.15, 0.1, 1.0]);
+        s.go([to[0] + 3.0, to[1]]);
+        s.go(to);
+        s.until(|_| true);
+    }
+    s.key("X");
+    s.write("150mm");
+    // a click on a button over the view is for the button
+    let magnet = s.place("Snap   Shift+Tab");
+    let was = s.window.look().handling.snapping.on;
+    s.click(magnet);
+    assert_ne!(s.window.look().handling.snapping.on, was);
+    let to = at(&mut s, [-0.15, 0.1, 1.0]);
+    s.click(to);
+    s.until(|n| n.scene.nodes().len() == 4 && n.nodes.len() == 1);
+    photo(&mut s, &mut camera, "pattern-on-mirrored");
+    let row = pattern(&s).unwrap();
+    has(&row, "spacing", &[0.15]);
+    has(&cuts(&s)[0], "center", &[0.3, 0.1, 0.5]); // on the half that is there
+    let top = |s: &Stage| s.now().scene.objects().iter().next().unwrap().1.node().cloned();
+    assert_eq!(top(&s), Some(mirror.clone()));
+
+    run(&mut s, "tool_select");
+    let nodes = [("nodes", Value::List([Value::Text(mirror.clone())].into()))];
+    s.window.desk().run("select_nodes", nodes);
+    s.until(|n| n.nodes.first() == Some(&mirror));
+    photo(&mut s, &mut camera, "mirror-plane");
+    let [from, to] = [[0.04, 0.0, 0.5], [0.14, 0.0, 0.5]].map(|p| at(&mut s, p));
+    s.go(from);
+    s.press();
+    s.go([(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0]);
+    s.go(to);
+    s.step(vec![]);
+    photo(&mut s, &mut camera, "mirror-plane-moved");
+    s.release();
+    let center = |n: &orrastra_core::State| {
+        let at = n
+            .scene
+            .nodes()
+            .get(&mirror)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers::<3>);
+        at.unwrap_or_default()[0]
+    };
+    s.until(|n| (center(n) - 0.1).abs() < 0.01);
+}
+
 /// A shape of more than 128 cuts has a mesh for the old way of drawing. The hand waited for that at each move.
 #[test]
 fn many_copies_go_with_the_hand() {

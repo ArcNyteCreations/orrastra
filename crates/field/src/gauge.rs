@@ -848,10 +848,14 @@ impl Gauge {
             Change::Copies(spots) => {
                 let [low, high] = a.said;
                 let (middle, r) = (scale(add(low, high), 0.5), 0.5 * long(sub(high, low)));
-                let said = spots.iter().fold(EMPTY, |all, (_, f)| {
-                    let c = f.outside(middle);
-                    round_both(all, grown([c, c], f.size * r))
-                });
+                let said = match &spots[..] {
+                    // it is where it was, and only has other names
+                    [(_, here)] if *here == Spot::HERE => a.said,
+                    _ => spots.iter().fold(EMPTY, |all, (_, f)| {
+                        let c = f.outside(middle);
+                        round_both(all, grown([c, c], f.size * r))
+                    }),
+                };
                 self.copies(a, spots.clone(), true, said, by)
             }
             Change::Deform(deform) => {

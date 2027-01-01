@@ -405,8 +405,15 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         ],
         ..of_objects("pattern", Follows::Place, 0.0)
     };
+    let mirror = Tool {
+        id: "move_mirror",
+        command: command("move_mirror").expect("it is in the list"),
+        numbers: drawn("by", Follows::Along(2)),
+        ..of_objects("move", Follows::Along(2), 0.0)
+    };
     let all = [
         pattern,
+        mirror,
         of_faces(
             "extrude",
             &[

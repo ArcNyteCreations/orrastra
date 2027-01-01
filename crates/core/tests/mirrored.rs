@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Work on a mirrored part: what is done on one side is on both, and looks on the side of the hand as it would without a mirror.
+
+use std::sync::Arc;
+
+use orrastra_core::{Args, Edit, State, change, command};
+use orrastra_field::{Gauge, NetMaker, Reached, Shape, Twin};
+use orrastra_jobs::Urgency;
+use orrastra_nodes::{Anchor, Data};
+use orrastra_scene::{Name, Rotation, V3, Value};
+
+#[path = "../../nodes/tests/works/mod.rs"]
+mod works;
+
+use works::{Works, want};
+
+fn go(edit: &mut Edit, id: &str, all: &[(&str, Value)]) -> anyhow::Result<()> {
+    let args: Args = all.iter().map(|(n, v)| (Name::from(*n), v.clone())).collect();
+    change(edit, id, &command(id).unwrap().ready(&args))
+}
+
+fn object(edit: &Edit) -> Name {
+    edit.state.scene.objects().iter().next().unwrap().0.clone()
+}
+
+fn shape(edit: &Edit) -> Arc<Shape> {
+    let step = edit.object(&object(edit)).unwrap().node().unwrap().clone();
+    let works = Works::new(2, 1 << 30, &[]);
+    let results = works.ask(&edit.state.scene, vec![want(&step)], Urgency::View);
+    match &results.all[&want(&step)].data.as_ref().unwrap()[0] {
+        Data::Field(shape) => shape.clone(),
+        _ => panic!("no shape"),
+    }
+}
+
+fn kinds(edit: &Edit) -> Vec<String> {
+    let mut at = edit.object(&object(edit)).unwrap().node().cloned();
+    let mut all = vec![];
+    while let Some(id) = at {
+        all.push(edit.state.scene.nodes().get(&id).unwrap().kind.to_string());
+        let wire = edit
+            .state
+            .scene
+            .wires_in(&id)
+            .find(|w| ["field", "a"].contains(&&*w.into));
+        at = wire.map(|w| w.from.clone());
+    }
+    all.reverse();
+    all
+}
+
+/// A plate of 2 x 1 x 0.4 m about its own middle, turned and moved, and mirrored across its X.
+fn plate() -> Edit {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_object", &[("type", "field_box".into())]).unwrap();
+    let of = object(&edit);
+    let step = edit.object(&of).unwrap().node().unwrap().clone();
+    for (id, key, name, param, value) in [
+        ("set_node_param", "node", &step, "size", [2.0, 1.0, 0.4]),
+        ("set_object_param", "object", &of, "location", [0.3, -0.2, 0.5]),
+        ("set_object_param", "object", &of, "rotation", [20.0, -35.0, 50.0]),
+    ] {
+        let all = [
+            (key, Value::Text(name.clone())),
+            ("param", param.into()),
+            ("value", value.into()),
+        ];
+        go(&mut edit, id, &all).unwrap();
+    }
+    go(&mut edit, "mirror_part", &[("axis", "X".into())]).unwrap();
+    edit
+}
+
+fn anchor(edit: &Edit, one: &Reached) -> Anchor {
+    Anchor {
+        object: Some(object(edit)),
+        handle: one.handle.clone(),
+        on: one.on,
+        rest: one.rest,
+        at: one.at,
+        axes: Some(one.axes),
+        out: (one.out.len() == 1).then(|| one.out[0]),
+    }
+}
+
+/// The face at a place in the part's own space.
+fn face(edit: &Edit, at: V3) -> Anchor {
+    anchor(
+        edit,
+        &Twin::new(&shape(edit)).face_at(at, 1e-3).expect("a face is there"),
+    )
+}
+
+fn edge(edit: &Edit, near: V3) -> Anchor {
+    let twin = Arc::new(Twin::new(&shape(edit)));
+    let maker = NetMaker::new(&twin);
+    let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+    let far = |p: V3| (0..3).map(|i| (p[i] - near[i]).powi(2)).sum::<f64>();
+    let all = net.edges.iter().map(|e| &e.is);
+    let one = all.min_by(|a, b| far(a.at).total_cmp(&far(b.at))).unwrap();
+    anchor(edit, one)
+}
+
+const TOP: V3 = [-0.6, 0.1, 0.2];
+
+/// The world's numbers for a place in the part's own space: where, and how it is turned with Z out of its top.
+fn there(edit: &Edit, at: V3) -> [(&'static str, Value); 2] {
+    let world = edit.world(&object(edit));
+    [
+        ("location", world.point(at).into()),
+        ("rotation", Rotation::of(&world.turn).into()),
+    ]
+}
+
+/// Every way to change a face or an edge, on the side that is an image.
+fn tries(edit: &Edit, side: f64) -> Vec<(&'static str, Vec<(&'static str, Value)>)> {
+    let at = |p: V3| [side * p[0], p[1], p[2]];
+    let parts = |all: &[Anchor]| Value::List(all.iter().map(Anchor::write).collect());
+    let top = face(edit, at(TOP));
+    let end = face(edit, at([-1.0, 0.1, 0.05]));
+    let on = ("on", parts(std::slice::from_ref(&top)));
+    // nothing about these is the same on the left and on the right
+    let drawn = r#"[[-0.1, -0.1], [0.25, -0.05], [0.05, 0.2, 0.3]]"#;
+    let here = |more: Vec<(&'static str, Value)>| [there(edit, at(TOP)).to_vec(), vec![on.clone()], more].concat();
+    vec![
+        (
+            "draw_cut",
+            here(vec![
+                ("shape", "drawn".into()),
+                ("points", drawn.into()),
+                ("depth", 0.15.into()),
+                ("turn", 25.0.into()),
+                ("wedge", 0.05.into()),
+                ("wedge_side", "+x".into()),
+            ]),
+        ),
+        (
+            "put_hardware",
+            here(vec![
+                ("what", "hole".into()),
+                ("size", "own".into()),
+                ("diameter", 0.05.into()),
+                ("depth", 0.1.into()),
+                ("places", "[[0, 0], [0.2, 0.05], [0.1, -0.2]]".into()),
+            ]),
+        ),
+        (
+            "extrude",
+            vec![("parts", parts(std::slice::from_ref(&end))), ("distance", 0.2.into())],
+        ),
+        (
+            "tilt_faces",
+            vec![
+                ("parts", parts(std::slice::from_ref(&end))),
+                ("tilt_x", 14.0.into()),
+                ("tilt_y", 9.0.into()),
+            ],
+        ),
+        ("offset_faces", vec![("parts", parts(&[end])), ("distance", 0.1.into())]),
+        (
+            "bevel",
+            vec![
+                ("parts", parts(&[edge(edit, at([-1.0, 0.1, 0.2]))])),
+                ("size", 0.1.into()),
+            ],
+        ),
+    ]
+}
+
+/// Where the part is and where not, on a grid of its own space.
+fn filled(edit: &Edit) -> Vec<(V3, bool)> {
+    let gauge = Gauge::new(&shape(edit));
+    let mut probe = gauge.probe();
+    let along = |far: f64, many: i32| (-many..many).map(move |i| far * (f64::from(i) + 0.5) / f64::from(many));
+    let all = along(1.3, 40).flat_map(|x| along(0.6, 20).flat_map(move |y| along(0.3, 12).map(move |z| [x, y, z])));
+    // right at the surface it may go either way
+    let all = all.map(|p| (p, probe.value(p)));
+    all.map(|(p, d)| (if d.abs() < 1e-4 { [f64::NAN; 3] } else { p }, d < 0.0))
+        .collect()
+}
+
+/// How many places differ on the side that is an image and on the other one.
+fn apart(a: &Edit, b: &Edit) -> [usize; 2] {
+    let mut all = [0; 2];
+    for ((p, one), (q, other)) in filled(a).into_iter().zip(filled(b)) {
+        all[usize::from(p[0] > 0.0)] += usize::from(one != other && !p[0].is_nan() && !q[0].is_nan());
+    }
+    all
+}
+
+#[test]
+fn the_hand_gets_on_its_side_what_it_would_get_without_a_mirror_and_the_other_side_gets_it_too() {
+    let bare = plate();
+    for side in [1.0, -1.0] {
+        for (id, args) in tries(&bare, side) {
+            let (mut both, mut one) = (Edit::new(bare.state.clone()), Edit::new(bare.state.clone()));
+            go(&mut both, id, &args).unwrap();
+            go(&mut one, id, &[args.clone(), vec![("one_side", true.into())]].concat()).unwrap();
+            let of = format!("{id} on the side {side}");
+            assert_eq!(kinds(&both).last().unwrap(), "field_mirror", "{of}");
+            assert_ne!(kinds(&one).last().unwrap(), "field_mirror", "{of}");
+            let hand = usize::from(side < 0.0); // `TOP` is on the left
+            let (did, same) = (apart(&one, &bare), apart(&one, &both));
+            assert!(did[hand] > 50 && did[1 - hand] == 0, "{of}: {did:?}");
+            assert_eq!(same[hand], 0, "{of}");
+            assert!(same[1 - hand].abs_diff(did[hand]) <= 3, "{of}: {same:?} {did:?}");
+            // and what was made only there can go to both, and back again
+            let step = one.state.nodes[0].clone();
+            let nodes = [("nodes", Value::List([Value::Text(step)].into()))];
+            go(&mut one, "on_both_sides", &nodes).unwrap();
+            assert_eq!(apart(&one, &both), [0; 2], "{of}");
+        }
+    }
+}
+
+/// An edge that is there only where both halves meet can't go before the mirror, and the part has no line there when it only came up to
+/// the plane.
+#[test]
+fn nothing_is_left_of_the_plane_where_the_halves_meet() {
+    for flip in [false, true] {
+        let mut edit = plate();
+        let mirror = Value::List([Value::Text(edit.state.nodes[0].clone())].into());
+        go(&mut edit, "delete_steps", &[("nodes", mirror)]).unwrap();
+        // across its own end, so it gets twice as long
+        let end = face(&edit, [1.0, 0.1, 0.05]);
+        edit.state.parts = [end].into();
+        go(
+            &mut edit,
+            "mirror_part",
+            &[("across", "face".into()), ("whole", flip.into())],
+        )
+        .unwrap();
+        let shape = shape(&edit);
+        let [low, high] = Gauge::new(&shape).size();
+        let near = |a: V3, b: V3| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5);
+        assert!(
+            near(low, [-1.0, -0.5, -0.2]) && near(high, [3.0, 0.5, 0.2]),
+            "{low:?} {high:?}"
+        );
+        let gauge = Gauge::new(&shape);
+        assert!(gauge.probe().value([1.0, 0.0, 0.0]) < 0.0);
+        let twin = Arc::new(Twin::new(&shape));
+        let maker = NetMaker::new(&twin);
+        let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+        let on_it = net
+            .edges
+            .iter()
+            .filter(|e| e.line.iter().all(|p| (p[0] - 1.0).abs() < 1e-3));
+        assert_eq!(on_it.count(), 0);
+        // the plane goes along with the face
+        let plate = edit
+            .state
+            .scene
+            .nodes()
+            .iter()
+            .find(|(_, n)| *n.kind == *"field_box")
+            .unwrap()
+            .0
+            .clone();
+        let wider = [
+            ("node", Value::Text(plate)),
+            ("param", "size".into()),
+            ("value", [3.0, 1.0, 0.4].into()),
+        ];
+        go(&mut edit, "set_node_param", &wider).unwrap();
+        let [low, high] = Gauge::new(&self::shape(&edit)).size();
+        assert!(
+            near(low, [-1.5, -0.5, -0.2]) && near(high, [4.5, 0.5, 0.2]),
+            "{low:?} {high:?}"
+        );
+    }
+}

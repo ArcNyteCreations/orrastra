@@ -32,7 +32,7 @@ use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
-    ShapeKind, Spot, dot, scale,
+    ShapeKind, Spot, add, dot, long as length, scale, sub,
 };
 use orrastra_geometry::Bench;
 use orrastra_scene::{Matrix, Value, flipped, lengths, stretched, volume};
@@ -211,7 +211,10 @@ pub(crate) const CODES: &[NodeCode] = &[
     long("field_inside", interior::interior),
     long("field_lattice_deform", deforms::cage),
     quick("field_material", material),
-    long("field_mirror", mirror),
+    NodeCode {
+        version: 3,
+        ..quick("field_mirror", mirror)
+    },
     NodeCode {
         sort: Sort::Whole(between::needs),
         ..quick("field_morph", between::morph)
@@ -574,20 +577,70 @@ fn framed(call: &Call, axes: [P3; 3], at: P3, change: Change) -> Result<Vec<Data
 }
 
 fn mirror(call: &Call) -> Result<Vec<Data>> {
-    let mut at: P3 = call.numbers("center");
+    let of = call.shape("field")?;
+    let on = match call.on("stays") {
+        true => None,
+        false => cut::face(call, &of, "on")?,
+    };
+    let Spot { mut at, mut axes, .. } = cut::place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
     if let Some(other) = call.shapes("across").next() {
         let [low, high] = Gauge::new(other).bounds();
         at = std::array::from_fn(|i| at[i] + 0.5 * (low[i] + high[i]));
     }
     let axis = axis(call, "axis");
-    let mut axes = orrastra_field::turned(call.numbers("rotation"));
     if call.on("flip") {
         // half a turn about an axis in the plane
         for k in (0..3).filter(|k| *k != (axis + 1) % 3) {
             axes[k] = axes[k].map(|x| -x);
         }
     }
-    framed(call, axes, at, Change::Mirror(axis))
+    at = overlapping(&of, at, axes[axis]);
+    if !call.on("whole") {
+        return framed(call, axes, at, Change::Mirror(axis));
+    }
+    let out = axes[axis];
+    let turns = std::array::from_fn(|k| std::array::from_fn(|i| f64::from(u8::from(i == k)) - 2.0 * out[i] * out[k]));
+    let [x, y, z] = turns;
+    let image = changed(
+        call,
+        of.clone(),
+        Change::Matrix([x, y, z, scale(out, 2.0 * dot(at, out))]),
+    );
+    // it is copy 1, so its faces have names of their own
+    let image = changed(call, image, Change::Copies(vec![(1, Spot::HERE)]));
+    let size = call.number("blend");
+    let kind = if size > 0.0 { SeamKind::Round } else { SeamKind::Sharp };
+    let seam = Seam { kind, size, steps: 0 };
+    let (a, b, how) = (of, vec![image], Operation::Union);
+    Ok(vec![Data::Field(shape(call, ShapeKind::Joined { a, b, how, seam }))])
+}
+
+/// Where a part only comes up to the plane, the two halves would touch without being one: a line to be seen, and edges there to bevel.
+/// So the plane lies a little inside of the part, a millionth of its size.
+fn overlapping(of: &Arc<Shape>, at: P3, out: P3) -> P3 {
+    const LITTLE: f64 = 1e-6;
+    let mut of = of;
+    // what is cut out makes it no larger, and there can be hundreds of cuts
+    while let ShapeKind::Joined { a, how, .. } = &of.kind
+        && *how == Operation::Subtract
+    {
+        of = a;
+    }
+    let [low, high] = Gauge::new(of).size();
+    let size = length(sub(high, low));
+    if !size.is_finite() {
+        return at;
+    }
+    let ends = (0..8).map(|i| {
+        let p: P3 = std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] });
+        dot(sub(p, at), out)
+    });
+    let [near, far] = ends.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+    let by = LITTLE * size;
+    match near.abs() < by && far > by {
+        true => add(at, scale(out, near + by)),
+        false => at,
+    }
 }
 
 fn radial(call: &Call) -> Result<Vec<Data>> {

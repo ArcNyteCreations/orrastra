@@ -11,6 +11,7 @@ use orrastra_scene::{
     flipped, kind, lengths, minus, neat, turned, volume, write_outline,
 };
 
+use super::mirrored::{Under, across, one_side};
 use super::nodes::STEP;
 use super::places::set_origin;
 use super::steps::put_on;
@@ -49,7 +50,7 @@ pub(super) fn list() -> Vec<Command> {
              sides it is always the middle: off, the size goes from there to the rim",
         )
     };
-    let across = switch(
+    let edge_to_edge = switch(
         "across",
         "From Edge to Edge",
         "Of a circle and equal sides: the location is on the rim, and the size goes on from there to the other side",
@@ -68,7 +69,7 @@ pub(super) fn list() -> Vec<Command> {
         inputs: [objects()]
             .into_iter()
             .chain(place)
-            .chain([from_middle, across, on])
+            .chain([from_middle, edge_to_edge, on, one_side()])
             .chain(settings)
             .chain([new()])
             .collect(),
@@ -289,13 +290,14 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
         if made.contains(&shape) || !first && !reaches(edit, object, &shape, &outline, args, mode) {
             continue;
         }
-        let settings = settings(edit, object, &outline, args, mode, on.as_ref().filter(|_| first))?;
+        let (settings, under) = settings(edit, object, &outline, args, mode, on.as_ref().filter(|_| first))?;
         let [x, y] = edit.place(&shape);
         let node = edit.add_node(CUT, [x + STEP, y])?;
         let mut one = edit.node(&node)?;
         settings.iter().for_each(|(name, value)| one.set(name, value.clone()));
         edit.put_node(&node, one);
         put_on(edit, object, &node, &node)?;
+        under.put(edit, &node, object)?;
         if WITH_PIECE.contains(&mode) {
             pieces.push(piece(edit, object, &node)?);
         }
@@ -555,8 +557,13 @@ fn settings(
     args: &Args,
     mode: &str,
     on: Option<&Anchor>,
-) -> Result<Map> {
-    let Stands { mut all, size, side } = stands(edit, object, outline.at, &outline.turn, on)?;
+) -> Result<(Map, Under)> {
+    let Stands {
+        mut all,
+        size,
+        side,
+        under,
+    } = stands(edit, object, outline.at, &outline.turn, on, args.is("one_side"))?;
     let real = |x: f64| Value::from(x / size);
     let point = |p: &OutlinePoint| OutlinePoint {
         at: [side * p.at[0] / size, p.at[1] / size],
@@ -582,17 +589,24 @@ fn settings(
                 // the face to go up to is one of this very object, or it is of no use to it
                 let to = value.list().and_then(<[_]>::first).map(Anchor::read).transpose()?;
                 let own = to.filter(|to| to.object.as_ref().is_none_or(|of| of == object));
-                let own = own.map(|to| Anchor { object: None, ..to }.write());
+                let own = own.map(|to| {
+                    Anchor {
+                        object: None,
+                        ..under.source(&to).0
+                    }
+                    .write()
+                });
                 Value::List(own.into_iter().collect())
             }
             "rotation" | "on" => continue,
+            "wedge_side" if side < 0.0 => across(&setting.id, value)?,
             "depth" => real(number(args, "depth").abs()),
             _ if *setting.unit == *"m" => real(value.number().unwrap_or_default()),
             _ => value.clone(),
         };
         all.set(&setting.id, value);
     }
-    Ok(all)
+    Ok((all, under))
 }
 
 /// A place of the world as an object has it.
@@ -603,28 +617,43 @@ pub(super) struct Stands {
     pub size: f64,
     /// -1 in a mirrored object: what is drawn along X has to be mirrored there, to be seen in the world as it was drawn.
     pub side: f64,
+    /// The mirrors of the part that the step goes under.
+    pub under: Under,
 }
 
-pub(super) fn stands(edit: &Edit, object: &Name, at: V3, turn: &Turn, on: Option<&Anchor>) -> Result<Stands> {
+/// With `one_side` a mirror of the part doesn't count, and only the side where this is has it.
+pub(super) fn stands(
+    edit: &Edit,
+    object: &Name,
+    at: V3,
+    turn: &Turn,
+    on: Option<&Anchor>,
+    one_side: bool,
+) -> Result<Stands> {
     let world = edit.world(object);
     let size = even_size(edit, object)?;
     // its own axes, each of length 1
     let own: Turn = world.turn.map(|row| row.map(|x| x / size));
     let back = flipped(&own);
     let at = minus(at, world.at);
-    let at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
+    let mut at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
     let mut turn = after(&back, turn);
-    let side = if volume(&world.turn) < 0.0 { -1.0 } else { 1.0 };
+    let mut on = on.cloned();
+    let under = match edit.object(object)?.node() {
+        Some(shape) if !one_side => Under::of(edit, shape, on.as_slice()),
+        _ => Under::default(),
+    };
+    under.place(&mut at, &mut turn, &mut on);
+    let side = if volume(&turn) < 0.0 { -1.0 } else { 1.0 };
     turn.iter_mut().for_each(|row| row[0] *= side);
     let mut all = Map::default();
     all.set("center", at.into());
     all.set("rotation", Rotation::of(&turn).into());
-    if let Some(on) = on {
-        let mut on = on.clone();
+    if let Some(mut on) = on {
         on.object = None;
         all.set("on", Value::List([on.write()].into()));
     }
-    Ok(Stands { all, size, side })
+    Ok(Stands { all, size, side, under })
 }
 
 /// Whether the outline comes to this shape at all, by the boxes around both. When that is not known without working the shape out, it
