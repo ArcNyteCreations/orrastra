@@ -231,6 +231,7 @@ impl Dice {
             return Bevel {
                 edge: 0,
                 asked: 0.0,
+                held: true,
                 outside,
                 walls: [Wall::plane(at, one), wall],
                 flat,
@@ -275,6 +276,7 @@ impl Dice {
         Bevel {
             edge: 0,
             asked: 0.0,
+            held: true,
             outside,
             walls: [Wall::plane(at, one), Wall::plane(at, other)],
             flat,

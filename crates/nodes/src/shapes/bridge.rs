@@ -91,8 +91,9 @@ pub(super) fn bridge(call: &Call) -> Result<Vec<Data>> {
             beside: &[],
             inset: 0.0,
             grows: None,
+            holds: 0.0,
         };
-        rims.at.size * one.holds()
+        rims.at.size * one.begins()
     });
     let body = shape(call, ShapeKind::Sweep(path.sweep(mine, feet, size, tilt)));
     Ok(vec![Data::Field(joined(call, of, vec![body], Operation::Union))])

@@ -355,11 +355,7 @@ fn a_loop_cut_keeps_what_steps_made_of_the_face() {
             vec![("tilt_x", 10.0.into()), ("tilt_y", 5.0.into())],
         ),
     ];
-    for (sides, id, args) in &list {
-        let mut edit = cube([1.0; 3], sides);
-        let base = edit.state.parts[0].clone();
-        go(&mut edit, id, args).unwrap();
-        // a pocket in the end that was made last: it stays there
+    let pocket = |edit: &mut Edit, bevel: f64| {
         let on = edit.state.parts.last().unwrap().clone();
         let cut = [
             ("objects", Value::List([Value::Text(on.object.clone().unwrap())].into())),
@@ -367,9 +363,23 @@ fn a_loop_cut_keeps_what_steps_made_of_the_face() {
             ("on", Value::List([on.write()].into())),
             ("size", [0.3, 0.3].into()),
             ("depth", 0.1.into()),
-            ("bevel", 0.0.into()),
+            ("bevel", bevel.into()),
         ];
-        go(&mut edit, "draw_cut", &cut).unwrap();
+        go(edit, "draw_cut", &cut).unwrap();
+    };
+    for ((sides, id, args), is_first) in list.iter().flat_map(|step| [(step, false), (step, true)]) {
+        let mut edit = cube([1.0; 3], sides);
+        let parts = edit.state.parts.clone();
+        let base = parts[0].clone();
+        // one with a bevel, which the face goes beneath, or one in the end that was made last: it stays there
+        if is_first {
+            pocket(&mut edit, 0.02);
+            edit.state.parts = parts;
+        }
+        go(&mut edit, id, args).unwrap();
+        if !is_first {
+            pocket(&mut edit, 0.0);
+        }
         let was = Gauge::new(&shape(&edit));
         loops(&mut edit, &base, 2);
         let now = Gauge::new(&shape(&edit));
@@ -378,7 +388,10 @@ fn a_loop_cut_keeps_what_steps_made_of_the_face() {
             let p = [7, 11, 13].map(|k| f64::from(i * k % 1009) / 504.0 - 1.0);
             let (x, y) = (a.value(p), b.value(p));
             let same = (x > 0.0) == (y > 0.0) || x.abs().max(y.abs()) < 1e-6;
-            assert!(same, "{sides:?} {id} {args:?} at {p:?}: {x} is {y}");
+            assert!(
+                same,
+                "{sides:?} {id} {args:?}, pocket first {is_first}, at {p:?}: {x} is {y}"
+            );
         }
     }
 }
