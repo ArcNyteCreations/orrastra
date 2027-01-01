@@ -11,6 +11,7 @@ mod edges;
 pub(crate) mod extrude;
 mod filter;
 mod flat;
+pub(crate) mod hanging;
 mod hardware;
 mod hull;
 mod interior;
@@ -130,6 +131,16 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..rows("text_shape", text::shape)
     },
     quick("cage", cage::cage),
+    NodeCode {
+        version: 1,
+        reads: &[Reads::Id, Reads::TimeUnless0("wind"), Reads::Places(hanging::HELD)],
+        ..long("hanging_cable", hanging::cable)
+    },
+    NodeCode {
+        version: 1,
+        reads: &[Reads::Id, Reads::Not("shader")],
+        ..quick("field_look", look)
+    },
     quick("field_array", array),
     quick("field_boolean", boolean),
     quick("field_box", |call| {
@@ -681,6 +692,18 @@ fn material(call: &Call) -> Result<Vec<Data>> {
         name: call.word("material").into(),
         thickness,
         grain: call.numbers("grain"),
+        bar: None,
+    };
+    change(call, Change::Material(material.into()))
+}
+
+/// Says that it is made of what is wired into the shader of this step. The view finds that by the step's own id.
+fn look(call: &Call) -> Result<Vec<Data>> {
+    let material = Material {
+        by: call.id().clone(),
+        name: call.id().to_string(),
+        thickness: None,
+        grain: ZERO,
         bar: None,
     };
     change(call, Change::Material(material.into()))

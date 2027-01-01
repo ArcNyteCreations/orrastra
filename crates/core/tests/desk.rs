@@ -484,6 +484,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("object_from_nodes", args([("nodes", "Cube".into())])),
         ("add_energy_surface", args([("objects", "Cube".into())])),
         (
+            "hang_cable",
+            args([("objects", "Cube, Sphere".into()), ("kind", "chain".into())]),
+        ),
+        (
             "add_materials",
             args([
                 ("node", "rock".into()),

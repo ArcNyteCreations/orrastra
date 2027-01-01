@@ -496,6 +496,15 @@ fn a_material_output_gives_faces_their_look() {
     let (all, _, now) = looks(&scene);
     assert_eq!(all[0], [0.0, 1.0, 0.0]);
     assert!(Arc::ptr_eq(&before, &now));
+    // our own shapes have one too
+    scene.set_node("ball", shape("field_sphere", "{}"));
+    scene.set_node("round", shape("field_look", "{}"));
+    scene.add_wire(Wire::new("ball", "field", "round", "field"));
+    scene.add_wire(Wire::new("red", "shader", "round", "shader"));
+    scene.set_object("round", Object::new("round", Some("round")));
+    assert!(looks(&scene).0.contains(&[1.0, 0.0, 0.0]));
+    assert_eq!(looks(&scene).0.len(), 3);
+    scene.remove_object("round");
     scene.unplug("some", "shader");
     let (all, wrong, _) = looks(&scene);
     assert_eq!(all[1], [1.0, 0.0, 0.0]);

@@ -148,8 +148,14 @@ impl Making {
             return vec![];
         }
         self.left -= 1;
-        let groups = self.steps(shape, spot, deep);
-        groups.unwrap_or_else(|| self.surface(shape, spot))
+        let (surfaces, points, tags) = (self.surfaces.len(), self.points.len(), self.tags.len());
+        self.steps(shape, spot, deep).unwrap_or_else(|| {
+            // one mesh of all of it, and none of what it is made of
+            self.surfaces.truncate(surfaces);
+            self.points.truncate(points);
+            self.tags.truncate(tags);
+            self.surface(shape, spot)
+        })
     }
 
     /// None when the card has no steps for it.
@@ -419,4 +425,27 @@ pub(crate) fn shorter(step: Step) -> Vec<Step> {
             .collect(),
         _ => vec![step],
     }
+}
+
+/// A plate with a hundred holes and a bevel showed blocks for seconds: each join too long for the card left a mesh to be made of every
+/// shorter one in it, though only the whole is drawn.
+#[test]
+fn what_is_too_long_for_the_card_needs_one_mesh() {
+    let new = |kind| Shape::new(kind, &"a".into());
+    let solid = |i: usize| {
+        let at = [0.3 * i as f64, 0.0, 0.0];
+        new(ShapeKind::Cone {
+            at,
+            degrees: [0.0; 3],
+            size: [0.6, 0.6, 0.5],
+            off: [0.0; 3],
+        })
+    };
+    let all = (1..2 * Recipe::MOST).fold(solid(0), |a, i| {
+        let (b, how, seam) = (vec![solid(i)], Operation::Subtract, Seam::SHARP);
+        new(ShapeKind::Joined { a, b, how, seam })
+    });
+    let (making, groups) = Making::of(&all);
+    assert_eq!((making.surfaces.len(), groups.len()), (1, 1));
+    assert!(Arc::ptr_eq(&making.surfaces[0].0, &all));
 }

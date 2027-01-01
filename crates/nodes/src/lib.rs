@@ -59,6 +59,7 @@ pub use paint::{CHANNELS, Layers, Texture, hang, hangs_on};
 pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use shapes::cage::{read_cage, write_cage};
 pub use shapes::extrude::face_room;
+pub use shapes::hanging::cable_length;
 pub use shapes::move_faces::can_move;
 pub use shapes::outline::{drawn as drawn_outline, drawn_names};
 pub use shapes::pattern::ROW;
