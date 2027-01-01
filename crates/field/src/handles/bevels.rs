@@ -242,9 +242,27 @@ impl Twin {
                 if matches!(&edge.out[..], [a, b] if long(cross(*a, *b)) <= LEVEL) {
                     return Some(vec![]);
                 }
-                let mut pieces = find.pieces(i, edge)?;
+                let all = |find: &mut Finder, edge: &Reached| {
+                    let mut pieces = find.pieces(i, edge)?;
+                    for piece in &mut pieces {
+                        piece.own = bend(&self.real.shape, find, &piece.sides[0], &piece.sides[1]);
+                    }
+                    Some(pieces)
+                };
+                let mut pieces = all(find, edge)?;
+                // one that goes on along other solids is one edge for whoever picked it
                 for piece in &mut pieces {
-                    piece.own = bend(&self.real.shape, find, &piece.sides[0], &piece.sides[1]);
+                    for which in [0, 1] {
+                        for _ in 0..STOPS {
+                            let more = find.past(piece, which).and_then(|next| all(find, &next));
+                            let was = piece.length();
+                            let longer = more.iter().flatten().find_map(|next| piece.with(next, fine));
+                            match longer.filter(|one| one.length() > was + 10.0 * fine) {
+                                Some(one) => *piece = one,
+                                None => break,
+                            }
+                        }
+                    }
                 }
                 Some(pieces)
             });
@@ -335,7 +353,7 @@ impl Twin {
                     a.abs().max(b.abs())
                 });
                 // the rounds its two ends have already meet, or would if the edge were longer: nothing of it is left to bevel
-                let whole: f64 = piece.line.windows(2).map(|w| long(sub(w[1], w[0]))).sum();
+                let whole = piece.length();
                 if used[0] + used[1] > 1.02 * whole {
                     return;
                 }
@@ -742,6 +760,14 @@ impl Piece {
         (at, unit(sub(at, self.line[next])))
     }
 
+    fn is_straight(&self) -> bool {
+        !self.closed && self.line.len() == 2 && self.walls.iter().all(Wall::is_flat)
+    }
+
+    fn length(&self) -> f64 {
+        self.line.windows(2).map(|w| long(sub(w[1], w[0]))).sum()
+    }
+
     /// Whether a side is a part of its two walls.
     fn has(&self, side: &Side) -> bool {
         self.sides.contains(side) || self.more.contains(side)
@@ -749,8 +775,7 @@ impl Piece {
 
     /// The two in one, where they lie on one straight line, between the same planes.
     fn with(&self, o: &Piece, fine: f64) -> Option<Piece> {
-        let is_straight = |p: &Piece| !p.closed && p.line.len() == 2 && p.walls.iter().all(Wall::is_flat);
-        if !is_straight(self) || !is_straight(o) || self.outside != o.outside || self.own != o.own {
+        if !self.is_straight() || !o.is_straight() || self.outside != o.outside || self.own != o.own {
             return None;
         }
         let near = 100.0 * fine;
@@ -981,6 +1006,14 @@ impl Finder<'_> {
                 .into_iter()
                 .all(|on| *on == 0.0 || (on.abs() - size).abs() < 1e-6 * size || (full && on.abs() > size))
             && self.only(&walls, at, at, near)
+    }
+
+    /// The edge that a straight piece goes on in past one of its ends, between the same planes.
+    fn past(&mut self, piece: &Piece, which: usize) -> Option<Reached> {
+        let (at, ahead) = piece.tip(which);
+        let sign = if piece.outside { 1.0 } else { -1.0 };
+        let out = piece.walls.map(|w| scale(w.way, sign));
+        piece.is_straight().then(|| self.goes_on(out, at, ahead))?
     }
 
     /// The other pieces that end where this one does.
