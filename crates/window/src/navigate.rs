@@ -976,6 +976,9 @@ impl Inside {
                 self.hand.step.0 = (1 << 62) + ui.drag;
             }
             self.hand.step.1 = ui.input.time;
+            if self.wheel_for_the_tool(ui, wheel[1]) {
+                return false;
+            }
             self.for_the_tool(ui, i, view);
             // two fingers bring steps of any size, 40 points each
             let by = wheel.map(|w| f64::from(w) * 40.0 / tall);

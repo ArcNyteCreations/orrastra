@@ -46,6 +46,28 @@ pub enum Turned {
     Ask(Ask),
 }
 
+/// Whether a setting of a cut changes anything, with the others as they are now. Its place comes from the hand.
+pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
+    if !["cut", "draw_cut"].contains(&of) {
+        return true;
+    }
+    let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
+    let some = |id: &str| now(id).is_some_and(|v| v.number() != Some(0.0));
+    let deep = is("mode", "add") || !is("until", "through");
+    match &*setting.id {
+        "center" | "location" | "rotation" | "centered" | "on" | "points" => false,
+        "until" => !is("mode", "add"),
+        "depth" | "floor" => deep,
+        "floor_style" => deep && some("floor"),
+        "bevel_style" => some("bevel"),
+        "sides" => is("shape", "ngon"),
+        "size" => !is("shape", "drawn"),
+        "corner" => !is("shape", "circle"),
+        "corner_style" => !is("shape", "circle") && some("corner"),
+        _ => true,
+    }
+}
+
 impl Control {
     fn plain(setting: &Setting, value: Value) -> Control {
         Control {
@@ -92,7 +114,13 @@ impl Strip {
         Some(Strip {
             of: Of::Last(state.version),
             title: last.command.name.into(),
-            controls: last.command.inputs.iter().filter_map(control).collect(),
+            controls: last
+                .command
+                .inputs
+                .iter()
+                .filter(|s| counts(last.command.id, s, |id| last.args.0.get(id).cloned()))
+                .filter_map(control)
+                .collect(),
         })
     }
 
@@ -108,6 +136,7 @@ impl Strip {
                 .settings
                 .iter()
                 .filter(|s| !is_left_over(s, found.setting(&s.id)))
+                .filter(|s| counts(&kind.id, s, |id| Some(value(kind.setting(id)?))))
                 .map(|s| Control::plain(s, value(s)))
                 .collect(),
         })

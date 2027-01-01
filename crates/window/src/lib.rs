@@ -8,6 +8,7 @@ mod ai_eyes;
 mod bars;
 mod bevels;
 mod cameras;
+mod cutting;
 mod dragging;
 pub mod drops;
 mod files;
@@ -57,7 +58,7 @@ use orrastra_core::{
     Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
-use orrastra_scene::{Map, Name, Scene, V3, Value};
+use orrastra_scene::{Name, Scene, V3, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown, Surfaces, reach};
@@ -220,14 +221,13 @@ struct Inside {
     to: Destination,
     /// The tool that runs in the view.
     drag: Option<dragging::Running>,
-    /// What the last use of each tool left for the next.
-    used: HashMap<&'static str, Map>,
     shorts: bevels::Shorts,
     picking: picking::Picking,
     grab: grab::Grab,
     strips: strip::Strips,
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
+    cutter: cutting::Cutter,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
     ring: orrastra_tools::Ring,
@@ -558,13 +558,13 @@ impl Window {
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
-                used: HashMap::new(),
                 shorts: bevels::Shorts::default(),
                 picking: picking::Picking::default(),
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
+                cutter: Default::default(),
                 gizmo: gizmo::Gizmo::default(),
                 ring: orrastra_tools::Ring {
                     places: [

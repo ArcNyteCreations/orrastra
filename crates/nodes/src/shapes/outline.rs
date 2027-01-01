@@ -138,11 +138,11 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
 }
 
 /// The points of an outline, what the side at each is called, and what the point itself is.
-type Drawn = (Vec<P2>, Vec<Arc<str>>, Vec<Arc<str>>);
+pub(super) type Drawn = (Vec<P2>, Vec<Arc<str>>, Vec<Arc<str>>);
 
 /// An outline drawn by hand, the way round that has its inside on the left.
 /// Its points may have ids.
-fn drawn(text: &str) -> Result<Drawn> {
+pub(super) fn drawn(text: &str) -> Result<Drawn> {
     let points: Option<Vec<_>> = list(text)?.iter().map(Value::outline_point).collect();
     let points = points.context("An outline is a list of points [x, y]")?;
     let has_ids = points.iter().any(|(_, id)| id.is_some());
@@ -186,7 +186,7 @@ fn way(a: P2, b: P2) -> (P2, f64) {
 }
 
 /// The largest corners that leave something of every side.
-fn corner_limit(points: &[P2], round: bool) -> f64 {
+pub(super) fn corner_limit(points: &[P2], round: bool) -> f64 {
     let uses: Vec<f64> = around(points)
         .map(|[before, p, after]| {
             let ((a, _), (b, _)) = (way(before, p), way(p, after));
@@ -244,7 +244,7 @@ fn fits(points: &[P2], r: f64) -> bool {
 }
 
 /// Every outside corner cut flat, this far back along each side. What is new is called after the point it replaces.
-fn cut_corners(points: &[P2], names: [&[Arc<str>]; 2], size: f64) -> (Vec<P2>, [Vec<Arc<str>>; 2]) {
+pub(super) fn cut_corners(points: &[P2], names: [&[Arc<str>]; 2], size: f64) -> (Vec<P2>, [Vec<Arc<str>>; 2]) {
     let size = size.min(corner_limit(points, false));
     let (mut cut, mut called) = (vec![], [vec![], vec![]]);
     for (i, [before, p, after]) in around(points).enumerate() {
@@ -266,7 +266,7 @@ fn cut_corners(points: &[P2], names: [&[Arc<str>]; 2], size: f64) -> (Vec<P2>, [
 }
 
 /// The outline with every side moved in.
-fn inset(points: &[P2], by: f64) -> Vec<P2> {
+pub(super) fn inset(points: &[P2], by: f64) -> Vec<P2> {
     around(points)
         .map(|[before, p, after]| {
             let ((a, _), (b, _)) = (way(before, p), way(p, after));

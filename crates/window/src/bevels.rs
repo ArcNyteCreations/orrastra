@@ -144,7 +144,7 @@ impl Inside {
         // the same id for all that one drag does, so the view can go ahead of the scene
         let new = command("bevel").map(|c| c.ready(&Default::default()));
         given.set("new", new.and_then(|a| a.0.get("new").cloned()).unwrap_or(Value::Null));
-        let mut looks = self.used.get("bevel").cloned().unwrap_or_default();
+        let mut looks = self.chosen.of_tool("bevel");
         // one that is there already goes on from how it is
         if let Some(node) = beveled_by(scene, last).and_then(|step| scene.nodes().get(&step).cloned()) {
             for id in ["size", "style", "ratio", "held"] {

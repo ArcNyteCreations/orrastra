@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use orrastra_core::{Axes, Camera, Pointer, Targets, command};
+use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command};
 use orrastra_scene::{Map, Name, Units, Value, flipped};
 use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, Tool, tool};
 use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
@@ -44,8 +44,8 @@ pub(crate) struct Running {
     /// Where the view looked from when the tool went on last, and where it was in the window.
     seen: Option<(Camera, Rect)>,
     /// Began with a button held down: it ends when that is let go of.
-    pressed: bool,
-    typing: Typing,
+    pub pressed: bool,
+    pub typing: Typing,
     /// What it works on, with all it holds.
     held: Arc<HashSet<Name>>,
     /// The next click says which place lands, or what it turns about.
@@ -54,6 +54,8 @@ pub(crate) struct Running {
     waits: Option<Waits>,
     /// Where the mouse went down on an arrow or a ring. Let go of there, a number can be typed for it.
     taken: Option<[f32; 2]>,
+    /// The view as it was, for a tool that draws: what it makes is not there to land on.
+    pub stands: Option<Parts>,
     /// The hand doesn't move it: it hasn't gone far enough yet, or the number is typed.
     still: bool,
 }
@@ -75,7 +77,7 @@ struct Waits {
 
 /// Numbers typed while a tool runs, one for each place in [`Drag::slots`].
 #[derive(Default)]
-struct Typing {
+pub(crate) struct Typing {
     all: Vec<Number>,
     at: usize,
     /// What the tool was told of them.
@@ -139,7 +141,7 @@ impl Number {
 }
 
 impl Typing {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.all.iter().all(Number::is_empty)
     }
 
@@ -224,40 +226,52 @@ impl Inside {
             let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
                 return self.desk.tell("Nothing is picked", true);
             };
-            (hold, objects, Map::default())
+            (hold, objects, self.chosen.of_tool(tool.command.id))
         };
-        self.forget_snaps();
         let here = self.view_is_here();
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
-        let number = (1 << 62) + ui.drag;
-        ui.drag += 1;
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
         let camera = self.look.view().camera;
-        let mut drag = Drag::new(tool, hold, &kept, number, &camera, start);
-        if let Some(ask) = drag.first() {
+        let mut run = self.starts(ui, tool, hold, &kept, start);
+        run.inside = from.is_some();
+        run.pressed = pressed.is_some();
+        run.held = Arc::new(objects.iter().cloned().collect());
+        if let Some(ask) = run.drag.first() {
             self.desk.ask(ask);
         }
-        if let Some(lock) = lock.filter(|l| *l != Lock::Free) {
-            drag.take(Input::Lock(lock), &camera);
+        if let Some(lock) = lock {
+            (run.taken, run.still) = (pressed, true);
+            if lock != Lock::Free {
+                run.drag.take(Input::Lock(lock), &camera);
+            }
         }
-        self.drag = Some(Running {
-            drag,
-            axes: self.look.handling.axes,
-            inside: from.is_some(),
-            seen: None,
-            pressed: pressed.is_some(),
-            typing: Typing::default(),
-            held: Arc::new(objects.iter().cloned().collect()),
-            chooses: None,
-            waits: None,
-            taken: lock.and(pressed),
-            still: lock.is_some(),
-        });
+        self.drag = Some(run);
+        if !here {
+            self.desk.wake(); // for the window with the view
+        }
+    }
+
+    /// A tool as it is when it begins, with the pointer here. `kept` is how it was set last.
+    pub(crate) fn starts(&mut self, ui: &mut Ui, tool: Arc<Tool>, hold: Hold, kept: &Map, start: Pointer) -> Running {
+        self.forget_snaps();
+        let number = (1 << 62) + ui.drag;
+        ui.drag += 1;
         self.picking.hover = None;
         ui.focus = None; // the keys are for the tool now, not for the button that Tab went to
         ui.again(0.0);
-        if !here {
-            self.desk.wake(); // for the window with the view
+        Running {
+            drag: Drag::new(tool, hold, kept, number, &self.look.view().camera, start),
+            axes: self.look.handling.axes,
+            inside: true,
+            seen: None,
+            pressed: true,
+            typing: Typing::default(),
+            held: Arc::default(),
+            chooses: None,
+            waits: None,
+            taken: None,
+            stands: None,
+            still: false,
         }
     }
 
@@ -324,8 +338,10 @@ impl Inside {
                 return true;
             }
         };
+        let draws = run.stands.is_some(); // that has a plane of its own
+        let parts = run.stands.as_ref().unwrap_or(parts);
         let (mut landing, fresh) = self.seek(self.spot(ui, view, mouse, parts), seeks);
-        if run.chooses.is_none() {
+        if run.chooses.is_none() && !draws {
             landing = landing.map(|landing| self.onto_work_plane(landing));
         }
         self.told(run, Input::Snap(landing), &camera);
@@ -387,6 +403,9 @@ impl Inside {
                 return ui.again(0.0);
             }
         }
+        if run.typing.is_empty() && run.drag.draws_points() && ui.key("Backspace") {
+            self.told(&mut run, Input::Back, &camera);
+        }
         // the tool goes on with another, and what this one did is taken back
         if run.typing.is_empty() {
             let others = self.other_tools(&run.drag);
@@ -420,6 +439,16 @@ impl Inside {
                     if ui.key(&key) {
                         self.told(&mut run, Input::Nudge(way, fine), &camera);
                     }
+                }
+            }
+        }
+        if run.typing.is_empty() && run.waits.is_none() && run.chooses.is_none() {
+            for key in run.drag.keys() {
+                if ui.key(key)
+                    && let Some(input) = run.drag.key(key)
+                {
+                    self.told(&mut run, input, &camera);
+                    run.typing = Typing::default();
                 }
             }
         }
@@ -493,10 +522,17 @@ impl Inside {
                 !n.text.is_empty() && n.read(&shown_unit(&self.units, unit_of(&run.drag, *i))).is_none()
             });
             let Some((number, _)) = nonsense.filter(|_| !run.pressed) else {
+                if ends && run.drag.draws_points() {
+                    self.told(&mut run, Input::Keep, &camera); // closes it
+                    self.drag = Some(run);
+                    return ui.again(0.0);
+                }
                 if ends || run.drag.is_last() {
                     return self.end(ui, run, Input::Keep);
                 }
-                self.told(&mut run, Input::Next, &camera);
+                if self.told(&mut run, Input::Next, &camera) {
+                    return ui.again(0.0);
+                }
                 (run.pressed, run.typing) = (false, Typing::default());
                 self.drag = Some(run);
                 return ui.again(0.0);
@@ -505,15 +541,21 @@ impl Inside {
                 .tell(&format!("\"{}\" is not a number that fits here", number.shown()), true);
         }
         if view.is_some() {
-            ui.asks.cursor = if run.still { Cursor::Hand } else { Cursor::Grab };
-            ui.asks.endless = run.inside && !run.still;
+            // where it draws the pointer is what counts
+            let draws = run.stands.is_some();
+            ui.asks.cursor = match (run.still, draws) {
+                (true, _) => Cursor::Hand,
+                (_, true) => Cursor::Cross,
+                _ => Cursor::Grab,
+            };
+            ui.asks.endless = run.inside && !run.still && !draws;
             ui.again(0.0);
         }
         self.drag = Some(run);
     }
 
     /// Tells the tool what was done, and does what it answers. True when it is over.
-    fn told(&mut self, run: &mut Running, input: Input, camera: &Camera) -> bool {
+    pub(crate) fn told(&self, run: &mut Running, input: Input, camera: &Camera) -> bool {
         let told = run.drag.take(input, camera);
         if let Some(ask) = told.ask {
             self.desk.ask(ask);
@@ -527,10 +569,12 @@ impl Inside {
                 let left = "The copy is there, in the same place. Undo takes it away";
                 self.desk.tell(left, false);
             }
-            Some(End::Kept(kept)) => {
-                self.used.insert(run.drag.tool().command.id, kept.clone());
+            Some(End::Kept(kept)) if !kept.is_empty() => {
+                let id = run.drag.tool().command.id.into();
+                let kept = PreferenceChange::Set(Kept::Tools, id, Some(Value::Map(kept.clone())));
+                self.desk.prefer([kept]);
             }
-            None => {}
+            Some(End::Kept(_)) | None => {}
         }
         told.end.is_some()
     }
@@ -562,13 +606,6 @@ impl Inside {
                     run.chooses = Some(chooses);
                 }
                 self.forget_snaps();
-            }
-        }
-        for (key, _) in run.drag.tool().keys.clone() {
-            if ui.key(key)
-                && let Some(input) = run.drag.key(key)
-            {
-                self.told(run, input, &camera);
             }
         }
         if run.chooses.is_none() {
@@ -635,6 +672,9 @@ impl Inside {
             return;
         };
         let said = self.tool_numbers(run);
+        if said.is_empty() {
+            return;
+        }
         let w = ui.width(&said, Face::Mono, t::BODY) + 16.0;
         // beside the pointer, never over what it holds
         let r = rect(
@@ -652,15 +692,21 @@ impl Inside {
         let (drag, typing) = (&run.drag, &run.typing);
         let (lock, local) = drag.lock();
         let slots = drag.slots();
+        let Some(first) = slots.first().filter(|_| !drag.draws()) else {
+            return String::new();
+        };
         let none_typed = |but: usize| typing.all.iter().skip(but).all(Number::is_empty);
         let follows = |i: usize| drag.tool().numbers[i].follows;
         // one size for all sides
-        let same = follows(slots[0].0) == Follows::Times && lock == Lock::Free && none_typed(1);
-        let shown = if same && typing.at == 0 {
-            &slots[..1]
-        } else {
-            &slots[..]
+        let same = follows(first.0) == Follows::Times && lock == Lock::Free && none_typed(1);
+        // one that has a key and was not used says nothing
+        let says = |(at, (i, _)): &(usize, &(usize, usize))| {
+            let number = &drag.tool().numbers[*i];
+            let used = || typing.all.get(*at).is_some_and(|n| !n.is_empty()) || drag.numbers(*i)[0] != 0.0;
+            *i == first.0 || number.key.is_none() || used()
         };
+        let many = if same && typing.at == 0 { 1 } else { slots.len() };
+        let shown = slots.iter().enumerate().take(many).filter(says);
         let one = |(at, (i, k)): (usize, &(usize, usize))| {
             // as the scene shows them: 0.0001 m and 0.1 mm say the same
             let as_shown = shown_unit(&self.units, unit_of(drag, *i));
@@ -705,7 +751,20 @@ impl Inside {
             Axes::Parent => "   axes of the parent",
             Axes::Plane => "   axes of the work plane",
         };
-        shown.iter().enumerate().map(one).collect::<Vec<_>>().join("   ") + axes
+        shown.map(one).collect::<Vec<_>>().join("   ") + axes
+    }
+
+    /// The wheel is for the tool when it has a number for it. False when it moves the view.
+    pub(crate) fn wheel_for_the_tool(&mut self, ui: &mut Ui, by: f32) -> bool {
+        let has = |run: &Running| run.drag.tool().numbers.iter().any(|n| n.follows == Follows::Wheel);
+        if ui.input.ctrl || !self.drag.as_ref().is_some_and(has) {
+            return false;
+        }
+        let Some(mut run) = self.drag.take() else { return false };
+        let camera = self.look.view().camera;
+        self.told(&mut run, Input::Wheel(f64::from(by.signum())), &camera);
+        self.drag = Some(run);
+        true
     }
 
     /// The keys that go on with another tool, and which.
@@ -731,6 +790,9 @@ impl Inside {
     pub(crate) fn tool_says(&self) -> Option<[String; 2]> {
         let run = self.drag.as_ref()?;
         let numbers = self.tool_numbers(run);
+        if run.stands.is_some() {
+            return Some(self.cutter_says(run, numbers));
+        }
         let name = run.drag.tool().command.name;
         let keep = if run.pressed { "Let go" } else { "Click, Enter" };
         let others = self.other_tools(&run.drag).into_iter();

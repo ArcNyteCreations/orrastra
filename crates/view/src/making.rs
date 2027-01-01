@@ -246,7 +246,6 @@ impl Making {
                 Outline::Circle
             }
             _ if pulled.wall > 0.0 => return None,
-            Contour::Drawn(_) if pulled.corner.size > 0.0 => return None,
             Contour::Box => Outline::Box,
             Contour::Sides(many) if *many <= 64 => Outline::Sides(*many),
             Contour::Sides(_) => return None,

@@ -9,6 +9,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Rect, TextField, Typed, Ui, What, rect, theme as t};
 
 use crate::Inside;
+use crate::cutting::is_cutter;
 use crate::form::{after, numeric};
 use crate::side::{choice_name, shown_unit};
 
@@ -17,7 +18,7 @@ const NOTE: f32 = 22.0;
 const FIELD: f32 = 74.0;
 const GAP: f32 = 14.0;
 /// More settings are in the panel at the right.
-const MOST: usize = 10;
+const MOST: usize = 14;
 
 /// A setting that was turned.
 pub(crate) struct Turn {
@@ -144,6 +145,13 @@ impl Inside {
             let made: Name = (&*anchor.handle.of[anchor.on].by).into();
             let bevel = beveled_by(&self.now.scene, anchor);
             return Strip::of_step(&self.now, &bevel.unwrap_or(made));
+        }
+        // the cut that was picked, or drawn last
+        if self.look.tool.is_some_and(is_cutter)
+            && let [node] = &self.now.nodes[..]
+            && self.now.scene.nodes().get(node).is_some_and(|n| *n.kind == *"cut")
+        {
+            return Strip::of_step(&self.now, node);
         }
         let last = self.now.last.as_ref()?;
         last.command.menu?;

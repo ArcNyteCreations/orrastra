@@ -4,6 +4,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::bevel::Bevel;
 use crate::deform::Deform;
+use crate::gauge::Gauge;
+use crate::hang::mark;
 use crate::nurbs::Surface;
 use crate::sweep::Sweep;
 use crate::tiles::{Tiles, Within};
@@ -20,6 +22,10 @@ pub struct Shape {
     pub partly: bool,
     /// [`crate::Gauge::whole`], once somebody asked: of many parts along a curve it takes half a second.
     pub(crate) whole: OnceLock<[[f64; 3]; 2]>,
+    /// A box that surely holds it, once somebody asked.
+    hold: OnceLock<[[f64; 3]; 2]>,
+    /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
+    pub(crate) holds: u64,
 }
 
 #[derive(Debug)]
@@ -435,13 +441,32 @@ impl Shape {
     }
 
     fn made(kind: ShapeKind, by: &Arc<str>, partly: bool) -> Arc<Shape> {
-        let by = by.clone();
-        Arc::new(Shape {
+        let mut shape = Shape {
             kind,
-            by,
+            by: by.clone(),
             partly,
             whole: OnceLock::new(),
-        })
+            hold: OnceLock::new(),
+            holds: 0,
+        };
+        let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
+        shape.holds = inside | mark(by);
+        Arc::new(shape)
+    }
+
+    /// A box that surely holds all of it, perhaps with room. Quick for a shape with many cuts: what is cut out makes it no larger,
+    /// and what was asked once is known.
+    pub fn hold(self: &Arc<Shape>) -> [[f64; 3]; 2] {
+        let mut of = self;
+        while of.hold.get().is_none()
+            && let ShapeKind::Joined { a, how, seam, .. } = &of.kind
+            && *how == Operation::Subtract
+            && seam.kind != SeamKind::Tongue
+        {
+            of = a;
+        }
+        let hold = *of.hold.get_or_init(|| Gauge::new(of).hold());
+        *self.hold.get_or_init(|| hold)
     }
 
     /// The same shape somewhere else: scaled, turned about X, then Y, then Z, then moved.

@@ -42,6 +42,8 @@ pub(crate) struct Found {
 #[derive(Debug)]
 pub(crate) struct Grip {
     pub anchor: Anchor,
+    /// Of a face: which way it looks, in the shape's space.
+    pub out: Option<[f64; 3]>,
     /// It is picked, so it stays where it is: of an edge that was cut apart this half.
     is_picked: bool,
     /// Of a round wall, in meters.
@@ -359,10 +361,11 @@ pub(crate) fn part_of<'a>(parts: &'a Parts, object: &Name) -> Option<&'a Arc<Par
 }
 
 pub(crate) fn found_of(part: &Part, one: Reached) -> Found {
-    let radius = one.radius;
+    let (radius, out) = (one.radius, one.out.first().copied());
     Found {
         object: part.object.clone(),
         grip: Some(Arc::new(Grip {
+            out,
             anchor: anchor_of(part, one),
             is_picked: false,
             radius,
@@ -616,6 +619,7 @@ impl Inside {
             object: anchor.object.clone().unwrap_or_default(),
             grip: Some(Arc::new(Grip {
                 anchor: anchor.clone(),
+                out: None,
                 is_picked: true,
                 radius: None,
             })),

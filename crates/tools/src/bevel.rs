@@ -7,12 +7,15 @@ use crate::{Follows, Number, Tool};
 
 pub(crate) fn tool() -> Tool {
     Tool {
+        id: "bevel",
         command: command("bevel").expect("it is in the list"),
         numbers: vec![Number {
             input: "size",
             follows: Follows::Away,
             from: 0.0,
+            key: None,
         }],
+        always: vec![],
         keys: vec![("F", "style"), ("C", "held")],
         keeps: vec!["style", "ratio", "held", "copies"],
         leaves: false,
