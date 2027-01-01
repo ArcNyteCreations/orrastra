@@ -70,6 +70,9 @@ struct Moving {
     cell: f64,
 }
 
+/// How large cells can be where a shape is thin, and whether it ends near there as a tip does.
+type Thin = (f64, bool);
+
 /// What became of a shape that a material moves.
 pub(crate) enum Became {
     Moved(Arc<Shape>),
@@ -107,9 +110,15 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
             probe.check()?;
             Ok(there)
         })?;
-        let mut thin: Vec<f64> = there.iter().flatten().filter_map(|(.., cell)| *cell).collect();
-        thin.sort_by(f64::total_cmp);
-        let Some(cell) = thin.get((TIPS * some.len() as f64) as usize) else {
+        let mut thin: Vec<_> = there.iter().flatten().filter_map(|(.., thin)| *thin).collect();
+        thin.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // a sheet counts however little of the whole it is
+        let sheet = thin.iter().find(|(_, is_tip)| !is_tip);
+        let tip = thin
+            .iter()
+            .filter(|(_, is_tip)| *is_tip)
+            .nth((TIPS * some.len() as f64) as usize);
+        let Some(cell) = [sheet, tip].into_iter().flatten().map(|t| t.0).min_by(f64::total_cmp) else {
             break (moving, there);
         };
         // cells half as large as it is thick tell how thick it is, and those a little smaller than it still meet it everywhere
@@ -242,8 +251,8 @@ fn place(tile: I3, at: I3, cell: f64) -> P3 {
 
 impl Moving {
     /// The nearest place on the surface, as far as the slope at each of these tells, and how far that goes. Where the shape is so thin that
-    /// it could lie between the corners of a cell, also how large cells can be.
-    fn goes(&self, places: Vec<P3>, probe: &mut Probe) -> Vec<(P3, P3, Option<f64>)> {
+    /// it could lie between the corners of a cell, also how large cells can be, and whether it ends near there as a tip does.
+    fn goes(&self, places: Vec<P3>, probe: &mut Probe) -> Vec<(P3, P3, Option<Thin>)> {
         let seen: Vec<_> = places.iter().map(|p| self.seen(*p, probe)).collect();
         let on = self.ways(&places, &seen);
         // a thin shape looks to its other side from there
@@ -261,7 +270,9 @@ impl Moving {
             // twice that and it could lie between corners
             let cell = thick / (2.1 * up.iter().map(|x| x.abs()).sum::<f64>());
             let is_thin = dot(*up, *down) < -0.5 && thick > 0.0 && cell < self.cell;
-            (at, by, is_thin.then_some(cell))
+            // so far from there its two sides meet
+            let end = thick / long(plus(*up, *down, 1.0)).max(1e-9);
+            (at, by, is_thin.then_some((cell, end < 4.0 * CELLS as f64 * self.cell)))
         })
         .collect()
     }
@@ -414,9 +425,19 @@ fn shapes_are_moved() {
     let aside = Formula::vector([0.3, 0.0, 0.1]);
     let round = |at: P3| long(at) - (0.6 + 0.05 * (10.0 * unit(at)[0]).sin());
     let off = |at: P3| long(less(at, [0.3, 0.0, 0.1])) - 0.5;
-    for (by, truth) in [(waves, &round as &dyn Fn(P3) -> f64), (aside, &off)] {
+    // the way goes along the axes of the world, however the object is turned and mirrored
+    let off_turned = |at: P3| long(less(at, [0.0, -0.3, -0.1])) - 0.5;
+    let turned = Object {
+        place: [[0.0, -1.0, 0.0, 5.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0]],
+        ..Object::default()
+    };
+    for (by, object, truth) in [
+        (waves, Object::default(), &round as &dyn Fn(P3) -> f64),
+        (aside.clone(), Object::default(), &off),
+        (aside, turned, &off_turned),
+    ] {
         let moves = Moves { by, and_bumps: false };
-        let how = Arc::new(Moved::new(moves, &Object::default()));
+        let how = Arc::new(Moved::new(moves, &object));
         let gauge = Arc::new(Gauge::new(&ball));
         let Became::Moved(made) = moved(&ball, &gauge, [Some(how)].into(), &bench).unwrap() else {
             panic!("it stays as it was")
@@ -487,4 +508,49 @@ fn a_thin_sheet_stays() {
         }
     }
     assert!(matches!(sheet(0.001, 0.0), Became::TooThin));
+}
+
+/// A thin plate on something large is there wherever it stands, also when it is a small part of the whole.
+#[test]
+fn a_plate_on_a_large_block_stays() {
+    use super::Moves;
+    use orrastra_field::{Bend, Contour, Ends, Operation, Pulled, Seam};
+    use orrastra_geometry::{Formula, ValueKind};
+    use orrastra_render::Object;
+    let (bench, _all) = super::bench();
+    let none = Bend::default();
+    let slab = |at: P3, half: [f64; 2], tall: f64| {
+        let pulled = Pulled {
+            at,
+            degrees: [0.0; 3],
+            off: [0.0; 3],
+            outline: Contour::Box,
+            half,
+            tall,
+            corner: none,
+            low: none,
+            high: none,
+            turn: 0.0,
+            ends: Ends::Edged,
+            wall: 0.0,
+            names: vec![],
+            points: vec![],
+        };
+        Shape::new(ShapeKind::Pulled(pulled), &"a".into())
+    };
+    for up in [0.0, 0.011, 0.023] {
+        let a = slab([0.0; 3], [2.5; 2], 0.5);
+        let b = vec![slab([2.85, 0.0, 0.1 + up], [0.4, 0.35], 0.005)];
+        let (how, seam) = (Operation::Union, Seam::SHARP);
+        let shape = Shape::new(ShapeKind::Joined { a, b, how, seam }, &"j".into());
+        let by = Formula::attribute("N", ValueKind::Vector, [0.0; 3]) * 0.0005;
+        let moves = Arc::new(Moved::new(Moves { by, and_bumps: false }, &Object::default()));
+        let gauge = Arc::new(Gauge::new(&shape));
+        let Became::Moved(made) = moved(&shape, &gauge, [Some(moves)].into(), &bench).unwrap() else {
+            continue;
+        };
+        let gauge = Gauge::new(&made);
+        let met = gauge.probe().hit([2.9, 0.1, 2.0], [0.0, 0.0, -1.0], 4.0);
+        assert!(met.is_some(), "{up} up");
+    }
 }

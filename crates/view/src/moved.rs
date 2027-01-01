@@ -101,9 +101,12 @@ impl Moved {
         let all = Formula::all_attributes(std::slice::from_ref(&moves.by));
         let turns = |r: usize, c: usize| (0..3).map(|k| object.place[r][k] * object.place[c][k]).sum::<f64>();
         let is_stiff = (0..3).all(|r| (0..3).all(|c| (turns(r, c) - f64::from(u8::from(r == c))).abs() < 1e-9));
-        // what only follows its own surface is the same wherever the object goes
+        // what asks for no place is the same wherever the object goes, but not however it is turned: a formula gives a way in the world
         let object = match is_stiff && !all.iter().any(|(name, _)| here(name)) {
-            true => Object::default(),
+            true => Object {
+                place: object.place.map(|[x, y, z, _]| [x, y, z, 0.0]),
+                ..Object::default()
+            },
             false => *object,
         };
         Moved { moves, object }
