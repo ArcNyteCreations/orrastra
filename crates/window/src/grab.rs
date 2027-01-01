@@ -269,6 +269,7 @@ fn stripes(
     let step = apart * std::f64::consts::SQRT_2;
     let many = ((size[0] + size[1]) / step).ceil() as usize;
     let name = face.handle.of[0].clone();
+    let plane = twins.with(shape, |twin| twin.plane(face));
     let (shape, twins) = (shape.clone(), twins.clone());
     let all = job.share(many, move |i| {
         let from = (i as f64 + 0.5) * step - size[1]; // along the lower side, or before it
@@ -279,7 +280,7 @@ fn stripes(
         }
         let a = [least[0] + a[0], least[1] + a[1]];
         let ends = [a, [a[0] + long, a[1] + long]];
-        Ok(twins.with(&shape, |twin| twin.stripe(&eye, ends, apart, &name)))
+        Ok(twins.with(&shape, |twin| twin.stripe(&eye, ends, apart, &name, plane)))
     })?;
     Ok(all.into_iter().flatten().collect())
 }

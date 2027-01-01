@@ -1161,3 +1161,46 @@ fn a_round_covers_a_face_only_when_nothing_is_left() {
     }
     assert_eq!(left(Contour::Circle, 0.5), 0);
 }
+
+/// Following only the rays that meet the plane of a face shows the same of it as following all, whatever stands before it.
+#[test]
+fn a_face_looks_the_same_when_its_plane_is_known() {
+    let mut known = 0;
+    for seed in 0..40 {
+        let mut dice = Dice(seed);
+        let shape = part(seed, 5, 0.0, 0.0).0;
+        let twin = Twin::new(&shape);
+        let around = |dice: &mut Dice| std::array::from_fn(|_| dice.roll(-0.05, 0.05));
+        let mut eye = eye([0.42 * dice.roll(-1.0, 1.0), -0.52, 0.5], [0.0; 3]);
+        eye.flat = seed % 4 == 0;
+        if eye.flat {
+            (eye.right, eye.up) = (scale(eye.right, 1.4), scale(eye.up, 1.4));
+        }
+        for _ in 0..6 {
+            let way = unit(sub(around(&mut dice), eye.from));
+            let Some(hit) = twin.gauge().probe().hit(eye.from, way, 2.0) else {
+                continue;
+            };
+            let Some(face) = twin.face_at(hit.at, 1e-6) else {
+                continue;
+            };
+            let plane = twin.plane(&face);
+            known += usize::from(plane.is_some());
+            let name = &face.handle.of[0];
+            for i in -4..4 {
+                let line = [
+                    [-700.0, 150.0 * f64::from(i) - 500.0],
+                    [700.0, 150.0 * f64::from(i) + 500.0],
+                ];
+                let [all, quick] = [None, plane].map(|plane| twin.stripe(&eye, line, 9.0, name, plane));
+                assert_eq!(all.len(), quick.len(), "{seed} {name:?}: {all:?} {quick:?}");
+                for (a, b) in all.iter().zip(&quick) {
+                    let off = |i: usize, k: usize| long(sub(a[i], b[k])) / eye.pixel(a[i]);
+                    let ends = off(0, 0).max(off(a.len() - 1, b.len() - 1));
+                    assert!(ends < 3.0, "{seed} {name:?}: {ends} pixels, {a:?} {b:?}");
+                }
+            }
+        }
+    }
+    assert!(known > 50, "{known}");
+}

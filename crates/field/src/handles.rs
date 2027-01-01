@@ -634,13 +634,45 @@ impl Twin {
         all
     }
 
+    /// A place of the plane that all of a flat face lies in, and which way that faces. None for a round one, and where its name means
+    /// several sides.
+    pub fn plane(&self, face: &Reached) -> Option<[P3; 2]> {
+        let own = &face.sides.first()?.route;
+        let (ways, sides) = self.real.find(&face.handle.of[0]).ok()?;
+        // it can come in more than one step of the shape, mostly at the same place
+        let goes_there = |way: &Route| {
+            let same =
+                |p: P3| long(sub(self.real.back(way, p).at, self.real.back(own, p).at)) < 1e-9 * self.real.long();
+            let beside = |k: usize| std::array::from_fn(|i| face.at[i] + if i == k { self.real.long() } else { 0.0 });
+            self.real.is_straight(way) && same(face.at) && (0..3).all(|k| same(beside(k)))
+        };
+        let is_one = matches!(&sides[..], [one] if one.len() == 1) && ways.iter().all(goes_there);
+        (is_one && face.flat).then(|| [face.at, face.out[0]])
+    }
+
     /// Where a face is seen along a straight line over the view, looked at every `apart` pixels: places on the shape as it is
-    /// drawn, piece by piece.
-    pub fn stripe(&self, eye: &Eye, [a, b]: [P2; 2], apart: f64, face: &Face) -> Vec<Vec<P3>> {
+    /// drawn, piece by piece. With its plane only rays that meet the face there are followed, which saves most of the work. What is
+    /// rounded off at its rim is left out then.
+    pub fn stripe(&self, eye: &Eye, [a, b]: [P2; 2], apart: f64, face: &Face, plane: Option<[P3; 2]>) -> Vec<Vec<P3>> {
+        const CLOSE: f64 = 0.05;
         let mut real = self.real.probe();
         let mut seen = |part: f64| {
             let [from, way] = eye.ray([a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part]);
-            let p = add(from, scale(way, walk(&mut real, eye, from, way, 0.05, f64::INFINITY)?));
+            if let Some([at, out]) = plane {
+                let far = dot(sub(at, from), out) / dot(way, out);
+                let p = add(from, scale(way, far));
+                let is_ahead = dot(way, out) < 0.0 && (eye.flat || far > 0.0);
+                let is_on =
+                    is_ahead && real.value(p).abs() < CLOSE * eye.pixel(p) && real.face(p).as_ref() == Some(face);
+                if !is_on {
+                    return None; // also beside it, where the numbers are no numbers
+                }
+                // with nothing in front of it up to the last pixel it is seen
+                if walk(&mut real, eye, from, way, CLOSE, far - eye.pixel(p)).is_none() {
+                    return Some(p);
+                }
+            }
+            let p = add(from, scale(way, walk(&mut real, eye, from, way, CLOSE, f64::INFINITY)?));
             (real.face(p).as_ref() == Some(face)).then_some(p)
         };
         let many = ((b[0] - a[0]).hypot(b[1] - a[1]) / apart).ceil().max(1.0);
