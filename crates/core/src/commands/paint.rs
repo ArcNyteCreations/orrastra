@@ -2,8 +2,9 @@
 //! Paint on objects. A layer is a node, and an object names the topmost one; what is below hangs on that.
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Kind, Name, Setting, Wire};
+use orrastra_scene::{Kind, Name, Setting};
 
+use super::layers::{put_new, stacks};
 use super::nodes::STEP;
 use super::objects::delete_unused;
 use super::{Args, Command, PICKED, Run, maybe, new, objects, plain, text};
@@ -31,7 +32,7 @@ pub(super) fn list() -> Vec<Command> {
                 "add_paint_layer",
                 "Add Paint Layer...",
                 ("Object", 6),
-                "Put a new layer on top of the paint of what is picked. Objects with the same paint share the layer",
+                "Put a new layer over the picked one, or on top of the paint of what is picked. Objects with the same paint share the layer",
                 Run::Change(add),
             )
         },
@@ -72,19 +73,7 @@ pub(super) fn list() -> Vec<Command> {
 
 /// One layer for each paint there is among them.
 fn add(edit: &mut Edit, args: &Args) -> Result<()> {
-    let mut paints: Vec<(Option<Name>, Vec<Name>)> = vec![];
-    for id in args.objects(&edit.state)? {
-        let object = edit.object(&id)?;
-        if object.node().is_none() {
-            continue;
-        }
-        // one that is gone is as none
-        let below = object.paint().filter(|p| edit.state.scene.nodes().get(p).is_some());
-        match paints.iter_mut().find(|(paint, _)| paint.as_ref() == below) {
-            Some((_, all)) => all.push(id),
-            None => paints.push((below.cloned(), vec![id])),
-        }
-    }
+    let paints = stacks(edit, args)?;
     ensure!(!paints.is_empty(), "Nothing of what is picked has a shape to paint on");
     let kind = format!("paint_{}", args.text("layer"));
     let mut made = vec![];
@@ -93,10 +82,7 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
         let [x, y] = under.map_or([0.0; 2], |node| edit.place(&node));
         let to = if below.is_some() { [x + STEP, y] } else { [x, y + STEP] };
         let node = edit.add_node(&kind, to)?;
-        if let Some(below) = below {
-            edit.wires_into(&node, |all| all.push(Wire::new(&below, "layers", &node, "layers")));
-        }
-        edit.paint_with(&on, Some(&node))?;
+        put_new(edit, &node, below.as_ref(), &on)?;
         made.push(node);
     }
     edit.state.nodes = made.into();
