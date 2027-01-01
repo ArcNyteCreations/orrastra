@@ -205,6 +205,15 @@ impl Bevel {
         scale(add(low, high), 0.5)
     }
 
+    /// How far from the edge it touches its walls where it is this large.
+    pub(crate) fn near(&self, size: f64) -> f64 {
+        let far = match self.flat {
+            true => self.ratio,
+            false => touches(self.walls.map(|w| w.look(self.stops[0].at).1)),
+        };
+        size * far.max(1.0)
+    }
+
     /// How far from the edge it can be, in sizes, and what comes to that because the edge is given by straight pieces.
     fn reach(&self) -> [f64; 2] {
         let n = self.stops.len();

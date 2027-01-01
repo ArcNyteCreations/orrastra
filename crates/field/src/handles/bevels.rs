@@ -30,6 +30,8 @@ const SHORT: f64 = 5.0;
 const NOTHING: f64 = 0.02;
 /// How often the end of a bevel gets smaller before there is none.
 const SHRINKS: usize = 4;
+/// Walls farther from an edge than this, in parts of how far its bevel goes, have no say in it.
+const WIDE: f64 = 2.0;
 /// A wall of a bevel that stands this much in the open, in parts of its size, is not let through.
 const MUCH: f64 = 0.08;
 
@@ -289,7 +291,12 @@ impl Twin {
             .filter(|i| !pieces[*i].closed)
             .flat_map(|i| [0, 1].map(|which| (i, which, pieces[i].tip(which).0)))
             .collect();
-        let mut ask = vec![true; tips.len()];
+        // most corners are of the kind the formulas are made for, and looking takes time
+        let mut ask: Vec<bool> = tips
+            .iter()
+            .map(|(i, which, _)| !find.is_plain(pieces, &all, *i, *which))
+            .collect();
+        let mut asked = ask.clone();
         for round in 0..SHRINKS {
             let of: Vec<Of> = (0..tips.len())
                 .filter(|k| ask[*k])
@@ -318,13 +325,28 @@ impl Twin {
                     *ask |= *k == i || long(sub(*p, at)) < 2.0 * want.size;
                 }
             }
+            for (asked, ask) in asked.iter_mut().zip(&ask) {
+                *asked |= ask;
+            }
             all = make(find, pieces);
         }
         // and where no end helps, there is none rather than a slab in the open
-        let of: Vec<Of> = (0..all.len()).map(|i| (i, None)).collect();
+        let mut look: Vec<bool> = (0..pieces.len())
+            .map(|i| !pieces[i].closed && !find.is_plain_along(pieces, i, &all[i]))
+            .collect();
+        for ((i, ..), asked) in tips.iter().zip(asked) {
+            look[*i] |= asked;
+        }
+        let of: Vec<Of> = (0..all.len()).filter(|i| look[*i]).map(|i| (i, None)).collect();
         let open = all_open(&self.real, &all, &of, MUCH * want.size, find.fine);
-        let mut open = open.into_iter();
-        all.retain(|_| open.next() == Some(false));
+        let open: Vec<usize> = of
+            .iter()
+            .zip(open)
+            .filter(|(_, open)| *open)
+            .map(|((i, _), _)| *i)
+            .collect();
+        let mut at = 0..;
+        all.retain(|_| at.next().is_none_or(|i| !open.contains(&i)));
         all.retain(|b| b.stops.iter().any(|s| s.size > 0.0));
         all
     }
@@ -658,7 +680,7 @@ fn all_open(real: &Gauge, all: &[Bevel], of: &[Of], much: f64, fine: f64) -> Vec
         }
     };
     let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
+        .map_or(1, |n| n.get().div_ceil(2)) // the others are for the window and the other workers
         .min(of.len())
         .min(8);
     std::thread::scope(|scope| {
@@ -750,6 +772,71 @@ fn stands_open(probe: &mut Probe, all: &[Bevel], rows: &[Rows], (i, which): Of, 
 }
 
 impl Finder<'_> {
+    /// Whether all there is around the end of a bevel is what its formulas know: three flat walls with nothing on their edges or bevels
+    /// as large as this one, or larger ones when this one has its full size, or a bevel that goes on from there.
+    fn is_plain(&self, pieces: &[Piece], all: &[Bevel], i: usize, which: usize) -> bool {
+        let piece = &pieces[i];
+        let (at, _) = piece.tip(which);
+        let third = match &piece.third[which] {
+            Third::Wall(_, wall, _) => wall,
+            Third::None { goes_on } => return *goes_on && self.meets(pieces, i, which).next().is_some(),
+        };
+        let size = piece.stops[if which == 0 { 0 } else { piece.stops.len() - 1 }].size;
+        let full = !is_held(size, all[i].asked);
+        let beside = all[i].ends.iter().flat_map(|ends| ends[which].beside.as_flattened());
+        let near = beside
+            .clone()
+            .fold(WIDE * all[i].near(size), |a, on| a.max(1.2 * on.abs()));
+        let walls = [&piece.walls[0], &piece.walls[1], third];
+        walls.iter().all(|w| w.round == 0.0)
+            && beside
+                .into_iter()
+                .all(|on| *on == 0.0 || (on.abs() - size).abs() < 1e-6 * size || (full && on.abs() > size))
+            && self.only(&walls, at, at, near)
+    }
+
+    /// The other pieces that end where this one does.
+    fn meets<'p>(&self, pieces: &'p [Piece], i: usize, which: usize) -> impl Iterator<Item = &'p Piece> {
+        let (at, _) = pieces[i].tip(which);
+        let near = 10.0 * self.fine;
+        let others = pieces.iter().enumerate().filter(move |(k, p)| *k != i && !p.closed);
+        others
+            .filter(move |(_, p)| (0..2).any(|w| long(sub(p.tip(w).0, at)) < near))
+            .map(|(_, p)| p)
+    }
+
+    /// The same along it, from one end to the other.
+    fn is_plain_along(&self, pieces: &[Piece], i: usize, bevel: &Bevel) -> bool {
+        let piece = &pieces[i];
+        let mut walls = vec![&piece.walls[0], &piece.walls[1]];
+        for (which, third) in piece.third.iter().enumerate() {
+            match third {
+                Third::Wall(_, wall, _) => walls.push(wall),
+                Third::None { .. } => walls.extend(self.meets(pieces, i, which).flat_map(|p| &p.walls)),
+            }
+        }
+        let along = |w: &[BevelStop]| self.only(&walls, w[0].at, w[1].at, WIDE * bevel.near(w[0].size.max(w[1].size)));
+        bevel.stops.windows(2).all(along)
+    }
+
+    /// Whether nothing but these walls comes near a stretch of an edge.
+    fn only(&self, walls: &[&Wall], a: P3, b: P3, near: f64) -> bool {
+        let many = (long(sub(b, a)) / near).ceil().max(1.0);
+        (0..=many as usize).all(|i| {
+            let p = add(a, scale(sub(b, a), i as f64 / many));
+            self.near(p, near).iter().all(|s| {
+                let (v, g) = self.slope(s, p);
+                let g = unit(g);
+                let is = |w: &&Wall| {
+                    let (x, way) = w.look(p);
+                    let c = dot(g, way);
+                    c.abs() > 1.0 - 1e-6 && (v - x * c.signum()).abs() < 10.0 * self.fine
+                };
+                walls.iter().any(is)
+            })
+        })
+    }
+
     /// What stands where a piece ends.
     fn third(&mut self, piece: &Piece, which: usize) -> Third {
         let (at, ahead) = piece.tip(which);

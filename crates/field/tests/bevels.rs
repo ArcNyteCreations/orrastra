@@ -718,3 +718,33 @@ fn an_edge_on_two_floors_is_found_by_either() {
     });
     assert!(a == b, "{a:?} and {b:?}");
 }
+
+/// The ends of bevels are looked at for slabs in the open. Done where a corner is an everyday one, it took 46 ms for each picture of a
+/// drag.
+#[test]
+fn everyday_parts_are_quick() {
+    let plate = cube([0.0; 3], [0.2, 0.2, 0.04], "plate");
+    let pocket = Pulled {
+        at: [0.0, 0.0, 0.05],
+        corner: Bend {
+            size: 0.02,
+            flat: false,
+        },
+        ..block([0.07, 0.08, 0.04])
+    };
+    let pocket = named(ShapeKind::Pulled(pocket), "pocket");
+    let pocket = joined(&plate, vec![pocket], Operation::Subtract, "cut");
+    for (shape, many) in [(plate, 12), (pocket, 20)] {
+        let twin = Arc::new(Twin::new(&shape));
+        let make = NetMaker::new(&twin);
+        let net = make.join((0..make.many()).map(|i| make.piece(i)).collect());
+        let names: Vec<_> = net.edges.iter().map(|e| (&e.is.handle, e.is.on, e.is.rest)).collect();
+        let times = (0..5).map(|_| {
+            let began = std::time::Instant::now();
+            assert_eq!(twin.bevels(&names, round(0.004)).all.len(), many);
+            began.elapsed()
+        });
+        let best = times.min().expect("five");
+        assert!(best.as_millis() < 15, "{best:?}"); // 1 and 3 ms on a cloud machine
+    }
+}
