@@ -264,7 +264,7 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
         subjects = stage::next(&desk, &subjects, &parts, scene, &results, std::slice::from_ref(&all));
         assert!(subjects.wrong.is_empty(), "{:?}", subjects.wrong);
         Subject {
-            sun: None,
+            lamps: vec![],
             sky: [0.0; 3],
             ..Subject::clone(subjects.get(&all).unwrap())
         }

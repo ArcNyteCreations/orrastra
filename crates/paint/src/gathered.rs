@@ -636,6 +636,10 @@ impl Gathered {
                 };
             }
             // too many: all of it again, with larger cells
+            if from.root.is_some() && most == MOST_AT_ALL {
+                // the cells were as large as they can be, but those of a new stroke may not be
+                return Gathered::new(job, ground, strokes);
+            }
             ensure!(
                 most < MOST_AT_ALL,
                 "There are more fine strokes of paint than fit in the memory. Use larger brushes, or divide the object"

@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What gives light: the list of lamps, and how the card has it. shaders/lamps.slang says how one of them is asked, and
+//! shaders/lamp_tree.slang which.
+
+mod tree;
+
+use orrastra_field::V3;
+
+use crate::paths::LampOnCard;
+use tree::Shine;
+pub(crate) use tree::{Branch, Tree};
+
+/// Something that only gives light. A path asks one lamp at each surface it comes to.
+///
+/// All of its light is told by how much it gives off, not by how bright it is, so a lamp without any size is as good as a large one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    /// Red, green and blue. For a sun, in watts for each square meter that faces it. For the others in watts, as Blender counts them: what
+    /// all of the lamp gives off together. Less than nothing, or no number, counts as nothing.
+    pub light: V3,
+    pub kind: LampKind,
+}
+
+/// Places are in the world, in meters. Angles are in degrees, from side to side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LampKind {
+    /// Endlessly far away.
+    Sun {
+        /// The way to it.
+        to: [f64; 3],
+        /// How wide it is in the sky. The real one is 0.53. From a hundredth up to 180.
+        wide: f64,
+    },
+    /// A ball, bright alike all around.
+    Point { at: [f64; 3], radius: f64 },
+    /// A ball that shines into a cone only. The light in there is as if it shone all around, so a narrower cone is no brighter.
+    Spot {
+        at: [f64; 3],
+        radius: f64,
+        /// The middle of its cone.
+        way: [f64; 3],
+        /// Up to 180.
+        wide: f64,
+        /// How much of the cone its soft edge takes, from 0 to 1.
+        blend: f64,
+    },
+    /// A flat sheet, bright on one side.
+    Area {
+        /// Its middle.
+        at: [f64; 3],
+        /// The way to its right side and to its upper one, for who looks along with its light: as the x and y of an area lamp in Blender.
+        axes: [[f64; 3]; 2],
+        /// From side to side along each. It may be nothing.
+        size: [f64; 2],
+        /// An ellipse that fits into that, instead of all of it.
+        round: bool,
+        /// How far its light spreads: 180 is like paper, 0 goes straight ahead.
+        spread: f64,
+    },
+}
+
+const SUN: u32 = 0;
+const POINT: u32 = 1;
+const SPOT: u32 = 2;
+const AREA: u32 = 3;
+const DISK: u32 = 4;
+
+/// The smallest a lamp gets on the card, in meters: too small to see in any shadow, and large enough for a card's numbers.
+const LEAST: f64 = 1e-4;
+
+/// In meters. Farther away, or larger, the squares of its lengths are too large for a card's numbers.
+const FARTHEST: f32 = 1e18;
+
+type V = [f64; 3];
+
+fn dot(a: V, b: V) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: V, b: V) -> V {
+    let k = |i: usize, j: usize| a[i] * b[j] - a[j] * b[i];
+    [k(1, 2), k(2, 0), k(0, 1)]
+}
+
+/// Without a length it points up.
+fn unit(v: V) -> V {
+    let long = dot(v, v).sqrt();
+    if long > 0.0 && long.is_finite() {
+        v.map(|x| x / long)
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+fn single(v: V) -> V3 {
+    v.map(|x| x as f32)
+}
+
+impl Lamp {
+    pub fn is_sun(&self) -> bool {
+        matches!(self.kind, LampKind::Sun { .. })
+    }
+
+    /// The lamp for the card, with places counted from `middle`, and where its light can get to. None when it gives none, or stands nowhere.
+    fn on_card(&self, middle: V, number: u32) -> Option<(LampOnCard, Shine)> {
+        // whoever asks a lamp gets its light as that of a bright surface
+        let light = self.light.map(|x| if x > 0.0 { f64::from(x) } else { 0.0 });
+        let mean = light.iter().sum::<f64>() / 3.0;
+        let bright = |by: f64| light.map(|x| (x * by) as f32);
+        let from_middle = |at: V| -> V { std::array::from_fn(|k| at[k] - middle[k]) };
+        let mut lamp = LampOnCard {
+            number,
+            ..Default::default()
+        };
+        let shine;
+        match self.kind {
+            LampKind::Sun { to, wide } => {
+                let to = unit(to);
+                let half = wide.clamp(0.01, 180.0).to_radians() / 2.0;
+                let less = 2.0 * (half / 2.0).sin().powi(2); // 1 - cos, without losing its digits
+                lamp.kind = SUN;
+                lamp.at = single(to);
+                lamp.half_x = less as f32;
+                lamp.light = bright(1.0 / (std::f64::consts::PI * less * (2.0 - less)));
+                shine = Shine::sun(to, mean);
+            }
+            LampKind::Point { at, radius } | LampKind::Spot { at, radius, .. } => {
+                let (at, radius) = (from_middle(at), radius.max(LEAST));
+                lamp.kind = POINT;
+                lamp.at = single(at);
+                lamp.half_x = radius as f32;
+                lamp.light = bright(1.0 / (4.0 * std::f64::consts::PI.powi(2) * radius * radius));
+                let around = [at.map(|x| x - radius), at.map(|x| x + radius)];
+                let strong = mean / (4.0 * std::f64::consts::PI);
+                if let LampKind::Spot { way, wide, blend, .. } = self.kind {
+                    let (way, half) = (unit(way), wide.clamp(0.01, 180.0).to_radians() / 2.0);
+                    lamp.kind = SPOT;
+                    lamp.x = single(way);
+                    // from where on it shines, and how quickly it gets there: both of how much less than 1 the cosine is
+                    let less = 2.0 * (half / 2.0).sin().powi(2);
+                    lamp.edge = less as f32;
+                    lamp.soft = (1.0 / (less * blend.clamp(1e-4, 1.0))) as f32;
+                    shine = Shine::cone(around, way, half, strong);
+                } else {
+                    shine = Shine::all_around(around, strong);
+                }
+            }
+            LampKind::Area {
+                at,
+                axes,
+                size,
+                round,
+                spread,
+            } => {
+                let at = from_middle(at);
+                let x = unit(axes[0]);
+                let way = unit(cross(axes[1], x));
+                let y = cross(x, way);
+                let [half_x, half_y] = size.map(|s| s.max(LEAST) / 2.0);
+                let half = spread.clamp(0.02, 180.0).to_radians() / 2.0;
+                let tan = half.tan().min(1e12);
+                // the same watts whatever the spread
+                let gathered = 1.0 / (tan - half);
+                let area = 4.0 * half_x * half_y * if round { std::f64::consts::FRAC_PI_4 } else { 1.0 };
+                lamp.kind = if round { DISK } else { AREA };
+                lamp.at = single(at);
+                lamp.x = single(x);
+                lamp.y = single(y);
+                (lamp.half_x, lamp.half_y) = (half_x as f32, half_y as f32);
+                lamp.edge = tan as f32;
+                lamp.light = bright(gathered / (std::f64::consts::PI * area));
+                let wide: V = std::array::from_fn(|k| (x[k] * half_x).abs() + (y[k] * half_y).abs());
+                let around = [
+                    std::array::from_fn(|k| at[k] - wide[k]),
+                    std::array::from_fn(|k| at[k] + wide[k]),
+                ];
+                // straight ahead it is `tan * gathered` times as bright as paper, but no more light falls on anything than leaves it
+                let strong = mean / std::f64::consts::PI * (tan * gathered).min(16.0);
+                shine = Shine::cone(around, way, half, strong);
+            }
+        }
+        let lengths = [lamp.at, lamp.x, lamp.y, [lamp.half_x, lamp.half_y, 0.0]];
+        let fits = lengths.as_flattened().iter().all(|x| x.abs() < FARTHEST)
+            && lamp.light.iter().chain([&lamp.soft]).all(|x| x.is_finite());
+        (fits && mean > 0.0 && lamp.light.iter().any(|x| *x > 0.0)).then_some((lamp, shine))
+    }
+}
+
+/// All lamps that give light, as the card has them.
+pub(crate) struct Lamps {
+    /// Suns come first.
+    pub all: Vec<LampOnCard>,
+    pub suns: u32,
+    pub tree: Vec<Branch>,
+}
+
+impl Lamps {
+    pub fn new(lamps: &[Lamp], middle: V) -> Lamps {
+        let suns_first = [true, false].into_iter().flat_map(|sun| {
+            let numbered = lamps.iter().zip(0..);
+            numbered.filter(move |(lamp, _)| lamp.is_sun() == sun)
+        });
+        let (mut all, shines): (Vec<_>, Vec<_>) = suns_first
+            .filter_map(|(lamp, number)| lamp.on_card(middle, number))
+            .unzip();
+        let suns = all.iter().filter(|l| l.kind == SUN).count();
+        let tree = Tree::new(&shines, suns);
+        for (lamp, trail) in all.iter_mut().zip(tree.trails) {
+            lamp.trail = trail;
+        }
+        Lamps {
+            all,
+            suns: suns as u32,
+            tree: tree.branches,
+        }
+    }
+
+    /// For the first look, which has only that one.
+    pub fn strongest_sun(&self) -> Option<&LampOnCard> {
+        let strong = |l: &&LampOnCard| l.light.iter().sum::<f32>() * l.half_x * (2.0 - l.half_x);
+        self.all[..self.suns as usize]
+            .iter()
+            .max_by(|a, b| strong(a).total_cmp(&strong(b)))
+    }
+}

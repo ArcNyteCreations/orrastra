@@ -11,13 +11,14 @@ use orrastra_field::V3;
 use orrastra_geometry::Dots;
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
-use crate::material::{Beside, Material, flags};
+use crate::lights::Lamps;
+use crate::material::{Beside, Material, Packed, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
     SubjectOnCard, ThingOnCard,
 };
 use crate::plain::{PlainThere, Plains, Wires};
-use crate::programs::Has;
+use crate::programs::{Asks, Has};
 use crate::recipes::{RecipeThere, Recipes};
 use crate::subject::{Form, Kind, Object, Rows, Subject};
 use crate::tables::tables;
@@ -38,6 +39,8 @@ pub(crate) struct SubjectThere {
     pub middle: [f64; 3],
     pub bytes: u64,
     pub has: Has,
+    /// Whether it needs the program for all kinds of lamp, and not only the one for a lone sun.
+    pub lamps: bool,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
     _plain: Vec<Option<PlainThere>>,
@@ -215,7 +218,21 @@ impl SubjectThere {
             objects: send(turns, bytemuck::cast_slice(&objects))?,
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
-        let lights_at = send(turns, bytemuck::bytes_of(&lights(subject)))?;
+        let lamps = Lamps::new(&subject.lamps, middle);
+        let sun = lamps.strongest_sun();
+        let lights = LightsOnCard {
+            sun: sun.map_or([0.0, 0.0, 1.0], |s| s.at),
+            sun_wide: sun.map_or(1.0, |s| s.half_x),
+            sunlight: sun.map_or([0.0; 3], |s| subject.lamps[s.number as usize].light.map(|x| x.max(0.0))),
+            lamps_many: lamps.all.len() as u32,
+            sky: subject.sky,
+            suns_many: lamps.suns,
+            lamps: send(turns, bytemuck::cast_slice(&lamps.all))?,
+            tree: send(turns, bytemuck::cast_slice(&lamps.tree))?,
+            sun_number: sun.map_or(0, |s| s.number),
+            ..Default::default()
+        };
+        let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
         // the ray hardware's trees, one a page
         let (mut trees, mut pages, mut one_box) = (vec![], vec![], None);
@@ -283,10 +300,9 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
+            lamps: lamps.all.len() > 1 || lamps.suns as usize != lamps.all.len(),
             has: Has {
-                formulas: packed
-                    .iter()
-                    .any(|m| !m.words.is_empty() || m.flags & flags::MIXED != 0),
+                asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject
                     .forms
                     .iter()
@@ -303,15 +319,13 @@ impl SubjectThere {
     }
 }
 
-fn lights(subject: &Subject) -> LightsOnCard {
-    let sun = subject.sun;
-    let half = sun.map_or(1.0, |s| s.wide.max(0.01)).to_radians() / 2.0;
-    LightsOnCard {
-        sun: sun.map_or([0.0, 0.0, 1.0], |s| unit(s.to)).map(|x| x as f32),
-        sun_wide: (2.0 * (half / 2.0).sin().powi(2)) as f32, // 1 - cos, without losing its digits
-        sunlight: sun.map_or([0.0; 3], |s| s.light),
-        sky: subject.sky,
-        ..Default::default()
+fn asks(m: &Packed) -> Asks {
+    if m.sends {
+        Asks::Probes
+    } else if !m.words.is_empty() || m.flags & flags::MIXED != 0 {
+        Asks::Formulas
+    } else {
+        Asks::Numbers
     }
 }
 
@@ -357,15 +371,6 @@ fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer, firs
         at += full;
     }
     Ok(())
-}
-
-fn unit(v: [f64; 3]) -> [f64; 3] {
-    let long = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-    if long > 0.0 {
-        v.map(|x| x / long)
-    } else {
-        [0.0, 0.0, 1.0]
-    }
 }
 
 /// The pictures of a subject on the card, and the paint that lies on shapes, each once. They stay there for the next subject that has them too.

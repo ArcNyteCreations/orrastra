@@ -15,13 +15,23 @@ fn main() {
         ],
         &beside,
     );
-    // what follows rays and asks materials: src/programs.rs says when which is taken
-    let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
-    orrastra_slang::compile(&paths, &beside);
-    orrastra_slang::compile_with(&["FORMULAS"], &paths, &beside);
-    orrastra_slang::compile_with(&["PIECES"], &paths, &beside);
-    orrastra_slang::compile_with(&["FORMULAS", "PIECES"], &paths, &beside);
-    orrastra_slang::compile_with(&["FORMULAS"], &["shaders/surfaces.slang"], &beside);
-    orrastra_slang::compile(&["shaders/sort.slang"], &beside);
-    orrastra_slang::compile_with(&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"], &beside);
+    // What follows rays and asks materials: src/programs.rs says when which is taken. Only bounces send rays for a material, so the slow
+    // ones come without that. Side by side, as they take minutes one after the other; the compiler is there by now.
+    let paths: &[&str] = &["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
+    let all: [(&[&str], &[&str]); 9] = [
+        (&[], paths),
+        (&["FORMULAS"], paths),
+        (&["PIECES"], paths),
+        (&["FORMULAS", "PIECES"], paths),
+        (&["FORMULAS", "PROBES"], &paths[..2]),
+        (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),
+        (&["FORMULAS"], &["shaders/surfaces.slang"]),
+        (&[], &["shaders/sort.slang"]),
+        (&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"]),
+    ];
+    std::thread::scope(|s| {
+        for (names, files) in all {
+            s.spawn(move || orrastra_slang::compile_with(names, files, &beside));
+        }
+    });
 }
