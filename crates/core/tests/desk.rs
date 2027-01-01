@@ -538,6 +538,14 @@ fn top_of(step: &str) -> Value {
     .unwrap()
 }
 
+/// Of the second box, which has its usual size of 1 m.
+fn corner() -> Value {
+    let of = ["+x", "+y", "+z"].map(|side| format!(r#"{{"shape": "{BALL}", "face": "{side}"}}"#));
+    let at = "[0.5, 0.5, 0.5]";
+    let corner = format!(r#"[{{"kind": "point", "of": [{}], "rest": {at}, "at": {at}}}]"#, of.join(", "));
+    Value::read(&corner).unwrap()
+}
+
 /// Every command of the node editor, one after the other on a few nodes.
 fn some_with_nodes() -> Vec<(&'static str, Args)> {
     let list = |all: &[&str]| Value::List(all.iter().map(|t| (*t).into()).collect());
