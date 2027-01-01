@@ -2842,6 +2842,7 @@ dependencies = [
  "libm",
  "orrastra-gpu",
  "orrastra-slang",
+ "rustc-hash",
  "stacker",
 ]
 
@@ -3021,6 +3022,7 @@ dependencies = [
  "orrastra-scene",
  "orrastra-store",
  "orrastra-strokes",
+ "rustc-hash",
  "zstd",
 ]
 

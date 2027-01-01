@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The tiles a stroke works on, with the distances at their corners as they were and as they are now.
 
-use std::collections::{BTreeSet, HashMap};
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use orrastra_field::Tiles;
+use rustc_hash::FxHashMap;
 
 use crate::clay::{Ground, I3, P3, PAGE, Page, Slot, touching};
 
@@ -31,9 +33,15 @@ pub(crate) fn border() -> impl Iterator<Item = usize> {
 pub(crate) struct Block {
     /// Of the shape below all strokes.
     pub base: Arc<[f32]>,
+    /// How much its numbers are off from distances at each corner. Empty where they aren't.
+    pub off: Vec<f32>,
+    /// How much of each corner was whole distances when the stroke began, from 0 to 1. Empty where none was.
+    pub whole: Vec<f32>,
     /// When the stroke began.
     pub start: Arc<[f32]>,
     pub now: Vec<f32>,
+    /// Where what is there now is still to be read from where it came. Empty where nothing is.
+    pub unread: Vec<bool>,
     /// How much the stroke did here so far, up to its strength.
     pub laid: Vec<f32>,
     /// From here to where that came from which is here now, for a brush that moves things.
@@ -42,7 +50,7 @@ pub(crate) struct Block {
     pub added: Vec<f32>,
 }
 
-pub(crate) type Blocks = HashMap<Slot, Arc<Block>>;
+pub(crate) type Blocks = FxHashMap<Slot, Arc<Block>>;
 
 /// All there is at one moment of a stroke.
 #[derive(Clone)]
@@ -113,7 +121,7 @@ impl Now {
     pub fn around(&self, slot: Slot, of: &impl Fn(&Block) -> &[f32]) -> Around {
         let own = of(&self.blocks[&slot]);
         let mut beside = [[[0f32; SIDE * SIDE]; 2]; 3];
-        let others = self.others(slot);
+        let others = OnceCell::new();
         for (k, sides) in beside.iter_mut().enumerate() {
             let (a, b) = ((k + 1) % 3, (k + 2) % 3);
             for (high, side) in sides.iter_mut().enumerate() {
@@ -136,6 +144,7 @@ impl Now {
                     corner[k] += 2 * high as i64 - 1;
                     let there = self.shared(slot.fine, corner, of).or_else(|| {
                         let p = corner.map(|x| x as f64 * slot.cell());
+                        let others = others.get_or_init(|| self.others(slot));
                         others.iter().find_map(|o| self.read(*o, p, of))
                     });
                     *value = there.unwrap_or(2.0 * own[edge] - own[inner]);
@@ -179,16 +188,20 @@ impl Now {
 
     /// What the blocks have at a place, if it is in one.
     pub fn worked(&self, p: P3, of: &impl Fn(&Block) -> &[f32]) -> Option<f64> {
+        self.find(p, |slot| self.read(slot, p, of).map(f64::from))
+    }
+
+    /// The first answer of a block that a place is in, the finest first, or that it touches.
+    pub fn find<T>(&self, p: P3, one: impl Fn(Slot) -> Option<T>) -> Option<T> {
         let fines = || self.fines.iter().copied();
-        let one = |slot: Slot| self.read(slot, p, of).map(f64::from);
         let inside = fines().find_map(|fine| one(Slot::of(p, fine)));
-        inside.or_else(|| fines().find_map(|fine| touching(p, fine).find_map(one)))
+        inside.or_else(|| fines().find_map(|fine| touching(p, fine).find_map(&one)))
     }
 
     /// What is there now at a place that has a tile. None where only the shape below is.
     pub fn over(&self, p: P3, base: &mut impl FnMut(P3) -> f64) -> Option<f64> {
         self.worked(p, &|b| &b.now).or_else(|| {
-            let [value, weight] = self.ground.over(p)?;
+            let [value, weight] = self.ground.clay.over(p)?;
             Some(if weight >= 1.0 {
                 value
             } else {
