@@ -274,6 +274,39 @@ impl Scene {
         object.material().is_some_and(|m| self.materials().get(m).is_some())
     }
 
+    /// What a face says it is made of: a material by its id, or by its name.
+    pub fn material_said(&self, said: &str) -> Option<(&Name, &Material)> {
+        let named = || {
+            let mut all = self.materials().iter();
+            all.find(|(_, m)| m.label().is_some_and(|l| **l == *said))
+                .map(|(id, m)| (id, &**m))
+        };
+        self.materials().full(said).or_else(named)
+    }
+
+    /// The materials that a setting of a node names: faces may be made of them.
+    pub fn materials_in_nodes(&self) -> BTreeSet<Name> {
+        self.materials_in(self.nodes().iter().map(|(_, node)| &**node))
+    }
+
+    /// Those that the settings of these nodes name.
+    pub(crate) fn materials_in<'a>(&self, nodes: impl Iterator<Item = &'a Node>) -> BTreeSet<Name> {
+        let mut by_word: HashMap<&str, Vec<&Name>> = HashMap::new();
+        for (id, material) in self.materials().iter() {
+            by_word.entry(id).or_default().push(id);
+            if let Some(label) = material.label() {
+                by_word.entry(label).or_default().push(id);
+            }
+        }
+        if by_word.is_empty() {
+            return BTreeSet::new();
+        }
+        let settings = nodes.filter_map(|n| n.all().map("params"));
+        let words = settings.flat_map(|all| all.iter().filter_map(|(_, v)| v.text()));
+        let found = words.filter_map(|w| by_word.get(w.trim()));
+        found.flatten().map(|id| (*id).clone()).collect()
+    }
+
     /// The material of all objects that name none.
     pub fn default_material(&self) -> Option<(&Name, &Material)> {
         self.materials().full(self.graph.text(DEFAULT)?)
@@ -357,11 +390,15 @@ impl Scene {
         all.filter_map(|(_, m)| m.label().cloned()).collect()
     }
 
-    /// What nothing uses: materials that no object names, nor the scene, nor a layer of one that is used. What is marked with
+    /// What nothing uses: materials that no object names, nor a node, nor the scene, nor a layer of one that is used. What is marked with
     /// "keep" stays, with its layers.
     pub fn unused_materials(&self) -> Vec<Name> {
+        let in_nodes = self.materials_in_nodes();
         let used = self.materials().iter().filter(|(id, material)| {
-            material.keep() || self.objects_made_of(id).next().is_some() || self.graph.text(DEFAULT) == Some(id)
+            material.keep()
+                || in_nodes.contains(*id)
+                || self.objects_made_of(id).next().is_some()
+                || self.graph.text(DEFAULT) == Some(id)
         });
         let mut next: Vec<&Name> = used.map(|(id, _)| id).collect();
         let mut used = HashSet::new();
@@ -793,8 +830,7 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
                 choice(
                     "displacement_method",
                     "Displacement",
-                    "What Displacement does: only change how light falls, move the surface for real, or both. Real moving is not drawn yet, so all look like \
-                     a bump",
+                    "What Displacement does: only change how light falls, move the surface for real, or both. Lines, dots and shapes without an end always show bumps",
                     ["bump", "displacement", "both"].map(Name::from).into(),
                     "bump",
                 ),

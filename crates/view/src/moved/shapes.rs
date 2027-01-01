@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Our own shapes that a material moves for real: no formula says where such a surface is, so its distances are worked out into tiles, and
+//! the shape keeps its steps below them. Nothing is cut into faces.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+
+use anyhow::Result;
+use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind, Tiles, Within, dot, long};
+use orrastra_geometry::Bench;
+use orrastra_geometry::vector::{less, plus};
+
+use super::Moved;
+
+type P3 = [f64; 3];
+type I3 = [i64; 3];
+
+/// About so many tiles the moved surface gets, a cell of them about as large as what faces are cut into.
+const TILES: f64 = 8_000.0;
+/// So many tiles at most lie along the longest side. Each is one cell of the coarse tiles that fill all the room.
+const ALONG: f64 = 96.0;
+const SIDE: i64 = Tiles::SIDE as i64;
+const CELLS: i64 = Tiles::CELLS as i64;
+
+/// How the parts of a shape move: by the number of what they are made of, and last those that say nothing.
+type Ways = Arc<[Option<Arc<Moved>>]>;
+
+/// How far off the surface is, which way it faces there, and what it is made of.
+type Seen = (f64, P3, Option<u32>);
+
+/// Half a tile, in cells.
+const HALF: f64 = 0.5 * CELLS as f64;
+
+/// How far off the surface is at 27 places of a tile, from side to side and halfway between, and what it is all made of.
+struct Bent {
+    far: [f64; 27],
+    of: Option<u32>,
+}
+
+impl Bent {
+    /// What is seen at a place from 0 to 2 along each axis.
+    fn at(&self, at: P3) -> Seen {
+        // of a parabola through 0, 1 and 2: what each of the three counts, and for the slope
+        let [(x, dx), (y, dy), (z, dz)] = at.map(|t| {
+            let value = [0.5 * (t - 1.0) * (t - 2.0), t * (2.0 - t), 0.5 * t * (t - 1.0)];
+            (value, [t - 1.5, 2.0 - 2.0 * t, t - 0.5])
+        });
+        let sum = |x: [f64; 3], y: [f64; 3], z: [f64; 3]| {
+            let row = |i: usize| (0..3).map(|k| z[k] * self.far[i + k]).sum::<f64>();
+            let side = |i: usize| (0..3).map(|k| y[k] * row(i + 3 * k)).sum::<f64>();
+            (0..3).map(|k| x[k] * side(9 * k)).sum::<f64>()
+        };
+        let slope = [sum(dx, y, z), sum(x, dy, z), sum(x, y, dz)];
+        let much = long(slope);
+        let up = if much > 0.0 { slope.map(|x| x / much) } else { [0.0; 3] };
+        (sum(x, y, z), up, self.of)
+    }
+}
+
+struct Moving {
+    gauge: Arc<Gauge>,
+    ways: Ways,
+    cell: f64,
+}
+
+/// The shape as its materials move it. None: it has no end, or there is nothing of it.
+pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &Bench) -> Result<Option<Arc<Shape>>> {
+    let [low, high] = gauge.whole();
+    if gauge.is_endless() || (0..3).any(|k| high[k] <= low[k]) {
+        return Ok(None);
+    }
+    let longest = (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max);
+    let rough = longest / 24.0;
+    let seen = near(gauge, [low, high], rough, bench)?.len() as f64;
+    // four times as many of half the size
+    let size = (rough * (seen / TILES).sqrt()).max(longest / ALONG);
+    let moving = Arc::new(Moving {
+        gauge: gauge.clone(),
+        ways,
+        cell: size / CELLS as f64,
+    });
+
+    // where the surface goes, and how far at most
+    let some: Arc<[I3]> = near(gauge, [low, high], size, bench)?.into();
+    let (way, all) = (moving.clone(), some.clone());
+    let there = bench.job.share(some.len().div_ceil(256), move |i| {
+        let places = all[i * 256..].iter().take(256);
+        let places = places.map(|tile| tile.map(|x| (x as f64 + 0.5) * size)).collect();
+        let mut probe = way.gauge.probe();
+        let there = way.goes(places, &mut probe);
+        probe.check()?;
+        Ok(there)
+    })?;
+    let mut farthest = 0.0f64;
+    let (mut asked, mut wave) = (HashSet::new(), vec![]);
+    for (at, by) in there.into_iter().flatten() {
+        farthest = farthest.max(long(by));
+        let tile = plus(at, by, 1.0).map(|x| (x / size).floor() as i64);
+        if asked.insert(tile) {
+            wave.push(tile);
+        }
+    }
+
+    // all the room in large cells, one for each tile: it says on which side a place is, wherever the surface went
+    let room = farthest + 2.0 * size;
+    let block = size * CELLS as f64;
+    let [from, to] = [low.map(|x| x - room), high.map(|x| x + room)].map(|p| p.map(|x| (x / block).floor() as i64));
+    let blocks: Arc<[I3]> = every(from, to).collect();
+    let (way, all) = (moving.clone(), blocks.clone());
+    let filled = bench
+        .job
+        .share(blocks.len(), move |i| way.coarse(all[i], size, farthest))?;
+    let mut coarse = Tiles::new(size);
+    let mut needed = HashSet::new();
+    for (block, corners) in blocks.iter().zip(filled) {
+        for tile in every([0; 3], [CELLS - 1; 3]) {
+            let signs = every([0; 3], [1; 3]).map(|by| corners[index([0, 1, 2].map(|k| tile[k] + by[k]))] > 0.0);
+            let out = signs.filter(|s| *s).count();
+            let tile = [0, 1, 2].map(|k| block[k] * CELLS + tile[k]);
+            if out % 8 != 0 {
+                needed.insert(tile);
+                if asked.insert(tile) {
+                    wave.push(tile);
+                }
+            }
+        }
+        coarse.set(*block, corners);
+    }
+
+    // fine ones along the surface, each telling where it goes on
+    let mut fine = BTreeMap::new();
+    while !wave.is_empty() {
+        let (way, all) = (moving.clone(), Arc::<[I3]>::from(std::mem::take(&mut wave)));
+        let tiles = all.clone();
+        let made = bench.job.share(all.len(), move |i| way.corners(tiles[i]))?;
+        for (tile, corners) in all.iter().zip(made) {
+            // a little more than it touches, so that which way it faces is read from tiles alone
+            let close = |all: &mut dyn Iterator<Item = f32>| {
+                let [least, most] = all.fold([f32::MAX, f32::MIN], |[a, b], v| [a.min(v), b.max(v)]);
+                let near = 2.5 * moving.cell as f32;
+                least < near && most > -near
+            };
+            if !needed.contains(tile) && !close(&mut corners.iter().copied()) {
+                continue;
+            }
+            for (axis, side) in (0..3).flat_map(|axis| [(axis, 0), (axis, 1)]) {
+                let (mut from, mut to) = ([0; 3], [CELLS; 3]);
+                (from[axis], to[axis]) = (side * CELLS, side * CELLS);
+                let mut next = *tile;
+                next[axis] += 2 * side - 1;
+                if close(&mut every(from, to).map(|i| corners[index(i)])) && asked.insert(next) {
+                    wave.push(next);
+                }
+            }
+            fine.insert(*tile, corners);
+        }
+    }
+    let Some(first) = fine.keys().next() else {
+        return Ok(None);
+    };
+    let around = fine.keys().fold([*first, *first], |[low, high], tile| {
+        [0, 1].map(|end| [0, 1, 2].map(|k| [low[k].min(tile[k]), high[k].max(tile[k])][end]))
+    });
+    let room = [around[0], around[1].map(|x| x + 1)].map(|tile| tile.map(|x| x as f64 * size));
+    let mut tiles = Tiles::new(moving.cell);
+    for (tile, corners) in fine {
+        tiles.set(tile, corners);
+    }
+    let all = [coarse, tiles].map(|tiles| (Within::Instead, Arc::new(tiles))).into();
+    let (of, change) = (shape.clone(), Change::Tiles { all, room });
+    Ok(Some(Shape::new(ShapeKind::Changed { of, change }, &shape.by)))
+}
+
+/// The tiles of this size that the surface may go through.
+fn near(gauge: &Arc<Gauge>, [low, high]: [P3; 2], size: f64, bench: &Bench) -> Result<Vec<I3>> {
+    let [low, high] = [low, high].map(|p| p.map(|x| (x / size).floor() as i64));
+    let gauge = gauge.clone();
+    let rows = (high[0] - low[0] + 1) as usize;
+    let made = bench.job.share(rows, move |i| {
+        let mut probe = gauge.probe();
+        let x = low[0] + i as i64;
+        let row = every([x, low[1], low[2]], [x, high[1], high[2]]).filter(|tile| {
+            let [least, most] = probe.look(tile.map(|x| (x as f64 + 0.5) * size), 0.867 * size);
+            least <= 0.0 && most >= 0.0
+        });
+        let row: Vec<_> = row.collect();
+        probe.check()?;
+        Ok(row)
+    })?;
+    Ok(made.concat())
+}
+
+fn every(from: I3, to: I3) -> impl Iterator<Item = I3> {
+    (from[0]..=to[0]).flat_map(move |x| (from[1]..=to[1]).flat_map(move |y| (from[2]..=to[2]).map(move |z| [x, y, z])))
+}
+
+/// Of a corner of a tile, in the order [`Tiles::corner`] has them.
+fn index([x, y, z]: I3) -> usize {
+    ((x * SIDE + y) * SIDE + z) as usize
+}
+
+/// A corner of a tile, counted from the tile's first.
+fn place(tile: I3, at: I3, cell: f64) -> P3 {
+    [0, 1, 2].map(|k| (tile[k] * CELLS + at[k]) as f64 * cell)
+}
+
+impl Moving {
+    /// The nearest place on the surface, as far as the slope at each of these tells, and how far that goes.
+    fn goes(&self, places: Vec<P3>, probe: &mut Probe) -> Vec<(P3, P3)> {
+        let seen: Vec<_> = places.iter().map(|p| self.seen(*p, probe)).collect();
+        self.ways(&places, &seen)
+    }
+
+    fn seen(&self, p: P3, probe: &mut Probe) -> Seen {
+        let (far, owner) = probe.owner(p);
+        (far, probe.normal(p, self.cell), owner.material)
+    }
+
+    /// As `seen` for many places close together, of which so many lie in the same tile that it is worked out as a whole.
+    fn again(&self, p: P3, cell: f64, probe: &mut Probe, known: &mut HashMap<I3, Option<Bent>>) -> Seen {
+        if cell > self.cell {
+            return self.seen(p, probe);
+        }
+        let at = p.map(|x| x / (self.cell * CELLS as f64));
+        let tile = at.map(|x| x.floor() as i64);
+        let bent = known.entry(tile).or_insert_with(|| self.bent(tile, probe));
+        match bent {
+            Some(bent) => bent.at([0, 1, 2].map(|k| 2.0 * (at[k] - tile[k] as f64))),
+            None => self.seen(p, probe),
+        }
+    }
+
+    /// The same where it is known how far off the surface is, which way it faces, and what it is made of.
+    fn ways(&self, places: &[P3], seen: &[Seen]) -> Vec<(P3, P3)> {
+        let on: Vec<P3> = places
+            .iter()
+            .zip(seen)
+            .map(|(p, (far, up, _))| plus(*p, *up, -far))
+            .collect();
+        let mut all: Vec<_> = on.iter().map(|at| (*at, [0.0; 3])).collect();
+        let last = self.ways.len() - 1;
+        let mut each: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, (.., of)) in seen.iter().enumerate() {
+            each.entry(of.map_or(last, |of| of as usize)).or_default().push(i);
+        }
+        for (of, some) in each {
+            let Some(how) = &self.ways[of] else { continue };
+            let ups = some.iter().map(|i| seen[*i].1.map(|x| x as f32)).collect();
+            let by = how.at(some.iter().map(|i| on[*i]).collect(), ups, self.cell);
+            for (i, by) in some.into_iter().zip(by) {
+                all[i].1 = by;
+            }
+        }
+        all
+    }
+
+    /// The corners of a tile of large cells. Farther from the surface than that goes only the side counts.
+    fn coarse(&self, tile: I3, cell: f64, farthest: f64) -> Result<Vec<f32>> {
+        let places: Vec<P3> = every([0; 3], [CELLS; 3]).map(|at| place(tile, at, cell)).collect();
+        let mut probe = self.gauge.probe();
+        let mut all: Vec<f64> = places.iter().map(|p| probe.value(*p)).collect();
+        let close = |far: f64| far.abs() < 1.1 * farthest + 2.0 * cell;
+        let some: Vec<usize> = (0..all.len()).filter(|i| close(all[*i])).collect();
+        let near: Vec<P3> = some.iter().map(|i| places[*i]).collect();
+        let seen = near.iter().map(|p| self.seen(*p, &mut probe)).collect();
+        let moved = self.moved(&near, seen, cell, &mut probe);
+        all.iter_mut().for_each(|far| *far -= farthest.copysign(*far));
+        for (i, far) in some.into_iter().zip(moved) {
+            all[i] = far;
+        }
+        probe.check()?;
+        Ok(all.into_iter().map(|x| x as f32).collect())
+    }
+
+    fn corners(&self, tile: I3) -> Result<Vec<f32>> {
+        let mut probe = self.gauge.probe();
+        let places: Vec<P3> = every([0; 3], [CELLS; 3]).map(|at| place(tile, at, self.cell)).collect();
+        let seen = match self.bent(tile, &mut probe) {
+            Some(bent) => every([0; 3], [CELLS; 3])
+                .map(|at| bent.at(at.map(|x| x as f64 / HALF)))
+                .collect(),
+            None => places.iter().map(|p| self.seen(*p, &mut probe)).collect(),
+        };
+        let moved = self.moved(&places, seen, self.cell, &mut probe);
+        probe.check()?;
+        Ok(moved.into_iter().map(|x| x as f32).collect())
+    }
+
+    /// What is seen all over a tile, from 27 places in it: away from edges a surface is hardly more than bent there. None where it is.
+    fn bent(&self, tile: I3, probe: &mut Probe) -> Option<Bent> {
+        let mut ask = |at: P3| {
+            let at = [0, 1, 2].map(|k| ((tile[k] * CELLS) as f64 + at[k] * HALF) * self.cell);
+            let (far, owner) = probe.owner(at);
+            (far, owner.material)
+        };
+        let (_, of) = ask([1.0; 3]);
+        let mut bent = Bent { far: [0.0; 27], of };
+        for (far, at) in bent.far.iter_mut().zip(every([0; 3], [2; 3])) {
+            let (seen, its) = ask(at.map(|x| x as f64));
+            if its != of {
+                return None;
+            }
+            *far = seen;
+        }
+        let holds = every([0; 3], [1; 3]).all(|at| {
+            let at = at.map(|x| 0.5 + x as f64);
+            let (seen, its) = ask(at);
+            its == of && (seen - bent.at(at).0).abs() < 0.02 * self.cell
+        });
+        holds.then_some(bent)
+    }
+
+    /// How far these are from the surface once that has moved.
+    fn moved(&self, places: &[P3], seen: Vec<Seen>, cell: f64, probe: &mut Probe) -> Vec<f64> {
+        let mut by = self.ways(places, &seen);
+        let mut far: Vec<f64> = seen
+            .iter()
+            .zip(&by)
+            .map(|((far, up, _), (_, by))| far - dot(*by, *up))
+            .collect();
+        // what goes sideways came from another place than the nearest: it is looked for from there
+        let off = (0..by.len()).filter(|i| {
+            let (up, by) = (seen[*i].1, by[*i].1);
+            long(less(by, up.map(|x| x * dot(by, up)))) > 0.25 * cell
+        });
+        let off: Vec<usize> = off.collect();
+        let mut known = HashMap::new();
+        // large cells only have to know the side
+        let goes = if cell > self.cell { 0 } else { 2 };
+        for go in 0..=goes {
+            let back: Vec<P3> = off.iter().map(|i| less(places[*i], by[*i].1)).collect();
+            if go == goes {
+                off.iter()
+                    .zip(back)
+                    .for_each(|(i, p)| far[*i] = self.again(p, cell, probe, &mut known).0);
+                break;
+            }
+            let seen: Vec<_> = back.iter().map(|p| self.again(*p, cell, probe, &mut known)).collect();
+            for (i, now) in off.iter().zip(self.ways(&back, &seen)) {
+                by[*i] = now;
+            }
+        }
+        far
+    }
+}
+
+/// A ball with waves and one that is pushed aside are where they should be, and every place is on the right side of them.
+#[test]
+fn shapes_are_moved() {
+    use super::Moves;
+    use orrastra_field::{nurbs, unit};
+    use orrastra_geometry::{Formula, Math, ValueKind};
+    use orrastra_render::Object;
+    let (bench, _all) = super::bench();
+    let name: Arc<str> = "a".into();
+    let ball = Shape::new(ShapeKind::Surface(nurbs::Surface::sphere(0.5)), &name);
+    let [n, p] = ["N", "P"].map(|name| Formula::attribute(name, ValueKind::Vector, [0.0; 3]));
+    let waves = n * ((p.pick(0) * 20.0).math(Math::Sine) * 0.05 + 0.1);
+    let aside = Formula::vector([0.3, 0.0, 0.1]);
+    let round = |at: P3| long(at) - (0.6 + 0.05 * (10.0 * unit(at)[0]).sin());
+    let off = |at: P3| long(less(at, [0.3, 0.0, 0.1])) - 0.5;
+    for (by, truth) in [(waves, &round as &dyn Fn(P3) -> f64), (aside, &off)] {
+        let moves = Moves { by, and_bumps: false };
+        let how = Arc::new(Moved::new(moves, &Object::default()));
+        let gauge = Arc::new(Gauge::new(&ball));
+        let made = moved(&ball, &gauge, [Some(how)].into(), &bench).unwrap().unwrap();
+        let gauge = Gauge::new(&made);
+        let mut probe = gauge.probe();
+        let (mut worst, mut wrong) = (0f64, 0);
+        for i in 0..20_000 {
+            let at = [0.618_034, 0.754_878, 0.569_840].map(|by| (f64::from(i) * by).fract() * 2.0 - 1.0);
+            let (is, was) = (probe.value(at), truth(at));
+            wrong += usize::from(was.abs() > 2e-3 && (is > 0.0) != (was > 0.0));
+            if was.abs() < 0.01 {
+                worst = worst.max((is - was).abs());
+            }
+        }
+        assert!(wrong == 0 && worst < 2e-3, "{wrong} on the wrong side, {worst} off");
+        assert!(orrastra_field::Written::all(&gauge).1.is_empty());
+    }
+}

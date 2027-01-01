@@ -13,6 +13,14 @@ pub const ON_CANVAS: [&str; 2] = ["boxes", "notes"];
 /// Entries whose text is the id of something, also ids of the old app, which look like any word.
 const POINTS: [&str; 6] = ["node", "paint", "parent", "net", "collections", "action"];
 
+/// Settings of nodes that say what faces are made of, by the type of the node.
+const NAME_MATERIALS: [(&str, &str); 4] = [
+    ("material_change", "old"),
+    ("material_change", "new"),
+    ("material_info", "material"),
+    ("change_copy", "material"),
+];
+
 /// Where a piece says what could not come with it.
 const LEFT_OUT: &str = "left_out";
 
@@ -77,6 +85,8 @@ impl Scene {
             next.push(id.clone());
             piece.set_default_material(Some(id));
         }
+        // faces can be made of what the nodes name
+        next.extend(self.materials_in(wanted.iter().filter_map(|id| self.nodes().get(id).map(|n| &**n))));
         let mut made_of = BTreeSet::new();
         while let Some(id) = next.pop() {
             if let Some((id, material)) = self.materials().full(&id)
@@ -297,7 +307,14 @@ impl Scene {
         let (ours, theirs) = (usual(self), usual(&piece));
         let unnamed = |scene: &Scene| -> Vec<Name> {
             let all = scene.objects().iter();
-            all.filter(|(_, o)| o.node().is_some() && !scene.has_material(o))
+            // what its nodes name would be hidden by a material of its own
+            let any = !scene.materials_in_nodes().is_empty();
+            let named = |node: &Name| {
+                let steps = scene.steps(node, usize::MAX);
+                let steps = steps.iter().filter_map(|id| scene.nodes().get(id).map(|n| &**n));
+                any && !scene.materials_in(steps).is_empty()
+            };
+            all.filter(|(_, o)| o.node().is_some_and(|node| !scene.has_material(o) && !named(node)))
                 .map(|(id, _)| id.clone())
                 .collect()
         };
@@ -380,6 +397,33 @@ impl Scene {
                 labels.insert(label.as_str().into());
                 material.set("label", label.as_str().into());
                 self.set_material(id, Some(material));
+            }
+        }
+        // nodes can name a material too, by its id or by its name
+        let mut said: HashMap<Name, Name> = HashMap::new();
+        for (old, material) in piece.materials().iter() {
+            let id = other.get(old).unwrap_or(old);
+            let now = self.materials().get(id).and_then(|m| m.label());
+            if let Some(label) = material.label().filter(|l| Some(*l) != now) {
+                said.insert(label.clone(), id.clone());
+            }
+        }
+        said.extend(
+            other
+                .iter()
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| (a.clone(), b.clone())),
+        );
+        for (id, node) in piece.clone().nodes().iter() {
+            let mut new = Node::clone(node);
+            for (_, setting) in NAME_MATERIALS.iter().filter(|(kind, _)| **kind == *node.kind) {
+                let text = node.setting(setting).and_then(Value::text);
+                if let Some(id) = text.and_then(|t| said.get(t.trim())) {
+                    new.set(setting, Value::Text(id.clone()));
+                }
+            }
+            if new != **node {
+                piece.set_node(id, new);
             }
         }
         piece.leave_nodes_of(&here);

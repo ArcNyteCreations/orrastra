@@ -12,6 +12,7 @@ use orrastra_scene::{
 };
 
 use crate::coats::Coats;
+use crate::moved::Moves;
 use crate::paint;
 use crate::parts::Source;
 
@@ -34,9 +35,12 @@ struct Made {
     name: String,
     material: Material,
     asks: Asks,
+    /// How it moves faces, and what it looks like on those: without the bumps that stand for this elsewhere.
+    moves: Option<(Moves, Material, Asks)>,
     /// It can't be made, and that is told already.
     is_wrong: bool,
-    numbers: Vec<(Vec<Column>, u32)>,
+    /// By the columns, and whether the faces are moved.
+    numbers: Vec<(Vec<Column>, bool, u32)>,
 }
 
 /// The topmost layer's node, and which shape the paint lies on where that makes a difference.
@@ -49,6 +53,8 @@ pub(crate) struct Materials<'a> {
     pub wrong: BTreeSet<String>,
     /// By what it is, and the paint on it.
     known: HashMap<(Of, Option<Worn>), usize>,
+    /// By what shapes and faces say, and the paint on it. None: there is no such material, so it is what the object is.
+    said: HashMap<(Name, Option<Worn>), Option<usize>>,
     /// The paint on the object at hand.
     worn: Option<Worn>,
     paints: HashMap<Worn, Option<Layers>>,
@@ -69,6 +75,7 @@ impl<'a> Materials<'a> {
             all: vec![],
             wrong: BTreeSet::new(),
             known: HashMap::new(),
+            said: HashMap::new(),
             worn: None,
             paints: HashMap::new(),
             coats,
@@ -112,26 +119,38 @@ impl<'a> Materials<'a> {
         Ok(())
     }
 
-    /// What a part of this object is made of. `said`: what its shape says of that part, which counts where the object names none.
-    pub fn of(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> u32 {
-        self.with(scene, object, said, &[])
-    }
-
-    /// What its nodes read beside what every surface has.
-    pub fn asks(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> Asks {
+    /// What its nodes read beside what every surface has, with its bumps or without, as where it moves the surface.
+    pub fn asks(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>, is_smooth: bool) -> Asks {
         let at = self.known_as(scene, object, said);
-        self.made[at].asks.clone()
+        let made = &self.made[at];
+        let moved = made.moves.as_ref().filter(|_| is_smooth);
+        moved.map_or(&made.asks, |(.., asks)| asks).clone()
     }
 
-    /// The same as `of` for a form that has these columns.
-    pub fn with(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>, columns: &[Column]) -> u32 {
+    /// How it moves faces, if it does.
+    pub fn moves(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> Option<Moves> {
+        let at = self.known_as(scene, object, said);
+        self.made[at].moves.as_ref().map(|(moves, ..)| moves.clone())
+    }
+
+    /// What a part of this object is made of, for a form that has these columns. `said`: what its shape says of that part, which counts where
+    /// the object names none.
+    pub fn with(
+        &mut self,
+        scene: &Scene,
+        object: Option<&Object>,
+        said: Option<&str>,
+        columns: &[Column],
+        is_smooth: bool,
+    ) -> u32 {
         let at = self.known_as(scene, object, said);
         let made = &mut self.made[at];
-        let known = made.numbers.iter().find(|(of, _)| of == columns);
-        if let Some((_, number)) = known {
+        let known = (made.numbers.iter()).find(|(of, moved, _)| of == columns && *moved == is_smooth);
+        if let Some((.., number)) = known {
             return *number;
         }
-        let mut material = made.material.clone();
+        let moved = made.moves.as_ref().filter(|_| is_smooth);
+        let mut material = moved.map_or(&made.material, |(_, material, _)| material).clone();
         material.reads_columns(columns);
         if !made.is_wrong {
             let lacks = material.lacks();
@@ -151,21 +170,32 @@ impl<'a> Materials<'a> {
         }
         self.all.push(material);
         let number = self.all.len() as u32 - 1;
-        made.numbers.push((columns.to_vec(), number));
+        made.numbers.push((columns.to_vec(), is_smooth, number));
         number
     }
 
     fn known_as(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> usize {
         let said = said.filter(|_| !object.is_some_and(|o| scene.has_material(o)));
         let paint = self.worn.clone();
-        match said.and_then(matter) {
-            Some(of) => self.index((Of::Matter(of.id), paint), || Kept::new(of.name, of)),
-            None => {
-                let usual = || (None, Kept::usual());
-                let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
-                self.index((Of::Scene(id.cloned()), paint), || material.clone())
+        if let Some(said) = said.filter(|said| !said.is_empty()) {
+            let key = (Name::from(said), paint.clone());
+            let known = self.said.get(&key).copied();
+            let at = known.unwrap_or_else(|| {
+                let (of, kept) = match (scene.material_said(said), matter(said)) {
+                    (Some((id, material)), _) => (Of::Scene(Some(id.clone())), material.clone()),
+                    (None, Some(of)) => (Of::Matter(of.id), Kept::new(of.name, of)),
+                    _ => return None,
+                };
+                Some(self.index((of, paint.clone()), || kept))
+            });
+            self.said.insert(key, at);
+            if let Some(at) = at {
+                return at;
             }
         }
+        let usual = || (None, Kept::usual());
+        let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
+        self.index((Of::Scene(id.cloned()), paint), || material.clone())
     }
 
     fn index(&mut self, of: (Of, Option<Worn>), make: impl FnOnce() -> Kept) -> usize {
@@ -175,26 +205,47 @@ impl<'a> Materials<'a> {
         let kept = make();
         let paint = of.1.as_ref().and_then(|worn| self.paints.get(worn)?.as_ref());
         let name = kept.label().map_or("A material", |l| l).to_owned();
-        let (mut material, (wrong, is_wrong)) = match by_nodes(&kept, self.results, self.gain) {
-            Ok((bare, later)) => {
-                let painted = paint.map(|layers| {
-                    let mut made = bare.clone();
-                    paint::put_on(&mut made, layers);
-                    made
-                });
-                let too_much = painted.as_ref().and_then(Material::wrong);
-                let too_much = too_much.filter(|_| bare.wrong().is_none());
-                let made = painted.filter(|_| too_much.is_none()).unwrap_or(bare);
-                self.wrong.extend(too_much.map(|why| format!("Paint: {why}")));
-                (made, (later, false))
-            }
-            Err(why) => (Material::cannot(), (Some(why), true)),
+        let mut told = BTreeSet::new();
+        let mut painted = |bare: Material| {
+            let painted = paint.map(|layers| {
+                let mut made = bare.clone();
+                paint::put_on(&mut made, layers);
+                made
+            });
+            let too_much = painted.as_ref().and_then(Material::wrong);
+            let too_much = too_much.filter(|_| bare.wrong().is_none());
+            let made = painted.filter(|_| too_much.is_none()).unwrap_or(bare);
+            told.extend(too_much.map(|why| format!("Paint: {why}")));
+            made
         };
+        let all = displacement(&kept, self.results).and_then(|by| {
+            let (bumpy, later) = by_nodes(&kept, by.as_ref(), self.results, self.gain)?;
+            let bumpy = painted(bumpy);
+            let method = kept.setting("displacement_method").and_then(Value::text);
+            let moves = match (by, method) {
+                (Some(by), Some(method @ ("both" | "displacement"))) => {
+                    let (smooth, _) = by_nodes(&kept, None, self.results, self.gain)?;
+                    let and_bumps = method == "both";
+                    Some((Moves { by, and_bumps }, painted(smooth)))
+                }
+                _ => None,
+            };
+            Ok((bumpy, moves, later))
+        });
+        let (mut material, moves, wrong, is_wrong) = match all {
+            Ok((material, moves, later)) => (material, moves, later, false),
+            Err(why) => (Material::cannot(), None, Some(why), true),
+        };
+        self.wrong.extend(told);
         self.wrong.extend(wrong.iter().map(|why| format!("{name}: {why}")));
         self.made.push(Made {
             name,
             asks: Arc::new(material.asks()),
             material,
+            moves: moves.map(|(moves, mut material)| {
+                let asks = Arc::new(material.asks());
+                (moves, material, asks)
+            }),
             is_wrong,
             numbers: vec![],
         });
@@ -249,21 +300,30 @@ fn given<'a>(results: &'a Results, node: &str, out: &str) -> Result<Option<&'a D
     })
 }
 
-/// With what nodes give in place of its numbers.
-fn by_nodes(kept: &Kept, results: &Results, gain: f64) -> Result<(Material, Option<String>), String> {
-    let base = look(kept);
-    let moved = match kept.fed(DISPLACEMENT) {
-        Some((node, out)) => match given(results, node, out)? {
-            Some(Data::Value(by)) => Some(by.to(ValueKind::Vector)),
-            Some(Data::Nothing) | None => None,
-            _ => return Err("what is wired into its displacement is no vector".into()),
-        },
-        None => None,
+/// How far its nodes want the surface to lie elsewhere, in the world.
+fn displacement(kept: &Kept, results: &Results) -> Result<Option<Formula>, String> {
+    let Some((node, out)) = kept.fed(DISPLACEMENT) else {
+        return Ok(None);
     };
+    match given(results, node, out)? {
+        Some(Data::Value(by)) => Ok(Some(by.to(ValueKind::Vector))),
+        Some(Data::Nothing) | None => Ok(None),
+        _ => Err("what is wired into its displacement is no vector".into()),
+    }
+}
+
+/// With what nodes give in place of its numbers. `bumps`: light falls on it as if its surface lay so far elsewhere.
+fn by_nodes(
+    kept: &Kept,
+    bumps: Option<&Formula>,
+    results: &Results,
+    gain: f64,
+) -> Result<(Material, Option<String>), String> {
+    let base = look(kept);
     if let Some((node, out)) = kept.fed(SURFACE) {
         match given(results, node, out)? {
             Some(Data::Shader(shader)) => {
-                let shader = moved.map_or_else(|| Shader::clone(shader), |by| shader.moved(&by));
+                let shader = bumps.map_or_else(|| Shader::clone(shader), |by| shader.moved(by));
                 let is_shown = !shader.unseen.by.contains(&"ray_shadow");
                 let group = shader.lines.as_ref().map_or(0, |l| l.number.saturating_add(1));
                 let made = Material {
@@ -294,7 +354,7 @@ fn by_nodes(kept: &Kept, results: &Results, gain: f64) -> Result<(Material, Opti
             _ => return Err(format!("what is wired into {name} is no number")),
         }
     }
-    if let Some(by) = moved {
+    if let Some(by) = bumps {
         let of = |f| nodes::Part {
             much: f,
             lobe: nodes::Lobe::All,
@@ -305,7 +365,7 @@ fn by_nodes(kept: &Kept, results: &Results, gain: f64) -> Result<(Material, Opti
             parts: vec![of(1.0.into())],
             ..Default::default()
         }
-        .moved(&by);
+        .moved(by);
         let normal = bent
             .parts
             .into_iter()

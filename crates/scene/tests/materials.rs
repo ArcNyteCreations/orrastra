@@ -251,6 +251,27 @@ fn the_usual_material_replaces_no_other() {
     assert_eq!([stuff("a"), stuff("b")], ["steel", "plastic"]);
 }
 
+/// Faces name a material by its name. In a scene where another has that name, and another default, they stay as they were.
+#[test]
+fn materials_of_faces_come_along() {
+    let scene = |stuff: &str, default: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {"b": {"type": "box_mesh"}, "r": {"type": "material_change", "params": {"old": "steel", "new": "Paint"}}},
+            "links": [{"from": "b", "out": "geometry", "to": "r", "in": "geometry"}], "objects": {"a": {"node": "r"}},
+            "materials": {"m": {"label": "Paint", "made_of": {"stuff": "STUFF"}}, "d": {"made_of": {"stuff": "DEFAULT"}}},
+            "default_material": "d"}}"#;
+        Scene::read(&text.replace("STUFF", stuff).replace("DEFAULT", default)).unwrap()
+    };
+    for (into, many) in [(("oak", "glass"), 4), (("steel", "glass"), 3)] {
+        let mut into = scene(into.0, into.1);
+        let came = into.take_in(&scene("steel", "oak").piece(&["a".into()], &["r".into()], &[]));
+        let said = came.nodes().get("r").unwrap().setting("new").unwrap().text().unwrap();
+        assert_eq!(into.material_said(said).unwrap().1.stuff().unwrap().id, "steel");
+        assert!(!into.has_material(came.objects().get("a").unwrap()));
+        assert!(into.materials().len() <= many, "{}", into.materials().len());
+    }
+}
+
 /// A scene's default can also lie on another material, and one with the same words can have another below it.
 #[test]
 fn a_default_brings_its_layers() {

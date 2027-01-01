@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Forms that are not marched: triangles, lines and dots, as they come (src/plain.rs is the other half). The card's ray hardware finds
+// Forms that are not marched: triangles, lines, dots and balls, as they come (src/plain.rs is the other half). The card's ray hardware finds
 // triangles by itself; everything else here goes through boxes of the form's own, which are in an order of their own, each before what is
 // in it. A walk goes through the nearer one of two first, and finds its way by the number of the box it is at: so it can stop anywhere too.
 //
-// Lines and dots are round, and as thick as so many pixels wherever they are: their radius grows with how far a place is from the
+// A ball is a point with a size of its own. Lines and dots are round, and as thick as so many pixels wherever they are: their radius grows with how far a place is from the
 // picture's eye. It has nothing to do with the ray, so whatever ray comes, it meets the same form.
 module plain;
 import cost;
@@ -13,7 +13,7 @@ import paths;
 import shapes;
 import subject;
 
-struct Point { float3 at; uint up; };               // up: see `pack_way16`; NO_UP: its triangles look flat
+struct Point { float3 at; uint up; };               // up: see `pack_way16`; NO_UP: its triangles look flat. Of a ball how wide it is, from its middle
 // `one`: the line or dot that may stand for all in it, and no part of any other is farther than `apart` from that.
 // `outer`: the box it is in, and in the low 2 bits the side along which the two in it lie apart. `items`: which is the first, and in the low 3
 // bits how many. None: there are two boxes in it, the next one, which is the lower one along that side, and the one that `items` names.
@@ -21,7 +21,9 @@ struct Inside { float3 low; uint outer; float3 high; uint items; uint one; float
 struct Plain { Point* points; uint* corners; Inside* boxes; float* columns; uint boxes_many, columns_many; };
 static const uint NO_UP = 0x80008000;
 
-public bool is_plain(uint kind) { return kind >= TRIANGLES && kind <= DOTS; }
+public bool is_plain(uint kind) { return kind >= TRIANGLES && kind <= BALLS; }
+
+bool is_wire(uint kind) { return kind == LINES || kind == DOTS; }
 
 // A ray in the form's own space, counted from where it comes into the box around it, which is so much wider each way.
 struct Entered
@@ -81,6 +83,19 @@ bool meet_triangle(Plain* m, uint i, float3 from, Slanted s, out float far, out 
 
 // Whether that can be right for a ray that met it. It can't for what is hardly a triangle at all, or is seen along its plane.
 bool is_sound(float3 part) { return all(part >= -1.0) && all(part <= 2.0); }
+
+// Where a ray meets a ball, in the form's space: where it comes in, or out of one that it starts in.
+bool meet_ball(Plain* m, uint i, float3 from, float3 way, out float far)
+{
+    Point p = m.points[m.corners[i]];
+    float r = asfloat(p.up);
+    // from beside it on, where numbers are fine
+    float first = dot(p.at - from, way);
+    float3 off = from + way * first - p.at;
+    float left = r * r - dot(off, off), half_ = sqrt(max(left, 0.0));
+    far = first - half_ >= 0.0 ? first - half_ : first + half_;
+    return left > 0.0 && far >= 0.0;
+}
 
 // From the form's space to the world, by rows.
 struct Out { float3 rows[3]; };
@@ -184,7 +199,7 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
     Form* f = s.forms + t.form;
     Plain* m = (Plain*)f.data;
     uint kind = f.kind;
-    bool round_ = kind != TRIANGLES;
+    bool round_ = is_wire(kind);
     float times = kind == DOTS ? DOT : 1.0;
     // no place in the form is farther from the eye, in the world
     float3 eye = inward(t, s.eye - t.at);
@@ -222,6 +237,7 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
             float far;
             float3 unused;
             bool is_met = round_ ? meet_wire(s, wire(m, kind, first + k, o, t.at), start, a.way, far, unused)
+                         : kind == BALLS ? meet_ball(m, first + k, e.from, e.way, far)
                                  : meet_triangle(m, first + k, e.from, slant, far, unused);
             if (!is_met || !(far >= 0.0)) continue;
             far = round_ ? e.enter / e.scale + far : (e.enter + far) / e.scale;
@@ -260,7 +276,7 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
     at = a.from + a.way * met.far;
     // where it is is as exact as the numbers around here
     float rough = 8.0e-7 * max(met.far, max(abs(at.x), max(abs(at.y), abs(at.z))));
-    if (f.kind != TRIANGLES)
+    if (is_wire(f.kind))
     {
         Wire w = wire(m, f.kind, met.box, outward(t), t.at);
         float far;
@@ -280,6 +296,17 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
     }
     Entered e = entered(t, f, a, 0.0);
     float far;
+    if (f.kind == BALLS)
+    {
+        Point ball = m.points[m.corners[met.box]];
+        meet_ball(m, met.box, e.from, e.way, far);
+        own = e.from + e.way * far;
+        float3 out_ = own - ball.at;
+        up = normalize(t.back[0] * out_.x + t.back[1] * out_.y + t.back[2] * out_.z);
+        off = min(4.0e-3, 0.05 * asfloat(ball.up)) / t.least + rough;
+        part = { 1.0, 0.0, 0.0 };
+        return;
+    }
     meet_triangle(m, met.box, e.from, slanted(e.way), far, part);
     if (!is_sound(part)) part = 1.0 / 3.0;
     Point p[3] = { m.points[m.corners[3 * met.box]], m.points[m.corners[3 * met.box + 1]], m.points[m.corners[3 * met.box + 2]] };

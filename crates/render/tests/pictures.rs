@@ -17,8 +17,8 @@ use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
     Bend, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material, Mixed, Mixture, Order,
-    Pane, Part, Plainly, Principled, Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Thing, ToScreen,
-    Tracer, View,
+    Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Thing,
+    ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -1018,14 +1018,34 @@ fn block_of_triangles(half: [f32; 3]) -> Form {
 #[test]
 fn a_block_of_triangles_looks_like_the_block() {
     let mut turn = turn();
-    let stage = stage(&mut turn);
     let half = [300.0, 200.0, 250.0];
-    let (mut subject, view) = trials::yard();
-    let size = [120, 80];
     let forms = [
         Form::all_of(&block(half)).remove(0).0,
         Arc::new(block_of_triangles(half.map(|x| x as f32))),
     ];
+    look_alike(stage(&mut turn), &forms, [120, 80], 1.0, 1e-3, 1.0);
+}
+
+/// A point with a size gives the picture of a round shape of that size.
+#[test]
+fn a_point_with_a_size_looks_like_a_ball() {
+    let mut turn = turn();
+    // a recipe's own space is so large, whatever it began with
+    let radius = 500.0;
+    let ball = Form::plain(Kind::Balls, &[Point::ball([0.0; 3], radius)], &[[0]]);
+    let forms = [
+        Form::all_of(&trials::round(f64::from(radius))).remove(0).0,
+        Arc::new(ball.unwrap().unwrap()),
+    ];
+    // where it curves away a ray that is as wide as its pixel meets a recipe a little earlier
+    look_alike(stage(&mut turn), &forms, [72, 48], 0.4, 1e-2, 4.0);
+}
+
+/// Things of the second form in a yard look like those of the first. `part`: how many pixels there are, beside those of the block's.
+/// `near`: how much farther one may be than the other. `loose`: how many times more than the block's may differ.
+fn look_alike(stage: &Stage, forms: &[Arc<Form>; 2], size: [u32; 2], part: f32, near: f32, loose: f32) {
+    let (mut subject, view) = trials::yard();
+    let pixels = |many: f32| (part * many) as usize;
     let look_of = |change: &dyn Fn(&mut Principled)| {
         let mut p = Principled::default();
         change(&mut p);
@@ -1034,15 +1054,15 @@ fn a_block_of_triangles_looks_like_the_block() {
     // Light goes in on one side and out on another, and a shadow goes through what has holes until it comes to something solid. Right at the
     // edge of a recipe a ray is as wide as its pixel, so there it can miss the second face: that many pixels, and so much of the light, differ
     let looks = [
-        ("plain", None, 0.35, 300, 1e-3),
+        ("plain", None, 0.35, 300.0, 1e-3),
         (
             "glass",
             Some(look_of(&|p| p.transmission_weight = 1.0)),
             0.35,
-            1500,
+            1500.0,
             1e-2,
         ),
-        ("holes", Some(look_of(&|p| p.alpha = 0.3)), 0.8, 700, 1e-2),
+        ("holes", Some(look_of(&|p| p.alpha = 0.3)), 0.8, 700.0, 1e-2),
     ];
     let mut tracers = [false, true].map(|own_walk| stage.tracer(Limits { own_walk, ..SMALL }));
     for (name, material, dark, at_edges, much) in looks {
@@ -1052,7 +1072,7 @@ fn a_block_of_triangles_looks_like_the_block() {
         let mut by_hardware: Option<Vec<[f32; 3]>> = None;
         for tracer in &mut tracers {
             let mut pictures = vec![];
-            for form in &forms {
+            for form in forms {
                 subject.forms[1] = form.clone();
                 tracer.begin(&subject, false, &view, size, quality(16), None).unwrap();
                 pictures.push((light(tracer), tracer.given().unwrap()));
@@ -1068,7 +1088,7 @@ fn a_block_of_triangles_looks_like_the_block() {
             };
             let off = many_differ(light);
             let elsewhere =
-                |(a, b): &(&Given, &Given)| a.thing != b.thing || (a.depth - b.depth).abs() > 1e-3 * a.depth;
+                |(a, b): &(&Given, &Given)| a.thing != b.thing || (a.depth - b.depth).abs() > near * a.depth;
             let moved = given.iter().zip(other_given).filter(elsewhere).count();
             let shade = light.iter().filter(|l| l[1] < dark).count();
             let all = |l: &[[f32; 3]]| l.iter().map(|l| l[1]).sum::<f32>();
@@ -1077,7 +1097,10 @@ fn a_block_of_triangles_looks_like_the_block() {
                 "{name}: {off} pixels have other light, {more} more in all, {moved} show something else, {shade} are in shade"
             );
             assert!(
-                off < at_edges && more.abs() < much && moved < 10 && shade > 100,
+                off < pixels(loose * at_edges)
+                    && more.abs() < loose * much
+                    && moved < (10.0 * loose) as usize
+                    && shade > pixels(100.0),
                 "{name}"
             );
             // and it is the same however triangles are found
