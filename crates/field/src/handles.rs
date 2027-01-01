@@ -944,12 +944,17 @@ impl<'a> Finder<'a> {
             }
             let next = turns.iter().skip(1).copied().chain([turns[0] + std::f64::consts::TAU]);
             // sides in one plane leave slits between them, where the middle still lies in both borders
-            let mut sectors = turns.iter().zip(next).filter(|(a, b)| b - **a > 1e-3);
-            let out = sectors.find_map(|(a, b)| {
-                let middle = 0.5 * (a + b);
-                let to = add(scale(x, middle.cos()), scale(y, middle.sin()));
+            let sectors = turns.iter().zip(next).filter(|(a, b)| b - **a > 1e-3);
+            let fine = self.fine;
+            let mut looks = sectors.flat_map(|(a, b)| {
                 // farther out in a narrow one, to stay clear of its borders
-                let far = self.fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                let far = fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                // right in the middle of a mirror neither half says that it is there
+                let some = if b - a > 0.1 { &[0.5, 0.25, 0.75][..] } else { &[0.5] };
+                some.iter().map(move |on| (a + on * (b - a), far))
+            });
+            let out = looks.find_map(|(turn, far)| {
+                let to = add(scale(x, turn.cos()), scale(y, turn.sin()));
                 self.surface(s, *n, add(p, scale(to, far)))
             });
             if let Some(out) = out {
