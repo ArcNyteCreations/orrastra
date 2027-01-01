@@ -698,6 +698,22 @@ impl Scene {
         up.take(self.collections.len())
     }
 
+    /// The objects in a collection and in those inside it, hidden ones too. Goes through all objects.
+    pub fn members(&self, collection: &str) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+        let is_in = |id: &str| self.collection_line(id).any(|(id, _)| **id == *collection);
+        let all: BTreeSet<&str> = match collection {
+            "" => BTreeSet::new(),
+            _ => self
+                .collections
+                .iter()
+                .map(|(id, _)| &**id)
+                .filter(|id| is_in(id))
+                .collect(),
+        };
+        let objects = (!all.is_empty()).then(|| self.objects.iter()).into_iter().flatten();
+        objects.filter(move |(_, object)| object.collections().any(|c| all.contains(c)))
+    }
+
     /// Whether an object is seen in the "view" or a "render", or "selectable": its own switches, and one of its collections at
     /// least has to let it.
     pub fn shows(&self, object: &Object, what: &str) -> bool {

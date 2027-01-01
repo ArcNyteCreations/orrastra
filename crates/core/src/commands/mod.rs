@@ -46,6 +46,7 @@ mod settings;
 pub(crate) mod simulations;
 mod step_list;
 mod steps;
+mod tied;
 mod tools;
 mod towards;
 mod view;
@@ -677,6 +678,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         nodes::list(),
         step_list::list(),
         steps::list(),
+        tied::list(),
         cut::list(),
         pull::list(),
         frames::list(),

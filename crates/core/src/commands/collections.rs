@@ -244,7 +244,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "remove group dissolve",
-            inputs: vec![collections()],
+            inputs: vec![collections(), new()],
             refuses: COLLECTION,
             long: true,
             ..plain(
@@ -260,7 +260,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "remove erase group contents",
-            inputs: vec![collections()],
+            inputs: vec![collections(), new()],
             refuses: COLLECTION,
             long: true,
             ..plain(
@@ -596,6 +596,7 @@ fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
 
 fn delete(edit: &mut Edit, all: &[Name]) -> Result<()> {
     let gone: HashSet<&Name> = all.iter().collect();
+    super::tied::each_apart(edit, |c| gone.contains(c))?;
     // the nearest one around each that stays
     let around = |id: &str| -> Option<Name> {
         let mut line = edit.state.scene.collection_line(id);

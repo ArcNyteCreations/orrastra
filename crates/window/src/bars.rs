@@ -238,7 +238,7 @@ const PIES: [(Pie, [&str; 8]); 5] = [
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
     &["duplicate", "duplicate_linked", "mirror_across", "rename", "delete"],
-    &["join", "cut"],
+    &["join", "cut", "join_with", "cut_with", "slice_with"],
     &[
         "origin_here",
         "toggle_only_origins",

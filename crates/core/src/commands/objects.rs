@@ -41,7 +41,7 @@ pub(super) fn list() -> Vec<Command> {
             keys: &["X", "Delete"],
             at: Where::View,
             words: "remove erase",
-            inputs: vec![objects()],
+            inputs: vec![objects(), new()],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -58,7 +58,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "remove erase children",
-            inputs: vec![objects()],
+            inputs: vec![objects(), new()],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -417,6 +417,7 @@ pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<Ha
         }
         edit.put_object(&copies[old], object);
     }
+    super::tied::among(edit, &copies, &nodes)?;
     Ok(copies)
 }
 
@@ -495,6 +496,7 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
         }
     }
     say_who_followed(edit, &gone);
+    super::tied::let_go(edit, &gone)?;
     for id in all {
         let object = edit.object(id)?;
         edit.remove_object(id);

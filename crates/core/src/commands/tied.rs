@@ -1,0 +1,526 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Cutting, joining and slicing with objects that stay objects: the shape follows when one of them moves or changes. A step says
+//! which object it reads, and from where it is seen.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_scene::{Matrix, Name, Node, Scene, Value, Wire};
+
+use super::nodes::STEP;
+use super::objects::{copy_shape, delete_unused, solid};
+use super::{
+    Args, Command, PICKED, Run, Unseen, Where, collection, find_object, maybe, new, objects, one_of, places, plain,
+    text,
+};
+use crate::{Edit, State};
+
+/// The step whose shape is that of other objects.
+const READER: &str = "object_shape";
+
+pub(super) fn list() -> Vec<Command> {
+    let all = [
+        (
+            "cut_with",
+            "Cut with Objects",
+            "subtract",
+            "boolean difference subtract live cutter collection",
+            "Cut the others out of the active one, picked last. They stay objects: move one, and the cut follows",
+        ),
+        (
+            "join_with",
+            "Join with Objects",
+            "union",
+            "boolean union add live collection",
+            "Join the others to the active one, picked last. They stay objects: move one, and the shape follows",
+        ),
+        (
+            "keep_inside",
+            "Keep What Is Inside Objects",
+            "intersect",
+            "boolean intersect common live cutter collection",
+            "Keep of the active one, picked last, what lies inside the others. They stay objects: move one, and the shape follows",
+        ),
+        (
+            "slice_with",
+            "Slice with Objects",
+            "slice",
+            "boolean split divide apart live cutter collection",
+            "Cut the others out of the active one, picked last, and make what was cut out an object. Move a cutter, and both follow",
+        ),
+    ];
+    let one = |(id, name, mode, words, help): (_, _, &'static str, _, _)| {
+        let mut how = one_of(
+            "mode",
+            "Operation",
+            "What is done with them",
+            &["subtract", "union", "intersect", "slice"],
+        );
+        how.default = mode.into();
+        Command {
+            at: Where::View,
+            words,
+            inputs: vec![
+                objects(),
+                maybe(text(
+                    "collection",
+                    "Collection",
+                    "All solids in it, also what is put into it later. With one object picked: the collection picked in the scene list",
+                )),
+                one_of(
+                    "cutters",
+                    "Show Them",
+                    "Bounds: as boxes, and not in renders. Hidden: not at all. Solid: as they are",
+                    &["bounds", "hidden", "solid"],
+                ),
+                how,
+                new(),
+            ],
+            refuses: |s| match (s.picked.len(), s.collections.is_empty()) {
+                (0, _) => PICKED(s),
+                (1, true) => Some(
+                    "Pick the others first, and last the one to work on. Or that one alone, and a collection in the scene list",
+                ),
+                _ => None,
+            },
+            unseen: Unseen::NotActive,
+            ..plain(id, name, ("Object", 4), help, Run::Change(tie))
+        }
+    };
+    let more = [
+        Command {
+            words: "boolean swap turn around switch roles",
+            inputs: vec![objects(), new()],
+            refuses: PICKED,
+            ..plain(
+                "swap_cutter",
+                "Swap with Its Cutter",
+                ("Object", 4),
+                "What the active one is cut with is cut with it instead, where that is its last step",
+                Run::Change(swap),
+            )
+        },
+        Command {
+            words: "boolean apply bake make permanent loose independent",
+            inputs: vec![objects(), new()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "untie",
+                "Stop Following Cutters",
+                ("Object", 4),
+                "Keep the shape as it is, and go on apart from the objects it was cut or joined with",
+                Run::Change(|e, a| {
+                    let mut many = 0;
+                    for id in a.objects(&e.state)? {
+                        let node = e.object(&id)?.node().cloned();
+                        let steps = node.map(|n| e.state.scene.steps(&n, usize::MAX)).unwrap_or_default();
+                        for step in steps {
+                            if is_reader(&e.state.scene, &step) {
+                                loosen(e, &step)?;
+                                many += 1;
+                            }
+                        }
+                    }
+                    ensure!(many > 0, "Nothing of this follows other objects");
+                    Ok(())
+                }),
+            )
+        },
+    ];
+    all.into_iter().map(one).chain(more).collect()
+}
+
+fn is_reader(scene: &Scene, node: &str) -> bool {
+    scene.nodes().get(node).is_some_and(|n| *n.kind == *READER)
+}
+
+fn word<'a>(scene: &'a Scene, node: &str, setting: &str) -> &'a str {
+    let value = scene.nodes().get(node).and_then(|n| n.setting(setting));
+    value.and_then(Value::text).unwrap_or_default()
+}
+
+/// The objects a step reads, but for the one it is seen from.
+fn read_by(scene: &Scene, reader: &str) -> Vec<Name> {
+    let (one, from) = (word(scene, reader, "object"), word(scene, reader, "from"));
+    let one = scene.objects().full(one).map(|(id, _)| id);
+    let members = scene.members(word(scene, reader, "collection")).map(|(id, _)| id);
+    let mut all: Vec<Name> = vec![];
+    for id in one.into_iter().chain(members).filter(|id| ***id != *from) {
+        if !all.contains(id) && scene.objects().get(id).is_some_and(|o| o.node().is_some()) {
+            all.push(id.clone());
+        }
+    }
+    all
+}
+
+/// Whether what a node makes goes back to itself, by wires or by the objects that are read on the way.
+fn goes_round(scene: &Scene, node: &Name) -> bool {
+    let (mut next, mut seen) = (vec![node.clone()], HashSet::new());
+    while let Some(at) = next.pop() {
+        let mut before: Vec<Name> = scene.wires_in(&at).map(|w| w.from.clone()).collect();
+        if is_reader(scene, &at) {
+            let shown = read_by(scene, &at);
+            before.extend(shown.iter().filter_map(|id| scene.objects().get(id)?.node().cloned()));
+        }
+        if before.contains(node) {
+            return true;
+        }
+        next.extend(before.into_iter().filter(|n| seen.insert(n.clone())));
+    }
+    false
+}
+
+/// Names a person or a script wrote into such a step become ids.
+pub(super) fn by_name(edit: &Edit, old: &Node, new: &mut Node) -> Result<()> {
+    if *new.kind != *READER {
+        return Ok(());
+    }
+    for (setting, find) in [
+        ("object", find_object as fn(&State, &Name) -> Result<Name>),
+        ("from", find_object),
+        ("collection", collection),
+    ] {
+        let now = new
+            .setting(setting)
+            .and_then(Value::text)
+            .map(Name::from)
+            .unwrap_or_default();
+        if !now.is_empty() && old.setting(setting) != new.setting(setting) {
+            new.set(setting, Value::Text(find(&edit.state, &now)?));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a step that reads what it is a part of.
+pub(super) fn ends(edit: &Edit, node: &Name) -> Result<()> {
+    let scene = &edit.state.scene;
+    ensure!(
+        !is_reader(scene, node) || !goes_round(scene, node),
+        "What it would read is made with it, so it would go round in a circle"
+    );
+    Ok(())
+}
+
+/// What an object is cut with, in the order of the steps nearest first: objects, and what they are cut with in turn.
+pub(super) fn cutters_of(scene: &Scene, objects: &[Name]) -> Vec<Name> {
+    let mut seen: HashSet<Name> = objects.iter().cloned().collect();
+    let (mut next, mut all) = (objects.to_vec(), vec![]);
+    while let Some(id) = next.pop() {
+        let Some(node) = scene.objects().get(&id).and_then(|o| o.node()) else {
+            continue;
+        };
+        for step in scene.steps(node, usize::MAX).iter().filter(|n| is_reader(scene, n)) {
+            let found = read_by(scene, step).into_iter().filter(|o| seen.insert(o.clone()));
+            let found: Vec<Name> = found.collect();
+            all.extend(found.iter().cloned());
+            next.extend(found);
+        }
+    }
+    all
+}
+
+fn tie(edit: &mut Edit, args: &Args) -> Result<()> {
+    let all = args.objects(&edit.state)?;
+    let active = edit.state.active.clone().filter(|a| all.contains(a));
+    let main = active.or(all.last().cloned());
+    let main = main.ok_or_else(|| anyhow!("Nothing is picked"))?;
+    let others: Vec<Name> = all.iter().filter(|o| **o != main).cloned().collect();
+    let given = Some(args.text("collection")).filter(|c| !c.is_empty()).map(Name::from);
+    let group = given.or_else(|| edit.state.collections.last().filter(|_| others.is_empty()).cloned());
+    if let Some(group) = &group {
+        ensure!(
+            edit.state.scene.members(group).all(|(id, _)| *id != main),
+            "{} is in this collection itself. Take it out first, or pick another collection",
+            edit.label(&main)
+        );
+    }
+    let made = tie_to(edit, &main, &others, group.as_ref(), args.text("mode"))?;
+    for id in &made.read {
+        // it is looked at less from now on, whatever moves it
+        let mut object = edit.bare_object(id)?;
+        match args.text("cutters") {
+            "bounds" => object.set("shown_as", "BOUNDS".into()),
+            "hidden" => object.set("view", false.into()),
+            _ => continue,
+        }
+        object.set("render", false.into());
+        edit.put_bare_object(id, object);
+    }
+    // the others can be moved at once, and what was made follows
+    let moves = !others.is_empty() && args.text("cutters") != "hidden";
+    edit.pick(if moves { others } else { vec![main] });
+    edit.state.nodes = [made.step].into();
+    Ok(())
+}
+
+struct Made {
+    step: Name,
+    read: Vec<Name>,
+}
+
+/// Puts a step on an object that reads others, which stay as they are.
+fn tie_to(edit: &mut Edit, main: &Name, others: &[Name], collection: Option<&Name>, mode: &str) -> Result<Made> {
+    let (shape, out) = solid(edit, main)?;
+    let is_flat = |edit: &Edit, id: &Name| edit.world(id).back().is_none();
+    let flat = |edit: &Edit, id: &Name| {
+        anyhow!(
+            "The scale of {} is zero, so there is nothing to work on",
+            edit.label(id)
+        )
+    };
+    ensure!(!is_flat(edit, main), flat(edit, main));
+    let [x, y] = edit.node(&shape)?.at();
+    let readers = others.iter().map(|o| ("object", o));
+    let readers: Vec<_> = readers.chain(collection.map(|c| ("collection", c))).collect();
+    let mut made = vec![];
+    for (i, (what, of)) in readers.into_iter().enumerate() {
+        let reader = edit.add_node(READER, [x, y + 140.0 * (i + 1) as f64])?;
+        edit.set(&reader, what, Value::Text(of.clone()))?;
+        edit.set(&reader, "from", Value::Text(main.clone()))?;
+        made.push(reader);
+    }
+    let mut read = vec![];
+    for reader in &made {
+        for id in read_by(&edit.state.scene, reader) {
+            solid(edit, &id)?;
+            ensure!(!is_flat(edit, &id), flat(edit, &id));
+            if !read.contains(&id) {
+                read.push(id);
+            }
+        }
+    }
+    ensure!(!read.is_empty(), "There is no other solid in this collection");
+
+    let step = edit.add_node("field_boolean", [x + STEP, y])?;
+    edit.set(&step, "mode", if mode == "slice" { "subtract" } else { mode }.into())?;
+    edit.connect(&shape, &out, &step, "a")?;
+    for reader in &made {
+        edit.connect(reader, "field", &step, "b")?;
+    }
+    let users: Vec<Name> = edit.state.scene.objects_of(&shape).cloned().collect();
+    for user in &users {
+        let mut object = edit.bare_object(user)?;
+        object.set("node", Value::Text(step.clone()));
+        edit.put_bare_object(user, object);
+    }
+    if goes_round(&edit.state.scene, &step) {
+        if let Some(same) = read.iter().find(|id| users.contains(id)) {
+            bail!(
+                "{} and {} share one shape. Give one a shape of its own first, with Object > Make Single User",
+                edit.label(main),
+                edit.label(same)
+            );
+        }
+        bail!(
+            "{} is part of what this would be made with, so it would go round in a circle",
+            edit.label(main)
+        );
+    }
+    if mode == "slice" {
+        for (i, reader) in made.iter().enumerate() {
+            let inside = edit.add_node("field_boolean", [x + STEP, y + 140.0 * (i + 1) as f64])?;
+            edit.set(&inside, "mode", "intersect".into())?;
+            edit.connect(&shape, &out, &inside, "a")?;
+            edit.connect(reader, "field", &inside, "b")?;
+            super::cut::piece_of(edit, main, &inside)?;
+        }
+    }
+    if users.len() > 1 {
+        edit.say(format!(
+            "{} objects share this shape, and all of them changed",
+            users.len()
+        ));
+    }
+    Ok(Made { step, read })
+}
+
+fn swap(edit: &mut Edit, args: &Args) -> Result<()> {
+    let all = args.objects(&edit.state)?;
+    let active = edit.state.active.clone().filter(|a| all.contains(a));
+    let main = active.or(all.last().cloned());
+    let main = main.ok_or_else(|| anyhow!("Nothing is picked"))?;
+    let label = edit.label(&main);
+    let scene = &edit.state.scene;
+    let step = edit.object(&main)?.node().cloned();
+    let step = step.filter(|n| scene.nodes().get(n).is_some_and(|n| *n.kind == *"field_boolean"));
+    let wires = |into: &str| -> Vec<Wire> {
+        let all = step.iter().flat_map(|s| scene.wires_in(s));
+        all.filter(|w| *w.into == *into).map(|w| Wire::clone(w)).collect()
+    };
+    let (a, b) = (wires("a"), wires("b"));
+    let (Some(step), [a], [b]) = (&step, &a[..], &b[..]) else {
+        bail!("The last step of {label} has to be a cut with one other object");
+    };
+    let other = Name::from(word(scene, &b.from, "object"));
+    ensure!(
+        is_reader(scene, &b.from) && scene.objects().get(&other).is_some(),
+        "The last step of {label} has to be a cut with one other object"
+    );
+    ensure!(
+        scene.objects_of(step).count() == 1,
+        "Other objects share the shape of {label}. Give it one of its own first, with Object > Make Single User"
+    );
+    let mode = word(scene, step, "mode").to_owned();
+    let mut object = edit.bare_object(&main)?;
+    object.set("node", Value::Text(a.from.clone()));
+    let mut cutter = edit.bare_object(&other)?;
+    // how each is shown goes along with what it does
+    for what in ["shown_as", "render", "view"] {
+        let (one, two) = (object.all().get(what).cloned(), cutter.all().get(what).cloned());
+        object.set(what, two.unwrap_or(Value::Null));
+        cutter.set(what, one.unwrap_or(Value::Null));
+    }
+    edit.put_bare_object(&main, object);
+    edit.put_bare_object(&other, cutter);
+    delete_unused(edit, step.clone());
+    let made = tie_to(edit, &other, std::slice::from_ref(&main), None, &mode)?;
+    edit.pick(vec![other]);
+    edit.state.nodes = [made.step].into();
+    Ok(())
+}
+
+/// Puts the shapes of the objects a step reads in its place, as they stand now.
+fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
+    let scene = &edit.state.scene;
+    let (read, from) = (read_by(scene, reader), Name::from(word(scene, reader, "from")));
+    let here = match scene.objects().get(&from) {
+        Some(_) => edit.world(&from).back(),
+        None => from.is_empty().then_some(Matrix::NONE),
+    };
+    let mut made = vec![];
+    for id in here.iter().flat_map(|_| &read) {
+        let (here, there) = (here.expect("looked at above"), edit.world(id));
+        if there.back().is_none() {
+            continue;
+        }
+        let (node, out) = solid(edit, id)?;
+        let node = copy_shape(edit, &node, &mut HashMap::new())?;
+        made.push(places::put_shape(edit, &node, &out, &here.of(&there), &edit.label(id))?);
+    }
+    let goes: Vec<Wire> = edit.state.scene.wires_out(reader).map(|w| Wire::clone(w)).collect();
+    for wire in &goes {
+        edit.wires_into(&wire.to, |all| {
+            if let Some(at) = all.iter().position(|w| w == wire) {
+                let new = made
+                    .iter()
+                    .map(|(node, out)| Wire::new(node, out, &wire.to, &wire.into));
+                all.splice(at..=at, new);
+            }
+        });
+    }
+    edit.remove_node(reader);
+    Ok(())
+}
+
+/// Before these objects go: what was seen from one of them gets another place to be seen from, or stays as it is now. What was made
+/// with one goes on without, and that is said.
+pub(super) fn let_go(edit: &mut Edit, gone: &HashSet<&Name>) -> Result<()> {
+    let scene = &edit.state.scene;
+    let is_gone = |id: &str| gone.contains(&Name::from(id));
+    let readers = scene.nodes().iter().filter(|(_, n)| *n.kind == *READER);
+    let readers: Vec<Name> = readers
+        .map(|(id, _)| id.clone())
+        .filter(|id| is_gone(word(scene, id, "from")) || is_gone(word(scene, id, "object")))
+        .collect();
+    let (mut without, mut stays) = (vec![], vec![]);
+    for reader in readers {
+        let scene = &edit.state.scene;
+        let mut users = shown_by(scene, &reader);
+        users.retain(|id| !gone.contains(id));
+        let Some(user) = users.first().cloned() else {
+            continue; // it goes along, or nobody sees it
+        };
+        if is_gone(word(scene, &reader, "object")) {
+            without.push(user.clone());
+        }
+        let from = Name::from(word(scene, &reader, "from"));
+        if gone.contains(&from) {
+            let place = edit.world(&from);
+            match users.iter().find(|id| edit.world(id).same(&place, 1.0)) {
+                Some(other) => edit.set(&reader, "from", Value::Text(other.clone()))?,
+                None => {
+                    loosen(edit, &reader)?;
+                    without.retain(|id| *id != user); // it keeps what it had
+                    stays.push(user);
+                }
+            }
+        }
+    }
+    let who = |edit: &Edit, all: &[Name]| match all.len() {
+        1 => edit.label(&all[0]).to_string(),
+        many => format!("{} and {} more", edit.label(&all[0]), many - 1),
+    };
+    if !without.is_empty() {
+        let who = who(edit, &without);
+        edit.say(format!("{who}: cut or joined with what is deleted, and now without it"));
+    }
+    if !stays.is_empty() {
+        let who = who(edit, &stays);
+        edit.say(format!(
+            "{who}: no longer follows its cutters, as it went by where the deleted one stood. Its shape stays"
+        ));
+    }
+    Ok(())
+}
+
+/// The objects whose shape has this node in it.
+fn shown_by(scene: &Scene, node: &Name) -> Vec<Name> {
+    let (mut next, mut seen, mut all) = (vec![node.clone()], HashSet::new(), vec![]);
+    while let Some(at) = next.pop() {
+        all.extend(scene.objects_of(&at).cloned());
+        let on = scene.wires_out(&at).map(|w| w.to.clone());
+        next.extend(on.filter(|n| seen.insert(n.clone())));
+    }
+    all
+}
+
+/// Copies that were made together with what they are cut with are cut with that copy. One made alone keeps the shape of the original,
+/// and goes on with it.
+pub(super) fn among(edit: &mut Edit, objects: &HashMap<Name, Name>, nodes: &HashMap<Name, Name>) -> Result<()> {
+    for reader in nodes.values() {
+        let scene = &edit.state.scene;
+        if !is_reader(scene, reader) {
+            continue;
+        }
+        let Some(other) = objects.get(word(scene, reader, "object")).cloned() else {
+            continue;
+        };
+        let from = objects.get(word(scene, reader, "from")).cloned();
+        edit.set(reader, "object", Value::Text(other))?;
+        if let Some(from) = from {
+            edit.set(reader, "from", Value::Text(from))?;
+        }
+    }
+    Ok(())
+}
+
+/// Before some collections go, or stay behind: what reads all in one reads each object of it instead.
+pub(super) fn each_apart(edit: &mut Edit, goes: impl Fn(&Name) -> bool) -> Result<()> {
+    let scene = &edit.state.scene;
+    let readers = scene.nodes().iter().filter(|(_, n)| *n.kind == *READER);
+    let readers = readers.map(|(id, _)| id.clone());
+    let of = |id: &Name| Name::from(word(scene, id, "collection"));
+    let readers: Vec<Name> = readers.filter(|id| !of(id).is_empty() && goes(&of(id))).collect();
+    for reader in readers {
+        let scene = &edit.state.scene;
+        let (read, from) = (read_by(scene, &reader), Name::from(word(scene, &reader, "from")));
+        let to: Vec<Wire> = scene.wires_out(&reader).map(|w| Wire::clone(w)).collect();
+        let at = edit.place(&reader);
+        edit.set(&reader, "collection", "".into())?;
+        edit.set(&reader, "object", "".into())?;
+        for (i, other) in read.into_iter().enumerate() {
+            let mut one = reader.clone();
+            if i > 0 {
+                one = edit.add_node(READER, [at[0], at[1] + 140.0 * i as f64])?;
+                edit.set(&one, "from", Value::Text(from.clone()))?;
+                for wire in &to {
+                    edit.connect(&one, &wire.out, &wire.to, &wire.into)?;
+                }
+            }
+            edit.set(&one, "object", Value::Text(other))?;
+        }
+    }
+    Ok(())
+}

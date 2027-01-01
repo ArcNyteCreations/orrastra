@@ -569,6 +569,14 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
                 ),
                 switch("render", "In Renders", "Seen in final renders", true),
                 switch("selectable", "Selectable", "Can be picked in the 3D view", true),
+                one(
+                    "shown_as",
+                    "Show As",
+                    "SOLID: as it is. BOUNDS: only the box around it, in the 3D view, for what is there to cut with. Renders go by In \
+                     Renders",
+                    Kind::Choice(["SOLID", "BOUNDS"].map(Name::from).into()),
+                    "SOLID".into(),
+                ),
                 switch(
                     "snaps",
                     "Snap To",

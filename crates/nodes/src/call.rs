@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{Map, Name, NodeKind, Scene, Time, Value, outside};
+use orrastra_scene::{Map, Matrix as Placing, Name, NodeKind, Scene, Time, Value, outside};
 
 use crate::plan::Seen;
 use crate::values::{identity, taken_apart};
@@ -42,6 +42,8 @@ pub enum Reads {
     Scene(&'static str),
     /// The camera that the scene is rendered with.
     Camera,
+    /// The solids of the objects that its settings `object` and `collection` name, as they stand from the one that `from` names.
+    Objects,
     /// How long the pass of the simulation it is in is, or one frame.
     Step,
     /// The same, and all simulations that feel each other as they were a pass before. That makes the one it is in one of them. It
@@ -101,6 +103,8 @@ pub struct Call<'a> {
     /// The settings that name files, and where those are at this moment.
     pub(crate) files: &'a [(&'static str, String)],
     pub(crate) camera: Option<&'a Seen>,
+    /// Where the objects stand that it reads. What they are made of comes in behind its own inputs, one input each.
+    pub(crate) placed: &'a [Placing],
     /// The scene, when the name of a file comes in by a wire: it says which may be opened.
     pub(crate) names: Option<&'a Scene>,
     pub(crate) upstream: Option<Upstream<'a>>,
@@ -213,6 +217,15 @@ impl Call<'_> {
             all.set(id, size.or_else(|| seen.camera.get(id).cloned()).unwrap_or(Value::Null));
         }
         Ok(Cow::Owned(all))
+    }
+
+    /// The solids of the objects it reads, and where each stands, for a type that says it reads them.
+    pub fn placed(&self) -> impl Iterator<Item = (&Placing, &Arc<Shape>)> {
+        let own = self.kind.inputs.len();
+        self.inputs.iter().filter_map(move |(into, data)| match data {
+            Data::Field(shape) => Some((self.placed.get(into.checked_sub(own)?)?, shape)),
+            _ => None,
+        })
     }
 
     /// The graph before it, for a type that has it worked out itself.

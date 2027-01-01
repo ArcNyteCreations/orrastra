@@ -166,6 +166,9 @@ impl Placed {
 /// The display of an object whose shape is not loaded: the box around that.
 pub const UNLOADED: &str = "UNLOADED";
 
+/// The display of an object that is to be seen as the box around it, [`orrastra_scene::Object::setting`] `shown_as`.
+pub const BOUNDS: &str = "BOUNDS";
+
 /// How far the lines of a camera go, in meters.
 const CAMERA_SIZE: f64 = 0.4;
 
@@ -866,11 +869,17 @@ impl Stand {
         let one = |id: &Name| {
             let (place, origin) = stand.world_and_origin(id).unwrap_or((Matrix::NONE, [0.0; 3]));
             let object = stand.object(id).unwrap_or_default();
-            if let Some(around) = object
+            let shape = shape_node(scene, &object).filter(|_| !renders);
+            let unloaded = object
                 .unloaded()
-                .filter(|_| !renders && shape_node(scene, &object).is_some())
-            {
-                let [low, high] = around.unwrap_or([[-0.5; 3], [0.5; 3]]);
+                .map(|around| (around.unwrap_or([[-0.5; 3], [0.5; 3]]), UNLOADED));
+            // where nobody knows how large it is without working it out, it stays solid
+            let bounds = |node| {
+                let is = object.setting("shown_as").and_then(Value::text) == Some(BOUNDS);
+                let (low, high) = is.then(|| scene.bounds(node)).flatten()?;
+                Some(([low, high], BOUNDS))
+            };
+            if let Some(([low, high], display)) = shape.and_then(|node| unloaded.or_else(|| bounds(node))) {
                 let half = |k: usize| (high[k] - low[k]) / 2.0;
                 let inner = Matrix {
                     turn: std::array::from_fn(|r| std::array::from_fn(|c| if r == c { half(r) } else { 0.0 })),
@@ -879,7 +888,7 @@ impl Stand {
                 return Stand::Empty(Empty {
                     object: id.clone(),
                     frame: place.of(&inner),
-                    display: UNLOADED.into(),
+                    display: display.into(),
                     size: 1.0,
                     selectable: selectable(&object),
                 });
