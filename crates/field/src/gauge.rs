@@ -15,6 +15,7 @@ use anyhow::{Result, ensure};
 use crate::deform::{Deform, Deformed};
 use crate::leaf::Leaf;
 use crate::nurbs::Smooth;
+use crate::outline::straight_line;
 use crate::shape::{Change, Inside, Material, Operation, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot};
 use crate::solid::both;
 use crate::sweep::{Swept, beside, outward};
@@ -496,7 +497,9 @@ impl Gauge {
             ShapeKind::Cage(cage) if cage.is_empty() => self.nothing(),
             ShapeKind::Cage(cage) => leaf(self, Leaf::Cage(cage.clone()), whole, 1.0),
             ShapeKind::HalfSpace { normal, offset } => leaf(self, Leaf::HalfSpace(unit(*normal), *offset), whole, 1.0),
-            ShapeKind::Revolved(points) => leaf(self, Leaf::Revolved(points.clone()), whole, 1.0),
+            ShapeKind::Revolved(points) => {
+                leaf(self, Leaf::Revolved(straight_line(points.iter().copied())), whole, 1.0)
+            }
             ShapeKind::Sweep(sweep) => {
                 let made = Swept::new(sweep);
                 let grows = 1.0 / made.grows;

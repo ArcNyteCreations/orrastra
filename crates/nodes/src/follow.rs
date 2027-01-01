@@ -299,6 +299,11 @@ impl Followed {
 }
 
 impl Footing {
+    /// Whether it is a solid, whose faces and edges have names.
+    pub fn is_solid(&self) -> bool {
+        self.shape.is_some()
+    }
+
     /// Whether no place at all is inside this shape, as far as places a sixteenth of its thinnest side apart can tell. None
     /// when that is not known: not a solid, or one that takes too long to search.
     pub fn is_empty(&self) -> Option<bool> {

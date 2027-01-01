@@ -18,6 +18,16 @@ import cost;
 // What is rendered, and by which camera: set where a program begins.
 public static Subject* scene_there = nullptr;
 public static View* seen_by = nullptr;
+// The camera at a moment of the shutter.
+#ifdef MOVES
+public typealias OneView = View;
+public OneView seen_at(float time) { return view_at(seen_by, time); }
+public View all_of(OneView v) { return v; }
+#else
+public typealias OneView = View*;
+public OneView seen_at(float time) { return seen_by; }
+public View all_of(OneView v) { return *v; }
+#endif
 
 // The place that is asked.
 public struct Here
@@ -148,7 +158,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         break;
     default:
         if (seen_by == nullptr || h.bounce > 0 || (h.history & PASSES) != 0 || !(x[0] > 0.0)) return 0.0;
-        on = on_picture(*seen_by, h.at).xy;
+        on = on_picture(all_of(seen_at(h.time)), h.at).xy;
         rays = 16;
         break;
     }
@@ -177,7 +187,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         }
         else if (which == LIT)
         {
-            Lamp* sun = l.lamps + k;
+            OneLamp sun = lamp_at(l, k, h.time);
             if (x[0] >= 0.0 && sun.number != l.sun_number) continue;
             float2 u = chance_for(h, k, rays);
             u.x = frac(u.x * float(rays)); // each over the whole of its sun
@@ -197,7 +207,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         {
             // the whole width for its outline, which lies inside of it, and half of it for lines that have both sides
             float wide = x[0] * float(seen_by.whole.y) / 1080.0 * (k < 8 ? 1.0 : 0.5), turn = (float(k) + h.pick) * 0.25 * PI;
-            a = camera_ray(*seen_by, 0, on + wide * float2(cos(turn), sin(turn)), 0.5, h.time, share);
+            a = camera_ray(all_of(seen_at(h.time)), 0, on + wide * float2(cos(turn), sin(turn)), 0.5, h.time, share);
             if (share <= 0.0) continue;
         }
         Met met;

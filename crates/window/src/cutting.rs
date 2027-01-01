@@ -90,6 +90,7 @@ struct Start {
     /// From one corner of the box around what it cuts to the other, and how far that goes on below the plane.
     wide: f64,
     deep: f64,
+    round: Option<(V3, f64)>,
     /// It lies across the view, as nothing says where else: then the cut goes through.
     through: bool,
     /// What it snapped to.
@@ -153,8 +154,19 @@ impl Asked {
             let off: f64 = (0..3).map(|i| to[i] * out[i]).sum();
             at = std::array::from_fn(|i| at[i] + to[i] - out[i] * off);
         }
+        let shape = part.shape.shape()?;
+        let now = orrastra_field::stand(shape, &face.handle.of[0], face.rest, face.at).ok()?;
+        let round = orrastra_field::goes_round(shape, &now);
+        let round = round.and_then(|(way, radius)| {
+            let end = part.place.point([0, 1, 2].map(|i| face.at[i] + way[i] * radius.abs()));
+            let to = minus(end, part.place.point(face.at));
+            Some((unit(to)?, long(to) * radius.signum()))
+        });
         let object = found.object;
-        Some(self.begins(at, axes, Some(face), object, on))
+        Some(Start {
+            round,
+            ..self.begins(at, axes, Some(face), object, on)
+        })
     }
 
     /// Where nothing is: on the work plane, else on the plane of the face it was over last, else across the view in front of what is
@@ -212,6 +224,7 @@ impl Asked {
             object,
             wide: long(size),
             deep: dot(minus(at, deepest), out).max(0.0),
+            round: None,
             through: false,
             on,
         }
@@ -598,7 +611,7 @@ impl Inside {
                 "Enter: keep   Escape: leave it   Tab: next number   =: sums   Backspace: delete".into()
             }
             Some(Follows::Drawn { free: false }) => {
-                "Click: next point   First point, Enter: close it   Shift: straight   Ctrl: snap   Backspace: point back   \
+                "Click: next point   First point, Enter: close it   A: arc   Shift: straight   Ctrl: snap   Backspace: point back   \
                  Escape: leave it"
                     .into()
             }
@@ -615,7 +628,7 @@ impl Inside {
                 "Let go: how deep   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
             }
             _ => {
-                const SAYS: [(&str, &str); 9] = [
+                const SAYS: [(&str, &str); 11] = [
                     ("until", "through"),
                     ("gap", "gap"),
                     ("depth", "depth"),
@@ -625,6 +638,8 @@ impl Inside {
                     ("band", "band"),
                     ("lift", "lift"),
                     ("turn", "turn"),
+                    ("taper", "taper"),
+                    ("wedge", "wedge"),
                 ];
                 let mut all = vec!["Click: keep".to_owned()];
                 let tool = drag.tool();
@@ -674,6 +689,7 @@ fn hold(start: &Start) -> Hold {
         axes: start.axes,
         wide: start.wide,
         deep: start.deep,
+        round: start.round,
         through: start.through,
         ..Hold::default()
     }

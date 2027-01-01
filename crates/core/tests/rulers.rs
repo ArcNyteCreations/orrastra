@@ -8,7 +8,9 @@ use orrastra_core::{
     Among, Args, Body, Desk, Edit, Known, LineKind, Reading, ReadingKind, Ruler, Standpoint, State, Tip, TipSpot,
     change, command,
 };
-use orrastra_field::{Bend, Contour, Ends, HandleKind, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
+use orrastra_field::{
+    Bend, Contour, Ends, HandleKind, Lean, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin,
+};
 use orrastra_scene::{Matrix, Scene, V3, Value, minus};
 
 struct Dice(u64);
@@ -153,6 +155,7 @@ impl Block {
                 low: none,
                 high: none,
                 turn: 0.0,
+                lean: Lean::default(),
                 ends: Ends::Edged,
                 wall: 0.0,
                 names: vec![],
@@ -600,6 +603,7 @@ fn round_ends(name: &str, outline: Contour, z: f64, half: f64, tall: f64, round:
         low: ends,
         high: ends,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

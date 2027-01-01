@@ -214,7 +214,7 @@ fn brushes_are_as_they_were_left_after_the_next_start() {
         (&**now.name(), now.size().1, now.mirror),
         ("Grab", 77.0, [true, false, false])
     );
-    let clay = |sculpts: &orrastra_core::Sculpts| {
+    let clay = |sculpts: &orrastra_core::Brushes| {
         let mut all = sculpts.clone();
         all.take("Clay");
         all.brush(false).write()

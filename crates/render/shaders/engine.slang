@@ -44,6 +44,7 @@ public struct Engine
     public uint bounces_most;        // surfaces a path comes to
     public uint seed;
     public uint picture;             // light, one image for all of it
+    public Shutter shutter;
 };
 
 public struct Told

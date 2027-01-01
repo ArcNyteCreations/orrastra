@@ -10,7 +10,7 @@ use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Results;
 use orrastra_render::{Limits, Pane, Tracer};
 use orrastra_scene::{Material, Name, Object, SURFACE, Scene, Wire, matter};
-use orrastra_view::{Parts, Surfaces, Viewer};
+use orrastra_view::{Iris, Parts, Surfaces, Viewer};
 use stage::{made, pixels, seen, shape};
 
 /// Shapes, meshes, lines and dots, their colors, what is picked and under the mouse, the grid, X-ray, stripes, fronts and backs of
@@ -129,7 +129,7 @@ fn what_is_picked_wins_in_the_face_of_another() {
 }
 
 /// By material a shape has the one color of what it is made of, whoever says it: its own material, the node that gives that one's surface, the
-/// shape itself, its faces, or the scene for all. Where a picture or a pattern gives the color it is gray.
+/// shape itself, its faces, a Material Output before it, or the scene for all. Where a picture or a pattern gives the color it is gray.
 #[test]
 fn shapes_have_the_color_of_their_material() {
     let card = Arc::new(Card::open(None).unwrap());
@@ -146,6 +146,9 @@ fn shapes_have_the_color_of_their_material() {
     scene.set_node("mesh", shape("box_mesh", "{}"));
     scene.set_node("faces", shape("attribute_create", says));
     scene.add_wire(Wire::new("mesh", "geometry", "faces", "geometry"));
+    scene.set_node("output", shape("look_output", "{}"));
+    scene.add_wire(Wire::new("faces", "geometry", "output", "geometry"));
+    scene.add_wire(Wire::new("red", "shader", "output", "shader"));
     for (id, of, node) in [
         ("gold", "gold", None),
         ("oak", "oak", None),
@@ -165,11 +168,12 @@ fn shapes_have_the_color_of_their_material() {
         ("box", Some("noded"), [0.8, 0.1, 0.05]),
         ("box", Some("spotted"), [0.62, 0.62, 0.63]),
         ("faces", None, color("gold")),
+        ("output", None, [0.8, 0.1, 0.05]),
     ];
     for (i, (node, material, _)) in wanted.iter().enumerate() {
         let name = format!("t{i}");
         let mut object = Object::new(&name, Some(node));
-        object.set("location", [(i as f64 - 2.5) * 1.6, 0.0, 0.0].into());
+        object.set("location", [(i as f64 - 3.0) * 1.4, 0.0, 0.0].into());
         object.set("material", material.map_or(orrastra_scene::Value::Null, |m| m.into()));
         scene.set_object(&name, object);
     }
@@ -241,4 +245,59 @@ fn objects_have_colors_apart() {
     scene.set_object("thing 3", object);
     let after = made(&desk, &scene, &before).0;
     assert!(after.all.iter().zip(&*before.all).all(|(a, b)| a.color == b.color));
+}
+
+/// Focus Peaking marks a floor where the lens is sharp on it, and neither nearer nor farther.
+#[test]
+fn what_is_sharp_is_marked() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let size = [120, 90];
+    let mut scene = Scene::new();
+    scene.set_node("floor", shape("field_box", r#"{"size": [20, 20, 0.2]}"#));
+    scene.set_object("floor", Object::new("floor", Some("floor")));
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let subject = Arc::new(stage::subject(&desk, &parts, &Scene::new(), &Arc::new(Results::default())).0);
+    for flat in [false, true] {
+        let camera = Camera {
+            target: [0.0, 0.0, 0.1],
+            distance: 6.0,
+            flat,
+            ..Camera::FIRST
+        };
+        let mut rows = |focus: f64| {
+            let mut shown = seen(&parts, &camera);
+            shown.peaking = Some(Iris {
+                radius: 1.0,
+                tall: 1.0,
+                focus,
+                lean: [0.0; 2],
+                blades: 0,
+                turn: 0.0,
+                curved: 0.0,
+            });
+            let mut pane = Pane::new(&card, size).unwrap();
+            let into = Image::new(&card, size, Format::Color).unwrap();
+            tracer.plain(&mut pane, &shown.plainly(&subject), None, &into).unwrap();
+            let dots = into.read(&mut turns).unwrap();
+            let teal = |row: usize| {
+                let p = &dots[(row * 120 + 60) * 4..];
+                p[1] > p[0].saturating_add(40)
+            };
+            (0..90).filter(|row| teal(*row)).collect::<Vec<_>>()
+        };
+        let (near, on, far) = (rows(5.0), rows(6.0), rows(7.0));
+        // the floor goes away from the eye toward the top of the picture
+        assert!(on.contains(&44) && on.len() < 12, "{flat}: {on:?}");
+        assert!(
+            far.iter().all(|r| *r < on[0]) && !far.is_empty(),
+            "{flat}: {far:?} {on:?}"
+        );
+        assert!(
+            near.iter().all(|r| r > on.last().unwrap()) && !near.is_empty(),
+            "{flat}: {near:?} {on:?}"
+        );
+    }
+    assert_eq!(card.mistakes(), 0);
 }

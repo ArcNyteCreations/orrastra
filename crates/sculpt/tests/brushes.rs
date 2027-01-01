@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use orrastra_field::{
-    Bend, Bevel, BevelEnd, BevelStop, Contour, Corner, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape,
+    Bend, Bevel, BevelEnd, BevelStop, Contour, Corner, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape,
     ShapeKind, Wall,
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
@@ -51,6 +51,7 @@ fn block(half: [f64; 2], tall: f64, round: f64) -> Arc<Shape> {
         low: bend,
         high: bend,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
@@ -288,6 +289,7 @@ fn grab_takes_thin_parts_whole_and_old_strokes_as_they_were() {
         low: bend,
         high: bend,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

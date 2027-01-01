@@ -72,6 +72,7 @@ icons![
     "rew",
     "scene_data",
     "sculptmode_hlt",
+    "tpaint_hlt",
     "select_extend",
     "select_subtract",
     "shading_rendered",

@@ -2,7 +2,8 @@
 //! What was cut with last, and the shapes a person keeps to cut with. Both are on this PC, for all scenes. A cutter is written down
 //! as the settings of a cut without its place, in the meters of the world.
 
-use orrastra_scene::{Map, Name, Value};
+use orrastra_field::outline::{LIFTED, LinePoint, bounds};
+use orrastra_scene::{Map, Name, OutlinePoint, Value, write_outline};
 
 use crate::preferences::{Kept, PreferenceChange, Preferences};
 
@@ -23,21 +24,36 @@ pub fn way_of<'a>(mode: &'a str, until: &str, depth: f64) -> &'a str {
     }
 }
 
-/// Points of an outline about the middle of the box around them, and where that was.
-pub(crate) fn about_middle(points: &[Value]) -> (Vec<Value>, [f64; 2]) {
-    let place = |p: &Value| p.outline_point().map(|(p, _)| p);
-    let all: Vec<[f64; 2]> = points.iter().filter_map(place).collect();
-    let end = |k: usize, f: fn(f64, f64) -> f64| all.iter().map(|p| p[k]).reduce(f).unwrap_or(0.0);
-    let middle = [0, 1].map(|k| 0.5 * (end(k, f64::min) + end(k, f64::max)));
-    let moved = |p: &Value| {
-        let less = |(i, x): (usize, &Value)| match (i, x.number()) {
-            (0 | 1, Some(x)) => (x - middle[i]).into(),
-            _ => x.clone(),
-        };
-        p.list()
-            .map_or(p.clone(), |p| Value::List(p.iter().enumerate().map(less).collect()))
+/// The lines of a drawn outline, each a list of points.
+pub(crate) type Lines = Vec<Vec<OutlinePoint>>;
+
+pub(crate) fn read_lines(text: &str) -> Option<Lines> {
+    Value::read(text).ok()?.outline()
+}
+
+/// The same as the shapes take them.
+pub(crate) fn one_line(lines: &Lines) -> Vec<LinePoint> {
+    let point = |p: &OutlinePoint| [p.at[0], p.at[1], p.bend];
+    if let [one] = &lines[..] {
+        return one.iter().map(point).collect();
+    }
+    let closed = |line: &Vec<OutlinePoint>| {
+        let first = line.first().map(|p| [p.at[0], p.at[1], LIFTED]);
+        line.iter().map(point).chain(first).collect::<Vec<_>>()
     };
-    (points.iter().map(moved).collect(), middle)
+    lines.iter().flat_map(closed).collect()
+}
+
+/// An outline about the middle of the box around it, and where that was.
+pub(crate) fn about_middle(mut lines: Lines) -> (Lines, [f64; 2]) {
+    let [low, high] = bounds(&one_line(&lines));
+    let middle = [0, 1].map(|k| 0.5 * (low[k] + high[k]));
+    if middle.iter().all(|x| x.is_finite()) {
+        let all = lines.iter_mut().flatten();
+        all.for_each(|p| p.at = [p.at[0] - middle[0], p.at[1] - middle[1]]);
+        return (lines, middle);
+    }
+    (lines, [0.0; 2])
 }
 
 /// What to keep of the inputs of `draw_cut`, or of the settings of a cut whose object is `scale` times as big.
@@ -77,17 +93,10 @@ pub fn cutter_of(settings: &Map, scale: f64) -> Map {
         };
         all.set("size", size.map(|x| x * scale).into());
     }
-    if let Some(points) = Value::read(text("points")).ok().as_ref().and_then(Value::list) {
-        let one = |p: &Value| {
-            let far = |(i, x): (usize, &Value)| match x.number().filter(|_| i < 2) {
-                Some(x) => (x * scale).into(),
-                None => x.clone(),
-            };
-            Value::List(p.list().unwrap_or_default().iter().enumerate().map(far).collect())
-        };
-        let (points, _) = about_middle(points);
-        let points = Value::List(points.iter().map(one).collect());
-        all.set("points", points.write_short().as_str().into());
+    if let Some(lines) = read_lines(text("points")) {
+        let (mut lines, _) = about_middle(lines);
+        lines.iter_mut().flatten().for_each(|p| p.at = p.at.map(|x| x * scale));
+        all.set("points", write_outline(&lines).write_short().as_str().into());
     }
     if *all.text("until").map_or("", |t| t) == *"face" {
         all.set("until", "depth".into()); // that face is another part's

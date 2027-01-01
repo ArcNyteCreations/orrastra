@@ -544,6 +544,13 @@ impl Plan {
         let mut all = self.wired(name);
         let node = self.within.scene().nodes().get(name);
         let code = node.and_then(|n| self.codes.get(&*n.kind));
+        if let Some(kind) = node.and_then(|n| self.within.scene().kind(n)) {
+            let reads = code.map_or(&[][..], |code| code.reads);
+            all.retain(|(into, ..)| {
+                let input = kind.inputs.get(*into);
+                !input.is_some_and(|i| reads.iter().any(|r| matches!(r, Reads::Not(id) if **id == *i.id)))
+            });
+        }
         if let Some(node) = node.filter(|n| !n.muted() && !given)
             && code.is_some_and(|code| code.reads.contains(&Reads::Camera))
             && let Some(camera) = camera::in_use(self.within.scene(), self.time_at(at).frame)
@@ -919,6 +926,7 @@ impl Plan {
                 | Reads::Model(_)
                 | Reads::Picture(_)
                 | Reads::Scene(_)
+                | Reads::Not(_)
                 | Reads::Camera
                 | Reads::Objects
                 | Reads::Step

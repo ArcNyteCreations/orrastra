@@ -9,6 +9,7 @@ use std::sync::mpsc::Receiver;
 
 use orrastra_core::{Ask, Command, Editor, SHAPE, StepRow, Steps, command, is_off, layers_stay};
 use orrastra_field::Kinds;
+use orrastra_nodes::Wrong;
 use orrastra_scene::{Kind, Name, Node, Scene, Units, Value};
 use orrastra_ui::accesskit::{Action, Role, Toggled};
 use orrastra_ui::{Button, Face, Id, Rect, TextField, Touch, Typed, Ui, rect, theme as t};
@@ -21,6 +22,7 @@ use crate::{Inside, Worked, names, version_of};
 
 const LIST: &str = "step list";
 const MENU: &str = "step menu";
+const LOST: &str = "What it hung on is gone. Pick a face with the Shape tool, then Attach Again";
 const INWARD: f32 = 14.0; // how far a row is moved in for what it goes into
 
 /// Rows that are dragged: they come after `after` when let go of, or can't, and why. Layers go over, under or inside it.
@@ -96,7 +98,14 @@ impl Inside {
             };
             known &= worked.is_done(version);
             is_step |= self.now.nodes.last().is_some_and(|n| worked.get().has(n));
-            let steps = move |_: &Steps, _: &Arc<_>| Ok(last.map_or_else(Steps::default, |last| how(&scene, &last)));
+            let time = self.desk.time(&scene);
+            let steps = move |_: &Steps, _: &Arc<_>| {
+                let mut all = last.map_or_else(Steps::default, |last| how(&scene, &last));
+                if editor == Editor::Steps {
+                    all.find_lost(&scene, time);
+                }
+                Ok(all)
+            };
             worked.keep_up(&self.desk, "Step list", version, steps);
         }
         // until it is known the settings stay as they are
@@ -215,7 +224,7 @@ impl Inside {
                 let last = ((seen.bottom() - top) / t::ROW).max(0.0) as usize + 1;
                 for (i, row) in rows.iter().enumerate().take(last).skip(first) {
                     let r = rect(rest.x + 4.0, top + i as f32 * t::ROW, rest.w - 14.0, t::ROW);
-                    self.step_row(ui, r, row, &rows);
+                    self.step_row(ui, r, row, &rows, made.lost.contains(&row.id));
                 }
                 self.carry_steps(ui, rest, top, &rows, &made);
             });
@@ -232,7 +241,13 @@ impl Inside {
             ],
             false => [
                 &["rename_nodes", "mute_nodes"],
-                &["duplicate_steps", "copy_steps", "pattern", "bring_back_copies"],
+                &[
+                    "duplicate_steps",
+                    "copy_steps",
+                    "attach_step",
+                    "pattern",
+                    "bring_back_copies",
+                ],
                 &["comment_nodes"],
                 &["delete_steps"],
             ],
@@ -412,12 +427,13 @@ impl Inside {
         ui.again(0.0);
     }
 
-    fn step_row(&mut self, ui: &mut Ui, r: Rect, row: &StepRow, rows: &[StepRow]) {
+    fn step_row(&mut self, ui: &mut Ui, r: Rect, row: &StepRow, rows: &[StepRow], lost: bool) {
         let scene = self.now.scene.clone();
         let Some(node) = scene.nodes().get(&row.id) else { return };
         let me = Id::of(("step", &*row.id));
         let told = self.told.get();
-        let wrong = told.wrong.get(&row.id);
+        let gone = (Wrong::Failed(LOST.into()), LOST.into());
+        let wrong = told.wrong.get(&row.id).or(lost.then_some(&gone));
         let on = self.nodes_picked.contains(&row.id);
         let is_muted = is_off(node);
         let label: Name = scene.title(&row.id).into();
@@ -478,7 +494,9 @@ impl Inside {
             n.set_selected(on);
             n.set_level(row.depth + 1);
             n.set_value(&*about);
-            if self.steps.went.as_ref() == Some(&row.id) {
+            if lost {
+                n.set_description(LOST);
+            } else if self.steps.went.as_ref() == Some(&row.id) {
                 n.set_description("It made what was clicked on in the view");
             }
             if row.holds {
