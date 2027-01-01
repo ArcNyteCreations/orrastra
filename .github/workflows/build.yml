@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       code: ${{ steps.look.outputs.code }}
-      shaders: ${{ steps.shaders.outputs.cache-primary-key }}
+      shaders: ${{ steps.sum.outputs.shaders }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -55,6 +55,8 @@ jobs:
             done < <(git diff --name-only --no-renames HEAD^1 HEAD)
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+      - id: sum
+        run: echo "shaders=shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: shaders
         if: steps.look.outputs.code == 'true'
@@ -62,7 +64,7 @@ jobs:
           path: |  # the first is how crates/slang knows the folder
             target/CACHEDIR.TAG
             target/shaders
-          key: shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}
+          key: ${{ steps.sum.outputs.shaders }}
           restore-keys: shaders-
           enableCrossOsArchive: true
       - name: Make the programs for the card
