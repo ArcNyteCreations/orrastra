@@ -275,7 +275,7 @@ impl NodeCard {
             }
         }
         let mut rows: Vec<CardRow> = kind.iter().flat_map(|k| rows(id, &k.settings, None)).collect();
-        rows.retain(|row| node.reads(&row.setting.id));
+        rows.retain(|row| scene.reads(node, &row.setting.id));
         let (open, more) = (is("open"), rows.len().saturating_sub(SHOWN));
         if more > 0 && !open {
             rows.truncate(SHOWN);
@@ -338,7 +338,7 @@ fn rows<'a>(
     settings: impl IntoIterator<Item = &'static Setting> + 'a,
     label: Option<&'a Name>,
 ) -> impl Iterator<Item = CardRow> + 'a {
-    let shown = settings.into_iter().filter(|s| !matches!(s.kind, Kind::Made));
+    let shown = settings.into_iter().filter(|s| s.is_shown());
     shown.flat_map(move |setting| {
         let parts = match setting.kind {
             Kind::Numbers(_) if setting.wide() != 3 => (0..setting.wide()).map(Some).collect(),

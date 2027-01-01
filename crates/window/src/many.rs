@@ -380,9 +380,6 @@ impl Inside {
     /// The keys that pick objects do it with parts while the Shape tool is in the hand, and 1, 2 and 3 turn what is picked into
     /// points, edges or faces.
     pub(crate) fn part_keys(&mut self, ui: &mut Ui) {
-        if self.now.picked.is_empty() {
-            return;
-        }
         let word = match self.look.only {
             Some(HandleKind::Point) => "POINT",
             Some(HandleKind::Edge) => "EDGE",
@@ -394,6 +391,9 @@ impl Inside {
             let Some((of, own)) = command(of).zip(command(id)) else {
                 continue;
             };
+            if self.now.picked.is_empty() && id != "bevel" {
+                continue;
+            }
             if !chosen.keys(of).iter().any(|k| !k.is_empty() && ui.key(k)) {
                 continue;
             }
@@ -404,6 +404,8 @@ impl Inside {
             self.picking.deep = None; // the next click begins in front again
             if let Some(why) = (own.refuses)(&self.now) {
                 self.desk.note(why);
+            } else if own.id == "bevel" {
+                self.bevel_picked(ui);
             } else if own.id == "select_parts" {
                 self.pick_parts(vec![], "new");
             } else if own.inputs.iter().any(|i| *i.id == *"kind") {

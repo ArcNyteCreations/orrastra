@@ -191,9 +191,9 @@ fn held(parent: &Matrix, object: &Object) -> Matrix {
     taken(parent, object).of(&kept(object))
 }
 
-/// It goes along with a point or a joint of its parent. Those are not worked out yet.
+/// It goes along with a point of a mesh or a joint of its parent. Those are not worked out yet.
 pub(crate) fn on_a_part(object: &Object) -> bool {
-    object.all().text("parent_type").is_some_and(|t| &**t != "OBJECT")
+    object.all().text("parent_type").is_some_and(|t| &**t != "OBJECT") && object.followed_part().is_none()
 }
 
 /// What to keep so that an object is held by `parent` just as `before`. None when what it takes from the parent is flat.
@@ -207,6 +207,8 @@ pub struct Moment {
     pub time: Time,
     /// An object with every setting as it is then.
     pub object: for<'a> fn(&'a Scene, &str, &'a Object, Time) -> Cow<'a, Object>,
+    /// Where a part is, in the space of the shape that a node gives, for what goes along with it. None when it is gone.
+    pub part: fn(&Scene, &Name, &Value, Time) -> Option<Matrix>,
     /// The same for a node.
     pub node: for<'a> fn(&'a Scene, &str, &'a Node, Time) -> Cow<'a, Node>,
 }
@@ -529,10 +531,37 @@ impl<'a> Places<'a> {
             return Matrix::NONE;
         }
         match self.by(one, parent) {
-            Some(parent) => held(&self.stands[&(at.to_bits(), parent)].leads, &stage),
+            Some(parent) => held(&self.led_by(at, parent, &stage), &stage),
             None if self.scene.objects().get(parent).is_some() => kept(&stage),
             None => held_by_none(&stage),
         }
+    }
+
+    /// What a parent is for one of its children: where its origin stands and what moves its shape, or a part of that shape.
+    fn led_by(&mut self, at: f64, parent: &'a str, child: &Object) -> Matrix {
+        let stand = self.stands[&(at.to_bits(), parent)];
+        let Some(part) = child.followed_part() else {
+            return stand.leads;
+        };
+        let object = self.object_at(at, parent);
+        let last = part.get("frame").and_then(Matrix::read).unwrap_or(Matrix::NONE);
+        let moves = part.get("moves") == Some(&Value::Bool(true));
+        let node = object.node().filter(|_| moves);
+        let now = node.and_then(|node| {
+            let part = Value::Map(part.clone());
+            (self.moment.part)(self.scene, node, &part, self.moment.time.at(at))
+        });
+        let shape = stand.frame.of(&object.transform().from_shape());
+        shape.of(&now.unwrap_or(last))
+    }
+
+    /// The same for a child that is not in the scene like this yet.
+    pub fn leads_child(&mut self, child: &Object) -> Option<Matrix> {
+        let (parent, _) = self.scene.objects().full(child.parent()?)?;
+        let at = self.moment.time.frame;
+        let stand = self.stand(parent)?;
+        self.stands.insert((at.to_bits(), &**parent), stand);
+        Some(self.led_by(at, parent, child))
     }
 
     /// What `held` becomes by the first so many constraints.

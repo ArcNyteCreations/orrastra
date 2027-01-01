@@ -188,7 +188,7 @@ impl Lamp {
 
 /// All lamps that give light, as the card has them.
 pub(crate) struct Lamps {
-    /// Suns come first.
+    /// Suns come first, the strongest before all.
     pub all: Vec<LampOnCard>,
     pub suns: u32,
     pub tree: Vec<Branch>,
@@ -200,10 +200,13 @@ impl Lamps {
             let numbered = lamps.iter().zip(0..);
             numbered.filter(move |(lamp, _)| lamp.is_sun() == sun)
         });
-        let (mut all, shines): (Vec<_>, Vec<_>) = suns_first
+        let mut made: Vec<_> = suns_first
             .filter_map(|(lamp, number)| lamp.on_card(middle, number))
-            .unzip();
-        let suns = all.iter().filter(|l| l.kind == SUN).count();
+            .collect();
+        let strong = |l: &LampOnCard| l.light.iter().sum::<f32>() * l.half_x * (2.0 - l.half_x);
+        let suns = made.iter().filter(|(l, _)| l.kind == SUN).count();
+        made[..suns].sort_by(|(a, _), (b, _)| strong(b).total_cmp(&strong(a)));
+        let (mut all, shines): (Vec<_>, Vec<_>) = made.into_iter().unzip();
         let tree = Tree::new(&shines, suns);
         for (lamp, trail) in all.iter_mut().zip(tree.trails) {
             lamp.trail = trail;
@@ -217,9 +220,6 @@ impl Lamps {
 
     /// For the first look, which has only that one.
     pub fn strongest_sun(&self) -> Option<&LampOnCard> {
-        let strong = |l: &&LampOnCard| l.light.iter().sum::<f32>() * l.half_x * (2.0 - l.half_x);
-        self.all[..self.suns as usize]
-            .iter()
-            .max_by(|a, b| strong(a).total_cmp(&strong(b)))
+        self.all[..self.suns as usize].first()
     }
 }

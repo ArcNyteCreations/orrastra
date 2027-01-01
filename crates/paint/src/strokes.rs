@@ -13,7 +13,11 @@ use crate::old::{self, Path};
 
 /// All strokes of a layer, the first laid first. A copy costs nothing.
 #[derive(Clone)]
-pub struct Strokes(Arc<[Arc<Laid>]>);
+pub struct Strokes {
+    all: Arc<[Arc<Laid>]>,
+    /// For each what it hangs on, as the layer has it. Whoever knows shapes can read it. Empty when none does.
+    on: Arc<[Option<Value>]>,
+}
 
 /// By the text of a stroke, where that lies in memory, and the detail.
 type Known = HashMap<(usize, u64), (Name, Weak<Laid>)>;
@@ -26,11 +30,11 @@ static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
 
 impl Strokes {
     /// From a map with a text for each, in the order they were laid, or the one text that the old app had for all. `detail`: 1 is as
-    /// fine as each brush needs, 2 twice as fine.
-    pub fn read(value: &Value, detail: f64) -> Result<Strokes> {
+    /// fine as each brush needs, 2 twice as fine. `on` has what they hang on, by the same names.
+    pub fn read(value: &Value, on: &Value, detail: f64) -> Result<Strokes> {
         let Some(all) = value.map() else {
             let Some(text) = value.text() else {
-                return Ok(Strokes([].into()));
+                return Ok(Strokes::of([].into()));
             };
             return Strokes::made(text, detail, || old::strokes(text));
         };
@@ -55,7 +59,22 @@ impl Strokes {
             *held = Arc::downgrade(&laid);
             Ok(laid)
         };
-        Ok(Strokes(all.iter().map(one).collect::<Result<_>>()?))
+        let laid = Strokes::of(all.iter().map(one).collect::<Result<_>>()?);
+        let on = match on.map().filter(|on| on.iter().next().is_some()) {
+            None => laid.on.clone(),
+            Some(on) => {
+                let on: HashMap<&Name, &Value> = on.iter().collect();
+                all.iter().map(|(id, _)| on.get(id).copied().cloned()).collect()
+            }
+        };
+        Ok(Strokes { on, ..laid })
+    }
+
+    fn of(all: Arc<[Arc<Laid>]>) -> Strokes {
+        Strokes {
+            all,
+            on: Arc::default(),
+        }
     }
 
     /// What a path lays.
@@ -70,7 +89,7 @@ impl Strokes {
         let made = || MADE.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (*blake3::hash(told.as_bytes()).as_bytes(), detail.to_bits());
         if let Some(all) = made().get(&key).and_then(Weak::upgrade) {
-            return Ok(Strokes(all));
+            return Ok(Strokes::of(all));
         }
         let all = strokes()?
             .iter()
@@ -79,21 +98,34 @@ impl Strokes {
         let mut made = made();
         made.retain(|_, all| all.strong_count() > 0);
         made.insert(key, Arc::downgrade(&all));
-        Ok(Strokes(all))
+        Ok(Strokes::of(all))
     }
 
     pub fn all(&self) -> &[Arc<Laid>] {
-        &self.0
+        &self.all
+    }
+
+    /// What one of them hangs on, as the layer has it.
+    pub fn on(&self, stroke: usize) -> Option<&Value> {
+        self.on.get(stroke)?.as_ref()
     }
 
     /// What they paint: places in [`CHANNELS`].
     pub fn channels(&self) -> Vec<usize> {
-        let paints = |c: &usize| self.0.iter().any(|s| !s.erases && s.paints.iter().any(|p| p.0 == *c));
+        let paints = |c: &usize| self.all.iter().any(|s| !s.erases && s.paints.iter().any(|p| p.0 == *c));
         (0..CHANNELS.len()).filter(paints).collect()
     }
 
     /// Whether they are the very same strokes, and not others that do the same.
     pub fn is(&self, other: &Strokes) -> bool {
-        self.0.len() == other.0.len() && self.0.iter().zip(other.0.iter()).all(|(a, b)| Arc::ptr_eq(a, b))
+        // a list that is the same one in memory is soon told
+        let on = |a: &Option<Value>, b: &Option<Value>| match (a, b) {
+            (Some(Value::List(a)), Some(Value::List(b))) => Arc::ptr_eq(a, b) || a == b,
+            (a, b) => a == b,
+        };
+        self.all.len() == other.all.len()
+            && self.all.iter().zip(other.all.iter()).all(|(a, b)| Arc::ptr_eq(a, b))
+            && self.on.len() == other.on.len()
+            && self.on.iter().zip(other.on.iter()).all(|(a, b)| on(a, b))
     }
 }

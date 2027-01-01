@@ -458,3 +458,26 @@ fn the_addon_in_the_docs_works() {
     until(&desk, "a row", |d| d.now().scene.objects().len() == 3);
     desk.close();
 }
+
+/// Otherwise the next start calls the page not saved, and its next Save finds a file "changed by another program".
+#[test]
+fn a_script_saved_right_before_closing_is_saved_at_the_next_start() {
+    let home = Home::new("saved");
+    let desk = home.open(Start::default());
+    let file = home.0.join("tool.py");
+    fs::write(&file, "one\n").unwrap();
+    desk.run("open_script", [("path", (&*file.to_string_lossy()).into())]);
+    until(&desk, "the script", |d| {
+        d.scripts().active().is_some_and(|p| &*p.text == "one\n")
+    });
+    let page = desk.scripts().active().unwrap();
+    desk.scripts().write(page.id, "two\n".into());
+    desk.run("save_script", []);
+    desk.close();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "two\n");
+
+    let again = home.open(Start::default()); // while the closed one is still there
+    let page = again.scripts().active().unwrap();
+    assert_eq!((&*page.text, page.unsaved), ("two\n", false));
+    again.close();
+}

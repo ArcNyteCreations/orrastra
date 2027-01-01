@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
 use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
-use orrastra_scene::{Material, Name, Object, Wire};
+use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
 use orrastra_view::{Parts, Subjects};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
@@ -350,4 +350,104 @@ fn faces_say_what_they_are_made_of() {
         }
         assert_eq!(subject.materials.len(), all.len());
     }
+}
+
+/// Lights of each type over a wide floor, held to what their numbers say. They stand in turned and sized parents, as lights do.
+#[test]
+fn lights_of_a_scene_light_as_their_numbers_say() {
+    use std::f64::consts::PI;
+    let desk = Desk::open(|| {});
+    let with = |lights: &[(&str, &str, &str)]| {
+        let mut scene = scene(
+            shape("box_mesh", r#"{"size": [60, 60, 0.2]}"#),
+            &[r#"{"location": [0, 0, -0.1]}"#],
+        );
+        for (id, settings, place) in lights {
+            scene.set_node(id, shape("light", settings));
+            let mut object = Object::new(id, Some(id));
+            let Value::Map(place) = Value::read(place).unwrap() else {
+                panic!()
+            };
+            place.iter().for_each(|(name, value)| object.set(name, value.clone()));
+            scene.set_object(id, object);
+        }
+        scene
+    };
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
+    let mut seen = |scene: &Scene| {
+        let parts = made(&desk, scene, &Parts::default()).0;
+        let mut subject = stage::subject(&desk, &parts, scene, &desk.engine().results("view")).0;
+        // on something dull and half white it can be worked out by hand
+        subject.materials.fill(orrastra_render::Material::plain([0.5; 3]));
+        subject.sky = [0.0; 3];
+        // straight down at the middle, from so far that a light in between is beside the picture
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let view = View::plain([0.0, 0.0, 1.0], axes, 0.02);
+        let quality = Quality {
+            samples: 256,
+            bounces: 1,
+            ..Default::default()
+        };
+        tracer.begin(&subject, false, &view, [8, 8], quality, None).unwrap();
+        while !tracer.is_finished() {
+            tracer.work().unwrap();
+        }
+        let light = tracer.light().unwrap();
+        let all = light.pixels();
+        // in watts for each square meter
+        let falls = |k: usize| all.iter().map(|p| f64::from(p[k])).sum::<f64>() / all.len() as f64 / 0.5 * PI;
+        [falls(0), falls(1), falls(2)]
+    };
+    assert!(seen(&with(&[]))[0] > 1.0, "a scene without lights stands in the sun");
+    // at 2 m above, in watts for each square meter of the floor right below
+    let round = 4.0 * PI * 4.0;
+    for (name, settings, place, falls) in [
+        (
+            "point",
+            r#"{"kind": "point", "power": 50, "radius": 0.05}"#,
+            r#"{"location": [0, 0, 2]}"#,
+            50.0 / round,
+        ),
+        (
+            "spot",
+            r#"{"kind": "spot", "power": 50, "exposure": 1, "radius": 0.05}"#,
+            r#"{"location": [0, 0, 2], "scale": [3, 3, 3]}"#,
+            100.0 / round,
+        ),
+        (
+            "a spot that looks away",
+            r#"{"kind": "spot", "power": 50, "radius": 0.05}"#,
+            r#"{"location": [0, 0, 2], "rotation": [90, 0, 0]}"#,
+            0.0,
+        ),
+        (
+            "area",
+            r#"{"kind": "area", "power": 20, "size": 0.1}"#,
+            r#"{"location": [0, 0, 2], "scale": [-1, 2, 1]}"#,
+            20.0 / PI / 4.0,
+        ),
+        (
+            "sun",
+            r#"{"kind": "sun", "strength": 2}"#,
+            r#"{"location": [5, 5, -3], "rotation": [60, 0, 20]}"#,
+            1.0,
+        ),
+    ] {
+        let lit = seen(&with(&[(name, settings, place)]));
+        let got = lit[1];
+        println!("{name}: {got:.4}, by hand {falls:.4}");
+        assert!(
+            (got - falls).abs() < 0.04 * falls.max(0.2),
+            "{name}: {got}, by hand {falls}"
+        );
+    }
+    let red = seen(&with(&[("red", r#"{"kind": "sun", "color": [1, 0, 0]}"#, "{}")]));
+    assert!((red[0] - 3.0).abs() < 0.1 && red[1] == 0.0, "{red:?}");
+    // one that is hidden gives no light, and the sun of scenes without lights stays away
+    assert_eq!(
+        seen(&with(&[("sun", r#"{"kind": "sun"}"#, r#"{"viewport": false}"#)])),
+        [0.0; 3]
+    );
+    assert_eq!(tracer.card().mistakes(), 0);
 }

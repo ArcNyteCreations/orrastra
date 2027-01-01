@@ -81,12 +81,29 @@ jobs:
           key: ${{ needs.changes.outputs.shaders }}
           restore-keys: shaders-
           enableCrossOsArchive: true
-      - name: Make the programs for the card
+      # Main can't read the cache of a pull request, but it can take what that left for its own jobs.
+      - name: Take what another run made of the same files
+        id: made
         if: steps.shaders.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.changes.outputs.shaders }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=20" --jq "[.artifacts[]
+            | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)][0].id // empty") || run=
+          if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir made; then
+            mkdir -p target/shaders
+            mv made/* target/shaders/
+            rmdir made
+            echo "Signature: 8a477f597d28d172789f06886806bc55" > target/CACHEDIR.TAG
+            echo "taken=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+      - name: Make the programs for the card
+        if: steps.shaders.outputs.cache-hit != 'true' && steps.made.outputs.taken != 'true'
         run: cargo run --locked -p orrastra-slang --example all
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: shaders  # for the job "windows", which doesn't wait for this one to begin
+          name: ${{ needs.changes.outputs.shaders }}  # for the job "windows", which doesn't wait for this one to begin
           path: target/shaders
           if-no-files-found: error
           overwrite: true  # when the job runs again
@@ -167,6 +184,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.changes.outputs.shaders }}
         run: ci/get-shaders.sh
       - name: Build
         id: build
@@ -200,6 +218,8 @@ jobs:
           cp assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
           cp assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
           cp crates/color/LICENCES.md dist/COLOR_LICENCES.md
+          mkdir -p dist/DENOISER_LICENCE
+          cp crates/denoise/weights/LICENSE crates/denoise/weights/README.md dist/DENOISER_LICENCE/
           # Python for scripts, a process beside the app; its own licence lies in its folder
           curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
           echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
@@ -289,8 +309,11 @@ jobs:
             pack: shapes
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
+          - part: hand  # brushes, pulling and cutting in the view
+            crates: -p orrastra-window --test '[bcd]*'
+            pack: panels
           - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!lrsw]*'
+            crates: -p orrastra-window --test '[!bcdlrsw]*'
           - part: render window  # the engine in a view, renders into a file, and the files of tests that begin with s
             crates: -p orrastra-window --test '[rs]*'
             pack: panels
@@ -322,12 +345,15 @@ jobs:
             pack: files
           - part: core
             crates: -p orrastra-core -p orrastra-field -p orrastra-cutting
+          - part: brushes
+            crates: -p orrastra-sculpt -p orrastra-paint
           - part: others
-            crates: --workspace --exclude orrastra-core --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
+            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
     env:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
-      # then the card counts as lost. They run slower, but the tests as a whole take half the time.
-      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && 'nopt' || '' }}
+      # then the card counts as lost. They run slower, but the tests as a whole take half the time. Not so in "render parts": its
+      # programs are small and run long.
+      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && matrix.part != 'render parts' && 'nopt' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -417,11 +443,13 @@ jobs:
             pack: render
           - part: core
             crates: -p orrastra-core -p orrastra-field -p orrastra-cutting
+          - part: brushes
+            crates: -p orrastra-sculpt -p orrastra-paint
           - part: others
-            crates: --workspace --exclude orrastra-core --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
+            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') && matrix.part != 'render parts' || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

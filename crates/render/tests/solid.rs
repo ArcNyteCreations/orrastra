@@ -339,6 +339,16 @@ fn the_thread_draws_views() {
     let mut turns = Turns::new(&card).unwrap();
     let [is, was] = [&*drawn.image, &into].map(|i| i.read(&mut turns).unwrap());
     assert!(is == was, "it is another picture");
+    // a program that only some views need is kept for the next start too, without any picture that follows light
+    let mut through = wants(0);
+    through.plainly.looks.clear = Some(0.5);
+    let number = renderer.view(3, Some(through));
+    renderer.wait(3, number, long);
+    let began = Instant::now();
+    while !renderer.drawn(3).unwrap().finished || card.has_new_programs() {
+        assert!(began.elapsed() < long, "its programs are not written down");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     renderer.view(3, None);
     assert!(renderer.drawn(3).is_none());
     drop((drawn, lent));

@@ -7,9 +7,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Time;
 use orrastra_scene::{
-    Constraint, Kind, Map, Matrix, Name, Object, Rotation, Scene, Value, constraint_of, object_setting,
+    Constraint, Kind, Map, Matrix, Name, Node, Object, Rotation, Scene, Value, constraint_of, object_setting,
 };
 
+use super::bevels::BEVEL;
 use super::{
     Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
 };
@@ -325,16 +326,9 @@ pub(super) fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name
         fresh.push(old);
     }
     for old in fresh {
-        // what hangs on a face of a step hangs on the copy of that step
-        let mut node = edit.bare_node(&copies[&old])?;
-        let renamed = node.with_ids(copies);
-        let settings = edit.state.scene.kind(&node).into_iter().flat_map(|k| &k.settings);
-        let parts = settings.filter(|s| matches!(s.kind, Kind::Parts));
-        let parts = parts.filter_map(|s| Some((s.id.clone(), renamed.setting(&s.id)?.clone())));
-        for (name, value) in parts.collect::<Vec<_>>() {
-            node.set(&name, value);
+        if let Some(node) = hung_on(&edit.state.scene, &copies[&old], copies) {
+            edit.put_bare_node(&copies[&old], node);
         }
-        edit.put_bare_node(&copies[&old], node);
         let wires: Vec<_> = edit.state.scene.wires_in(&old).cloned().collect();
         for w in wires {
             let from = copies.get(&w.from).unwrap_or(&w.from); // or it is lost
@@ -342,6 +336,44 @@ pub(super) fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name
         }
     }
     Ok(copies[node].clone())
+}
+
+/// A node with what it hangs on faces of these steps on the same faces of their copies. None when it hangs on none of them.
+fn hung_on(scene: &Scene, id: &Name, copies: &HashMap<Name, Name>) -> Option<Node> {
+    let mut node = Node::clone(scene.nodes().get(id)?);
+    let settings = scene.kind(&node).into_iter().flat_map(|k| &k.settings);
+    // the old app wrote its bevels down as text
+    let old_bevels = *node.kind == *BEVEL;
+    let parts: Vec<_> = settings
+        .filter(|s| matches!(s.kind, Kind::Parts) || old_bevels && *s.id == *"edits")
+        .collect();
+    let renamed = (!parts.is_empty()).then(|| node.with_ids(copies))?;
+    let mut any = false;
+    for setting in parts {
+        let new = renamed.setting(&setting.id).cloned();
+        if let Some(new) = new.filter(|new| node.setting(&setting.id) != Some(new)) {
+            node.set(&setting.id, new);
+            any = true;
+        }
+    }
+    any.then_some(node)
+}
+
+/// The shape of an object has copies of these steps now. Where its paint hangs on them, the object gets paint of its own that hangs
+/// on the copies.
+pub(super) fn paint_goes_along(edit: &mut Edit, object: &mut Object, copies: &HashMap<Name, Name>) -> Result<()> {
+    let Some(paint) = object.paint().cloned() else {
+        return Ok(());
+    };
+    let scene = &edit.state.scene;
+    if scene.nodes().get(&paint).is_some() {
+        let layers = scene.steps(&paint, usize::MAX);
+        if layers.iter().any(|layer| hung_on(scene, layer, copies).is_some()) {
+            let new = copy_shape(edit, &paint, &mut copies.clone())?;
+            object.set("paint", Value::Text(new));
+        }
+    }
+    Ok(())
 }
 
 /// What an object says that we know how to copy. The rest comes along as it is, and may still point at the original.
@@ -354,6 +386,8 @@ fn is_known(what: &str) -> bool {
         "slant",
         "parent_inverse",
         "parent_later",
+        "parent_part",
+        "origin_part",
         "locked",
         "constraints",
         "action",
@@ -412,10 +446,25 @@ pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<Ha
             object.set("parent", Value::Text(parent));
         }
         among(&mut object, &copies);
-        if object.all().iter().any(|(what, _)| !is_known(what)) {
+        let goes_by_part = object.followed_part().is_some();
+        if object
+            .all()
+            .iter()
+            .any(|(what, _)| !is_known(what) && !(goes_by_part && **what == *"parent_type"))
+        {
             object.set("copy_of", Value::Text(old.clone()));
         }
         edit.put_object(&copies[old], object);
+    }
+    // a part of a shape that was copied too has the name it has there
+    for old in all {
+        crate::follow::own_copy(edit, &copies[old], &nodes);
+    }
+    // a layer on several of them was copied with the first, before the steps of the others
+    for new in nodes.values() {
+        if let Some(node) = hung_on(&edit.state.scene, new, &nodes) {
+            edit.put_bare_node(new, node);
+        }
     }
     Ok(copies)
 }
@@ -436,8 +485,13 @@ pub(super) fn single(edit: &mut Edit, all: &[Name]) -> Result<usize> {
             }
         }
         if !copies.is_empty() {
+            let had = object.paint().cloned();
+            if shared[1].1.is_none() {
+                paint_goes_along(edit, &mut object, &copies)?;
+            }
             edit.put_object(id, object);
             crate::rulers::own_copy(edit, id, &copies);
+            had.into_iter().for_each(|paint| delete_unused(edit, paint));
             many += 1;
         }
     }
@@ -633,6 +687,10 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
         };
         for child in edit.state.scene.children(other).cloned().collect::<Vec<_>>() {
             let goes = child == main || others.contains(&&child);
+            let follows = edit.object(&child)?.followed_part().is_some();
+            if !goes && follows && parents::apart(edit, &child, &main, "go along with").is_ok() {
+                continue; // it stays on its part, see `go_over`
+            }
             if goes || parents::attach(edit, &child, &main).is_err() {
                 parents::let_go(edit, &child)?;
             }
@@ -643,6 +701,9 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
             let mut copies = HashMap::new();
             let new = copy_shape(edit, &node, &mut copies)?;
             crate::rulers::own_copy(edit, other, &copies);
+            let mut object = edit.object(&main)?;
+            paint_goes_along(edit, &mut object, &copies)?;
+            edit.put_object(&main, object);
             new
         } else {
             node
@@ -740,7 +801,7 @@ pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Resu
             return places::set_origin(edit, id, was.origin, axes, false);
         }
         "parent_takes" => {
-            let (before, frame) = (edit.held(id), object.parent().map(|p| edit.leads(p)));
+            let (before, frame) = (edit.held(id), object.parent().map(|_| edit.leads_child(&object)));
             object.set(param, value);
             if let Some(frame) = frame {
                 parents::hold(&mut object, &frame, &before)

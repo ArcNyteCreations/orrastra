@@ -5,6 +5,7 @@
 //! A side is followed as if it had no end ([`crate::gauge`]'s routes), so where two or three meet is worked out exactly. What
 //! is found that way counts only if there is surface on each of them right beside it.
 
+mod bevels;
 mod net;
 mod sizes;
 
@@ -23,6 +24,8 @@ pub use sizes::Bearing;
 
 type P3 = [f64; 3];
 type P2 = [f64; 2];
+
+pub use bevels::{Bevels, Made, Unbeveled};
 
 /// How many rays go out beside the pointer, on two rings.
 const RINGS: [(f64, u32); 2] = [(0.55, 6), (1.0, 12)];
@@ -283,6 +286,10 @@ impl Twin {
     }
 
     /// The face at a place on the shape as it is drawn, or no farther than `fine` from it.
+    pub fn face_at(&self, p: P3, fine: f64) -> Option<Reached> {
+        self.face(&mut self.real.probe(), p, fine)
+    }
+
     fn face(&self, real: &mut Probe, p: P3, fine: f64) -> Option<Reached> {
         // onto the surface: whose it is beside it says little where two are near
         let normal = real.normal(p, 0.1 * fine);
@@ -447,16 +454,19 @@ impl Twin {
         })
     }
 
-    /// Where a handle is now, by its name. `rest` says which place of it is meant, as the solid of the part `on` sees it: from
-    /// there the shortest way onto all of its sides. Where the name fits more than once, one has to be twice as near as the next.
-    pub fn stands(&self, handle: &Handle, on: usize, rest: P3) -> Standing {
-        let mut find = self.finder(1e-6 * self.real.long());
+    /// Every way the parts of a name can be put together, where that is, how far from the place that is meant, and the handle there
+    /// if it shows.
+    #[allow(clippy::type_complexity)]
+    fn places(
+        &self,
+        find: &mut Finder,
+        handle: &Handle,
+        on: usize,
+        rest: P3,
+    ) -> Result<Vec<(f64, P3, Option<Reached>)>, Gone> {
         let mut parts = vec![];
         for face in &handle.of {
-            match find.of.find(face) {
-                Ok(found) => parts.push(found),
-                Err(gone) => return Standing::Gone(gone),
-            }
+            parts.push(find.of.find(face)?);
         }
         // each way of each part with each of the others
         let mut sets: Vec<(Option<Arc<Route>>, Vec<Side>)> = vec![(None, vec![])];
@@ -500,6 +510,17 @@ impl Twin {
             let p = found.as_ref().map_or(p, |found| found.at);
             all.push((long(sub(p, start)), p, found));
         }
+        Ok(all)
+    }
+
+    /// Where a handle is now, by its name. `rest` says which place of it is meant, as the solid of the part `on` sees it: from
+    /// there the shortest way onto all of its sides. Where the name fits more than once, one has to be twice as near as the next.
+    pub fn stands(&self, handle: &Handle, on: usize, rest: P3) -> Standing {
+        let mut find = self.finder(1e-6 * self.real.long());
+        let mut all = match self.places(&mut find, handle, on, rest) {
+            Ok(all) => all,
+            Err(gone) => return Standing::Gone(gone),
+        };
         let Some(least) = all.iter().map(|(far, ..)| *far).min_by(f64::total_cmp) else {
             return Standing::Gone(Gone::Apart);
         };
@@ -812,6 +833,21 @@ impl<'a> Finder<'a> {
             flat: leaf.is_flat(side.side) && !self.of.bends(&side.route),
             radius: leaf.radius(side.side).map(|r| r * back.by.abs()),
         })
+    }
+
+    /// The middle of a hole beside a place on its wall, and how far that place is off the wall. None for a wall that is no hole's.
+    pub(crate) fn middle(&self, route: &Arc<Route>, side: u32, at: P3) -> Option<(f64, P3)> {
+        let back = self.of.back(route, at);
+        let ([low, high], _) = self.of.leaf(route).axis(side, back.at)?;
+        let [low, high] = [self.forth(route, low, Some(at))?, self.forth(route, high, Some(at))?];
+        let along = sub(high, low);
+        let middle = add(low, scale(along, dot(sub(at, low), along) / dot(along, along)));
+        let wall = Side {
+            route: route.clone(),
+            side,
+        };
+        let (off, out) = self.slope(&wall, at);
+        (dot(out, sub(middle, at)) > 0.0).then_some((off.abs(), middle))
     }
 
     /// The value of a side as if it had no end.
@@ -1305,7 +1341,10 @@ fn without_bevels(shape: &Arc<Shape>, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) ->
 fn is_edge(shape: &Arc<Shape>) -> bool {
     let mut left = vec![shape];
     while let Some(next) = left.pop() {
-        if matches!(next.kind, ShapeKind::Edge { .. } | ShapeKind::Rim { .. }) {
+        if matches!(
+            next.kind,
+            ShapeKind::Edge { .. } | ShapeKind::Rim { .. } | ShapeKind::Bevel(_)
+        ) {
             return true;
         }
         left.extend(next.from());

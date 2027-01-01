@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
-use orrastra_field::{Gauge, Shape};
+use orrastra_field::{Bevels, Gauge, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
 use orrastra_geometry::{Dots, Formula, Picture, RowMath, ValueKind, Wrap};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
@@ -1107,6 +1107,59 @@ fn look_alike(stage: &Stage, forms: &[Arc<Form>; 2], size: [u32; 2], part: f32, 
             let own = many_differ(by_hardware.get_or_insert_with(|| other_light.clone()));
             assert!(own < 10, "{name}: {own} pixels have other light in our own walk");
         }
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// The bevels a step puts on the four upright edges of a block look like the rounds the block can have of itself.
+#[test]
+fn the_same_picture_whatever_made_a_round() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let half = [300.0, 200.0, 250.0];
+    let (mut subject, view) = trials::yard();
+    let own = Shape::new(
+        ShapeKind::Pulled(Pulled {
+            corner: orrastra_field::Bend {
+                size: 80.0,
+                flat: false,
+            },
+            ..dice::block(half)
+        }),
+        &"own".into(),
+    );
+    let sharp = Shape::new(ShapeKind::Pulled(dice::block(half)), &"sharp".into());
+    let twin = Arc::new(Twin::new(&sharp));
+    let net = NetMaker::new(&twin);
+    let net = net.join((0..net.many()).map(|i| net.piece(i)).collect());
+    let upright = net.edges.iter().filter(|e| e.is.at[2].abs() < 1.0);
+    let edges: Vec<_> = upright.map(|e| (&e.is.handle, e.is.on, e.is.rest)).collect();
+    let want = Bevels {
+        size: 80.0,
+        flat: false,
+        ratio: 1.0,
+        held: true,
+    };
+    let bevels = twin.bevels(&edges, want).all.into_iter();
+    let b: Vec<_> = bevels
+        .map(|b| Shape::new(ShapeKind::Bevel(Box::new(b)), &"bevel".into()))
+        .collect();
+    assert_eq!(b.len(), 4);
+    let (how, seam) = (Operation::Subtract, Seam::SHARP);
+    let beveled = Shape::new(ShapeKind::Joined { a: sharp, b, how, seam }, &"step".into());
+    for own_walk in [false, true] {
+        let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
+        let [a, b] = [&own, &beveled].map(|shape| {
+            subject.forms[1] = Form::all_of(shape).remove(0).0;
+            tracer
+                .begin(&subject, false, &view, [120, 80], quality(16), None)
+                .unwrap();
+            light(&mut tracer)
+        });
+        let differs = |(a, b): &(&[f32; 3], &[f32; 3])| (a[1] - b[1]).abs() > 0.02 * (a[1] + b[1]);
+        let off = a.iter().zip(&b).filter(differs).count();
+        println!("{off} pixels have other light");
+        assert!(off < 450, "{off} pixels have other light");
     }
     assert_eq!(stage.card.mistakes(), 0);
 }

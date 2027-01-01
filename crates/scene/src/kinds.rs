@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::{Map, Name, Node, Value};
+use crate::{Map, Name, Node, Scene, Value};
 
 /// A type of node.
 #[derive(Clone, Debug)]
@@ -69,7 +69,8 @@ pub enum Kind {
     Drawn(DrawnAs),
     /// Another object, by its id. Empty for none.
     Object,
-    /// Points, edges and faces of a shape by their lasting names, as a list.
+    /// Points, edges and faces of a shape by their lasting names, as a list. Or a map of such lists, for what has many things that
+    /// hang on them.
     Parts,
     /// What brushes laid: a map with one text for each stroke, in their order. The old app had one text for all.
     Strokes,
@@ -138,7 +139,12 @@ impl Setting {
                 value.text().is_none().then(|| format!("{} takes text", self.name))
             }
             Kind::Parts => {
-                let all = value.list().is_some_and(|l| l.iter().all(|v| v.map().is_some()));
+                let parts = |v: &Value| v.list().is_some_and(|l| l.iter().all(|v| v.map().is_some()));
+                let all = match (self.default.map(), value.map()) {
+                    (Some(_), Some(all)) => all.iter().all(|(_, one)| parts(one)),
+                    (Some(_), None) => false,
+                    (None, _) => parts(value),
+                };
                 (!all).then(|| format!("{} takes a list of points, edges and faces", self.name))
             }
             Kind::Strokes => {
@@ -155,22 +161,30 @@ impl Setting {
     }
 }
 
-impl Node {
-    /// Whether anything reads a setting of it while the others are as they are.
-    pub fn reads(&self, setting: &str) -> bool {
-        if *self.kind != *"light" {
+impl Scene {
+    /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
+    /// itself, all that it may decide on are read.
+    pub fn reads(&self, node: &Node, setting: &str) -> bool {
+        if *node.kind != *"light" {
             return true;
         }
-        let word = |id, usual| self.setting(id).and_then(Value::text).unwrap_or(usual);
-        let of = word("kind", "point");
+        let driven = self.driven(node.all());
+        // whether it is one of these, or may be at another frame
+        let is = |id: &str, usual: &str, which: &[&str]| {
+            let now = node.setting(id).and_then(Value::text).unwrap_or(usual);
+            driven.contains(&id) || which.contains(&now)
+        };
+        let of = |which: &[&str]| is("kind", "point", which);
         match setting {
-            "temperature" => self.setting("use_temperature") == Some(&Value::Bool(true)),
-            "strength" | "angle" => of == "sun",
-            "power" | "normalize" => of != "sun",
-            "radius" => matches!(of, "point" | "spot"),
-            "spot_angle" | "spot_blend" => of == "spot",
-            "shape" | "size" | "spread" => of == "area",
-            "size_y" => of == "area" && matches!(word("shape", "square"), "rectangle" | "ellipse"),
+            "temperature" => {
+                driven.contains(&"use_temperature") || node.setting("use_temperature") == Some(&Value::Bool(true))
+            }
+            "strength" | "angle" => of(&["sun"]),
+            "power" | "normalize" => of(&["point", "spot", "area"]),
+            "radius" => of(&["point", "spot"]),
+            "spot_angle" | "spot_blend" => of(&["spot"]),
+            "shape" | "size" | "spread" => of(&["area"]),
+            "size_y" => of(&["area"]) && is("shape", "square", &["rectangle", "ellipse"]),
             _ => true,
         }
     }
@@ -183,6 +197,11 @@ impl NodeKind {
 }
 
 impl Setting {
+    /// Whether a person is to see it among the others. Not what is written along with something else.
+    pub fn is_shown(&self) -> bool {
+        !(matches!(self.kind, Kind::Made) || matches!(self.kind, Kind::Parts) && self.default.map().is_some())
+    }
+
     /// How many numbers or switches stand beside each other in its value. One for a single one.
     pub fn wide(&self) -> usize {
         self.default.list().map_or(1, <[_]>::len)

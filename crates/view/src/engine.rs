@@ -9,6 +9,7 @@ use orrastra_color::Colors;
 use orrastra_field::{Gauge, Shape, Written};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_levels::{Levels, MeshKind};
+use orrastra_nodes::light::{Light, Shines, light_of};
 use orrastra_nodes::{Results, Time, Want};
 use orrastra_render::{Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
 use orrastra_scene::{Matrix, Name, Scene};
@@ -128,7 +129,7 @@ impl Subjects {
 }
 
 impl Parts {
-    /// All that is drawn of a scene, as the engine knows it, by the same daylight for all until lamps come (piece 9), each
+    /// All that is drawn of a scene, as the engine knows it, with its lights, each
     /// made of what `scene` says. A thing's id is its place in [`Parts::all`], the same for all copies in it. Geometry comes as it is, without its plainer patches, and so does the
     /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
     ///
@@ -237,25 +238,42 @@ impl Parts {
             things: all.things,
             objects,
             materials: std::mem::take(&mut materials.all),
-            lamps: vec![Lamp {
-                light: [2.2; 3],
-                kind: LampKind::Sun {
-                    to: [0.4, -0.3, 0.85],
-                    wide: 3.0,
-                },
-            }],
+            lamps: self.lamps(scene, hidden),
             sky: [0.25; 3],
         };
         Ok((subject, materials, all.geometries))
     }
 
     /// Whether the engine is too slow for what is seen to turn a view of it: a smooth surface took a thousand times as long as the same shape
-    /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured.
+    /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured. So is one of a shape with bevels
+    /// that has no smooth surface, and that by its recipe: the engine takes seven times as long with them.
     fn takes_long(&self, hidden: &HashSet<Name>) -> bool {
         let is_slow = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.has_pieces());
         let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
         seen.into_iter()
             .any(|part| part.shape.drawn().recipes.iter().any(is_slow))
+    }
+
+    /// The lights of a scene, and for one that has none the sun that everything stands in. Having one that is hidden is having one: whoever
+    /// hides a light wants it dark.
+    fn lamps(&self, scene: &Scene, hidden: &HashSet<Name>) -> Vec<Lamp> {
+        let lights = self.empties.iter().filter(|e| !hidden.contains(&e.object));
+        let lamps: Vec<Lamp> = lights.filter_map(|e| Some(lamp(e.light.as_ref()?, &e.frame))).collect();
+        if !lamps.is_empty()
+            || scene
+                .objects()
+                .iter()
+                .any(|(_, object)| light_of(scene, object).is_some())
+        {
+            return lamps;
+        }
+        vec![Lamp {
+            light: [2.2; 3],
+            kind: LampKind::Sun {
+                to: [0.4, -0.3, 0.85],
+                wide: 3.0,
+            },
+        }]
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
@@ -279,6 +297,33 @@ impl Parts {
             facts: false,
         };
         nodes.into_iter().map(want).collect()
+    }
+}
+
+/// A light as the engine has it, from where it stands with axes of length 1.
+fn lamp(light: &Light, frame: &Matrix) -> Lamp {
+    let axis = |i: usize| frame.turn.map(|row| row[i]);
+    let (at, back, watts) = (frame.at, axis(2), light.watts());
+    Lamp {
+        light: light.color.map(|c| (c * watts) as f32),
+        kind: match light.shape {
+            Shines::Sun { angle } => LampKind::Sun { to: back, wide: angle },
+            Shines::Point { radius } => LampKind::Point { at, radius },
+            Shines::Spot { radius, angle, blend } => LampKind::Spot {
+                at,
+                radius,
+                way: back.map(|x| -x),
+                wide: angle,
+                blend,
+            },
+            Shines::Area { size, round, spread } => LampKind::Area {
+                at,
+                axes: [axis(0), axis(1)],
+                size,
+                round,
+                spread,
+            },
+        },
     }
 }
 

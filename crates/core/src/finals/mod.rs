@@ -452,7 +452,10 @@ fn may_write(output: &Path) -> Result<()> {
     let folder = output.parent().context("Say in which folder the pictures go")?;
     let name = folder.display();
     std::fs::create_dir_all(folder).with_context(|| format!("The folder {name} can't be made"))?;
-    let probe = folder.join(format!(".orrastra-{}", std::process::id()));
+    // a name of its own each time: two renders are looked at side by side, and Windows refuses a file that the other is just deleting
+    static LOOKS: AtomicU64 = AtomicU64::new(0);
+    let look = LOOKS.fetch_add(1, Ordering::Relaxed);
+    let probe = folder.join(format!(".orrastra-{}-{look}", std::process::id()));
     let did = std::fs::write(&probe, "x");
     let _ = std::fs::remove_file(&probe);
     did.with_context(|| format!("Nothing can be written into {name}"))
@@ -477,6 +480,13 @@ fn too_much(scene: &Scene, camera: Option<&Camera>, output: &Path, frames: usize
         Format::Jpeg => 0.3,
         Format::Png | Format::Tiff if scene.render_setting("bits").text() == Some("16") => 4.0,
         Format::Png | Format::Tiff => 1.5,
+    };
+    let exr = Format::of(output)? == Format::Exr;
+    // the picture as it was, and two halves of guides
+    let each = if exr && is("denoise") && is("denoising_data") {
+        each * 2.0 + 4.0
+    } else {
+        each
     };
     let each = if is("layers") { each + 5.0 } else { each };
     let need = (pixels * each) as u64 * frames as u64;
@@ -867,4 +877,21 @@ pub(crate) fn to_value(one: &FinalNow) -> Value {
         ("why", now.why.as_str().into()),
     ];
     Value::Map(all.into_iter().map(|(name, value)| (name.into(), value)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_asked_for_at_once_do_not_refuse_each_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("a.png");
+        std::thread::scope(|all| {
+            for _ in 0..8 {
+                all.spawn(|| (0..100).for_each(|_| may_write(&output).unwrap()));
+            }
+        });
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
 }
