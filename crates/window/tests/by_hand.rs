@@ -122,7 +122,7 @@ fn a_new_bevel_says_what_it_needs_and_the_size_stays() {
     s.until(|_| true);
     let all = read(&s);
     assert!(!all.contains("[]"), "{all}");
-    assert!(all.contains("It has no edges yet"), "{all}");
+    assert!(all.contains("It has no edges yet") && all.contains("Ctrl+B"), "{all}");
     assert_eq!(shown(&s, "Dimensions Z"), "1.00");
     Camera::new(&s).save(&mut s, "new-bevel");
     // what has to be worked out shows its size once it is, and can't be set there

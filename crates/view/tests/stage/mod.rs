@@ -3,15 +3,17 @@
 #![allow(dead_code)] // each uses some of it
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
 use orrastra_core::{Camera, Desk, Urgency};
+use orrastra_field::Shape;
 use orrastra_geometry::Bench;
 use orrastra_gpu::Turns;
-use orrastra_nodes::{Results, Time};
+use orrastra_nodes::{Data, Results, Time};
 use orrastra_render::Subject;
 use orrastra_scene::{Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, Left, Parts, Shown, Subjects, Surfaces, Viewer};
@@ -130,6 +132,34 @@ pub fn meshed(desk: &Desk, finer: bool, mut parts: impl FnMut(&Arc<Surfaces>) ->
         surfaces = Arc::new(in_a_job(desk, move |bench| surfaces.more(&parts, bench)));
         LAST.set(surfaces.clone());
     }
+}
+
+/// What an object shows whose node made this shape.
+pub fn parts(desk: &Desk, shape: Arc<Shape>) -> Parts {
+    let version = desk.engine().results("view").version + 1;
+    let scene: Scene = wired(&[("part", "field_box", "{}")], &[]);
+    let time = Time::first(&scene);
+    let engine = desk.engine();
+    engine.want("view", version, &scene, time, Urgency::View, move |s| {
+        Parts::wants(s, time)
+    });
+    let results = loop {
+        let results = engine.results("view");
+        if results.done && results.version == version {
+            break results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let mut all = HashMap::clone(&results.all);
+    all.values_mut()
+        .for_each(|o| o.data = Some([Data::Field(shape.clone())].into()));
+    let results = Arc::new(Results {
+        all: Arc::new(all),
+        ..Results::clone(&results)
+    });
+    meshed(desk, true, |surfaces| {
+        of(desk, &scene, version, time, &results, surfaces, &Parts::default())
+    })
 }
 
 /// A scene as a camera sees it.

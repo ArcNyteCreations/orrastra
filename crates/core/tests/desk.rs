@@ -364,6 +364,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("show_all", args([])),
         ("hide_others", args([])),
         ("show_all", args([])),
+        (
+            "bevel",
+            args([
+                ("parts", Value::List([part("Cube", &["+x", "+z"]).write()].into())),
+                ("size", 0.1.into()),
+            ]),
+        ),
         ("select", objects("Cube")),
         ("toggle_view", args([])),
         ("toggle_view", args([])),
@@ -3002,6 +3009,119 @@ fn kept_planes_in_an_unknown_form_are_not_written_over() {
         .ready(&args([("name", "New".into())]));
     assert!(change(&mut edit, "keep_work_plane", &keep).is_err());
     assert_eq!(edit.state.scene.top("planes"), Some(&roof));
+}
+
+/// An edge belongs to one bevel at a time, whichever way it is picked again, and all of it comes back with the file and with undo.
+#[test]
+fn an_edge_is_in_one_bevel_only() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let edges = [["+x", "+z"], ["+y", "+z"], ["-x", "+z"]].map(|sides| part("Cube", &sides));
+    let ask = |parts: &[Anchor], size: f64, copies: bool| {
+        let parts = Value::List(parts.iter().map(Anchor::write).collect());
+        args([("parts", parts), ("size", size.into()), ("copies", copies.into())])
+    };
+    // each step in the order of its size, with how many edges it has
+    let steps = |scene: &Scene| {
+        let mut all: Vec<_> = scene
+            .nodes()
+            .iter()
+            .filter(|(_, n)| *n.kind == *"field_edge_bevel")
+            .map(|(id, n)| {
+                let edges = n.setting("edges").and_then(Value::list).unwrap_or_default();
+                (
+                    n.setting("size").and_then(Value::number).unwrap(),
+                    edges.len(),
+                    id.clone(),
+                )
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all
+    };
+    let seen = |edit: &Edit| steps(&edit.state.scene).iter().map(|s| (s.0, s.1)).collect::<Vec<_>>();
+    go(&mut edit, "bevel", ask(&edges, 0.1, true));
+    assert_eq!(seen(&edit), [(0.1, 3)]);
+    let first = steps(&edit.state.scene)[0].2.clone();
+    // one of them alone leaves the others where they are
+    go(&mut edit, "bevel", ask(&edges[..1], 0.2, true));
+    assert_eq!(seen(&edit), [(0.1, 2), (0.2, 1)]);
+    let old = edit.state.scene.write();
+    // a face that a bevel made stands for all of its edges, and no step is added
+    let mut round = part("Cube", &["round"]);
+    round.handle.of[0].by = first.to_string().into();
+    go(&mut edit, "bevel", ask(&[round.clone()], 0.3, true));
+    assert_eq!(seen(&edit), [(0.2, 1), (0.3, 2)]);
+    assert_eq!(steps(&edit.state.scene)[1].2, first);
+    // every copy means this one too
+    let one = &edges[0];
+    go(&mut edit, "bevel", ask(std::slice::from_ref(one), 0.4, false));
+    let alone = steps(&edit.state.scene);
+    assert!(alone.iter().any(|s| (s.0, s.1) == (0.4, 1)), "{alone:?}");
+    let copy = Scene::read(&edit.state.scene.write()).unwrap();
+    assert_eq!(steps(&copy), alone);
+    assert_ne!(old, edit.state.scene.write());
+    // only edges, and only of something
+    let face = part("Cube", &["+z"]);
+    let why = refused(&mut edit, "bevel", ask(&[face], 0.1, true));
+    assert!(why.contains("Only edges"), "{why}");
+}
+
+/// Scenes of the old app keep their ids, which look like any word. A copy's bevel still belongs to the copy, not to the first one.
+#[test]
+fn a_copy_of_a_beveled_object_of_the_old_app_has_its_own_bevel() {
+    let text = |id: &str| -> Value { id.into() };
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let cube = id(&edit.state, "Cube");
+    let shape = edit.state.scene.objects().get(&cube).unwrap().node().unwrap().clone();
+    let mut edge = part("Cube", &["+x", "+z"]);
+    for face in &mut edge.handle.of {
+        face.by = shape.to_string().into();
+        face.copies[0].0 = shape.to_string().into();
+    }
+    let ask = [("parts", Value::List([edge.write()].into())), ("size", 0.1.into())];
+    go(&mut edit, "bevel", args(ask));
+    let nodes = edit.state.scene.nodes();
+    let (step, _) = nodes.iter().find(|(_, n)| *n.kind == *"field_edge_bevel").unwrap();
+    let step = step.clone();
+    let mut node = orrastra_scene::Node::clone(edit.state.scene.nodes().get(&step).unwrap());
+    let old = r#"[{"part": "e", "nodes": {"e": {"kind": "edge", "radius": 0.2, "faces": [{"shape": "SHAPE", "face": "+x"}]}}}]"#;
+    let mut settings = node.all().map("params").unwrap().clone();
+    settings.set("edits", text(&old.replace("SHAPE", &shape)));
+    node.put("params", Value::Map(settings));
+    edit.scene().set_node(&step, node);
+    let old = edit.state.scene.write().replace(&*shape, "box_1");
+    let scene = Scene::read(&old).unwrap();
+
+    let mut twice = Edit::new(State::default());
+    twice.state.scene = scene.clone();
+    go(&mut twice, "select", args([("objects", "Cube".into())]));
+    go(&mut twice, "duplicate", args([]));
+    let mut pasted = Edit::new(State::default());
+    pasted.state.scene = scene;
+    go(&mut pasted, "paste", args([("piece", text(&old))]));
+    for edit in [twice, pasted] {
+        let scene = &edit.state.scene;
+        let steps = scene.nodes().iter().filter(|(_, n)| *n.kind == *"field_edge_bevel");
+        let mut own = vec![];
+        for (step, node) in steps {
+            let shape = scene.wires_in(step).next().unwrap().from.to_string();
+            let edges = node.setting("edges").and_then(Value::list).unwrap();
+            for face in Anchor::read(&edges[0]).unwrap().handle.of {
+                assert_eq!(
+                    (&*face.by, &*face.copies[0].0, &*face.copies[1].0),
+                    (&*shape, &*shape, "ring")
+                );
+            }
+            let edits = node.setting("edits").and_then(Value::text).unwrap();
+            assert!(edits.contains(&format!("\"{shape}\"")), "{shape}: {edits}");
+            own.push(shape);
+        }
+        own.sort();
+        own.dedup();
+        assert_eq!(own.len(), 2, "each has a shape of its own: {own:?}");
+    }
 }
 
 /// Everything is a meter over what it lands on, which takes a while to work out, as in a heavy scene.
