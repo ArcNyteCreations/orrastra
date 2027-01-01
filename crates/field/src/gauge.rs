@@ -887,8 +887,11 @@ impl Gauge {
             Change::Tiles { all, room } => {
                 let mut hold = a.hold;
                 for (within, tiles) in all {
-                    if *within != Within::Cut {
-                        hold = round_both(hold, tiles.bounds());
+                    match within {
+                        Within::Cut => {}
+                        // the surface is in there, however far the tiles go on past it
+                        Within::Laid => hold = *room,
+                        _ => hold = round_both(hold, tiles.bounds()),
                     }
                 }
                 Known {

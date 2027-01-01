@@ -533,9 +533,9 @@ Meshes in full: open and broken ones, their own materials, bending; points as re
 
 **What a material moves** is moved for real, a mesh by finer faces, our own shape by tiles (DESIGN.md, "Our own shapes move without faces"). Points with a radius are balls, and each face of a mesh can name its own material.
 
-A changed shape is still sent whole: to send only the tiles that changed comes with sculpting. Next are strong bends and reliefs, then what is brought in.
+A changed shape is still sent whole: to send only the tiles that changed comes with sculpting. Next is what is brought in.
 
-A bar along a curve has steps for up to 4,096 parts of the curve: with more than 256 there is a ball around each 16 of them, so only the near ones are looked at. What is still too much for steps (more than 4 bends inside each other, 12 values kept aside, 65,536 steps, a picture of more than 4 million dots, more than about 260,000 tiles, or half as many with weights, as of a very finely sculpted thing) is to become distances in tiles, a coarse filled block with fine ones at the surface, and then no shape of ours needs a mesh.
+A bar along a curve has steps for up to 4,096 parts of the curve: with more than 256 there is a ball around each 16 of them, so only the near ones are looked at. What is too much for steps (more than 4 bends inside each other, 12 values kept aside, 65,536 steps, a picture of more than 4 million dots, more than about 260,000 tiles, or half as many with weights, as of a very finely sculpted thing) is distances in tiles alone, a coarse filled block with fine ones at the surface (`alone` in view/src/moved/shapes.rs). So the engine draws no shape of ours from a mesh any more.
 
 *Passes if* stray hits on the rough rock are under 5 in 10,000; a mesh with holes and slivers renders without cleaning; no dark specks or leaks where two forms meet; a stand-in is only used in finals after the owner's pairs.
 
