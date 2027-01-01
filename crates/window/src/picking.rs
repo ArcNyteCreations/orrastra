@@ -125,6 +125,11 @@ impl Spot {
         (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
     }
 
+    /// Whether a click here, after one there, goes on to what lies behind.
+    fn goes_on(&self, o: &Spot) -> bool {
+        self.same_place(o) && self.kinds == o.kinds
+    }
+
     pub fn same(&self, o: &Spot) -> bool {
         self.same_place(o)
             && Arc::ptr_eq(&self.parts.all, &o.parts.all)
@@ -170,10 +175,22 @@ impl Spot {
     /// nearest to the farthest. Something very small in front needn't be met exactly.
     fn under(&self) -> Vec<Found> {
         let handles = self.kinds.map_or(vec![], |kinds| self.handles(kinds));
-        // while the hand is at the parts of some objects the others are left alone
-        let stays = |o: &Name| self.on.as_ref().is_none_or(|on| on.contains(o));
-        let objects = self.objects().into_iter().filter(stays).map(Found::whole);
-        handles.into_iter().chain(objects).collect()
+        let objects = self.objects();
+        let whole = |all: Vec<Name>| all.into_iter().map(Found::whole);
+        let Some(on) = &self.on else {
+            return handles.into_iter().chain(whole(objects)).collect();
+        };
+        // the objects the hand is at come first, where the pointer is on them or at an edge of theirs
+        if !handles.is_empty() || objects.first().is_none_or(|first| on.contains(first)) {
+            let theirs = objects.into_iter().filter(|o| on.contains(o)).collect();
+            return handles.into_iter().chain(whole(theirs)).collect();
+        }
+        let free = Spot {
+            on: None,
+            ..self.clone()
+        };
+        let handles = self.kinds.map_or(vec![], |kinds| free.handles(kinds));
+        handles.into_iter().chain(whole(objects)).collect()
     }
 
     fn objects(&self) -> Vec<Name> {
@@ -503,7 +520,7 @@ impl Inside {
     fn click(&mut self, spot: Spot, found: Arc<[Found]>, how: &'static str) {
         let mut at = 0;
         if how == "new" {
-            let deep = self.picking.deep.as_ref().filter(|d| d.0.same_place(&spot));
+            let deep = self.picking.deep.as_ref().filter(|d| d.0.goes_on(&spot));
             at = deep.map_or(0, |d| d.1 + 1) % found.len().max(1);
             self.picking.deep = Some((spot.clone(), at));
         } else {
@@ -519,6 +536,17 @@ impl Inside {
                 self.pick_parts(vec![], "new");
             }
             return;
+        }
+        // the object is picked already, and what the hand looks for is not right here
+        if let Some(one) = found.get(at).filter(|f| f.grip.is_none() && how == "new")
+            && self.grabs().is_some()
+            && let Some(only) = self.only_word()
+            && *self.now.picked == [one.object.clone()]
+            && self.now.parts.is_empty()
+        {
+            return self.desk.note(&format!(
+                "Only {only} can be picked now, and there are none under the mouse. 1, 2 and 3 change that"
+            ));
         }
         self.pick_all(found.get(at).map(std::slice::from_ref).unwrap_or_default(), how);
     }
@@ -539,7 +567,7 @@ impl Inside {
         let spot = self.spot(ui, view, mouse, parts);
         match &self.picking.under {
             Some((known, found)) if known.same(&spot) => {
-                let deep = self.picking.deep.as_ref().filter(|d| d.0.same_place(&spot));
+                let deep = self.picking.deep.as_ref().filter(|d| d.0.goes_on(&spot));
                 let deep = deep.filter(|_| !ui.input.shift && !ui.input.ctrl);
                 let at = deep.map_or(0, |d| d.1 + 1) % found.len().max(1);
                 self.picking.hover = found.get(at).cloned();
@@ -662,7 +690,7 @@ impl Inside {
         if went
             && self.look.outline.is_none()
             && self.hand.boxes.is_none()
-            && let Some(held) = self.grab.under_hand.take_if(|f| f.grip.is_some())
+            && let Some(held) = self.part_under_hand(parts)
             && self.pulls(ui, &held, Some(start))
         {
             self.picking.start = None;
