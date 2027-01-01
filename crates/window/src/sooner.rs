@@ -20,6 +20,8 @@ use crate::Inside;
 const REST: Duration = Duration::from_millis(100);
 /// How many shapes in the view a drag may change on this way.
 const MOST: usize = 4;
+/// A picture waits so long for the shape that goes in it. It takes a fraction of that, except where a part has a great many steps.
+pub(crate) const WAITS: Duration = Duration::from_millis(4);
 
 /// What the window knows of the drag that goes on.
 #[derive(Default)]
@@ -120,6 +122,18 @@ impl Sooner {
 }
 
 impl Inside {
+    /// Whether the hand moved something while the last picture was made, and the next one can have it: that needs nothing but this window.
+    pub(crate) fn hand_is_ahead(&self) -> bool {
+        let Some((way, dragged)) = self.sooner.way.as_ref().zip(self.desk.dragged()) else {
+            return false;
+        };
+        let goes = match way.ready.get() {
+            Some(Ready::Yes(held)) => ![&held.ended, &held.other].iter().any(|is| is.load(Ordering::Acquire)),
+            _ => false,
+        };
+        goes && way.drag == dragged.number && !self.parts.is_asked(dragged.asked)
+    }
+
     /// The short way for the drag that goes on, when it has one. It is made beside the window, so the first moves go the long way.
     pub(crate) fn short_way(&mut self, ui: &mut Ui, time: Time) -> Option<Short> {
         let dragged = self.desk.dragged()?;
