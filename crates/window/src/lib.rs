@@ -149,6 +149,8 @@ pub enum File {
     Link,
     /// A model file of another program.
     Model,
+    /// A picture of a sky.
+    Sky,
     /// Where a made-up town goes.
     Town,
     /// A version from before.
@@ -944,6 +946,7 @@ impl Window {
             (File::Bring, Some(path)) => inside.bring_from(ui, path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
             (File::Model, Some(path)) => inside.import_model(path),
+            (File::Sky, Some(path)) => inside.sky_picture(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");
                 let path = Value::from(path.to_string_lossy().as_ref());

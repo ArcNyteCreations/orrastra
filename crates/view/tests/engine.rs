@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
-use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
+use orrastra_render::{Form, Kind, Lamp, LampKind, Limits, Projection, Quality, Tracer, View};
 use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
 use orrastra_view::{Parts, Subjects};
 
@@ -478,4 +478,88 @@ fn lights_of_a_scene_light_as_their_numbers_say() {
         [0.0; 3]
     );
     assert_eq!(tracer.card().mistakes(), 0);
+}
+
+/// A sky lights in place of the program's sun and even gray, turned as its object is, and one whose picture is gone is gray and says so.
+#[test]
+fn a_sky_is_what_is_around_a_scene() {
+    let desk = Desk::open(|| {});
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("round.hdr");
+    // four dots that go once round: the third begins at +X and goes to the right of it
+    let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 4\n".to_vec();
+    [0_u8, 0, 128, 0].iter().for_each(|x| bytes.extend([*x, *x, *x, 133]));
+    std::fs::write(&file, bytes).unwrap();
+    let sky = |settings: &str, turned: f64, hidden: bool| {
+        let mut scene = Scene::new();
+        scene.set_node("sky", shape("sky", settings));
+        let mut object = Object::new("The day", Some("sky"));
+        object.set("rotation", [0.0, 0.0, turned].into());
+        object.set("scale", [2.0, 1.0, 3.0].into());
+        scene.set_object("sky", object);
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        if hidden {
+            let views = [(Arc::new([Name::from("sky")].into_iter().collect()), true)];
+            let (_, _, results) = stage::with_looks(&desk, &scene, &parts);
+            let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
+            let subject = made.get(&views[0]).unwrap();
+            return ((subject.sky, subject.lamps.clone(), subject.skies.clone()), vec![]);
+        }
+        let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        ((subject.sky, subject.lamps, subject.skies), wrong)
+    };
+    let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+    let sun = |lamps: &[Lamp]| {
+        let of = |lamp: &Lamp| match lamp.kind {
+            LampKind::Sun { to, .. } => Some(to),
+            _ => None,
+        };
+        lamps.iter().find_map(of)
+    };
+    // straight east, and north once the sky is turned to the left
+    let low = r#"{"sun_elevation": 0.5, "sun_rotation": 90, "altitude": 5000}"#;
+    for (turned, to) in [(0.0, [1.0, 0.0]), (90.0, [0.0, 1.0])] {
+        let ((even, lamps, skies), wrong) = sky(low, turned, false);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!((even, lamps.len(), skies.len()), ([0.0; 3], 2, 1));
+        let (sin, cos) = 0.5_f64.to_radians().sin_cos();
+        assert!(near(sun(&lamps).unwrap(), [to[0] * cos, to[1] * cos, sin]), "{lamps:?}");
+        // the brightest of the sky is there too
+        let LampKind::Sky { axes, .. } = lamps.iter().find(|l| sun(&[**l]).is_none()).unwrap().kind else {
+            panic!()
+        };
+        let light = |way: [f64; 3]| {
+            let own = axes.map(|a| (0..3).map(|k| a[k] * way[k]).sum());
+            skies[0].at(own).iter().sum::<f32>()
+        };
+        let (to_it, away) = (light([to[0], to[1], 0.05]), light([-to[0], -to[1], 0.05]));
+        assert!(to_it > 1.5 * away, "{to_it} {away}, {axes:?}");
+    }
+    let ((even, lamps, _), _) = sky(low, 0.0, true);
+    assert!(even == [0.0; 3] && lamps.is_empty(), "who hides the sky wants it dark");
+
+    let path = file.to_string_lossy().replace('\\', "/");
+    let of_file = format!(r#"{{"kind": "picture", "image": "{path}", "strength": 2, "background": "color"}}"#);
+    let ((_, lamps, skies), wrong) = sky(&of_file, 0.0, false);
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let seen: Vec<_> = lamps.iter().map(|l| (l.seen, l.shares)).collect();
+    assert_eq!(
+        seen,
+        [(false, [1.0; 3]), (true, [0.0; 3])],
+        "the color is only looked at"
+    );
+    let right = skies[0].at([0.5_f64.sqrt(), -(0.5_f64.sqrt()), 0.0]);
+    assert!((right[0] * lamps[0].light[0] - 32.0).abs() < 0.3, "{right:?}");
+
+    let ((even, lamps, _), _) = sky(r#"{"kind": "color", "color": [1, 0.5, 0], "exposure": 1}"#, 0.0, false);
+    assert_eq!((even, lamps.len()), ([2.0, 1.0, 0.0], 0));
+
+    std::fs::remove_file(&file).unwrap();
+    let gone = of_file.replace("round", "gone");
+    let ((even, lamps, _), wrong) = sky(&gone, 0.0, false);
+    assert_eq!((even, lamps.len()), ([0.25; 3], 0));
+    assert!(
+        wrong.len() == 1 && wrong[0].contains("The day is gray") && wrong[0].contains("gone.hdr"),
+        "{wrong:?}"
+    );
 }

@@ -12,10 +12,11 @@ use orrastra_color::{Check, Colors, Output};
 use orrastra_core::{CardShare, CardUse, Desk, Rendered, Shading, Urgency};
 use orrastra_gpu::{Card, Image};
 use orrastra_nodes::Time;
+use orrastra_nodes::sky::skies;
 use orrastra_render::{
     Drawn, Follows, Heard, Limits, OnCard, Order, Plainly, Quality, Renderer, Shown as Made, Subject, View, Wanted,
 };
-use orrastra_scene::Name;
+use orrastra_scene::{Material, Name};
 use orrastra_ui::Ui;
 use orrastra_view::{Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
 
@@ -543,7 +544,7 @@ pub(crate) struct Prepared {
     nothing: Arc<Subject>,
     /// Of each view, how long its rendered picture is on its way.
     lags: Vec<Arc<Lag>>,
-    /// Nodes say something of how its materials look.
+    /// Nodes say something of how its materials or its sky look.
     fed: bool,
 }
 
@@ -583,7 +584,8 @@ impl Inside {
         let hidden: Vec<_> = views.iter().map(|(h, _)| Arc::as_ptr(h).addr()).collect();
         // How materials look is asked of nodes only where a view shows it.
         let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
-        let fed = scene.has_paint() || scene.materials().iter().any(|(_, m)| m.feeds().next().is_some());
+        let asks = |(_, m): (_, &Arc<Material>)| m.feeds().next().is_some();
+        let fed = scene.has_paint() || skies(&scene).next().is_some() || scene.materials().iter().any(asks);
         if fed && self.rendering.looks != Some((number, time)) {
             engine.want(WHO, number, &scene, time, Urgency::View, move |scene| {
                 Parts::default().looks(scene, time)

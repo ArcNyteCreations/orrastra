@@ -10,6 +10,7 @@ use orrastra_core::{
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::light::{Measure, light_of};
+use orrastra_nodes::sky::sky_of;
 use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
@@ -369,7 +370,7 @@ impl Inside {
             (Some((id, _)), _) if camera_of(&scene, id).is_some() => {
                 (id.clone(), scene.label(id).clone(), "view_camera")
             }
-            (Some((id, o)), _) if light_of(&scene, o).is_some() => {
+            (Some((id, o)), _) if light_of(&scene, o).is_some() || sky_of(&scene, o).is_some() => {
                 (id.clone(), scene.label(id).clone(), "outliner_ob_light")
             }
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),

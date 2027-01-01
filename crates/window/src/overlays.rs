@@ -409,6 +409,14 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
         }
         "SPHERE" => ring(0, 1).chain(ring(1, 2)).chain(ring(0, 2)).collect(),
         "CIRCLE" => ring(0, 2).collect(),
+        "SKY" => {
+            // the half above the level, and where north is
+            let above = |line: &[V3; 2]| line.iter().all(|p| p[2] > -1e-9);
+            let dome = ring(1, 2).chain(ring(0, 2)).filter(above);
+            let north = [[0.0, 1.0, 0.0], [0.0, 1.4, 0.0]];
+            let sides = [-0.08, 0.08].map(|x| [north[1], [x, 1.25, 0.0]]);
+            ring(0, 1).chain(dome).chain([north]).chain(sides).collect()
+        }
         "CAMERA" => {
             // from the eye to a picture before it, and a mark at its upper side
             let corner = |i: usize| {

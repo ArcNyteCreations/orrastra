@@ -17,6 +17,9 @@ use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, rect, theme as t};
 use crate::form::middle;
 use crate::{File, Inside, Then, Worked, names};
 
+/// How files end that are taken for a sky when they fall on the window. They hold light, which other pictures don't.
+const SKIES: [&str; 2] = ["hdr", "exr"];
+
 /// What is open.
 #[derive(Clone)]
 enum Boxed {
@@ -161,12 +164,21 @@ impl Inside {
             self.open_box(ui, Boxed::Dropped(path.into()));
         } else if is_model(path) {
             self.import_model(path);
+        } else if SKIES.iter().any(|sky| ending.eq_ignore_ascii_case(sky)) {
+            self.sky_picture(path);
         } else {
             let name = outside::file_name(&path.to_string_lossy()).to_owned();
             let kinds = MODELS.map(|ending| format!(".{ending}")).join(" and ");
-            let text = format!("{name} can't be opened this way. Scenes and models ({kinds}) can");
+            let text = format!(
+                "{name} can't be opened this way. Scenes, models ({kinds}) and sky pictures (.hdr and .exr) can"
+            );
             self.desk.tell(&text, true);
         }
+    }
+
+    pub fn sky_picture(&self, path: &Path) {
+        outside::trust(&path.to_string_lossy()); // the person chose it there
+        self.with_file("add_sky_picture", path);
     }
 
     pub fn import_model(&self, path: &Path) {
@@ -230,6 +242,7 @@ impl Inside {
             "bring_in" => self.file = Some(File::Bring),
             "link_scene" => self.file = Some(File::Link),
             "import_scene" => self.file = Some(File::Model),
+            "add_sky_picture" => self.file = Some(File::Sky),
             "make_town" => self.file = Some(File::Town),
             "find_files" => self.file = Some(File::Folder),
             "open_older" => self.file = Some(File::Older),

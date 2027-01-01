@@ -5,6 +5,8 @@
 mod tree;
 
 use orrastra_field::V3;
+use orrastra_geometry::LightPicture;
+use std::sync::Arc;
 
 use crate::paths::LampOnCard;
 use tree::Shine;
@@ -36,6 +38,13 @@ pub enum LampKind {
         to: [f64; 3],
         /// How wide it is in the sky. The real one is 0.53. From a hundredth up to 180.
         wide: f64,
+    },
+    /// A picture of the light from everywhere, endlessly far away. The lamp's own light is what the picture's is multiplied by.
+    Sky {
+        /// Which of the subject's skies.
+        picture: u32,
+        /// Where its own x, y and z point to. They stand upright on each other.
+        axes: [[f64; 3]; 3],
     },
     /// A ball, bright alike all around.
     Point { at: [f64; 3], radius: f64 },
@@ -70,6 +79,7 @@ const POINT: u32 = 1;
 const SPOT: u32 = 2;
 const AREA: u32 = 3;
 const DISK: u32 = 4;
+const SKY: u32 = 5;
 
 const ALONE: u32 = 1;
 const NO_SHADOW: u32 = 2;
@@ -123,7 +133,7 @@ impl Lamp {
     }
 
     /// The lamp for the card, with places counted from `middle`, and where its light can get to. None when it gives none, or stands nowhere.
-    fn on_card(&self, middle: V, number: u32) -> Option<(LampOnCard, Shine)> {
+    fn on_card(&self, middle: V, number: u32, skies: &[SkyThere]) -> Option<(LampOnCard, Shine)> {
         // whoever asks a lamp gets its light as that of a bright surface
         let light = self.light.map(|x| if x > 0.0 { f64::from(x) } else { 0.0 });
         let mean = light.iter().sum::<f64>() / 3.0;
@@ -150,6 +160,19 @@ impl Lamp {
                 lamp.half_x = less as f32;
                 lamp.light = bright(1.0 / (std::f64::consts::PI * less * (2.0 - less)));
                 shine = Shine::sun(to, guess);
+            }
+            LampKind::Sky { picture, axes } => {
+                let (picture, at) = skies.get(picture as usize)?;
+                let most = self.shares.iter().fold(0.0, |most: f64, s| most.max(f64::from(*s)));
+                let falls = (0..3).map(|k| light[k] * picture.mean()[k]).sum::<f64>() / 3.0 * std::f64::consts::PI;
+                lamp.kind = SKY;
+                [lamp.at, lamp.x, lamp.y] = axes.map(|axis| single(unit(axis)));
+                lamp.light = bright(f64::from(picture.unit()));
+                lamp.picture = *at;
+                shine = Shine::sky(falls * most);
+                if falls.is_nan() || falls <= 0.0 {
+                    return None;
+                }
             }
             LampKind::Point { at, radius } | LampKind::Spot { at, radius, .. } => {
                 let (at, radius) = (from_middle(at), radius.max(LEAST));
@@ -213,27 +236,41 @@ impl Lamp {
     }
 }
 
+/// A picture of a sky, and where the card has what it is told of it.
+pub(crate) type SkyThere = (Arc<LightPicture>, u64);
+
 /// All lamps that give light, as the card has them.
 pub(crate) struct Lamps {
-    /// Suns come first, the strongest before all.
+    /// Suns come first, the strongest before all, and then skies.
     pub all: Vec<LampOnCard>,
+    /// With the skies.
     pub suns: u32,
+    pub skies: u32,
+    /// The light of all skies, as if it came from everywhere alike.
+    pub around: V3,
     pub tree: Vec<Branch>,
 }
 
 impl Lamps {
-    pub fn new(lamps: &[Lamp], middle: V) -> Lamps {
-        let suns_first = [true, false].into_iter().flat_map(|sun| {
+    pub fn new(lamps: &[Lamp], middle: V, skies: &[SkyThere]) -> Lamps {
+        let order = |lamp: &Lamp| match lamp.kind {
+            LampKind::Sun { .. } => 0,
+            LampKind::Sky { .. } => 1,
+            _ => 2,
+        };
+        let suns_first = (0..3).flat_map(|turn| {
             let numbered = lamps.iter().zip(0..);
-            numbered.filter(move |(lamp, _)| lamp.is_sun() == sun)
+            numbered.filter(move |(lamp, _)| order(lamp) == turn)
         });
         let mut made: Vec<_> = suns_first
-            .filter_map(|(lamp, number)| lamp.on_card(middle, number))
+            .filter_map(|(lamp, number)| lamp.on_card(middle, number, skies))
             .collect();
         let strong = |l: &LampOnCard| l.light.iter().sum::<f32>() * l.half_x * (2.0 - l.half_x);
         let suns = made.iter().filter(|(l, _)| l.kind == SUN).count();
         made[..suns].sort_by(|(a, _), (b, _)| strong(b).total_cmp(&strong(a)));
+        let is_sky = made.iter().filter(|(l, _)| l.kind == SKY).count();
         let (mut all, shines): (Vec<_>, Vec<_>) = made.into_iter().unzip();
+        let suns = suns + is_sky;
         let tree = Tree::new(&shines, suns);
         for (lamp, trail) in all.iter_mut().zip(tree.trails) {
             lamp.trail = trail;
@@ -241,16 +278,28 @@ impl Lamps {
         Lamps {
             all,
             suns: suns as u32,
+            skies: is_sky as u32,
+            around: std::array::from_fn(|k| {
+                let of = |lamp: &Lamp| match lamp.kind {
+                    LampKind::Sky { picture, .. } if lamp.shares[0] > 0.0 => {
+                        let mean = skies.get(picture as usize).map_or(0.0, |(p, _)| p.mean()[k]);
+                        lamp.light[k].max(0.0) * lamp.shares[0] * mean as f32
+                    }
+                    _ => 0.0,
+                };
+                lamps.iter().map(of).sum()
+            }),
             tree: tree.branches,
         }
     }
 
     /// Whether the program for a lone sun does for all of them.
     pub fn are_plain(&self) -> bool {
-        self.all.is_empty() || self.suns == 1 && self.all.len() == 1 && self.all[0].flags & ALONE == 0
+        self.all.is_empty()
+            || self.suns == 1 && self.skies == 0 && self.all.len() == 1 && self.all[0].flags & ALONE == 0
     }
 
-    /// What the camera sees: 1 for the strongest sun, 2 for any lamp that is no sun.
+    /// What the camera sees: 1 for the strongest sun, 2 for any lamp that is neither sun nor sky.
     pub fn seen(&self) -> u32 {
         let (suns, others) = self.all.split_at(self.suns as usize);
         let is = |l: &LampOnCard| l.flags & SEEN != 0;
@@ -259,6 +308,6 @@ impl Lamps {
 
     /// For the first look, which has only that one.
     pub fn strongest_sun(&self) -> Option<&LampOnCard> {
-        self.all[..self.suns as usize].first()
+        self.all[..(self.suns - self.skies) as usize].first()
     }
 }

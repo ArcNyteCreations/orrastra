@@ -155,6 +155,26 @@ fn a_rendered_view_is_what_a_render_is() {
 
     camera.lose(&s, &picture, s.size);
     came(&mut camera, &mut s);
+
+    // what nodes say of a sky is worked out for it, though no material asks a node
+    s.window.desk().run("add_sky", [("kind", "color".into())]);
+    s.until(|n| n.active.is_some());
+    let node = Value::Text(s.now().scene.nodes_typed("sky").next().unwrap().clone());
+    let red = [
+        ("node", node),
+        ("param", "color".into()),
+        ("value", [1.0, 0.0, 0.0].into()),
+    ];
+    s.window.desk().run("set_node_param", red);
+    let began = Instant::now();
+    loop {
+        let [red, green, _] = blocks(&camera.take(&mut s), wide, middle)[0];
+        if red > green + 60.0 {
+            break;
+        }
+        assert!(began.elapsed() < PATIENCE, "the sky is not red");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Runs something in the view whose middle this is.

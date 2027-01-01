@@ -130,6 +130,8 @@ shared!(LightsOnCard {
     tree: u64,
     sun_number: u32,
     seen: u32,
+    around: V3,
+    skies_many: u32,
 });
 
 shared!(LampOnCard {
@@ -146,6 +148,17 @@ shared!(LampOnCard {
     number: u32,
     flags: u32,
     shares: V3,
+    spare: u32,
+    /// [`LightPictureOnCard`], of a sky.
+    picture: u64,
+});
+
+shared!(LightPictureOnCard {
+    dots: u64,
+    chances: u64,
+    size: [u32; 2],
+    cells: [u32; 2],
+    fine: u32,
     spare: u32,
 });
 

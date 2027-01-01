@@ -72,6 +72,10 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
         File::Link => ("Link Scene", &["orrastra", "orrun"]),
         File::Model => ("Import Model", &orrastra_exchange::ENDINGS),
+        File::Sky => (
+            "Sky Picture",
+            &["hdr", "exr", "png", "jpg", "jpeg", "tif", "tiff", "webp"],
+        ),
         File::Town => ("Save Town As", &["orrastra"]),
         File::Older => ("Open Older Version", &[]),
         File::Folder => ("Look for Missing Files in", &[]),
@@ -94,6 +98,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             "txt" => "Text",
             "zip" => "Add-on",
             _ if file == File::Model => "Model",
+            _ if file == File::Sky => "Picture",
             _ => "Scene",
         };
         dialog = dialog.add_filter(what, kinds);
@@ -115,6 +120,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             | File::Bring
             | File::Link
             | File::Model
+            | File::Sky
             | File::Older
             | File::Other
             | File::OpenScript

@@ -2,19 +2,20 @@
 //! What the picture engine gets of what the view shows.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
 
 use anyhow::Result;
 use orrastra_color::Colors;
 use orrastra_field::{Gauge, Shape, Written};
-use orrastra_geometry::{Bench, Geometry};
+use orrastra_geometry::{Bench, Dots, Geometry, LightPicture, Picture};
 use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
 use orrastra_nodes::light::{Light, Shines, lights};
-use orrastra_nodes::{Results, Time, Want};
+use orrastra_nodes::sky::{Sky, skies, sky_of};
+use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
-use orrastra_scene::{Matrix, Name, Scene};
+use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
 use crate::coats::Coats;
 use crate::columns::{self, Known};
@@ -290,14 +291,15 @@ impl Parts {
                 all.geometry(levels, geometry, &place, id, &mut of, bench)?;
             }
         }
-        let subject = Subject {
+        let mut subject = Subject {
             forms: all.forms,
             things: all.things,
             objects,
             materials: std::mem::take(&mut materials.all),
             lamps: self.lamps(scene, hidden),
-            sky: [0.25; 3],
+            ..Default::default()
         };
+        self.skies(scene, hidden, &mut materials, &mut subject);
         Ok((subject, materials, all.geometries))
     }
 
@@ -308,12 +310,12 @@ impl Parts {
         seen.any(|part| part.shape.drawn().recipes.iter().any(has))
     }
 
-    /// The lights of a scene, and for one that has none the sun that everything stands in. Having one that is hidden is having one: whoever
-    /// hides a light wants it dark.
+    /// The lights of a scene, and for one that has none and no sky the sun that everything stands in. Having one that is hidden is having
+    /// one: whoever hides a light wants it dark.
     fn lamps(&self, scene: &Scene, hidden: &HashSet<Name>) -> Vec<Lamp> {
         let seen = self.empties.iter().filter(|e| !hidden.contains(&e.object));
         let lamps: Vec<Lamp> = seen.filter_map(|e| Some(lamp(e.light.as_ref()?, &e.frame))).collect();
-        if !lamps.is_empty() || lights(scene).next().is_some() {
+        if !lamps.is_empty() || lights(scene).chain(skies(scene)).next().is_some() {
             return lamps;
         }
         let kind = LampKind::Sun {
@@ -321,6 +323,34 @@ impl Parts {
             wide: 3.0,
         };
         vec![Lamp::new([2.2; 3], kind)]
+    }
+
+    /// What comes from endlessly far away. A scene that has no sky has an even gray one. In a plain view nothing of it is seen.
+    fn skies(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials, to: &mut Subject) {
+        const EVEN: [f32; 3] = [0.25; 3];
+        if skies(scene).next().is_none() {
+            to.sky = EVEN;
+            return;
+        }
+        for empty in self.empties.iter().filter(|e| !hidden.contains(&e.object)) {
+            let object = scene.objects().get(&empty.object);
+            let Some(node) = object.and_then(|object| sky_of(scene, object)) else {
+                continue;
+            };
+            if scene.nodes().get(node).is_some_and(|node| node.muted()) {
+                continue;
+            }
+            match materials.given(node, "sky") {
+                Ok(Some(Data::Sky(sky))) => shines(&sky, &empty.frame, to),
+                // gray stands for it, and is told
+                Err(why) => {
+                    to.sky = EVEN;
+                    let name = object.and_then(|o| o.label()).map_or("The sky", |name| name);
+                    materials.wrong.insert(format!("{name} is gray for now: {why}"));
+                }
+                _ => to.sky = EVEN,
+            }
+        }
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
@@ -334,9 +364,10 @@ impl Parts {
                 .iter()
                 .filter_map(|id| Some((Some(scene.materials().full(id)?.0), &**scene.materials().get(id)?))),
         );
+        let skies = skies(scene).filter_map(|id| sky_of(scene, scene.objects().get(id)?));
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
-        let nodes = feeds.chain(paint.map(|p| &**p));
+        let nodes = feeds.chain(paint.chain(skies).map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {
@@ -346,6 +377,69 @@ impl Parts {
         nodes.into_iter().map(want).collect()
     }
 }
+
+/// Adds a sky to what gives light, as its object turns it.
+fn shines(sky: &Sky, frame: &Matrix, to: &mut Subject) {
+    let axis = |i: usize| unit(frame.turn.map(|row| row[i]));
+    // only turned, however its object is sized
+    let z = axis(2).unwrap_or(STILL[2]);
+    let level = |v: [f64; 3]| {
+        let off = dot(v, z);
+        unit(std::array::from_fn(|k| v[k] - z[k] * off))
+    };
+    let x = axis(0).and_then(level).or_else(|| STILL.into_iter().find_map(level));
+    let x = x.unwrap_or(STILL[0]);
+    let y = across(z, x);
+    let out = |own: [f64; 3]| std::array::from_fn(|k| x[k] * own[0] + y[k] * own[1] + z[k] * own[2]);
+    let single = |light: [f64; 3]| light.map(|x| x as f32);
+    let is_whole = sky.seen && sky.shares == [1.0; 3] && sky.background.is_none();
+    if sky.picture.is_none() && is_whole {
+        let light = single(sky.light);
+        (0..3).for_each(|k| to.sky[k] += light[k]);
+        return;
+    }
+    let mut add = |light, picture: &Option<Arc<LightPicture>>, turn: f64, seen, shares| {
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let axes = [out([cos, sin, 0.0]), out([-sin, cos, 0.0]), out([0.0, 0.0, 1.0])];
+        let picture = picture.clone().unwrap_or_else(|| EVEN_LIGHT.clone());
+        let known = to.skies.iter().position(|s| Arc::ptr_eq(s, &picture));
+        let number = known.unwrap_or(to.skies.len());
+        if known.is_none() {
+            to.skies.push(picture);
+        }
+        let picture = number as u32;
+        to.lamps.push(Lamp {
+            seen,
+            shares,
+            ..Lamp::new(single(light), LampKind::Sky { picture, axes })
+        });
+    };
+    let itself = sky.seen && sky.background.is_none();
+    add(sky.light, &sky.picture, sky.turn, itself, sky.shares);
+    if let Some(behind) = sky.background.as_ref().filter(|_| sky.seen) {
+        add(behind.light, &behind.picture, behind.turn, true, [0.0; 3]);
+    }
+    to.lamps.extend(sky.sun.map(|sun| Lamp {
+        seen: itself,
+        shares: sky.shares,
+        ..Lamp::new(
+            single(sun.light),
+            LampKind::Sun {
+                to: out(sun.to),
+                wide: sun.angle,
+            },
+        )
+    }));
+}
+
+/// The same light from everywhere, for a sky of one color of which not all is seen.
+static EVEN_LIGHT: LazyLock<Arc<LightPicture>> = LazyLock::new(|| {
+    Arc::new(LightPicture::new(
+        &Picture::new(1, Dots::Reals(vec![[1.0; 4]])),
+        false,
+        1.0,
+    ))
+});
 
 /// A light as the engine has it, from where it stands with axes of length 1.
 fn lamp(light: &Light, frame: &Matrix) -> Lamp {
