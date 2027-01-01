@@ -212,6 +212,37 @@ fn shapes_have_the_color_of_their_material() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// A few objects never share a color, and one keeps its color when another moves.
+#[test]
+fn objects_have_colors_apart() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    scene.set_node("box", shape("field_box", "{}"));
+    for i in 0..27 {
+        let name = format!("thing {i}");
+        scene.set_object(&name, Object::new(&name, Some("box")));
+    }
+    let before = made(&desk, &scene, &Parts::default()).0;
+    for (i, a) in before.all.iter().enumerate() {
+        for b in &before.all[..i] {
+            let apart = (0..3).map(|k| (a.color[k] - b.color[k]).abs()).fold(0.0, f32::max);
+            assert!(
+                apart > 0.05,
+                "{} and {}: {:?} {:?}",
+                a.object,
+                b.object,
+                a.color,
+                b.color
+            );
+        }
+    }
+    let mut object = Object::new("thing 3", Some("box"));
+    object.set("location", [1.0, 0.0, 0.0].into());
+    scene.set_object("thing 3", object);
+    let after = made(&desk, &scene, &before).0;
+    assert!(after.all.iter().zip(&*before.all).all(|(a, b)| a.color == b.color));
+}
+
 /// Focus Peaking marks a floor where the lens is sharp on it, and neither nearer nor farther.
 #[test]
 fn what_is_sharp_is_marked() {

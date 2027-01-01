@@ -71,6 +71,7 @@ impl Shown {
             peaking: self.peaking,
             cavity: self.cavity,
             shine: self.shine,
+            wires: self.wires,
             side: self.eye.side,
             major: (self.eye.grid() * 10.0) as f32,
         }

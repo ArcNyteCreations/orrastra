@@ -524,6 +524,7 @@ impl Inside {
                     | Kind::Collection
                     | Kind::Parts
                     | Kind::Strokes
+                    | Kind::Cage
                     | Kind::Made
             )
         {

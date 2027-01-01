@@ -3,6 +3,7 @@
 // looks through is laid over another (src/look.rs is the other half).
 module studio;
 import paths;
+import shapes;
 
 public static const uint NONE_MADE = 0xffffffff; // in place of an image; every smaller number can be one, 0 as well
 // In the last byte of a tint.
@@ -46,6 +47,9 @@ public struct Look
     public float3 lamps_up; public float flip;
     public float3 lamps_back; public uint ball_side;
     public uint* ball;                           // a picture of a ball, so many dots each way
+    public Shapes* shapes; public uint2* faces;  // for lines along edges: which triangle of which thing a pixel sees. NONE: none of a mesh
+    public float wires; public uint wires_wide;  // how much these lines cover, and how many pixels wide they are
+    public uint2* deep;                          // for `WORLD`: how much lies higher and lower around a pixel, and how far it is
     public float focus, blurs;                   // where a lens is sharp, and by how many pixels it blurs what is a meter from the eye
     public float2 lean;                          // when its focus is there. 0: nothing is marked. `lean`: as in camera.slang
 };
@@ -77,14 +81,17 @@ float3 of_ball(Look* v, float3 up, float3 way)
     return lerp(lerp(dot_of(v, at), dot_of(v, at + int2(1, 0)), beside.x), lerp(dot_of(v, at + int2(0, 1)), dot_of(v, at + int2(1, 1)), beside.x), beside.y);
 }
 
+// How much of a light gets to a side that faces it so far. It ends softly: a sudden end looks like a crease of the surface.
+float soft(float straight) { float x = max(straight + 0.3, 0.0); return straight < 0.3 ? x * x / 1.2 : straight; }
+
 // By the studio: one light from the upper left, a soft one from the right, and sky from above.
 float4 lit(Look* v, float3 own, uint flags, float3 up, float3 way)
 {
     if (v.shine == FLAT) return float4(sqrt(saturate(own)), mark(flags));
     if (v.shine == BALL) return float4(saturate(of_ball(v, up, way) * sqrt(own / GRAY)), mark(flags));
     float3 n = float3(dot(up, v.lamps_right), dot(up, v.lamps_up), dot(up, v.lamps_back));
-    float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55)))) + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5))))
-                + 0.10 * saturate(up.z);
+    float light = 0.30 + 0.52 * soft(dot(n, normalize(float3(-0.4, 0.75, 0.55)))) + 0.16 * soft(dot(n, normalize(float3(0.8, 0.1, 0.5))))
+                + 0.10 * soft(up.z);
     return float4(sqrt(saturate(own * light)), mark(flags));
 }
 
@@ -193,3 +200,15 @@ public float3 ground(Look* v, float2 at, float3 color)
 
 // What stands behind everything.
 public float3 backdrop(Look* v, float2 at) { return ground(v, at, lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255.0); }
+
+// Where a pixel sees something, from the eye.
+public struct Place { public float3 at, up; public bool there; };
+
+public Place place(Look* v, int2 at)
+{
+    at = clamp(at, int2(0), int2(v.size) - 1);
+    Seen s = v.seen[at.y * int(v.size.x) + at.x];
+    Ray r = ray(v, float2(at) + 0.5 + v.shift);
+    float3 up = unpack_way16(s.facing);
+    return { r.from + r.way * s.far, dot(up, r.way) > 0.0 ? -up : up, s.id != NONE && (s.step & WIRE) == 0 };
+}

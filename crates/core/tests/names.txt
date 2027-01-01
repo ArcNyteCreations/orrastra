@@ -576,6 +576,8 @@ paste.group - None
 paste.piece - ""
 pattern
 pattern.angle ° 360.0
+pattern.axes ° None
+pattern.by m None
 pattern.centered - False
 pattern.count - 3
 pattern.fit - "spacing"
@@ -584,6 +586,7 @@ pattern.length m 0.2
 pattern.location m None
 pattern.nodes - None
 pattern.object - None
+pattern.orientation - "GLOBAL"
 pattern.row_spacing m 0.05
 pattern.rows - 1
 pattern.spacing m 0.05

@@ -252,6 +252,7 @@ fn a_surface_shows_its_sides_and_its_stripes() {
         let shown = Shown {
             stripes,
             sides: !stripes,
+            colors: false,
             ..seen(
                 &made(&desk, &scene(shape(kind, "{}"), &[place]), &Parts::default()).0,
                 &camera,

@@ -770,3 +770,64 @@ fn everyday_parts_are_quick() {
         assert!(best.as_millis() < 15, "{best:?}"); // 1 and 3 ms on a cloud machine
     }
 }
+
+/// An offset and a shell put the old corner back over each bevel. Where the surface was, the new one is as far out of it as was asked, also
+/// at the ends of a bevel, and nothing hangs in the air over it.
+#[test]
+fn an_offset_moves_a_bevel_out() {
+    let half = [0.05, 0.04, 0.03];
+    let solid = cube([0.0; 3], half, "block");
+    let pocket = Pulled {
+        at: [0.0, 0.0, 0.03],
+        ends: Ends::Open([0.0, 1.0]),
+        ..block([0.025, 0.02, 0.02])
+    };
+    let pocket = named(ShapeKind::Pulled(pocket), "pocket");
+    let shape = joined(&solid, vec![pocket], Operation::Subtract, "cut");
+    let mut all = edges([0.0; 3], half);
+    let rim = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]];
+    all.extend(rim.map(|[x, y]| ([0.025 * x, 0.02 * y, 0.03], [0.0, 0.0, 0.1])));
+    let some = [
+        all.clone(),
+        all[..1].into(),
+        vec![all[0], all[5], all[9]],
+        all[12..14].into(),
+    ];
+    let (mut many, mut dice) = (0, Dice(11));
+    for (i, edges) in some.iter().enumerate() {
+        for want in [round(0.005), flat(0.005)] {
+            let (shape, _) = beveled(&shape, edges, want, "bevel");
+            for by in [0.0004, 0.004, 0.008] {
+                let more = ShapeKind::Changed {
+                    of: shape.with_mouths(by),
+                    change: Change::Offset(by),
+                };
+                let [was, is] = [&shape, &named(more, "more")].map(Gauge::new);
+                let (mut was, mut is) = (was.probe(), is.probe());
+                for _ in 0..400 {
+                    let from = scale(unit(dice.place(1.0)), 0.3);
+                    let Some(hit) = was.hit(from, unit(sub(dice.place(0.05), from)), 1.0) else {
+                        continue;
+                    };
+                    let p = add(from, scale(unit(sub(hit.at, from)), long(sub(hit.at, from))));
+                    let out = was.normal(p, 1e-8);
+                    let [under, over] = [0.98, 1.02].map(|x| add(p, scale(out, x * by)));
+                    let inside = is.value(under);
+                    assert!(
+                        inside < 1e-9,
+                        "{i}, {want:?} by {by}: {inside} at {under:?}, {p:?} {out:?} {} {:?}",
+                        was.value(p),
+                        hit.who
+                    );
+                    // what is across a pocket can be nearer
+                    if was.value(over) > 1.01 * by {
+                        many += 1;
+                        let outside = is.value(over);
+                        assert!(outside > 0.0, "{i}, {want:?} by {by}: {outside} at {over:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(many > 2000, "{many}");
+}
