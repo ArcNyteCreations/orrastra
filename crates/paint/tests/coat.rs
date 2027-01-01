@@ -307,6 +307,56 @@ fn a_stroke_over_hundreds_comes_and_goes_quickly() {
     });
 }
 
+/// A stroke that is being drawn over others leaves the same as all of it at once, with each picture laying only what came to it.
+#[test]
+fn a_stroke_grows_to_what_it_is_at_once() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let under: Vec<Stroke> = (0..20)
+        .map(|i| {
+            let y = -0.3 + 0.03 * f64::from(i);
+            stroke(&[("paint", RED)], 0.05, &line([-0.3, y, 0.5], [0.3, y, 0.5], 20), UP)
+        })
+        .collect();
+    let whole = |many: usize| {
+        // mirrored, soft, and the last point changes as the hand goes on
+        let brush = [("paint", RED), ("hardness", "0.2"), ("pressure_strength", "true")];
+        let mut stroke = stroke(&brush, 0.04, &line([-0.4, 0.1, 0.5], [0.4, -0.2, 0.5], 60), UP);
+        stroke.symmetry.mirror = [true, false, false];
+        stroke.points.truncate(many);
+        stroke.points.last_mut().unwrap().pressure = 0.5;
+        stroke
+    };
+    let under = laid(&under);
+    let (grown, once) = with_job(move |job| {
+        let ground = Arc::new(Box3([1.0, 1.0, 0.5]));
+        let before = Gathered::new(job, &ground, &under)?;
+        let with = |many: usize| [under.clone(), laid(&[whole(many)])].concat();
+        let mut last = before.with(job, &ground, &with(1), None)?;
+        let (mut grown, mut once) = (vec![], vec![]);
+        // also a step back
+        for many in [5, 6, 30, 31, 29, 60] {
+            let strokes = with(many);
+            last = before.grown(job, &ground, &strokes, &last)?;
+            let all = Gathered::new(job, &ground, &strokes)?;
+            assert_eq!(last.tiles(), all.tiles(), "after {many} points");
+            grown.push(last.coat());
+            once.push(all.coat());
+        }
+        Ok((grown, once))
+    });
+    let mut dice = Dice(5);
+    for _ in 0..3000 {
+        let at = [dice.roll() * 0.5, dice.roll() * 0.4, 0.5];
+        for (i, (grown, once)) in grown.iter().zip(&once).enumerate() {
+            assert_eq!(
+                laid_there(grown, at, UP),
+                laid_there(once, at, UP),
+                "{at:?} in state {i}"
+            );
+        }
+    }
+}
+
 /// Strokes that are soft and lie beside what changed stay as they are: once they came on top of themselves at each step of a drag.
 #[test]
 fn a_change_beside_the_shape_adds_no_paint() {

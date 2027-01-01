@@ -46,26 +46,23 @@ fn apart(a: &[[f64; 3]], b: &[[f64; 3]]) -> [f64; 2] {
 }
 
 /// What a render of the same is.
-fn render(shown: &Shown, size: [u32; 2]) -> Vec<u8> {
+fn render(card: &Arc<Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], samples: u32) -> Vec<u8> {
     let rendering = shown.rendering.as_ref().unwrap();
-    let card = Arc::new(Card::open(None).unwrap());
-    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
-    tracer.ready().unwrap();
     let quality = Quality {
-        samples: 48,
+        samples,
         seed: 7,
         ..Default::default()
     };
     tracer
-        .begin(&rendering.subject, false, &shown.eye.view(), size, quality, None)
+        .begin(&rendering.subject, false, &shown.view(), size, quality, None)
         .unwrap();
     while !tracer.is_finished() {
         tracer.work().unwrap();
     }
     tracer.show().unwrap();
-    let image = Image::new(&card, size, Format::Color).unwrap();
+    let image = Image::new(card, size, Format::Color).unwrap();
     tracer.to_screen(&image, rendering.colors.as_ref().unwrap()).unwrap();
-    image.read(&mut Turns::new(&card).unwrap()).unwrap()
+    image.read(&mut Turns::new(card).unwrap()).unwrap()
 }
 
 /// It follows the eye with fewer pixels and never falls back to the plain drawing, comes to what a render of the same is, and a line around
@@ -129,7 +126,11 @@ fn a_rendered_view_is_what_a_render_is() {
     let picture = s.step(vec![]);
     let shown = picture.shown().unwrap();
     let size = [area.w as u32, area.h as u32];
-    let wants = render(shown, size);
+    // one for all renders, as making its programs is most of the work
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    tracer.ready().unwrap();
+    let wants = render(&card, &mut tracer, shown, size, 48);
     let inside = [middle[0] - area.x as usize, middle[1] - area.y as usize];
     let wants = blocks(&wants, size[0] as usize, inside);
     let gets = |camera: &mut Camera, s: &mut Stage| {
@@ -155,6 +156,52 @@ fn a_rendered_view_is_what_a_render_is() {
 
     camera.lose(&s, &picture, s.size);
     came(&mut camera, &mut s);
+
+    // through a camera it has the blur of the camera's lens, or none while that is switched off
+    s.window.desk().run("create_camera", []);
+    s.until(|n| n.scene.objects().len() == 3);
+    let focus = [("on", 1.0.into()), ("fstop", 0.1.into())];
+    s.window.desk().run("focus_camera", focus);
+    s.until(|_| true);
+    does(&mut s, area.middle(), "look through object");
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.picked.is_empty());
+    let mut lens = |s: &mut Stage, name: &str| {
+        s.go([5.0, 5.0]);
+        let began = Instant::now();
+        let picture = loop {
+            let picture = s.step(vec![]);
+            if picture.shown().unwrap().lens.is_some() == (name == "blurred") {
+                break picture;
+            }
+            assert!(began.elapsed() < PATIENCE, "the view has another lens than {name}");
+        };
+        // without its grain the blur would have the sharp patterns in it
+        let clean = picture.shown().unwrap().rendering.as_ref().unwrap().denoise;
+        assert_eq!(clean, name == "sharp");
+        let wants = render(&card, &mut tracer, picture.shown().unwrap(), size, 16);
+        let wants = blocks(&wants, size[0] as usize, inside);
+        // the render took its time from the view
+        let began = Instant::now();
+        loop {
+            let now = apart(&blocks(&camera.take(s), wide, middle), &wants);
+            if now[0] <= 1.2 {
+                break;
+            }
+            assert!(
+                began.elapsed() < PATIENCE,
+                "{name}: it stays {now:?} away from a render"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        camera.save(s, name);
+        wants
+    };
+    let blurred = lens(&mut s, "blurred");
+    does(&mut s, area.middle(), "depth of field in view");
+    let sharp = lens(&mut s, "sharp");
+    let far = apart(&blurred, &sharp);
+    assert!(far[1] > 15.0, "{far:?}: the lens blurs nothing");
 }
 
 /// Runs something in the view whose middle this is.

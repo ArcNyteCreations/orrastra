@@ -148,6 +148,33 @@ impl<const N: usize> From<[f64; N]> for Value {
     }
 }
 
+/// A point of an outline, written `[x, y]`, and after that its name, if it has a lasting one, and how the side from there to the next
+/// point is bent, if it is not straight: the tangent of a quarter of its angle, above 0 where it goes round to the left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlinePoint {
+    pub at: [f64; 2],
+    pub id: Option<Arc<str>>,
+    pub bend: f64,
+}
+
+impl OutlinePoint {
+    pub fn write(&self) -> Value {
+        let mut all: Vec<Value> = self.at.map(Value::from).into();
+        all.extend(self.id.as_deref().map(Value::from));
+        all.extend((self.bend != 0.0).then(|| Value::from(self.bend)));
+        Value::List(all.into())
+    }
+}
+
+/// Lines of points as one value: a list of points, or of such lists when there is more than one.
+pub fn write_outline(lines: &[Vec<OutlinePoint>]) -> Value {
+    let line = |points: &Vec<OutlinePoint>| Value::List(points.iter().map(OutlinePoint::write).collect());
+    match lines {
+        [one] => line(one),
+        all => Value::List(all.iter().map(line).collect()),
+    }
+}
+
 impl Value {
     pub fn number(&self) -> Option<f64> {
         match self {
@@ -228,14 +255,29 @@ impl Value {
         list.try_into().ok()
     }
 
-    /// A point of an outline: `[x, y]`, or `[x, y, "id"]` when it has a lasting name.
-    pub fn outline_point(&self) -> Option<([f64; 2], Option<Arc<str>>)> {
-        let (id, at) = match self.list()? {
-            [x, y, id] => (Some(id.text()?.into()), [x, y]),
-            [x, y] => (None, [x, y]),
+    /// The lines of an outline, each a list of points. Most have one; those inside it are its holes.
+    pub fn outline(&self) -> Option<Vec<Vec<OutlinePoint>>> {
+        let all = self.list()?;
+        let line = |points: &[Value]| points.iter().map(Value::outline_point).collect();
+        match all.first()?.list()?.first()?.list() {
+            Some(_) => all.iter().map(|one| line(one.list()?)).collect(),
+            None => Some(vec![line(all)?]),
+        }
+    }
+
+    fn outline_point(&self) -> Option<OutlinePoint> {
+        let (at, more) = self.list()?.split_at_checked(2)?;
+        let (id, bend) = match more {
+            [] => (None, 0.0),
+            [one] => match one.text() {
+                Some(id) => (Some(id.into()), 0.0),
+                None => (None, one.number()?),
+            },
+            [id, bend] => (Some(id.text()?.into()), bend.number()?),
             _ => return None,
         };
-        Some(([at[0].number()?, at[1].number()?], id))
+        let at = [at[0].number()?, at[1].number()?];
+        Some(OutlinePoint { at, id, bend })
     }
 
     pub fn read(text: &str) -> Result<Value> {

@@ -560,7 +560,13 @@ fn faces_are_extruded_and_inset_by_their_keys() {
     let first = s.now().scene.write();
 
     // the new face is picked: a rim around it and around the hole, and the depth by its key in the same go
-    s.key("I");
+    // the key has nothing to take before the new face is lit
+    let began = std::time::Instant::now();
+    while s.find("Settings of Inset Faces").is_none() {
+        assert!(began.elapsed().as_secs() < 30);
+        s.key("I");
+        s.step(vec![]);
+    }
     let beside = at(&mut s, [0.42, -0.35, 1.3]);
     let away = at(&mut s, [3.0, -2.0, 1.3]);
     s.go(beside);

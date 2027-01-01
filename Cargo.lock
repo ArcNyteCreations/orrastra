@@ -2791,6 +2791,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "blake3",
+ "exr",
  "fancy-regex",
  "getrandom 0.4.4",
  "icu_normalizer",
@@ -2802,11 +2803,13 @@ dependencies = [
  "orrastra-geometry",
  "orrastra-jobs",
  "orrastra-nodes",
+ "orrastra-paint",
  "orrastra-scene",
  "orrastra-sculpt",
  "orrastra-store",
  "orrastra-strokes",
  "tempfile",
+ "usvg",
  "windows-sys 0.61.2",
  "zip",
 ]
@@ -2841,6 +2844,7 @@ dependencies = [
  "libm",
  "orrastra-gpu",
  "orrastra-slang",
+ "rustc-hash",
  "stacker",
 ]
 
@@ -3020,6 +3024,7 @@ dependencies = [
  "orrastra-scene",
  "orrastra-store",
  "orrastra-strokes",
+ "rustc-hash",
  "zstd",
 ]
 
@@ -3114,6 +3119,7 @@ dependencies = [
  "orrastra-gpu",
  "orrastra-nodes",
  "orrastra-output",
+ "orrastra-paint",
  "orrastra-render",
  "orrastra-scene",
  "orrastra-sculpt",

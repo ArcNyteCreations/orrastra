@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State};
 use orrastra_scene::{Material, Name, Value};
+use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
     "nodes": {"n1": {"type": "field_box"}, "n2": {"type": "field_box"}, "n3": {"type": "field_box"}}, "links": [],
@@ -429,6 +430,59 @@ fn strokes_stay_with_their_object() {
     assert_eq!(told(&bench, &["b"]), [(first.clone(), true), (first, true)], "a piece");
 }
 
+/// A stroke goes into the topmost layer while that is of strokes and can be seen, else into a new one over it; into a picked one wherever that is.
+#[test]
+fn a_stroke_finds_its_layer() {
+    let bench = Bench::new();
+    let paint = || {
+        let point = Point {
+            at: [0.0, 0.0, 0.5],
+            out: [0.0, 0.0, 1.0],
+            radius: 0.1,
+            apart: 0.02,
+            pressure: 1.0,
+            tilt: [0.0; 2],
+            turn: 0.0,
+            time: 0.0,
+        };
+        let stroke = Stroke {
+            points: vec![point],
+            ..Stroke::new(Brush::default())
+        };
+        let text = Value::Map(stroke.write()).write_short();
+        bench.run(
+            "paint_stroke",
+            [("object", "a".into()), ("stroke", text.as_str().into())],
+        );
+        let now = bench.0.now();
+        now.scene.objects().get("a").unwrap().paint().unwrap().clone()
+    };
+    let many = |layer: &str| {
+        let now = bench.0.now();
+        let strokes = now.scene.nodes().get(layer).unwrap().setting("strokes").cloned();
+        strokes
+            .as_ref()
+            .and_then(Value::map)
+            .map_or(0, |all| all.iter().count())
+    };
+    let set = |node: &str, param: &str, value: Value| {
+        bench.run(
+            "set_node_param",
+            [("node", node.into()), ("param", param.into()), ("value", value)],
+        );
+    };
+    let first = paint();
+    assert_eq!((paint(), many(&first)), (first.clone(), 2));
+    set(&first, "opacity", 0.0.into());
+    let second = paint();
+    assert_ne!(second, first);
+    assert_eq!((many(&first), many(&second)), (2, 1));
+    // picked, it is meant, once it shows again
+    set(&first, "opacity", 0.5.into());
+    bench.run("select_nodes", [("nodes", names(&[&first]))]);
+    assert_eq!((paint(), many(&first), many(&second)), (second, 3, 1));
+}
+
 /// Layers are moved among each other, into a folder and out of it, copied with their masks, and deleted without the others.
 #[test]
 fn layers_are_moved_and_copied() {
@@ -483,6 +537,9 @@ fn layers_are_moved_and_copied() {
         bench.run("rename_nodes", [("label", name.into())]);
     }
     assert_eq!(told("a"), "C F(B(E D) A)");
+    // as wide as it suits a cube of 1 m, where nobody sees the 1 cm it has by itself
+    let worn = bench.0.now().scene.nodes().get(&picked()).unwrap().clone();
+    assert_eq!(worn.setting("width"), Some(&0.08.into()));
     go(&[&picked()], "inside", c);
     assert_eq!(told("a"), "C(E) F(B(D) A)");
     // a new one goes right over what is picked, also when that is a mask on it
@@ -632,6 +689,51 @@ fn an_asset_gives_paint() {
     }
 }
 
+/// Lengths go by the object's size, as far as each setting goes.
+#[test]
+fn masks_come_on_objects_of_any_size() {
+    let bench = Bench::new();
+    bench.run("add_paint_layer", [("objects", names(&["a"]))]);
+    let layer = bench
+        .0
+        .now()
+        .scene
+        .objects()
+        .get("a")
+        .unwrap()
+        .paint()
+        .cloned()
+        .unwrap();
+    for size in [0.0005, 2000.0] {
+        let box_size = [
+            ("node", "n1".into()),
+            ("param", "size".into()),
+            ("value", [size; 3].into()),
+        ];
+        bench.run("set_node_param", box_size);
+        for mask in [
+            "cavity",
+            "cavity grime",
+            "curvature",
+            "dirt",
+            "drips",
+            "dust",
+            "edge wear",
+            "noise",
+            "region",
+        ] {
+            let many = bench.0.now().scene.nodes().len();
+            bench.run("add_mask", [("nodes", names(&[&layer])), ("mask", mask.into())]);
+            let why = bench.0.notice().map(|n| n.text.clone());
+            assert_eq!(
+                bench.0.now().scene.nodes().len(),
+                many + 1,
+                "{mask} at {size} m: {why:?}"
+            );
+        }
+    }
+}
+
 /// A normal or roughness map read as colors looks wrong in a way nobody finds.
 #[test]
 fn a_picture_named_like_a_normal_map_holds_numbers() {
@@ -657,4 +759,122 @@ fn a_picture_named_like_a_normal_map_holds_numbers() {
     assert!(bench.0.notice().unwrap().text.contains("normal"));
     pick("/maps/BrickWall_2K_Color.png");
     assert_eq!(holds().as_deref(), Some("colour"));
+}
+
+/// Two of one file share its materials, and one that is gone comes back when it is asked for.
+#[test]
+fn a_model_brings_its_materials() {
+    let bench = Bench::new();
+    let before = bench.many();
+    let file = r#"{"Hull": {"look": {"base_color": [1, 0.5, 0.5], "alpha": 0.5}, "see_through": true, "cut": 0.3,
+            "pictures": {"color": {"image": "/m/ship.glb", "inside": "Rust", "outside": "mirror"},
+                "rough": {"image": "/m/ship.glb", "inside": "Worn", "roughness": 0.5, "metallic": 1},
+                "normal": {"image": "/m/up.png", "strength": 2}}},
+        "Lamp": {"look": {"emission_color": [0, 1, 0], "emission_strength": 5}}}"#;
+    let materials = || Value::read(file).unwrap();
+    let add = || {
+        bench.run(
+            "add_model",
+            [("path", "/m/ship.glb".into()), ("materials", materials())],
+        );
+        let now = bench.0.now();
+        let scene = &now.scene;
+        let (node, _, slots) = scene
+            .material_slots(scene.objects().get(&now.picked[0]).unwrap())
+            .remove(0);
+        (node, slots)
+    };
+    let (node, slots) = add();
+    assert_eq!(bench.many(), before + 2);
+    let now = bench.0.now();
+    let scene = &now.scene;
+    let of = |name: &str| scene.materials().get(slots.text(name).unwrap()).unwrap();
+    let lamp = |path: &str| of("Lamp").setting(path).unwrap().number();
+    assert_eq!(lamp("principled.emission_strength"), Some(5.0));
+    assert_eq!(of("Lamp").feeds().count(), 0);
+
+    // what comes into the surface, by the kinds of nodes it goes through
+    let (surface, _) = of("Hull").fed("surface").unwrap();
+    let mut comes: Vec<String> = vec![];
+    for wire in scene.wires_in(surface) {
+        let (mut said, mut at) = (format!("{}:", wire.into), wire.clone());
+        loop {
+            said += &format!(" {}.{}", scene.nodes().get(&at.from).unwrap().kind, at.out);
+            let next = scene.wires_in(&at.from).next().cloned();
+            match next {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        comes.push(said);
+    }
+    comes.sort();
+    assert_eq!(
+        comes,
+        [
+            "colour: value_mix.value value_image.colour",
+            "metallic: value_separate.z value_image.colour",
+            "normal: look_normal_map.normal value_image.colour",
+            "opacity: value_math.value value_math.value value_image.alpha",
+            "roughness: value_math.value value_separate.y value_image.colour",
+        ]
+    );
+    let pictures = scene.nodes().iter().filter(|(_, n)| *n.kind == *"value_image");
+    let mut pictures: Vec<_> = pictures
+        .map(|(_, n)| ["inside", "holds", "outside"].map(|s| n.setting(s).unwrap().text().unwrap().to_owned()))
+        .collect();
+    pictures.sort();
+    let all = [
+        ["", "data", "repeat"],
+        ["Rust", "colour", "mirror"],
+        ["Worn", "data", "repeat"],
+    ];
+    assert_eq!(pictures, all);
+
+    assert_eq!(add().1, slots);
+    assert_eq!(bench.many(), before + 2);
+    bench.run(
+        "remove_material",
+        [(
+            "material",
+            slots.text("Lamp").map(|id| Value::Text(id.clone())).unwrap(),
+        )],
+    );
+    bench.run(
+        "add_materials",
+        [("node", Value::Text(node)), ("materials", materials())],
+    );
+    assert_eq!(bench.many(), before + 2);
+}
+
+/// Files hold numbers that a setting doesn't take. That must never keep the model out.
+#[test]
+fn a_model_with_odd_numbers_comes_in() {
+    let bench = Bench::new();
+    let materials = r#"{"Odd": {"look": {"base_color": [1.2, -0.001, 1.0], "roughness": 1.01, "metallic": -1, "ior": 1e300,
+            "emission_color": [3, 0, 0], "emission_strength": 1e300, "alpha": 2}, "see_through": true, "cut": 1e300,
+        "pictures": {"color": {"image": "/m/a.png"}, "normal": {"image": "/m/b.png", "strength": -5000},
+            "rough": {"image": "/m/c.png", "roughness": 1e300, "metallic": -1e300}}}}"#;
+    let materials = Value::read(materials).unwrap();
+    bench.run("add_model", [("path", "/m/odd.glb".into()), ("materials", materials)]);
+    let now = bench.0.now();
+    let (_, _, slots) = now
+        .scene
+        .material_slots(now.scene.objects().get(&now.picked[0]).unwrap())
+        .remove(0);
+    let odd = now.scene.materials().get(slots.text("Odd").unwrap()).unwrap();
+    assert_eq!(odd.setting("principled.base_color").unwrap(), &[1.0, 0.0, 1.0].into());
+    assert_eq!(odd.setting("principled.roughness").unwrap().number(), Some(1.0));
+    // bumps the other way round are not flat
+    let of = |kind: &str| now.scene.nodes().iter().find(|(_, n)| *n.kind == *kind).unwrap();
+    assert_eq!(
+        of("look_normal_map").1.setting("strength").unwrap().number(),
+        Some(1000.0)
+    );
+    let (turns, _) = of("value_vector_math");
+    assert!(
+        now.scene
+            .wires_in(of("look_normal_map").0)
+            .any(|wire| wire.from == *turns)
+    );
 }

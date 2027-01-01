@@ -49,7 +49,7 @@ public float spots(float3 p, float random, uint seed, uint gives)
 }
 
 // `runs`: how many there are, how far they sway, length and width. `p` is across, across and down, `wall` which way it faces.
-public float drips(float3 p, float2 wall, float4 runs, uint seed)
+public float drips(float3 p, float2 wall, float4 runs, bool from_edges, uint seed)
 {
     float amount = runs.x, wander = runs.y, long_ = runs.z, wide = runs.w;
     wall /= max(length(wall), 1.0e-9);
@@ -58,9 +58,9 @@ public float drips(float3 p, float2 wall, float4 runs, uint seed)
     for (int i = 0; i < 9; i++)
     {
         int3 k = int3(first + int2(i / 3, i % 3) - 1, 0);
-        float s = down / pitch + chance_of(k, seed + 34), run = floor(s);
+        float s = down / pitch + (from_edges ? 0.0 : chance_of(k, seed + 34)), run = floor(s);
         int3 one = int3(k.xy, cell_of(float3(run)).x);
-        if (chance_of(one, seed + 101) >= amount) continue;
+        if (chance_of(one, seed + 101) >= amount || (from_edges && run > 0.0)) continue;
         float reaches = long_ * (0.35 + 0.65 * chance_of(one, seed + 118));
         float x = (s - run) * pitch / reaches; // 0 where it starts, 1 where it ends
         float2 own = { chance_of(k, seed), chance_of(k, seed + 17) };

@@ -7,6 +7,7 @@ mod ai;
 mod ai_eyes;
 mod bars;
 mod bevels;
+mod brushing;
 mod cameras;
 mod cutting;
 mod dragging;
@@ -33,6 +34,7 @@ mod navigate;
 mod nodes;
 mod numbers;
 mod overlays;
+mod painting;
 mod panels;
 mod pen;
 mod picking;
@@ -69,8 +71,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Adding, Answers, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Urgency,
-    Ways, Where, adding, command, commands, plain_name,
+    Adding, Answers, Args, Ask, Brushes, Command, Desk, Editor, Job, Kit, Look, Navigation, Preferences, Run, Speeds,
+    State, Urgency, Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, V3, Value};
@@ -164,6 +166,8 @@ pub enum File {
     SaveScript,
     SaveOutput,
     Addon,
+    /// A drawing to cut with.
+    Drawing,
     /// Preferences from a file, and into one.
     Import,
     Export,
@@ -247,9 +251,9 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
+    brushing: brushing::Brushing,
     /// Looks for the edge that loops are cut across.
     loops: Option<looping::Looping>,
-    sculpt: sculpting::Sculpt,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -295,6 +299,8 @@ struct Inside {
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
+    /// Which material of a model file is open in the settings: the node that reads it, and its name there.
+    slot: Option<(Name, Name)>,
     /// Those of what is picked, for Statistics.
     numbers: Worked<numbers::Numbers>,
     /// The objects a field that takes one offers, for a version and a query.
@@ -644,7 +650,8 @@ impl Window {
                 look: Look {
                     tools: layout.tools,
                     navigation: Navigation::of(&desk.preferences()),
-                    sculpts: orrastra_core::Sculpts::read(&desk.preferences()),
+                    sculpts: Brushes::read(Kit::Sculpt, &desk.preferences()),
+                    paints: Brushes::read(Kit::Paint, &desk.preferences()),
                     ..Look::default()
                 },
                 window: 0,
@@ -696,8 +703,8 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
+                brushing: brushing::Brushing::default(),
                 loops: None,
-                sculpt: sculpting::Sculpt::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),
@@ -741,6 +748,7 @@ impl Window {
                 same: Worked::default(),
                 overruled: RefCell::default(),
                 weighed: Worked::default(),
+                slot: None,
                 numbers: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
@@ -956,6 +964,7 @@ impl Window {
             (File::Copy, Some(path)) => inside.with_file("save_copy", path),
             (File::Pack, Some(path)) => inside.pack_into(path),
             (File::Bring, Some(path)) => inside.bring_from(ui, path),
+            (File::Drawing, Some(path)) => inside.with_file("cut_like_file", path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
             (File::Model, Some(path)) => inside.import_model(path),
             (File::Town, Some(path)) => {
@@ -1116,7 +1125,8 @@ impl Inside {
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
         let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
-        let of = version_of((results, surfaces, held, &self.wanted.preview, views));
+        let by_rays = self.parts.get().plain.by_rays.is_all();
+        let of = version_of((results, surfaces, held, &self.wanted.preview, views, by_rays));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -1287,16 +1297,28 @@ impl Inside {
         self.parts
             .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
                 let (results, bench) = (engine.results("view"), engine.bench(job));
+                let plainly = |parts: Parts| parts.plainly(&scene, &views, &surfaces, &bench);
+                // what was there stays to be seen until this one can be
+                let seen = |parts: Parts| if old.before.is_some() { parts.after(old) } else { parts };
                 let ahead = |short: &sooner::Short| short.parts(old, shown, &results, &surfaces, &bench);
                 if let Some((short, parts)) = short.as_ref().and_then(|short| Some((short, ahead(short)?))) {
-                    let parts = parts.plainly(&scene, &views, &surfaces, &bench)?;
-                    if !parts.by_steps || parts.plain.has_all(&views) {
-                        return Ok(parts);
+                    let was = parts.is_by_rays();
+                    let parts = plainly(parts)?;
+                    let by_engine = parts.plain.has_all(&views);
+                    if (by_engine || !parts.by_steps) && (parts.is_by_rays() || !was) {
+                        return Ok(seen(parts));
                     }
                     short.ends();
                 }
                 let parts = Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?;
-                parts.plainly(&scene, &views, &surfaces, &bench)
+                let was = parts.is_by_rays();
+                let parts = plainly(parts)?;
+                if was && !parts.is_by_rays() {
+                    // something came that the engine doesn't draw: now the meshes are needed
+                    let all = Parts::of(&scene, shown, time, &results, &surfaces, &parts, &bench)?;
+                    return Ok(plainly(all)?.after(old));
+                }
+                Ok(seen(parts))
             });
         if drags {
             self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later

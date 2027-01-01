@@ -160,10 +160,10 @@ fn row(ui: &mut Ui, id: Id, r: Rect, one: &FinalNow, behind: bool) -> Option<&'s
         row.cut_right(6.0);
     }
     row.cut_right(6.0);
-    let place = match &one.now.file {
-        Some(file) => file.clone(),
-        None => one.of.output.clone(),
-    };
+    // an animation is named for all its pictures, not for the newest, unless it became a video
+    let file = one.now.file.as_ref();
+    let file = file.filter(|f| one.of.frames.len() == 1 || one.of.video.as_ref() == Some(*f));
+    let place = file.unwrap_or(&one.of.output).clone();
     // a video that is still to come has no file to name
     let place = one.of.video.clone().filter(|_| !one.of.renders).unwrap_or(place);
     let name = place.file_name().unwrap_or_default().to_string_lossy();

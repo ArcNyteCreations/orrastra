@@ -9,7 +9,8 @@ use std::time::Instant;
 
 use dice::Dice;
 use orrastra_field::{
-    Bend, Contour, Ends, Face, Gauge, Operation, Pulled, Rim, Rims, Seam, SeamKind, Shape, ShapeKind, Twin, add, scale,
+    Bend, Contour, Ends, Face, Gauge, Lean, Operation, Pulled, Rim, Rims, Seam, SeamKind, Shape, ShapeKind, Twin, add,
+    scale,
 };
 
 type P3 = [f64; 3];
@@ -27,6 +28,7 @@ fn bar(outline: Contour, at: P3, half: [f64; 2], tall: f64) -> Pulled {
         low: none,
         high: none,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

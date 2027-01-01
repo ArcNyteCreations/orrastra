@@ -1039,6 +1039,7 @@ impl Inside {
             Some(_) => vec![
                 "~preview",
                 "show_node",
+                "object_from_nodes",
                 LINE,
                 "~rename",
                 "~swap",

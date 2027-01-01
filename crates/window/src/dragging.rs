@@ -845,7 +845,7 @@ impl Inside {
                     continue;
                 }
                 Guide::Reach(at, reach) => {
-                    crate::sculpting::ring(ui, camera, area, at, camera.axes()[2], reach, t::CYAN);
+                    crate::brushing::ring(ui, camera, area, at, camera.axes()[2], reach, t::CYAN);
                     continue;
                 }
                 Guide::Arm(from) => {
@@ -1128,7 +1128,7 @@ fn type_into(ui: &mut Ui, run: &mut Running, units: &Units) {
 fn color_of(way: &str) -> Color {
     match way {
         "add" => t::GOOD,
-        "intersect" => t::CYAN,
+        "intersect" | "mark" => t::CYAN,
         "slice" | "extract" | "make" => t::WARNING,
         _ => t::ERROR,
     }

@@ -8,7 +8,7 @@ use super::{Lies, NetPiece, Run, lies};
 use crate::gauge::{Face, Gone};
 use crate::handles::{Finder, LEVEL, Side, Twin, center_of};
 use crate::hang::Stand;
-use crate::leaf::area;
+use crate::outline;
 use crate::shape::{Bend, Spot};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
@@ -92,6 +92,10 @@ type Closed = (Vec<P2>, Vec<Piece>);
 
 /// How a corner is taken off.
 type Corner = Option<Bend>;
+
+fn area(line: &[P2]) -> f64 {
+    outline::area(&outline::straight_line(line.iter().copied()))
+}
 
 impl Twin {
     /// The lines around a flat face. `rest` is a place on it as its solid has it, and of several faces of this name the one that is

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::collections::HashMap;
 use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 mod on_card;
 
@@ -18,7 +19,7 @@ pub struct Tiles {
     pub stretch: P3,
     /// What a value is multiplied with to be one of the shape's.
     pub times: f64,
-    pages: HashMap<I3, Arc<Page>>,
+    pages: FxHashMap<I3, Arc<Page>>,
     /// The first and last tile there was, along each axis.
     around: Option<[I3; 2]>,
     /// Where they stop on their way, as a sharp crease.
@@ -278,7 +279,7 @@ impl Tiles {
             cell,
             stretch: [1.0; 3],
             times: 1.0,
-            pages: HashMap::new(),
+            pages: FxHashMap::default(),
             around: None,
             ends: None,
         }

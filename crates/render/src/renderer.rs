@@ -15,6 +15,7 @@ use anyhow::{Result, anyhow};
 use orrastra_color::{Check, Colors, Grade, Output};
 use orrastra_gpu::{Card, Code, Compute, Format, Image};
 
+use crate::calm::Calm;
 use crate::camera::View;
 use crate::programs::Rest;
 use crate::screen::ToScreen;
@@ -75,6 +76,8 @@ pub struct Wanted {
     pub size: [u32; 2],
     /// It shows what [`Renderer::render_in`] makes for it, and a plain picture until there is some of that.
     pub lit: bool,
+    /// The grain is taken out of that while it moves. At rest the plain mean of all samples comes back.
+    pub calm: bool,
 }
 
 /// A plain picture of a view.
@@ -102,6 +105,8 @@ pub struct Shown {
     pub samples: f32,
     /// Pixels that have samples.
     pub size: [u32; 2],
+    /// Whether there is anything in it that [`Wanted::calm`] brought. None: with so many samples it would be the same either way.
+    pub calm: Option<bool>,
     pub finished: bool,
     /// How long after the order was begun, in seconds.
     pub took: f32,
@@ -120,6 +125,8 @@ pub enum Heard {
     Read([u32; 2], [u32; 2], u64, Vec<Pixel>),
     /// The order of this number can't be made, for example because the card has no room. The next one is tried again.
     Failed(u64, anyhow::Error),
+    /// There is no room on the card for what takes out grain while a view moves. It goes on with its grain.
+    NoRoomToCalm(anyhow::Error),
     /// The view with this number can't be drawn plainly, as it is since [`Renderer::view`] gave the other one.
     NotDrawn(usize, u64, anyhow::Error),
 }
@@ -511,6 +518,10 @@ struct ViewThere {
     drawn: [u64; 2],
     images: Vec<Arc<Image>>,
     light: Option<Light>,
+    /// What takes the grain out, and the order it did that for last.
+    calm: Option<(Calm, u64)>,
+    /// There was no room for that, and until something changes it isn't tried again.
+    no_room: bool,
     /// What the large pane holds a plain picture of.
     before: Option<Plainly>,
 }
@@ -538,6 +549,41 @@ impl ViewThere {
         Ok(pane.as_mut().expect("just made"))
     }
 
+    /// The grain is to be taken out of a picture of this size.
+    fn calms(&self, size: [u32; 2]) -> bool {
+        Calm::fits(size) && !self.no_room && self.wanted.as_ref().is_some_and(|(_, w)| w.calm && w.lit)
+    }
+
+    /// Takes the grain out of the picture that was just shown. When there is no room for that it keeps it.
+    fn cleans(
+        &mut self,
+        card: &Arc<Card>,
+        tracer: &mut Tracer,
+        (number, order): (u64, &Order),
+        samples: f32,
+        tell: &dyn Fn(Heard),
+    ) -> Result<()> {
+        let had = self.calm.take();
+        let again = had.as_ref().is_some_and(|(_, of)| *of == number);
+        let made = match had {
+            Some((calm, _)) => Ok(calm),
+            None => Calm::new(card, order.size),
+        };
+        let cleaned = made.and_then(|mut calm| {
+            tracer.calm(&mut calm, (&order.subject, &order.view), samples, again)?;
+            Ok(calm)
+        });
+        match cleaned {
+            Ok(calm) => self.calm = Some((calm, number)),
+            Err(why) if card.is_lost() => return Err(why),
+            Err(why) => {
+                self.no_room = true;
+                tell(Heard::NoRoomToCalm(why));
+            }
+        }
+        Ok(())
+    }
+
     /// Something else is wanted than what was drawn last.
     fn is_old(&self) -> bool {
         self.wanted.as_ref().is_some_and(|(number, _)| self.drawn[1] < *number)
@@ -552,7 +598,8 @@ impl ViewThere {
     fn bytes(&self) -> u64 {
         let panes = self.panes.iter().flatten().map(Pane::bytes).sum::<u64>();
         let images = self.images.iter().map(|i| i.bytes()).sum::<u64>();
-        panes + images + self.light.as_ref().map_or(0, |l| l.image.bytes())
+        let calm = self.calm.as_ref().map_or(0, |(calm, _)| calm.bytes());
+        panes + images + calm + self.light.as_ref().map_or(0, |l| l.image.bytes())
     }
 }
 
@@ -565,6 +612,14 @@ fn free(images: &mut Vec<Arc<Image>>, card: &Arc<Card>, size: [u32; 2], format: 
     let new = Arc::new(Image::new(card, size, format)?);
     images.push(new.clone());
     Ok(new)
+}
+
+fn pixels_of(size: [u32; 2]) -> u64 {
+    u64::from(size[0]) * u64::from(size[1])
+}
+
+fn each(samples: u64, size: [u32; 2]) -> f32 {
+    (samples as f64 / pixels_of(size) as f64) as f32
 }
 
 fn few(size: [u32; 2]) -> [u32; 2] {
@@ -584,7 +639,8 @@ impl<'s> Making<'_, 's, '_> {
             s.views.len() != self.views.len() || s.views.iter().any(changed)
         };
         let steps = self.views.values().any(ViewThere::has_steps);
-        let works = self.views.values().any(ViewThere::is_old) || steps && self.changed.elapsed() >= RESTS;
+        let turned = self.is_turned();
+        let works = turned || self.views.values().any(ViewThere::is_old) || steps && self.changed.elapsed() >= RESTS;
         let same = |s: &State| {
             let wants = mine.is_some() && (s.read.is_some() || !Arc::ptr_eq(&s.colors, &self.colors));
             let wants = wants || works || old(s);
@@ -629,6 +685,9 @@ impl<'s> Making<'_, 's, '_> {
                 there
                     .light
                     .take_if(|_| view.wanted.as_ref().is_none_or(|(_, w)| !w.lit));
+                if view.wanted.as_ref().is_none_or(|(_, w)| !w.lit || !w.calm) {
+                    (there.calm, there.no_room) = (None, false);
+                }
             }
             self.changed = Instant::now();
         }
@@ -680,6 +739,7 @@ impl<'s> Making<'_, 's, '_> {
             let begins = |o: &(u64, Order)| o.1.follows == Follows::None;
             b.1 > 0 || self.order.as_ref().is_some_and(begins)
         };
+        let others = others || turned;
         if let (true, Some(before)) = (others && self.order.is_some(), self.shown.filter(looks)) {
             self.hand_out(tracer, before.1, before.2)?;
             self.shown = Some(before); // the light in it is as old as it was
@@ -715,7 +775,7 @@ impl<'s> Making<'_, 's, '_> {
             samples >= pixels
         } else {
             // no pixel is newly complete before a good part of them had another sample
-            at.elapsed() > often && samples > before && samples > pixels / 8
+            at.elapsed() > often && samples > before && samples > pixels / 8 && !self.stays(*number, order)
         };
         if finished || ready {
             tracer.show()?;
@@ -881,7 +941,19 @@ impl<'s> Making<'_, 's, '_> {
         self.tells(tracer);
         self.order = None; // what is there for the old one goes
         tracer.moves(order.follows == Follows::Moving);
-        tracer.begin(&order.subject, same, &order.view, order.size, order.quality, saved)?;
+        let calm = self
+            .place
+            .and_then(|i| self.views.get(&i))
+            .is_some_and(|v| v.calms(order.size));
+        let quality = Quality {
+            // grain that is another one each time is what pictures after each other can help with
+            seed: match order.follows {
+                Follows::Moving if calm => order.quality.seed.wrapping_add(number as u32),
+                _ => order.quality.seed,
+            },
+            ..order.quality
+        };
+        tracer.begin(&order.subject, same, &order.view, order.size, quality, saved)?;
         tracer.once(!first);
         self.subject = Some(order.subject.clone());
         self.order = Some((number, order));
@@ -893,6 +965,29 @@ impl<'s> Making<'_, 's, '_> {
         }
         self.shown = Some((self.began, 0, false));
         Ok(())
+    }
+
+    /// Whether the picture of a move stays as it was cleaned first, until the next one. More samples would bring its grain back: a small picture
+    /// gets hundreds of them in its sky while the rest still has its first, and only their mean is known.
+    fn stays(&self, number: u64, order: &Order) -> bool {
+        let there = self.place.and_then(|i| self.views.get(&i));
+        let cleaned = |v: &ViewThere| v.calms(order.size) && v.calm.as_ref().is_some_and(|(_, of)| *of == number);
+        order.follows == Follows::Moving && there.is_some_and(cleaned)
+    }
+
+    /// Whether the view that is worked on has its light with its grain and wants it without, or the other way round.
+    fn is_turned(&self) -> bool {
+        let (Some((number, _)), Some(there)) = (&self.order, self.place.and_then(|i| self.views.get(&i))) else {
+            return false;
+        };
+        let wants = there.wanted.as_ref().is_some_and(|(_, w)| w.calm);
+        let has = there.calm.as_ref().is_some_and(|(_, of)| of == number);
+        let shows = there
+            .light
+            .as_ref()
+            .filter(|l| l.of.order == *number)
+            .and_then(|l| l.of.calm);
+        shows.is_some_and(|shows| shows != (wants && has))
     }
 
     fn tells(&mut self, tracer: &mut Tracer) {
@@ -908,13 +1003,14 @@ impl<'s> Making<'_, 's, '_> {
     /// Makes what the tracer shows the newest picture.
     fn hand_out(&mut self, tracer: &mut Tracer, samples: u64, finished: bool) -> Result<()> {
         let (number, order) = self.order.as_ref().expect("one is being made");
-        let pixels = order.size.iter().map(|s| *s as f32).product::<f32>();
-        let shown = |image| Shown {
+        let samples_each = each(samples, order.size);
+        let shown = |image, calm| Shown {
             image,
             order: *number,
             colors: self.colors.clone(),
-            samples: samples as f32 / pixels,
+            samples: samples_each,
             size: order.size,
+            calm,
             finished,
             took: self.began.elapsed().as_secs_f32(),
         };
@@ -924,7 +1020,7 @@ impl<'s> Making<'_, 's, '_> {
             None => {
                 let image = free(&mut self.images, self.card, order.size, format)?;
                 tracer.to_screen(&image, &self.colors)?;
-                (None, shown(image))
+                (None, shown(image, None))
             }
             Some((i, Some(there))) if there.wanted.as_ref().is_some_and(|(_, w)| w.lit) => {
                 let wanted = there.wanted.as_ref().expect("just seen").1.clone();
@@ -939,11 +1035,25 @@ impl<'s> Making<'_, 's, '_> {
                     Some(old) => old.image,
                     None => Image::new(self.card, order.size, format)?,
                 };
-                tracer.to_screen(&light, &self.colors)?;
+                let cleans = there.calms(order.size)
+                    && match &there.calm {
+                        Some((calm, of)) if of == number => calm.is_old(samples_each),
+                        // each pixel has to have one
+                        _ => order.follows != Follows::None && samples >= pixels_of(order.size),
+                    };
+                if cleans {
+                    there.cleans(self.card, tracer, (*number, order), samples_each, self.tell)?;
+                }
+                let calm = there.calm.as_mut().filter(|(_, of)| wanted.calm && of == number);
+                let is_calm = (!Calm::is_plain(samples_each)).then_some(calm.is_some());
+                match calm {
+                    Some((calm, _)) => tracer.calm_to_screen(calm, samples_each, &light, &self.colors)?,
+                    None => tracer.to_screen(&light, &self.colors)?,
+                }
                 let looks = wanted.plainly.looks;
                 let pane = there.pane(self.card, size, few_)?;
                 tracer.lit(pane, &order.view, &looks, &light, !holds, &image)?;
-                let of = shown(image);
+                let of = shown(image, is_calm);
                 there.light = Some(Light {
                     image: light,
                     of: of.clone(),

@@ -9,6 +9,7 @@ use crate::gauge::{Face, Gauge};
 use crate::handles::{Rims, Twin};
 use crate::hang::mark;
 use crate::nurbs::Surface;
+use crate::outline::LinePoint;
 use crate::sweep::Sweep;
 use crate::tiles::{Tiles, Within};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
@@ -30,6 +31,7 @@ pub struct Shape {
     rims: Mutex<Vec<Asked>>,
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
+    tiled: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
@@ -320,6 +322,8 @@ pub struct Pulled {
     pub high: Bend,
     /// Radians round Z, of the outline alone.
     pub turn: f64,
+    /// Not with [`Ends::Block`].
+    pub lean: Lean,
     pub ends: Ends,
     /// Only this much inside the outline is kept. 0: all of it.
     pub wall: f64,
@@ -358,6 +362,66 @@ impl Pulled {
     }
 }
 
+/// How the sides and the ends of what is pulled lean.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lean {
+    /// How far they move out with each meter up.
+    pub rate: f64,
+    /// How high the outline is as it was drawn.
+    pub level: f64,
+    /// How much higher the bottom and the top lie with each meter along X and along Y.
+    pub ends: [[f64; 2]; 2],
+}
+
+impl Lean {
+    /// How far the sides have moved out at this height.
+    pub(crate) fn grows(self, z: f64) -> f64 {
+        self.rate * (z - self.level)
+    }
+
+    /// How much nearer a side is than it looks along the outline.
+    pub(crate) fn nearer(self) -> f64 {
+        1.0 / (1.0 + self.rate * self.rate).sqrt()
+    }
+
+    pub(crate) fn is_upright(self) -> bool {
+        self.rate == 0.0 && self.ends == [[0.0; 2]; 2]
+    }
+
+    /// How far a place is outside of the bottom and the top, which are this far from the middle.
+    pub(crate) fn past_ends(self, [x, y, z]: [f64; 3], tall: f64) -> [f64; 2] {
+        let [low, high] = self.ends.map(|[u, v]| u * x + v * y);
+        let [a, b] = self.ends.map(level);
+        [(low - tall - z) * a, (z - tall - high) * b]
+    }
+
+    /// How fast values grow at least with the distance from a box around it. Not for sides that run along with an end.
+    pub(crate) fn grows_outside(self) -> f64 {
+        let (side, steep) = (self.rate.abs(), self.ends.map(|[u, v]| u.hypot(v)));
+        let (steep, flat) = (steep[0].max(steep[1]), self.nearer());
+        let (up, end) = (std::f64::consts::SQRT_2 * steep, 1.0 / (1.0 + steep * steep).sqrt());
+        // as far beside the box and over it as a value of 1 goes
+        let free = (1.0 - side * up).max(0.05);
+        let (beside, over) = ((1.0 / flat + side / end) / free, (1.0 / end + up / flat) / free);
+        1.0 / (2.0 * beside * beside + over * over).sqrt()
+    }
+
+    /// How fast values can grow where an edge is round, for sides and ends that aren't square to each other.
+    pub(crate) fn slope(self) -> f64 {
+        let steep = self.ends.map(|e| (1.0 - level(e) * level(e)).sqrt());
+        // at a round corner two sides move out at once
+        let side = self.rate.abs() * self.nearer();
+        let corner = 1.0 + side * side;
+        let along = (std::f64::consts::SQRT_2 * side + steep[0].max(steep[1])).min(corner.sqrt());
+        (0.5 * (corner + 1.0 + libm::hypot(corner - 1.0, 2.0 * along))).sqrt()
+    }
+}
+
+/// How level a slope is: 1 when it is.
+fn level([u, v]: [f64; 2]) -> f64 {
+    1.0 / (1.0 + u * u + v * v).sqrt()
+}
+
 /// How an outline ends at its top and bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ends {
@@ -379,9 +443,9 @@ pub enum Contour {
     Box,
     Circle,
     Sides(u32),
-    /// Straight from point to point and back to the first. Its round corners go on outside of it. With a corner below 0 the sides
+    /// From point to point and back to the first, straight or round. Its round corners go on outside of it. With a corner below 0 the sides
     /// lie that far inside of the line.
-    Drawn(Vec<[f64; 2]>),
+    Drawn(Vec<LinePoint>),
 }
 
 /// How an edge is taken off: sharp at size 0, else rounded, or with a flat bevel.
@@ -489,10 +553,24 @@ impl Shape {
             hold: OnceLock::new(),
             rims: Mutex::new(vec![]),
             holds: 0,
+            tiled: false,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
         shape.holds = inside | mark(by);
+        let has_own = matches!(
+            &shape.kind,
+            ShapeKind::Changed {
+                change: Change::Tiles { .. },
+                ..
+            }
+        );
+        shape.tiled = has_own || shape.from().iter().any(|s| s.tiled);
         Arc::new(shape)
+    }
+
+    /// Whether tiles are in it: it can take hundreds of megabytes then, and little without.
+    pub fn is_tiled(&self) -> bool {
+        self.tiled
     }
 
     /// What a flat face is bounded by, see [`Twin::rims`]. None when it is gone, or isn't flat. While something is dragged that was made

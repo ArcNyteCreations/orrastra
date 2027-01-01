@@ -79,6 +79,8 @@ fn reaching(kind: &ShapeKind, by: f64) -> Option<ShapeKind> {
             more.tall += tall;
             more.at = add(more.at, scale(pulled.spot().axes[2], up));
             more.off[pulled.ways()[2]] += up;
+            // its walls lean from where they did
+            more.lean.level -= up;
             Some(ShapeKind::Pulled(more))
         }
         ShapeKind::Bevel(bevel) if bevel.outside => {

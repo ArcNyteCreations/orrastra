@@ -60,3 +60,25 @@ fn points_land_on_the_pixels_of_the_old_app() {
     assert!(many > 500, "{many}");
     assert!(wrong.is_empty(), "{} of {many}:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// Half of 50 mm by 2 is 12.5 mm, and a lens that squeezes makes an opening as much slimmer. Without an F-Stop all is sharp.
+#[test]
+fn a_lens_opens_as_its_f_stop_says() {
+    let shot = |lens: &str| Shot {
+        eye: [0.0; 3],
+        target: [0.0, 1.0, 0.0],
+        up: [0.0, 0.0, 1.0],
+        angle: 30.0,
+        lens: Lens::of(Value::read(lens).unwrap().map().unwrap().iter()),
+        size: None,
+    };
+    let iris = |lens: &str| through(&shot(lens), [1920, 1080], 1.0).unwrap().iris;
+    let open = iris(r#"{"focal": 50, "fstop": 2, "focus": 4, "squeeze": 2, "tilt": 45, "blades": 7}"#).unwrap();
+    assert!((open.radius - 0.0125).abs() < 1e-12 && open.tall == 2.0, "{open:?}");
+    assert!(
+        (open.lean[1] - 1.0).abs() < 1e-12 && open.lean[0].abs() < 1e-12,
+        "{open:?}"
+    );
+    assert_eq!((open.focus, open.blades), (4.0, 7));
+    assert_eq!(iris(r#"{"focal": 50, "focus": 4}"#), None);
+}

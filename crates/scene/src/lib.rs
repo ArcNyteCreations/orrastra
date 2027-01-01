@@ -50,8 +50,8 @@ pub use ids::{Ids, is_id, new_id};
 pub use kinds::{DrawnAs, Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};
 pub use materials::{DISPLACEMENT, MODELS, Material, SURFACE, material_setting, material_settings};
 pub use matrix::{
-    Matrix, Order, Rotation, STILL, Turn, V3, across, after, back, dot, flipped, lengths, minus, neat, onto, plus,
-    sized, standing, stretch_of, stretched, turned, unit, volume, way,
+    Matrix, Order, Rotation, STILL, Turn, V3, across, after, back, dot, flipped, lengths, minus, nearest, neat, onto,
+    plus, sized, standing, stretch_of, stretched, turned, unit, volume, way,
 };
 pub use matter::{MATTER, Matter, matter};
 pub use motion::{curve_shape, held_frame, motion, still_frames};
@@ -65,4 +65,4 @@ pub use stamp::Stamp;
 pub use table::Table;
 pub use time::{Frames, Time};
 pub use units::{Units, unit_settings};
-pub use value::{Map, Name, Value};
+pub use value::{Map, Name, OutlinePoint, Value, write_outline};

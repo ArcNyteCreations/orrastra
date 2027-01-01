@@ -546,8 +546,23 @@ fn work_out(
     hidden: &[Anchor],
     rule: Rule,
     args: &Args,
-    mut known: impl FnMut(&Arc<Shape>) -> Result<Arc<Known>>,
+    known: impl FnMut(&Arc<Shape>) -> Result<Arc<Known>>,
 ) -> Result<(Vec<Anchor>, Option<String>)> {
+    let among = among(all, parts, hidden, known)?;
+    let Made { parts, note } = rule(&among, args)?;
+    let how = Some(args.text("how")).filter(|how| !how.is_empty()).unwrap_or("new");
+    let parts: Vec<Item> = super::select::picked(&among.picked, &parts, how, |i| i);
+    let shown = parts.into_iter().filter(|i| among.shows(i));
+    Ok((shown.map(|i| among.anchor(i)).collect(), note))
+}
+
+/// All points, edges and faces of these, and which of them are picked.
+fn among(
+    all: Vec<Bare>,
+    parts: &[Anchor],
+    hidden: &[Anchor],
+    mut known: impl FnMut(&Arc<Shape>) -> Result<Arc<Known>>,
+) -> Result<Among> {
     let body = |b: Bare| {
         Ok(Body {
             known: known(&b.shape)?,
@@ -561,18 +576,55 @@ fn work_out(
     if let Some(partly) = bodies.iter().find(|b| b.known.net.partly) {
         bail!("{} has too many solids to go through all its parts", partly.label);
     }
-    let among = Among::new(bodies, parts, hidden);
-    let Made { parts, note } = rule(&among, args)?;
-    let how = Some(args.text("how")).filter(|how| !how.is_empty()).unwrap_or("new");
-    let parts: Vec<Item> = super::select::picked(&among.picked, &parts, how, |i| i);
-    let shown = parts.into_iter().filter(|i| among.shows(i));
-    Ok((shown.map(|i| among.anchor(i)).collect(), note))
+    Ok(Among::new(bodies, parts, hidden))
 }
 
 /// Parts as an input of a command.
 pub(crate) fn these(parts: &[Anchor]) -> Args {
     let list = Value::List(parts.iter().map(Anchor::write).collect());
     [("parts".into(), list)].into_iter().collect()
+}
+
+/// The shapes a rule looks at, as the view has them.
+fn in_view(desk: &Desk, state: &State, args: &Args) -> Result<Vec<Bare>> {
+    let results = desk.engine().results("view");
+    bare(state, args, desk.time(&state.scene), |node, label| {
+        let want = Want {
+            node: node.clone(),
+            facts: false,
+        };
+        let known = results.all.get(&want).filter(|known| !known.old);
+        let Some(data) = known.and_then(|known| known.data.clone()) else {
+            let why = results.wrong.get(node).map(|why| why.to_string());
+            bail!(why.unwrap_or_else(|| format!("{label} isn't worked out yet. Show it, and try again in a moment")));
+        };
+        Ok(data.first().cloned())
+    })
+}
+
+/// Looks at the faces that are picked, in a job.
+pub(super) fn look(
+    desk: &Desk,
+    state: &State,
+    args: &Args,
+    name: &'static str,
+    does: impl FnOnce(&Among) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    let all = in_view(desk, state, args)?;
+    let (parts, hidden) = (state.parts.clone(), hidden_parts(&state.scene));
+    let (nets, tell) = (desk.nets().clone(), desk.clone());
+    desk.jobs().start(
+        "",
+        name,
+        Urgency::Hand,
+        move |job| does(&among(all, &parts, &hidden, |shape| nets.of(shape, job))?),
+        move |done| {
+            if let Err(why) = done {
+                tell.tell(&format!("{why:#}"), true);
+            }
+        },
+    );
+    Ok(())
 }
 
 /// Has a rule worked out beside the window. `began`: what was picked when the rule was first asked.
@@ -587,19 +639,7 @@ pub(crate) fn start(
     let Run::Picks(rule) = command.run else {
         bail!("{} picks nothing by a rule", command.name)
     };
-    let results = desk.engine().results("view");
-    let all = bare(state, &args, desk.time(&state.scene), |node, label| {
-        let want = Want {
-            node: node.clone(),
-            facts: false,
-        };
-        let known = results.all.get(&want).filter(|known| !known.old);
-        let Some(data) = known.and_then(|known| known.data.clone()) else {
-            let why = results.wrong.get(node).map(|why| why.to_string());
-            bail!(why.unwrap_or_else(|| format!("{label} isn't worked out yet. Show it, and try again in a moment")));
-        };
-        Ok(data.first().cloned())
-    })?;
+    let all = in_view(desk, state, &args)?;
     let hidden = hidden_parts(&state.scene);
     let (to, tell, from) = (desk.clone(), desk.clone(), state.clone());
     let nets = desk.nets().clone();

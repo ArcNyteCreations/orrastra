@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 blake3 = "1"
+exr = { version = "1", default-features = false }
 fancy-regex = "0.20" # the one Python uses for its re
 zip = { version = "9", default-features = false, features = ["deflate"] }
 getrandom = "0.4"
@@ -20,10 +21,12 @@ orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
 orrastra-nodes = { path = "../nodes" }
+orrastra-paint = { path = "../paint" }
 orrastra-scene = { path = "../scene" }
 orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }
 orrastra-strokes = { path = "../strokes" }
+usvg = { version = "0.51", default-features = false } # the one the icons are drawn with
 
 [dev-dependencies]
 tempfile = "3"

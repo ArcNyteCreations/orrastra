@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use orrastra_nodes::codes;
 use orrastra_scene::{Name, NodeKind, kinds};
 
+use crate::brushes::Kit;
 use crate::commands::{Command, commands};
 use crate::preferences::{Preference, Preferences, preferences};
 
@@ -27,8 +28,8 @@ pub enum FoundKind {
     Asset(Name),
     /// A tool people know from elsewhere that is not here yet, and what to know about that.
     Later(&'static str),
-    /// A brush for sculpting, by its name.
-    Brush(Name),
+    /// A brush, by what it is for and its name.
+    Brush(Kit, Name),
     Preference(&'static Preference),
     /// An object, by its id.
     Object(Name),
@@ -148,15 +149,19 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
         };
         Some((search.rate(name, words)? + 150, found))
     }));
-    all.extend(orrastra_sculpt::brushes().iter().filter_map(|brush| {
-        let name: Name = brush.get("name").text()?.into();
-        let rate = search.rate(&name, "sculpt brush")?;
-        let found = Found {
-            name: format!("Sculpt With {name}").into(),
-            what: FoundKind::Brush(name),
-        };
-        Some((rate + 30, found))
-    }));
+    for (kit, before, words) in [
+        (Kit::Sculpt, "Sculpt With", "sculpt brush"),
+        (Kit::Paint, "Paint With", "paint brush color"),
+    ] {
+        all.extend(kit.names().into_iter().filter_map(|name| {
+            let rate = search.rate(&name, words)?;
+            let found = Found {
+                name: format!("{before} {name}").into(),
+                what: FoundKind::Brush(kit, name),
+            };
+            Some((rate + 30, found))
+        }));
+    }
     let ready: HashSet<&str> = codes().map(|c| c.of).collect();
     // the end of a zone comes with its start
     let all_kinds = kinds().iter().filter(|k| zone_of(&k.id).is_none_or(|(_, first)| first));

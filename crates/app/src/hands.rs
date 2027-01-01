@@ -147,6 +147,18 @@ impl Hands {
         self.events.push_back((event, self.now));
     }
 
+    /// Takes what the pen told. False when it told nothing, or when it is a mouse that moves.
+    fn ask_pen(&mut self, scale: f32) -> bool {
+        let drawn = devices::pens();
+        if !devices::touches() {
+            self.now.pen = None;
+            return false;
+        }
+        let told = !drawn.is_empty();
+        self.drew(drawn, scale);
+        told
+    }
+
     /// The pen came by here, in pixels.
     fn drew(&mut self, all: Vec<PenSeen>, scale: f32) {
         for seen in all {
@@ -235,13 +247,7 @@ impl Hands {
                     .endless
                     .moved([position.x as f32 / scale, position.y as f32 / scale]);
                 self.now.mouse = Some(at);
-                let drawn = devices::pens();
-                if !devices::touches() {
-                    self.now.pen = None;
-                }
-                if devices::touches() && !drawn.is_empty() {
-                    self.drew(drawn, scale);
-                } else {
+                if !self.ask_pen(scale) {
                     self.came_by(at, Instant::now());
                 }
             }
@@ -259,6 +265,8 @@ impl Hands {
                     self.add(Event::Release(button));
                     return true;
                 }
+                // no move comes before a tap right where the pen hovered
+                self.ask_pen(scale);
                 let (now, at) = (Instant::now(), self.now.mouse.unwrap_or_default());
                 let times = match self.last {
                     Some((b, [x, y], when, times))

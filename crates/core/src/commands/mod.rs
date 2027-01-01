@@ -37,6 +37,7 @@ mod nodes;
 mod objects;
 mod origins;
 mod paint;
+mod paints;
 mod panels;
 mod parents;
 mod parts;
@@ -67,6 +68,7 @@ pub use files::unused;
 pub(crate) use hiding::switched;
 pub use layers::{is_off, layers_stay};
 pub use nearby::nearby;
+pub use paints::painted_by;
 pub(crate) use parents::hold;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
@@ -674,6 +676,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         parts::list(),
         tools::list(),
         sculpts::list(),
+        paints::list(),
         view::list(),
         panels::list(),
         objects::list(),

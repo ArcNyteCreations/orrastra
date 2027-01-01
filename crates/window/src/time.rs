@@ -279,6 +279,7 @@ impl Inside {
             name: None,
             along: &[],
             group: None,
+            rungs: &[],
         };
         if let Some(change) = ui.number(
             Id::of("frame"),
@@ -523,6 +524,7 @@ impl Inside {
                     | Kind::Collection
                     | Kind::Parts
                     | Kind::Strokes
+                    | Kind::Materials
                     | Kind::Cage
                     | Kind::Made
             )
