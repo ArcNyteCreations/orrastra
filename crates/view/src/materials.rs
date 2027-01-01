@@ -687,7 +687,7 @@ fn a_look_is_the_same_on_both_sides() {
             let other: Value = match (&s.kind, &s.default) {
                 (Kind::Switch, now) => (*now != Value::Bool(true)).into(),
                 (Kind::Color(_), _) => [0.1, 0.2, 0.3].into(),
-                _ if s.id == "priority" => 7.into(),
+                _ if &*s.id == "priority" => 7.into(),
                 (Kind::Number(range), now) => {
                     let other: f64 = if now.number() == Some(0.25) { 0.5 } else { 0.25 };
                     other.max(range.min).into()
