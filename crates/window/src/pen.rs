@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use orrastra_core::Desk;
 use orrastra_gpu::{Buffer, Card, Image, Work};
-use orrastra_ui::{Brush, Frame};
+use orrastra_ui::Brush;
 
 use crate::Picture;
 use crate::thumbnail::{Taker, Thumbnail};
@@ -19,8 +19,6 @@ pub struct Pen {
     brush: Brush,
     view: ViewPen,
     gray: Image,
-    /// What was drawn last.
-    last: Option<Arc<Frame>>,
     taker: Taker,
     thumbnails: Vec<(Arc<Thumbnail>, Image)>,
 }
@@ -31,7 +29,6 @@ impl Pen {
             brush: Brush::new(card, letters)?,
             view: ViewPen::new(card, desk)?,
             gray: Image::new(card, [1, 1], orrastra_gpu::Format::Gray)?,
-            last: None,
             taker: Taker::new(card),
             thumbnails: vec![],
             card: card.clone(),
@@ -40,8 +37,6 @@ impl Pen {
 
     /// Gives a time when the view is only drawn roughly: if nothing changes until then, drawing the same again draws all of it.
     pub fn draw(&mut self, work: &mut Work, canvas: &Image, picture: &Picture) -> Result<Option<Duration>> {
-        let again = self.last.as_ref().is_some_and(|l| Arc::ptr_eq(l, &picture.frame));
-        self.last = Some(picture.frame.clone());
         self.thumbnails
             .retain(|(t, _)| picture.thumbnails.iter().any(|p| Arc::ptr_eq(p, t)));
         for new in &picture.thumbnails {
@@ -55,7 +50,7 @@ impl Pen {
             let there = self.thumbnails.iter().find(|(t, _)| Arc::ptr_eq(p, t));
             there.map(|(_, image)| image)
         });
-        let mut all = self.view.draw(work, &picture.views, again)?;
+        let mut all = self.view.draw(work, &picture.views, picture.quiet)?;
         if all.is_empty() {
             all.push(&self.gray);
         }
