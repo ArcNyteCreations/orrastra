@@ -461,7 +461,7 @@ impl Inside {
             self.bevel_waits(ui);
         }
         self.brush_keys(ui);
-        self.sculpt_keys(ui);
+        self.stroke_keys(ui);
     }
 
     /// 1, 2 and 3 as the bar below promises them for as long as the Shape tool is on, also with the mouse still on its button. Only the

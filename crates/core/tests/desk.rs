@@ -87,6 +87,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     };
     vec![
         ("add_cube", args([])),
+        ("paint_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_take_off", args([])),
         ("delete", args([])),
@@ -2724,8 +2725,8 @@ fn every_tool_can_be_found_on_screen() {
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
-            // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt tool, whose
-            // brushes search finds by their names. What set_solid sets is in the box of Solid Options.
+            // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt and the Paint
+            // tool, whose brushes search finds by their names. What set_solid sets is in the box of Solid Options.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -2741,7 +2742,9 @@ fn every_tool_can_be_found_on_screen() {
                     "change_ruler",
                     "set_ruler",
                     "sculpt_brush",
-                    "sculpt_stroke"
+                    "sculpt_stroke",
+                    "paint_brush",
+                    "paint_stroke"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",

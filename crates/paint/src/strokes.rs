@@ -116,6 +116,12 @@ impl Strokes {
         (0..CHANNELS.len()).filter(paints).collect()
     }
 
+    /// How many of them are the same in both, each in its place.
+    pub fn shared(&self, o: &Strokes) -> usize {
+        let both = self.all.iter().zip(&*o.all);
+        both.filter(|(a, b)| Arc::ptr_eq(a, b)).count()
+    }
+
     /// Whether they are the very same strokes, and not others that do the same.
     pub fn is(&self, other: &Strokes) -> bool {
         // a list that is the same one in memory is soon told

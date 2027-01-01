@@ -11,6 +11,7 @@ use orrastra_ui::{Change, Face, Id, Item, Rect, TextField, Typed, Ui, What, rect
 use crate::Inside;
 use crate::cutting::is_cutter;
 use crate::form::{after, numeric};
+use crate::painting::VALUE;
 use crate::side::{choice_name, shown_unit};
 
 const ROW: f32 = 28.0;
@@ -89,6 +90,17 @@ pub(crate) fn turned(
             }
             new
         }
+        Kind::Color(range) => {
+            let rgb = now.and_then(Value::numbers).unwrap_or_default();
+            let change = ui.color(id, r, &s.name, rgb, &numeric(range, shown_unit(units, &s.unit)))?;
+            let value = match &change.what {
+                What::Row(all) => Value::List(all.iter().map(|x| (*x).into()).collect()),
+                What::Default => s.default.clone(),
+                What::Back(_) => Value::Null,
+                _ => return None,
+            };
+            Some(turn(value, &change))
+        }
         Kind::Choice(all) => {
             let now = now.and_then(Value::text).unwrap_or_default();
             let items = all.iter().map(|choice| Item {
@@ -118,7 +130,7 @@ pub(crate) struct Strips {
 /// A setting that has room in a strip.
 fn fits(control: &Control) -> bool {
     match &control.setting.kind {
-        Kind::Number(_) | Kind::Switch | Kind::Choice(_) => true,
+        Kind::Number(_) | Kind::Color(_) | Kind::Switch | Kind::Choice(_) => true,
         Kind::Numbers(_) => control.value.list().is_some_and(|l| l.len() < 5),
         Kind::Text => control.value.text().is_some_and(|t| t.len() < 60),
         _ => false,
@@ -361,6 +373,9 @@ impl Inside {
 }
 
 fn label_of(control: &Control) -> String {
+    if control.setting.id.starts_with(VALUE) {
+        return String::new(); // the switch beside it has the name
+    }
     match control.key {
         Some(key) => format!("{} ({key})", control.setting.name),
         None => control.setting.name.to_string(),
@@ -418,7 +433,9 @@ impl Laid {
     /// None when nothing is left to show.
     fn new(ui: &mut Ui, mut strip: Strip, room: f32) -> Option<Laid> {
         strip.controls.retain(fits);
-        strip.controls.truncate(MOST);
+        if strip.of != Of::Brush {
+            strip.controls.truncate(MOST); // a brush has no panel
+        }
         if strip.controls.is_empty() {
             return None;
         }

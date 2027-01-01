@@ -1,0 +1,8 @@
+[
+{"name": "Paint", "strength": 1.0, "hardness": 0.5},
+{"name": "Airbrush", "strength": 1.0, "flow": 0.1, "build_up": true, "method": "airbrush", "spacing": 0.1},
+{"name": "Marker", "strength": 1.0, "hardness": 0.9, "pressure_strength": false, "pressure_size": true},
+{"name": "Flat Brush", "strength": 1.0, "hardness": 0.7, "roundness": 0.2, "flatness": 0.35, "turns": "stroke", "spacing": 0.1},
+{"name": "Spray", "strength": 1.0, "hardness": 0.6, "random_place": 2.0, "random_size": 0.9, "random_strength": 0.5, "spacing": 0.3, "even": false, "pressure_strength": false},
+{"name": "Erase", "does": "erase", "strength": 1.0, "hardness": 0.5}
+]

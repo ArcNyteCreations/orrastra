@@ -2,11 +2,12 @@
 //! One stroke, ready to be asked what it does to a place.
 
 use std::f64::consts::SQRT_2;
+use std::sync::LazyLock;
 
 use anyhow::{Result, ensure};
 use half::f16;
 use orrastra_scene::{Matrix, V3, Value, back};
-use orrastra_strokes::{Dab, Stroke};
+use orrastra_strokes::{Brush, Dab, Stroke};
 
 /// What a brush can paint, and how many numbers each has. A brush has them in its setting `paint`, and only those it changes.
 pub const CHANNELS: [(&str, usize); 9] = [
@@ -21,8 +22,18 @@ pub const CHANNELS: [(&str, usize); 9] = [
     ("anisotropy", 1),
 ];
 
+/// The brushes that Orrastra comes with, those in sight first.
+pub fn brushes() -> &'static [Brush] {
+    static ALL: LazyLock<Vec<Brush>> = LazyLock::new(|| {
+        let all = Value::read(include_str!("brushes.json")).expect("it is JSON");
+        let read = |v: &Value| Brush::read(v.map().expect("each is a map")).expect("its settings fit");
+        all.list().expect("it is a list").iter().map(read).collect()
+    });
+    &ALL
+}
+
 /// A dab with what the coat asks it over and over.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Press {
     pub dab: Dab,
     /// Which sides of the shape it can be on, one bit each: see [`crate::SIDES`].
@@ -178,6 +189,33 @@ impl Laid {
             a.0 == b.0 && turn.fold(0.0, f64::max) * reach < fine && goes.fold(0.0, f64::max) < fine
         };
         a.len() == b.len() && a.iter().zip(b).all(alike)
+    }
+
+    /// The dabs that only one of two states of a stroke has, by their places. None when they differ in more than that.
+    pub(crate) fn unlike(&self, o: &Laid) -> Option<[Vec<u32>; 2]> {
+        let same = self.paints == o.paints
+            && (self.erases, self.builds, self.asks_out) == (o.erases, o.builds, o.asks_out)
+            && self.copies.len() == o.copies.len();
+        if !same {
+            return None;
+        }
+        // those of each copy come in the order they were laid
+        let by_copy = |laid: &Laid| {
+            let mut all = vec![vec![]; laid.copies.len().max(1)];
+            for (i, press) in laid.dabs.iter().enumerate() {
+                all.get_mut(press.dab.copy)?.push(i as u32);
+            }
+            Some(all)
+        };
+        let mut unlike = [vec![], vec![]];
+        for (a, b) in by_copy(self)?.into_iter().zip(by_copy(o)?) {
+            let both = a.iter().zip(&b);
+            let same = both.take_while(|(a, b)| self.dabs[**a as usize] == o.dabs[**b as usize]);
+            let same = same.count();
+            unlike[0].extend(&a[same..]);
+            unlike[1].extend(&b[same..]);
+        }
+        Some(unlike)
     }
 
     /// No cell of it can be larger.

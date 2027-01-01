@@ -8,25 +8,25 @@ use orrastra_strokes::Stroke;
 use super::nodes::STEP;
 use super::steps::{put_on, shape_of};
 use super::{Args, Command, Run, Where, maybe, new, one_of, plain, text};
-use crate::Edit;
 use crate::tools::SCULPT;
+use crate::{Edit, Kit};
 
 pub(super) fn list() -> Vec<Command> {
     let mirrors: [(&str, &str, Run); 3] = [
         (
             "sculpt_mirror_x",
-            "Mirror Sculpting Across X",
-            Run::Window(|l, _| l.sculpts.mirror[0] ^= true),
+            "Mirror Brushes Across X",
+            Run::Window(|l, _| l.brushes_mut().mirror[0] ^= true),
         ),
         (
             "sculpt_mirror_y",
-            "Mirror Sculpting Across Y",
-            Run::Window(|l, _| l.sculpts.mirror[1] ^= true),
+            "Mirror Brushes Across Y",
+            Run::Window(|l, _| l.brushes_mut().mirror[1] ^= true),
         ),
         (
             "sculpt_mirror_z",
-            "Mirror Sculpting Across Z",
-            Run::Window(|l, _| l.sculpts.mirror[2] ^= true),
+            "Mirror Brushes Across Z",
+            Run::Window(|l, _| l.brushes_mut().mirror[2] ^= true),
         ),
     ];
     let mirrors = mirrors.map(|(id, name, run)| Command {
@@ -51,7 +51,8 @@ pub(super) fn list() -> Vec<Command> {
             Run::Window(|l, _| l.tool = Some(SCULPT)),
         )
     };
-    let names: Vec<&str> = orrastra_sculpt::brushes().iter().filter_map(name_of).collect();
+    let names = Kit::Sculpt.names();
+    let names: Vec<&str> = names.iter().map(|name| &**name).collect();
     let brush = Command {
         menu: None,
         inputs: vec![one_of("name", "Brush", "Which brush", &names)],
@@ -103,16 +104,6 @@ pub(super) fn list() -> Vec<Command> {
     all.extend(mirrors);
     all.extend([brush, stroke]);
     all
-}
-
-fn name_of(brush: &'static orrastra_strokes::Brush) -> Option<&'static str> {
-    // a brush of ours has its own name, which lives as long as the program
-    static NAMES: std::sync::LazyLock<Vec<Name>> = std::sync::LazyLock::new(|| {
-        let all = orrastra_sculpt::brushes().iter();
-        all.filter_map(|b| Some(b.get("name").text()?.into())).collect()
-    });
-    let name = brush.get("name");
-    NAMES.iter().find(|n| Some(&***n) == name.text()).map(|n| &**n)
 }
 
 /// The step that a stroke on this object goes into, when it has one: its last, if that is a sculpt. An object that was scaled
@@ -201,7 +192,7 @@ fn take_off(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn read(text: &str) -> Result<Stroke> {
+pub(super) fn read(text: &str) -> Result<Stroke> {
     let all = Value::read(text).ok();
     let all = all.as_ref().and_then(Value::map);
     Stroke::read(all.ok_or_else(|| anyhow!("This is no stroke"))?)

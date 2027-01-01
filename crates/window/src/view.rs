@@ -134,7 +134,7 @@ impl Inside {
                 if asks && menu && !dragged && self.dropper.is_none() {
                     self.menu_under(ui, *area, parts);
                 }
-                if !dragged && self.sculpt(ui, *area, &touch, parts) {
+                if !dragged && self.brush(ui, *area, &touch, parts) {
                     return;
                 }
                 if !dragged && self.cuts(ui, *area, &touch, parts) {
@@ -168,7 +168,7 @@ impl Inside {
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.mirror_marks(ui, i, *area, c);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
-                let row = if i == self.look.at { self.sculpt.row } else { 0.0 };
+                let row = if i == self.look.at { self.brushing.row } else { 0.0 };
                 self.words(
                     ui,
                     i,

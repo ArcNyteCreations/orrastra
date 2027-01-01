@@ -14,6 +14,7 @@ orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-gpu = { path = "../gpu" }
 orrastra-nodes = { path = "../nodes" }
+orrastra-paint = { path = "../paint" }
 orrastra-render = { path = "../render" }
 orrastra-scene = { path = "../scene" }
 orrastra-sculpt = { path = "../sculpt" }

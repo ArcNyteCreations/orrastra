@@ -943,7 +943,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Undo plays nothing:** `sculpt::clay` keeps what the last strokes left, by the shape below and the strokes themselves: 48 states and some 500 MB at most, and the last one of each sculpt in any case.
 - **Opening plays nothing** (`saved.rs`): a save adds the finished tiles to the node's setting `tiles`, one text for each page of 8 x 8 x 8 tiles, so only pages that changed are written into the packs. Values are whole numbers of a 4096th of a cell, so the file has them to the last digit. With them stand the sum of the strokes they are of (later ones are played on top), the sum of the shape below, and some of its distances wherever a brush was, also where it met nothing. When the sum is another, because the shape changed or another build writes the same one down otherwise, those distances say whether it is still the same where it matters. If not, or if a page is damaged or missing, the strokes are played. Strokes don't put tiles into the scene in memory. One that was opened has those of its file in its node, where they stay as they are until the next save; undo and the journal write only the strokes that changed. The whole copies of a session have them too, so after a crash only the strokes of the last five minutes are played.
 
-**By hand** (`window/sculpting.rs`; the brush in the hand is `Sculpts` in `core`, so scripts and search reach it):
+**By hand** (`window/brushing.rs` has the hand, the ring, the keys and the strip, for sculpting and for paint; what a brush does to an object is a `Lays`, in `sculpting.rs` and `painting.rs`. The brushes in the hand are `Brushes` in `core`, so scripts and search reach them):
 
 - The window only notes where the mouse goes, all places between two pictures (`Input::path`), and at what time. What is under the ring is asked beside it.
 - A pen is a mouse that Windows makes of it, so everything works with one. How hard it presses, how it leans and whether its eraser is down is read from the pen's own messages before (`app/devices.rs`), with all places between two pictures, and goes along in `Input::path`. The eraser turns a brush around.
@@ -952,8 +952,11 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - A stroke goes over the surface as it was when it began, or Draw would climb its own hill. A brush that takes things along (`pulls`) follows the hand beside the screen instead, from where it took hold.
 - *Take the Sculpt Off* makes an object of the sculpted shape without the one below, by two ordinary steps, so both can still be changed. The one below is made larger for it, by a hundredth of the smallest brush, or a skin without thickness would be left.
 - *Ctrl+Shift* and a click draw a straight stroke from where the last one ended; *Shift* alone smooths. Where it ended is kept in the object's space, and forgotten with the tool or another object.
-- How the brushes are set is kept with the preferences (`Sculpts::keep`), not in the scene, so undo never changes it.
+- How the brushes are set is kept with the preferences (`Brushes::keep`), not in the scene, so undo never changes it.
 - Strokes go into the object's last step while that is a *Sculpt*. An object that was scaled unevenly since then gets a new one.
+- Paint goes the same way, with the command `paint_stroke`: into the picked layer or the topmost one while that is of strokes, else into a new one over it. The stroke is given what it hangs on (`nodes::hang`) with each picture. Ctrl, Shift and the pen's eraser bring the brush that erases, and that leaves alone what the strip has turned off.
+- A stroke of paint is told whole each time, and the view lays only what it grew by: on the coat from before the stroke, with what the last picture had of it (`Gathered::grown`). So a long stroke stays as quick as a short one, and 10,000 strokes below it cost nothing.
+- The plain view has no paint, so the Paint tool turns on *Rendered*.
 
 ## Measuring the window
 
