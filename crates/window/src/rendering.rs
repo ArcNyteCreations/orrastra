@@ -17,7 +17,7 @@ use orrastra_render::{
 };
 use orrastra_scene::Name;
 use orrastra_ui::Ui;
-use orrastra_view::{Lag, Left, Parts, Rendering, Shown, Subjects};
+use orrastra_view::{Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
 
 use crate::view_pen::RESTS;
 use crate::{Inside, Worked, version_of};
@@ -39,7 +39,8 @@ const WHO: &str = "rendered";
 /// A picture that gets cleaner is looked at so often, and once it is a few seconds old, so often.
 const LOOKS: Duration = Duration::from_millis(16);
 const LOOKS_LATER: Duration = Duration::from_millis(100);
-/// A plain view that moves is waited for so long, so that it goes with all else in the window. And then it is looked for so often.
+/// A plain view that moves is waited for so long, so that it goes with all else in the window, unless the last picture of it took longer:
+/// then the wait would be for nothing, and the window show half as many pictures. And then it is looked for so often.
 const WAITS: Duration = Duration::from_millis(12);
 const LOOKS_NOW: Duration = Duration::from_millis(2);
 
@@ -334,7 +335,7 @@ impl RenderPen {
                     lit,
                 };
                 let number = self.renderer.view(i, Some(wanted.clone()));
-                if drawn.is_some() && !lit {
+                if drawn.as_ref().is_some_and(|d| d.took < WAITS) && !lit {
                     new.push((i, number));
                 }
                 *held = Some(Plain {
@@ -594,6 +595,7 @@ impl Inside {
         let of = version_of((self.parts.version, Arc::as_ptr(&parts).addr(), hidden, news));
         let version = (self.now.version, of, 0);
         let (grade, desk) = (scene.grade(), self.desk.clone());
+        let none = Surfaces::default(); // light follows what is exact
         self.rendering
             .subjects
             .keep_up(&self.desk, "Rendered view", version, move |before, job| {
@@ -604,7 +606,7 @@ impl Inside {
                 }
                 // while a hand drags, they are often a step behind: with the newest scene its paint would miss what was just wired
                 let scene = if fed { &results.scene } else { &scene };
-                let next = old.next(&parts, scene, &results, &views, &engine.bench(job))?;
+                let next = old.next(&parts, scene, &results, &views, &none, &engine.bench(job))?;
                 for wrong in next.wrong.iter().filter(|w| !old.wrong.contains(w)) {
                     desk.tell(wrong, true);
                 }

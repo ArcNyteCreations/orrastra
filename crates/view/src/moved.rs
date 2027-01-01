@@ -97,19 +97,34 @@ impl Corners {
 
 impl Moved {
     pub fn new(moves: Moves, object: &Object) -> Moved {
-        let here = |name: &str| name == "P" || name.starts_with("obj_") || ["random", "index"].contains(&name);
         let all = Formula::all_attributes(std::slice::from_ref(&moves.by));
+        let asks = |names: &[&str]| all.iter().any(|(name, _)| names.contains(&&**name));
         let turns = |r: usize, c: usize| (0..3).map(|k| object.place[r][k] * object.place[c][k]).sum::<f64>();
         let is_stiff = (0..3).all(|r| (0..3).all(|c| (turns(r, c) - f64::from(u8::from(r == c))).abs() < 1e-9));
-        // what asks for no place is the same wherever the object goes, but not however it is turned: a formula gives a way in the world
-        let object = match is_stiff && !all.iter().any(|(name, _)| here(name)) {
-            true => Object {
-                place: object.place.map(|[x, y, z, _]| [x, y, z, 0.0]),
-                ..Object::default()
-            },
-            false => *object,
-        };
-        Moved { moves, object }
+        // objects that differ only in what the formula doesn't ask for share what becomes of a shape
+        let mut own = Object::default();
+        if asks(&["P", "obj_place"]) {
+            own.place = object.place;
+        } else {
+            let axes = ["obj_x", "obj_y", "obj_z", "obj_back_x", "obj_back_y", "obj_back_z"];
+            // what goes along the surface turns with the object, and anything else is a way in the world
+            if !is_stiff || asks(&axes) || !moves.by.goes_along(&["N", "sh_ng", crate::columns::ALONG]) {
+                own.place = object.place.map(|[x, y, z, _]| [x, y, z, 0.0]);
+            }
+        }
+        if asks(&["obj_low", "obj_size"]) {
+            (own.low, own.high) = (object.low, object.high);
+        }
+        if asks(&["obj_color", "obj_alpha"]) {
+            own.color = object.color;
+        }
+        if asks(&["obj_index", "index"]) {
+            own.index = object.index;
+        }
+        if asks(&["obj_random", "random"]) {
+            own.random = object.random;
+        }
+        Moved { moves, object: own }
     }
 
     /// What it reads of the geometry.
@@ -489,7 +504,7 @@ impl Here {
 }
 
 #[cfg(test)]
-fn bench() -> (Bench, impl Sized) {
+pub(crate) fn bench() -> (Bench, impl Sized) {
     use orrastra_jobs::{Job, Jobs, Urgency};
     use orrastra_store::{Budget, Store};
     let folder = tempfile::tempdir().unwrap();
@@ -564,5 +579,38 @@ fn what_is_moved_stays_closed() {
         }
         assert!(sides.values().all(|n| *n == 0));
         assert!(reach.iter().all(|x| (x - 1250.0).abs() < 0.01), "{reach:?}");
+    }
+}
+
+/// Objects that stand or are turned otherwise share what a material makes of their shape, where it can't be another one.
+#[test]
+fn what_is_the_same_everywhere_is_made_once() {
+    let vector = |name: &str| Formula::attribute(name, ValueKind::Vector, [0.0; 3]);
+    let (n, own) = (&vector("N"), vector("obj_own").pick(0));
+    let turned = Object {
+        place: [[0.0, -1.0, 0.0, 5.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0]],
+        random: 0.3,
+        ..Object::default()
+    };
+    let mut moved = Object::default();
+    moved.place[0][3] = 2.0;
+    let aside = Formula::vector([0.3, 0.0, 0.1]);
+    let random = Formula::attribute("obj_random", ValueKind::Number, [0.0; 3]);
+    for (by, moves, turns) in [
+        (n * 0.1, true, true),
+        (-(0.1 * own.clone()) * n + n * (own + 0.5), true, true),
+        (aside.clone(), true, false),
+        (n * 0.1 + aside, true, false),
+        (n * n.pick(2), true, false),
+        (n * vector("sh_tangent").pick(1), true, false),
+        (n * vector("P").pick(0), false, false),
+        (n * random, true, false),
+    ] {
+        let of = |object: &Object| {
+            let by = by.to(ValueKind::Vector);
+            Moved::new(Moves { by, and_bumps: false }, object)
+        };
+        let usual = of(&Object::default());
+        assert_eq!((of(&moved) == usual, of(&turned) == usual), (moves, turns), "{by:?}");
     }
 }

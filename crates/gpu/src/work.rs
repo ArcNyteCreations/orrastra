@@ -15,10 +15,12 @@ use crate::things::Format;
 use crate::{Buffer, Card, Compute, Image, Memory, Paint};
 
 const MARKS: u32 = 64; // times taken in one turn, at most
+/// So often a turn is kept open for more, at most: see [`Work::keep`].
+const KEEPS: u32 = 64;
 
 /// Hands out [`Work`], one turn after another.
 pub struct Turns {
-    turns: Vec<Option<Turn>>,
+    turns: Vec<Turn>,
     next: usize,
 }
 
@@ -31,9 +33,11 @@ struct Turn {
     first: vk::CommandBuffer,
     commands: vk::CommandBuffer,
     clock: vk::QueryPool,
-    marks: Vec<&'static str>, // what each time taken stands for
-    number: Option<u64>,      // while the card may be busy with it
-    fresh: Fresh,             // read by programs
+    marks: Vec<&'static str>,        // what each time taken stands for
+    number: Option<u64>,             // while the card may be busy with it
+    fresh: Fresh,                    // read by programs
+    times: Vec<(&'static str, f32)>, // what the parts took that were here before
+    kept: u32,                       // how often it was kept open since it began, and 0 when it isn't
 }
 
 impl Turns {
@@ -44,7 +48,7 @@ impl Turns {
     /// The same, but so many at a time: one is filled while the others wait for the card or run there. Short works need more of
     /// them, or the card has nothing to do until the next one comes.
     pub fn of(card: &Arc<Card>, many: usize) -> Result<Turns> {
-        let turns = (0..many.max(2)).map(|_| Turn::new(card).map(Some));
+        let turns = (0..many.max(2)).map(|_| Turn::new(card));
         Ok(Turns {
             turns: turns.collect::<Result<_>>()?,
             next: 0,
@@ -54,30 +58,29 @@ impl Turns {
     /// The next turn, empty. Waits while the card is still busy with what this one held before, for `patience` at most;
     /// `None` when it still is. Not for the window's thread.
     pub fn begin(&mut self, patience: Duration) -> Result<Option<Work<'_>>> {
-        let now = self.next;
-        let slot = &mut self.turns[now];
-        let turn = slot.as_mut().expect("given back when its work ends");
-        if !turn.wait(patience)? {
-            return Ok(None);
+        let last = self.last();
+        let now = if self.turns[last].kept > 0 { last } else { self.next };
+        let turn = &mut self.turns[now];
+        if turn.kept == 0 {
+            if !turn.wait(patience)? {
+                return Ok(None);
+            }
+            turn.times = turn.times()?;
+            turn.start()?;
+            self.next = (now + 1) % self.turns.len();
         }
-        let times = turn.times()?;
-        turn.start()?;
-        self.next = (self.next + 1) % self.turns.len();
-        let turn = self.turns[now].as_mut().expect("as above");
-        Ok(Some(Work {
-            turn,
-            times,
-            sent: false,
-        }))
+        let turn = &mut self.turns[now];
+        Ok(Some(Work { turn, sent: false }))
     }
 
     /// Whether [`Turns::begin`] would give a turn at once, after waiting for `patience` at most. With `alone` also the last
     /// one has to be over, so that the card has nothing else of ours.
     pub fn free(&mut self, alone: bool, patience: Duration) -> Result<bool> {
+        self.send_kept()?;
         let end = Instant::now().checked_add(patience);
         let many = self.turns.len();
         for i in (0..if alone { many } else { 1 }).map(|i| (self.next + i) % many) {
-            let turn = self.turns[i].as_mut().expect("given back when its work ends");
+            let turn = &mut self.turns[i];
             let left = end.map_or(patience, |e| e.saturating_duration_since(Instant::now()));
             if !turn.wait(left)? {
                 return Ok(false);
@@ -88,12 +91,33 @@ impl Turns {
 
     /// Waits until the card has done everything handed over so far.
     pub fn finish(&mut self) -> Result<()> {
-        for turn in self.turns.iter_mut().flatten() {
+        self.send_kept()?;
+        for turn in &mut self.turns {
             if !turn.wait(Duration::MAX)? {
                 bail!("the graphics card did not finish");
             }
         }
         Ok(())
+    }
+
+    /// How long the parts of the last turn took, as [`Work::times`]. After [`Turns::finish`].
+    pub fn times(&mut self) -> Result<Vec<(&'static str, f32)>> {
+        let last = self.last();
+        self.turns[last].times()
+    }
+
+    fn last(&self) -> usize {
+        (self.next + self.turns.len() - 1) % self.turns.len()
+    }
+
+    /// Hands over what [`Work::keep`] left open.
+    fn send_kept(&mut self) -> Result<()> {
+        let last = self.last();
+        let turn = &mut self.turns[last];
+        if turn.kept == 0 {
+            return Ok(());
+        }
+        Work { turn, sent: false }.send()
     }
 }
 
@@ -109,6 +133,8 @@ impl Turn {
             marks: vec![],
             number: None,
             fresh: vec![],
+            times: vec![],
+            kept: 0,
         };
         // SAFETY: plain use of the card; `turn` cleans up when a later step fails.
         unsafe {
@@ -186,22 +212,24 @@ impl Turn {
 
 impl Drop for Turn {
     fn drop(&mut self) {
+        if let (true, Some(number)) = (self.kept > 0, self.number) {
+            self.card.forget(number);
+        }
         self.card.drop_later(Gone::Turn(self.pool, self.clock));
     }
 }
 
 /// One turn being filled. Steps run in order, and each sees what the ones before it wrote. Dropped without
-/// [`Work::send`] or [`crate::Screen::show`], it is forgotten.
+/// [`Work::send`], [`Work::keep`] or [`crate::Screen::show`], it is forgotten.
 pub struct Work<'a> {
     turn: &'a mut Turn,
-    times: Vec<(&'static str, f32)>,
     sent: bool,
 }
 
 impl Work<'_> {
     /// How long the parts of an earlier turn took on the card, in milliseconds, by the names given to [`Work::part`].
     pub fn times(&self) -> &[(&'static str, f32)] {
-        &self.times
+        &self.turn.times
     }
 
     /// Everything from here to the next part is timed under this name.
@@ -267,6 +295,20 @@ impl Work<'_> {
             self.copy_only(from, from_at, to, to_at, bytes);
         }
         self.settle();
+    }
+
+    /// Puts bytes into a buffer, by way of memory that this turn has anyway. For little.
+    ///
+    /// # Panics
+    /// When they don't fit.
+    pub fn write(&mut self, what: &[u8], to: &Buffer, at: u64) -> Result<()> {
+        let turn = &mut *self.turn;
+        make_room(&turn.card, &mut turn.fresh, what.len() as u64, Memory::Write)?;
+        let (from, from_at) = lay(&mut turn.fresh, what);
+        let (from, whole) = (from.buffer, from.bytes());
+        self.copy_from(from, whole, from_at, to, at, what.len() as u64);
+        self.settle();
+        Ok(())
     }
 
     /// Runs a compute program `groups` times. `told` is what it reads as its push constant.
@@ -384,7 +426,11 @@ impl Work<'_> {
     }
 
     fn copy_only(&mut self, from: &Buffer, from_at: u64, to: &Buffer, to_at: u64, bytes: u64) {
-        assert!(fits(from_at, bytes, from.bytes()) && fits(to_at, bytes, to.bytes()));
+        self.copy_from(from.buffer, from.bytes(), from_at, to, to_at, bytes);
+    }
+
+    fn copy_from(&mut self, from: vk::Buffer, whole: u64, from_at: u64, to: &Buffer, to_at: u64, bytes: u64) {
+        assert!(fits(from_at, bytes, whole) && fits(to_at, bytes, to.bytes()));
         if bytes == 0 {
             return;
         }
@@ -395,7 +441,7 @@ impl Work<'_> {
         // SAFETY: `commands` is being recorded; both buffers live until this turn is done.
         unsafe {
             let (d, c) = (&self.turn.card.device, self.turn.commands);
-            d.cmd_copy_buffer(c, from.buffer, to.buffer, &what);
+            d.cmd_copy_buffer(c, from, to.buffer, &what);
         }
     }
 
@@ -442,6 +488,18 @@ impl Work<'_> {
         unsafe { self.submit(&[], &[]) }
     }
 
+    /// Leaves it open: the next [`Turns::begin`] goes on with this one, so that many small steps go to the card together. Handing over
+    /// each alone takes longer than the steps do, above all on a card that saves power. It goes to the card with the next
+    /// [`Work::send`], or when someone waits for it.
+    pub fn keep(mut self) -> Result<()> {
+        if self.turn.kept == KEEPS {
+            return self.send(); // what it holds on to adds up
+        }
+        self.turn.kept += 1;
+        self.sent = true;
+        Ok(())
+    }
+
     /// # Safety
     /// The semaphores are ours alone, and live until the turn is done.
     pub(crate) unsafe fn submit(mut self, wait: &[vk::Semaphore], signal: &[vk::Semaphore]) -> Result<()> {
@@ -456,6 +514,7 @@ impl Work<'_> {
                 .submit(number, turn.first, turn.commands, wait, signal)
                 .context("the graphics card did not take the work")?;
         }
+        turn.kept = 0;
         self.sent = true;
         Ok(())
     }
@@ -520,7 +579,8 @@ fn lay<'b>(all: &'b mut Fresh, bytes: &[u8]) -> (&'b Buffer, u64) {
 
 impl Drop for Work<'_> {
     fn drop(&mut self) {
-        if !self.sent {
+        // of one that was kept open all that came before still counts
+        if !self.sent && self.turn.kept == 0 {
             self.turn.marks.clear(); // the card never writes them
             if let Some(number) = self.turn.number.take() {
                 self.turn.card.forget(number);

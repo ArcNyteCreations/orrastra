@@ -9,6 +9,7 @@ use orrastra_scene::{GROUP, Kind, Map, Name, Node, Scene, Value, Wire};
 
 use crate::Edit;
 use crate::canvas::names;
+use crate::commands::forget;
 
 /// What can be picked on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,8 +250,13 @@ impl Edit {
 
     /// Takes nodes out, with everything that names them. Says what will miss them.
     pub(crate) fn take_out(&mut self, nodes: &[Name]) {
-        self.say_who_reads(nodes);
         let gone: HashSet<&Name> = nodes.iter().collect();
+        let less = forget(self, &gone);
+        self.say_who_reads(nodes);
+        if let Some(pattern) = less {
+            let title = self.state.scene.title(&pattern);
+            self.say(format!("{title} repeated what was deleted, so its copies are gone too"));
+        }
         for node in nodes {
             self.remove_node(node);
         }

@@ -12,6 +12,7 @@ accesskit_winit = { version = "0.34", default-features = false, features = ["acc
 anyhow.workspace = true
 orrastra-color = { path = "../color" }
 orrastra-core = { path = "../core" }
+orrastra-exchange = { path = "../exchange" }
 orrastra-field = { path = "../field" }
 orrastra-gpu = { path = "../gpu" }
 orrastra-nodes = { path = "../nodes" }

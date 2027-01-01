@@ -20,6 +20,7 @@ mod form;
 mod gizmo;
 mod grab;
 mod layout;
+mod left;
 mod list;
 mod many;
 mod many_marks;
@@ -60,7 +61,7 @@ mod view;
 mod view_pen;
 mod worked_out;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -148,6 +149,8 @@ pub enum File {
     Bring,
     /// A scene to show in this one.
     Link,
+    /// A model file of another program.
+    Model,
     /// Where a made-up town goes.
     Town,
     /// A version from before.
@@ -236,6 +239,7 @@ struct Inside {
     to: Destination,
     /// The tool that runs in the view.
     drag: Option<dragging::Running>,
+    left: left::Left,
     shorts: bevels::Shorts,
     picking: picking::Picking,
     grab: grab::Grab,
@@ -257,7 +261,7 @@ struct Inside {
     took: Vec<(&'static str, std::time::Duration)>,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
-    /// The last number among the settings.
+    /// The last number that shows among the settings.
     number_area: Rect,
     report: Option<String>,
     form: Option<Form>,
@@ -394,9 +398,74 @@ struct Told {
     sizes: HashMap<Name, [V3; 2]>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
+    lacks: Lacks,
     /// That is only because frames are not simulated yet.
     waits_for_frames: bool,
     simulations: Vec<Simulation>,
+}
+
+/// The types of node that Orrastra can't work out yet and that something in the scene is made with.
+#[derive(Default)]
+struct Lacks {
+    /// By name, the one that most objects need first.
+    types: Vec<Name>,
+    /// How many objects are made with any of them.
+    objects: usize,
+    /// Those nodes, and all that come after them.
+    nodes: HashSet<Name>,
+}
+
+impl Lacks {
+    fn of(scene: &Scene) -> Lacks {
+        let ready: HashSet<&str> = orrastra_nodes::codes().map(|code| code.of).collect();
+        let mut from: HashMap<&Name, Vec<&Name>> = HashMap::new();
+        for (id, node) in scene.nodes().iter() {
+            if !ready.contains(&*node.kind) && !node.muted() && scene.asset(node).is_none() {
+                from.entry(&node.kind).or_default().push(id);
+            }
+        }
+        let (mut types, mut objects, mut nodes) = (vec![], HashSet::new(), HashSet::new());
+        for (kind, mut next) in from {
+            let (mut seen, mut needs) = (HashSet::new(), 0);
+            while let Some(node) = next.pop() {
+                if seen.insert(node.clone()) {
+                    let shows = scene.objects_of(node);
+                    shows.for_each(|object| {
+                        needs += 1;
+                        objects.insert(object);
+                    });
+                    next.extend(scene.wires_out(node).filter(|w| !w.muted()).map(|w| &w.to));
+                }
+            }
+            if needs > 0 {
+                let name = scene.kind_of(kind).map_or(kind, |kind| &kind.name);
+                types.push((std::cmp::Reverse(needs), name.clone()));
+                nodes.extend(seen);
+            }
+        }
+        types.sort();
+        Lacks {
+            types: types.into_iter().map(|(_, name)| name).collect(),
+            objects: objects.len(),
+            nodes,
+        }
+    }
+
+    fn said(&self) -> Option<String> {
+        const MOST: usize = 4;
+        let some = self.types.iter().take(MOST).map(|name| &**name).collect::<Vec<_>>();
+        let more = match self.types.len().saturating_sub(MOST) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let some = some.join(", ");
+        (self.objects > 0).then(|| {
+            format!(
+                "{} not shown or only in part, for want of nodes that are not here yet: {some}{more}",
+                self.objects
+            )
+        })
+    }
 }
 
 impl Told {
@@ -431,10 +500,12 @@ impl Told {
             .collect();
         let short = view.all.iter().filter(|(_, outcome)| outcome.wrong.is_some());
         let short: HashMap<&Name, bool> = short.map(|(want, o)| (&want.node, o.data.is_some())).collect();
+        let lacks = Lacks::of(scene);
         let mut objects = [0; 2];
         if !short.is_empty() {
             let nodes = scene.objects().iter().filter_map(|(_, object)| object.node());
             nodes
+                .filter(|node| !lacks.nodes.contains(*node))
                 .filter_map(|node| short.get(node))
                 .for_each(|old| objects[usize::from(!old)] += 1);
         }
@@ -445,6 +516,7 @@ impl Told {
             facts,
             sizes,
             objects,
+            lacks,
             waits_for_frames: !view.wrong.is_empty() && view.wrong.iter().all(|(_, wrong)| waits(wrong)),
             simulations: simulations::simulations(scene, desk),
         }
@@ -496,6 +568,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         }
         self.version = version;
         let (old, done, works, waker) = (self.get(), self.done.clone(), self.works.clone(), desk.clone());
+        let window = std::thread::current();
         desk.jobs().start(
             name,
             name,
@@ -506,6 +579,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
                     std::mem::replace(&mut *done.lock().unwrap_or_else(PoisonError::into_inner), Arc::new(new))
                 });
                 drop(works); // before the window looks again
+                window.unpark();
                 match new {
                     Ok(old) => {
                         waker.used(old);
@@ -517,6 +591,23 @@ impl<T: Send + Sync + 'static> Worked<T> {
                 }
             },
         );
+    }
+
+    /// Whether what the short way makes of this command was begun.
+    fn is_asked(&self, command: u64) -> bool {
+        (self.version.0, self.version.1) == (command, u64::MAX)
+    }
+
+    /// Waits until the job is over, if one runs, but no longer than `most`.
+    fn wait(&self, most: Duration) {
+        let end = Instant::now() + most;
+        while Arc::strong_count(&self.works) > 1 {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::park_timeout(left);
+        }
     }
 }
 
@@ -591,6 +682,7 @@ impl Window {
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
+                left: left::Left::default(),
                 shorts: bevels::Shorts::default(),
                 picking: picking::Picking::default(),
                 grab: grab::Grab::default(),
@@ -854,6 +946,7 @@ impl Window {
             (File::Pack, Some(path)) => inside.pack_into(path),
             (File::Bring, Some(path)) => inside.bring_from(ui, path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
+            (File::Model, Some(path)) => inside.import_model(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");
                 let path = Value::from(path.to_string_lossy().as_ref());
@@ -911,6 +1004,11 @@ impl Window {
     /// What each panel of the last picture took to make, and all of it.
     pub fn took(&self) -> &[(&'static str, std::time::Duration)] {
         &self.inside.took
+    }
+
+    /// What a hand just moved can be in a picture made right now, and isn't in the last one. So that one needn't be shown.
+    pub fn hand_is_ahead(&self) -> bool {
+        self.inside.hand_is_ahead()
     }
 
     /// What the last picture has to do with a drag, for the clocks. Asked once for each picture.
@@ -1088,6 +1186,7 @@ impl Inside {
         self.ai_goes_on(ui);
         self.keep_time(ui);
         self.keep_steps();
+        self.tells_what_is_left();
         let (scene, engine) = (self.canvases.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, self.time_asked());
         let mut nodes = self.nodes_shown();
@@ -1130,13 +1229,19 @@ impl Inside {
         let (surfaces, parts) = (self.surfaces.get(), self.parts.get());
         // while it plays each frame needs its rough ones first
         let finer = !ui.held(Button::Left) && !self.look.plays;
-        if surfaces.lack(&parts, finer) {
+        let lays = finer && !surfaces.lack(&parts, false) && surfaces.lacks_tiles(&parts);
+        if lays || surfaces.lack(&parts, finer) {
             let urgency = if finer { Urgency::View } else { Urgency::Hand };
             let next = (surfaces.number + 1, 0, 0);
             let bench = engine.clone();
             self.surfaces
                 .keep_up_at(urgency, &self.desk, "Surfaces", next, move |old, job| {
-                    old.more(&parts, &bench.bench(job))
+                    let bench = bench.bench(job);
+                    if lays {
+                        old.with_tiles(&parts, &bench)
+                    } else {
+                        old.more(&parts, &bench)
+                    }
                 });
         }
         if !ui.held(Button::Left) && surfaces.has_unkept() {
@@ -1157,6 +1262,7 @@ impl Inside {
         );
         self.sooner.is_done([shown, number], done);
         let short = self.short_way(ui, time);
+        let drags = short.as_ref().is_some_and(|short| !short.rests);
         if let Some(short) = short.as_ref().filter(|short| !short.rests) {
             version = (short.dragged.asked, u64::MAX, version.2);
         }
@@ -1175,8 +1281,11 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&scene, &views, &bench)
+                parts.plainly(&scene, &views, &surfaces, &bench)
             });
+        if drags {
+            self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later
+        }
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
@@ -1351,7 +1460,7 @@ impl Inside {
             ("render_view", _) => self.render_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) || self.steps_do(ui, id) => {}
-            ("new_scene" | "open_practice" | "make_town" | "run_trial" | "load_scene", _) => {
+            ("new_scene" | "open_practice" | "open_panel" | "make_town" | "run_trial" | "load_scene", _) => {
                 self.leave_for(ui, Then::Do(command.id));
             }
             _ => self.go_now(ui, command),

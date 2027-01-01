@@ -9,7 +9,7 @@ use orrastra_core::{Args, Camera, Target, Targets, cutter_says};
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Scene, Turn, Units, V3, Value, flipped, minus, neat, turned, unit};
-use orrastra_tools::{Drag, Follows, Hold, Input, Landing, column, dot, long, tool};
+use orrastra_tools::{Drag, Follows, Hold, Input, Landing, as_in_boxcutter, column, dot, long, tool};
 use orrastra_ui::{Button, Cursor, Id, Item, Rect, Touch, Ui};
 use orrastra_view::Parts;
 
@@ -361,7 +361,10 @@ impl Inside {
     }
 
     fn start_cut(&mut self, ui: &mut Ui, id: &str, view: Rect, start: Start, parts: &Parts, end: Option<[f32; 2]>) {
-        let Some(tool) = tool(id) else { return };
+        let Some(mut tool) = tool(id) else { return };
+        if self.cuts_as_in_boxcutter() {
+            tool = Arc::new(as_in_boxcutter(&tool));
+        }
         let hidden = self.drawn_in(self.look.at, parts).1;
         let objects: Vec<Name> = match self.is_picked.contains(&start.object) {
             true => {
@@ -410,9 +413,22 @@ impl Inside {
             if self.told(&mut run, Input::Next, &camera) {
                 return;
             }
+            if self.cuts_at_once(&run) {
+                return self.end(ui, run, Input::Keep);
+            }
             run.pressed = false;
         }
         self.drag = Some(run);
+    }
+
+    /// Whether a cut is done now that its outline is, as the person chose.
+    pub(crate) fn cuts_at_once(&self, run: &Running) -> bool {
+        is_cutter(run.drag.tool().id) && !run.drag.draws() && self.chosen.is("cut_at_once")
+    }
+
+    /// Whether the person has the keys of BoxCutter while cutting.
+    pub(crate) fn cuts_as_in_boxcutter(&self) -> bool {
+        *self.chosen.text("cut_keys") == *"BoxCutter"
     }
 
     /// The settings that say where a cut is, and for one like the last what of it has a key.
@@ -599,24 +615,37 @@ impl Inside {
                 "Let go: how deep   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
             }
             _ => {
-                const SAYS: [(&str, &str); 12] = [
-                    ("E", "the other side"),
-                    ("C", "how it cuts"),
-                    ("S", "slice"),
-                    ("G", "gap"),
-                    ("T", "through"),
-                    ("D", "depth"),
-                    ("B", "bevel"),
-                    ("Q", "corners"),
-                    ("F", "floor"),
-                    ("I", "band"),
-                    ("R", "turn"),
-                    ("U", "up to the face here"),
+                const SAYS: [(&str, &str); 9] = [
+                    ("until", "through"),
+                    ("gap", "gap"),
+                    ("depth", "depth"),
+                    ("bevel", "bevel"),
+                    ("corner", "corners"),
+                    ("floor", "floor"),
+                    ("band", "band"),
+                    ("lift", "lift"),
+                    ("turn", "turn"),
                 ];
                 let mut all = vec!["Click: keep".to_owned()];
-                let can = drag.keys();
-                let said = SAYS.iter().filter(|(key, _)| *key == "U" || can.contains(key) && drag.key(key).is_some());
-                all.extend(said.map(|(key, does)| format!("{key}: {does}")));
+                let tool = drag.tool();
+                let can = |key: &str| drag.key(key).is_some();
+                if can("E") && drag.keys().contains(&"E") && !tool.numbers.iter().any(|n| n.key == Some("E")) {
+                    all.push("E: the other side".into());
+                }
+                // the few ways a key goes through are named
+                for (key, _, through) in tool.keys.iter().filter(|(_, input, _)| *input == "mode") {
+                    let few: Vec<&str> = through.iter().copied().filter(|way| *way != "cut").collect();
+                    let does = if few.len() < 4 { few.join(", ") } else { "how it cuts".into() };
+                    all.push(format!("{key}: {does}"));
+                }
+                let numbers = tool.numbers.iter().filter_map(|n| Some((n.key?, n.input)));
+                let others = tool.keys.iter().map(|(key, input, _)| (*key, *input));
+                let keys: Vec<(&str, &str)> = numbers.chain(others).collect();
+                for (input, does) in SAYS {
+                    let key = keys.iter().find(|(key, of)| *of == input && can(key));
+                    all.extend(key.map(|(key, _)| format!("{key}: {does}")));
+                }
+                all.push("U: up to the face here".into());
                 all.extend(["Digits: exact".into(), "Ctrl: snap".into(), "Escape: leave it".into()]);
                 all.join("   ") + wheel(id)
             }

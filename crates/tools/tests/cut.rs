@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::{Ask, Camera, Desk, Pointer, State, change, command};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, V3, Value};
-use orrastra_tools::{Drag, End, Hold, Input, Told, tool};
+use orrastra_tools::{Drag, End, Hold, Input, Told, as_in_boxcutter, tool};
 
 /// Waits until the desk has done all it was asked.
 fn done(desk: &Desk) -> Arc<State> {
@@ -390,4 +390,29 @@ fn fifty_cuts_by_hand_are_fifty_commands() {
         desk.run("undo", []);
     }
     assert_eq!(done(&desk).scene.write(), start.scene.write());
+}
+
+/// Two things on one key, or a key that does nothing, is found by nobody until they cut.
+#[test]
+fn every_key_does_one_thing() {
+    for id in [
+        "cut_box",
+        "cut_circle",
+        "cut_sides",
+        "cut_line",
+        "cut_lasso",
+        "cut_side",
+        "cut_again",
+    ] {
+        let ours = tool(id).unwrap();
+        for tool in [ours.clone(), as_in_boxcutter(&ours).into()] {
+            let (hold, camera) = (hold(&"n".into(), &"o".into()), camera());
+            let drag = Drag::new(tool, hold, &Map::default(), 1, &camera, seen(ON));
+            let mut keys = drag.keys();
+            let all = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), all, "{id}: {keys:?}");
+        }
+    }
 }

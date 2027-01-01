@@ -537,3 +537,53 @@ fn the_places_of_the_ring_stay() {
     assert_eq!(toward([-30.0, 30.0]), Some(7));
     assert_eq!((toward([3.0, 3.0]), toward([0.0, -40.0])), (None, None));
 }
+
+/// Pulled out of a ball or a cone where it looks at the person, each pixel of the hand made meters.
+#[test]
+fn a_face_goes_no_more_than_twice_as_far_as_the_hand() {
+    let camera = Camera::FIRST;
+    let [right, up, back] = camera.axes();
+    let hand = 0.2 * camera.half_at(MIDDLE);
+    let mut last = None;
+    for degrees in (0..=90).step_by(3) {
+        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+        let out: V3 = std::array::from_fn(|i| back[i] * cos + up[i] * sin);
+        let aside: V3 = std::array::from_fn(|i| up[i] * cos - back[i] * sin);
+        let hold = Hold {
+            axes: orrastra_scene::flipped(&[right, aside, out]),
+            local: true,
+            ..hold(MIDDLE)
+        };
+        let from = seen(&camera, MIDDLE);
+        let mut drag = Drag::new(tool("pull_face").unwrap(), hold, &Map::default(), 7, &camera, from);
+        let to = [from.at[0], from.at[1] + 0.2];
+        let told = drag.take(Input::Pointer(at(to)), &camera);
+        let went = given(&told).get("distance").and_then(Value::number).unwrap();
+        assert!(went > 0.5 * hand && went < 2.05 * hand, "{degrees}: {went} for {hand}");
+        let jump = last.replace(went).map_or(0.0, |last: f64| (went - last).abs());
+        assert!(jump < 0.25 * hand, "{degrees}: from {last:?} by {jump}");
+        if degrees >= 45 {
+            let now = seen(&camera, std::array::from_fn(|i| MIDDLE[i] + out[i] * went)).at;
+            assert!((now[1] - to[1]).abs() < 2e-3, "{degrees}: it isn't under the hand");
+        }
+    }
+}
+
+/// From above, up pulled the top of a box out, and after the least turn of the view it pushed it in.
+#[test]
+fn a_face_seen_nearly_from_the_front_keeps_its_way() {
+    let camera = Camera::FIRST;
+    let [right, up, back] = camera.axes();
+    let hand = 0.2 * camera.half_at(MIDDLE);
+    for (tilt, toward) in [(0, 0), (4, 90), (8, 180), (12, 270), (15, 0), (15, 270)] {
+        let (sin, cos) = f64::from(tilt).to_radians().sin_cos();
+        let (high, side) = f64::from(toward).to_radians().sin_cos();
+        let way: V3 = std::array::from_fn(|i| right[i] * side + up[i] * high);
+        let out: V3 = std::array::from_fn(|i| back[i] * cos + way[i] * sin);
+        let went = camera.pulled_along(MIDDLE, out, [0.0, 0.0], [0.0, 0.2]);
+        assert!(
+            (went - hand).abs() < 0.1 * hand,
+            "{tilt} toward {toward}: {went} for {hand}"
+        );
+    }
+}
