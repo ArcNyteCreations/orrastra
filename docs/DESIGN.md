@@ -934,6 +934,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 **By hand** (`window/sculpting.rs`; the brush in the hand is `Sculpts` in `core`, so scripts and search reach it):
 
 - The window only notes where the mouse goes, all places between two pictures (`Input::path`), and at what time. What is under the ring is asked beside it.
+- A pen is a mouse that Windows makes of it, so everything works with one. How hard it presses, how it leans and whether its eraser is down is read from the pen's own messages before (`app/devices.rs`), with all places between two pictures, and goes along in `Input::path`. The eraser turns a brush around.
 - A job lays dabs for some 25 ms, then hands the scene the stroke so far with the command `sculpt_stroke`, as a drag: one step of undo, and after a crash the scene has the part that was there. The next job goes on.
 - What a stroke left is given to `sculpt::keep` *before* the command, so the node finds it and plays nothing. Of a stroke that grows only the last three states stay.
 - A stroke goes over the surface as it was when it began, or Draw would climb its own hill. A brush that takes things along (`pulls`) follows the hand beside the screen instead, from where it took hold.

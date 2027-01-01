@@ -4,26 +4,33 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::devices::{self, Puck};
-use orrastra_ui::{Button, Event, Input, Stroke};
+use crate::devices::{self, PenSeen, Puck};
+use orrastra_ui::{Button, Event, Input, Passed, Pen, Stroke};
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
+/// Where the mouse is, how the pen is held when it is one, and the keys that are held.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Held {
+    mouse: Option<[f32; 2]>,
+    pen: Option<Pen>,
+    keys: ModifiersState,
+}
+
 #[derive(Default)]
 pub struct Hands {
-    /// What happened, with the mouse and the keys as they were then.
-    events: VecDeque<(Event, Option<[f32; 2]>, ModifiersState)>,
-    /// Where the mouse came by and when, and how many events had come before.
-    path: VecDeque<([f32; 2], Instant, u64)>,
+    /// What happened, and what was held then.
+    events: VecDeque<(Event, Held)>,
+    /// Where the mouse came by and when, how the pen was held, and how many events had come before.
+    path: VecDeque<([f32; 2], Instant, Option<Pen>, u64)>,
     /// So many events came, and so many were given.
     came: u64,
     gave: u64,
-    /// Where the mouse and the keys were in the last input given.
-    given: (Option<[f32; 2]>, ModifiersState),
-    mouse: Option<[f32; 2]>,
-    keys: ModifiersState,
+    /// What was held in the last input given.
+    given: Held,
+    now: Held,
     held: Vec<Button>,
     /// The keys that are down, by where they are.
     down: Vec<String>,
@@ -77,7 +84,7 @@ const AGAIN: Duration = Duration::from_millis(400);
 impl Hands {
     /// Puts the mouse here, in points.
     pub fn go(&mut self, to: [f32; 2]) {
-        self.mouse = Some(to);
+        self.now.mouse = Some(to);
     }
 
     /// Where the mouse is and was, when a point has another size now.
@@ -87,8 +94,8 @@ impl Hands {
         for at in put.chain([&mut endless.real, &mut endless.by]) {
             *at = at.map(|x| x * by);
         }
-        let all = self.events.iter_mut().map(|e| &mut e.1);
-        for at in all.chain([&mut self.mouse]).flatten() {
+        let all = self.events.iter_mut().map(|e| &mut e.1.mouse);
+        for at in all.chain([&mut self.now.mouse]).flatten() {
             *at = at.map(|x| x * by);
         }
         for (at, ..) in &mut self.path {
@@ -101,7 +108,7 @@ impl Hands {
         if self.endless.on && !on {
             self.endless.by = [0.0; 2];
             self.endless.put = None;
-            self.mouse = self.mouse.map(|_| self.endless.real);
+            self.now.mouse = self.now.mouse.map(|_| self.endless.real);
         }
         self.endless.on = on;
     }
@@ -127,9 +134,9 @@ impl Hands {
             Puck::Push(push) => self.push = push,
             Puck::Key(key) => self.add(Event::Key(Stroke {
                 key: key.into(),
-                ctrl: self.keys.control_key(),
-                shift: self.keys.shift_key(),
-                alt: self.keys.alt_key(),
+                ctrl: self.now.keys.control_key(),
+                shift: self.now.keys.shift_key(),
+                alt: self.now.keys.alt_key(),
                 again: false,
             })),
         }
@@ -137,30 +144,38 @@ impl Hands {
 
     pub fn add(&mut self, event: Event) {
         self.came += 1;
-        self.events.push_back((event, self.mouse, self.keys));
+        self.events.push_back((event, self.now));
+    }
+
+    /// The pen came by here, in pixels.
+    fn drew(&mut self, all: Vec<PenSeen>, scale: f32) {
+        for seen in all {
+            self.now.pen = Some(seen.pen);
+            self.came_by(seen.at.map(|x| x / scale), seen.when);
+        }
     }
 
     /// A pen tells of itself hundreds of times a second, and a stroke needs all of it.
-    fn came_by(&mut self, at: [f32; 2]) {
+    fn came_by(&mut self, at: [f32; 2], when: Instant) {
         /// More than a hand does while the longest picture is made.
         const MOST: usize = 10_000;
         if self.path.len() == MOST {
             self.path.pop_front();
         }
-        self.path.push_back((at, Instant::now(), self.came));
+        self.path.push_back((at, when, self.now.pen, self.came));
     }
 
     /// Whether [`Hands::input`] has not given everything yet.
     pub fn more(&self) -> bool {
-        !self.events.is_empty() || !self.path.is_empty() || self.given != (self.mouse, self.keys)
+        !self.events.is_empty() || !self.path.is_empty() || self.given != self.now
     }
 
     /// What happened next: at most one key or button at a time, so that each is seen where the mouse was, and after what
     /// the one before it did. That matters when a picture takes long and much has happened since.
     pub fn input(&mut self, size: [u32; 2], scale: f32, time: f64) -> Input {
-        let (mut events, mut mouse, mut keys) = (vec![], self.mouse, self.keys);
+        let (mut events, mut held) = (vec![], self.now);
         let mut all_before = self.came;
-        while let Some((event, _, _)) = self.events.front() {
+        while let Some((event, ..)) = self.events.front() {
             let alone = matches!(
                 event,
                 Event::Press(..) | Event::Release(_) | Event::Key(_) | Event::KeyUp
@@ -168,14 +183,15 @@ impl Hands {
             if !events.is_empty() && alone {
                 break;
             }
-            let (event, at, held) = self.events.pop_front().expect("it is there");
-            (mouse, keys) = (at, held);
+            let (event, then) = self.events.pop_front().expect("it is there");
+            held = then;
             self.gave += 1;
             // what came after a button went down belongs to the next picture
             all_before = self.gave - u64::from(alone);
             events.push(event);
         }
-        self.given = (mouse, keys);
+        self.given = held;
+        let Held { mouse, pen, keys } = held;
         let now = Instant::now();
         let many = self
             .path
@@ -183,12 +199,17 @@ impl Hands {
             .take_while(|(.., before)| *before <= all_before)
             .count();
         let path = self.path.drain(..many);
-        let path = path.map(|(at, when, _)| (at, time - now.saturating_duration_since(when).as_secs_f64()));
+        let path = path.map(|(at, when, pen, _)| Passed {
+            at,
+            time: time - now.saturating_duration_since(when).as_secs_f64(),
+            pen,
+        });
         Input {
             size: size.map(|s| s as f32 / scale),
             scale,
             time,
             mouse,
+            pen,
             ctrl: keys.control_key(),
             shift: keys.shift_key(),
             alt: keys.alt_key(),
@@ -203,7 +224,7 @@ impl Hands {
     /// The mouse is nowhere now. False when it still counts, as with a button held down.
     pub fn leave(&mut self) -> bool {
         let goes = self.held.is_empty() && !self.endless.on;
-        goes && self.mouse.take().is_some()
+        goes && self.now.mouse.take().is_some()
     }
 
     /// False when the event changes nothing.
@@ -213,11 +234,19 @@ impl Hands {
                 let at = self
                     .endless
                     .moved([position.x as f32 / scale, position.y as f32 / scale]);
-                self.mouse = Some(at);
-                self.came_by(at);
+                self.now.mouse = Some(at);
+                let drawn = devices::pens();
+                if !devices::touches() {
+                    self.now.pen = None;
+                }
+                if devices::touches() && !drawn.is_empty() {
+                    self.drew(drawn, scale);
+                } else {
+                    self.came_by(at, Instant::now());
+                }
             }
             WindowEvent::CursorLeft { .. } => return self.leave(),
-            WindowEvent::ModifiersChanged(keys) => self.keys = keys.state(),
+            WindowEvent::ModifiersChanged(keys) => self.now.keys = keys.state(),
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
                     MouseButton::Left => Button::Left,
@@ -230,7 +259,7 @@ impl Hands {
                     self.add(Event::Release(button));
                     return true;
                 }
-                let (now, at) = (Instant::now(), self.mouse.unwrap_or_default());
+                let (now, at) = (Instant::now(), self.now.mouse.unwrap_or_default());
                 let times = match self.last {
                     Some((b, [x, y], when, times))
                         if b == button && now - when < AGAIN && (x - at[0]).hypot(y - at[1]) < 5.0 =>
@@ -262,7 +291,7 @@ impl Hands {
                 let typed = event.text.as_deref().unwrap_or_default();
                 let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
                 // AltGr is Ctrl and Alt together, and it types letters
-                if !typed.is_empty() && self.keys.control_key() == self.keys.alt_key() {
+                if !typed.is_empty() && self.now.keys.control_key() == self.now.keys.alt_key() {
                     self.add(Event::Text(typed));
                 }
             }
@@ -270,7 +299,7 @@ impl Hands {
             WindowEvent::Ime(Ime::Commit(text)) => self.add(Event::Text(text)),
             // What is held now is let go of where nobody tells us.
             WindowEvent::Focused(false) => {
-                self.keys = ModifiersState::empty();
+                self.now.keys = ModifiersState::empty();
                 self.down.clear();
                 self.push = [0.0; 6];
                 self.add(Event::Away);
@@ -286,9 +315,9 @@ impl Hands {
     fn stroke(&self, event: &KeyEvent) -> Option<Stroke> {
         Some(Stroke {
             key: name(event)?,
-            ctrl: self.keys.control_key(),
-            shift: self.keys.shift_key(),
-            alt: self.keys.alt_key(),
+            ctrl: self.now.keys.control_key(),
+            shift: self.now.keys.shift_key(),
+            alt: self.now.keys.alt_key(),
             again: event.repeat,
         })
     }
@@ -362,18 +391,46 @@ fn a_click_counts_where_it_was_made() {
 #[test]
 fn the_way_of_the_mouse_is_whole() {
     let mut hands = Hands::default();
-    hands.came_by([1.0, 0.0]);
+    hands.came_by([1.0, 0.0], Instant::now());
     hands.add(Event::Press(Button::Left, 1));
-    hands.came_by([2.0, 0.0]);
-    hands.came_by([3.0, 0.0]);
+    hands.came_by([2.0, 0.0], Instant::now());
+    hands.came_by([3.0, 0.0], Instant::now());
     hands.add(Event::Release(Button::Left));
-    hands.came_by([4.0, 0.0]);
+    hands.came_by([4.0, 0.0], Instant::now());
     let mut seen = vec![];
     while hands.more() {
         let input = hands.input([100, 100], 1.0, 9.0);
-        seen.push(input.path.iter().map(|(at, _)| at[0]).collect::<Vec<_>>());
+        seen.push(input.path.iter().map(|p| p.at[0]).collect::<Vec<_>>());
     }
     assert_eq!(seen, [vec![1.0], vec![2.0, 3.0], vec![4.0]]);
+}
+
+/// A pen says how hard it presses at each place, also where the button went down. A mouse after it is no pen.
+#[test]
+fn each_place_of_a_pen_has_its_pressure() {
+    let mut hands = Hands::default();
+    let at = |x: f32, pressure: f32| PenSeen {
+        at: [x, 0.0],
+        when: Instant::now(),
+        pen: Pen {
+            pressure,
+            tilt: [0.0; 2],
+            turn: 0.0,
+            flipped: false,
+        },
+    };
+    hands.drew(vec![at(2.0, 0.1)], 2.0);
+    hands.add(Event::Press(Button::Left, 1));
+    hands.drew(vec![at(4.0, 0.5), at(6.0, 0.75)], 2.0);
+    let first = hands.input([100, 100], 2.0, 9.0);
+    assert_eq!(first.pen.unwrap().pressure, 0.1);
+    let second = hands.input([100, 100], 2.0, 9.0);
+    let path: Vec<_> = second.path.iter().map(|p| (p.at[0], p.pen.unwrap().pressure)).collect();
+    assert_eq!(path, [(2.0, 0.5), (3.0, 0.75)]);
+    let position = PhysicalPosition::new(8.0, 0.0);
+    let device_id = winit::event::DeviceId::dummy();
+    hands.take(WindowEvent::CursorMoved { device_id, position }, 2.0);
+    assert!(hands.input([100, 100], 2.0, 9.0).path[0].pen.is_none());
 }
 
 /// At the window's edge the mouse is put to the other side, while word of where it was may still be under way.

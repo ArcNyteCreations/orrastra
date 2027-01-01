@@ -98,6 +98,27 @@ pub enum Event {
     Away,
 }
 
+/// How a pen is held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pen {
+    /// From 0 to 1. A pen that can't tell always presses fully.
+    pub pressure: f32,
+    /// How far it leans to the right and away on the screen, in degrees.
+    pub tilt: [f32; 2],
+    /// How far it is turned about itself against the clock, in degrees.
+    pub turn: f32,
+    /// Its other end is down, the eraser.
+    pub flipped: bool,
+}
+
+/// A place the mouse or the pen came by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Passed {
+    pub at: [f32; 2],
+    pub time: f64,
+    pub pen: Option<Pen>,
+}
+
 /// What happened since the last picture, and the window as it is now. In points; a point is `scale` pixels.
 #[derive(Clone, Debug, Default)]
 pub struct Input {
@@ -105,8 +126,10 @@ pub struct Input {
     pub scale: f32,
     pub time: f64,
     pub mouse: Option<[f32; 2]>,
-    /// All places it came by since the last picture, each with its time.
-    pub path: Vec<([f32; 2], f64)>,
+    /// The mouse is a pen, held like this.
+    pub pen: Option<Pen>,
+    /// All places it came by since the last picture.
+    pub path: Vec<Passed>,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,

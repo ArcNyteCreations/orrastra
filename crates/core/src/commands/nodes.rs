@@ -773,9 +773,6 @@ fn mute(edit: &mut Edit, args: &Args) -> Result<()> {
                 continue;
             }
         }
-        if !on && is_off(&node) && !node.muted() {
-            node.set("enabled", true.into());
-        }
         let mut flags = node.all().map("flags").cloned().unwrap_or_default();
         flags.put("bypass", if on { true.into() } else { Value::Null });
         node.put(
@@ -786,6 +783,9 @@ fn mute(edit: &mut Edit, args: &Args) -> Result<()> {
                 Value::Map(flags)
             },
         );
+        if !on && is_off(&node) {
+            node.set("enabled", true.into()); // a layer's own switch
+        }
         edit.put_node(id, node);
     }
     match refused {
