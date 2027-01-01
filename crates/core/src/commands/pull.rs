@@ -646,7 +646,7 @@ impl Points {
         };
         // coming in at a slant, less than that is left between them
         let (mut fits, mut most) = (0.0, most.max(0.0));
-        let enough = APART.min(narrowest(was));
+        let enough = APART.min(narrowest(was) * (1.0 - 1e-6)); // rounding is no narrowing
         if narrowest(&there(most)) < enough {
             for _ in 0..40 {
                 let half = 0.5 * (fits + most);
