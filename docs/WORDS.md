@@ -281,6 +281,7 @@ wrong way costs a reader more than no name at all.
 | `field::Gauge`, `Probe` | A shape made ready for questions, shared; what one thread asks it with. `Owner` is whose surface is the nearest |
 | `field::Mesher`, `Meshed`, `Crossing` | Makes a mesh of a shape's surface, piece by piece; the mesh; a cell that the surface goes through |
 | `field::Tiles` | Distances near a surface that no formula describes: what a filter made or a brush left |
+| `view::laid::Laid`, `Within::Laid` | Smooth surfaces laid out: their distances in tiles, which stand for their steps in a plain view (`paint::Laid` is a stroke) |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `core::ai::Ai`, `Agent`, `Call`, `Level` | What AI programs can do and did; one program; one script it ran; how much it may do |
 | `core::ai::Question` | What only the person can allow, waiting on the screen |

@@ -371,7 +371,9 @@ impl Scene {
         for (old, material) in piece.materials().iter() {
             let id = other.get(old).unwrap_or(old);
             let now = self.materials().get(id).and_then(|m| m.label());
-            if let Some(label) = material.label().filter(|l| Some(*l) != now) {
+            // what is the id of one means that one, whoever else is called so
+            let is_id = |label: &Name| piece.materials().get(label).is_some();
+            if let Some(label) = material.label().filter(|l| Some(*l) != now && !is_id(l)) {
                 said.insert(label.clone(), id.clone());
             }
         }
