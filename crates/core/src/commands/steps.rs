@@ -5,11 +5,11 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::{Reads, codes};
-use orrastra_scene::{Name, Object, Scene, Socket, Value, Wire};
+use orrastra_scene::{Matrix, Name, Object, Scene, Setting, Socket, Value, Wire};
 
 use super::groups::first_output;
 use super::nodes::{STEP, insert};
-use super::{Args, Command, Run, maybe, new, plain, text};
+use super::{Args, Command, Run, maybe, new, one_of, plain, text};
 use crate::edit::between;
 use crate::{Edit, State, graph};
 
@@ -44,7 +44,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             menu: None,
-            inputs: vec![kind(), new()],
+            inputs: [vec![kind()], shaped(), super::planes::standing(), vec![new()]].concat(),
             ..plain(
                 "add_object",
                 "Add an Object",
@@ -191,6 +191,23 @@ pub(super) fn in_words(carries: &str) -> &'static str {
     }
 }
 
+/// The inputs of a new shape itself.
+pub(super) fn shaped() -> Vec<Setting> {
+    vec![
+        Setting {
+            help: "So many times the usual size along each axis".into(),
+            ..super::places::factor("size", "Size")
+        },
+        one_of(
+            "origin",
+            "Origin",
+            "In its middle, or in the middle of its bottom, for what stands on a floor",
+            &["MIDDLE", "BOTTOM"],
+        ),
+    ]
+}
+
+/// A plain shape stands on the ground, others start where their own middle is.
 pub(super) fn add_object(edit: &mut Edit, args: &Args) -> Result<()> {
     let of = args.text("type");
     let name = edit.state.scene.kind_of(of).map_or(of.into(), |k| k.name.clone());
@@ -202,10 +219,24 @@ pub(super) fn add_object(edit: &mut Edit, args: &Args) -> Result<()> {
         kind.is_some_and(|k| k.outputs.iter().any(|o| o.id == out && is_shape(o)))
     });
     ensure!(gives, "{name} makes no shape");
-    // a plain shape stands on the ground, others start where their own middle is
-    let low = edit.state.scene.bounds(&node).map_or(0.0, |(low, _)| low[2]);
+    let out = first_output(&edit.state.scene, &node).unwrap_or_default();
+    let by = args.0.get("size").and_then(Value::numbers::<3>).unwrap_or([1.0; 3]);
+    ensure!(by.iter().all(|x| *x > 0.0), "A size is more than zero");
+    let sized = Matrix {
+        turn: orrastra_scene::sized(by),
+        at: [0.0; 3],
+    };
+    let (node, _) = super::places::put_shape(edit, &node, &out, &sized, &name)?;
+    let bounds = edit.state.scene.bounds(&node);
+    let low = bounds.map_or(0.0, |(low, _)| low[2]);
     let mut record = Object::new(&edit.state.scene.free_label(&name), Some(&node));
-    super::planes::stand_new(&edit.state.scene, &mut record, low);
+    if let Some((least, most)) = bounds.filter(|_| args.text("origin") == "BOTTOM") {
+        let bottom = [(least[0] + most[0]) / 2.0, (least[1] + most[1]) / 2.0, low];
+        record.set("origin", bottom.map(orrastra_scene::neat).into());
+        super::planes::stand_new(&edit.state.scene, &mut record, 0.0, args);
+    } else {
+        super::planes::stand_new(&edit.state.scene, &mut record, low, args);
+    }
     super::collections::into_active(edit, &mut record);
     edit.put_object(&object, record);
     edit.pick(vec![object]);

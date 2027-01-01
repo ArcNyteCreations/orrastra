@@ -69,6 +69,9 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "pivot_here" => look.aim == Some(Aim::Pivot) || look.pivot_at.is_some(),
         "pin_pivot" => look.pivot_pinned,
         "toggle_only_origins" => look.only_origins,
+        "mirror_across" => look.mirrors,
+        "turn_towards_here" => look.aim == Some(Aim::Towards),
+        "toggle_add_by_click" => look.adds_by_click,
         "origin_here" => look.aim == Some(Aim::Origin),
         "work_plane_to_face" => look.aim == Some(Aim::Plane),
         "work_plane_facing" => look.aim == Some(Aim::PlaneFacing),
@@ -224,7 +227,7 @@ const PIES: [(Pie, [&str; 8]); 5] = [
 
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
-    &["duplicate", "duplicate_linked", "rename", "delete"],
+    &["duplicate", "duplicate_linked", "mirror_across", "rename", "delete"],
     &["join", "cut"],
     &[
         "origin_here",
@@ -732,6 +735,7 @@ impl Inside {
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
         let picking = picking
+            .or_else(|| self.mirror_says())
             .or_else(|| self.measures_says())
             .or_else(|| self.places_says())
             .or_else(|| self.cut_says())

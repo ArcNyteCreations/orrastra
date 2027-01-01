@@ -719,6 +719,61 @@ fn a_pivot_is_pinned_and_made_the_origin() {
     assert_eq!(s.window.look().pivot_at, None);
 }
 
+/// Shift on an arrow drags a copy, and Shift+R makes the next in the same step.
+#[test]
+fn an_arrow_drags_a_copy_and_it_goes_on() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let was = frame(&s.now().scene, "Cube.001");
+    s.go(view(&s).middle());
+    hand(&mut s, "Move Tool");
+    for _ in 0..20 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let long = 60.0 / (f64::from(view(&s).h) / 2.0) * s.window.look().view().camera.half_at(was.at);
+    let from = at(&mut s, [was.at[0] + long, was.at[1], was.at[2]]);
+    s.hold("Shift");
+    s.drag(from, [from[0] + 60.0, from[1] + 20.0]);
+    s.hold("");
+    s.until(|n| n.scene.objects().len() == 3 && frame(&n.scene, "Cube.002").at[0] > was.at[0] + 0.1);
+    let one = frame(&s.now().scene, "Cube.002").at;
+    assert_eq!((frame(&s.now().scene, "Cube.001"), &one[1..]), (was, &was.at[1..]));
+    s.key("Shift+R");
+    s.until(|n| n.scene.objects().len() == 4);
+    let two = frame(&s.now().scene, "Cube.003").at;
+    assert!(far(minus(two, one), minus(one, was.at)) < 1e-12);
+    s.key("Ctrl+Z");
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.objects().len() == 2);
+}
+
+/// Ctrl+M shows the planes, and a key says over which: about the 3D cursor, with Shift to a copy.
+#[test]
+fn a_key_says_across_what_to_mirror() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let was = frame(&s.now().scene, "Cube.001").at;
+    let command = orrastra_core::command("pivot_cursor").unwrap();
+    let orrastra_core::Run::Window(run) = command.run else {
+        panic!("it is done by the window");
+    };
+    run(s.window.look(), &Default::default());
+    s.go(view(&s).middle());
+    s.key("Ctrl+M");
+    photo(&mut s, &mut camera, "mirror-planes");
+    s.key("Shift+Y");
+    s.until(|n| n.scene.objects().len() == 3);
+    assert_eq!(frame(&s.now().scene, "Cube.002").at, [was[0], -was[1], was[2]]);
+    s.key("Ctrl+M");
+    s.key("X");
+    s.until(|n| frame(&n.scene, "Cube.002").at == [-was[0], -was[1], was[2]]);
+    s.key("Ctrl+M");
+    s.key("Escape");
+    assert!(!s.window.look().mirrors);
+}
+
 /// Presses End, and what floats comes down onto what is under it. The bar then says how, and does it over another way; a script gets
 /// the same.
 #[test]
@@ -790,6 +845,58 @@ fn a_dropped_thing_lands_on_what_is_below() {
     s.until(|n| frame(&n.scene, "Cube.001").at[2] < was[2]);
     let floor = corner(&s, "Cube.001", [-1.0; 3])[2];
     assert!(floor.abs() < 1e-14, "{floor:e} over the floor");
+}
+
+/// Does something and waits until it is done.
+fn does<const N: usize>(s: &mut Stage, id: &str, args: [(&str, Value); N]) {
+    let version = s.now().version;
+    s.window.desk().run(id, args);
+    s.until(|n| n.version != version);
+}
+
+/// The real ends of turned things: one stands on the other, and three have the same room between them.
+#[test]
+fn turned_things_stand_in_line_and_spread_out() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let ends = |s: &Stage, label: &str, axis: usize| {
+        let all = (0..8).map(|k| corner(s, label, [0, 1, 2].map(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 }))[axis]);
+        all.fold([f64::MAX, f64::MIN], |[low, high], x| [low.min(x), high.max(x)])
+    };
+    does(&mut s, "rotate", [("by", [20.0, 35.0, 10.0].into())]);
+    s.window
+        .desk()
+        .run("select", [("objects", "Cube.001,Cube".into()), ("how", "new".into())]);
+    let still = frame(&s.now().scene, "Cube");
+    let how = [
+        ("x", false.into()),
+        ("z", true.into()),
+        ("mine", "LOW".into()),
+        ("side", "HIGH".into()),
+    ];
+    does(&mut s, "align_objects", how);
+    let (low, high) = (ends(&s, "Cube.001", 2)[0], ends(&s, "Cube", 2)[1]);
+    assert!((low - high).abs() < 1e-9, "{:e} apart", low - high);
+    assert_eq!(frame(&s.now().scene, "Cube"), still);
+    // the same step along another axis, by the strip
+    let how = Value::Map(
+        [("x".into(), true.into()), ("z".into(), false.into())]
+            .into_iter()
+            .collect(),
+    );
+    does(&mut s, "adjust_last", [("inputs", how)]);
+    let (low, high) = (ends(&s, "Cube.001", 0)[0], ends(&s, "Cube", 0)[1]);
+    assert!((low - high).abs() < 1e-9, "{:e} apart", low - high);
+
+    does(&mut s, "add_cube", []);
+    does(&mut s, "move", [("by", [9.0, 0.0, 0.0].into())]);
+    does(&mut s, "rotate", [("by", [0.0, 0.0, 45.0].into())]);
+    s.window.desk().run("select_all", []);
+    does(&mut s, "spread_objects", []);
+    let mut all = ["Cube", "Cube.001", "Cube.002"].map(|label| ends(&s, label, 0));
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let gaps = [all[1][0] - all[0][1], all[2][0] - all[1][1]];
+    assert!((gaps[0] - gaps[1]).abs() < 1e-9 && gaps[0] > 0.1, "{gaps:?}");
 }
 
 /// Quick hands, a script beside them, and things that are elsewhere at another frame.
