@@ -2,7 +2,6 @@
 //! Two picked faces joined along a curve. Each use is one step of its object.
 
 use anyhow::{Result, ensure};
-use orrastra_field::HandleKind;
 use orrastra_scene::{Name, Setting, Value, kind, neat};
 
 use super::extrude::{one_step, picked, size};
@@ -30,10 +29,6 @@ pub(super) fn list() -> Vec<Command> {
         at: Where::View,
         keys: &["Ctrl+Shift+B"],
         inputs: vec![faces, own("height"), own("roundness"), new()],
-        refuses: |s| {
-            let faces = s.parts.iter().filter(|p| p.handle.kind == HandleKind::Face);
-            (faces.count() != 2).then_some(TWO)
-        },
         ..plain(
             BRIDGE,
             "Bridge Faces",
