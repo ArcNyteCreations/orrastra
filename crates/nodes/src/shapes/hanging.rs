@@ -318,7 +318,8 @@ fn chain(call: &Call, hung: &Hung, thick: f64) -> Result<Vec<Data>> {
         };
         (i as i64, spot)
     });
-    let spots = spots.collect();
+    // one right in the fold of a loop has no length
+    let spots = spots.filter(|(_, spot)| spot.size > 1e-3).collect();
     // two bends and what is straight between them, to the middle of the wire
     let bend = 0.5 * (wide - thick);
     let straight = (0.5 * (carries + thick) - bend).max(0.0);
@@ -338,14 +339,19 @@ fn chain(call: &Call, hung: &Hung, thick: f64) -> Result<Vec<Data>> {
 /// Where the links of a chain meet: all as far from each other in a straight line, though not along the curve.
 fn linked(hung: &Hung, many: usize) -> Vec<P3> {
     let mut shares: Vec<f64> = (0..=many).map(|i| i as f64 / many as f64).collect();
+    let mut first = None;
     for left in (0..40).rev() {
         let places: Vec<P3> = shares.iter().map(|s| hung.at(*s)).collect();
         let far: Vec<f64> = places.windows(2).map(|two| long(plus(two[1], two[0], -1.0))).collect();
         let middle = far.iter().sum::<f64>() / many as f64;
         let off = far.iter().map(|x| (x - middle).abs()).fold(0.0, f64::max);
-        // each round brings it nearer by far; a place where the curve folds stays as it is
+        // each round brings it nearer by far
         if off < 1e-4 * middle || left == 0 {
             return places;
+        }
+        // in a loop narrower than a link nothing makes all of them as long: they would only get shorter and shorter, and the chain with them
+        if middle < 0.95 * first.get_or_insert((middle, places)).0 {
+            return first.expect("it was just there").1;
         }
         let steps: Vec<f64> = shares
             .windows(2)

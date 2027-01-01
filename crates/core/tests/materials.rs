@@ -925,3 +925,45 @@ fn a_model_with_odd_numbers_comes_in() {
             .any(|wire| wire.from == *turns)
     );
 }
+
+/// Posts copied together with their cable hold the copy of it, and a post that is deleted leaves the end where it stood.
+#[test]
+fn a_cable_goes_along_with_copies_and_outlives_its_post() {
+    let bench = Bench::new();
+    bench.run("move", [("objects", names(&["b"])), ("by", [3.0, 0.0, 4.0].into())]);
+    bench.run("select", [("objects", names(&["a", "b"]))]);
+    bench.run("hang_cable", [("kind", "cable".into())]);
+    let active = || bench.0.now().active.clone().unwrap();
+    let of = |object: &Name, setting: &str| {
+        let now = bench.0.now();
+        let node = now.scene.objects().get(object).unwrap().node().unwrap().clone();
+        now.scene.nodes().get(&node).unwrap().setting(setting).unwrap().clone()
+    };
+    let cable = active();
+    bench.run("duplicate", [("objects", names(&["a", "b", &cable]))]);
+    let now = bench.0.now();
+    let is_new = |id: &&Name| !["a", "b", "c", "e", &*cable].contains(&&***id);
+    let copies: Vec<Name> = now
+        .scene
+        .objects()
+        .iter()
+        .map(|(id, _)| id)
+        .filter(is_new)
+        .cloned()
+        .collect();
+    let copy = copies
+        .iter()
+        .find(|id| {
+            let node = now.scene.objects().get(id).unwrap().node().unwrap();
+            *now.scene.nodes().get(node).unwrap().kind == *"hanging_cable"
+        })
+        .unwrap();
+    for setting in ["start_on", "end_on", "from"] {
+        let named = Name::from(of(copy, setting).text().unwrap());
+        assert!(copies.contains(&named), "{setting}: {named}");
+    }
+    bench.run("move", [("objects", names(&["b"])), ("by", [0.0, 2.0, 0.0].into())]);
+    bench.run("delete", [("objects", names(&["b"]))]);
+    assert_eq!(of(&cable, "end"), [3.0, 2.0, 4.0].into());
+    assert_eq!(of(&cable, "start_on").text().map(ToString::to_string), Some("a".into()));
+}

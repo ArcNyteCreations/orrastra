@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Ropes, cables and chains that hang.
 
+use std::collections::HashMap;
+
 use anyhow::{Result, ensure};
-use orrastra_scene::{Material, Name, Object, Value, matter};
+use orrastra_scene::{Material, Matrix, Name, Object, Value, matter};
 
 use super::{Args, Command, Run, new, objects, one_of, plain};
 use crate::Edit;
@@ -91,4 +93,56 @@ fn hold(edit: &mut Edit, node: &Name, ends: [&Name; 2]) -> Result<()> {
     edit.set(node, "by", "length".into())?;
     edit.set(node, "sag", (0.1 * far).into())?;
     edit.set(node, "length", orrastra_nodes::cable_length(way, 0.1 * far).into())
+}
+
+/// Each end, and the setting that names what holds it.
+const ENDS: [(&str, &str); 2] = [("start", "start_on"), ("end", "end_on")];
+
+fn named(edit: &Edit, node: &Name, setting: &str) -> Name {
+    let node = edit.state.scene.nodes().get(node);
+    let value = node.and_then(|n| n.setting(setting)).and_then(Value::text);
+    value.unwrap_or_default().into()
+}
+
+/// A copy that was made together with what holds it hangs from those copies. One made alone stays as the original is, beside it.
+pub(super) fn among(edit: &mut Edit, node: &Name, copies: &HashMap<Name, Name>) -> Result<()> {
+    if !edit.state.scene.nodes().get(node).is_some_and(|n| *n.kind == *KIND) {
+        return Ok(());
+    }
+    let held = ENDS.map(|(_, on)| (on, copies.get(&named(edit, node, on)).cloned()));
+    if held.iter().all(|(_, copy)| copy.is_none()) {
+        return Ok(());
+    }
+    let from = ("from", copies.get(&named(edit, node, "from")).cloned());
+    for (setting, copy) in held.into_iter().chain([from]) {
+        if let Some(copy) = copy {
+            edit.set(node, setting, Value::Text(copy))?;
+        }
+    }
+    Ok(())
+}
+
+/// Before some objects go: an end that one of them held stays where it is now. When the one goes that it is seen from, both do.
+pub(super) fn let_go(edit: &mut Edit, gone: impl Fn(&Name) -> bool) -> Result<()> {
+    let all: Vec<Name> = edit.state.scene.nodes_typed(KIND).cloned().collect();
+    for node in all {
+        let from = named(edit, &node, "from");
+        let here = match &*from {
+            "" => Some(Matrix::NONE),
+            _ => edit.world(&from).back(),
+        };
+        let Some(here) = here else { continue };
+        for (end, on) in ENDS {
+            let holder = named(edit, &node, on);
+            if holder.is_empty() || !(gone(&holder) || gone(&from)) {
+                continue;
+            }
+            let at = edit.places().world_and_origin(&holder).map(|(_, at)| at);
+            if let Some(at) = at {
+                edit.set(&node, end, here.of(&Matrix { at, ..Matrix::NONE }).at.into())?;
+                edit.set(&node, on, "".into())?;
+            }
+        }
+    }
+    Ok(())
 }

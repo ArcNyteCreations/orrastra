@@ -138,3 +138,31 @@ fn wind_swings_it() {
         assert_eq!(middle[1] > 0.01, moves, "{middle:?}");
     }
 }
+
+/// Nothing makes an odd number of links as long as each other in a loop narrower than one of them. It must not shrink to nothing for that.
+#[test]
+fn a_chain_in_a_narrow_loop_hangs_all_the_way_down() {
+    let works = Works::new(4, 1 << 30, &[]);
+    for across in [0.0, 0.003, 0.01, 0.03] {
+        for long in [2.0, 2.03, 4.0] {
+            let mut scene = Scene::new();
+            let settings = [
+                ("kind", "chain".into()),
+                ("thickness", 0.008.into()),
+                ("by", "length".into()),
+                ("length", long.into()),
+                ("start", [0.0, 0.0, 2.0].into()),
+                ("end", [across, 0.0, 2.0].into()),
+            ];
+            node(&mut scene, "it", "hanging_cable", settings);
+            let (shape, line) = hung(&works, &scene, 0.0);
+            let gauge = Gauge::new(&shape);
+            let mut probe = gauge.probe();
+            probe.check().unwrap();
+            for p in places(&line) {
+                let d = probe.value(p);
+                assert!(d < 0.008, "{across} across, {long} long: {d} at {p:?}");
+            }
+        }
+    }
+}

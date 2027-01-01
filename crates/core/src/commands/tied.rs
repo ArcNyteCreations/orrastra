@@ -583,6 +583,7 @@ fn as_one(edit: &mut Edit, reader: &Name, all: Vec<(Name, Name)>) -> Result<Vec<
 /// Before some objects go, or stay behind: what was seen from one of them gets another place to be seen from, or stays as it is now. What was made
 /// with one goes on without, and that is said.
 pub(super) fn let_go(edit: &mut Edit, gone: impl Fn(&Name) -> bool) -> Result<()> {
+    super::cables::let_go(edit, &gone)?;
     let is_gone = |id: &str| !id.is_empty() && gone(&Name::from(id));
     let (mut without, mut stays, mut seen) = (vec![], vec![], HashSet::new());
     let mut next: Vec<Name> = vec![];
@@ -653,6 +654,7 @@ fn shown_by(scene: &Scene, node: &Name) -> Vec<Name> {
 /// and goes on with it.
 pub(super) fn among(edit: &mut Edit, objects: &HashMap<Name, Name>, nodes: &HashMap<Name, Name>) -> Result<()> {
     for reader in nodes.values() {
+        super::cables::among(edit, reader, objects)?;
         let scene = &edit.state.scene;
         if !is_reader(scene, reader) {
             continue;
