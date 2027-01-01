@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use orrastra_field::{Face, Gauge};
 use orrastra_nodes::Data;
-use orrastra_scene::Scene;
+use orrastra_scene::{Scene, Value};
 
 use works::{Works, node, want, wire};
 
@@ -87,4 +87,28 @@ fn a_face_keeps_its_name_when_other_things_change() {
     for (i, (old, new)) in old.iter().zip(&new).enumerate() {
         assert_eq!(old.1, new.1, "place {i}");
     }
+}
+
+/// What a later build or a script wrote in another way costs one bevel, not the shape.
+#[test]
+fn an_edge_that_cannot_be_read_costs_only_its_own_bevel() {
+    let mut scene = Scene::new();
+    node(&mut scene, "box", "field_box", [("size", [2.0; 3].into())]);
+    let edges = r#"[{"kind": "ring", "of": 3}, "?",
+        {"kind": "edge", "of": [{"shape": "box", "face": "+x"}, {"shape": "box", "face": "+z"}]}]"#;
+    let settings = [
+        ("edges", Value::read(edges).unwrap()),
+        ("size", 0.2.into()),
+        ("style", "flat".into()),
+    ];
+    node(&mut scene, "bevel", "field_edge_bevel", settings);
+    wire(&mut scene, "box.field", "bevel.field");
+    let results = Works::new(2, 1 << 30, &[]).work(&scene, ["bevel"]);
+    let Data::Field(shape) = &results.all[&want("bevel")].data.as_ref().unwrap()[0] else {
+        panic!("no shape")
+    };
+    let gauge = Gauge::new(shape);
+    let mut probe = gauge.probe();
+    let [cut, whole] = [[0.9, 0.0, 0.9], [-1.0, 0.0, 1.0]].map(|p| probe.distance(p));
+    assert!(cut.abs() < 1e-9 && whole.abs() < 1e-9, "{cut} {whole}");
 }

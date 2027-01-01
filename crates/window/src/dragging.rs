@@ -230,17 +230,24 @@ impl Inside {
             id = of_origins;
         }
         let Some(tool) = tool(id) else { return };
-        let objects: Arc<[Name]> = self.in_reach().into();
-        let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
-            self.desk.tell("Nothing is picked", true);
-            return;
+        let (hold, objects, kept) = if tool.command.id == "bevel" {
+            match self.hold_of_edges(&self.parts.get()) {
+                Ok((hold, objects, looks)) => (hold, objects.into(), looks),
+                Err(why) => return self.desk.tell(&why, true),
+            }
+        } else {
+            let objects: Arc<[Name]> = self.in_reach().into();
+            let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
+                return self.desk.tell("Nothing is picked", true);
+            };
+            (hold, objects, self.chosen.of_tool(tool.command.id))
         };
         let here = self.view_is_here();
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
         let camera = self.look.view().camera;
         let tool_leaves = tool.leaves;
-        let mut run = self.starts(ui, tool, hold, start);
+        let mut run = self.starts_with(ui, tool, hold, start, &kept);
         run.shift = tool_leaves && pressed.is_some() && ui.input.shift;
         run.inside = from.is_some();
         run.pressed = pressed.is_some();
@@ -266,6 +273,7 @@ impl Inside {
         self.starts_with(ui, tool, hold, start, &kept)
     }
 
+    /// The same, set as in `kept`.
     pub(crate) fn starts_with(
         &mut self,
         ui: &mut Ui,
@@ -704,7 +712,8 @@ impl Inside {
     }
 
     fn end(&mut self, ui: &mut Ui, mut run: Running, how: Input) {
-        self.told(&mut run, how, &self.look.view().camera);
+        let camera = self.look.view().camera;
+        self.told(&mut run, how, &camera);
         self.forget_snaps();
         ui.again(0.0);
     }
@@ -918,6 +927,11 @@ impl Inside {
                 Chooses::Base => "Click the place that is to land   B: leave it   Escape: back".into(),
                 Chooses::Pivot => "Click what to turn about   V: leave it   Escape: back".into(),
             }
+        } else if run.drag.tool().command.id == "bevel" && run.typing.is_empty() {
+            format!(
+                "{keep}: keep   Escape: back   Digits: exact   Shift: fine   Ctrl: steps   Arrows: nudge   F: round or flat   C: Clamp \
+                 Overlap"
+            )
         } else if run.typing.is_empty() {
             format!(
                 "{keep}: keep   Escape: back   X Y Z: one axis   Shift+X: all but X   Digits: exact   {snap}   \

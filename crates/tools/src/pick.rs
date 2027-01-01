@@ -14,4 +14,5 @@ pub const PART_KEYS: [(&str, &str); 10] = [
     ("show_all", "show_parts"),
     ("make_links", "parts_linked"), // Ctrl+L, as in Blender
     ("cut", "parts_shrink"),        // Ctrl+Num -, as in Blender
+    ("render_region", "bevel"),     // Ctrl+B, as in Blender
 ];

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::bevel::{self, Bevel, Row};
 use crate::nurbs::Smooth;
 use crate::shape::{Bend, Contour, Ends, Pattern, Pulled};
 use crate::solid::{both, drawn, regular};
@@ -36,6 +37,14 @@ pub(crate) enum Leaf {
         flat: bool,
         outside: bool,
     },
+    Bevel(Box<AlongEdge>),
+}
+
+#[derive(Debug)]
+pub(crate) struct AlongEdge {
+    pub of: Bevel,
+    rows: Vec<Row<f64>>,
+    around: [P3; 2],
 }
 
 const AXES: [&str; 3] = ["x", "y", "z"];
@@ -142,6 +151,14 @@ impl Leaf {
             size,
             flat,
             outside,
+        }))
+    }
+
+    pub fn bevel(b: &Bevel) -> Leaf {
+        Leaf::Bevel(Box::new(AlongEdge {
+            of: b.clone(),
+            rows: b.rows([0.0; 3], 1.0),
+            around: b.bounds(),
         }))
     }
 
@@ -327,6 +344,7 @@ impl Leaf {
             Leaf::Lattice(Pattern::Gyroid, ..) => 3f64.sqrt() / 1.5,
             Leaf::Lattice(Pattern::SchwarzP, ..) => 3f64.sqrt() / 1.6,
             Leaf::Edge(..) | Leaf::Rim { .. } => std::f64::consts::SQRT_2,
+            Leaf::Bevel(bevel) => bevel.of.slope(),
             _ => 1.0,
         }
     }
@@ -403,6 +421,7 @@ impl Leaf {
                 let far = radius + 3.0 * size;
                 [at.map(|x| x - far), at.map(|x| x + far)]
             }
+            Leaf::Bevel(bevel) => bevel.around,
         };
         [one; 2]
     }
@@ -456,6 +475,7 @@ impl Leaf {
                 let body = taken([h0, h1], *size, *flat, *outside);
                 body.max((h0 * h0 + past * past).sqrt() - 2.5 * size)
             }
+            Leaf::Bevel(bevel) => bevel::value(&bevel.rows, p),
         }
     }
 }

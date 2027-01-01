@@ -156,7 +156,10 @@ pub(crate) const CODES: &[NodeCode] = &[
         let (depth, scale) = (call.number("amplitude"), call.number("scale"));
         change(call, Change::Relief { relief, depth, scale })
     }),
-    quick("field_edge_bevel", edges::bevels),
+    NodeCode {
+        version: 3,
+        ..quick("field_edge_bevel", edges::bevels)
+    },
     NodeCode {
         sort: Sort::Whole(filter::needs),
         version: 10,
