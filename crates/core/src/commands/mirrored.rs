@@ -165,6 +165,27 @@ impl Under {
         under
     }
 
+    /// For a step that takes these faces elsewhere: not under what only one side has on them, which would stay behind, closed over.
+    pub fn moving(edit: &Edit, shape: &Name, faces: &[Anchor]) -> Under {
+        let under = Under::of(edit, shape, faces);
+        let Some(first) = under.all.last() else { return under };
+        let steps = Steps::of(&edit.state.scene, shape);
+        let chain = &steps.chains[0].steps;
+        let after = chain.iter().skip_while(|id| **id != first.step);
+        let nodes = after
+            .filter_map(|id| edit.state.scene.nodes().get(id))
+            .filter(|n| !n.muted());
+        let is = |a: &Face, b: &Face| (&a.by, a.solid, &a.side) == (&b.by, b.solid, &b.side);
+        let moves = |part: Anchor| {
+            let mut all = faces.iter().flat_map(|f| &f.handle.of);
+            all.any(|face| part.handle.of.iter().any(|of| is(of, face)))
+        };
+        match nodes.flat_map(|n| parts_of(n)).any(moves) {
+            true => Under::default(),
+            false => under,
+        }
+    }
+
     pub fn many(&self) -> usize {
         self.all.len()
     }

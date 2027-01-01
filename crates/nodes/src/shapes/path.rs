@@ -273,6 +273,37 @@ pub(super) fn over_area(
     let inside = |p: P2| lines.iter().filter(|line| is_inside(line, p)).count() % 2 == 1;
     // a hole or a tongue of the area can lie inside a copy without coming near its corners
     let ends: Vec<P2> = lines.iter().flat_map(|line| in_pieces(line, 0.2)).collect();
+    // and an edge of it can go right through one, past all four
+    let sides: Vec<[P2; 2]> = lines
+        .iter()
+        .flat_map(|line| {
+            let all = in_pieces(line, 0.2);
+            let n = all.len();
+            (0..n).map(move |i| [all[i], all[(i + 1) % n]]).collect::<Vec<_>>()
+        })
+        .collect();
+    let crosses = |at: P2| {
+        stands.len() > 2
+            && sides.iter().any(|[p, q]| {
+                let (mut from, mut to) = (0.0f64, 1.0f64);
+                for i in 0..stands.len() {
+                    let (a, b) = (stands[i], stands[(i + 1) % stands.len()]);
+                    let e = [b[0] - a[0], b[1] - a[1]];
+                    let long = e[0].hypot(e[1]).max(1e-300);
+                    let [u, v] = [p, q].map(|p| {
+                        let w = [p[0] - at[0] - a[0], p[1] - at[1] - a[1]];
+                        (e[0] * w[1] - e[1] * w[0]) / long - 1e-9
+                    });
+                    match (u > 0.0, v > 0.0) {
+                        (true, true) => {}
+                        (false, false) => return false,
+                        (true, false) => to = to.min(u / (u - v)),
+                        (false, true) => from = from.max(u / (u - v)),
+                    }
+                }
+                from < to
+            })
+    };
     let covers = |at: P2| {
         stands.len() > 2
             && ends.iter().any(|p| {
@@ -297,6 +328,7 @@ pub(super) fn over_area(
                 inside(p) && near.iter().all(|line| line.all_beyond(p, margin + round - 1e-9))
             })
             && !covers(at)
+            && !crosses(at)
     };
     let mut all = vec![];
     for row in low[1].floor() as i64..=high[1].ceil() as i64 {

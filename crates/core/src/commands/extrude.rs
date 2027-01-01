@@ -187,7 +187,7 @@ pub(super) fn one_step(
         let under = if one_side {
             Under::default()
         } else {
-            Under::of(edit, &shape, &faces)
+            Under::moving(edit, &shape, &faces)
         };
         let (mut own, mut seen, mut turned): (Vec<Anchor>, Vec<Anchor>, bool) = (vec![], vec![], false);
         for face in faces {

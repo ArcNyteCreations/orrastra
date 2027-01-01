@@ -213,6 +213,38 @@ fn the_hand_gets_on_its_side_what_it_would_get_without_a_mirror_and_the_other_si
     }
 }
 
+/// A face that moves takes along what only one side has on it. Under the mirror it would leave that behind, with a lid over it.
+#[test]
+fn a_face_with_a_pocket_on_one_side_is_pulled_out_with_the_pocket() {
+    let mut edit = plate();
+    let on = Value::List([face(&edit, TOP).write()].into());
+    let mut pocket = there(&edit, TOP).to_vec();
+    pocket.extend([
+        ("on", on),
+        ("shape", "box".into()),
+        ("size", [0.2, 0.2].into()),
+        ("depth", 0.1.into()),
+        ("one_side", true.into()),
+    ]);
+    go(&mut edit, "draw_cut", &pocket).unwrap();
+    let top = face(&edit, [-0.3, 0.4, 0.2]);
+    for id in ["extrude", "offset_faces"] {
+        let mut pulled = Edit::new(edit.state.clone());
+        let parts = Value::List([top.write()].into());
+        go(&mut pulled, id, &[("parts", parts), ("distance", 0.05.into())]).unwrap();
+        let shape = shape(&pulled);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        assert!(probe.value([-0.3, 0.4, 0.23]) < 0.0, "{id}: the top is not pulled out");
+        for z in [0.12, 0.19, 0.21, 0.24] {
+            assert!(
+                probe.value([TOP[0], TOP[1], z]) > 0.0,
+                "{id}: the pocket is closed at {z}"
+            );
+        }
+    }
+}
+
 /// An edge that is there only where both halves meet can't go before the mirror, and the part has no line there when it only came up to
 /// the plane.
 #[test]

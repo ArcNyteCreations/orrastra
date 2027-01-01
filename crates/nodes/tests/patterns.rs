@@ -159,6 +159,16 @@ fn copies_follow_a_line_or_fill_an_area() {
     assert!(all.len() == 34 && !all.contains(&[0, 0]), "{all:?}");
     // 2 cm are free over the first row, under the last, and round the hole in the middle
     assert_eq!(over(r#""margin": 0.021"#).len(), 16);
+
+    // a slot narrower than a copy, between its corners: none goes over it
+    let slot = "[[[-0.2, -0.13], [0.2, -0.13], [0.2, 0.13], [-0.2, 0.13], [-0.2, -0.13]], [[0.006, -0.11], [0.006, 0.11], [0.012, 0.11], [0.012, -0.11], [0.006, -0.11]]]";
+    let hole = HOLE.2.replace("circle", "box").replace("0.02, 0.02", "0.04, 0.04");
+    let all = format!(
+        r#"{{"steps": [{{"step": "hole"}}], "center": [0, 0, 0.04], "layout": "area", "path": "{slot}", "spacing": 0.05,
+            "row_spacing": 0.05}}"#
+    );
+    let all = seen(&made(&[("hole", "cut", &hole), ("row", "pattern", &all)]).unwrap());
+    assert!(all.len() > 20 && all.iter().all(|p| p[0] != 0), "{all:?}");
 }
 
 #[test]
