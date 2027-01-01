@@ -409,6 +409,15 @@ fn the_thread_draws_views() {
         assert!(began.elapsed() < long, "its edges never get smooth");
         std::thread::sleep(Duration::from_millis(5));
     };
+    // a hand is near, so the card goes on with a little work and doesn't fall asleep, and nothing of that is seen
+    let works = || card.works().map_or(0, |w| w[0]);
+    let before = works();
+    renderer.stir();
+    while works() <= before {
+        assert!(began.elapsed() < long, "the card falls asleep under the hand");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(Arc::ptr_eq(&renderer.drawn(3).unwrap().image, &drawn.image));
     // the same as all pictures one after the other
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let mut pane = Pane::new(&card, size).unwrap();

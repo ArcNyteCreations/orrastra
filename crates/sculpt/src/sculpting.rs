@@ -15,7 +15,7 @@ use orrastra_strokes::{Dab, Stroke, has_size};
 use crate::Below;
 use crate::apart::Apart;
 use crate::below::Look;
-use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border, inward};
+use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border, inward, on_border};
 use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
 use crate::rules::{Does, POSE, Plane, Press, Rule, SOLID};
@@ -172,6 +172,10 @@ impl Sculpting {
             let unread = std::mem::take(&mut block.unread);
             for (i, _) in unread.iter().enumerate().filter(|(_, is)| **is) {
                 let way = block.moved[i];
+                if way == [0.0; 3] && !on_border(i) {
+                    block.now[i] = block.start[i]; // nothing moved there
+                    continue;
+                }
                 block.now[i] = ground.moved(&mut look, *slot, slot.corner(i), way.map(f64::from)) as f32;
             }
             look.check()?;
