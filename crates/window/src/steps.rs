@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Ask, Command, Editor, SHAPE, StepRow, Steps, command, is_off, layers_stay};
+use orrastra_core::{Ask, Command, Editor, Only, SHAPE, StepRow, Steps, command, is_off, layers_stay};
 use orrastra_field::Kinds;
 use orrastra_nodes::Wrong;
 use orrastra_scene::{Kind, Name, Node, Scene, Units, Value};
@@ -510,13 +510,22 @@ impl Inside {
             let kind = scene.kind(node).map(|k| k.name.to_string());
             let note = node.all().text("note").map(|n| n.to_string()).filter(|n| !n.is_empty());
             let kind = kind.filter(|k| **k != *label);
-            let text: Vec<String> = [Some(label.to_string()), kind, why, note]
+            let alone =
+                (self.steps.layers && self.is_mask(&row.id)).then(|| "Alt and a click: look at it alone".into());
+            let text: Vec<String> = [Some(label.to_string()), kind, why, note, alone]
                 .into_iter()
                 .flatten()
                 .collect();
             ui.tip(me, area, text.len() > 1, &text.join("\n"));
         }
         self.step_touched(ui, touch, row, rows);
+    }
+
+    fn is_mask(&self, id: &Name) -> bool {
+        let scene = &self.now.scene;
+        let kind = scene.nodes().get(id).and_then(|node| scene.kind(node));
+        kind.and_then(|k| k.outputs.first())
+            .is_some_and(|out| *out.id == *"mask")
     }
 
     fn step_touched(&mut self, ui: &mut Ui, touch: Touch, row: &StepRow, rows: &[StepRow]) {
@@ -536,6 +545,10 @@ impl Inside {
             return;
         }
         let (shift, ctrl) = (ui.input.shift, ui.input.ctrl);
+        if touch.clicked && ui.input.alt && self.steps.layers && self.is_mask(&row.id) {
+            self.select_nodes(one, "new");
+            return self.look.view_mut().show_only(Some(Only::Mask));
+        }
         if touch.double && !shift && !ctrl {
             return self.name_step(ui, &row.id);
         }

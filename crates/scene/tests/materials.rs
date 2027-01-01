@@ -167,6 +167,41 @@ fn old_energy_surfaces_go_through_a_material_output() {
     }
 }
 
+/// A Hanging Cable gave faces and gives a shape now. Its Material Output goes along, and what can only take faces gets a mesh.
+#[test]
+fn old_cables_are_shapes() {
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 4}, "graph": {
+        "nodes": {"rope": {"type": "hanging_cable"}, "brown": {"type": "look_surface"}, "look": {"type": "look_output"},
+            "shown": {"type": "effect_output"}, "all": {"type": "merge_geometry"}, "on": {"type": "hang_along"}},
+        "links": [{"from": "rope", "out": "geometry", "to": "look", "in": "geometry"},
+            {"from": "brown", "out": "shader", "to": "look", "in": "shader"},
+            {"from": "look", "out": "geometry", "to": "shown", "in": "geometry"},
+            {"from": "look", "out": "geometry", "to": "all", "in": "geometry"},
+            {"from": "rope", "out": "curve", "to": "on", "in": "curve"}],
+        "objects": {"a": {"node": "rope"}, "b": {"node": "look"}}}}"#;
+    let scene = Scene::read(old).unwrap();
+    let into = |to: &str| {
+        let wires = scene.wires_in(to);
+        let mut all: Vec<_> = wires.map(|w| format!("{}.{} {}", w.from, w.out, w.into)).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(into("look"), ["brown.shader shader", "rope.field field"]);
+    assert_eq!(into("shown"), ["look.field geometry"]);
+    assert_eq!(into("all"), ["look_mesh.geometry geometry"]);
+    assert_eq!(into("look_mesh"), ["look.field field"]);
+    assert_eq!(into("on"), ["rope.curve curve"]);
+    assert_eq!(&*scene.nodes().get("look").unwrap().kind, "field_look");
+
+    // an asset goes on giving faces
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 4}, "graph": {"nodes": {"s": {"type": "asset.rope"}}, "links": [],
+        "assets": {"asset.rope": {"1": {"format": "orrun-asset", "type": "asset.rope", "label": "Rope", "version": 1,
+            "graph": {"nodes": {"rope": {"type": "hanging_cable"}}, "links": []}, "params": [], "inputs": [],
+            "outputs": [{"name": "geometry", "type": "geometry", "node": "rope", "socket": "geometry"}]}}}}}"#;
+    let text = Scene::read(old).unwrap().write();
+    assert!(text.contains(r#""node": "rope_mesh""#) && text.contains(r#""type": "field_to_mesh""#));
+}
+
 /// Copies from one scene to another. What is the same is shared, what only has the same id is not mixed up, and nothing changes how
 /// it looks because the other scene has another default.
 #[test]
