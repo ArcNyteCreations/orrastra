@@ -1229,7 +1229,11 @@ impl Drag {
             [turned * dot(about, back).signum(), 0.0, 0.0]
         };
         match self.follows() {
-            Some(Follows::Out) => line(at, self.hold.axis(2)),
+            Some(Follows::Out) => {
+                let (axis, before) = (self.hold.axis(2), self.moved[self.at].before[0]);
+                let from = along(at, axis, before);
+                [camera.pulled_along(from, axis, self.start, to), 0.0, 0.0]
+            }
             Some(Follows::In) => line(self.foot, self.hold.axis(2).map(|x| -x)),
             Some(Follows::Along(i)) => line(at, self.hold.axis(i.min(2))),
             Some(Follows::Across) => {

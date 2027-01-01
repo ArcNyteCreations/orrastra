@@ -45,6 +45,8 @@ pub(crate) struct Grip {
     pub anchor: Anchor,
     /// Which way its sides face, in the shape's space.
     pub outs: Vec<V3>,
+    /// Which of these belong to the solid that made it. It lies on the others.
+    pub own: Vec<bool>,
     /// It is picked, so it stays where it is: of an edge that was cut apart this half.
     is_picked: bool,
     /// Of a round wall, in meters.
@@ -385,6 +387,7 @@ pub(crate) fn found_of(part: &Part, one: Reached) -> Found {
 fn grip_of(object: &Name, one: Reached) -> Grip {
     Grip {
         outs: one.out.clone(),
+        own: one.own(),
         radius: one.radius,
         flat: one.flat,
         is_picked: false,
@@ -708,6 +711,7 @@ impl Inside {
             grip: Some(Arc::new(Grip {
                 anchor: anchor.clone(),
                 outs: vec![],
+                own: vec![],
                 is_picked: true,
                 radius: None,
                 flat: false,

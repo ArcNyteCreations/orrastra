@@ -102,6 +102,15 @@ pub struct Reached {
     sides: Vec<Side>,
 }
 
+impl Reached {
+    /// Which of the sides that meet here belong to the solid it goes along with, as [`Reached::out`] has them. The others were
+    /// there before.
+    pub fn own(&self) -> Vec<bool> {
+        let last = self.sides.iter().map(|s| s.route.leaf).max();
+        self.sides.iter().map(|s| Some(s.route.leaf) == last).collect()
+    }
+}
+
 fn is_plane(of: &Gauge, side: &Side) -> bool {
     of.is_straight(&side.route) && of.leaf(&side.route).is_flat(side.side)
 }
