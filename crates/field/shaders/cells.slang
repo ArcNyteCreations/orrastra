@@ -82,7 +82,7 @@ Decided decide(Step* s, uint how, Bounds a, Bounds b)
     if (how == BETWEEN)
         return { true, true, { (1.0 - s.a) * a.low + s.a * b.low - s.b, (1.0 - s.a) * a.high + s.a * b.high - s.b } };
     float wide = 0.5 * max(a.high - a.low, b.high - b.low), x = 0.5 * (a.low + a.high), y = 0.5 * (b.low + b.high);
-    if (how == NEAREST)
+    if (THERE_ARE_PIECES && how == NEAREST)
     {
         // how far each is from 0 at least and at most, on either side of it
         float v = abs(y) < abs(x) ? y : x;
@@ -216,7 +216,7 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
         }
         Step* s = r.steps + i;
         uint kind = kind_of(s), how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
-        if (kind == SHEETS && how == BEGINS && as_ != OPPOSITE)
+        if (THERE_ARE_PIECES && kind == SHEETS && how == BEGINS && as_ != OPPOSITE)
         {
             aside[up++] = now;
             now = smooth(r, first, many, p, d, notes, k, n);

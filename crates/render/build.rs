@@ -21,5 +21,6 @@ fn main() {
     orrastra_slang::compile_with(&["PIECES"], &paths, &beside);
     orrastra_slang::compile_with(&["FORMULAS", "PIECES"], &paths, &beside);
     orrastra_slang::compile_with(&["FORMULAS"], &["shaders/surfaces.slang"], &beside);
+    orrastra_slang::compile(&["shaders/sort.slang"], &beside);
     orrastra_slang::compile_with(&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"], &beside);
 }

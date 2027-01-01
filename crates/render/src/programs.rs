@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute};
 
-use crate::recipes;
+use crate::recipes::{self, Sorting};
 use crate::screen::SCREEN;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
@@ -65,7 +65,7 @@ impl<T> Each<T> {
 /// Enough for a picture of one step from the eye.
 pub(crate) struct First {
     /// For the shapes, see [`crate::recipes::Recipes`].
-    pub sorting: Arc<[Compute; 4]>,
+    pub sorting: Arc<Sorting>,
     glance: Each<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
@@ -81,7 +81,7 @@ pub(crate) struct Rest {
 impl First {
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
-        let [take, cut, share, settle] = recipes::PROGRAMS;
+        let [take, cut, share, settle] = recipes::programs(false);
         let [glance, screen, take, cut, share, settle] = side_by_side(
             card,
             [
@@ -94,7 +94,7 @@ impl First {
             ],
         )?;
         Ok(First {
-            sorting: Arc::new([take, cut, share, settle]),
+            sorting: Arc::new(Sorting::new([take, cut, share, settle])),
             glance: Each::new(glance),
             screen: Arc::new(screen),
         })

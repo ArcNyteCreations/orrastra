@@ -57,7 +57,7 @@ impl Bench {
         let [meet] = side_by_side(&card, [(code, "meet")]).unwrap();
         Bench {
             turns: Turns::new(&card).unwrap(),
-            recipes: Recipes::new(Arc::new(side_by_side(&card, PROGRAMS).unwrap())),
+            recipes: Recipes::new(Arc::new(Sorting::new(side_by_side(&card, programs(false)).unwrap()))),
             meet,
             card,
         }

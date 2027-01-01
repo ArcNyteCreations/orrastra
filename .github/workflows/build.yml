@@ -362,7 +362,10 @@ jobs:
           - part: files
             crates: -p orrastra-output
           - part: render
-            crates: -p orrastra-render
+            crates: -p orrastra-render --test pictures
+          - part: render parts  # everything but the pictures
+            crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
+            pack: render
           - part: tests
             crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
