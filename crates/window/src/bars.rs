@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use orrastra_core::{
-    Aim, Axes, Base, CURSOR, Command, Editor, Look, MEASURE, Opens, Pie, Pivot, Run, SCULPT, SHAPE, Shading, Target,
-    Ways, command, commands, plain_name,
+    Aim, Axes, Base, CURSOR, Command, Editor, Look, MEASURE, Opens, PAINT, Pie, Pivot, Run, SCULPT, SHAPE, Shading,
+    Target, Ways, command, commands, plain_name,
 };
 use orrastra_field::HandleKind;
 use orrastra_nodes::light::lights;
@@ -33,6 +33,7 @@ fn icon(name: &str) -> &'static str {
         "transform" => "transform",
         "select" => "restrict_select_off",
         "sculpt" => "sculptmode_hlt",
+        "paint" => "tpaint_hlt",
         "vertexsel" => "vertexsel",
         "cursor" => "cursor",
         "measure" => "measure",
@@ -58,9 +59,10 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "tool_transform" => look.tool == Some(TRANSFORM),
         "tool_shape" => look.tool == Some(SHAPE),
         "tool_sculpt" => look.tool == Some(SCULPT),
-        "sculpt_mirror_x" => look.sculpts.mirror[0],
-        "sculpt_mirror_y" => look.sculpts.mirror[1],
-        "sculpt_mirror_z" => look.sculpts.mirror[2],
+        "tool_paint" => look.tool == Some(PAINT),
+        "sculpt_mirror_x" => look.brushes().mirror[0],
+        "sculpt_mirror_y" => look.brushes().mirror[1],
+        "sculpt_mirror_z" => look.brushes().mirror[2],
         "shape_points" => look.only == Some(HandleKind::Point),
         "shape_edges" => look.only == Some(HandleKind::Edge),
         "shape_faces" => look.only == Some(HandleKind::Face),
@@ -133,8 +135,10 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_sizes" => view.sizes,
         "toggle_stripes" => view.stripes,
         "toggle_sides" => view.sides,
+        "toggle_denoise" => view.denoise,
         "toggle_xray" => view.xray,
         "toggle_cavity" => view.solid.is("cavity"),
+        "toggle_wires" => view.solid.is("wires"),
         "flip_matcap" => view.solid.is("flip"),
         "color_by_random" | "color_by_material" => {
             view.shading == Shading::Color && view.solid.has("color_by", id.trim_start_matches("color_by_"))
@@ -258,6 +262,8 @@ const ON_OBJECT: &[&[&str]] = &[
     ],
     &["hide", "frame_picked", "add_menu"],
 ];
+/// And first of all with faces of copies picked.
+const ON_COPIES: &[&str] = &["leave_out_copies", "change_copies"];
 const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
 
 fn parts_of(ids: &[&[&str]]) -> Vec<Vec<&'static Command>> {
@@ -506,6 +512,10 @@ impl Inside {
             true => parts_of(ON_NOTHING),
             false => parts_of(ON_OBJECT),
         };
+        let copies = command(ON_COPIES[0]).filter(|c| (c.refuses)(&self.now).is_none());
+        if copies.is_some() {
+            on.insert(0, parts_of(&[ON_COPIES]).remove(0));
+        }
         if !self.now.picked.is_empty() {
             let objects = self.now.scene.objects();
             let picked = self.now.picked.iter().filter_map(|id| objects.get(id));
@@ -761,7 +771,7 @@ impl Inside {
             .or_else(|| self.mirror_says())
             .or_else(|| self.measures_says())
             .or_else(|| self.places_says())
-            .or_else(|| self.sculpt_says())
+            .or_else(|| self.brush_says())
             .or_else(|| self.cut_says())
             .or_else(|| self.grab_says());
         if let Some([value, keys]) = self.tool_says().or(picking) {

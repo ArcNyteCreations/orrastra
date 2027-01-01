@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
+use orrastra_field::{Gauge, Recipe, Shape, Spot, Step, Written, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
@@ -58,6 +58,7 @@ pub struct Bodies {
     pub(crate) drawn: OnceLock<Drawn>,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
+    crossings: OnceLock<Vec<[V3; 2]>>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
     later: bool,
     /// See [`Surfaces::number`].
@@ -225,8 +226,12 @@ pub struct Parts {
     pub(crate) renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+    /// The picture engine draws all plain views of it, so a shape that it has steps for needs no mesh.
+    pub(crate) by_rays: bool,
     /// What the picture engine gets of it for plain views.
     pub plain: Arc<Subjects>,
+    /// The last one that the engine could draw, while meshes are still to come that this one needs to be seen.
+    pub before: Option<Arc<Parts>>,
 }
 
 /// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
@@ -321,6 +326,8 @@ impl Parts {
         bench: &Bench,
     ) -> Result<Parts> {
         let began = Instant::now();
+        // whoever measures, and whoever draws without the engine, needs the meshes
+        let by_rays = old.by_rays && !surfaces.is_exact();
         let from = [results.changes, surfaces.number];
         let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
         let nothing_new = old.settled && old.from == from;
@@ -468,7 +475,7 @@ impl Parts {
                     };
                     let before = was_shown.map(|b| &b.shape).or_else(|| old.shapes.get(node));
                     let before = before.filter(|s| s.from.same(&from));
-                    let before = before.filter(|s| s.is_newest(surfaces));
+                    let before = before.filter(|s| s.is_newest(surfaces, by_rays));
                     let shape = match before {
                         Some(shape) => shape.clone(),
                         None => {
@@ -482,7 +489,7 @@ impl Parts {
                             });
                             // while it plays a frame doesn't wait for one more picture, as far as it is soon done
                             let at_once = bench.job.urgency() == Urgency::Hand && began.elapsed() < AT_ONCE;
-                            Arc::new(Bodies::of(&from, bodies, surfaces, at_once, bench)?)
+                            Arc::new(Bodies::of(&from, bodies, surfaces, by_rays, at_once, bench)?)
                         }
                     };
                     shapes.insert(node.clone(), shape.clone());
@@ -510,6 +517,7 @@ impl Parts {
                             &ready.bodies.from,
                             &mut HashSet::new(),
                             surfaces,
+                            by_rays,
                             false,
                             bench,
                         )?),
@@ -554,7 +562,7 @@ impl Parts {
                 back,
                 origin,
                 shape,
-                color: color(id),
+                color: before.map_or([0.0; 3], |b| b.color),
                 selectable,
                 frames,
                 alone: object.stands_alone().then(|| object.clone()),
@@ -579,16 +587,17 @@ impl Parts {
             return Ok(Parts { needs, ..held() });
         }
         // what is the same is the same one, so whoever has it needn't look at it again
-        let mut both = all.iter().zip(&*old.all);
         let same = all.len() == old.all.len();
-        let places = match same && both.clone().all(|(a, b)| a.object == b.object) {
+        let same = same && all.iter().zip(&*old.all).all(|(a, b)| a.object == b.object);
+        let places = match same {
             true => old.places.clone(),
             false => {
+                color_apart(&mut all);
                 let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
                 Arc::new(places.collect())
             }
         };
-        let same = same && both.all(|(a, b)| Arc::ptr_eq(a, b));
+        let same = same && all.iter().zip(&*old.all).all(|(a, b)| Arc::ptr_eq(a, b));
         Ok(Parts {
             places,
             all: if same { old.all.clone() } else { all.into() },
@@ -612,6 +621,8 @@ impl Parts {
             renders: old.renders,
             ahead: None,
             plain: old.plain.clone(),
+            before: None,
+            by_rays: old.by_rays,
         })
     }
 
@@ -627,6 +638,13 @@ impl Parts {
         let next = self
             .plain
             .next(&self, scene, &Results::default(), &views, surfaces, bench)?;
+        if !views.is_empty() {
+            let was = self.by_rays;
+            self.by_rays = next.by_rays.is_all() && views.iter().all(|view| next.get(view).is_some());
+            if was && !self.by_rays {
+                (self.settled, self.from) = (false, [u64::MAX; 2]); // so the next one looks at each shape again
+            }
+        }
         self.plain = Arc::new(next);
         Ok(self)
     }
@@ -645,8 +663,13 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
-                    if made.waits() || made.wrong || made.bodies.is_empty() {
+                    let mut made =
+                        Bodies::of(&from, &mut known.collect(), surfaces, self.by_rays, false, bench).ok()?;
+                    if made.waits() {
+                        // the engine draws it by its steps, and only the other way to draw it still waits for a mesh
+                        made = made.by_steps(&part.shape)?;
+                    }
+                    if made.wrong || made.bodies.is_empty() {
                         return None;
                     }
                     new.insert(Arc::new(made)).clone()
@@ -672,6 +695,25 @@ impl Parts {
     pub fn is_worked_out(results: &Results, version: u64, node: &Name) -> bool {
         let outcome = results.all.get(&want(node));
         results.version == version && outcome.is_some_and(|o| o.wrong.is_some() || !o.old && o.data.is_some())
+    }
+
+    /// Whether some shape in it can't be seen yet without the engine.
+    fn waits(&self) -> bool {
+        self.all.iter().any(|part| part.shape.waits() || part.shape.is_bare())
+    }
+
+    /// The same, with this one to be seen until all of it can be.
+    pub fn after(mut self, old: &Parts) -> Parts {
+        self.before = self.waits().then(|| match &old.before {
+            Some(before) => before.clone(),
+            None => Arc::new(old.clone()),
+        });
+        self
+    }
+
+    /// Whether the picture engine draws all plain views of it, and shapes have no mesh that it has steps for.
+    pub fn is_by_rays(&self) -> bool {
+        self.by_rays
     }
 
     /// Whether everything in it is as its scene says.
@@ -1011,10 +1053,36 @@ impl Bodies {
         }
     }
 
+    /// Where its free shapes go through themselves, by lines, in its own space in meters.
+    pub fn crossings(&self) -> impl Iterator<Item = [V3; 2]> {
+        let all = || self.shape().map(|shape| shape.crossings()).unwrap_or_default();
+        self.crossings.get_or_init(all).iter().copied()
+    }
+
     /// What [`Surfaces`] has to get ready for it.
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
-        let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
+        let meshed = self
+            .surfaces
+            .iter()
+            .filter(|(_, made)| !made.as_ref().is_some_and(|made| made.bare));
+        let surfaces = meshed.map(|(shape, _)| Source::Shape(shape.clone()));
         surfaces.chain(self.later.then(|| self.from.clone()))
+    }
+
+    /// The same without the meshes that are not there yet, with those of the shape before in their place. None when the engine needs
+    /// a mesh of some of it.
+    fn by_steps(self, before: &Bodies) -> Option<Bodies> {
+        let gauge = Gauge::new(self.shape()?);
+        let (steps, others) = Written::all(&gauge);
+        if !others.is_empty() || steps.iter().any(|(s, _)| s.has_pieces()) || before.bodies.is_empty() {
+            return None;
+        }
+        let bounds = gauge.size();
+        let old = before.bodies.iter().map(|b| Placed { bounds, ..b.clone() });
+        Some(Bodies {
+            bodies: old.collect(),
+            ..self
+        })
     }
 
     /// Some of it is not ready yet.
@@ -1022,9 +1090,19 @@ impl Bodies {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
     }
 
+    /// Something in it has no mesh, as the engine has steps for it.
+    fn is_bare(&self) -> bool {
+        self.surfaces
+            .iter()
+            .any(|(_, made)| made.as_ref().is_some_and(|made| made.bare))
+    }
+
     /// No mesh in it has a finer one by now, no levels were made anew that were only moved, and nothing of it was lost on the disk.
-    fn is_newest(&self, surfaces: &Surfaces) -> bool {
+    fn is_newest(&self, surfaces: &Surfaces, by_rays: bool) -> bool {
         let same = |(shape, made): &(_, Option<Arc<Surface>>)| {
+            if made.as_ref().is_some_and(|made| made.bare) {
+                return by_rays;
+            }
             surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr)
         };
         let anew = surfaces.levels(&self.from).flatten().filter(|made| !made.moved);
@@ -1045,6 +1123,7 @@ impl Bodies {
             from: from.clone(),
             drawn: OnceLock::new(),
             surfaces: vec![],
+            crossings: OnceLock::new(),
             later: false,
             number: surfaces.number,
         }
@@ -1103,6 +1182,7 @@ impl Bodies {
         from: &Source,
         bodies: &mut HashSet<Arc<Body>>,
         surfaces: &Surfaces,
+        by_rays: bool,
         at_once: bool,
         bench: &Bench,
     ) -> Result<Bodies> {
@@ -1114,7 +1194,10 @@ impl Bodies {
         let (making, groups) = Making::of(shape);
         let meshes = making.surfaces.iter();
         let meshes: Vec<_> = meshes
-            .map(|(shape, _)| (shape.clone(), surfaces.get(shape).cloned()))
+            .map(|(shape, _)| {
+                let bare = || by_rays.then(|| Surface::bare(shape)).flatten();
+                (shape.clone(), surfaces.get(shape).cloned().or_else(bare))
+            })
             .collect();
         let (mut partly, mut placed) = (making.partly, vec![]);
         for group in groups {
@@ -1159,6 +1242,7 @@ impl Bodies {
             bodies: placed,
             partly,
             surfaces: meshes,
+            crossings: OnceLock::new(),
             ..Bodies::new(from, surfaces)
         })
     }
@@ -1176,15 +1260,31 @@ fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Res
     Ok(body)
 }
 
-/// A color of its own for each object, always the same one.
-fn color(name: &str) -> [f32; 3] {
-    let hash = name
-        .bytes()
-        .fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
-    let hue = (hash >> 8) as f32 / (1 << 24) as f32 * 6.0;
-    let one = |shift: f32| {
-        let k = (hue + shift) % 6.0;
-        0.42 + 0.38 * (2.0 - (k - 3.0).abs()).clamp(0.0, 1.0)
-    };
-    [one(3.0), one(1.0), one(5.0)]
+/// Gives each object a color that none before it has, as long as there are any. Which one it gets first goes by its name, so it mostly
+/// keeps it when others come and go.
+fn color_apart(all: &mut [Arc<Part>]) {
+    const HUES: [f32; 9] = [0.0, 26.0, 50.0, 98.0, 160.0, 192.0, 222.0, 272.0, 322.0];
+    const TONES: [[f32; 2]; 3] = [[0.5, 0.86], [0.68, 0.64], [0.24, 0.9]]; // how much of its hue, and how bright
+    const MANY: u32 = (HUES.len() * TONES.len()) as u32;
+    let mut taken = 0u32;
+    for part in all {
+        let bytes = part.object.bytes();
+        let hash = bytes.fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+        if taken.count_ones() == MANY {
+            taken = 0;
+        }
+        // the next one to try is of another hue and of another tone
+        let tried = (0..MANY).map(|k| ((hash >> 8) + k * 10) % MANY);
+        let at = tried.into_iter().find(|i| taken & 1 << i == 0).unwrap_or(0);
+        taken |= 1 << at;
+        let (hue, [much, bright]) = (HUES[at as usize % HUES.len()], TONES[at as usize / HUES.len()]);
+        let color = [5.0, 3.0, 1.0].map(|shift| {
+            let k = (shift + hue / 60.0) % 6.0;
+            let on_screen = bright * (1.0 - much * k.min(4.0 - k).clamp(0.0, 1.0));
+            on_screen * on_screen
+        });
+        if part.color != color {
+            Arc::make_mut(part).color = color;
+        }
+    }
 }

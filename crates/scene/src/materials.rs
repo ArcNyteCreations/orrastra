@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use crate::matter::{MATTER, Matter, matter};
-use crate::{Kind, Map, Name, Node, Object, Range, Scene, Setting, Value};
+use crate::{Kind, Map, Name, Node, NodeKind, Object, Range, Scene, Setting, Value};
 
 /// The two models a look can be in, as files and scripts call them.
 pub const MODELS: [&str; 2] = ["principled", "openpbr"];
@@ -259,6 +259,15 @@ fn last(path: &str) -> &str {
     path.split_once('.').map_or(path, |(_, last)| last)
 }
 
+/// The type of node that gives faces a look.
+const MATERIAL_OUTPUT: &str = "look_output";
+
+/// Whether a setting of this type of node has materials by their names in a file.
+pub(crate) fn is_slots(kind: Option<&NodeKind>, setting: &str) -> bool {
+    kind.and_then(|k| k.setting(setting))
+        .is_some_and(|s| matches!(s.kind, Kind::Materials))
+}
+
 impl Scene {
     /// The material of an object: the one it names, else the scene's, else [`Material::usual`]. With its id, when the scene has it.
     pub fn material_of(&self, object: &Object) -> (Option<&Name>, &Material) {
@@ -310,9 +319,14 @@ impl Scene {
                 id == "material" || *id != *"name" && kind.and_then(|k| k.setting(id)).is_none_or(is_text)
             };
             let settings = node.all().map("params").into_iter().flat_map(Map::iter);
-            let words = settings.filter(|(id, _)| can(id)).filter_map(|(_, v)| v.text());
-            let found = words.filter_map(|w| by_word.get(w.trim()));
-            all.extend(found.flatten().map(|id| (*id).clone()));
+            for (id, value) in settings {
+                if let Some(slots) = value.map().filter(|_| is_slots(kind, id)) {
+                    let ids = slots.iter().filter_map(|(_, id)| id.text());
+                    all.extend(ids.filter_map(|id| self.materials().name(id)).cloned());
+                } else if let Some(found) = value.text().filter(|_| can(id)).and_then(|w| by_word.get(w.trim())) {
+                    all.extend(found.iter().map(|id| (*id).clone()));
+                }
+            }
         };
         let (mut inside, mut seen) = (vec![], HashSet::new());
         for node in nodes {
@@ -328,6 +342,35 @@ impl Scene {
             }
         }
         all
+    }
+
+    /// What the faces of a geometry say that a Material Output gave its look: the node and the output that are wired into its shader. An
+    /// empty one where nothing is, and none where this is no such node.
+    pub fn output_shader(&self, node: &str) -> Option<Option<(&Name, &Name)>> {
+        let (id, _) = (self.nodes().full(node)).filter(|(_, node)| *node.kind == *MATERIAL_OUTPUT)?;
+        let mut wires = self.wires_in(id).filter(|w| *w.into == *"shader" && !w.muted());
+        Some(wires.next().map(|w| (&w.from, &w.out)))
+    }
+
+    /// The nodes that are wired into the shader of a Material Output.
+    pub fn output_shaders(&self) -> impl Iterator<Item = &Name> {
+        let all = self.nodes().iter().filter(|(_, node)| *node.kind == *MATERIAL_OUTPUT);
+        all.filter_map(|(id, _)| Some(self.output_shader(id)??.0))
+    }
+
+    /// What the steps of an object take from files, and the materials that stand for what is made of something there: the node, its
+    /// setting and the names in the file with the ids.
+    pub fn material_slots(&self, object: &Object) -> Vec<(Name, Name, Map)> {
+        // not through thousands of steps: this is asked for while a person looks at it
+        let steps = object.node().map_or(vec![], |node| self.steps(node, 200));
+        let of = |step: &Name| {
+            let node = self.nodes().get(step)?;
+            let kind = self.kind(node)?;
+            let slots = kind.settings.iter().find(|s| matches!(s.kind, Kind::Materials))?;
+            let all = node.setting(&slots.id)?.map().filter(|all| !all.is_empty())?;
+            Some((step.clone(), slots.id.clone(), all.clone()))
+        };
+        steps.iter().filter_map(of).collect()
     }
 
     /// The material of all objects that name none.

@@ -13,6 +13,7 @@ use orrastra_geometry::{Bench, Evaluator, Formula, Numbers, ValueKind};
 use orrastra_scene::{back, way};
 
 pub(crate) mod shapes;
+mod spots;
 
 use crate::materials::Asks;
 use orrastra_render::{Column, KNOWN, Object, Point};

@@ -637,6 +637,8 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut, the weight and the export, and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
 
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Left:** loop cut, knife, bridge, fill, merge, extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
+
 ### 8. Origins, copies, order among objects
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
@@ -659,7 +661,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* a changed copy keeps its change when the count grows; the middle of a mirror has no seam and no doubled edge; 1,000 copies cost the drag no more than one.
 
-**Built, first part.** Rows, grids and rings of any steps that cut or add, as one step, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: patterns by hand (while cutting, by a drag, copies left out by a click), and with that the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
+**Built, first two parts.** Rows, grids and rings of any steps that cut or add, as one step, by V while cutting, by a drag or by a command, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
 
 ### 11. Lines, slots, holes, hardware
 
@@ -729,7 +731,7 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 ### 20. Paint layers and rules
 
-**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers; objects that carry their paint, drawn by the picture engine over any material; strokes and paths as layers, the old app's too; strokes that go with the faces they were drawn on; rules that find edges, cracks, what is open and what is thin; the Layers panel: order, folders, masks, blending, one alone, copies here and on other objects. **Left:** many objects with paint of their own (1,000 of them take 0.75 s a change, because their materials are made anew); the widths that rules measure by as settings; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the old app's Smudge, Soften and Clone; its tips *spatter*, *grain* and *chalk*, which are laid round until pictures can be tips; in the panel: small pictures of what a layer has and of its mask, one channel or mask looked at alone, merging layers, a mark on those that are shared; test 6.
+**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers; objects that carry their paint, drawn by the picture engine over any material; strokes and paths as layers, the old app's too; strokes that go with the faces they were drawn on; rules that find edges, cracks, what is open and what is thin; the Layers panel: order, folders, masks, blending, one alone, copies here and on other objects; painting by hand in the view with six brushes, color and eight other things a stroke can paint, an eraser and mirrors. **Left:** painting by hand on what is made of points and faces; many objects with paint of their own (1,000 of them take 0.75 s a change, because their materials are made anew); the widths that rules measure by as settings; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the old app's Smudge, Soften and Clone; its tips *spatter*, *grain* and *chalk*, which are laid round until pictures can be tips; in the panel: small pictures of what a layer has and of its mask, one channel or mask looked at alone, merging layers, a mark on those that are shared; test 6.
 
 *A person can* stack layers of paint, pictures and rules such as edge wear, dust and drips, with masks, and change any of them later.
 

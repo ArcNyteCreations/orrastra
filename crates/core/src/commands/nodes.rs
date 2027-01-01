@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Name, Node, Setting, Value, Wire, setting_of};
+use orrastra_scene::{Name, Node, Object, Setting, Value, Wire, setting_of};
 
 use super::{Args, Command, NODES_PICKED, Run, Where, is_off, maybe, new, nodes, number, plain, switch, text, three};
 use crate::Edit;
@@ -334,6 +334,20 @@ pub(super) fn list() -> Vec<Command> {
                     }
                     Ok(())
                 }),
+            )
+        },
+        Command {
+            words: "effect output display show result add",
+            inputs: vec![nodes(), new()],
+            refuses: NODES_PICKED,
+            long: true,
+            ..plain(
+                "object_from_nodes",
+                "New Object from It",
+                ("Node", 4),
+                "Add an object that shows what a node makes, where it makes it; one for each that is picked. A Material Output before it gives \
+                 the object its look",
+                change(objects_from),
             )
         },
         Command {
@@ -901,5 +915,27 @@ fn delete(edit: &mut Edit, args: &Args, join: bool) -> Result<()> {
         }
     }
     edit.pick_what_is_left();
+    Ok(())
+}
+
+fn objects_from(edit: &mut Edit, args: &Args) -> Result<()> {
+    let mut made = vec![];
+    for node in args.nodes(&edit.state)? {
+        let scene = &edit.state.scene;
+        // one of the old app's stands at the end of what it shows, which here the object does itself
+        let is_end = |node: &Name| scene.nodes().get(node).is_some_and(|n| *n.kind == *"effect_output");
+        let before = scene.wires_in(&node).next().filter(|_| is_end(&node));
+        let node = before.map_or(node, |wire| wire.from.clone());
+        let kind = scene.kind(&edit.node(&node)?);
+        let title = scene.title(&node);
+        let is_shape = kind.is_none_or(|k| k.outputs.iter().any(super::steps::is_shape));
+        ensure!(is_shape, "{title} makes no shape");
+        let mut object = Object::new(&scene.free_label(&title), Some(&node));
+        super::collections::into_active(edit, &mut object);
+        let id = edit.id()?;
+        edit.put_object(&id, object);
+        made.push(id);
+    }
+    edit.pick(made);
     Ok(())
 }

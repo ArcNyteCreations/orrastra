@@ -273,6 +273,7 @@ impl Twin {
                 ratio: want.ratio,
                 stops: piece.stops.clone(),
                 ends: (!piece.closed).then(|| [0, 1].map(|i| self.end(find, piece, i, want, &endings))),
+                over: 0.0,
             };
             pieces.iter().map(one).collect()
         };

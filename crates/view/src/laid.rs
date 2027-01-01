@@ -217,6 +217,7 @@ fn laid(shape: &Arc<Shape>, tiles: f64, bench: &Bench) -> Result<Option<Arc<Shap
         ways: Arc::default(),
         cell: size / CELLS as f64,
         is_even: true,
+        spots: None,
     });
     let some: Arc<[I3]> = near(&gauge, [low, high], size, bench)?.into();
     let (way, all) = (moving.clone(), some.clone());
@@ -405,6 +406,69 @@ fn a_shape_in_tiles_is_where_it_was() {
             assert!(off.abs() <= most, "{what}, {at:?}: {off} off");
         }
     }
+}
+
+/// Six bends, twists and waves on top of each other: rays meet it in tiles where they meet it in its steps, and the tiles are there soon. They
+/// took two minutes once.
+#[test]
+fn a_strongly_bent_shape_is_ready_soon() {
+    use orrastra_field::Deform;
+    let (bench, _all) = crate::moved::bench();
+    let name: Arc<str> = "a".into();
+    let ring = ShapeKind::Torus {
+        at: [0.1, 0.2, -0.1],
+        degrees: [50.0, 20.0, 0.0],
+        size: [0.5, 0.15],
+    };
+    let wave = |height, length| Deform::Wave {
+        axis: 0,
+        toward: 1,
+        height,
+        length,
+        phase: 0.5,
+    };
+    let bend = |axis: usize, radius| Deform::Bend {
+        axis,
+        toward: (axis + 1) % 3,
+        radius,
+    };
+    let all = [
+        bend(1, 2.4),
+        wave(0.01, 0.5),
+        Deform::Twist { axis: 1, rate: 1.5 },
+        bend(2, 2.0),
+        wave(0.005, 0.55),
+        Deform::Twist { axis: 2, rate: -1.3 },
+    ];
+    let shape = all.into_iter().fold(Shape::new(ring, &name), |of, change| {
+        let change = Change::Deform(change);
+        Shape::new(ShapeKind::Changed { of, change }, &name)
+    });
+    let gauge = Gauge::new(&shape);
+    assert!(is_too_much(&gauge));
+    let began = Instant::now();
+    let made = in_tiles(&shape, &bench).unwrap();
+    let took = began.elapsed();
+    assert!(took.as_secs() < 20, "{took:?}");
+    let is = Gauge::new(&made);
+    let (mut was, mut is) = (gauge.probe(), is.probe());
+    let (mut met, mut off) = (0, 0);
+    for i in 0..3_000 {
+        let at = [0.618_034, 0.754_878].map(|by| ((f64::from(i) * by).fract() - 0.5) * 2.0);
+        let ways = [[at[0], at[1], 3.0], [3.0, at[0], at[1]], [at[1], 3.0, at[0]]];
+        let (from, way) = (
+            ways[i as usize % 3],
+            [[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+        );
+        let [a, b] = [&mut was, &mut is].map(|probe| probe.hit(from, way[i as usize % 3], 6.0).map(|found| found.far));
+        met += usize::from(a.is_some());
+        off += usize::from(match (a, b) {
+            (Some(a), Some(b)) => (a - b).abs() > 1e-3,
+            (a, b) => a.is_some() != b.is_some(),
+        });
+    }
+    // some only just touch it
+    assert!(met > 300 && off * 200 < met, "{off} of {met} are off");
 }
 
 /// A shape that is folded over itself has no pieces in the air, and none of the box that its tiles stand in is seen: both happened to this one.

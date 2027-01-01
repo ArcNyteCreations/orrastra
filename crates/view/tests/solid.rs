@@ -129,7 +129,7 @@ fn what_is_picked_wins_in_the_face_of_another() {
 }
 
 /// By material a shape has the one color of what it is made of, whoever says it: its own material, the node that gives that one's surface, the
-/// shape itself, its faces, or the scene for all. Where a picture or a pattern gives the color it is gray.
+/// shape itself, its faces, a Material Output before it, or the scene for all. Where a picture or a pattern gives the color it is gray.
 #[test]
 fn shapes_have_the_color_of_their_material() {
     let card = Arc::new(Card::open(None).unwrap());
@@ -146,6 +146,9 @@ fn shapes_have_the_color_of_their_material() {
     scene.set_node("mesh", shape("box_mesh", "{}"));
     scene.set_node("faces", shape("attribute_create", says));
     scene.add_wire(Wire::new("mesh", "geometry", "faces", "geometry"));
+    scene.set_node("output", shape("look_output", "{}"));
+    scene.add_wire(Wire::new("faces", "geometry", "output", "geometry"));
+    scene.add_wire(Wire::new("red", "shader", "output", "shader"));
     for (id, of, node) in [
         ("gold", "gold", None),
         ("oak", "oak", None),
@@ -165,11 +168,12 @@ fn shapes_have_the_color_of_their_material() {
         ("box", Some("noded"), [0.8, 0.1, 0.05]),
         ("box", Some("spotted"), [0.62, 0.62, 0.63]),
         ("faces", None, color("gold")),
+        ("output", None, [0.8, 0.1, 0.05]),
     ];
     for (i, (node, material, _)) in wanted.iter().enumerate() {
         let name = format!("t{i}");
         let mut object = Object::new(&name, Some(node));
-        object.set("location", [(i as f64 - 2.5) * 1.6, 0.0, 0.0].into());
+        object.set("location", [(i as f64 - 3.0) * 1.4, 0.0, 0.0].into());
         object.set("material", material.map_or(orrastra_scene::Value::Null, |m| m.into()));
         scene.set_object(&name, object);
     }
@@ -210,4 +214,35 @@ fn shapes_have_the_color_of_their_material() {
         assert!(near, "{i}: {dot:?} should be {should:?}");
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// A few objects never share a color, and one keeps its color when another moves.
+#[test]
+fn objects_have_colors_apart() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    scene.set_node("box", shape("field_box", "{}"));
+    for i in 0..27 {
+        let name = format!("thing {i}");
+        scene.set_object(&name, Object::new(&name, Some("box")));
+    }
+    let before = made(&desk, &scene, &Parts::default()).0;
+    for (i, a) in before.all.iter().enumerate() {
+        for b in &before.all[..i] {
+            let apart = (0..3).map(|k| (a.color[k] - b.color[k]).abs()).fold(0.0, f32::max);
+            assert!(
+                apart > 0.05,
+                "{} and {}: {:?} {:?}",
+                a.object,
+                b.object,
+                a.color,
+                b.color
+            );
+        }
+    }
+    let mut object = Object::new("thing 3", Some("box"));
+    object.set("location", [1.0, 0.0, 0.0].into());
+    scene.set_object("thing 3", object);
+    let after = made(&desk, &scene, &before).0;
+    assert!(after.all.iter().zip(&*before.all).all(|(a, b)| a.color == b.color));
 }

@@ -468,7 +468,8 @@ fn a_dragged_shape_is_there_after_a_few_pictures() {
     (camera.distance, camera.tilt) = (600.0, 0.8);
     let (mut many, mut horizon) = (vec![], vec![]);
     for i in [13, 14] {
-        let shown = seen(&value(&desk, i, true), &camera); // a million copies
+        let mut shown = seen(&value(&desk, i, true), &camera); // a million copies
+        shown.colors = false;
         many.push(0);
         while many.last() == Some(&0) || viewer.waits() {
             let mut work = turns.begin(Duration::MAX).unwrap().unwrap();

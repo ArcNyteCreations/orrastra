@@ -12,6 +12,7 @@ use std::sync::Arc;
 use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 
 use crate::V3;
+use crate::cage::Cage;
 use crate::deform::{Deform, Deformed};
 use crate::gauge::{Box3, Copied, Gauge, Group, Joined, Node, grown};
 use crate::grid::grid;
@@ -82,6 +83,8 @@ enum Kind {
     Rim,
     Sheets,
     Bevel,
+    /// A triangle of a cage.
+    Facet,
     /// Joins what was put aside with what is in hand.
     Join = 32,
     Shell,
@@ -442,10 +445,11 @@ impl Written {
             .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 
-    pub fn has_bevels(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| step[0][3].to_bits() & 0xff == Kind::Bevel as u32)
+    /// Whether each ray takes long in it, as in bevels. Those with a sculpt over them don't count: only the picture engine shows a stroke at
+    /// once and as it is.
+    pub fn is_slow(&self) -> bool {
+        let has = |kind: Kind| self.steps.iter().any(|step| step[0][3].to_bits() & 0xff == kind as u32);
+        has(Kind::Bevel) && !has(Kind::Tiles)
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
@@ -1146,6 +1150,7 @@ impl Writer<'_> {
             }
             Leaf::Sweep(swept) => return self.sweep(swept, f, joint),
             Leaf::Surface(smooth) => return self.smooth(smooth, f, joint),
+            Leaf::Cage(cage) => return self.cage(cage, f, joint),
             Leaf::Lattice(pattern, cell, thick) => {
                 let kind = match pattern {
                     Pattern::Gyroid => Kind::Gyroid,
@@ -1304,6 +1309,46 @@ impl Writer<'_> {
             joint_of = each;
         }
         match joins || begins {
+            true => Ok(()),
+            false => self.joins(joint),
+        }
+    }
+
+    /// Each triangle is a step of its own, so a ray asks only for the near ones. The nearest says what is inside.
+    fn cage(&mut self, of: &Cage, f: &Frame, joint: &Joint) -> Result<()> {
+        let k = f.by;
+        let each = Joint::sharp(How::Nearest, joint.deep_in());
+        let mut joint_of = Joint {
+            how: How::Begins,
+            ..each
+        };
+        for facet in of.surface() {
+            let [a, b, c] = facet.corners;
+            let x = scale(sub(b, a), 1.0 / long(sub(b, a)));
+            let axes = [x, cross(facet.normal, x), facet.normal];
+            let mut at = f.turned(a, axes);
+            // the card keeps fewer digits of where it is: the corners go by those it has, or two triangles would not meet at their edge
+            at.at = at.at.map(|x| f64::from(x as f32));
+            let own = |v: P3| axes.map(|a| dot(a, v));
+            let from = f.inside(at.at);
+            let corners = [a, b, c].map(|p| scale(own(sub(p, from)), k));
+            let row = |v: P3, w: f64| [v[0], v[1], v[2], w].map(|x| x as f32);
+            // which way its sides face, then its corners
+            let out = facet.sides.iter().chain(&facet.tips);
+            let out = out.map(|v| row(own(scale(*v, 1.0 / long(*v).max(1e-300))), 0.0));
+            let first = self.data(out.collect());
+            let [a, b, c] = corners;
+            let made = step(
+                Kind::Facet as u32 | joint_of.bits(),
+                &at,
+                &[first, b[0], b[1], c[0], c[1], a[0], a[1], a[2]],
+                joint_of.size,
+                joint_of.deep,
+            );
+            self.push(made, 1)?;
+            joint_of = each;
+        }
+        match joint.how == How::Begins {
             true => Ok(()),
             false => self.joins(joint),
         }

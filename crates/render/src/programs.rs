@@ -130,6 +130,7 @@ pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
     pub show: Compute,
+    pub calm: crate::calm::Programs,
     /// Without lamps but a sun, and with all.
     bounce: [Each<Compute>; 2],
     /// What follows shadow rays, and slow rays.
@@ -162,6 +163,31 @@ impl First {
 }
 
 impl Rest {
+    /// What a rendered view will want once a material reads something, as paint and worn edges do, or there are lamps or shapes of many
+    /// pieces.
+    pub fn later(card: &Card, own: bool) -> Vec<(Code, &'static str)> {
+        let has = |asks, pieces| Has { asks, pieces };
+        let plain = Has::default();
+        let mut all = vec![(by(card, own, plain), "bounce_lamps")];
+        for has in [
+            has(Asks::Formulas, false),
+            has(Asks::Probes, false),
+            has(Asks::Numbers, true),
+        ] {
+            let plainer = has.without_probes();
+            all.push((by(card, own, has), "bounce"));
+            all.push((by(card, own, has), "bounce_lamps"));
+            if has == plainer {
+                all.extend([
+                    (by(card, own, has), "glance"),
+                    (by(card, own, has), "shadows"),
+                    (slow(has), "slow"),
+                ]);
+            }
+        }
+        all
+    }
+
     pub fn new(card: &Arc<Card>, own: bool) -> Result<Rest> {
         let [bounce, shadows, slow, plan, make, show] = side_by_side(
             card,
@@ -175,6 +201,7 @@ impl Rest {
             ],
         )?;
         Ok(Rest {
+            calm: crate::calm::Programs::new(card)?,
             plan,
             make,
             show,
@@ -219,4 +246,15 @@ pub(crate) fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str)
             .collect::<Result<_>>()
     })?;
     Ok(made.try_into().unwrap_or_else(|_| unreachable!("one for each")))
+}
+
+/// A name that isn't there would only show by someone waiting for a program.
+#[test]
+fn what_is_made_for_later_is_there() {
+    let card = Card::open(None).unwrap();
+    for own in [false, true] {
+        for (code, name) in crate::solid::later(own).into_iter().chain(Rest::later(&card, own)) {
+            assert!(code.has(name), "{name}");
+        }
+    }
 }

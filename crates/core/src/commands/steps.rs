@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Adding nodes from outside the node editor: a step goes between an object and its shape, a shape becomes an object.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::{Reads, codes};
-use orrastra_scene::{Matrix, Name, Object, Scene, Setting, Socket, Value, Wire, neat};
+use orrastra_scene::{Matrix, Name, Object, Scene, Setting, Socket, Value, Wire, neat, stem};
 
 use super::groups::first_output;
 use super::nodes::{STEP, insert};
 use super::{Args, Command, Run, maybe, new, one_of, plain, text};
 use crate::edit::between;
-use crate::{Edit, State, graph};
+use crate::{Edit, State, Steps, graph};
 
 /// What becomes of a new node of a type, outside the node editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +197,37 @@ pub(super) fn put_on(edit: &mut Edit, object: &Name, first: &Name, last: &Name) 
     }
     if first == last {
         super::step_list::under_those_kept_last(edit, first)?;
+        let end = edit.object(object)?.node().cloned();
+        if let Some(end) = end {
+            name_apart(edit, &end, &[first.clone()].into())?;
+        }
+    }
+    Ok(())
+}
+
+/// New steps of the shape that ends in `last` get names of their own where another step of it is called the same: `Cut`,
+/// `Cut.001`, as Blender names modifiers.
+pub(super) fn name_apart(edit: &mut Edit, last: &Name, new: &HashSet<Name>) -> Result<()> {
+    let scene = edit.state.scene.clone();
+    let rows = Steps::of(&scene, last).rows;
+    let others = rows.iter().filter(|r| !new.contains(&r.id));
+    let mut taken: HashSet<String> = others.map(|r| scene.title(&r.id)).collect();
+    // the next number to try for each name, so that many alike take no longer each
+    let mut next: HashMap<String, u32> = HashMap::new();
+    for row in rows.iter().filter(|r| new.contains(&r.id)) {
+        let mut title = scene.title(&row.id);
+        if taken.contains(&title) {
+            let stem = stem(&title).to_owned();
+            let number = next.entry(stem.clone()).or_insert(1);
+            while taken.contains(&title) {
+                title = format!("{stem}.{number:03}");
+                *number += 1;
+            }
+            let mut node = edit.node(&row.id)?;
+            node.put("label", title.as_str().into());
+            edit.put_node(&row.id, node);
+        }
+        taken.insert(title);
     }
     Ok(())
 }

@@ -27,6 +27,8 @@ enum Of {
     Scene(Option<Name>),
     /// What a shape says it is made of.
     Matter(&'static str),
+    /// A Material Output, by its id.
+    Output(Name),
 }
 
 /// Names of attributes, and how many numbers of each.
@@ -186,7 +188,25 @@ impl<'a> Materials<'a> {
                 let (of, kept) = match (scene.material_said(said), matter(said)) {
                     (Some((id, material)), _) => (Of::Scene(Some(id.clone())), material.clone()),
                     (None, Some(of)) => (Of::Matter(of.id), Kept::new(of.name, of)),
-                    _ => return None,
+                    _ => {
+                        // `shelf/board`, as the nodes inside an asset are called from outside
+                        let asset = said.split_once('/').map(|(asset, _)| asset);
+                        if let Some(asset) = asset.filter(|id| scene.nodes().get(id).is_some()) {
+                            let title = scene.title(asset);
+                            self.wrong.insert(format!(
+                                "{title}: the look of the Material Output inside doesn't come out of an asset yet. Put one after it"
+                            ));
+                        }
+                        let shader = scene.output_shader(said)?;
+                        let title = scene.title(said);
+                        let mut kept = Kept::usual().clone();
+                        kept.set("label", title.as_str().into());
+                        match shader {
+                            Some((node, out)) => kept.feed(SURFACE, Some((node, out))),
+                            None => drop(self.wrong.insert(format!("{title}: nothing is wired into its shader"))),
+                        }
+                        (Of::Output(said.into()), kept)
+                    }
                 };
                 Some(self.index(scene, (of, paint.clone()), || kept))
             });

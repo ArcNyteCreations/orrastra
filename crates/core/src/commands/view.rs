@@ -618,6 +618,18 @@ fn shown() -> Vec<Command> {
             |l, _| l.view_mut().shading = Shading::Rendered,
         ),
         (
+            "toggle_denoise",
+            "Denoise",
+            &["Alt+N"],
+            "grain noise raw clean shading render cycles samples",
+            0,
+            "In Rendered, take the grain out while something moves, and after that until there are enough samples. Off shows the plain samples at once",
+            |l, _| {
+                let view = l.view_mut();
+                view.denoise = !view.denoise;
+            },
+        ),
+        (
             "color_by_random",
             "Color by Object",
             &[],
@@ -794,6 +806,19 @@ fn shown() -> Vec<Command> {
             |l, _| {
                 let view = l.view_mut();
                 view.stripes = !view.stripes;
+            },
+        ),
+        (
+            "toggle_wires",
+            "Wireframe",
+            &[],
+            "edges mesh lines topology overlay creases seams",
+            2,
+            "Dark lines over Solid and Color, along the edges of shapes, where their steps meet, and around the faces of meshes",
+            |l, _| {
+                let solid = &mut l.view_mut().solid;
+                let on = !solid.is("wires");
+                solid.set("wires", on.into()).expect("it is a switch");
             },
         ),
         (

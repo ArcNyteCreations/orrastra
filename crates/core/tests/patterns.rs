@@ -150,7 +150,7 @@ fn rows_and_rings_are_as_large_as_they_say_in_the_world() {
     assert_ne!(edit.state.nodes[0], row);
 
     // a ring goes round the middle of the face, or round where it is told to
-    let mut edit = Edit::new(before);
+    let mut edit = Edit::new(before.clone());
     let first = edit.state.clone();
     go(&mut edit, "pattern", &[("layout", "ring".into()), ("count", 4.into())]);
     let round = [[0.0, -0.6], [0.6, 0.0], [0.0, 0.6], [0.0, 0.0]];
@@ -162,6 +162,21 @@ fn rows_and_rings_are_as_large_as_they_say_in_the_world() {
         ("location", [-0.4, 0.2, 1.0].into()),
     ];
     go(&mut edit, "pattern", &there);
+    assert_eq!(deep(&edit, &object, &[[-0.2, 0.4], [0.6, 0.0]]), [30, 0]);
+    // by the hand, in the world: the next copy, and the middle of a ring
+    edit.state = before.clone();
+    go(&mut edit, "pattern", &[("by", [0.4, 0.0, 0.0].into())]);
+    assert_eq!(deep(&edit, &object, &ROW), [30, 30, 30, 0]);
+    edit.state = before;
+    go(
+        &mut edit,
+        "pattern",
+        &[
+            ("by", [0.2, 0.2, 0.0].into()),
+            ("layout", "ring".into()),
+            ("count", 2.into()),
+        ],
+    );
     assert_eq!(deep(&edit, &object, &[[-0.2, 0.4], [0.6, 0.0]]), [30, 0]);
 }
 
@@ -226,6 +241,11 @@ fn single_copies_are_left_out_changed_and_brought_back() {
     assert!(why.contains("left out or changed"), "{why}");
     let why = refused(&edit, "leave_out_copies", &[("copies", "0".into())]);
     assert!(why.contains("the step itself"), "{why}");
+    // one copy is taken away, not the step with all of them
+    click(&mut edit, &row, 1);
+    go(&mut edit, "remove_parts", &[]);
+    assert_eq!(kinds(&edit, &object), ["field_box", "cut", "pattern"]);
+    assert_eq!(deep(&edit, &object, &ROW), [30, 0, 30, 30]);
 }
 
 #[test]

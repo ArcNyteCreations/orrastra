@@ -87,6 +87,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     };
     vec![
         ("add_cube", args([])),
+        ("paint_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_take_off", args([])),
         ("delete", args([])),
@@ -465,7 +466,27 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("load", objects("Sphere")),
         ("link_scene", args([("path", "/tmp/district.orrastra".into())])),
-        ("add_model", args([("path", "/tmp/rock.glb".into())])),
+        (
+            "add_model",
+            args([
+                ("path", "/tmp/rock.glb".into()),
+                (
+                    "materials",
+                    Value::read(
+                        r#"{"Moss": {"look": {"roughness": 0.9}, "pictures": {"color": {"image": "/tmp/moss.png"}}}}"#,
+                    )
+                    .unwrap(),
+                ),
+            ]),
+        ),
+        ("object_from_nodes", args([("nodes", "Cube".into())])),
+        (
+            "add_materials",
+            args([
+                ("node", "rock".into()),
+                ("materials", Value::read(r#"{"Bark": {}}"#).unwrap()),
+            ]),
+        ),
         (
             "change_copy",
             args([("object", "district".into()), ("copy", "5/7".into())]),
@@ -557,6 +578,17 @@ fn top_of(step: &str) -> Value {
     .unwrap()
 }
 
+/// Of the second box, which has its usual size of 1 m.
+fn corner() -> Value {
+    let of = ["+x", "+y", "+z"].map(|side| format!(r#"{{"shape": "{BALL}", "face": "{side}"}}"#));
+    let at = "[0.5, 0.5, 0.5]";
+    let corner = format!(
+        r#"[{{"kind": "point", "of": [{}], "rest": {at}, "at": {at}}}]"#,
+        of.join(", ")
+    );
+    Value::read(&corner).unwrap()
+}
+
 /// Every command of the node editor, one after the other on a few nodes.
 fn some_with_nodes() -> Vec<(&'static str, Args)> {
     let list = |all: &[&str]| Value::List(all.iter().map(|t| (*t).into()).collect());
@@ -602,6 +634,11 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("order_wire", ends(BOX, BOTH, "a")),
         ("swap_node", with(nodes(&[BALL]), &[("type", "field_box".into())])),
         ("pull", args([("parts", top()), ("distance", 0.25.into())])),
+        (
+            "pull",
+            args([("parts", corner()), ("by", [0.1; 3].into()), ("alone", true.into())]),
+        ),
+        ("back_to_box", nodes(&[BALL])),
         ("mute_nodes", nodes(&[TURN])),
         ("number_node", args([("node", BALL.into()), ("number", 3.0.into())])),
         ("select", args([("objects", "Sphere".into())])),
@@ -2890,8 +2927,9 @@ fn every_tool_can_be_found_on_screen() {
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
-            // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt tool, whose
-            // brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with add_model.
+            // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt and the Paint
+            // tool, whose brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with
+            // add_model, Import Materials of Models with add_materials.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -2903,12 +2941,15 @@ fn every_tool_can_be_found_on_screen() {
                     "add_step",
                     "add_object",
                     "add_model",
+                    "add_materials",
                     "render_final",
                     "add_ruler",
                     "change_ruler",
                     "set_ruler",
                     "sculpt_brush",
-                    "sculpt_stroke"
+                    "sculpt_stroke",
+                    "paint_brush",
+                    "paint_stroke"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",
@@ -2945,7 +2986,7 @@ fn every_tool_can_be_found_on_screen() {
         ("copies", "Duplicate"),
         ("copies", "Add Array"),
         ("row", "Add Array"),
-        ("row", "Pattern..."),
+        ("row", "Pattern"),
         ("grab", "Move"),
         ("resize", "Scale"),
         ("knife", "Cut Point by Point"),

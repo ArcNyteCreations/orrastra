@@ -231,6 +231,13 @@ impl Node {
         self.all.set("params", Value::Map(settings));
     }
 
+    /// Takes a setting away, so that its type's default counts.
+    pub fn unset(&mut self, name: &str) {
+        let mut settings = self.all.map("params").cloned().unwrap_or_default();
+        settings.take(name);
+        self.all.set("params", Value::Map(settings));
+    }
+
     /// Writes something beside its settings, or takes it away.
     pub fn keep(&mut self, name: &str, value: Option<Value>) {
         match value {

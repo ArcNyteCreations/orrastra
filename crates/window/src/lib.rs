@@ -7,6 +7,7 @@ mod ai;
 mod ai_eyes;
 mod bars;
 mod bevels;
+mod brushing;
 mod cameras;
 mod cutting;
 mod dragging;
@@ -32,6 +33,7 @@ mod navigate;
 mod nodes;
 mod numbers;
 mod overlays;
+mod painting;
 mod panels;
 mod pen;
 mod picking;
@@ -40,6 +42,7 @@ mod pulling;
 mod recover;
 mod rendering;
 mod renders;
+mod repeating;
 mod rules;
 mod same;
 mod script;
@@ -67,8 +70,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Adding, Answers, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Urgency,
-    Ways, Where, adding, command, commands, plain_name,
+    Adding, Answers, Args, Ask, Brushes, Command, Desk, Editor, Job, Kit, Look, Navigation, Preferences, Run, Speeds,
+    State, Urgency, Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, V3, Value};
@@ -245,7 +248,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
-    sculpt: sculpting::Sculpt,
+    brushing: brushing::Brushing,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -291,6 +294,8 @@ struct Inside {
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
+    /// Which material of a model file is open in the settings: the node that reads it, and its name there.
+    slot: Option<(Name, Name)>,
     /// Those of what is picked, for Statistics.
     numbers: Worked<numbers::Numbers>,
     /// The objects a field that takes one offers, for a version and a query.
@@ -314,6 +319,8 @@ struct Inside {
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
     /// A tool that begins once the one before it is taken back.
     next: Option<&'static str>,
+    /// A step that the hand gets to repeat.
+    repeating: Option<repeating::Begins>,
     /// The list of undo steps is on screen.
     listing: bool,
     /// That list is there to do one of its steps again.
@@ -638,7 +645,8 @@ impl Window {
                 look: Look {
                     tools: layout.tools,
                     navigation: Navigation::of(&desk.preferences()),
-                    sculpts: orrastra_core::Sculpts::read(&desk.preferences()),
+                    sculpts: Brushes::read(Kit::Sculpt, &desk.preferences()),
+                    paints: Brushes::read(Kit::Paint, &desk.preferences()),
                     ..Look::default()
                 },
                 window: 0,
@@ -690,7 +698,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
-                sculpt: sculpting::Sculpt::default(),
+                brushing: brushing::Brushing::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),
@@ -734,6 +742,7 @@ impl Window {
                 same: Worked::default(),
                 overruled: RefCell::default(),
                 weighed: Worked::default(),
+                slot: None,
                 numbers: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
@@ -752,6 +761,7 @@ impl Window {
                 is_picked: now.picked.iter().cloned().collect(),
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
+                repeating: None,
                 listing: false,
                 repeats: false,
                 memory: Memory::default(),
@@ -1108,7 +1118,8 @@ impl Inside {
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
         let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
-        let of = version_of((results, surfaces, held, &self.wanted.preview, views));
+        let by_rays = self.parts.get().plain.by_rays.is_all();
+        let of = version_of((results, surfaces, held, &self.wanted.preview, views, by_rays));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -1284,7 +1295,14 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&scene, &views, &surfaces, &bench)
+                let was = parts.is_by_rays();
+                let parts = parts.plainly(&scene, &views, &surfaces, &bench)?;
+                if was && !parts.is_by_rays() {
+                    // something came that the engine doesn't draw: now the meshes are needed
+                    let all = Parts::of(&scene, shown, time, &results, &surfaces, &parts, &bench)?;
+                    return Ok(all.plainly(&scene, &views, &surfaces, &bench)?.after(old));
+                }
+                Ok(if old.before.is_some() { parts.after(old) } else { parts })
             });
         if drags {
             self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later
@@ -1302,8 +1320,12 @@ impl Inside {
             && Arc::ptr_eq(&self.desk.now(), &self.now)
             && let Some(tool) = self.next.take()
         {
-            self.begin_tool(ui, tool, None);
+            match tool {
+                "pattern" => self.repeats(ui),
+                _ => self.begin_tool(ui, tool, None),
+            }
         }
+        self.repeats_now(ui);
 
         self.keep_picture(ui);
         if self.window == self.front {
@@ -1445,6 +1467,7 @@ impl Inside {
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
             ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
+            ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
                 self.extrudes(ui, "inset_faces");

@@ -4,6 +4,7 @@
 
 mod addons;
 pub mod ai;
+mod brushes;
 mod camera;
 mod canvas;
 mod check;
@@ -39,7 +40,6 @@ mod remake;
 mod rights;
 mod rulers;
 mod scripts;
-mod sculpts;
 mod search;
 mod sessions;
 mod simulations;
@@ -52,6 +52,7 @@ mod view_settings;
 mod worker;
 
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
+pub use brushes::{Brushes, Kit};
 pub use camera::{Camera, SIDES};
 pub use canvas::{
     CARD_WIDTH, CARD_WIDTHS, Canvas, CanvasNote, CardKind, CardRow, CardWire, LINE, NodeCard, NodeFrame, Plug, ROW,
@@ -61,10 +62,10 @@ pub use check::{Checked, Fault, FaultKind, Limits, Report, check};
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
-    Adding, Args, BEVEL, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of, beveled_by, chance,
-    command, commands, copies_now, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over,
-    is_off, kept_planes, layers_stay, link, names_things, nearby, read_hidden, saved, sculpted_by, unused, with_ids,
-    with_labels,
+    Adding, Args, BEVEL, Command, EXAMPLES, Repeats, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of,
+    beveled_by, chance, command, commands, copies_now, count_pattern, custom_values, help, hidden_as_written,
+    hidden_parts, is_left_over, is_off, kept_planes, layers_stay, link, names_things, nearby, painted_by, read_hidden,
+    repeats, saved, sculpted_by, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use cutters::{cutter_of, cutter_says, way_of};
@@ -75,7 +76,7 @@ pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
     Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
-    encoder, file_of, frames_in, is_full, long, now_in_words, sound_of_video, step, unfinished,
+    encoder, file_of, frames_in, is_full, is_whole, long, now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
@@ -97,14 +98,13 @@ pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script, wall
 pub use recover::Conflict;
 pub use rulers::{Reading, ReadingKind, Ruler, Standpoint, Stood, Tip, TipSpot, rulers};
 pub use scripts::{Page, Scripts};
-pub use sculpts::Sculpts;
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
 pub use solid::{MATCAPS, SolidLook, solid_settings};
 pub use steps::{StepRow, Steps};
 pub use tools::{
-    Axes, Base, CURSOR, Handling, MEASURE, Pivot, Pointer, SCULPT, SHAPE, Snapping, Target, Targets, round_to,
+    Axes, Base, CURSOR, Handling, MEASURE, PAINT, Pivot, Pointer, SCULPT, SHAPE, Snapping, Target, Targets, round_to,
 };
 pub use town::{district, write as write_town};
 pub use trial::{Cutting, From, Part, Trial};
