@@ -1102,6 +1102,11 @@ impl<'a> Probe<'a> {
 
     /// The first spot where a ray meets the surface, no more than `most` away. `way` has length 1.
     pub fn hit(&mut self, from: P3, way: P3, most: f64) -> Option<Found> {
+        self.hit_in(20_000, from, way, most)
+    }
+
+    /// The same in so many steps at most. Then it gives the place it has come to, though no surface is there: the value says so.
+    pub fn hit_in(&mut self, steps: usize, from: P3, way: P3, most: f64) -> Option<Found> {
         let [low, high] = self.of.hold;
         let (mut far, mut end) = (0f64, most);
         for i in 0..3 {
@@ -1120,7 +1125,7 @@ impl<'a> Probe<'a> {
             let (_, who) = probe.owner(at);
             Some(Found { far, at, who })
         };
-        for i in 0..20_000 {
+        for i in 0..steps {
             if far > end + near {
                 return None;
             }
