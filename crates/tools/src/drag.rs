@@ -7,7 +7,7 @@ use std::sync::Arc;
 use orrastra_core::{Args, Ask, Axes, Base, Camera, Handling, Pivot, Pointer, Snapping, State, Targets, round_to};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{
-    Delta, Kind, Map, Name, Order, Range, Rotation, STILL, Setting, Turn, V3, Value, after, flipped, minus, plus,
+    Delta, Kind, Map, Name, Order, Range, Rotation, STILL, Setting, Turn, V3, Value, after, flipped, minus, onto, plus,
     turned, way,
 };
 
@@ -64,6 +64,8 @@ pub struct Hold {
     pub snapping: Snapping,
     /// The places of it that can land on something. None: where it has hold of it.
     pub bases: Vec<V3>,
+    /// Where the active object has its origin, and which way its own Z goes.
+    pub stands: Option<[V3; 2]>,
 }
 
 impl Default for Hold {
@@ -78,6 +80,7 @@ impl Default for Hold {
             plane: None,
             snapping: Snapping::default(),
             bases: vec![],
+            stands: None,
         }
     }
 }
@@ -176,6 +179,7 @@ impl Hold {
             plane: scene.plane().map(|(_, degrees)| turned(degrees)),
             snapping: handling.snapping,
             bases,
+            stands: Some([frame.at, column(&own, 2)]),
         })
     }
 }
@@ -935,6 +939,13 @@ impl Drag {
     /// Where it lands: on what is near, or in the middle of all that was added.
     fn lands_at(&self) -> Option<V3> {
         self.seeks().filter(|_| !self.rests)?;
+        if self
+            .moved
+            .get(self.at)
+            .is_some_and(|m| m.typed.iter().any(Option::is_some))
+        {
+            return None; // it is where the typed number says
+        }
         let all = || self.added.iter().copied().chain(self.snap.as_ref().map(|l| l.at));
         let many = all().count();
         let sum = all().fold([0.0; 3], plus);
@@ -955,9 +966,52 @@ impl Drag {
                 let all = self.hold.bases.iter().copied();
                 all.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(self.hold.middle)
             }
-            Some(Follows::Turn | Follows::Around | Follows::Times) => self.grip,
+            Some(Follows::Turn) => self.turned_base(to, self.axis(self.at, self.turns_about(self.at))),
+            Some(Follows::Around) => self.turned_base(to, self.hold.axis(2)),
+            Some(Follows::Times) => {
+                let goes = |i: usize| match self.moved[self.at].lock {
+                    Lock::Free => true,
+                    Lock::Axis(lock) => i == lock,
+                    Lock::Plane(lock) => i != lock,
+                };
+                let part = |off: V3| [0, 1, 2].map(|i| if goes(i) { dot(off, self.hold.axis(i)) } else { 0.0 });
+                let times = self.come_in_all()[0];
+                self.nearest_base(
+                    to,
+                    |off| long(part(off)),
+                    |off| {
+                        let part = part(off);
+                        (0..3).fold(off, |off, i| along(off, self.hold.axis(i), part[i] * (times - 1.0)))
+                    },
+                )
+            }
             _ => self.hold.middle,
         }
+    }
+
+    fn turned_base(&self, to: V3, about: V3) -> V3 {
+        let (sin, cos) = self.come_in_all()[0].to_radians().sin_cos();
+        let flat = |off: V3| along(off, about, -dot(off, about));
+        self.nearest_base(
+            to,
+            |off| long(flat(off)),
+            |off| {
+                let (flat, side) = (flat(off), across(about, off));
+                [0, 1, 2].map(|i| off[i] + flat[i] * (cos - 1.0) + side[i] * sin)
+            },
+        )
+    }
+
+    /// The base that is nearest to `to` as the hand holds it now. `lever` says how far one is from what stays where it is, `goes`
+    /// where the hand has brought it, both from the middle on. What hardly moves can land nowhere, so it is left out.
+    fn nearest_base(&self, to: V3, lever: impl Fn(V3) -> f64, goes: impl Fn(V3) -> V3) -> V3 {
+        let off = |p: V3| minus(p, self.hold.middle);
+        let bases = &self.hold.bases;
+        let most = bases.iter().map(|b| lever(off(*b))).fold(0.0, f64::max);
+        let far = |b: &V3| long(minus(goes(off(*b)), off(to)));
+        let all = bases.iter().filter(|b| most > 1e-9 && lever(off(**b)) > 1e-3 * most);
+        let best = all.min_by(|a, b| far(a).total_cmp(&far(b)));
+        best.copied().unwrap_or(self.grip)
     }
 
     /// The number that lands it, as [`Drag::come_in_all`] has it. Of a size, one for each of the three.
@@ -1372,6 +1426,20 @@ impl Drag {
         }
         let given = self.set.get(&setting.id).or_else(|| self.hold.given.get(&setting.id));
         given.unwrap_or(&setting.default).clone()
+    }
+
+    /// A number as a person reads it. What turns to stand on a face goes on turning about the place that lands, so its origin goes
+    /// elsewhere than the tool moves it: what counts is where the origin comes to.
+    pub fn went(&self, number: usize) -> Vec<f64> {
+        let by = self.numbers(number);
+        let turns = self.tool.command.inputs.iter().any(|s| *s.id == *FACING);
+        let place = turns && number == self.at && self.follows() == Some(Follows::Place);
+        let (true, Some((facing, base)), Some([origin, up])) = (place, self.facing(), self.hold.stands) else {
+            return by;
+        };
+        let off = minus(origin, base);
+        let turned = minus(way(&onto(up, facing), off), off);
+        (0..3).map(|i| by[i] + dot(turned, self.axis(number, i))).collect()
     }
 
     /// Which way what is moved turns to stand on what it lands on, and the place it turns about.

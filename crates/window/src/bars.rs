@@ -741,6 +741,11 @@ impl Inside {
             .or_else(|| self.cut_says())
             .or_else(|| self.grab_says());
         if let Some([value, keys]) = self.tool_says().or(picking) {
+            if self.is_rendering() {
+                // at the other end, where what the hand is at doesn't push it to and fro
+                self.rendering_now(ui, &mut left.cut_right((0.4 * bar.w).min(460.0)));
+                left.cut_right(16.0);
+            }
             let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);
             left.left(if value.is_empty() { 0.0 } else { w + 20.0 });
             if self.chosen.is("mouse_hints") {
