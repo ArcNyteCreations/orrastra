@@ -195,7 +195,7 @@ impl Scene {
     /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
     /// itself, all that it may decide on are read.
     pub fn reads(&self, node: &Node, setting: &str) -> bool {
-        if !["light", "pattern"].contains(&&*node.kind) {
+        if !["light", "pattern", "paint_filter"].contains(&&*node.kind) {
             return true;
         }
         let driven = self.driven(node.all());
@@ -215,6 +215,17 @@ impl Scene {
                 "spacing" => row && fit(&["spacing", "fill"]),
                 "length" => row && fit(&["length", "fill"]),
                 "row_spacing" | "stagger" => row && (rows > 1.0 || driven.contains(&"rows")),
+                _ => true,
+            };
+        }
+        if *node.kind == *"paint_filter" {
+            let of = |which: &[&str]| is("filter", "blur", which);
+            return match setting {
+                "size" => of(&["blur", "sharpen"]),
+                "amount" => of(&["sharpen"]),
+                "push" | "scale" | "octaves" | "seed" => of(&["warp"]),
+                "in_low" | "in_high" | "gamma" | "out_low" | "out_high" => of(&["levels"]),
+                "hue" | "saturation" | "brightness" => of(&["hue"]),
                 _ => true,
             };
         }
