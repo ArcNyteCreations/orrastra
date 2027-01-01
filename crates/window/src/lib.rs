@@ -171,6 +171,8 @@ pub enum File {
     Folder,
     /// Any file, in place of a missing one.
     Other,
+    /// Any file, for a setting that names one.
+    Setting,
     OpenScript,
     SaveScript,
     SaveOutput,
@@ -286,6 +288,8 @@ struct Inside {
     /// What was asked for with the last form, until it is done.
     sent: Option<Form>,
     file: Option<File>,
+    /// The node and the setting that [`File::Setting`] is for.
+    file_for: Option<(Name, Name)>,
     files: Files,
     pastes: bool,
     /// It is asked for as a place.
@@ -745,6 +749,7 @@ impl Window {
                 form: None,
                 sent: None,
                 file: None,
+                file_for: None,
                 files: Files::default(),
                 pastes: false,
                 pastes_place: false,
@@ -991,6 +996,7 @@ impl Window {
                 inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
             }
             (File::Other, Some(path)) => inside.relinked(path),
+            (File::Setting, Some(path)) => inside.file_chosen(path),
             (File::Import | File::Export, Some(path)) => inside.preferences_file(file, path),
             (File::OpenScript, Some(path)) => inside.with_file("open_script", path),
             (File::SaveScript, Some(path)) => inside.with_file("save_script_as", path),

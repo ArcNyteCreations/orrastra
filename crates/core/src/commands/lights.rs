@@ -4,10 +4,12 @@
 use std::f64::consts::PI;
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_nodes::light::LIGHT;
+use orrastra_nodes::light::{LIGHT, Light, Shines, light_of, lights};
+use orrastra_nodes::places;
 use orrastra_nodes::sky::{SKY, skies, sky_of};
 use orrastra_scene::{
-    Kind, Name, Object, Range, Rotation, STILL, Setting, V3, Value, across, flipped, minus, neat, turned, unit,
+    Kind, Material, Name, Object, Range, Rotation, STILL, SURFACE, Setting, V3, Value, across, flipped, matter, minus,
+    neat, turned, unit,
 };
 
 use super::cameras::{joined, subject};
@@ -104,7 +106,139 @@ pub(super) fn list() -> Vec<Command> {
         "Light everything by an HDRI, a picture of all the light around a real place",
         Run::Change(add_sky),
     ));
+    for (id, name, words, about, run) in CARDS {
+        all.push(Command {
+            words,
+            inputs: vec![new()],
+            ..plain(id, name, ("Add", 2), about, Run::Change(run))
+        });
+    }
     all
+}
+
+type Change = fn(&mut Edit, &Args) -> Result<()>;
+
+/// Cards that stand around a light on a film set. All are ordinary objects that no camera sees.
+const CARDS: [(&str, &str, &str, &str, Change); 4] = [
+    (
+        "add_flag",
+        "Flag",
+        "light blocker gobo cutter card shadow black",
+        "Put a black card between the active light and what it lights, to keep light off a part of it. Move it and scale it as any object",
+        |edit, args| add_card(edit, args, "add_flag"),
+    ),
+    (
+        "add_net",
+        "Net",
+        "light scrim blocker half stop card",
+        "Put a net between the active light and what it lights, which lets half of the light through. The color in its material says how much",
+        |edit, args| add_card(edit, args, "add_net"),
+    ),
+    (
+        "add_diffusion",
+        "Diffusion",
+        "light silk frost paper soften soft card",
+        "Put white cloth between the active light and what it lights, which makes the light soft",
+        |edit, args| add_card(edit, args, "add_diffusion"),
+    ),
+    (
+        "add_bounce_card",
+        "Bounce Card",
+        "light reflector fill white board card",
+        "Put a white card on the other side of what the active light lights, which gives some of its light back into the shadows",
+        |edit, args| add_card(edit, args, "add_bounce_card"),
+    ),
+];
+
+fn add_card(edit: &mut Edit, _: &Args, id: &str) -> Result<()> {
+    let object = edit.id()?;
+    let (light, subject_at) = {
+        let scene = &edit.state.scene;
+        let is = |id: &&Name| scene.objects().get(id).is_some_and(|o| light_of(scene, o).is_some());
+        let active = edit.state.active.as_ref().filter(is);
+        let mut others: Vec<&Name> = lights(scene).collect();
+        others.sort();
+        let light = active.or_else(|| others.first().copied()).cloned();
+        let lit: Vec<&Name> = edit.state.picked.iter().filter(|id| !is(id)).collect();
+        let around = lit.into_iter().map(|id| subject(edit, Some(id))).reduce(joined);
+        (light, around)
+    };
+    let (low, high) = subject_at.unwrap_or_else(|| subject(edit, None));
+    let middle: V3 = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
+    let wide = (minus(high, low).iter().map(|x| x * x).sum::<f64>().sqrt() / 2.0).max(1e-3);
+    let place = light
+        .as_ref()
+        .and_then(|id| places(&edit.state.scene, edit.time()).frame(id));
+    // without a light as if one stood where a first one goes
+    let mut way = [-0.5, -0.6, 0.8];
+    let mut far = wide * 2.6;
+    if let Some(place) = place {
+        let sun = light.as_ref().and_then(|id| {
+            let object = edit.state.scene.objects().get(id)?;
+            let light = Light::at(&edit.state.scene, object, edit.time())?;
+            matches!(light.shape, Shines::Sun { .. }).then(|| place.turn.map(|row| row[2]))
+        });
+        way = sun.unwrap_or_else(|| minus(place.at, middle));
+        if sun.is_none() {
+            far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+        }
+    }
+    let to = unit(way).unwrap_or(STILL[2]);
+    let (from, faces, side) = match id {
+        "add_bounce_card" => {
+            let away = unit([-to[0], -to[1], 0.0]).unwrap_or(STILL[0]);
+            (away.map(|x| x * wide * 1.6), away.map(|x| -x), wide * 1.6)
+        }
+        // outside of what it shades, and halfway where there is room
+        _ => (to.map(|x| x * (far / 2.0).max(wide * 1.1)), to, wide * 1.2),
+    };
+    let location: V3 = std::array::from_fn(|k| (neat((middle[k] + from[k]) * 1e4)).round() / 1e4);
+    let right = unit(across(STILL[2], faces)).unwrap_or(STILL[0]);
+    let turn = flipped(&[right, across(faces, right), faces]);
+
+    let name = CARDS.iter().find(|card| card.0 == id).map_or("Card", |card| card.1);
+    let node = edit.add_node("field_box", [0.0, edit.state.scene.nodes().len() as f64 * 62.0])?;
+    let side = round(side);
+    edit.set(&node, "size", [side, side, round(side * 0.01)].into())?;
+    let mut record = Object::new(&edit.state.scene.free_label(name), Some(&node));
+    record.set("location", location.into());
+    record.set("rotation", Rotation::of(&turn).into());
+    let material = card_material(edit, id, name)?;
+    record.set("material", Value::Text(material));
+    super::collections::into_active(edit, &mut record);
+    edit.put_object(&object, record);
+    edit.pick(vec![object]);
+    Ok(())
+}
+
+/// What a card is made of: its own, so a change to one leaves the others.
+fn card_material(edit: &mut Edit, id: &str, name: &str) -> Result<Name> {
+    let (kind, color) = match id {
+        "add_flag" => ("matt", 0.0),
+        // light goes through both of its sides
+        "add_net" => ("transparent", 0.5_f64.sqrt()),
+        "add_diffusion" => ("translucent", 0.9),
+        _ => ("matt", 0.9),
+    };
+    let look = edit.add_node("look_lobe", [0.0; 2])?;
+    edit.set(&look, "kind", kind.into())?;
+    edit.set(&look, "colour", [color; 3].into())?;
+    let seen = edit.add_node("look_seen", [220.0, 0.0])?;
+    edit.set(&seen, "ray_camera", false.into())?;
+    if id != "add_bounce_card" {
+        edit.set(&seen, "ray_glossy", false.into())?;
+    }
+    // what comes through one side of cloth has to find the other
+    if ["add_flag", "add_net"].contains(&id) {
+        edit.set(&seen, "ray_transmission", false.into())?;
+    }
+    edit.connect(&look, "shader", &seen, "shader")?;
+    let material = edit.id()?;
+    let label = edit.state.scene.free_material_label(name);
+    let mut made = Material::new(&label, matter("plastic").expect("it is in the table"));
+    made.feed(SURFACE, Some((&*seen, "shader")));
+    edit.put_material(&material, made);
+    Ok(material)
 }
 
 /// The sky of a scene, as one of a type. A new one is as bright as the exposure of the scene wants it.

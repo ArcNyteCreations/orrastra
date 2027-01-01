@@ -408,7 +408,7 @@ impl Parts {
                 Some(before) => Some(Stand::Shape(before.place, before.origin)),
                 None => {
                     let old = old.empty(id).filter(|_| !is_lit_by_keys(scene, object));
-                    old.cloned().map(Stand::Empty)
+                    old.cloned().map(|old| Stand::Empty(Box::new(old)))
                 }
             };
             (id, object, before, stand)
@@ -427,7 +427,7 @@ impl Parts {
             let ((place, origin), node) = match (stand, object.node()) {
                 (Stand::Shape(place, origin), Some(node)) => ((place, origin), node),
                 (Stand::Empty(empty), _) => {
-                    empties.push(empty);
+                    empties.push(*empty);
                     continue;
                 }
                 (Stand::Shape(..), None) => continue,
@@ -773,7 +773,7 @@ impl Parts {
                 }
                 Stand::Empty(empty) => {
                     let at = empties.binary_search_by(|e| e.object.cmp(id)).ok()?;
-                    empties[at] = empty;
+                    empties[at] = *empty;
                 }
             }
         }
@@ -1005,7 +1005,7 @@ impl Part {
 enum Stand {
     /// From its shape's space to the world, and where its origin is.
     Shape(Matrix, V3),
-    Empty(Empty),
+    Empty(Box<Empty>),
 }
 
 impl Stand {
@@ -1044,14 +1044,14 @@ impl Stand {
                     turn: std::array::from_fn(|r| std::array::from_fn(|c| if r == c { half(r) } else { 0.0 })),
                     at: std::array::from_fn(|k| (low[k] + high[k]) / 2.0),
                 };
-                return Stand::Empty(Empty {
+                return Stand::Empty(Box::new(Empty {
                     object: id.clone(),
                     frame: place.of(&inner),
                     display: display.into(),
                     size: 1.0,
                     selectable: selectable(&object),
                     light: None,
-                });
+                }));
             }
             if shape_node(scene, &object).is_some() {
                 return Stand::Shape(place, origin);
@@ -1071,14 +1071,14 @@ impl Stand {
                     (display.unwrap_or_default(), number(object.setting("display_size")))
                 }
             };
-            Stand::Empty(Empty {
+            Stand::Empty(Box::new(Empty {
                 object: id.clone(),
                 frame,
                 display: display.into(),
                 size,
                 selectable: selectable(&object),
                 light,
-            })
+            }))
         };
         ids.iter().map(one).collect()
     }

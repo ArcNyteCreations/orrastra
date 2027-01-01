@@ -7,6 +7,7 @@ use orrastra_nodes::light::{Light, Shines};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Value, across, dot, minus};
 use orrastra_ui::Rect;
+use orrastra_window::File;
 use stage::{Camera, Stage};
 
 fn view(s: &Stage) -> Rect {
@@ -163,6 +164,15 @@ fn a_sky_is_added_and_a_picture_dropped_for_it() {
     s.step(vec![]);
     assert!(s.now().scene.objects().len() == 2, "a scene has one sky");
     assert!(s.find("Sun Elevation").is_none() && s.find("Picture").is_some());
+    // another by the folder beside its name
+    s.click_on("Choose a File");
+    let wanted = s.window.wants_file().unwrap();
+    assert_eq!(wanted, File::Setting);
+    let other = folder.path().join("dusk.hdr");
+    std::fs::copy(&file, &other).unwrap();
+    s.window.chosen(wanted, Some(&other));
+    s.until(|n| n.scene.outside().keys().any(|p| p.ends_with("dusk.hdr")));
+    s.window.desk().run("undo", []);
     s.window.desk().run("undo", []);
     s.until(|n| kind(n) == Some("sky".into()));
 }

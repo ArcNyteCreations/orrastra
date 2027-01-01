@@ -192,6 +192,21 @@ impl Inside {
     }
 
     /// Another file was chosen in place of a missing one. When others of its folder are there too, both ways are offered.
+    /// For a setting of a node that names a file.
+    pub fn file_chosen(&mut self, path: &Path) {
+        let Some((node, setting)) = self.file_for.take() else {
+            return;
+        };
+        let path = path.to_string_lossy();
+        outside::trust(&path); // the person chose it there
+        let all = [
+            ("node", Value::Text(node)),
+            ("param", Value::Text(setting)),
+            ("value", path.as_ref().into()),
+        ];
+        self.desk.run("set_node_param", all);
+    }
+
     pub fn relinked(&mut self, path: &Path) {
         let Some(old) = self.files.relink.take() else { return };
         outside::trust(&path.to_string_lossy()); // the person chose it there
