@@ -368,7 +368,10 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **It counts as moving only while what is chosen of it moves** (`Reads::Model`): before its first frame, after its last one and for parts that stand still, one result serves all frames.
 - **Importing reads the whole file first.** One that is cut short or damaged says so and leaves the scene as it was. What is in the file and not shown is said afterwards.
 - **A file is not trusted.** All lengths are checked before anything is made that long, and a `.gltf` gets only files in its own folder.
-- Not yet: its materials and pictures on the object, its tree as objects, and the `.bin` beside a `.gltf` when a scene is packed or collected.
+- **Its materials become materials of the scene,** which can be changed like any other. File Geometry keeps which one stands for which name of the file (`materials`, a setting of the kind `Kind::Materials`), and writes the id on its faces as `material`, so several can lie on one object (*Parts*, above). The panel of the object's material has a row for each. An object's own material covers them all. The same file imported again has the same ones; *Object > Import Materials of Models* makes those that came into the file later. What the file says of a material is read at the import and not after, so changes made here are never lost.
+- **Numbers go into the material, pictures into nodes:** one with pictures is said by a Principled BSDF with an Image Texture for each. A file says nothing of what its things are made of, so by its look it is steel, glass or plastic, which counts for the weight.
+- **A picture inside a model file** is not written out: Image Texture names the model file, and *Picture* which one in there. So nothing lies beside the scene that could get lost, and packing takes the model along as ever. Left out and said so: pictures packed for a graphics card (KTX2) and those outside the file's folder. Not read: pictures of sheen, coat, transmission and occlusion, and a second way for pictures of one material to lie.
+- Not yet: its tree as objects, and the `.bin` beside a `.gltf` when a scene is packed or collected.
 
 ## Shapes
 

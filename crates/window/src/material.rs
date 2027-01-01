@@ -197,7 +197,100 @@ fn default_label(scene: &Scene) -> String {
     }
 }
 
+/// A material of a model file, and the one of the scene that stands for it.
+pub(crate) struct Slot {
+    node: Name,
+    setting: Name,
+    name: Name,
+    pub material: Name,
+    /// Its settings are shown.
+    pub open: bool,
+}
+
 impl Inside {
+    /// The materials of the model files that an object shows.
+    pub(crate) fn slots(&self, scene: &Scene, object: &Object) -> Vec<Slot> {
+        let mut all = vec![];
+        for (node, setting, slots) in scene.material_slots(object) {
+            all.extend(slots.iter().map(|(name, material)| Slot {
+                node: node.clone(),
+                setting: setting.clone(),
+                name: name.clone(),
+                material: material.text().unwrap_or_default().into(),
+                open: false,
+            }));
+        }
+        let is =
+            |slot: &Slot| (self.slot.as_ref()).is_some_and(|(node, name)| (node, name) == (&slot.node, &slot.name));
+        let at = all.iter().position(is).unwrap_or(0);
+        if let Some(slot) = all.get_mut(at) {
+            slot.open = true;
+        }
+        all
+    }
+
+    /// One of them: a click on its name shows its settings below, and a list says which material stands for it.
+    pub(crate) fn slot_row(&mut self, ui: &mut Ui, r: Rect, slot: &Slot) {
+        let id = Id::of(("slot", &*slot.node, &*slot.name));
+        let mut row = r.shrink(6.0, 1.0);
+        let title = row.left(row.w * 0.42);
+        row.left(4.0);
+        if ui.state_button(id, title, &slot.name, slot.open) {
+            self.slot = Some((slot.node.clone(), slot.name.clone()));
+            ui.again(0.0);
+        }
+        let help = format!(
+            "{}\nA material of the model file. Click to see and change its settings below",
+            slot.name
+        );
+        ui.tip(id, title, ui.over(title), &help);
+        let scene = self.now.scene.clone();
+        let list = id.and("list");
+        let now = scene.materials().full(&slot.material);
+        let mut all: Vec<(&Name, &Name)> = vec![];
+        if ui.is_open(list) || ui.over(row) && ui.input.ctrl {
+            all.extend(scene.materials().iter().map(|(id, material)| (id, label(id, material))));
+            all.sort_by_key(|(_, label)| label.to_lowercase());
+        }
+        let none = default_label(&scene);
+        let first: &str = match now {
+            Some((id, material)) if all.is_empty() => label(id, material),
+            _ => &none,
+        };
+        let item = |text, line| Item {
+            text,
+            line,
+            ..Item::default()
+        };
+        let rest = all.iter().enumerate().map(|(i, (_, label))| item(label, i == 0));
+        let items: Vec<Item> = std::iter::once(item(first, false)).chain(rest).collect();
+        let at = now.and_then(|(now, _)| all.iter().position(|(id, _)| *id == now));
+        let what = format!("Material for {}", slot.name);
+        let chosen = ui.choice(list, row, &what, &items, at.map_or(0, |i| i + 1));
+        let Some(i) = chosen.filter(|_| !all.is_empty()) else {
+            return;
+        };
+        let Some(node) = scene.nodes().get(&slot.node) else {
+            return;
+        };
+        let mut slots = node
+            .setting(&slot.setting)
+            .and_then(Value::map)
+            .cloned()
+            .unwrap_or_default();
+        let id = i.checked_sub(1).map_or("".into(), |i| all[i].0.clone());
+        slots.set(&slot.name, Value::Text(id));
+        let of = Of::Node(&slot.node, node, None);
+        self.set(
+            of,
+            std::slice::from_ref(&slot.setting),
+            Value::Map(slots),
+            "set",
+            None,
+            false,
+        );
+    }
+
     /// Has a job weigh what is picked, unless the hand is changing it just now.
     fn keep_weighed(&mut self, ui: &mut Ui, object: &Name) {
         if self.look.plays || self.hand_works(ui) {
@@ -230,6 +323,7 @@ impl Inside {
     }
 
     /// The lines about the material of an object.
+    #[allow(clippy::too_many_arguments)] // all of them are what one object's panel is made of
     pub(crate) fn material_part<'a>(
         &mut self,
         ui: &mut Ui,
@@ -237,6 +331,7 @@ impl Inside {
         (id, object): (&'a Name, &'a Arc<Object>),
         scene: &'a Scene,
         shader: Option<&'a (&'a Name, Arc<Node>, String)>,
+        slots: &'a [Slot],
         wide: f32,
     ) {
         if object.node().is_none_or(|node| never_a_shape(scene, node)) {
@@ -244,6 +339,9 @@ impl Inside {
         }
         self.keep_weighed(ui, id);
         let own = object.material().and_then(|m| scene.materials().full(m));
+        let covered = own.is_some();
+        let open_slot = slots.iter().find(|slot| slot.open);
+        let own = own.or_else(|| scene.materials().full(&open_slot?.material));
         let of_object = Of::Object(id, object);
         let weighing = object_settings().filter(|(part, _)| *part == "Weight");
         let weighing: Vec<&Setting> = weighing
@@ -258,6 +356,14 @@ impl Inside {
         let label = own.map(|(id, m)| m.all().text("label").unwrap_or(id));
         if (named("Material") || label.is_some_and(|l| named(l))) && (!lines.changed || object.material().is_some()) {
             first.push(Line::Material(id, object));
+            if covered && !slots.is_empty() {
+                let note = "It covers the materials of its model file";
+                first.extend(fitted(ui, note, wide).into_iter().map(Line::Note));
+            }
+        }
+        if !covered && !lines.changed {
+            let fits = |slot: &&Slot| named("Material") || named(&slot.name);
+            first.extend(slots.iter().filter(fits).map(Line::Slot));
         }
         if let Some((id, material)) = own {
             let of = Of::Material(id, material);
@@ -469,7 +575,11 @@ impl Inside {
         }
         let differs = all_picked && self.weighed.get().differs && self.weighed.get().object.as_ref() == Some(object);
         let list = id.and("list");
-        let usual = default_label(&scene);
+        let of_file = || Some(!scene.material_slots(scene.objects().get(object)?).is_empty());
+        let usual = match own.is_none() && of_file() == Some(true) {
+            true => "Those of Its File".into(),
+            false => default_label(&scene),
+        };
         let now = match own {
             _ if differs => "differs",
             Some((id, material)) => label(id, material),
