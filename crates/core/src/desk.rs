@@ -1217,6 +1217,7 @@ impl Desk {
         self.python().host().end();
         self.shared.simulations.end();
         self.jobs().end();
+        self.scripts().end(); // after the jobs: one may be saving a page, and the page then says so
         let kept = self.journal().is_none_or(|j| j.end(done));
         self.addons().end();
         // One that was just about to begin is ended too, and the start takes its mark away.
@@ -1225,7 +1226,6 @@ impl Desk {
             self.python().host().end();
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.scripts().flush();
         self.shared.rights.flush();
         self.performance().end(); // after the last work, so that it is in there
         self.store().close();

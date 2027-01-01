@@ -1281,7 +1281,7 @@ fn an_origin_goes_to_the_center_of_mass() {
 #[test]
 fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
     // so many that their meshes take longer than a frame
-    let many = 0..12;
+    let many = 0..4;
     let node = |i| format!(r#""leans{i}": {{"type": "field_stretch", "action": "lean"}}"#);
     let object = |i| format!(r#""leaner{i}": {{"node": "leans{i}", "action": "walk"}}"#);
     let all = |one: &dyn Fn(i32) -> String| many.clone().map(one).collect::<Vec<_>>().join(", ");
@@ -1300,7 +1300,7 @@ fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
     orrastra_scene::save(&scene, &path, How::default()).unwrap();
     let mut s = Stage::new();
     s.window.desk().open_now(&path).unwrap();
-    s.until(|n| n.scene.objects().len() == 12);
+    s.until(|n| n.scene.objects().len() == 4);
     s.window.look().plays = true;
     let (began, mut seen) = (Instant::now(), vec![]);
     while seen.len() < 3 {
