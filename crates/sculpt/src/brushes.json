@@ -1,0 +1,19 @@
+[
+{"name": "Draw", "does": "draw"},
+{"name": "Clay", "does": "clay", "falloff": "sphere", "strength": 0.6, "height": 0.2, "auto_smooth": 0.15},
+{"name": "Grab", "does": "grab", "strength": 1.0, "pressure_strength": false, "detail": 12.0},
+{"name": "Smooth", "does": "smooth", "strength": 0.5},
+{"name": "Flatten", "does": "flatten", "strength": 0.6},
+{"name": "Crease", "does": "crease", "falloff": "sharp", "height": 0.25, "pinch": 0.5, "detail": 14.0},
+{"name": "Pinch", "does": "pinch", "strength": 0.5},
+{"name": "Trim", "does": "scrape", "falloff": "constant", "strength": 1.0, "keep_plane": true, "detail": 14.0},
+{"name": "Inflate", "does": "inflate"},
+{"name": "Clay Strips", "does": "clay", "roundness": 0.2, "turns": "stroke", "hardness": 0.5, "strength": 0.6, "auto_smooth": 0.15, "detail": 14.0},
+{"name": "Draw Sharp", "does": "draw", "falloff": "sharp", "detail": 14.0},
+{"name": "Fill", "does": "fill", "strength": 0.6},
+{"name": "Scrape", "does": "scrape", "strength": 0.6},
+{"name": "Nudge", "does": "nudge", "strength": 0.5},
+{"name": "Snake Hook", "does": "snake_hook", "strength": 1.0},
+{"name": "Twist", "does": "twist", "strength": 0.5},
+{"name": "Erase", "does": "erase", "strength": 0.5}
+]

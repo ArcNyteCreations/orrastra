@@ -277,7 +277,10 @@ impl Finals {
     pub fn add(&self, one: &Final, scene: &Scene) -> Result<()> {
         let folder = self.folder_of(&one.id);
         fs::create_dir_all(&folder)?;
-        write_whole(&folder.join(SCENE), &mut scene.write().as_bytes())?;
+        write_whole(
+            &folder.join(SCENE),
+            &mut orrastra_nodes::with_tiles(scene).write().as_bytes(),
+        )?;
         let path = |path: &Option<PathBuf>| path.as_deref().map_or(Value::Null, text);
         let all = vec![
             ("title", one.title.as_ref().into()),

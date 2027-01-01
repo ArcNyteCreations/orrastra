@@ -2910,7 +2910,9 @@ dependencies = [
  "orrastra-geometry",
  "orrastra-jobs",
  "orrastra-scene",
+ "orrastra-sculpt",
  "orrastra-store",
+ "orrastra-strokes",
  "png",
  "robust",
  "tempfile",
@@ -2969,6 +2971,19 @@ dependencies = [
  "orrastra-store",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "orrastra-sculpt"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "orrastra-field",
+ "orrastra-jobs",
+ "orrastra-scene",
+ "orrastra-store",
+ "orrastra-strokes",
+ "zstd",
 ]
 
 [[package]]

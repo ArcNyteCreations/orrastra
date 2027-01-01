@@ -18,12 +18,14 @@ orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
 orrastra-scene = { path = "../scene" }
+orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }
 png = "0.18"
 robust = "1.2"
 wuff = "0.2" # packed fonts
 
 [dev-dependencies]
+orrastra-strokes = { path = "../strokes" }
 tempfile = "3"
 
 [lints]
