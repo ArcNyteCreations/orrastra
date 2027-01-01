@@ -363,6 +363,7 @@ impl Inside {
                 None,
             ) {
                 (self.strips.shut, self.strips.at_mouse) = (Some(self.now.version), None);
+                self.strips.mine = None;
                 ui.shut();
             }
         }

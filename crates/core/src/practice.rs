@@ -221,6 +221,129 @@ pub fn hall() -> Scene {
     h.scene
 }
 
+/// A made-up block with a round tower and a rounded bar, 400 mm long, with so many cuts of all kinds on it, at most 50, as someone making a
+/// panel might have them. `crowded`: half of them into each other on a spot as big as a palm.
+pub fn panel(cuts: usize, crowded: bool) -> Scene {
+    let mut h = Hall {
+        scene: Scene::new(),
+        many: 0,
+    };
+    let mut made = h.node(
+        "field_box",
+        &[("size", [0.4, 0.26, 0.08].into()), ("corner_radius", 0.004.into())],
+        0.0,
+    );
+    let tower = [
+        ("radius", 0.062.into()),
+        ("height", 0.105.into()),
+        ("center", [0.11, 0.0, 0.0525].into()),
+    ];
+    let bar = [
+        ("size", [0.05, 0.18, 0.044].into()),
+        ("corner_radius", 0.012.into()),
+        ("center", [-0.205, 0.0, 0.0].into()),
+    ];
+    for (id, settings) in [("field_cylinder", &tower), ("field_box", &bar)] {
+        let b = h.node(id, settings, 0.0);
+        let seam = [
+            ("mode", "union".into()),
+            ("seam", "round".into()),
+            ("radius", 0.006.into()),
+        ];
+        let joined = h.node("field_boolean", &seam, 1.0);
+        h.wire(&made, &joined, "a");
+        h.wire(&b, &joined, "b");
+        made = joined;
+    }
+    for i in 0..cuts.min(50) {
+        let cut = if crowded && i >= 25 {
+            crowded_cut(i - 25)
+        } else {
+            panel_cut(i)
+        };
+        let next = h.node("cut", &cut, 2.0 + i as f64);
+        h.wire(&made, &next, "field");
+        made = next;
+    }
+    h.object("Panel", &made, [0.0; 3], [0.0; 3]);
+    h.scene
+}
+
+type Cut = Vec<(&'static str, Value)>;
+
+/// Its center, size and depth are in millimeters. `more` counts over what is usual.
+fn cut(shape: &str, center: V3, size: [f64; 2], depth: f64, more: Cut) -> Cut {
+    let m = |x: f64| x * 0.001;
+    let mut all = vec![
+        ("shape", shape.into()),
+        ("center", center.map(m).into()),
+        ("size", size.map(m).into()),
+        ("depth", m(depth).into()),
+        ("corner", if shape == "box" { 0.003 } else { 0.0 }.into()),
+        ("bevel", 0.0008.into()),
+        ("bevel_style", "flat".into()),
+    ];
+    all.extend(more);
+    all
+}
+
+fn panel_cut(i: usize) -> Cut {
+    match i {
+        0 => return cut("box", [-95.0, 0.0, 40.0], [150.0, 190.0], 6.0, vec![]),
+        1 => {
+            return cut(
+                "box",
+                [0.0, 0.0, 40.0],
+                [380.0, 240.0],
+                3.0,
+                vec![("band", 0.0015.into())],
+            );
+        }
+        2 => return cut("circle", [110.0, 0.0, 105.0], [90.0; 2], 30.0, vec![]),
+        3 => {
+            let front = ("rotation", [90.0, 0.0, 0.0].into());
+            return cut("box", [-60.0, -130.0, 0.0], [120.0, 48.0], 18.0, vec![front]);
+        }
+        _ => {}
+    }
+    let n = i - 4;
+    let at = [-156.0 + 17.4 * (n % 8) as f64, -77.0 + 30.0 * (n / 8) as f64, 34.0];
+    let size = 10.0 + (n * 7 % 5) as f64;
+    match n % 5 {
+        0 => cut("circle", at, [size; 2], 12.0, vec![]),
+        1 => cut("ngon", at, [size; 2], 8.0, vec![]),
+        2 => cut("box", at, [size, size + 10.0], 1.5, vec![("band", 0.001.into())]),
+        3 => cut("box", at, [size, size + 8.0], 5.0, vec![("mode", "add".into())]),
+        _ => cut(
+            "box",
+            at,
+            [size, size + 6.0],
+            9.0,
+            vec![("turn", 30.0.into()), ("floor", 0.0015.into())],
+        ),
+    }
+}
+
+fn crowded_cut(i: usize) -> Cut {
+    let k = i as f64;
+    let [x, y] = [k * 0.755 % 1.0, k * 0.57 % 1.0].map(|x| 80.0 * x - 40.0);
+    let shape = ["box", "circle", "ngon"][i % 3];
+    let wide = 16.0 + 6.0 * (i % 5) as f64;
+    let high = if shape == "box" { 0.7 * wide } else { wide };
+    let more = vec![
+        ("bevel", (0.0008 + 0.0004 * (i % 4) as f64).into()),
+        ("bevel_style", if i.is_multiple_of(2) { "flat" } else { "round" }.into()),
+        ("turn", (25.0 * k % 90.0).into()),
+    ];
+    cut(
+        shape,
+        [x - 95.0, y, 40.0],
+        [wide, high],
+        8.0 + 2.0 * (i % 7) as f64,
+        more,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
