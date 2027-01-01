@@ -542,6 +542,7 @@ impl Window {
                 look: Look {
                     tools: layout.tools,
                     navigation: Navigation::of(&desk.preferences()),
+                    sculpts: orrastra_core::Sculpts::read(&desk.preferences()),
                     ..Look::default()
                 },
                 window: 0,

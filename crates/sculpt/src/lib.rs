@@ -4,6 +4,7 @@
 //!
 //! [`Sculpting`] is one stroke while it is laid, [`play`] a whole one. The same stroke on the same shape leaves the same.
 
+mod apart;
 mod below;
 mod blocks;
 mod clay;

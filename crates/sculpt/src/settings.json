@@ -8,9 +8,10 @@
 "plane_tilt": {"label": "Plane Tilt", "unit": "°", "min": -60.0, "max": 60.0, "soft_min": 0.0, "soft_max": 45.0, "step": 1.0, "decimals": 1, "help": "The plane that the brush levels to rises along the stroke, as under a thumb that pushes clay on", "default": 0.0},
 "ridge": {"label": "Ridge Angle", "unit": "°", "min": 1.0, "max": 179.0, "soft_min": 30.0, "soft_max": 170.0, "step": 1.0, "decimals": 1, "help": "How far apart the two planes of Multiplane Scrape lie", "default": 60.0},
 "wall": {"label": "Wall", "unit": "m", "min": 0.0, "max": 1000.0, "soft_min": 0.0, "soft_max": 0.1, "step": 0.001, "decimals": 4, "help": "Thickness makes walls so thick that are thinner", "default": 0.005},
-"solid": {"label": "Solid", "choices": ["sphere", "cube"], "help": "What Boolean adds, or cuts when it is turned round", "default": "sphere"},
+"solid": {"label": "Solid", "choices": ["sphere", "cube", "claws", "blade", "mace", "knuckles", "branch"], "help": "What Boolean adds, or cuts when it is turned round. The tools cut, and add when they are turned round", "default": "sphere"},
 "seam": {"label": "Seam", "min": 0.0, "max": 0.25, "soft_min": 0.0, "soft_max": 0.25, "step": 0.01, "decimals": 3, "help": "How softly Boolean goes over into what is there, as a part of the radius", "default": 0.1},
 "grain": {"label": "Grain", "choices": ["none", "noise", "pores", "scales", "ridges"], "help": "A pattern in space that the brush is weakened by", "default": "none"},
 "grain_size": {"label": "Grain Size", "min": 0.001, "max": 10.0, "soft_min": 0.05, "soft_max": 1.0, "step": 0.01, "decimals": 3, "help": "How large the pattern is, and the bumps of Randomize, as a part of the radius", "default": 0.25},
-"cavity": {"label": "Cavity", "min": -1.0, "max": 1.0, "soft_min": -1.0, "soft_max": 1.0, "step": 0.01, "decimals": 2, "help": "Above 0 the brush works in hollows, below 0 on ridges", "default": 0.0}
+"cavity": {"label": "Cavity", "min": -1.0, "max": 1.0, "soft_min": -1.0, "soft_max": 1.0, "step": 0.01, "decimals": 2, "help": "Above 0 the brush works in hollows, below 0 on ridges", "default": 0.0},
+"connected": {"label": "Connected Only", "toggle": true, "help": "A brush that pulls or turns leaves alone what is near but not one with what it has hold of, such as the other lip", "default": false}
 }

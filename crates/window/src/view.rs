@@ -145,7 +145,7 @@ impl Inside {
                 self.drops(ui, *area);
             });
         }
-        self.read_rulers(parts);
+        self.read_rulers(ui, parts);
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
             // a menu or a button of this picture can have split the panel anew: the numbers are other views then, or none.
             // Each place still gets its picture, of the view the person is in, and the next picture has them all right.
