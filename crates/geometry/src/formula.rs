@@ -460,6 +460,42 @@ impl Formula {
         steps(all).iter().filter_map(read).collect()
     }
 
+    /// Whether it is what the first of these attributes says, longer or shorter, and how much so isn't told by any of them. Then it turns as
+    /// they do.
+    pub fn goes_along(&self, ways: &[&str]) -> bool {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Goes {
+            Along,
+            /// It doesn't look at them.
+            Apart,
+            Else,
+        }
+        let all = steps(std::slice::from_ref(self));
+        let mut known: std::collections::HashMap<*const Term, Goes> = Default::default();
+        for f in &all {
+            let of = |f: &Formula| known[&Arc::as_ptr(&f.term)];
+            let goes = match &f.term.step {
+                Step::Attribute(name, _) if ways.first() == Some(&&**name) => Goes::Along,
+                Step::Attribute(name, _) if ways.contains(&&**name) => Goes::Else,
+                step => match (step, step.parts().into_iter().map(of).collect::<Vec<_>>()[..].as_ref()) {
+                    (_, all) if all.iter().all(|goes| *goes == Goes::Apart) => Goes::Apart,
+                    (Step::One(Math::Negate, _), [Goes::Along]) => Goes::Along,
+                    (Step::Two(MathTwo::Add | MathTwo::Subtract, ..), [Goes::Along, Goes::Along]) => Goes::Along,
+                    (Step::Two(MathTwo::Multiply | MathTwo::Divide, _, by), [Goes::Along, Goes::Apart])
+                        if by.size() == 1 =>
+                    {
+                        Goes::Along
+                    }
+                    (Step::Two(MathTwo::Multiply, by, _), [Goes::Apart, Goes::Along]) if by.size() == 1 => Goes::Along,
+                    (Step::Choose(..), [Goes::Apart, Goes::Along, Goes::Along]) => Goes::Along,
+                    _ => Goes::Else,
+                },
+            };
+            known.insert(Arc::as_ptr(&f.term), goes);
+        }
+        known[&Arc::as_ptr(&self.term)] == Goes::Along
+    }
+
     /// Fails when it can't be worked out, or has become too long to work with.
     pub fn check(&self) -> Result<()> {
         if let Some(why) = &self.term.wrong {

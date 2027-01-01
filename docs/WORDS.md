@@ -60,6 +60,7 @@ wrong way costs a reader more than no name at all.
 | cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
 | band | A cut only along its outline, so wide | |
+| pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
 | piece | What a cut took out, as an object of its own | |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
@@ -284,6 +285,7 @@ wrong way costs a reader more than no name at all.
 | `field::Gauge`, `Probe` | A shape made ready for questions, shared; what one thread asks it with. `Owner` is whose surface is the nearest |
 | `field::Mesher`, `Meshed`, `Crossing` | Makes a mesh of a shape's surface, piece by piece; the mesh; a cell that the surface goes through |
 | `field::Tiles` | Distances near a surface that no formula describes: what a filter made or a brush left |
+| `view::laid::Laid`, `Within::Laid` | Smooth surfaces laid out: their distances in tiles, which stand for their steps in a plain view (`paint::Laid` is a stroke) |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `core::ai::Ai`, `Agent`, `Call`, `Level` | What AI programs can do and did; one program; one script it ran; how much it may do |
 | `core::ai::Question` | What only the person can allow, waiting on the screen |

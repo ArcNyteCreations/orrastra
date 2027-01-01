@@ -44,6 +44,11 @@ impl Form {
             // a script can pick something else while the name is being typed
             values.set("objects", Value::Text(object.clone()));
         }
+        if command.id == "change_copies" {
+            for (name, value) in orrastra_core::copies_now(now).iter() {
+                values.set(name, value.clone());
+            }
+        }
         let saved = command.inputs.iter().any(|i| *i.id == *"name")
             && matches!(command.id, "select_saved" | "rename_selection" | "delete_selection");
         let names: Vec<Name> = if saved {

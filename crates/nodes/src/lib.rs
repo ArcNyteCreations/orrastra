@@ -19,6 +19,7 @@ mod linked;
 mod loose;
 mod materials;
 mod measure;
+mod models;
 mod moves;
 mod paint;
 mod plan;
@@ -58,6 +59,7 @@ pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use shapes::extrude::face_room;
 pub use shapes::move_faces::can_move;
 pub use shapes::outline::drawn_names;
+pub use shapes::pattern::ROW;
 pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
@@ -142,6 +144,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         materials::CODES,
         materials::MORE[0],
         materials::MORE[1],
+        models::CODES,
         moves::CODES,
         paint::CODES,
         shapes::CODES,

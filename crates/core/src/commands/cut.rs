@@ -365,7 +365,7 @@ fn piece_of_cut(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// An object that shows this step, or one further on.
-fn shown(scene: &Scene, node: Name) -> Option<Name> {
+pub(super) fn shown(scene: &Scene, node: Name) -> Option<Name> {
     let mut all = vec![node];
     let mut at = 0;
     while let Some(node) = all.get(at).cloned() {
@@ -434,6 +434,30 @@ fn outline(args: &Args) -> Result<Outline> {
     })
 }
 
+/// How many meters of the world one of an object is, the same every way.
+pub(super) fn even_size(edit: &Edit, object: &Name) -> Result<f64> {
+    let turn = edit.world(object).turn;
+    let long = lengths(&turn);
+    let size = long[0];
+    let label = edit.label(object);
+    ensure!(
+        size > 1e-9,
+        "The scale of {label} is zero, so nothing can be drawn on it"
+    );
+    let square = {
+        let across = |a: usize, b: usize| turn.iter().map(|row| row[a] * row[b]).sum::<f64>().abs();
+        let even = long.iter().all(|x| (x / size - 1.0).abs() < 1e-6);
+        even && [(0, 1), (0, 2), (1, 2)]
+            .iter()
+            .all(|(a, b)| across(*a, *b) < 1e-6 * size * size)
+    };
+    ensure!(
+        square,
+        "{label} is scaled unevenly, which would press the cut out of shape. Use Apply > Scale first"
+    );
+    Ok(size)
+}
+
 /// What the step in this object says: the same in its own space.
 fn settings(
     edit: &Edit,
@@ -444,24 +468,7 @@ fn settings(
     on: Option<&Anchor>,
 ) -> Result<Map> {
     let world = edit.world(object);
-    let long = lengths(&world.turn);
-    let size = long[0];
-    let label = edit.label(object);
-    ensure!(
-        size > 1e-9,
-        "The scale of {label} is zero, so nothing can be drawn on it"
-    );
-    let square = {
-        let across = |a: usize, b: usize| world.turn.iter().map(|row| row[a] * row[b]).sum::<f64>().abs();
-        let even = long.iter().all(|x| (x / size - 1.0).abs() < 1e-6);
-        even && [(0, 1), (0, 2), (1, 2)]
-            .iter()
-            .all(|(a, b)| across(*a, *b) < 1e-6 * size * size)
-    };
-    ensure!(
-        square,
-        "{label} is scaled unevenly, which would press the cut out of shape. Use Apply > Scale first"
-    );
+    let size = even_size(edit, object)?;
     // its own axes, each of length 1
     let own: Turn = world.turn.map(|row| row.map(|x| x / size));
     let back = flipped(&own);
