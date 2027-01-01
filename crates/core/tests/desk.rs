@@ -768,6 +768,16 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("duplicate_steps", nodes(&[LEAN])),
         ("copy_steps", with(nodes(&[LEAN]), &[("objects", "Other Plate".into())])),
         ("delete_steps", nodes(&[LIFT])),
+        (
+            "add_step",
+            args([("type", "cut".into()), ("object", "Plate".into()), ("new", HOOK.into())]),
+        ),
+        ("attach_step", {
+            let top = format!(
+                r#"[{{"object": "Plate", "kind": "face", "of": [{{"shape": "{PLATE_BOX}", "face": "+z"}}], "rest": [0, 0, 0.5], "at": [0, 0, 0.5], "out": [0, 0, 1]}}]"#
+            );
+            args([("node", HOOK.into()), ("on", Value::read(&top).unwrap())])
+        }),
         ("add_paint_layer", args([("new", LOW.into())])),
         ("add_paint_layer", args([("new", HIGH.into())])),
         (
@@ -807,6 +817,7 @@ const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
+const HOOK: &str = "~000000000000000000000e0000";
 const TIED: &str = "~000000000000000000000c0001";
 const LOW: &str = "~000000000000000000000f0000";
 const HIGH: &str = "~00000000000000000000100000";

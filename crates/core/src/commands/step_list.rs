@@ -5,14 +5,14 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_nodes::footing;
-use orrastra_scene::{Name, Node, Scene, V3, Value, Wire};
+use orrastra_nodes::{Anchor, Followed, footing};
+use orrastra_scene::{Name, Node, Rotation, Scene, Setting, Turn, V3, Value, Wire, kind, neat, turned};
 
 use super::groups::{first_output, put_in};
 use super::patterns::repeated;
 use super::steps::{in_words, name_apart, put_on};
 use super::{Args, Command, Run, maybe, new, nodes, plain, text};
-use crate::steps::{Steps, each_face, main_wire};
+use crate::steps::{Steps, each_face, lost_parts, main_wire};
 use crate::{Edit, State, graph};
 
 const PICKED: fn(&State) -> Option<&'static str> = |s| s.nodes.is_empty().then_some("No step is picked");
@@ -85,6 +85,33 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "reattach lost face edge hangs on move cut",
+            inputs: vec![
+                maybe(text("node", "Step", "The step; the picked one when left out")),
+                maybe(Setting {
+                    name: "On".into(),
+                    help: "The face or edge it is to hang on; what is picked with the Shape tool when left out".into(),
+                    ..kind("cut")
+                        .and_then(|k| k.setting("on"))
+                        .expect("a cut has one")
+                        .clone()
+                }),
+            ],
+            refuses: |s| match (s.nodes.is_empty(), s.parts.is_empty()) {
+                (true, _) => Some("No step is picked"),
+                (_, true) => Some("Pick a face with the Shape tool first"),
+                _ => None,
+            },
+            long: true,
+            ..plain(
+                "attach_step",
+                "Attach Again",
+                ("Steps", 2),
+                "Hang a step on the face or edge that is picked, in place of one that is gone. A cut moves onto that face",
+                Run::Change(attach),
+            )
+        },
+        Command {
             words: "remove erase modifier operation cut",
             inputs: vec![nodes(), object()],
             refuses: PICKED,
@@ -98,6 +125,105 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
     ]
+}
+
+/// Hangs a step on what is picked.
+fn attach(edit: &mut Edit, args: &Args) -> Result<()> {
+    let step = args.given("node")?.and_then(|n| n.first().cloned());
+    let step = step.or_else(|| edit.state.nodes.last().cloned());
+    let step = step.ok_or_else(|| anyhow!("No step is picked"))?;
+    let scene = edit.state.scene.clone();
+    let title = scene.title(&step);
+    let given = args.0.get("on").and_then(Value::list).filter(|all| !all.is_empty());
+    let picked: Vec<Anchor> = match given {
+        Some(all) => all.iter().map(Anchor::read).collect::<Result<_>>()?,
+        None => edit.state.parts.to_vec(),
+    };
+    let before = main_wire(&scene, &step).ok_or_else(|| anyhow!("{title} hangs on nothing"))?;
+    let on = footing(&scene, &before.from, edit.time());
+    // what is picked has to be there before this step is done
+    let there = |kind: &str| -> Vec<Anchor> {
+        let of_kind = picked.iter().filter(|p| p.kind() == kind);
+        let there = of_kind.filter(|p| Followed::of(p, false, &on).is_some());
+        there
+            .map(|p| Anchor {
+                object: None,
+                ..p.clone()
+            })
+            .collect()
+    };
+    let node = scene.nodes().get(&step).ok_or_else(|| anyhow!("{title} is no step"))?;
+    let mut new = Node::clone(node);
+    let lost = lost_parts(&scene, &step, edit.time());
+    if !lost.is_empty() && lost.iter().all(|(setting, _)| *setting == "up_to") {
+        // it is where it was, and only what it goes up to is gone
+        let face = there("face").pop();
+        let face = face
+            .ok_or_else(|| anyhow!("Pick the face that {title} is to go up to, one that is there before it is done"))?;
+        new.set("up_to", Value::List([face.write()].into()));
+    } else if node.setting("on").is_some() {
+        let face = there("face").pop();
+        let face = face.ok_or_else(|| anyhow!("Pick a face that is there before {title} is done"))?;
+        let out = face.out.ok_or_else(|| anyhow!("That face has no way out of it"))?;
+        // onto the face, by the shortest way, and turned to look out of it
+        let was = node.setting("center").and_then(Value::numbers::<3>).unwrap_or_default();
+        let off: f64 = (0..3).map(|i| (face.at[i] - was[i]) * out[i]).sum();
+        new.set(
+            "center",
+            std::array::from_fn::<f64, 3, _>(|i| neat(was[i] + off * out[i])).into(),
+        );
+        let turn = node
+            .setting("rotation")
+            .and_then(Value::numbers::<3>)
+            .unwrap_or_default();
+        new.set("rotation", Rotation::of(&facing(&turned(turn), out)).into());
+        new.set("on", Value::List([face.write()].into()));
+        new.set("stays", false.into());
+    } else {
+        ensure!(!lost.is_empty(), "Nothing {title} hangs on is gone");
+        for setting in ["faces", "edges"] {
+            let gone: Vec<&Anchor> = lost.iter().filter(|(s, _)| *s == setting).map(|(_, a)| a).collect();
+            if gone.is_empty() {
+                continue;
+            }
+            let kind = if setting == "faces" { "face" } else { "edge" };
+            let fresh = there(kind);
+            ensure!(
+                !fresh.is_empty(),
+                "Pick the {kind} that {title} is to have, one that is there before it is done"
+            );
+            let old = node.setting(setting).and_then(Value::list).unwrap_or_default();
+            let stays = |v: &&Value| Anchor::read(v).is_ok_and(|a| !gone.contains(&&a));
+            let all = old.iter().filter(stays).cloned().chain(fresh.iter().map(Anchor::write));
+            new.set(setting, Value::List(all.collect()));
+        }
+    }
+    edit.put_node(&step, new);
+    edit.state.nodes = [step].into();
+    Ok(())
+}
+
+/// The same axes, turned the shortest way so that Z looks along `out`.
+fn facing(axes: &Turn, out: V3) -> Turn {
+    let column = |i: usize| -> V3 { std::array::from_fn(|k| axes[k][i]) };
+    let unit = |v: V3| {
+        let long = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        v.map(|x| if long > 0.0 { x / long } else { 0.0 })
+    };
+    let z = unit(out);
+    // the X it had, laid flat on the face; when that looks along the way out, its Y does
+    let flat = |v: V3| {
+        let along: f64 = (0..3).map(|i| v[i] * z[i]).sum();
+        let left: V3 = std::array::from_fn(|i| v[i] - along * z[i]);
+        (left.iter().map(|x| x * x).sum::<f64>() > 1e-6).then(|| unit(left))
+    };
+    let x = flat(column(0)).or_else(|| flat(column(1))).unwrap_or([1.0, 0.0, 0.0]);
+    let y = [
+        z[1] * x[2] - z[2] * x[1],
+        z[2] * x[0] - z[0] * x[2],
+        z[0] * x[1] - z[1] * x[0],
+    ];
+    std::array::from_fn(|k| [x[k], y[k], z[k]])
 }
 
 /// The last node of the shape that has these steps, and all steps of it: of the object that is named, else of the active one, else of one
@@ -587,7 +713,8 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut seen: HashSet<Name> = [last.clone()].into();
     let to = args.objects(&edit.state)?;
     let (mut done, mut left): (Vec<Name>, Vec<String>) = (vec![], vec![]);
-    let (mut hangs, mut stands, mut nothing) = (String::new(), String::new(), String::new());
+    let (mut hangs, mut stands) = (String::new(), String::new());
+    let mut missed: Vec<String> = vec![];
     for object in &to {
         let shape = edit.object(object)?.node().cloned();
         let Some(shape) = shape else {
@@ -626,13 +753,20 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
             stands = format!(". {stays} has no place that could be moved along with the origin");
         }
         if new.iter().all(|step| idle(edit, step)) {
-            let (label, it) = (edit.label(object), if new.len() == 1 { "it" } else { "they" });
-            let s = if new.len() == 1 { "s" } else { "" };
-            nothing += &format!(". On {label} {it} cut{s} nothing");
+            missed.push(edit.label(object).to_string());
         }
         done.push(edit.label(object));
     }
-    let mut also = nothing + &hangs + &stands;
+    let mut also = String::new();
+    if let Some(first) = missed.first() {
+        let (it, s) = if nodes.len() == 1 { ("it", "s") } else { ("they", "") };
+        let more = match missed.len() - 1 {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        also = format!(". On {first}{more} {it} cut{s} nothing");
+    }
+    also += &(hangs + &stands);
     match (done.len(), left.first()) {
         (0, Some(why)) => bail!("{first} fits none of them. {why}"),
         (0, None) => bail!("Pick another object that is to get {first} too"),
