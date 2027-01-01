@@ -209,6 +209,7 @@ pub(super) fn spline(call: &Call) -> Result<Vec<Data>> {
         _ => Profile::Round(call.number("radius")),
     };
     let sweep = Sweep {
+        middles: vec![],
         stops: stops.collect(),
         profile,
         flat: call.word("caps") == "flat",
@@ -257,6 +258,7 @@ pub(super) fn tube(call: &Call) -> Result<Vec<Data>> {
             tilt: 0.0,
         });
         let sweep = Sweep {
+            middles: vec![],
             stops: stops.collect(),
             profile: Profile::Round(radius),
             flat: false,

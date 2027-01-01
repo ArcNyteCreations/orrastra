@@ -470,3 +470,50 @@ fn a_face_tilts_with_the_hand() {
         assert!(off == 0, "{off} of {} are not the same", after.len());
     }
 }
+
+/// A box becomes a free shape by it, with a hole that stands in one of the pieces.
+#[test]
+fn loops_slide_with_the_hand() {
+    let _alone = alone();
+    let mut s = plate();
+    let mut camera = Camera::new(&s);
+    let desk = s.window.desk().clone();
+    let (cube, node) = {
+        let now = s.now();
+        let mut all = now.scene.nodes().iter();
+        let node = all.find(|(_, n)| &*n.kind == "field_box").unwrap().0.clone();
+        (now.scene.objects().iter().next().unwrap().0.clone(), node)
+    };
+    let edge = format!(
+        r#"[{{"object": "{cube}", "kind": "edge", "of": [{{"shape": "{node}", "face": "+z"}}, {{"shape": "{node}", "face": "-y"}}],
+        "rest": [0, -0.5, 0.5], "at": [0, -0.5, 0.5]}}]"#
+    );
+    let edge = Value::read(&edge).unwrap();
+    s.until(|_| true);
+    let first = s.step(vec![]);
+    hole(&mut camera, &first, &s);
+    s.go([5.0, 5.0]);
+    s.press();
+    let (mut ahead, began, mut i) = (0, Instant::now(), 0);
+    while ahead < 20 {
+        assert!(
+            began.elapsed().as_secs() < 20,
+            "only {ahead} of {i} moves were seen at once"
+        );
+        i += 1;
+        let args = [
+            ("parts".into(), edge.clone()),
+            ("slide".into(), (0.01 * f64::from(i % 20)).into()),
+        ];
+        desk.ask(Ask {
+            id: "loop_cut".into(),
+            args: args.into_iter().collect(),
+            drag: Some(9),
+        });
+        let picture = s.step(vec![]);
+        ahead += i32::from(picture.shown().unwrap().parts.ahead == Some(desk.asked()));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.release();
+    s.until(|n| n.scene.nodes_typed("cage").count() == 1);
+}

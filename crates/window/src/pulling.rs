@@ -34,7 +34,7 @@ fn cross(a: V3, b: V3) -> V3 {
 }
 
 /// Square axes, by columns: the third this way, the first as near to `along` as it can be.
-fn square(z: V3, along: V3) -> Option<Turn> {
+pub(crate) fn square(z: V3, along: V3) -> Option<Turn> {
     let off = dot(along, z);
     let x = unit(std::array::from_fn(|i| along[i] - off * z[i]))?;
     Some(flipped(&[x, cross(z, x), z]))
@@ -279,12 +279,25 @@ impl Inside {
         }
     }
 
-    /// Where a free shape goes through itself: on what is picked, and on what the hand has.
+    /// Where a free shape goes through itself, and where its faces in one plane meet: on what is picked, and on what the hand has.
     pub(crate) fn crossing_marks(&self, ui: &mut Ui, view: Rect, camera: &Camera, parts: &Parts) {
         let held = self.drag.as_ref().map(|run| &run.held);
         for part in parts.all.iter() {
             if !self.is_picked.contains(&part.object) && !held.is_some_and(|held| held.contains(&part.object)) {
                 continue;
+            }
+            let back = flipped(&part.back.turn);
+            for (ends, out) in part.shape.partings() {
+                let ends = ends.map(|p| part.place.point(p));
+                let to: V3 = match camera.flat {
+                    true => camera.axes()[2],
+                    false => std::array::from_fn(|i| camera.eye()[i] - ends[0][i]),
+                };
+                if dot(way(&back, out), to) > 0.0
+                    && let Some([a, b]) = line_on_screen(camera, view, ends)
+                {
+                    ui.line(a, b, 1.0, t::APP.thin(0.8));
+                }
             }
             for ends in part.shape.crossings() {
                 if let Some([a, b]) = line_on_screen(camera, view, ends.map(|p| part.place.point(p))) {

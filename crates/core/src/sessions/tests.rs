@@ -269,7 +269,11 @@ fn the_end_of_a_journal_that_never_came_costs_only_itself() {
         assert!(desk.flush(LONGEST));
         let _ = fs::remove_dir_all(&folder);
         // on a slow machine one can come even so: then once more
-        if try_copy(&session, &folder).is_ok() && copies == numbered(&folder, "copy-") {
+        let both = |all: &[u64]| all.contains(&first) && all.contains(&(first + 1));
+        if try_copy(&session, &folder).is_ok()
+            && copies == numbered(&folder, "copy-")
+            && both(&numbered(&folder, "journal-"))
+        {
             break first;
         }
     };

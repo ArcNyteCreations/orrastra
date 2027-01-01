@@ -634,7 +634,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut, the weight and the export, and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
 
-**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Left:** loop cut, knife, bridge, fill, merge, extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut, by hand and in scripts. **Left:** knife, bridge, fill, merge, extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
 
 ### 8. Origins, copies, order among objects
 

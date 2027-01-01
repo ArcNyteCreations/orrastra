@@ -791,6 +791,7 @@ impl Inside {
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
         let picking = picking
+            .or_else(|| self.loops_say())
             .or_else(|| self.mirror_says())
             .or_else(|| self.measures_says())
             .or_else(|| self.places_says())

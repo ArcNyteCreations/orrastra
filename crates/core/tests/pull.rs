@@ -1060,7 +1060,7 @@ fn what_gives_no_corner_says_why() {
         let edge = all.iter().find(|r| r.handle.kind == HandleKind::Edge).unwrap();
         let before = bench.edit.state.scene.write();
         let why = bench.pull_with(&[edge], vec![("by", [0.1; 3].into()), ALONE]);
-        assert!(why.unwrap_err().to_string().contains("alone"));
+        assert!(why.unwrap_err().to_string().contains("free shape"));
         assert_eq!(bench.edit.state.scene.write(), before);
     }
 }
@@ -1184,6 +1184,81 @@ fn a_cut_stays_open_when_its_face_folds() {
             let met = probe.crossings([x, y, 2.0], [0.0, 0.0, -1.0], 4.0, 1e-6);
             assert!(met.len() == 2 && 2.0 - met[0] < 0.4, "{up}: {met:?} at {x} {y}");
         }
+    }
+}
+
+/// Loops change nothing of the form. What hung on a face hangs on the piece of it that it lies on, and goes along with that.
+#[test]
+fn a_loop_cut_keeps_the_form_and_what_hangs_on_it() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let base = bench.step();
+    let all = handles(&bench.shape(), 5);
+    let named = |all: &[Reached], sides: &[&str]| -> Reached {
+        let is = |r: &&Reached| {
+            r.handle.of.len() == sides.len() && r.handle.of.iter().all(|f| sides.contains(&f.side.as_str()))
+        };
+        all.iter().find(is).unwrap_or_else(|| panic!("no {sides:?}")).clone()
+    };
+    let place = bench.place();
+    let object = bench.object.clone();
+    let anchor = |r: &Reached| Anchor {
+        object: Some(object.clone()),
+        handle: r.handle.clone(),
+        on: r.on,
+        rest: r.rest,
+        at: r.at,
+        axes: Some(r.axes),
+        out: (r.out.len() == 1).then(|| r.out[0]),
+    };
+    let (top, edge) = (named(&all, &["+z"]), named(&all, &["+y", "+z"]));
+    for x in [-0.3, 0.3] {
+        let mut on = anchor(&top);
+        on.rest = [x, 0.0, 0.2];
+        on.at = [x, 0.0, 0.2];
+        let cut = [
+            ("objects", Value::List([Value::Text(object.clone())].into())),
+            ("location", place.point([x, 0.0, 0.2]).into()),
+            ("rotation", orrastra_scene::Rotation::of(&place.turn).into()),
+            ("on", Value::List([on.write()].into())),
+            ("size", [0.1, 0.1].into()),
+            ("depth", 0.05.into()),
+            ("bevel", 0.0.into()),
+        ];
+        go(&mut bench.edit, "draw_cut", cut);
+    }
+    let edges = Value::List([anchor(&edge).write()].into());
+    go(
+        &mut bench.edit,
+        "bevel",
+        [("parts", edges.clone()), ("size", 0.03.into())],
+    );
+    let was = bench.shape();
+    let cut = [("parts", edges), ("cuts", 2i64.into()), ("slide", 0.1.into())];
+    go(&mut bench.edit, "loop_cut", cut);
+    assert_eq!(&*bench.edit.node(&base).unwrap().kind, "cage");
+    assert_eq!(bench.edit.state.parts.len(), 8, "the new edges are picked");
+    let (a, b) = (Gauge::new(&was), Gauge::new(&bench.shape()));
+    let (mut a, mut b) = (a.probe(), b.probe());
+    for i in 0..1000 {
+        let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 80.0 - 0.63);
+        let (x, y) = (a.value(p), b.value(p));
+        assert!((x - y).abs() < 1e-9, "at {p:?}: {x} is {y}");
+    }
+    // at 1/3 and 2/3 of a meter, and 10 cm on
+    let at: Vec<f64> = bench.edit.state.parts.iter().map(|p| p.rest[0]).collect();
+    let is_at = |x: &f64| (x + 0.5 - 1.0 / 3.0 - 0.1).abs() < 1e-6 || (x + 0.5 - 2.0 / 3.0 - 0.1).abs() < 1e-6;
+    assert!(at.iter().all(is_at), "{at:?}");
+
+    // the far piece of the top goes up, with the pocket in it
+    let twin = Twin::new(&bench.shape());
+    let far = twin.face_at([0.45, 0.2, 0.2], 1e-6).unwrap();
+    assert!(far.handle.of[0].side.starts_with("+z~"), "{:?}", far.handle);
+    bench.pull(&[&far], ("distance", 0.1.into())).unwrap();
+    let gauge = Gauge::new(&bench.shape());
+    let mut probe = gauge.probe();
+    let mut floor = |x: f64| 2.0 - probe.crossings([x, 0.01, 2.0], [0.0, 0.0, -1.0], 4.0, 1e-6)[0];
+    for (x, z) in [(-0.3, 0.15), (-0.1, 0.2), (0.3, 0.25), (0.45, 0.3)] {
+        assert!((floor(x) - z).abs() < 1e-6, "at {x} it is {} high, not {z}", floor(x));
     }
 }
 

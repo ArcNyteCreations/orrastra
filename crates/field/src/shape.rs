@@ -29,13 +29,15 @@ pub struct Shape {
     hold: OnceLock<[[f64; 3]; 2]>,
     /// The lines around faces that were asked for, see [`Shape::rims`].
     rims: Mutex<Vec<Asked>>,
+    /// The bevels that it was asked for, see [`Shape::bevels`].
+    pub(crate) bevels: Mutex<Vec<Arc<crate::handles::AskedBevels>>>,
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
     tiled: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
-type Asked = (Face, [[f64; 3]; 2], Option<Arc<Rims>>);
+type Asked = (Face, Box<[Face]>, [[f64; 3]; 2], Option<Arc<Rims>>);
 
 #[derive(Debug)]
 pub enum ShapeKind {
@@ -598,7 +600,8 @@ impl Shape {
             partly,
             whole: OnceLock::new(),
             hold: OnceLock::new(),
-            rims: Mutex::new(vec![]),
+            rims: Mutex::default(),
+            bevels: Mutex::default(),
             holds: 0,
             tiled: false,
         };
@@ -622,21 +625,24 @@ impl Shape {
 
     /// What a flat face is bounded by, see [`Twin::rims`]. None when it is gone, or isn't flat. While something is dragged that was made
     /// out of the face, the same is asked for each picture, so the last ones are kept.
-    pub fn rims(self: &Arc<Shape>, face: &Face, rest: [f64; 3], near: [f64; 3]) -> Option<Arc<Rims>> {
+    pub fn rims(self: &Arc<Shape>, face: &Face, rest: [f64; 3], near: [f64; 3], with: &[Face]) -> Option<Arc<Rims>> {
         const KEPT: usize = 32;
         let known = || self.rims.lock().unwrap_or_else(PoisonError::into_inner);
         let asked = [rest, near];
-        if let Some((.., made)) = known().iter().find(|(f, at, _)| f == face && *at == asked) {
+        if let Some((.., made)) = known()
+            .iter()
+            .find(|(f, w, at, _)| f == face && **w == *with && *at == asked)
+        {
             return made.clone();
         }
-        let made = Twin::new(self).rims(face, rest, near).ok().flatten();
+        let made = Twin::new(self).rims(face, rest, near, with).ok().flatten();
         // all of it is covered by something now
         let made = made.filter(|rims| !rims.all.is_empty()).map(Arc::new);
         let mut all = known();
         if all.len() == KEPT {
             all.remove(0);
         }
-        all.push((face.clone(), asked, made.clone()));
+        all.push((face.clone(), with.into(), asked, made.clone()));
         made
     }
 
@@ -663,14 +669,30 @@ impl Shape {
 
     /// Where the cages in it go through themselves, by lines. Those in copies and bent ones are left out.
     pub fn crossings(&self) -> Vec<[[f64; 3]; 2]> {
+        let all = self.cages().into_iter();
+        all.flat_map(|(cage, spot)| {
+            let lines = cage.crossings.iter();
+            lines.map(move |ends| ends.map(|p| spot.outside(p)))
+        })
+        .collect()
+    }
+
+    /// The edges of these that can't be seen on the surface, as the faces beside them lie in one plane, and the way out of it.
+    pub fn partings(&self) -> Vec<([[f64; 3]; 2], [f64; 3])> {
+        let all = self.cages().into_iter();
+        all.flat_map(|(cage, spot)| {
+            let lines = cage.partings();
+            lines.map(move |(ends, out)| (ends.map(|p| spot.outside(p)), spot.turn(out)))
+        })
+        .collect()
+    }
+
+    fn cages(&self) -> Vec<(&Cage, Spot)> {
         let mut all = vec![];
         let mut left = vec![(self, Spot::new([0.0; 3], [0.0; 3], 1.0))];
         while let Some((shape, spot)) = left.pop() {
             match &shape.kind {
-                ShapeKind::Cage(cage) => {
-                    let lines = cage.crossings.iter();
-                    all.extend(lines.map(|ends| ends.map(|p| spot.outside(p))));
-                }
+                ShapeKind::Cage(cage) => all.push((&**cage, spot)),
                 ShapeKind::Placed(at, of) => left.push((of, spot.then(at))),
                 ShapeKind::Joined { .. }
                 | ShapeKind::Changed {

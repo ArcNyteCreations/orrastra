@@ -9,6 +9,9 @@ type P3 = [f64; 3];
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sweep {
     pub stops: Vec<Stop>,
+    /// A place on the way from each stop to the next, half way along: the line goes through it in a part of a circle, half of one at most. None at
+    /// all: straight from stop to stop. Only a round one can bend.
+    pub middles: Vec<P3>,
     pub profile: Profile,
     /// Cut straight at both ends, square to the line. Off: a ball at each, which only a round one can have.
     pub flat: bool,
@@ -60,13 +63,113 @@ pub(crate) struct Leg {
     pub from: Stop,
     pub to: Stop,
     pub long: f64,
-    /// Along, and the two axes of the outline before the tilt.
+    /// Along, and the two axes of the outline before the tilt. Of one that bends they stand in its middle: along, away from what it bends
+    /// around, and square to both.
     pub axes: [P3; 3],
+    pub bend: Option<Bend>,
+}
+
+/// A leg that is a part of a circle, seen from its middle: X away from the middle of the circle, Y along.
+#[derive(Debug)]
+pub(crate) struct Bend {
+    pub middle: P3,
+    /// 1 through the radius of the circle. So one that hardly bends needs no large numbers.
+    pub round: f64,
+    /// Its end on the side of Y. The other one lies opposite.
+    pub end: [f64; 2],
+}
+
+impl Sweep {
+    /// Its line in straight pieces. Where it bends they turn by 2 degrees at most.
+    pub fn line(&self) -> Vec<P3> {
+        let mut all: Vec<P3> = self.stops.first().map(|stop| stop.at).into_iter().collect();
+        for (i, two) in self.stops.windows(2).enumerate() {
+            let middle = self
+                .middles
+                .get(i)
+                .filter(|_| matches!(self.profile, Profile::Round(_)));
+            if let Some((bend, [along, out, _], long)) = middle.and_then(|m| Bend::through(two[0].at, *m, two[1].at)) {
+                let turn = long * bend.round;
+                let many = (turn / 2f64.to_radians()).ceil() as usize;
+                all.extend((1..many).map(|k| {
+                    let (sin, cos) = libm::sincos(turn * (k as f64 / many as f64 - 0.5));
+                    // 1 - cos, to the last digit
+                    let back = sin * sin / (1.0 + cos);
+                    let on = add(scale(along, sin), scale(out, -back));
+                    add(bend.middle, scale(on, 1.0 / bend.round))
+                }));
+            }
+            all.push(two[1].at);
+        }
+        all
+    }
+}
+
+impl Bend {
+    /// From one place to another through a third. None when that lies on the straight line.
+    fn through(from: P3, middle: P3, to: P3) -> Option<(Bend, [P3; 3], f64)> {
+        let (chord, half) = (sub(to, from), 0.5 * long(sub(to, from)));
+        let along = scale(chord, 0.5 / half);
+        let off = sub(middle, scale(add(from, to), 0.5));
+        let out = sub(off, scale(along, dot(off, along)));
+        let high = long(out);
+        if high <= 1e-9 * half {
+            return None;
+        }
+        let out = scale(out, 1.0 / high);
+        let round = 2.0 * high / (half * half + high * high);
+        let bend = Bend {
+            middle: add(scale(add(from, to), 0.5), scale(out, high)),
+            round,
+            end: [-high, half],
+        };
+        Some((
+            bend,
+            [along, out, cross(out, along)],
+            4.0 * libm::atan2(high, half) / round,
+        ))
+    }
+
+    /// How far a place is from a round wire as thick as `radius` says at each share of the way. A flat end cuts it, another one is a ball.
+    fn wire(&self, [x, y, z]: P3, flat: [bool; 2], radius: impl Fn(f64) -> f64) -> f64 {
+        let (round, [back, half]) = (self.round, self.end);
+        let (sin, cos) = (round * half, 1.0 + round * back);
+        // past the plane that ends it on each side, and how far out on that plane
+        let past = [-y, y].map(|y| (y - half) * cos - (x - back) * sin);
+        let near = usize::from(y > 0.0);
+        if past[near] > 0.0 {
+            let out = (x - back) * cos + (y.abs() - half) * sin;
+            let (from, radius) = ((out * out + z * z).sqrt(), radius(near as f64));
+            return match flat[near] {
+                true => corner(from - radius, past[near]),
+                false => (from * from + past[near] * past[near]).sqrt() - radius,
+            };
+        }
+        let (a, b) = (1.0 + round * x, round * y);
+        let out = (2.0 * x + round * (x * x + y * y)) / ((a * a + b * b).sqrt() + 1.0);
+        let share = 0.5 + 0.5 * libm::atan2(b, a) / libm::atan2(sin, cos);
+        let cut = (0..2)
+            .filter(|i| flat[*i])
+            .map(|i| past[i])
+            .fold(f64::NEG_INFINITY, f64::max);
+        corner((out * out + z * z).sqrt() - radius(share), cut)
+    }
 }
 
 impl Swept {
     pub fn new(sweep: &Sweep) -> Swept {
         let mut of = sweep.clone();
+        if !of.middles.is_empty() {
+            let keep: Vec<bool> = of
+                .stops
+                .windows(2)
+                .map(|two| long(sub(two[1].at, two[0].at)) > 1e-12)
+                .collect();
+            let mut each = keep.iter();
+            of.middles.retain(|_| *each.next().unwrap_or(&false));
+            let mut each = [true].iter().chain(&keep);
+            of.stops.retain(|_| *each.next().expect("one for each"));
+        }
         of.stops.dedup_by(|b, a| long(sub(b.at, a.at)) <= 1e-12);
         of.flat |= !matches!(of.profile, Profile::Round(_));
         if let [one] = of.stops[..] {
@@ -76,7 +179,18 @@ impl Swept {
             });
         }
         let mut legs: Vec<Leg> = vec![];
-        for two in of.stops.windows(2) {
+        for (i, two) in of.stops.windows(2).enumerate() {
+            let middle = of.middles.get(i).filter(|_| matches!(of.profile, Profile::Round(_)));
+            if let Some((bend, axes, long)) = middle.and_then(|m| Bend::through(two[0].at, *m, two[1].at)) {
+                legs.push(Leg {
+                    from: two[0],
+                    to: two[1],
+                    long,
+                    axes,
+                    bend: Some(bend),
+                });
+                continue;
+            }
             let (way, last) = (sub(two[1].at, two[0].at), legs.last());
             let long = long(way);
             let z = scale(way, 1.0 / long);
@@ -102,6 +216,7 @@ impl Swept {
                 to: two[1],
                 long,
                 axes: [z, x, cross(z, x)],
+                bend: None,
             });
         }
         let own = of.profile.reach();
@@ -115,11 +230,8 @@ impl Swept {
         let boxes: Vec<[V3; 2]> = legs
             .iter()
             .map(|l| {
-                let (a, b) = (l.from.at, l.to.at);
-                outward(
-                    std::array::from_fn(|i| a[i].min(b[i]) - reach),
-                    std::array::from_fn(|i| a[i].max(b[i]) + reach),
-                )
+                let [low, high] = l.room();
+                outward(low.map(|x| x - reach), high.map(|x| x + reach))
             })
             .collect();
         Swept {
@@ -132,9 +244,13 @@ impl Swept {
     }
 
     pub fn bounds(&self) -> [P3; 2] {
-        let all = self.of.stops.iter().map(|s| s.at);
-        let end = |f: fn(f64, f64) -> f64| all.clone().reduce(|a, b| std::array::from_fn(|i| f(a[i], b[i])));
-        let [low, high] = [end(f64::min), end(f64::max)].map(|p| p.expect("it has two stops"));
+        let all = self.legs.iter().map(Leg::room).reduce(|a, b| {
+            [
+                std::array::from_fn(|i| a[0][i].min(b[0][i])),
+                std::array::from_fn(|i| a[1][i].max(b[1][i])),
+            ]
+        });
+        let [low, high] = all.expect("it has a leg");
         [low.map(|x| x - self.reach), high.map(|x| x + self.reach)]
     }
 
@@ -153,6 +269,15 @@ impl Swept {
 
     fn leg(&self, i: usize, p: P3) -> f64 {
         let (leg, [before, after]) = (&self.legs[i], [false, true].map(|after| self.neighbor(i, after)));
+        if let (Some(bend), Profile::Round(r)) = (&leg.bend, &self.of.profile) {
+            let to = sub(p, bend.middle);
+            let [y, x, z] = leg.axes.map(|axis| dot(to, axis));
+            return bend.wire(
+                [x, y, z],
+                [before, after].map(|next| next.is_none() && self.of.flat),
+                |share| r * leg.size(share * leg.long),
+            );
+        }
         let to = sub(p, leg.from.at);
         let t = dot(to, leg.axes[0]);
         if let Profile::Round(r) = &self.of.profile {
@@ -293,6 +418,22 @@ impl Swept {
 }
 
 impl Leg {
+    /// A box round its line.
+    fn room(&self) -> [P3; 2] {
+        let ends = [self.from.at, self.to.at];
+        // one that bends lies between its chord and the line beside that through its middle
+        let high = self
+            .bend
+            .as_ref()
+            .map_or([0.0; 3], |bend| scale(self.axes[1], -bend.end[0]));
+        let all = [ends[0], ends[1], add(ends[0], high), add(ends[1], high)];
+        [f64::min, f64::max].map(|f| {
+            all.into_iter()
+                .reduce(|a, b| std::array::from_fn(|i| f(a[i], b[i])))
+                .expect("four")
+        })
+    }
+
     fn size(&self, t: f64) -> f64 {
         self.from.size + (self.to.size - self.from.size) * (t / self.long).clamp(0.0, 1.0)
     }

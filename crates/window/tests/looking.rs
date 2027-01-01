@@ -522,7 +522,8 @@ fn a_heavy_view_does_not_flicker_while_the_hand_goes_on() {
         s.window.desk().run("set_node_param", args);
         let began = Instant::now();
         while began.elapsed() < Duration::from_millis(700) {
-            // the window has something new each time, as when the mouse moves
+            // the mouse moves, so the window has something new each time
+            s.mouse[0] += if seen.len() % 2 == 0 { 1.0 } else { -1.0 };
             seen.push(detail(&camera.take(&mut s)));
         }
     }
@@ -972,4 +973,57 @@ fn a_camera_is_picked_by_its_lines_and_shows_its_numbers_and_guides() {
     s.click_on("Thirds");
     s.until(|n| orrastra_core::Viewing::of(&n.scene).is("thirds"));
     Camera::new(&s).save(&mut s, "camera-guides");
+}
+
+/// After an undo the view of a beveled part stayed in few pixels for 3 seconds, as if a hand went on: work that came in drew
+/// the window anew.
+#[test]
+fn a_view_gets_all_its_pixels_while_only_work_comes_in() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let now = s.now();
+    let (object, held) = now.scene.objects().iter().next().unwrap();
+    let (object, cube) = (object.clone(), held.node().unwrap().clone());
+    for (i, face) in ["+x", "-x", "+y"].into_iter().enumerate() {
+        let edge = format!(
+            r#"{{"object": "{object}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "{face}"}},
+                {{"shape": "{cube}", "face": "+z"}}]}}"#
+        );
+        let edge = Value::List([Value::read(&edge).unwrap()].into());
+        let args = [("parts", edge), ("size", Value::from(0.1 + 0.05 * i as f64))];
+        let before = s.now().version;
+        s.window.desk().run("bevel", args);
+        s.until(|n| n.version != before);
+    }
+    let mut camera = Camera::new(&s);
+    let (picture, size) = (s.step(vec![]), s.size);
+    camera.whole(&picture, size);
+    // its finer shapes may still be on the way
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(1) {
+        camera.take(&mut s);
+    }
+    camera.whole(&s.step(vec![]), size);
+    // a change that no hand is on, as an undo or a script makes one
+    let now = s.now();
+    let mut steps = now.scene.nodes().iter().filter(|(_, n)| &*n.kind == "field_edge_bevel");
+    let step = steps.next().unwrap().0.clone();
+    let args = [
+        ("node", Value::from(&*step)),
+        ("param", "size".into()),
+        ("value", Value::from(0.2)),
+    ];
+    s.window.desk().run("set_node_param", args);
+    // no hand: the window is drawn anew all the time, as while something is worked out
+    let (began, mut rough) = (Instant::now(), Duration::ZERO);
+    while began.elapsed() < Duration::from_secs(6) {
+        camera.take(&mut s);
+        if !camera.view_sharpens() {
+            rough = began.elapsed();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rough < Duration::from_secs(2), "in few pixels for {rough:?}");
+    assert!(camera.view_sharpens());
 }
