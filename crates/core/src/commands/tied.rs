@@ -265,6 +265,22 @@ fn makers(scene: &Scene, id: &Name) -> Vec<Name> {
         let node = scene.objects().get(other).and_then(|o| o.node());
         node.is_some_and(|n| scene.steps(n, usize::MAX).iter().any(|step| named.contains(&**step)))
     });
+    if all.is_empty() {
+        return all;
+    }
+    // a piece is cut as seen from its part, so that one moves the cut as well
+    for shown in cutters_of(scene, std::slice::from_ref(parent)).iter().chain([parent]) {
+        let node = scene.objects().get(shown).and_then(|o| o.node());
+        let steps = node.map(|n| scene.steps(n, usize::MAX)).unwrap_or_default();
+        let from = steps
+            .iter()
+            .filter(|n| is_reader(scene, n))
+            .map(|n| word(scene, n, "from"));
+        all.extend(
+            from.filter(|from| !from.is_empty() && *from != &**shown)
+                .map(Name::from),
+        );
+    }
     all
 }
 
@@ -493,7 +509,11 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
         });
     }
     edit.remove_node(reader);
-    new.retain(|old, _| !twice.contains(old)); // which of two copies was meant can't be told
+    // which of two copies was meant can't be told, and a step that the shape has itself too, as with its own piece, keeps its name
+    let scene = &edit.state.scene;
+    let nodes = users.iter().filter_map(|id| scene.objects().get(id)?.node());
+    let own: HashSet<Name> = nodes.flat_map(|node| scene.steps(node, usize::MAX)).collect();
+    new.retain(|old, _| !twice.contains(old) && !own.contains(old));
     let steps = goes.into_iter().map(|w| w.to).collect();
     hang_on(edit, steps, &users, &new)
 }

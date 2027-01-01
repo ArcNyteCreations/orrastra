@@ -565,3 +565,49 @@ fn two_that_go_at_once_leave_a_hole_where_it_was() {
         assert_eq!(holes(&edit.state.scene), was);
     }
 }
+
+/// A part and its piece come from one box. What goes along with a face of the part stays there when the part is cut with its piece and then
+/// taken apart from it. And the part can't go along with the wall of its piece, which is seen from where the part stands.
+#[test]
+fn a_part_and_its_own_piece() {
+    let at = |edit: &Edit, label: &str| {
+        let scene = &edit.state.scene;
+        places(scene, Time::first(scene)).frame(&id(scene, label)).unwrap().at
+    };
+    let face = |edit: &Edit, label: &str, place: V3| {
+        let found = Twin::new(&solid(&edit.state.scene, label))
+            .face_at(place, 0.01)
+            .unwrap();
+        let anchor = Anchor {
+            object: Some(id(&edit.state.scene, label)),
+            handle: found.handle,
+            on: 0,
+            rest: found.rest,
+            at: found.at,
+            axes: None,
+            out: None,
+        };
+        Value::List([anchor.write()].into())
+    };
+    let mut sliced = scene();
+    pick(&mut sliced, "Ball,Part");
+    go(&mut sliced, "slice_with", []);
+    const TOP: V3 = [-0.9, -0.9, 1.0];
+    for how in ["cut_with", "join_with", "slice_with"] {
+        let mut edit = Edit::new(sliced.state.clone());
+        put(&mut edit, "Part Piece", [1.0, 1.0, 0.0]);
+        pick(&mut edit, "Part Piece,Part");
+        go(&mut edit, how, []);
+        go(&mut edit, "add_empty", []);
+        go(&mut edit, "rename", [("label", "Peg".into())]);
+        put(&mut edit, "Peg", TOP);
+        let top = face(&edit, "Part", TOP);
+        go(&mut edit, "follow_part", [("objects", "Peg".into()), ("parts", top)]);
+        go(&mut edit, "untie", [("objects", "Part".into())]);
+        let now = at(&edit, "Peg");
+        assert!(now.iter().zip(TOP).all(|(a, b)| (a - b).abs() < 1e-6), "{how}: {now:?}");
+    }
+    let wall = face(&sliced, "Part Piece", [0.0, 0.0, 0.5]);
+    let why = refused(&sliced, "follow_part", [("objects", "Part".into()), ("parts", wall)]);
+    assert!(why.contains("circle"), "{why}");
+}
