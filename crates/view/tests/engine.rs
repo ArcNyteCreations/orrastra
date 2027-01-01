@@ -10,7 +10,7 @@ use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
 use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
 use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
-use orrastra_view::{Parts, Shutter, Subjects};
+use orrastra_view::{Parts, Shutter, Subjects, Tells};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
 
@@ -72,7 +72,7 @@ fn the_picture_engine_shows_the_same() {
         let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
         if name == "faces" {
             // smooth surfaces are too slow to turn a view of them, so a plain one leaves them to `Viewer`
-            let plain = |hidden: &[&str]| (Arc::new(hidden.iter().map(|n| Name::from(*n)).collect()), false);
+            let plain = |hidden: &[&str]| (Arc::new(hidden.iter().map(|n| Name::from(*n)).collect()), Tells::Plain);
             let views = [plain(&["rounded"]), plain(&["rounded", "smooth"])]; // the rounded one has too many corners
             let none = Arc::default();
             let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
@@ -201,8 +201,8 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     let mut scene = scene(shape("box_mesh", "{}"), &PLACES);
     scene.set_node("bar", shape("field_box", r#"{"size": [2, 0.4, 0.4]}"#));
     scene.set_object("bar", Object::new("bar", Some("bar")));
-    let everything = (Arc::default(), true);
-    let bar = (Arc::new([Name::from("bar")].into()), true);
+    let everything = (Arc::default(), Tells::Lit);
+    let bar = (Arc::new([Name::from("bar")].into()), Tells::Lit);
     let views = [everything.clone(), bar.clone()];
     let (parts, none) = (made(&desk, &scene, &Parts::default()).0, Arc::default());
     let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
@@ -227,7 +227,7 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     assert!(Arc::ptr_eq(third.get(&bar).unwrap(), first.get(&bar).unwrap()));
 
     // a light that is dragged shows in what follows light, and no plain view begins anew for it
-    let plain = (Arc::default(), false);
+    let plain = (Arc::default(), Tells::Plain);
     let views = [everything.clone(), plain.clone()];
     brighter.set_node("lamp", shape("light", "{}"));
     brighter.set_object("lamp", Object::new("lamp", Some("lamp")));
@@ -711,9 +711,9 @@ fn what_is_too_much_for_steps_has_no_faces() {
         &parts,
         &scene,
         &desk.engine().results("view"),
-        &[(hidden.clone(), false)],
+        &[(hidden.clone(), Tells::Plain)],
     );
-    assert!(plain.get(&(hidden, false)).is_none(), "its tiles are not there");
+    assert!(plain.get(&(hidden, Tells::Plain)).is_none(), "its tiles are not there");
     let mut material = Material::usual().clone();
     material.feed(DISPLACEMENT, Some(("by", "move")));
     material.set("displacement_method", "displacement".into());

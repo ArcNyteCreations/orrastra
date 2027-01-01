@@ -1076,6 +1076,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - Paint goes the same way, with the command `paint_stroke`: into the picked layer or the topmost one while that is of strokes, else into a new one over it. The stroke is given what it hangs on (`nodes::hang`) with each picture. Ctrl, Shift and the pen's eraser bring the brush that erases, and that leaves alone what the strip has turned off.
 - A stroke of paint is told whole each time, and the view lays only what it grew by: on the coat from before the stroke, with what the last picture had of it (`Gathered::grown`). So a long stroke stays as quick as a short one, and 10,000 strokes below it cost nothing.
 - The plain view has no paint, so the Paint tool turns on *Rendered*.
+- **One channel or a mask is looked at alone** (`View::only`, *V* goes through them, *Alt* and a click on a mask in the Layers panel): the engine draws every material as a light that is as bright as the number (`view/paint.rs`, `Tells`), so there is no light or shadow to mistake for it, and the view shows it with plain colors, whatever the scene's are. Height is middle gray where nothing is painted and white 5 mm farther out. It is not kept for the next start.
 
 ## Measuring the window
 
