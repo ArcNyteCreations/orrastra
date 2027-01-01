@@ -354,6 +354,8 @@ fn is_known(what: &str) -> bool {
         "slant",
         "parent_inverse",
         "parent_later",
+        "parent_part",
+        "origin_part",
         "locked",
         "constraints",
         "action",
@@ -412,10 +414,19 @@ pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<Ha
             object.set("parent", Value::Text(parent));
         }
         among(&mut object, &copies);
-        if object.all().iter().any(|(what, _)| !is_known(what)) {
+        let goes_by_part = object.followed_part().is_some();
+        if object
+            .all()
+            .iter()
+            .any(|(what, _)| !is_known(what) && !(goes_by_part && **what == *"parent_type"))
+        {
             object.set("copy_of", Value::Text(old.clone()));
         }
         edit.put_object(&copies[old], object);
+    }
+    // a part of a shape that was copied too has the name it has there
+    for old in all {
+        crate::follow::own_copy(edit, &copies[old], &nodes);
     }
     Ok(copies)
 }
@@ -633,6 +644,10 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
         };
         for child in edit.state.scene.children(other).cloned().collect::<Vec<_>>() {
             let goes = child == main || others.contains(&&child);
+            let follows = edit.object(&child)?.followed_part().is_some();
+            if !goes && follows && parents::apart(edit, &child, &main, "go along with").is_ok() {
+                continue; // it stays on its part, see `go_over`
+            }
             if goes || parents::attach(edit, &child, &main).is_err() {
                 parents::let_go(edit, &child)?;
             }
@@ -740,7 +755,7 @@ pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Resu
             return places::set_origin(edit, id, was.origin, axes, false);
         }
         "parent_takes" => {
-            let (before, frame) = (edit.held(id), object.parent().map(|p| edit.leads(p)));
+            let (before, frame) = (edit.held(id), object.parent().map(|_| edit.leads_child(&object)));
             object.set(param, value);
             if let Some(frame) = frame {
                 parents::hold(&mut object, &frame, &before)

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Where the face of a solid is now, for a cut that hangs on it. A part can have hundreds of cuts, and each asks again whenever
+//! Where the face of a solid is now, for a cut that hangs on it and for an object that goes along with it. A part can have hundreds of cuts, and each asks again whenever
 //! a step before it changes: so only the steps that the solid went through are looked at, and never the surface.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gauge::{Face, Gauge, Gone};
-use crate::handles::Finder;
+use crate::handles::{Finder, Handle, HandleKind, Reached, Standing, Twin};
 use crate::shape::{Operation, Seam, Shape, ShapeKind};
 use crate::vec3::{long, sub};
 
@@ -28,10 +28,13 @@ pub struct Stand {
 
 /// Where a face is, at the place that its solid has at `rest`. When the name fits more than once, the one nearest to `near`.
 pub fn stand(shape: &Arc<Shape>, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
-    let less = only(shape, mark(&face.by)).ok_or_else(|| Gone::Solid(face.by.clone()))?;
-    let of = Gauge::new(&less);
+    let less = only(shape, &[mark(&face.by)]).ok_or_else(|| Gone::Solid(face.by.clone()))?;
+    stand_in(&Gauge::new(&less), face, rest, near)
+}
+
+fn stand_in(of: &Gauge, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
     let (routes, sides) = of.find(face)?;
-    let find = Finder::new(&of, 1e-6);
+    let find = Finder::new(of, 1e-6);
     let mut best: Option<(f64, Stand)> = None;
     for route in routes.into_iter().map(Arc::new) {
         for side in &sides {
@@ -46,6 +49,67 @@ pub fn stand(shape: &Arc<Shape>, face: &Face, rest: P3, near: P3) -> Result<Stan
     best.map(|(_, found)| found).ok_or(Gone::Apart)
 }
 
+/// What of a shape a point, an edge or a face hangs on: only the steps that its name speaks of. Many that name the same steps share one.
+#[derive(Debug)]
+pub struct Ground {
+    /// None when nothing of those steps is in the shape.
+    twin: Option<Twin>,
+}
+
+impl Ground {
+    /// Two handles with the same one have the same ground.
+    pub fn steps(handle: &Handle) -> Vec<u64> {
+        let mut all: Vec<u64> = handle.of.iter().map(|face| mark(&face.by)).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    pub fn of(shape: &Arc<Shape>, steps: &[u64]) -> Ground {
+        Ground {
+            twin: only(shape, steps).map(|less| Twin::new(&less)),
+        }
+    }
+
+    /// Where the handle is: `rest` is measured in the solid of the side `on`, whose axes and way out it has. With `center` it is the
+    /// middle of the hole that one of its sides is the wall of, as high as the place on the wall.
+    pub fn stand(&self, handle: &Handle, on: usize, rest: P3, near: P3, center: bool) -> Result<Stand, Gone> {
+        let twin = self
+            .twin
+            .as_ref()
+            .ok_or_else(|| Gone::Solid(handle.of[on].by.clone()))?;
+        let mut now = stand_in(twin.gauge(), &handle.of[on], rest, near)?;
+        if handle.kind != HandleKind::Face {
+            let nearest = |all: Vec<Reached>| {
+                let far = |r: &Reached| long(sub(r.at, near));
+                all.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).map(|r| r.at)
+            };
+            now.at = match twin.stands(handle, on, rest) {
+                Standing::Here(reached) => reached.at,
+                Standing::Covered(at) => at,
+                Standing::Several(all) => nearest(all).unwrap_or(now.at),
+                Standing::Gone(gone) => return Err(gone),
+            };
+        }
+        if center {
+            now.at = middle_of_hole(twin.gauge(), handle, now.at).ok_or(Gone::Apart)?;
+        }
+        Ok(now)
+    }
+}
+
+/// The place in the middle of the round wall that a side of this belongs to.
+fn middle_of_hole(of: &Gauge, handle: &Handle, at: P3) -> Option<P3> {
+    let find = Finder::new(of, 1e-6);
+    let walls = handle.of.iter().filter_map(|face| of.find(face).ok());
+    let walls = walls.flat_map(|(routes, sides)| {
+        let all = routes.into_iter().map(Arc::new);
+        all.flat_map(move |route| sides.clone().into_iter().map(move |side| (route.clone(), side)))
+    });
+    let all = walls.filter_map(|(route, side)| find.middle(&route, side, at));
+    all.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, middle)| middle)
+}
+
 /// A bit or two that the id of a step always has. Two ids can have the same: then more is looked at than is needed.
 pub(crate) fn mark(by: &str) -> u64 {
     let hash = by.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |all, b| {
@@ -54,9 +118,9 @@ pub(crate) fn mark(by: &str) -> u64 {
     1 << (hash >> 58) | 1 << (hash >> 52 & 63)
 }
 
-/// The same shape, without what has nothing of a step in it. None when nothing is left.
-fn only(shape: &Arc<Shape>, by: u64) -> Option<Arc<Shape>> {
-    let has = |s: &Arc<Shape>| s.holds & by == by;
+/// The same shape, without what has nothing of these steps in it. None when nothing is left.
+fn only(shape: &Arc<Shape>, by: &[u64]) -> Option<Arc<Shape>> {
+    let has = |s: &Arc<Shape>| by.iter().any(|by| s.holds & by == *by);
     let mut top = shape;
     // straight down through the cuts after it, which are most of all there is
     while let ShapeKind::Joined { a, b, .. } = &top.kind

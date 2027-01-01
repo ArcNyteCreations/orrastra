@@ -31,7 +31,7 @@ pub use handles::{
     Bearing, Course, Eye, Handle, HandleKind, Kinds, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Reached,
     Sight, Standing, Twin,
 };
-pub use hang::{Stand, stand};
+pub use hang::{Ground, Stand, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,

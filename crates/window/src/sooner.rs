@@ -235,6 +235,16 @@ impl Held {
         if shown.is_empty() || shown.len() > MOST {
             return Ready::Never;
         }
+        // what goes along with a part of one of them has to be told where that is, which only a command does
+        let followed = |of: &Name| {
+            from.objects_of(of).any(|o| {
+                let follows = |c: &Name| from.objects().get(c).is_some_and(|c| c.followed_part().is_some());
+                from.children(o).any(follows) || from.objects().get(o).is_some_and(|o| o.origin_part().is_some())
+            })
+        };
+        if from.followers().next().is_some() && shown.iter().any(followed) {
+            return Ready::Never;
+        }
         let ways = shown.into_iter().map(|of| {
             let way = engine.ahead(from, time, &node, &of)?;
             Some((of, way))

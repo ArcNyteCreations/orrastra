@@ -352,7 +352,12 @@ impl Opened {
 
     /// Goes to another version of the scene. Gives the nodes that are not as they were, or may not be.
     pub fn go_to(&mut self, scene: Scene) -> Vec<Name> {
-        let mut changed: Vec<Name> = scene.differs(&self.own).into_iter().collect();
+        let changed = scene.differs(&self.own).into_iter().collect();
+        self.go_on(scene, changed)
+    }
+
+    /// The same when it is known which nodes may be others.
+    pub fn go_on(&mut self, scene: Scene, mut changed: Vec<Name>) -> Vec<Name> {
         if scene.assets.is_empty() && self.inside.is_empty() {
             (self.own, self.all) = (scene.clone(), scene);
             return changed;

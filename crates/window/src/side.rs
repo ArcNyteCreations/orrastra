@@ -9,7 +9,7 @@ use orrastra_core::{
     shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
-use orrastra_nodes::{Facts, Time, places, try_at};
+use orrastra_nodes::{Facts, Followed, Time, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
     Setting, Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings,
@@ -2447,12 +2447,36 @@ pub(crate) fn of_use(object: &Object, s: &Setting) -> bool {
     }
 }
 
+/// What something goes along with, and what became of that.
+fn followed(part: Option<&Map>) -> Option<[&'static str; 2]> {
+    let part = Followed::read(&Value::Map(part?.clone()))?;
+    let what = match (part.center, part.part.kind()) {
+        (true, _) => "a hole",
+        (_, "edge") => "an edge",
+        (_, "point") => "a point",
+        _ => "a face",
+    };
+    let state = match () {
+        () if part.lost => ". That is gone, so it stays where it was",
+        () if part.covered => ". That is cut away or covered at this place",
+        () => "",
+    };
+    Some([what, state])
+}
+
 /// What the numbers of a part don't say.
 fn about(scene: &Scene, object: &Object, part: &str) -> Vec<String> {
     let mut all = vec![];
     if part == "Transform" {
         if let Some(parent) = object.parent().filter(|p| scene.objects().get(p).is_some()) {
-            all.push(format!("As seen from its parent, {}", scene.label(parent)));
+            let name = scene.label(parent);
+            all.push(match followed(object.followed_part()) {
+                Some([what, state]) => format!("Goes along with {what} of {name}{state}"),
+                None => format!("As seen from its parent, {name}"),
+            });
+        }
+        if let Some([what, state]) = followed(object.origin_part()) {
+            all.push(format!("Its origin goes along with {what} of its shape{state}"));
         }
         if object.constraints().any(|c| !c.muted()) {
             all.push("Its constraints move it on from here".into());

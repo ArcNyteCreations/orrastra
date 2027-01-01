@@ -230,6 +230,8 @@ pub enum Aim {
     New(&'static str),
     /// What is picked, which then turns towards it.
     Towards,
+    /// The part of a shape that what is picked then goes along with.
+    Follow,
     /// The side of what is picked, or of what is clicked, that is then laid on another.
     Side,
     /// That other side.

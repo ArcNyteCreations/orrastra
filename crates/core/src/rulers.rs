@@ -647,8 +647,9 @@ fn change_tips(edit: &mut crate::Edit, new: impl Fn(&Tip, &Value) -> Option<Valu
     }
 }
 
-/// Has them go by other ids of nodes.
+/// Has them go by other ids of nodes, and with them the objects that go along with a part, as in the next three.
 pub(crate) fn rename(edit: &mut crate::Edit, new: impl Fn(&str) -> Option<Name> + Copy) {
+    crate::follow::rename(edit, new);
     change_tips(edit, |tip, was| {
         tip.part.as_ref()?;
         Anchor::rename_written(was, new)
@@ -657,6 +658,7 @@ pub(crate) fn rename(edit: &mut crate::Edit, new: impl Fn(&str) -> Option<Name> 
 
 /// The shape of an object becomes a part of another one, where `place` leads from the one to the other: rulers on it go along.
 pub(crate) fn go_over(edit: &mut crate::Edit, from: &Name, to: &Name, place: &Matrix) {
+    crate::follow::go_over(edit, from, to, place);
     change_tips(edit, |tip, was| {
         let is_on = tip.object.as_ref() == Some(from) && tip.spot != TipSpot::Origin;
         let mut now = was.map().filter(|_| is_on)?.clone();
@@ -668,6 +670,7 @@ pub(crate) fn go_over(edit: &mut crate::Edit, from: &Name, to: &Name, place: &Ma
 
 /// This one object got a shape of its own, whose nodes have other ids now. Rulers on others that had the same shape stay on that.
 pub(crate) fn own_copy(edit: &mut crate::Edit, object: &Name, copies: &HashMap<Name, Name>) {
+    crate::follow::own_copy(edit, object, copies);
     change_tips(edit, |tip, was| {
         tip.part.as_ref().filter(|_| tip.object.as_ref() == Some(object))?;
         Anchor::rename_written(was, |id| copies.get(id).cloned())
@@ -676,6 +679,7 @@ pub(crate) fn own_copy(edit: &mut crate::Edit, object: &Name, copies: &HashMap<N
 
 /// A plain solid took a scale into its own numbers, along its own axes: the places on it go along.
 pub(crate) fn resized(edit: &mut crate::Edit, node: &Name, by: V3) {
+    crate::follow::resized(edit, node, by);
     change_tips(edit, |tip, was| {
         let part = tip.part.as_ref()?;
         part.handle.of.get(part.on).filter(|face| *face.by == **node)?;
