@@ -615,19 +615,10 @@ fn a_whole_copy_has_what_strokes_left() {
         .into();
     let text = Value::Map(stroke.write()).write_short();
     go(&desk, "sculpt_stroke", [("stroke", text.as_str().into())]);
-    let file = home.path().join("sculpt.orrastra");
-    fs::write(&file, desk.now().scene.write()).unwrap();
-    desk.close();
-
-    let desk = open(home.path());
-    go(&desk, "load_scene", [("path", file.to_str().unwrap().into())]);
-    while desk.now().scene.nodes().is_empty() {
-        std::thread::sleep(Duration::from_millis(1));
-    }
     let scene = desk.now().scene.clone();
     let is_sculpt = |(_, node): &(&Name, &Arc<Node>)| *node.kind == *"sculpt_layer";
     let id = scene.nodes().iter().find(is_sculpt).unwrap().0.clone();
-    // as the view has it worked out
+    // as the view has it worked out, before anything is copied
     let strokes = Strokes::read(scene.nodes().get(&id).unwrap().setting("strokes").unwrap()).unwrap();
     let floor = ShapeKind::HalfSpace {
         normal: [0.0, 0.0, 1.0],
@@ -641,6 +632,15 @@ fn a_whole_copy_has_what_strokes_left() {
         move |is| done.send(is).unwrap(),
     );
     made.recv().unwrap().unwrap();
+    let file = home.path().join("sculpt.orrastra");
+    fs::write(&file, desk.now().scene.write()).unwrap();
+    desk.close();
+
+    let desk = open(home.path());
+    go(&desk, "load_scene", [("path", file.to_str().unwrap().into())]);
+    while desk.now().scene.nodes().is_empty() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     go(&desk, "add_cube", []);
     let folder = copied(&desk);
     desk.break_off().unwrap();

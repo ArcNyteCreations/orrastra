@@ -227,8 +227,12 @@ pub struct Parts {
     pub(crate) renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+    /// The picture engine draws all plain views of it, so a shape that it has steps for needs no mesh.
+    pub(crate) by_rays: bool,
     /// What the picture engine gets of it for plain views.
     pub plain: Arc<Subjects>,
+    /// The last one that the engine could draw, while meshes are still to come that this one needs to be seen.
+    pub before: Option<Arc<Parts>>,
 }
 
 /// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
@@ -323,6 +327,8 @@ impl Parts {
         bench: &Bench,
     ) -> Result<Parts> {
         let began = Instant::now();
+        // whoever measures, and whoever draws without the engine, needs the meshes
+        let by_rays = old.by_rays && !surfaces.is_exact();
         let from = [results.changes, surfaces.number];
         let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
         let nothing_new = old.settled && old.from == from;
@@ -470,7 +476,7 @@ impl Parts {
                     };
                     let before = was_shown.map(|b| &b.shape).or_else(|| old.shapes.get(node));
                     let before = before.filter(|s| s.from.same(&from));
-                    let before = before.filter(|s| s.is_newest(surfaces));
+                    let before = before.filter(|s| s.is_newest(surfaces, by_rays));
                     let shape = match before {
                         Some(shape) => shape.clone(),
                         None => {
@@ -484,7 +490,7 @@ impl Parts {
                             });
                             // while it plays a frame doesn't wait for one more picture, as far as it is soon done
                             let at_once = bench.job.urgency() == Urgency::Hand && began.elapsed() < AT_ONCE;
-                            Arc::new(Bodies::of(&from, bodies, surfaces, at_once, bench)?)
+                            Arc::new(Bodies::of(&from, bodies, surfaces, by_rays, at_once, bench)?)
                         }
                     };
                     shapes.insert(node.clone(), shape.clone());
@@ -512,6 +518,7 @@ impl Parts {
                             &ready.bodies.from,
                             &mut HashSet::new(),
                             surfaces,
+                            by_rays,
                             false,
                             bench,
                         )?),
@@ -615,6 +622,8 @@ impl Parts {
             renders: old.renders,
             ahead: None,
             plain: old.plain.clone(),
+            before: None,
+            by_rays: old.by_rays,
         })
     }
 
@@ -630,6 +639,13 @@ impl Parts {
         let next = self
             .plain
             .next(&self, scene, &Results::default(), &views, surfaces, bench)?;
+        if !views.is_empty() {
+            let was = self.by_rays;
+            self.by_rays = next.by_rays.is_all() && views.iter().all(|view| next.get(view).is_some());
+            if was && !self.by_rays {
+                (self.settled, self.from) = (false, [u64::MAX; 2]); // so the next one looks at each shape again
+            }
+        }
         self.plain = Arc::new(next);
         Ok(self)
     }
@@ -648,7 +664,8 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let mut made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
+                    let mut made =
+                        Bodies::of(&from, &mut known.collect(), surfaces, self.by_rays, false, bench).ok()?;
                     if made.waits() {
                         // the engine draws it by its steps, and only the other way to draw it still waits for a mesh
                         made = made.by_steps(&part.shape)?;
@@ -679,6 +696,25 @@ impl Parts {
     pub fn is_worked_out(results: &Results, version: u64, node: &Name) -> bool {
         let outcome = results.all.get(&want(node));
         results.version == version && outcome.is_some_and(|o| o.wrong.is_some() || !o.old && o.data.is_some())
+    }
+
+    /// Whether some shape in it can't be seen yet without the engine.
+    fn waits(&self) -> bool {
+        self.all.iter().any(|part| part.shape.waits() || part.shape.is_bare())
+    }
+
+    /// The same, with this one to be seen until all of it can be.
+    pub fn after(mut self, old: &Parts) -> Parts {
+        self.before = self.waits().then(|| match &old.before {
+            Some(before) => before.clone(),
+            None => Arc::new(old.clone()),
+        });
+        self
+    }
+
+    /// Whether the picture engine draws all plain views of it, and shapes have no mesh that it has steps for.
+    pub fn is_by_rays(&self) -> bool {
+        self.by_rays
     }
 
     /// Whether everything in it is as its scene says.
@@ -1027,7 +1063,11 @@ impl Bodies {
 
     /// What [`Surfaces`] has to get ready for it.
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
-        let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
+        let meshed = self
+            .surfaces
+            .iter()
+            .filter(|(_, made)| !made.as_ref().is_some_and(|made| made.bare));
+        let surfaces = meshed.map(|(shape, _)| Source::Shape(shape.clone()));
         surfaces.chain(self.later.then(|| self.from.clone()))
     }
 
@@ -1052,9 +1092,19 @@ impl Bodies {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
     }
 
+    /// Something in it has no mesh, as the engine has steps for it.
+    fn is_bare(&self) -> bool {
+        self.surfaces
+            .iter()
+            .any(|(_, made)| made.as_ref().is_some_and(|made| made.bare))
+    }
+
     /// No mesh in it has a finer one by now, no levels were made anew that were only moved, and nothing of it was lost on the disk.
-    fn is_newest(&self, surfaces: &Surfaces) -> bool {
+    fn is_newest(&self, surfaces: &Surfaces, by_rays: bool) -> bool {
         let same = |(shape, made): &(_, Option<Arc<Surface>>)| {
+            if made.as_ref().is_some_and(|made| made.bare) {
+                return by_rays;
+            }
             surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr)
         };
         let anew = surfaces.levels(&self.from).flatten().filter(|made| !made.moved);
@@ -1134,6 +1184,7 @@ impl Bodies {
         from: &Source,
         bodies: &mut HashSet<Arc<Body>>,
         surfaces: &Surfaces,
+        by_rays: bool,
         at_once: bool,
         bench: &Bench,
     ) -> Result<Bodies> {
@@ -1145,7 +1196,10 @@ impl Bodies {
         let (making, groups) = Making::of(shape);
         let meshes = making.surfaces.iter();
         let meshes: Vec<_> = meshes
-            .map(|(shape, _)| (shape.clone(), surfaces.get(shape).cloned()))
+            .map(|(shape, _)| {
+                let bare = || by_rays.then(|| Surface::bare(shape)).flatten();
+                (shape.clone(), surfaces.get(shape).cloned().or_else(bare))
+            })
             .collect();
         let (mut partly, mut placed) = (making.partly, vec![]);
         for group in groups {

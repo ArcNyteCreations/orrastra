@@ -445,10 +445,11 @@ impl Written {
             .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 
-    pub fn has_bevels(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| step[0][3].to_bits() & 0xff == Kind::Bevel as u32)
+    /// Whether each ray takes long in it, as in bevels. Those with a sculpt over them don't count: only the picture engine shows a stroke at
+    /// once and as it is.
+    pub fn is_slow(&self) -> bool {
+        let has = |kind: Kind| self.steps.iter().any(|step| step[0][3].to_bits() & 0xff == kind as u32);
+        has(Kind::Bevel) && !has(Kind::Tiles)
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
