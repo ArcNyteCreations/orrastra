@@ -692,18 +692,24 @@ fn a_shape_is_the_same_each_time() {
 fn tiles_are_met() {
     use orrastra_field::{Change, Tiles, Within};
     use orrastra_field::{add, cross, long};
-    let filled = |cell: f64, value: &dyn Fn(P3) -> f64| {
+    let stretched = |cell: f64, stretch: P3, times: f64, value: &dyn Fn(P3) -> f64| {
         let mut tiles = Tiles::new(cell);
+        (tiles.stretch, tiles.times) = (stretch, times);
         let size = cell * Tiles::CELLS as f64;
+        let shrunk = |p: P3| -> P3 { std::array::from_fn(|k| p[k] / stretch[k]) };
         for i in 0..64_000 {
             let tile = [i % 40, i / 40 % 40, i / 1600].map(|x| x - 20);
-            if (long(tile.map(|x| (x as f64 + 0.5) * size)) - 1.0).abs() < 1.2 * size {
-                let at = |i| Tiles::corner(tile, i).map(|x| x as f64 * cell);
-                tiles.set(tile, (0..Tiles::CORNERS).map(|i| value(at(i)) as f32).collect());
+            if (long(shrunk(tile.map(|x| (x as f64 + 0.5) * size))) - 1.0).abs() < 1.2 * size {
+                let at = |i| shrunk(Tiles::corner(tile, i).map(|x| x as f64 * cell));
+                tiles.set(
+                    tile,
+                    (0..Tiles::CORNERS).map(|i| (value(at(i)) / times) as f32).collect(),
+                );
             }
         }
         tiles
     };
+    let filled = |cell, value: &dyn Fn(P3) -> f64| stretched(cell, [1.0; 3], 1.0, value);
     let waves = |p: P3| long(p) - 1.0 + 0.01 * (20.0 * p[0]).sin() * (15.0 * p[1]).sin();
     let mut cut = filled(1.0 / 128.0, &|p| 1.0 - 0.02 - long(p));
     cut.ends = Some(Box::new(filled(1.0 / 128.0, &|p| 0.3 - p[2].abs())));
@@ -719,6 +725,8 @@ fn tiles_are_met() {
     let shapes = [
         with(Within::Instead, filled(1.0 / 128.0, &waves)),
         with(Within::Cut, cut),
+        // as of a thing that was scaled unevenly
+        with(Within::Instead, stretched(1.0 / 64.0, [1.0, 1.0, 2.0], 0.3, &waves)),
     ];
     let mut bench = Bench::new();
     let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut Dice(5));

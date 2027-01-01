@@ -777,7 +777,7 @@ impl Writer<'_> {
                 let shift = |(within, tiles): &(Within, Arc<Tiles>)| match within {
                     Within::Shift | Within::Blend => tiles
                         .whole()
-                        .map_or(0.0, |all| all.low.abs().max(all.high.abs()) * f.by),
+                        .map_or(0.0, |all| all.low.abs().max(all.high.abs()) * tiles.times.abs() * f.by),
                     _ => 0.0,
                 };
                 self.node(*a, f, deep + all.iter().map(shift).sum::<f64>())?;
@@ -803,12 +803,15 @@ impl Writer<'_> {
         // a number of 32 bits counts no farther without gaps
         ensure!(self.data.len() < 1 << 24, "its tiles are too many");
         let steepest = |tiles: &Tiles| tiles.whole().map_or(0.0, |all| all.steep);
-        let steep = ends.map_or(0.0, |ends| steepest(ends)).max(steepest(tiles)) / tiles.cell;
+        // what is stretched most has axes of length 1, so nothing is farther there than here
+        let most = tiles.stretch.into_iter().fold(0.0, f64::max);
+        let cell = tiles.cell / most;
+        let steep = ends.map_or(0.0, |ends| steepest(ends)).max(steepest(tiles)) * tiles.times.abs() / cell;
         let at = f.turned(
-            made.low.map(|x| x as f64 * tiles.cell),
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            std::array::from_fn(|k| made.low[k] as f64 * tiles.cell / tiles.stretch[k]),
+            std::array::from_fn(|k| std::array::from_fn(|i| if i == k { tiles.stretch[k] / most } else { 0.0 })),
         );
-        let numbers = [own, 1.0 / (tiles.cell * f.by), steep, f64::from(within as u8), end];
+        let numbers = [own, 1.0 / (cell * f.by), steep, f64::from(within as u8), end];
         self.push(step(Kind::Tiles as u32, &at, &numbers, 0.0, deep), 4)
     }
 

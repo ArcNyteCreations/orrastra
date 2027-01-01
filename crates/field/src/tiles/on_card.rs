@@ -35,6 +35,7 @@ impl Tiles {
 
     /// Never of none. `by`: how much larger lengths are on the card. `beside` are cells that places are counted from, else its own.
     pub(crate) fn on_card(&self, by: f64, beside: Option<I3>) -> OnCard {
+        let by = by * self.times;
         let all: Vec<_> = self.iter().collect();
         let end = |f: fn(i64, i64) -> i64| -> I3 {
             std::array::from_fn(|k| all.iter().map(|(t, _)| t[k]).reduce(f).expect("there is a tile"))
