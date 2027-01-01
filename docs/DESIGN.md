@@ -120,6 +120,8 @@ can show one node, each with its own place and origin.
   (`window/mirror.rs`) and waits for X, Y or Z.
 - **In line and spread out** (`core/commands/lines.rs`) need the real ends of shapes, so they are worked out beside the scene like a drop and end
   in the same `put_down`. The view knows the ends (`FinishedShapes`, `window/drops.rs`). What hangs on an object counts as part of it.
+- **Face to face** (`core/commands/facing.rs`): two clicks (`Aim::Side`, `Aim::OtherSide`) give `lay_on` a spot, a way out and an edge of each side.
+  The second click is taken when the button is let go of: after the first try the thing that moved would lie under the pointer.
 - **Changes with a choice of whom:** *Only Places* (`only_places`) leaves turn and size of each object as they are, *Leave Children*
   (`only_parents`) works the children's `kept` out anew, so they stand still.
 - **Parting** (`core/commands/separate.rs`). *What Was Joined* goes down to the last join; each part gets its own copy of the steps above it.
