@@ -395,6 +395,40 @@ fn threaded_shapes() -> Vec<Arc<Shape>> {
     (0..16).map(one).collect()
 }
 
+/// Lofts of any form, alone, in a block and bent, and some with a round seam.
+fn lofted_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(91);
+    let one = |i: usize| {
+        let of = shape(ShapeKind::Loft(dice.loft())).placed(dice.place(0.2), dice.place(90.0), 1.0);
+        let (kind, steps) = ([SeamKind::Sharp, SeamKind::Round][i % 2], 0);
+        let (a, b, seam) = (
+            trials::block([0.8, 0.7, 0.4]),
+            vec![of.clone()],
+            Seam {
+                kind,
+                size: 0.05,
+                steps,
+            },
+        );
+        let change = Change::Deform(Deform::Bend {
+            axis: 2,
+            toward: 0,
+            radius: 3.0,
+        });
+        match i % 4 {
+            0 | 1 => of,
+            2 => shape(ShapeKind::Changed { of, change }),
+            _ => shape(ShapeKind::Joined {
+                a,
+                b,
+                how: Operation::Subtract,
+                seam,
+            }),
+        }
+    };
+    (0..60).map(one).collect()
+}
+
 /// Lines sunk into chance shapes, which follow every bend and edge of them, and a second one across the first.
 fn sunk_shapes() -> Vec<Arc<Shape>> {
     let mut dice = Dice(34);
@@ -429,8 +463,9 @@ fn sunk_shapes() -> Vec<Arc<Shape>> {
 fn chance_shapes_are_met_where_they_are() {
     let mut bench = Bench::new();
     let (mut bad, mut seen) = (vec![], HashSet::new());
-    for seed in 0..6 {
+    for seed in 0..7 {
         let (recipes, rays) = match seed {
+            6 => (lofted_shapes(), 300),
             5 => (threaded_shapes(), 300),
             4 => (sunk_shapes(), 200),
             3 => (leaning_shapes(), 300),

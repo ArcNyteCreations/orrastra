@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::bevel::{self, Bevel, Row};
 use crate::cage::Cage;
+use crate::loft::Lofted;
 use crate::nurbs::Smooth;
 use crate::outline::{self, LinePoint, after, before, drawn, from_side};
 use crate::shape::{Bend, Contour, Ends, Lean, Pattern, Pulled, Thread};
@@ -28,6 +29,7 @@ pub(crate) enum Leaf {
     Revolved(Vec<LinePoint>),
     Thread(Thread),
     Sweep(Swept),
+    Loft(Lofted),
     Surface(Smooth),
     Cage(Arc<Cage>),
     Lattice(Pattern, f64, f64),
@@ -178,6 +180,7 @@ impl Leaf {
             Leaf::Pulled(pulled) => pulled.side_at(p),
             Leaf::Cone([_, _, tall]) if p[2].abs() - tall > self.side(WALL, p) => end(p[2]),
             Leaf::Cone(_) => WALL,
+            Leaf::Loft(l) if past(l, p) > l.wall(p) => end(p[2] - 0.5 * (l.ends()[0] + l.ends()[1])),
             Leaf::Thread(t) if p[2].abs() - t.tall > self.side(WALL, p) => end(p[2]),
             Leaf::Revolved(points) => WALL + nearest([out, p[2]], points) as u32,
             Leaf::Cage(cage) => cage.side_at(p),
@@ -193,7 +196,7 @@ impl Leaf {
         let mut all = match self {
             Leaf::Cage(cage) => return cage.sides(p, d),
             Leaf::Pulled(o) => o.sides(p, d),
-            Leaf::Cone(_) | Leaf::Thread(_) => vec![LOW, HIGH, WALL],
+            Leaf::Cone(_) | Leaf::Thread(_) | Leaf::Loft(_) => vec![LOW, HIGH, WALL],
             Leaf::Revolved(points) => (0..points.len() as u32)
                 .filter(|i| from_side([p[0].hypot(p[1]), p[2]], points, *i as usize)[0] <= d)
                 .map(|i| WALL + i)
@@ -213,6 +216,9 @@ impl Leaf {
             Leaf::Cone([.., tall]) if side < WALL => far_end(side, p, *tall),
             Leaf::Thread(t) if side < WALL => far_end(side, p, t.tall),
             Leaf::Thread(t) => ridges(t, out, p),
+            Leaf::Loft(l) if side == LOW => l.ends()[0] - p[2],
+            Leaf::Loft(l) if side == HIGH => p[2] - l.ends()[1],
+            Leaf::Loft(l) => l.wall(p),
             Leaf::Cone([low, high, tall]) => {
                 let long = (2.0 * tall).hypot(low - high);
                 (out - 0.5 * (low + high) + 0.5 * (low - high) * p[2] / tall) * 2.0 * tall / long
@@ -259,7 +265,7 @@ impl Leaf {
         let all = match self {
             Leaf::Cage(cage) => return cage.named(name).into_iter().map(|side| vec![side]).collect(),
             Leaf::Pulled(o) => o.named(name),
-            Leaf::Cone(_) | Leaf::Thread(_) => match name {
+            Leaf::Cone(_) | Leaf::Thread(_) | Leaf::Loft(_) => match name {
                 "-z" => vec![LOW],
                 "+z" => vec![HIGH],
                 "wall" => vec![WALL],
@@ -349,7 +355,7 @@ impl Leaf {
         match self {
             Leaf::Pulled(o) => side < WALL || o.round_wall(side).is_none(),
             Leaf::HalfSpace(..) | Leaf::Cage(_) => true,
-            Leaf::Cone(_) => side < WALL,
+            Leaf::Cone(_) | Leaf::Loft(_) => side < WALL,
             _ => false,
         }
     }
@@ -416,6 +422,7 @@ impl Leaf {
             Leaf::Cage(cage) => cage.middle(side),
             Leaf::Cone([.., tall]) if side < WALL => Some(end(*tall)),
             Leaf::Thread(t) if side < WALL => Some(end(t.tall)),
+            Leaf::Loft(l) if side < WALL => Some(l.end(side == HIGH)),
             _ => None,
         }
     }
@@ -445,6 +452,7 @@ impl Leaf {
             Leaf::Lattice(Pattern::SchwarzP, ..) => 3f64.sqrt() / 1.6,
             Leaf::Edge(..) | Leaf::Rim { .. } => std::f64::consts::SQRT_2,
             Leaf::Bevel(bevel) => bevel.of.slope(),
+            Leaf::Loft(loft) => loft.slope,
             // round an edge that isn't square
             Leaf::Pulled(p) => p.lean.slope(),
             _ => 1.0,
@@ -478,6 +486,7 @@ impl Leaf {
                 [[-r, -r, end(f64::min)], [r, r, end(f64::max)]]
             }
             Leaf::Sweep(swept) => swept.bounds(),
+            Leaf::Loft(loft) => loft.bounds(),
             Leaf::Surface(smooth) => smooth.bounds(),
             Leaf::Cage(cage) => cage.bounds(),
             Leaf::Lattice(..) => return ENDLESS.map(|far| even([far; 3])),
@@ -546,6 +555,7 @@ impl Leaf {
             Leaf::HalfSpace(n, offset) => dot(*n, p) - offset,
             Leaf::Revolved(points) => drawn([out(), z], points.iter().copied()),
             Leaf::Sweep(swept) => swept.value(p),
+            Leaf::Loft(loft) => loft.value(p),
             Leaf::Surface(smooth) => smooth.value(p),
             Leaf::Cage(cage) => cage.value(p),
             Leaf::Lattice(pattern, cell, thick) => lattice(*pattern, *cell, p) - 0.5 * thick,
@@ -626,6 +636,12 @@ fn end(z: f64) -> u32 {
 
 fn far_end(side: u32, p: P3, tall: f64) -> f64 {
     (if side == HIGH { p[2] } else { -p[2] }) - tall
+}
+
+/// How far a place is below or above a loft.
+fn past(l: &Lofted, p: P3) -> f64 {
+    let [low, high] = l.ends();
+    (low - p[2]).max(p[2] - high)
 }
 
 /// Whether an outline turns at a point, or goes on as it came.

@@ -197,7 +197,7 @@ fn nodes_answer_as_the_old_app() {
     }));
     // cut.rs, hardware.rs, objects.rs, extrude.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
     // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, crates/core/tests/lights.rs at lights, pull.rs
-    // there at cages, models.rs beside this at model files, cables.rs at what hangs, and engine.rs of the view at energy surfaces
+    // there at cages, models.rs beside this at model files, cables.rs at what hangs, loft.rs at lofts, and engine.rs of the view at energy surfaces
     let others = [
         "cage",
         "cut",
@@ -218,6 +218,7 @@ fn nodes_answer_as_the_old_app() {
         "energy_surface",
         "field_look",
         "hanging_cable",
+        "loft",
         "paint_path",
         "paint_strokes",
     ];

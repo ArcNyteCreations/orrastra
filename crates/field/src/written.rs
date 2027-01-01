@@ -17,6 +17,7 @@ use crate::deform::{Deform, Deformed};
 use crate::gauge::{Box3, Copied, Gauge, Group, Joined, Node, grown};
 use crate::grid::grid;
 use crate::leaf::{Along, Leaf, Outline, Outlined};
+use crate::loft::{Floor, Lofted, SectionForm};
 use crate::nurbs::Smooth;
 use crate::outline::{LinePoint, scaled};
 use crate::shape::{Ends, Operation, Pattern, Relief, SeamKind, Spot};
@@ -89,6 +90,7 @@ enum Kind {
     /// A triangle of a cage.
     Facet,
     Thread,
+    Loft = 21,
     /// Joins what was put aside with what is in hand.
     Join = 32,
     Shell,
@@ -441,9 +443,9 @@ impl Written {
         })
     }
 
-    /// Whether it has steps that read many pieces, bevels or sides that lean: only programs with `PIECES` in recipe.slang know them.
+    /// Whether it has steps that read many pieces, bevels, sides that lean or lofts: only programs with `PIECES` in recipe.slang know them.
     pub fn has_pieces(&self) -> bool {
-        let of_pieces = [Kind::Sheets, Kind::Tiles, Kind::Bevel, Kind::Leaned].map(|kind| kind as u32);
+        let of_pieces = [Kind::Sheets, Kind::Tiles, Kind::Bevel, Kind::Leaned, Kind::Loft].map(|kind| kind as u32);
         self.steps
             .iter()
             .map(|step| step[0][3].to_bits())
@@ -1174,6 +1176,12 @@ impl Writer<'_> {
                 (Kind::Thread, [of.to_vec(), vec![1.0 / t.steep()]].concat())
             }
             Leaf::Sweep(swept) => return self.sweep(swept, f, joint),
+            Leaf::Loft(loft) => {
+                let first = self.loft(loft, k);
+                let most = |f: &Floor| f.forms.iter().map(|i| loft.forms[*i].many()).sum::<usize>();
+                cost += 3 + loft.floors.iter().map(most).max().unwrap_or(0) as u32 / 4;
+                (Kind::Loft, vec![first, loft.slope])
+            }
             Leaf::Surface(smooth) => return self.smooth(smooth, f, joint),
             Leaf::Cage(cage) => return self.cage(cage, f, joint),
             Leaf::Lattice(pattern, cell, thick) => {
@@ -1255,6 +1263,42 @@ impl Writer<'_> {
         let near = near.map_or(-1.0, |rows| self.data(rows));
         let many = points.len() as f64;
         (self.data(points), many, near)
+    }
+
+    /// The numbers of a loft: `Floor` in recipe.slang is one from one section to the next.
+    fn loft(&mut self, of: &Lofted, k: f64) -> f64 {
+        let forms: Vec<[[f64; 4]; 2]> = (of.forms.iter())
+            .map(|form| {
+                let (kind, points) = match &form.form {
+                    SectionForm::Circle => (0.0, &vec![]),
+                    SectionForm::Box => (1.0, &vec![]),
+                    SectionForm::Drawn(points) => (2.0, points),
+                };
+                // in a box of its own, so its numbers are as fine whatever it was drawn in
+                let by = 1.0 / form.half[0].max(form.half[1]);
+                let (many, [a, b]) = (points.len() as f64, form.half.map(|x| x * by));
+                let row = |[x, y, bend]: &LinePoint| [x * by, y * by, 0.0, *bend].map(|x| x as f32);
+                let first = match points.is_empty() {
+                    true => 0.0,
+                    false => self.data(points.iter().map(row).collect()),
+                };
+                [[kind, first, many, 0.0], [a, b, 0.0, 0.0]]
+            })
+            .collect();
+        let [low, high] = of.ends();
+        let mut rows = vec![
+            [of.floors.len() as f64, of.far, of.exact * k, of.least],
+            [low * k, high * k, 0.0, 0.0],
+        ];
+        for floor in &of.floors {
+            let mixes = if floor.forms[0] == floor.forms[1] { 0.0 } else { 1.0 };
+            rows.push([floor.z * k, 1.0 / (floor.tall * k), mixes, 0.0]);
+            let [x, y, w, h, turn] = &floor.ways;
+            rows.extend((0..6).map(|i| [x[i], y[i], w[i], h[i]].map(|x| x * k)));
+            rows.extend((0..6).map(|i| [turn[i] / std::f64::consts::TAU, floor.mix[i], floor.nearer[i], 0.0]));
+            rows.extend(floor.forms.iter().flat_map(|i| forms[*i]));
+        }
+        self.data(rows.into_iter().map(|row| row.map(|x| x as f32)).collect())
     }
 
     /// Its sheets, some that lie beside each other in one step, so a ray asks only for the near ones.
