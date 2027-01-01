@@ -57,6 +57,7 @@ fn solids(solid: &Solid) -> Vec<Arc<Shape>> {
             wall: 0.0,
             names: vec![],
             points: vec![],
+            along: 2,
         });
         let shape = Shape::new(kind, &by);
         let axes = [place.x, place.y, place.out].map(|a| a.map(f64::from));

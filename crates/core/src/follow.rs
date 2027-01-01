@@ -9,7 +9,7 @@ use orrastra_nodes::{Anchor, Followed, Footing, footing, footings_before};
 use orrastra_scene::{Map, Matrix, Name, Object, Rotation, Scene, V3, Value, after, minus, neat, turned};
 
 use crate::Edit;
-use crate::commands::{hold, set_origin};
+use crate::commands::{hold, rides_itself, set_origin};
 
 /// What a command knows about followers of which the shape is taken elsewhere. The newest counts.
 #[derive(Default)]
@@ -92,7 +92,7 @@ pub(crate) fn keep_up(edit: &mut Edit, before: Option<&Scene>) {
         });
         (on.clone(), *same)
     };
-    let (mut lost, mut stuck) = (vec![], vec![]);
+    let (mut lost, mut round, mut stuck) = (vec![], vec![], vec![]);
     for id in &all {
         let Some(object) = scene.objects().get(id) else {
             continue;
@@ -102,12 +102,15 @@ pub(crate) fn keep_up(edit: &mut Edit, before: Option<&Scene>) {
             let parent = object.parent().and_then(|p| Some((p, scene.objects().get(p)?)));
             let node = parent.and_then(|(_, o)| o.node());
             let same_node = parent.is_some_and(|(p, _)| was(p).is_some_and(|o| o.node() == node));
-            let found = node.map(&mut shape);
+            let mut found = node.map(&mut shape);
             let changed = !is_old || !same_node || found.as_ref().is_none_or(|(_, same)| !same);
             if let Some(old) = Followed::read(&Value::Map(part.clone())).filter(|_| changed) {
-                let now = looked_at(&old, found.as_ref().map(|(on, _)| on));
+                let rides = rides_itself(&scene, id);
+                found = found.filter(|_| !rides);
+                let mut now = looked_at(&old, found.as_ref().map(|(on, _)| on));
+                now.moves &= !rides;
                 if now.lost && !old.lost {
-                    lost.push(id);
+                    if rides { &mut round } else { &mut lost }.push(id);
                 }
                 let to = carried.children.get(id);
                 if now != old || to.is_some() {
@@ -156,6 +159,13 @@ pub(crate) fn keep_up(edit: &mut Edit, before: Option<&Scene>) {
             "stay where they were: the parts they go along with are gone",
         ],
     );
+    let round = says(
+        &round,
+        [
+            "stays where it was: it makes the part itself that it goes along with",
+            "stay where they were: they make the parts themselves that they go along with",
+        ],
+    );
     let stuck = says(
         &stuck,
         [
@@ -163,7 +173,7 @@ pub(crate) fn keep_up(edit: &mut Edit, before: Option<&Scene>) {
             "have keys, so their origins can't go along with the parts they follow",
         ],
     );
-    for what in [lost, stuck].into_iter().flatten() {
+    for what in [lost, round, stuck].into_iter().flatten() {
         edit.say(what);
     }
 }

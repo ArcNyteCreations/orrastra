@@ -3,13 +3,15 @@
 
 use std::f64::consts::{FRAC_PI_4, PI};
 
-use orrastra_scene::{Matrix, Name, Object, STILL, Scene, Time, Turn, V3, Value, across, dot, flipped, unit};
+use orrastra_scene::{
+    Matrix, Name, Node, Object, STILL, Scene, Time, Turn, V3, Value, across, dot, flipped, kind, unit,
+};
 
 use crate::camera::CAMERA;
 use crate::channels::setting_at;
 use crate::values::colors::glowing;
 use crate::values::quick;
-use crate::{Data, NodeCode};
+use crate::{Data, NodeCode, places};
 
 /// The type of node that an object shows when it is a light.
 pub const LIGHT: &str = "light";
@@ -17,6 +19,9 @@ pub const LIGHT: &str = "light";
 pub(crate) const CODES: &[NodeCode] = &[quick(LIGHT, |call| {
     Ok(vec![Data::Light(Light::of(&|id| call.setting(id).clone()))])
 })];
+
+/// As the picture engine has it: a light without any size still shines.
+const LEAST: f64 = 1e-4;
 
 /// What a light is at one moment, wherever it stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,11 +87,7 @@ impl Light {
     pub fn at(scene: &Scene, object: &Object, time: Time) -> Option<Light> {
         let id = light_of(scene, object)?;
         let node = scene.nodes().get(id)?;
-        let kind = scene.kind(node)?;
-        let light = Light::of(&|name| {
-            let setting = kind.setting(name).expect("a setting of a light");
-            setting_at(scene, id, node, setting, time, None)
-        });
+        let light = Light::of(&|name| value(scene, id, node, name, time));
         Some(match node.muted() {
             true => Light { power: 0.0, ..light },
             false => light,
@@ -117,8 +118,6 @@ impl Light {
 
     /// In watts, or for a sun in watts for each square meter that faces it.
     pub fn watts(&self) -> f64 {
-        /// As the picture engine has it: a light without any size still shines.
-        const LEAST: f64 = 1e-4;
         let area = match self.shape {
             _ if self.normalized => 1.0,
             Shines::Sun { .. } => 1.0,
@@ -131,10 +130,84 @@ impl Light {
     }
 }
 
+fn value(scene: &Scene, id: &str, node: &Node, name: &str, time: Time) -> Value {
+    let setting = kind(LIGHT).and_then(|k| k.setting(name)).expect("a setting of a light");
+    setting_at(scene, id, node, setting, time, None)
+}
+
+/// What the strength of a light is shown and typed in, beside the watts that are kept.
+pub struct Measure {
+    pub shown: Name,
+    /// How many of each unit make one of what is kept.
+    pub units: Vec<(&'static str, f64)>,
+}
+
+impl Measure {
+    /// For a setting of a node, seen by the object that shows it, which sizes a sheet. None for all but the strength of a light. What
+    /// its exposure adds is on top, whatever the unit.
+    pub fn of(scene: &Scene, id: &Name, object: Option<&Name>, setting: &str, time: Time) -> Option<Measure> {
+        let unit = match setting {
+            "power" => "power_unit",
+            "strength" => "strength_unit",
+            _ => return None,
+        };
+        let node = scene.nodes().get(id).filter(|n| *n.kind == *LIGHT)?;
+        let value = |name: &str| value(scene, id, node, name, time);
+        let mut light = Light::of(&value);
+        light.power = 1.0;
+        if let Some(frame) = object.and_then(|o| places(scene, time).frame(o)) {
+            light = light.stands(&frame).0;
+        }
+        Some(Measure {
+            shown: value(unit).text()?.into(),
+            units: light.measures(),
+        })
+    }
+}
+
+impl Light {
+    /// Its light as others measure it: a sun in lux, all else in lumens, in candela straight ahead and in nits of its surface.
+    fn measures(&self) -> Vec<(&'static str, f64)> {
+        /// Lumens in a watt of white light, as candela for a square meter are counted everywhere.
+        const LUMENS: f64 = 683.0;
+        let seen = dot(self.color, [0.2126, 0.7152, 0.0722]);
+        // one that gives no light still has numbers, those of a white one
+        let much = self.watts() * LUMENS * if seen > 0.0 { seen } else { 1.0 };
+        let (ahead, all, [x, y]) = match self.shape {
+            Shines::Sun { .. } => return vec![("lx", much), ("lux", much)],
+            Shines::Point { radius } => (much / (4.0 * PI), much, [radius; 2]),
+            // its watts are those of a bulb with a shade around it: only what comes out of the cone is its light
+            Shines::Spot { radius, angle, blend } => {
+                let wide = 1.0 - (angle.to_radians() / 2.0).cos();
+                let ahead = much / (4.0 * PI);
+                (
+                    ahead,
+                    ahead * 2.0 * PI * wide * (1.0 - blend.clamp(0.0, 1.0) / 2.0),
+                    [radius; 2],
+                )
+            }
+            // less spread gathers the same light ahead
+            Shines::Area { size, spread, .. } => {
+                let half = spread.clamp(0.02, 180.0).to_radians() / 2.0;
+                let tan = half.tan().min(1e12);
+                (much / PI * (tan / (tan - half)), much, size.map(|s| s / 2.0))
+            }
+        };
+        let round = !matches!(self.shape, Shines::Area { round: false, .. });
+        let flat = x.max(LEAST) * y.max(LEAST) * if round { PI } else { 4.0 };
+        vec![("lm", all), ("cd", ahead), ("nits", ahead / flat), ("nt", ahead / flat)]
+    }
+}
+
 /// The node of the light that an object is.
 pub fn light_of<'a>(scene: &'a Scene, object: &'a Object) -> Option<&'a Name> {
     let node = object.node()?;
     (*scene.nodes().get(node)?.kind == *LIGHT).then_some(node)
+}
+
+/// All objects that are lights, found without looking at the others.
+pub fn lights(scene: &Scene) -> impl Iterator<Item = &Name> {
+    scene.nodes_typed(LIGHT).flat_map(|node| scene.objects_of(node))
 }
 
 /// Whether what a node makes is never a shape: a camera or a light. Lines stand for an object that shows it.

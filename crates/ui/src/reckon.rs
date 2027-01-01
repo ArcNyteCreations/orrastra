@@ -14,6 +14,8 @@ pub struct Unit<'a> {
     pub scale: f64,
     /// Meters and centimeters, or feet and inches, beside each other.
     pub split: bool,
+    /// Units that only this number has, each with how many of it make one of the kept.
+    pub more: &'a [(&'a str, f64)],
 }
 
 /// What came of typing.
@@ -111,6 +113,7 @@ impl<'a> Unit<'a> {
             shown: unit,
             scale: 1.0,
             split: false,
+            more: &[],
         }
     }
 
@@ -138,6 +141,9 @@ impl<'a> Unit<'a> {
     fn size(&self, unit: &str) -> Option<Size> {
         if unit == self.kept && self.scale == 1.0 {
             return Some((1.0, 1.0));
+        }
+        if let Some((_, many)) = self.more.iter().find(|u| u.0 == unit) {
+            return Some((1.0, *many));
         }
         let ((kind, (a, b)), (own, (c, d))) = (find(unit)?, find(self.kept)?);
         let scale = if kind == 0 { self.scale } else { 1.0 };

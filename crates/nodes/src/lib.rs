@@ -56,6 +56,7 @@ pub use orrastra_scene::Time;
 pub use paint::{CHANNELS, Layers, Texture, hang, hangs_on};
 pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use shapes::extrude::face_room;
+pub use shapes::move_faces::can_move;
 pub use shapes::outline::drawn_names;
 pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;

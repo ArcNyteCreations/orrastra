@@ -40,6 +40,7 @@ pub struct Scene {
     pub(crate) actions: Table<Action>,
     pub(crate) materials: Table<Material>,
     of_group: Pairs, // finds the nodes of a group
+    of_type: Pairs,  // and those of a type
     // each finds objects: from their node, their parent, their label, their material
     of_node: Pairs,
     of_parent: Pairs,
@@ -66,6 +67,9 @@ pub enum User {
     Part(Name),
 }
 
+/// The type of node that gives the shape of other objects.
+pub const OF_OBJECTS: &str = "object_shape";
+
 type Pairs = Shared<(Name, Name), (), 64>;
 
 fn second<'a>(all: &'a Pairs, first: &str) -> impl Iterator<Item = &'a Name> {
@@ -87,6 +91,7 @@ pub fn stem(label: &str) -> &str {
 /// One step of a shape's recipe, or of anything else that is worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
+    /// Its type. [`Node::set_kind`] changes it.
     pub kind: Name,
     pub(crate) all: Map,
 }
@@ -165,6 +170,12 @@ impl Node {
     /// What the file says about it, all of it.
     pub fn all(&self) -> &Map {
         &self.all
+    }
+
+    /// Makes it a node of another type, in the file too. Its settings stay as they are.
+    pub fn set_kind(&mut self, kind: &str) {
+        self.kind = kind.into();
+        self.all.set("type", kind.into());
     }
 
     /// The version of its type, which counts for an asset.
@@ -638,6 +649,11 @@ impl Scene {
         second(&self.node_acts, action)
     }
 
+    /// The nodes that read other objects by their ids.
+    pub fn nodes_of_objects(&self) -> impl Iterator<Item = &Name> {
+        self.nodes_typed(OF_OBJECTS)
+    }
+
     /// Which settings of a node or an object change by themselves: with keys, or by an expression. `all` is what the file says
     /// about it.
     pub fn driven<'a>(&'a self, all: &'a Map) -> Vec<&'a str> {
@@ -703,6 +719,22 @@ impl Scene {
             Some(now)
         });
         up.take(self.collections.len())
+    }
+
+    /// The objects in a collection and in those inside it, hidden ones too. Goes through all objects.
+    pub fn members(&self, collection: &str) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+        let is_in = |id: &str| self.collection_line(id).any(|(id, _)| **id == *collection);
+        let all: BTreeSet<&str> = match collection {
+            "" => BTreeSet::new(),
+            _ => self
+                .collections
+                .iter()
+                .map(|(id, _)| &**id)
+                .filter(|id| is_in(id))
+                .collect(),
+        };
+        let objects = (!all.is_empty()).then(|| self.objects.iter()).into_iter().flatten();
+        objects.filter(move |(_, object)| object.collections().any(|c| all.contains(c)))
     }
 
     /// Whether an object is seen in the "view" or a "render", or "selectable": its own switches, and one of its collections at
@@ -967,19 +999,17 @@ impl Scene {
         self.nodes.put(id, what);
     }
 
-    /// Writes down which group a node is about to be in and which action it is about to use, in place of those it has.
+    /// Writes down which type and group a node is about to have and which action it is about to use, in place of those it has.
     fn ends_for(&mut self, id: &str, new: Option<&Node>) {
-        let of = |n: &Node| (n.all.text(GROUP).cloned(), n.action().cloned());
-        let (old_group, old_action) = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
-        let (new_group, new_action) = new.map(of).unwrap_or_default();
-        if old_group == new_group && old_action == new_action {
+        let of = |n: &Node| [Some(n.kind.clone()), n.all.text(GROUP).cloned(), n.action().cloned()];
+        let old = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
+        let new = new.map(of).unwrap_or_default();
+        if old == new {
             return;
         }
         let id = self.nodes.name(id).cloned().unwrap_or_else(|| id.into());
-        for (all, old, new) in [
-            (&mut self.of_group, old_group, new_group),
-            (&mut self.node_acts, old_action, new_action),
-        ] {
+        let all = [&mut self.of_type, &mut self.of_group, &mut self.node_acts];
+        for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new {
                 old.map(|old| all.remove_cow(&(old, id.clone())));
                 new.map(|new| all.insert_cow((new, id.clone()), ()));
@@ -990,6 +1020,11 @@ impl Scene {
     /// The nodes that are in a group themselves, not in one inside it.
     pub fn nodes_of(&self, group: &str) -> impl Iterator<Item = &Name> {
         second(&self.of_group, group)
+    }
+
+    /// The nodes of this type.
+    pub fn nodes_typed(&self, kind: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_type, kind)
     }
 
     /// Writes keys down, or takes them away.

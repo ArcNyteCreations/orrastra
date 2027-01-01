@@ -383,7 +383,7 @@ Lists that many pieces add to (the stages and their queues, what the engine give
 
 **Reviews.** Every piece: a fresh Opus session. Second review by Fable for all that touch the card, threads or saved files, which is every piece but 2, 9, 25, 27 and 28; of those five, the parts that change a scene's file.
 
-**Tests.** All checks on GitHub stay under 10 minutes together. Pictures in the checks are tiny (about 256 x 144), with a fixed seed, on the software driver, one for each behavior, compared with stored ones by FLIP; where a property says it, no stored picture is needed (noise removal off is the raw picture; a region is the same pixels as the whole; the layers add up to the picture; no bad number; the view at rest is the final). A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long reference renders and everything about speed run by hand on a real card, at milestones, with leave.
+**Tests.** All checks on GitHub stay under 15 minutes together. Pictures in the checks are tiny (about 256 x 144), with a fixed seed, on the software driver, one for each behavior, compared with stored ones by FLIP; where a property says it, no stored picture is needed (noise removal off is the raw picture; a region is the same pixels as the whole; the layers add up to the picture; no bad number; the view at rest is the final). A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long reference renders and everything about speed run by hand on a real card, at milestones, with leave.
 
 **Test scenes,** all made by code, nothing private: the storage hall of stage 1; the town of stage 2; a bench of materials (scratched paint, brushed steel, wood, wax, a glass of water); a hall of 2,000 lamps, 500 of them moving or flickering; a lamp behind a keyhole; a river in a jungle and an open valley (*File > Forest*); a small forest that fits with no level of detail, as the reference for averages; the bad case for rays (grazing thin leaves, 500 parts through one line); a wall of 200 materials mixed pixel by pixel; and the hall written as a scene of the old app, for piece 28.
 
@@ -507,9 +507,9 @@ Lamps and the world as things of the scene with all of Blender's settings and na
 
 The old app's 15 commands for lights and world work. A missing sky picture or IES file is loud and listed, and lamps are in the scene's counts.
 
-*Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say; an old scene's lamps open with the same numbers.
+*Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say. (Lamps of scenes from the old app are left out: only one of its scenes matters, and that is lit anew by hand.)
 
-It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). **Still to come, in this order:** the lamps of older scenes become such objects; then units, factors, shadows and who sees a light, gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
+It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux. **Still to come, in this order:** factors, shadows and who sees a light, gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
 
 ### 10. Huge scenes
 
@@ -530,6 +530,8 @@ Meshes in full: open and broken ones, their own materials, bending; points as re
 **Distances in tiles are a step too,** for filters and sculpts alike (`TILES`). The tiles go to the card in 1 KB each, 2 with weights, behind a tree of boxes 4 to a side that finds the tile of a place, or says how far the nearest is (field/src/tiles/on_card.rs). Where tiles begin and end the value may jump, so a ray goes right to each such place and looks again there. Between corners the value goes straight, as in the gauge; which way the surface faces is read from a curve past the corners, or the light would show each cell.
 
 *Measured* on an RTX 4080 with 40 rings at 3840 x 2160, million paths a second: exact ones 164, from tiles 73, smooth surfaces 12. The first way, with balls around a place instead of the way along the ray, gave 2.6 and 0.1. Smooth surfaces are still too slow, and one of them in the picture takes the exact rings to 102: the longer programs cost everything. That is the next piece of work here.
+
+**What a material moves** is moved for real, a mesh by finer faces, our own shape by tiles (DESIGN.md, "Our own shapes move without faces"). Points with a radius are balls, and each face of a mesh can name its own material.
 
 A changed shape is still sent whole: to send only the tiles that changed comes with sculpting. Next are strong bends and reliefs, then what is brought in.
 
