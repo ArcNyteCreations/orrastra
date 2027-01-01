@@ -279,6 +279,7 @@ impl Inside {
             name: None,
             along: &[],
             group: None,
+            rungs: &[],
         };
         if let Some(change) = ui.number(
             Id::of("frame"),

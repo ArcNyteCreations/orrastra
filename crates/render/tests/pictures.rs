@@ -7,6 +7,8 @@ mod checks;
 mod dice;
 mod exact;
 mod lamps;
+mod lens;
+mod moving;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -18,8 +20,8 @@ use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
     Bend, Finder, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material, Mixed, Mixture,
-    Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Rows, Saved, Shown, Sight, Slot,
-    Subject, Thing, ToScreen, Tracer, View,
+    Object, Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Rows, Saved, Shown, Sight,
+    Slot, Subject, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;

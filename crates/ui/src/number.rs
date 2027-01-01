@@ -35,6 +35,8 @@ pub struct Numeric<'a> {
     pub along: &'a [Id],
     /// A drag straight down takes in other numbers of the same group.
     pub group: Option<Id>,
+    /// The numbers that the arrows go over instead of by `step`, in order.
+    pub rungs: &'a [f64],
 }
 
 /// Why an expression can't be kept; or else what it gives now, or why it gives nothing now.
@@ -144,6 +146,15 @@ const HOLD: f64 = 0.35; // seconds until the ladder opens
 const RUNG: f32 = 28.0;
 const RUNG_STEP: f32 = 8.0; // sideways, for one step
 const ARROW: f32 = 15.0;
+
+/// So many of these numbers on from here.
+fn climbed(rungs: &[f64], from: f64, steps: f64) -> f64 {
+    let below = rungs.partition_point(|r| *r < from - 1e-9) as f64;
+    let on = rungs.iter().any(|r| (r - from).abs() < 1e-9);
+    // between two, one step goes to the next of them
+    let to = below + steps - f64::from(steps > 0.0 && !on);
+    rungs[to.clamp(0.0, rungs.len() as f64 - 1.0) as usize]
+}
 
 fn slide(to: f64, from: f64, drag: u64, also: Vec<Id>) -> Change {
     Change {
@@ -539,7 +550,10 @@ impl Ui {
                 at: time,
             },
         };
-        let to = how.kept(how.unit.out(n.to) + steps * how.step(), 2);
+        let to = match how.rungs.is_empty() {
+            true => how.kept(how.unit.out(n.to) + steps * how.step(), 2),
+            false => climbed(how.rungs, n.to, steps),
+        };
         (n.to, n.at) = (how.reach(n.from, to), time);
         let change = slide(n.to, n.from, n.number, vec![]);
         self.nudge = Some(n);

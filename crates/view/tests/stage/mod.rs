@@ -67,7 +67,7 @@ pub fn in_a_job_at<T: Send + 'static>(
 /// [`Parts::subject`] in a job.
 pub fn subject(desk: &Desk, parts: &Parts, scene: &Scene, results: &Arc<Results>) -> (Subject, Vec<String>) {
     let (parts, scene, results) = (parts.clone(), scene.clone(), results.clone());
-    in_a_job(desk, move |bench| parts.subject(&scene, &results, bench))
+    in_a_job(desk, move |bench| parts.subject(&scene, &results, None, bench))
 }
 
 /// What the engine gets once the nodes that say how things look are worked out too.
@@ -189,6 +189,8 @@ pub fn seen(parts: &Parts, camera: &Camera) -> Shown {
         xray: None,
         stripes: false,
         sides: false,
+        lens: None,
+        peaking: None,
         hidden: Arc::default(),
         rendering: None,
     }

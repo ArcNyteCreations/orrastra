@@ -32,7 +32,8 @@ pub(crate) const WAS: &str = "id_before";
 
 /// What a simulation starts with and ends in.
 pub(crate) const START: &str = "sim_begin";
-pub(crate) const END: &str = "sim_end";
+/// What a simulation ends with.
+pub const END: &str = "sim_end";
 
 /// One pass of a simulation, as the nodes in it see it.
 #[derive(Clone)]

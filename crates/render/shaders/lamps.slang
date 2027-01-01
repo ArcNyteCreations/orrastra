@@ -29,8 +29,34 @@ public struct Lamp
     public uint number;                      // its place in Subject::lamps
     public uint flags;
     public float3 shares;                    // of its light, for what scatters it, for what shines and for what lets it through
-    public uint spare;
+    public uint moves;                       // where among all lamps it stands once more for each moment that it is known at. 0: it stands still. Of the first of those how many they are
 };
+
+// A lamp at a moment of the shutter: worked out where some move, and else right where it lies.
+#ifdef MOVES
+public typealias OneLamp = Lamp;
+#else
+public typealias OneLamp = Lamp*;
+#endif
+
+public Lamp mixed(Lamp* a, Lamp* b, float share)
+{
+    Lamp l = *a;
+    l.at = lerp(a.at, b.at, share);
+    if (l.kind == SUN) l.at = normalize(l.at);
+    if (l.kind == SPOT || l.kind == AREA || l.kind == DISK) l.x = normalize(lerp(a.x, b.x, share));
+    if (l.kind == AREA || l.kind == DISK)
+    {
+        float3 y = lerp(a.y, b.y, share);
+        l.y = normalize(y - l.x * dot(y, l.x));
+    }
+    l.half_x = lerp(a.half_x, b.half_x, share);
+    l.half_y = lerp(a.half_y, b.half_y, share);
+    l.light = lerp(a.light, b.light, share);
+    l.edge = lerp(a.edge, b.edge, share);
+    l.soft = lerp(a.soft, b.soft, share);
+    return l;
+}
 
 // The way to a place on a lamp.
 public struct Sent
@@ -55,7 +81,7 @@ public float3 around(float3 z, float2 u, float less)
 public float sun_chance(float wide) { return 1.0 / (2.0 * PI * wide); }
 
 // How much falls on what faces a sun.
-public float3 falls_from(Lamp* sun) { return sun.light * (PI * sun.half_x * (2.0 - sun.half_x)); }
+public float3 falls_from(OneLamp sun) { return sun.light * (PI * sun.half_x * (2.0 - sun.half_x)); }
 
 public bool in_sun(float3 sun, float wide, float3 to)
 {
@@ -64,7 +90,7 @@ public bool in_sun(float3 sun, float wide, float3 to)
 }
 
 // How much of its light a spot sends this way.
-float in_cone(Lamp* l, float3 way)
+float in_cone(OneLamp l, float3 way)
 {
     // off the middle of its cone, also as 1 less a cosine
     float3 beside = way - l.x;
@@ -75,7 +101,7 @@ float in_cone(Lamp* l, float3 way)
 // How wide a ball is from outside, given by the squares of its radius and its distance, as 1 less a cosine.
 float wide_of(float s2) { return s2 / (1.0 + sqrt(1.0 - s2)); }
 
-Sent ask_ball(Lamp* l, float3 at, float2 u)
+Sent ask_ball(OneLamp l, float3 at, float2 u)
 {
     float3 middle = l.at - at;
     float d2 = dot(middle, middle), r2 = l.half_x * l.half_x, d = sqrt(d2);
@@ -136,7 +162,7 @@ struct Before
     bool round_;                 // and then it is an ellipse
 
     // How bright it is there, `p` from `foot`.
-    float3 light(Lamp* l, float2 p)
+    float3 light(OneLamp l, float2 p)
     {
         float2 on = (p + foot) / half_;
         return l.kind == DISK && dot(on, on) > 1.0 ? 0.0 : l.light * max(l.edge - length(p) / h, 0.0);
@@ -149,7 +175,7 @@ struct Before
     }
 };
 
-Before before(Lamp* l, float3 at)
+Before before(OneLamp l, float3 at)
 {
     Before b = {};
     b.way = cross(l.y, l.x);
@@ -176,7 +202,7 @@ Before before(Lamp* l, float3 at)
     return b;
 }
 
-Sent ask_sheet(Lamp* l, float3 at, float2 u)
+Sent ask_sheet(OneLamp l, float3 at, float2 u)
 {
     Sent s = {};
     Before b = before(l, at);
@@ -207,7 +233,7 @@ Sent ask_sheet(Lamp* l, float3 at, float2 u)
 }
 
 // What a ray that goes `to` this way from `at` finds of a lamp that is no sun: the same numbers as from `ask_one`, had it chosen this way.
-public Sent hit(Lamp* l, float3 at, float3 to)
+public Sent hit(OneLamp l, float3 at, float3 to)
 {
     Sent s = {};
     s.to = to;
@@ -241,7 +267,7 @@ public Sent hit(Lamp* l, float3 at, float3 to)
     return s;
 }
 
-public Sent ask_one(Lamp* l, float3 at, float2 u)
+public Sent ask_one(OneLamp l, float3 at, float2 u)
 {
     switch (l.kind)
     {

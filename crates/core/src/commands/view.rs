@@ -623,7 +623,7 @@ fn shown() -> Vec<Command> {
             &["Alt+N"],
             "grain noise raw clean shading render cycles samples",
             0,
-            "In Rendered, take the grain out while something moves, and after that until there are enough samples. Off shows the plain samples at once",
+            "In Rendered, take the grain out while something moves, and after that until there are enough samples. Off shows the plain samples at once. What a camera blurs by its lens keeps its grain",
             |l, _| {
                 let view = l.view_mut();
                 view.denoise = !view.denoise;
@@ -831,6 +831,30 @@ fn shown() -> Vec<Command> {
             |l, _| {
                 let view = l.view_mut();
                 view.sides = !view.sides;
+            },
+        ),
+        (
+            "toggle_lens_blur",
+            "Depth of Field in View",
+            &[],
+            "lens blur focus sharp camera f-stop rendered",
+            2,
+            "Rendered blurs what the lens of the camera you look through blurs. Off, all is sharp while you work; renders keep it",
+            |l, _| {
+                let view = l.view_mut();
+                view.lens_blur = !view.lens_blur;
+            },
+        ),
+        (
+            "toggle_peaking",
+            "Focus Peaking",
+            &[],
+            "sharp focus plane distance highlight camera depth of field",
+            2,
+            "Marks what is sharp in the camera you look through",
+            |l, _| {
+                let view = l.view_mut();
+                view.peaking = !view.peaking;
             },
         ),
         (
