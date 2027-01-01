@@ -12,7 +12,7 @@ use orrastra_scene::{
 };
 
 use super::settings::{Count, Task, params};
-use super::{Args, Command, PICKED, Run, maybe, new, objects, one_of, plain, text};
+use super::{Args, Command, PICKED, Run, command, maybe, new, objects, one_of, plain, text};
 use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
@@ -163,6 +163,27 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "shader glow shield beam force field hologram plasma effect",
+            inputs: vec![
+                objects(),
+                one_of(
+                    "pattern",
+                    "Pattern",
+                    "What is seen in the light",
+                    &["plasma", "cells", "hexagons", "even"],
+                ),
+                new(),
+            ],
+            long: true,
+            ..plain(
+                ENERGY,
+                "Energy Surface",
+                ("Add", 3),
+                "Make what is picked a see-through skin of light with a pattern that moves. With nothing picked it goes on a new ball",
+                change(energy),
+            )
+        },
+        Command {
             menu: None,
             ..plain(
                 "list_materials",
@@ -205,6 +226,28 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
     } else {
         give(edit, &all, Some(&id))
     }
+}
+
+const ENERGY: &str = "add_energy_surface";
+
+fn energy(edit: &mut Edit, args: &Args) -> Result<()> {
+    let mut all = args.objects(&edit.state)?;
+    if all.is_empty() {
+        let ball = command("add_sphere").expect("it is in the list");
+        let ball = ball.inputs(&edit.state, &Args::default())?;
+        super::steps::add_object(edit, &ball)?;
+        all = args.objects(&edit.state)?;
+    }
+    let below = edit.state.scene.nodes().len() as f64 * BELOW;
+    let node = edit.add_node("energy_surface", [0.0, below])?;
+    edit.set(&node, "pattern", args.text("pattern").into())?;
+    let id = edit.id()?;
+    let mut material = Material::new(&edit.state.scene.free_material_label("Energy Surface"), stuff("glass")?);
+    material.feed(SURFACE, Some((&node, "shader")));
+    edit.put_material(&id, material);
+    give(edit, &all, Some(&id))?;
+    edit.state.nodes = [node].into();
+    Ok(())
 }
 
 pub(super) fn give(edit: &mut Edit, objects: &[Name], material: Option<&str>) -> Result<()> {
