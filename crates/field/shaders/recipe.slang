@@ -417,6 +417,12 @@ float sheet(float4* points, uint2 order, float out_, float3 l)
     }
     far = sqrt(far);
     if (out_ == 0.0) return far;
+    // in a corner no sheet alone knows the side: which way all that meets there faces comes after the points
+    if (all(best <= 1.0e-6 || best >= 1.0 - 1.0e-6))
+    {
+        float3 all_ = points[order.x * order.y + 2 * uint(best.x > 0.5) + uint(best.y > 0.5)].xyz;
+        if (any(all_ != 0.0)) up = all_;
+    }
     // At an edge two sheets are as near. Where they meet at an angle only the one that looks more toward the place knows its side: it has to
     // be the nearer one by a hair.
     float side = dot(to, up) * out_, on = saturate(abs(side) / max(length(up) * far, 1.0e-30));
@@ -430,7 +436,7 @@ float sheets(Recipe* r, Step* s, float3 l)
 {
     float4* balls = r.data + uint(s.a);
     uint2 order = clamp(uint2(uint(s.b), uint(s.c)), 2, 6);
-    uint many = uint(s.g), best = 0, each = order.x * order.y;
+    uint many = uint(s.g), best = 0, each = order.x * order.y + (s.e != 0.0 ? 4 : 0);
     float least = FAR, v = FAR;
     for (uint i = 0; i < many; i++)
     {

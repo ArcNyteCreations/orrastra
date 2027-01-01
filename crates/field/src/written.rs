@@ -1165,9 +1165,14 @@ impl Writer<'_> {
                 let p = scale(sub(*at, from), k);
                 [p[0], p[1], p[2], roomy(*around)]
             });
-            let points = sheets.iter().flat_map(|sheet| &sheet.points).map(|[x, y, z, w]| {
-                let p = scale(sub([*x, *y, *z], scale(from, *w)), k);
-                [p[0], p[1], p[2], *w]
+            // each one's points, and of a solid which way its corners face
+            let points = sheets.iter().flat_map(|sheet| {
+                let points = sheet.points.iter().map(|[x, y, z, w]| {
+                    let p = scale(sub([*x, *y, *z], scale(from, *w)), k);
+                    [p[0], p[1], p[2], *w]
+                });
+                let corners = sheet.corners.iter().filter(|_| half.is_err());
+                points.chain(corners.map(|[x, y, z]| [*x, *y, *z, 0.0]))
             });
             let first = self.data(balls.chain(points).map(|row| row.map(|x| x as f32)).collect());
             let (half, out) = match half {

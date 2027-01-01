@@ -2,6 +2,8 @@
 //! Smooth curves and surfaces pulled by points, each with a weight (Piegl and Tiller, The NURBS Book, 1997), and how far a place
 //! is from such a surface: to its nearest point, found by Newton's method on each of the small sheets it is cut into.
 
+use std::collections::HashMap;
+
 use anyhow::{Result, ensure};
 
 use crate::Tree;
@@ -246,9 +248,37 @@ impl Smooth {
         if of.solid && volume.sum::<f64>() < 0.0 {
             made.out = -1.0;
         }
+        if of.solid {
+            made.corners(1e-7 * size);
+        }
         let boxes: Vec<_> = made.sheets.iter().map(Sheet::bounds).collect();
         made.tree = Tree::new(&boxes, &|| Ok(())).expect("nothing stops it");
         made
+    }
+
+    /// Works out which way the corners face: what each sheet there does, by the angle it takes up in the corner. Only that says for every place
+    /// that is nearest to a corner whether it is inside (Baerentzen and Aanaes 2005, for meshes).
+    fn corners(&mut self, near: f64) {
+        let on = |p: P3| p.map(|x| (x / near).round() as i64);
+        let mut all: HashMap<[i64; 3], P3> = HashMap::new();
+        for sheet in &self.sheets {
+            for corner in 0..4 {
+                let (at, way) = sheet.corner(corner);
+                let sum = all.entry(on(at)).or_default();
+                *sum = add(*sum, way);
+            }
+        }
+        for sheet in &mut self.sheets {
+            sheet.corners = std::array::from_fn(|corner| {
+                let [x, y, z] = on(sheet.corner(corner).0);
+                // the same corner of another sheet may be rounded to the other side
+                let beside = (0..27).map(|i| [x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1]);
+                let sum = beside
+                    .filter_map(|at| all.get(&at))
+                    .fold([0.0; 3], |sum, way| add(sum, *way));
+                scale(sum, 1.0 / long(sum).max(1e-300))
+            });
+        }
     }
 
     /// Points along the edge where U (0) or V (1) is `end`.
@@ -341,6 +371,8 @@ fn add4(a: P4, b: P4) -> P4 {
 
 /// A surface in sheets of which none is bent much. What is smaller than `least` is never cut.
 fn sheets(of: &Surface, least: f64) -> Vec<Sheet> {
+    // they count beside each other only, and the card has no numbers for very large or very small ones
+    let most = of.points.iter().map(|p| p[3]).fold(1e-300, f64::max);
     let stretches = |k: usize| {
         let knots = &of.knots[k];
         (of.order[k] - 1..of.many[k]).filter(move |i| knots[i + 1] > knots[*i])
@@ -351,7 +383,10 @@ fn sheets(of: &Surface, least: f64) -> Vec<Sheet> {
             let [first, second] = [i + 1 - of.order[0], j + 1 - of.order[1]];
             let rows = (0..of.order[0]).map(|r| {
                 let row = &of.points[(first + r) * of.many[1] + second..][..of.order[1]];
-                let row: Vec<P4> = row.iter().map(|[x, y, z, w]| [x * w, y * w, z * w, *w]).collect();
+                let row: Vec<P4> = row
+                    .iter()
+                    .map(|[x, y, z, w]| [x * w, y * w, z * w, *w].map(|n| n / most))
+                    .collect();
                 between_knots(&row, &of.knots[1], j)
             });
             let rows: Vec<Vec<P4>> = rows.collect();
@@ -364,6 +399,7 @@ fn sheets(of: &Surface, least: f64) -> Vec<Sheet> {
             let mut left = vec![Sheet {
                 points: points.collect(),
                 order: of.order,
+                corners: [[0.0; 3]; 4],
             }];
             while let Some(sheet) = left.pop() {
                 match sheet.bent(least) {
@@ -382,6 +418,8 @@ fn sheets(of: &Surface, least: f64) -> Vec<Sheet> {
 pub(crate) struct Sheet {
     pub points: Vec<P4>,
     pub order: [usize; 2],
+    /// Which way all that meets in each corner faces, V the fastest. Only of what is solid.
+    pub corners: [P3; 4],
 }
 
 /// So far, as part of its length, a sheet may be from being flat and evenly laid out.
@@ -517,7 +555,48 @@ impl Sheet {
             }
             break;
         }
+        // in a corner no sheet alone knows the side
+        if best.iter().all(|t| *t <= 1e-9 || *t >= 1.0 - 1e-9) {
+            let all = self.corners[2 * best[0].round() as usize + best[1].round() as usize];
+            if all != [0.0; 3] {
+                up = all;
+            }
+        }
         (far, dot(to, up) / (far * long(up)).max(1e-300))
+    }
+
+    /// Where a corner is, V the fastest, and which way the sheet faces there, as long as the angle it takes up.
+    fn corner(&self, corner: usize) -> (P3, P3) {
+        let ends = self.order.map(|order| order - 1);
+        let on = [corner / 2, corner % 2].map(|x| x as i64);
+        let at = |i: i64, j: i64| self.at(i as usize, j as usize);
+        let from: [i64; 2] = std::array::from_fn(|k| on[k] * ends[k] as i64);
+        let here = at(from[0], from[1]);
+        // along the side K to the first point that is another one, seen from this corner or the other end of the side across
+        let along = |k: usize, far: bool| {
+            let mut first = from;
+            if far {
+                first[1 - k] = ends[1 - k] as i64 - from[1 - k];
+            }
+            let start = at(first[0], first[1]);
+            (1..=ends[k] as i64).find_map(|n| {
+                let mut to = first;
+                to[k] += if on[k] == 0 { n } else { -n };
+                let way = sub(at(to[0], to[1]), start);
+                (long(way) > 1e-9 * long(sub(start, at(0, 0))).max(1e-12)).then(|| scale(way, 1.0 / long(way)))
+            })
+        };
+        // a side that is one point leaves the angle between the two beside it, and both its corners have half of that
+        let (u, v, part) = match (along(0, false), along(1, false)) {
+            (Some(u), Some(v)) => (u, v, 1.0),
+            (Some(u), None) => (u, along(0, true).unwrap_or(u), 0.5),
+            (None, Some(v)) => (along(1, true).unwrap_or(v), v, 0.5),
+            (None, None) => return (here, [0.0; 3]),
+        };
+        let up = cross(u, v);
+        let turned = if on[0] == on[1] { 1.0 } else { -1.0 };
+        let angle = long(up).atan2(dot(u, v));
+        (here, scale(up, part * turned * angle / long(up).max(1e-300)))
     }
 
     /// The middle of its points, and how far it is from there at most: a part of a surface lies between its points.
@@ -674,5 +753,28 @@ fn its_value_is_how_far_its_nearest_point_is() {
             assert!(v > far - 0.02, "{v} for {far} at {p:?} of order {order:?}");
         }
         assert!(worst < 1.01, "{worst} times too far for order {order:?}");
+    }
+}
+
+/// Where several creases meet in a corner, the sheet that looks most toward a place can have it on the wrong side: all of them together know.
+/// Found by chance; how often the surface goes around these places is 0.
+#[test]
+fn a_corner_knows_what_is_inside() {
+    let mut of = Surface::torus(0.8, 0.35);
+    let columns = of.many[1];
+    let moved = [
+        [[-0.42, 0.34, 0.28], [-0.59, 0.20, -0.09], [-0.72, 0.34, -0.62]],
+        [[-0.57, 0.13, 0.14], [-0.37, -0.10, 0.25], [-0.47, -0.04, -0.13]],
+        [[-0.29, -0.26, 0.19], [-0.17, -0.52, -0.28], [-0.59, -0.67, -0.45]],
+    ];
+    for (i, row) in moved.iter().enumerate() {
+        for (j, p) in row.iter().enumerate() {
+            of.points[(3 + i) * columns + 3 + j][..3].copy_from_slice(p);
+        }
+    }
+    let made = Smooth::new(&of);
+    for p in [[-0.41, -0.04, 0.53], [-0.47, -0.11, 0.53]] {
+        let (v, far) = (made.value(p), long(sub(p, moved[1][1])));
+        assert!((v - far).abs() < 1e-9, "{v}, not {far}, at {p:?}");
     }
 }

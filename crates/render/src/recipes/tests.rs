@@ -554,6 +554,30 @@ fn smooth_surfaces_are_met() {
     use orrastra_field::nurbs::{Surface, end_knots};
     let mut dice = Dice(21);
     let mut all = vec![Surface::sphere(1.0), Surface::torus(0.8, 0.3)];
+    // a crumpled one, with corners where many creases meet
+    let mut torus = Surface::torus(0.8, 0.35);
+    let [rows, columns] = torus.many;
+    for p in &mut torus.points {
+        let by = dice.place(0.15);
+        for k in 0..3 {
+            p[k] += by[k];
+        }
+    }
+    for i in 0..rows {
+        torus.points[i * columns + columns - 1] = torus.points[i * columns];
+    }
+    for j in 0..columns {
+        torus.points[(rows - 1) * columns + j] = torus.points[j];
+    }
+    all.push(torus);
+    // weights count beside each other only
+    for by in [1e-46, 1e40] {
+        let mut round = Surface::sphere(1.0);
+        for p in &mut round.points {
+            p[3] *= by;
+        }
+        all.push(round);
+    }
     for order in [[2, 2], [2, 3], [3, 4], [5, 6]] {
         let mut sheet = Surface::sheet([2.0; 2], [7, 7]);
         for p in &mut sheet.points {
