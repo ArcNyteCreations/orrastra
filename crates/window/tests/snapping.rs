@@ -675,6 +675,42 @@ fn rulers_are_drawn_changed_and_taken_out_by_hand() {
     assert_eq!(s.now().scene.objects().len(), objects);
 }
 
+/// Who clicks two places wants to know how far it is: on walls at right angles, on tops that are level, and across a gap.
+#[test]
+fn two_clicks_give_a_distance() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    desk.run("add_cube", []);
+    desk.run("move", [("by", [1.6, 0.0, 0.0].into())]);
+    s.until(|n| n.scene.objects().len() == 2 && frame(&n.scene, "Cube.001").at[0] > 1.5);
+    s.go(view(&s).middle());
+    s.key("Home");
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        s.step(vec![]);
+    }
+    hand(&mut s, "Measure Tool");
+    let (top, other): (V3, V3) = ([0.15, 0.13, 1.0], [1.45, -0.2, 1.0]);
+    let (front, beside): (V3, V3) = ([-0.2, -0.5, 0.35], [1.8, -0.5, 0.7]);
+    // not where a ruler ends already: a click there picks that
+    let (back, low): (V3, V3) = ([-0.3, 0.3, 1.0], [0.2, -0.5, 0.15]);
+    for (i, (a, b)) in [(top, front), (back, other), (low, beside)].into_iter().enumerate() {
+        for p in [a, b] {
+            let on = over(&mut s, p);
+            s.click(on);
+        }
+        s.until(|n| orrastra_core::rulers(&n.scene).len() == i + 1);
+        let (kind, value) = rulers(&mut s)[i].clone();
+        // `over` goes a little beside it
+        assert!(
+            kind == "length" && (value - far(a, b)).abs() < 0.03,
+            "{kind} {value}, not {}",
+            far(a, b)
+        );
+    }
+}
+
 /// Where the shape itself stands.
 fn stands(scene: &Scene, label: &str) -> Matrix {
     let id: Name = scene.called(label).next().unwrap().clone();

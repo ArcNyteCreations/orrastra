@@ -21,7 +21,7 @@ use orrastra_ui::{
 use orrastra_view::{Part, Parts};
 
 use crate::Inside;
-use crate::grab::Twins;
+use crate::grab::{Twins, part_of};
 use crate::overlays::{line_on_screen, on_screen};
 use crate::picking::Spot;
 use crate::side::{counted, shown_unit};
@@ -33,6 +33,9 @@ const NEAR: f32 = 6.0;
 const DRAWS: f32 = 4.0;
 /// How high what a ruler says is written.
 const HIGH: f32 = 20.0;
+
+/// A ruler that says something, or why it says nothing.
+type Worked = Result<Ruler, String>;
 
 /// What the Measure tool has under way, and what the rulers say.
 #[derive(Default)]
@@ -46,8 +49,8 @@ pub(crate) struct Measuring {
     draft: Option<Draft>,
     said: Option<(Asked, Arc<Said>)>,
     finds: Option<(Asked, Receiver<Said>)>,
-    /// A ruler that has to be worked out before it can stay.
-    makes: Option<Receiver<Result<Ruler, String>>>,
+    /// A ruler that has to be worked out before it can stay, and which one of the scene it changes.
+    makes: Option<(Option<Name>, Receiver<Worked>)>,
     /// How much there is of what is picked.
     sizes: Option<(Picked, Sizes)>,
     sums: Option<(Picked, Receiver<Sizes>)>,
@@ -183,7 +186,7 @@ fn stand_on<'a>(part: &Part, twin: Option<&'a Twin>) -> Standpoint<'a> {
 impl Draft {
     fn ruler(&self, parts: &Parts, twins: &Twins) -> Result<Ruler> {
         match self {
-            Draft::Ruler(ruler) => Ok((**ruler).clone()),
+            Draft::Ruler(ruler) => (**ruler).clone().between_places(|tip| stands(tip, parts, twins)),
             Draft::Through(tip) => {
                 let object = tip.object.as_ref().context("Only a shape has a thickness")?;
                 with(object, parts, twins, |on| {
@@ -223,6 +226,23 @@ impl Asked {
         });
         // a flat face has no size of its own that a line could show
         said.picks = picks.map(|ruler| says(&ruler)).filter(|s| matches!(s, Shown::Reads(_)));
+        if let (Some([one]), Some(Shown::Reads(reading))) = (self.picks.as_deref(), &mut said.picks)
+            && one.handle.kind == HandleKind::Edge
+            && reading.kind == ReadingKind::Length
+            && let Some(part) = one.object.as_ref().and_then(|id| part_of(&self.parts, id))
+            && let Some(shape) = part.shape.shape()
+        {
+            // its length stands at the edge as it is drawn, also on a bevel
+            reading.ends = twins.with(shape, |twin| {
+                let mut sight = twin.sight();
+                let [a, b] = reading.ends.map(|p| part.back.point(p));
+                // just beside the ends, where the next wall doesn't count
+                [0.01, 0.99].map(|share| {
+                    let p = std::array::from_fn(|i| a[i] + share * (b[i] - a[i]));
+                    part.place.point(sight.drawn(p, minus(b, a)).unwrap_or(p))
+                })
+            });
+        }
         said.draft = draft.map(|ruler| says(&ruler)).filter(|s| matches!(s, Shown::Reads(_)));
         said
     }
@@ -328,7 +348,7 @@ impl Inside {
         let through = tip.filter(|_| ui.input.shift).map(|tip| Draft::Through(Box::new(tip)));
         if begins && ui.input.shift {
             match through.filter(|_| fresh) {
-                Some(through) => self.make(through, parts),
+                Some(through) => self.make(through, None, parts),
                 None => self.desk.note("Point at a face for a moment, then click"),
             }
         } else if begins {
@@ -397,7 +417,7 @@ impl Inside {
             Drawn::Other(_, ruler, _) => ruler.start.clone(),
         };
         if d.clicked && ui.key("Return") {
-            self.make(Draft::Ruler(Box::new(alone(of_its_own(start)))), parts);
+            self.make(Draft::Ruler(Box::new(alone(of_its_own(start)))), None, parts);
             return None;
         }
         let Some(spot) = d.last.as_ref().map(|(spot, _)| spot.clone()).or(here) else {
@@ -424,6 +444,7 @@ impl Inside {
                     "end" => ruler.end = Some(tip.clone()),
                     _ => ruler.corner = Some(tip.clone()),
                 }
+                ruler.straight = false; // found anew, for where it is now
                 *ruler
             }
         };
@@ -437,12 +458,11 @@ impl Inside {
             ui.again(0.02);
             return Some(d);
         }
-        match d.what {
-            Drawn::New { .. } if tip == start => self.desk.note("Both ends are in one place"),
-            Drawn::New { .. } => self.ask_ruler("add_ruler", [("start", start.write()), ("end", tip.write())]),
-            Drawn::Other(id, _, which) => {
-                self.ask_ruler("change_ruler", [("ruler", Value::Text(id)), (which, tip.write())]);
-            }
+        match (d.what, self.measuring.draft.clone()) {
+            (Drawn::New { .. }, _) if tip == start => self.desk.note("Both ends are in one place"),
+            (_, None) => {}
+            (Drawn::New { .. }, Some(draft)) => self.make(draft, None, parts),
+            (Drawn::Other(id, ..), Some(draft)) => self.make(draft, Some(id), parts),
         }
         ui.again(0.0);
         None
@@ -490,17 +510,20 @@ impl Inside {
     }
 
     /// Works one out that says nothing yet, or maybe never: only one that does is kept.
-    fn make(&mut self, draft: Draft, parts: &Parts) {
+    fn make(&mut self, draft: Draft, changes: Option<Name>, parts: &Parts) {
         let (parts, twins) = (parts.clone(), self.grab.twins.clone());
-        self.measuring.makes = Some(self.work_out(move |_| {
+        let makes = self.work_out(move |_| {
             let ruler = draft.ruler(&parts, &twins);
             let ruler = ruler.and_then(|r| r.says(|tip| stands(tip, &parts, &twins)).map(|_| r));
             Ok(ruler.map_err(|why| why.to_string()))
-        }));
+        });
+        self.measuring.makes = Some((changes, makes));
     }
 
     fn keep_made(&mut self) {
-        let Some(makes) = &self.measuring.makes else { return };
+        let Some((changes, makes)) = &self.measuring.makes else {
+            return;
+        };
         match makes.try_recv() {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {}
@@ -508,9 +531,21 @@ impl Inside {
             Ok(Ok(ruler)) => {
                 let all = ruler.write(Map::default());
                 let args = all.map().into_iter().flat_map(Map::iter);
+                let mut args: Vec<(Name, Value)> = args.map(|(n, v)| (n.clone(), v.clone())).collect();
+                let id = match changes {
+                    None => "add_ruler",
+                    Some(id) => {
+                        args.retain(|(n, _)| &**n != "straight");
+                        args.extend([
+                            ("ruler".into(), Value::Text(id.clone())),
+                            ("straight".into(), ruler.straight.into()),
+                        ]);
+                        "change_ruler"
+                    }
+                };
                 self.desk.ask(Ask {
-                    id: "add_ruler".into(),
-                    args: args.map(|(n, v)| (n.clone(), v.clone())).collect(),
+                    id: id.into(),
+                    args: args.into_iter().collect(),
                     drag: None,
                 });
             }
@@ -863,6 +898,8 @@ impl Inside {
     }
 
     fn ruler_number(&self, kind: ReadingKind, value: f64) -> String {
+        // less than an atom is what reckoning leaves
+        let value = if value.abs() < 1e-10 { 0.0 } else { value };
         // where four places would leave next to nothing of it
         let meters = shown_unit(&self.units, "m");
         if kind != ReadingKind::Angle && meters.shown == "m" && (1e-9..0.01).contains(&meters.out(value)) {
