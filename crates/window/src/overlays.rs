@@ -126,17 +126,28 @@ impl Inside {
             lines.extend(keys.or(self.picking_says().map(str::to_owned)));
         }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
-        let [old, none] = self.told.get().objects;
+        let told = self.told.get();
+        let [old, none] = told.objects;
         let [partly, unread] = less;
-        let [why, why_not] = match self.told.get().waits_for_frames {
-            true => ["not simulated yet"; 2],
-            false => ["a node failed", "a node failed or is not here yet"],
+        let partly = partly.saturating_sub(told.lacks.objects);
+        let why = match told.waits_for_frames {
+            true => "not simulated yet",
+            false => "a node failed",
         };
+        if i == self.look.at
+            && let Some(lacks) = told.lacks.said()
+        {
+            let at = rect(area.x + 18.0, area.y + top, 200.0, 17.0);
+            ui.say(Id::of("lacks"), Role::Label, &lacks, at, |_| {});
+        }
         let failed = [
+            told.lacks.said(),
             (old > 0).then(|| format!("{old} shown as before: {why}")),
-            (none > 0).then(|| format!("{none} not shown: {why_not}")),
+            (none > 0).then(|| format!("{none} not shown: {why}")),
             (unread > 0).then(|| format!("{unread} not shown: what a node made can't be drawn")),
-            (partly > 0).then(|| format!("{partly} shown in part: too much for the view, or not here yet")),
+            (partly > 0).then(|| {
+                format!("{partly} shown in part: too much for the view, or a node in an asset is not here yet")
+            }),
         ];
         let failed = failed.into_iter().flatten().map(|line| (line, t::WARNING));
         for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {

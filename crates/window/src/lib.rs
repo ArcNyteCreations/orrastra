@@ -58,7 +58,7 @@ mod view;
 mod view_pen;
 mod worked_out;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -146,6 +146,8 @@ pub enum File {
     Bring,
     /// A scene to show in this one.
     Link,
+    /// A model file of another program.
+    Model,
     /// Where a made-up town goes.
     Town,
     /// A version from before.
@@ -392,9 +394,74 @@ struct Told {
     sizes: HashMap<Name, [V3; 2]>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
+    lacks: Lacks,
     /// That is only because frames are not simulated yet.
     waits_for_frames: bool,
     simulations: Vec<Simulation>,
+}
+
+/// The types of node that Orrastra can't work out yet and that something in the scene is made with.
+#[derive(Default)]
+struct Lacks {
+    /// By name, the one that most objects need first.
+    types: Vec<Name>,
+    /// How many objects are made with any of them.
+    objects: usize,
+    /// Those nodes, and all that come after them.
+    nodes: HashSet<Name>,
+}
+
+impl Lacks {
+    fn of(scene: &Scene) -> Lacks {
+        let ready: HashSet<&str> = orrastra_nodes::codes().map(|code| code.of).collect();
+        let mut from: HashMap<&Name, Vec<&Name>> = HashMap::new();
+        for (id, node) in scene.nodes().iter() {
+            if !ready.contains(&*node.kind) && !node.muted() && scene.asset(node).is_none() {
+                from.entry(&node.kind).or_default().push(id);
+            }
+        }
+        let (mut types, mut objects, mut nodes) = (vec![], HashSet::new(), HashSet::new());
+        for (kind, mut next) in from {
+            let (mut seen, mut needs) = (HashSet::new(), 0);
+            while let Some(node) = next.pop() {
+                if seen.insert(node.clone()) {
+                    let shows = scene.objects_of(node);
+                    shows.for_each(|object| {
+                        needs += 1;
+                        objects.insert(object);
+                    });
+                    next.extend(scene.wires_out(node).filter(|w| !w.muted()).map(|w| &w.to));
+                }
+            }
+            if needs > 0 {
+                let name = scene.kind_of(kind).map_or(kind, |kind| &kind.name);
+                types.push((std::cmp::Reverse(needs), name.clone()));
+                nodes.extend(seen);
+            }
+        }
+        types.sort();
+        Lacks {
+            types: types.into_iter().map(|(_, name)| name).collect(),
+            objects: objects.len(),
+            nodes,
+        }
+    }
+
+    fn said(&self) -> Option<String> {
+        const MOST: usize = 4;
+        let some = self.types.iter().take(MOST).map(|name| &**name).collect::<Vec<_>>();
+        let more = match self.types.len().saturating_sub(MOST) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let some = some.join(", ");
+        (self.objects > 0).then(|| {
+            format!(
+                "{} not shown or only in part, for want of nodes that are not here yet: {some}{more}",
+                self.objects
+            )
+        })
+    }
 }
 
 impl Told {
@@ -429,10 +496,12 @@ impl Told {
             .collect();
         let short = view.all.iter().filter(|(_, outcome)| outcome.wrong.is_some());
         let short: HashMap<&Name, bool> = short.map(|(want, o)| (&want.node, o.data.is_some())).collect();
+        let lacks = Lacks::of(scene);
         let mut objects = [0; 2];
         if !short.is_empty() {
             let nodes = scene.objects().iter().filter_map(|(_, object)| object.node());
             nodes
+                .filter(|node| !lacks.nodes.contains(*node))
                 .filter_map(|node| short.get(node))
                 .for_each(|old| objects[usize::from(!old)] += 1);
         }
@@ -443,6 +512,7 @@ impl Told {
             facts,
             sizes,
             objects,
+            lacks,
             waits_for_frames: !view.wrong.is_empty() && view.wrong.iter().all(|(_, wrong)| waits(wrong)),
             simulations: simulations::simulations(scene, desk),
         }
@@ -851,6 +921,7 @@ impl Window {
             (File::Pack, Some(path)) => inside.pack_into(path),
             (File::Bring, Some(path)) => inside.bring_from(ui, path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
+            (File::Model, Some(path)) => inside.import_model(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");
                 let path = Value::from(path.to_string_lossy().as_ref());

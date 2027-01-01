@@ -38,6 +38,9 @@ pub enum Reads {
     File(&'static str),
     /// The same for a picture: it may be one of a film, by the settings of [`film_frame`], or stand for tiles.
     Picture(&'static str),
+    /// The same for a model file, with the files it keeps its points in. Reads the time too while what its settings choose of it moves:
+    /// they are called `objects`, `offset` and `speed`.
+    Model(&'static str),
     /// The scene file that this setting names, with all that it reads and links itself.
     Scene(&'static str),
     /// The camera that the scene is rendered with.
@@ -393,7 +396,10 @@ fn there(path: &str) -> Result<PathBuf> {
     if let Some(server) = outside::waits(path) {
         bail!("{path} is on the server {server}, which is not looked at yet. File, Outside Files asks about it");
     }
-    ensure!(Path::new(path).is_file(), "The file {path} is missing");
+    ensure!(
+        Path::new(path).is_file(),
+        "The file {path} is missing. File, Outside Files finds it where it is now"
+    );
     Ok(path.into())
 }
 

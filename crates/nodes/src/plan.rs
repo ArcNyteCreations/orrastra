@@ -14,6 +14,7 @@ use crate::call::{SKIPPED, film_frame, skips};
 use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
 use crate::linked::{self, look};
+use crate::models;
 use crate::runs::Kept;
 use crate::world::{self, BAKED, Chain, Step, Wish, World};
 use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong, camera};
@@ -199,7 +200,7 @@ impl Drop for Spec {
     }
 }
 
-/// The files that come into a linked scene, and how each was when they were read.
+/// The files that come into a linked scene or a model, and how each was when they were read.
 type Looked = (Arc<BTreeSet<PathBuf>>, Vec<linked::Seen>);
 
 /// The nodes of a scene that were asked for so far, and all before them. Kept from version to version, so only what changed is
@@ -220,7 +221,7 @@ pub(crate) struct Plan {
     shots: HashMap<Name, Taken>,
     /// Those that get the name of a file by a wire.
     pub named: HashSet<Name>,
-    /// Those that show another scene, with the files that come into it, as they were.
+    /// Those that show another scene or a model file, with the files that come into it, as they were.
     linked: HashMap<Name, Vec<Looked>>,
     /// Those that hang on the pass of a simulation, and which of them feel the others.
     steppers: HashMap<Name, bool>,
@@ -399,7 +400,7 @@ impl Plan {
         self.forget(changed);
     }
 
-    /// Whether a file has changed that a linked scene is made from. What shows it is looked at anew, the next time somebody asks.
+    /// Whether a file has changed that a linked scene or a model is made from. What shows it is looked at anew, the next time somebody asks.
     pub fn look_again(&mut self) -> bool {
         let mut known: HashMap<&Path, linked::Seen> = HashMap::new();
         let mut changed = vec![];
@@ -915,6 +916,7 @@ impl Plan {
                 Reads::Id
                 | Reads::TimeUnless0(_)
                 | Reads::File(_)
+                | Reads::Model(_)
                 | Reads::Picture(_)
                 | Reads::Scene(_)
                 | Reads::Camera
@@ -922,6 +924,28 @@ impl Plan {
                 | Reads::Step
                 | Reads::World => {}
             }
+        }
+        let mut beside = vec![]; // the other files of a model
+        for read in code.reads.iter().filter(|_| !muted) {
+            let Reads::Model(path) = *read else { continue };
+            time = Some(now.at(0.0));
+            let path = outside::at_frame(setting(path).text().unwrap_or_default(), now.frame);
+            if !outside::is_full(&path) || outside::waits(&path).is_some() {
+                continue;
+            }
+            // one that can't be read says so when it is worked out
+            if let Ok(model) = models::opened(Path::new(&path), now.fps) {
+                let number = |id: &str| setting(id).number().unwrap_or_default();
+                let names = setting("objects").text().unwrap_or_default();
+                let (at, of) = models::plays(&model, names, ["offset", "speed"].map(number), now);
+                (time, frames) = (Some(at), of);
+                beside = model.files[1..].to_vec();
+            } else {
+                beside = models::beside(Path::new(&path));
+            }
+            let files: BTreeSet<_> = beside.iter().cloned().chain([PathBuf::from(&path)]).collect();
+            let seen = files.iter().map(|file| linked::seen(file)).collect();
+            self.linked.insert(name.clone(), vec![(Arc::new(files), seen)]);
         }
         let mut links = vec![];
         for read in code.reads.iter().filter(|_| !muted) {
@@ -988,7 +1012,7 @@ impl Plan {
         let mut frame = now.frame;
         let (mut by_wire, mut by_frame) = (false, false);
         for read in code.reads.iter().filter(|_| !muted) {
-            let (Reads::File(id) | Reads::Picture(id) | Reads::Scene(id)) = *read else {
+            let (Reads::File(id) | Reads::Model(id) | Reads::Picture(id) | Reads::Scene(id)) = *read else {
                 continue;
             };
             let place = kind.settings.iter().position(|s| *s.id == *id);
@@ -1081,8 +1105,9 @@ impl Plan {
             let files = files.collect();
             self.linked.insert(name.clone(), files);
         }
-        let read = files.iter().filter(|_| links.is_empty());
-        for (_, path) in read {
+        let read = files.iter().filter(|_| links.is_empty()).map(|(_, path)| path.clone());
+        let beside = beside.iter().map(|path| path.to_string_lossy().into_owned());
+        for path in &read.chain(beside).collect::<Vec<_>>() {
             // with its date: of a big one not all is read
             if outside::waits(path).is_some() {
                 key.number(1); // another key once the person lets it be looked at

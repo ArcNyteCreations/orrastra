@@ -196,7 +196,8 @@ fn nodes_answer_as_the_old_app() {
         _ => None,
     }));
     // cut.rs, objects.rs and extrude.rs beside this look at the first three; crates/view/tests/picture.rs, like_cycles.rs,
-    // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, and crates/core/tests/lights.rs at lights
+    // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, crates/core/tests/lights.rs at lights, and models.rs
+    // beside this at model files
     let others = [
         "cut",
         "object_shape",
@@ -206,6 +207,7 @@ fn nodes_answer_as_the_old_app() {
         "push_apart",
         "change_copy",
         "linked_scene",
+        "file_geometry",
         "sculpt_layer",
         "look_normal_map",
         "light",

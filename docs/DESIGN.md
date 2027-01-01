@@ -15,6 +15,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
 | `levels` | Geometry in levels of detail, for whoever looks at it from somewhere | nodes, scenes, the card |
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
+| `exchange` | Model files of other programs: what is in one, and its points and faces piece by piece | scenes, nodes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
@@ -349,6 +350,16 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **One copy can be different** (`change_copy`, `geometry/one_copy.rs`): moved, turned, sized, given another material or hidden. It is a node behind the others, so the source stays as it is, each change is listed in the side panel, and each can go again. It names the copy by its ids from the outside in, `12/7`: copy 7 in copy 12. Only the copies on that way are made anew.
 - **Unloaded is not deleted** (`Object::unloaded`): an object that isn't loaded keeps its record and its box. The view draws the box with the name and works out none of its shape. Renders, constraints, exports and whatever is made of it still have it, and tools that work on all say that some aren't loaded. *Unload* measures the box beside the window and then asks for `set_unloaded`, which is the change.
 - **A town to measure with** (`core/town.rs`, *File > Town*): districts as linked scenes, always the same for the same numbers. The larger tests write one instead of keeping one.
+
+## Model files
+
+- **A model file is a node** (`file_geometry`, `nodes/models.rs`), and *File > Import Model* or a file dropped on the window makes an object that shows it. The file stays where it is, and what is changed in it shows here, as with a linked scene. Its triangles stay triangles; our own shapes are not made from them.
+- **`exchange` reads it.** `Model::open` looks only at what is in the file; `Model::read` then hands out points and faces one piece at a time, read from the disk when they are wanted. So far it reads glTF (`.glb`, and `.gltf` with its numbers beside it). A new kind of file goes in there and into `ENDINGS`; menu, dropping and node follow.
+- **What comes out is in meters with Z up,** and nothing is inside out: a mirrored part has its corners turned around. Faces carry `name`, `file`, `file_material` and `Cd`, corners `N` and, where the file has any, `uv`.
+- **It counts as moving only while what is chosen of it moves** (`Reads::Model`): before its first frame, after its last one and for parts that stand still, one result serves all frames.
+- **Importing reads the whole file first.** One that is cut short or damaged says so and leaves the scene as it was. What is in the file and not shown is said afterwards.
+- **A file is not trusted.** All lengths are checked before anything is made that long, and a `.gltf` gets only files in its own folder.
+- Not yet: its materials and pictures on the object, its tree as objects, and the `.bin` beside a `.gltf` when a scene is packed or collected.
 
 ## Shapes
 
