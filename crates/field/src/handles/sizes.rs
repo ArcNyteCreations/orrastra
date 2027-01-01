@@ -132,7 +132,8 @@ impl Twin {
             return None;
         }
         let route = &part.sides.get(part.on)?.route;
-        let mut p = self.finder(near).forth(route, part.rest)?;
+        let find = self.finder(near);
+        let mut p = find.forth(route, find.of.lies_at(route, part.rest), Some(part.at))?;
         for _ in 0..40 {
             let v = real.value(p);
             if v.abs() <= 1e-6 * near {
@@ -169,11 +170,11 @@ impl Twin {
                     return Bearing::Plane(out);
                 }
                 // the solid of a round wall has its middle along its own Z
-                let middle = |z: f64| find.forth(&side.route, [0.0, 0.0, z]);
+                let middle = |z: f64| find.forth(&side.route, [0.0, 0.0, z], None);
                 let is_round = of.radius.is_some() && find.of.is_straight(&side.route);
-                let (at, on) = (middle(of.rest[2]), middle(of.rest[2] + wide));
-                let [x, y, z] = of.rest;
-                let quarter = find.forth(&side.route, [-y, x, z]);
+                let [x, y, z] = find.of.lies_at(&side.route, of.rest);
+                let (at, on) = (middle(z), middle(z + wide));
+                let quarter = find.forth(&side.route, [-y, x, z], None);
                 match (at, on, quarter) {
                     (Some(at), Some(on), Some(quarter)) if is_round => Bearing::Round(at, unit(sub(on, at)), quarter),
                     _ => Bearing::Place,

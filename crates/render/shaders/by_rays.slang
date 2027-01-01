@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The steps of a render that ask rays, by the card's ray hardware.
 import bounce;
+import shadow;
 import engine;
 import rays;
 
@@ -8,6 +9,9 @@ import rays;
 
 [shader("compute")] [numthreads(64, 1, 1)]
 void bounce(uint i : SV_DispatchThreadID) { one_bounce<Hardware>(told, i); }
+
+[shader("compute")] [numthreads(64, 1, 1)]
+void shadows(uint i : SV_DispatchThreadID) { one_shadow<Hardware>(told, i); }
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void glance(uint2 at : SV_DispatchThreadID) { one_glance<Hardware>(told, at); }

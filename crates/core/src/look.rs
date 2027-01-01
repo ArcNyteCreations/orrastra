@@ -96,6 +96,8 @@ pub enum Shading {
     Solid,
     /// Each object in a color of its own.
     Color,
+    /// As a render shows it, from the picture engine.
+    Rendered,
 }
 
 /// A line drawn in the view to pick what is in it.
@@ -122,6 +124,8 @@ pub struct Look {
     pub navigation: Navigation,
     /// The tool the hand holds, by its command or [`crate::SHAPE`]: what a drag in a view does. None picks.
     pub tool: Option<&'static str>,
+    /// Which of the cutter's tools comes when it is asked for.
+    pub cuts: &'static str,
     /// With Shape only these light up. None: points, edges and faces.
     pub only: Option<HandleKind>,
     pub handling: Handling,
@@ -200,6 +204,8 @@ pub enum Pie {
     Snap,
     Axes,
     Pivot,
+    /// The outlines of the cutter.
+    Cut,
 }
 
 /// What the next click in the view gives a place to.
@@ -537,6 +543,7 @@ impl View {
         all.set("panel", (self.panel as i64).into());
         all.set("clear", self.clear.into());
         all.set("colors", (self.shading == Shading::Color).into());
+        all.set("rendered", (self.shading == Shading::Rendered).into());
         let on = [
             ("overlays", self.overlays),
             ("grid", self.grid),
@@ -559,11 +566,15 @@ impl View {
             Some(Value::Bool(on)) => *on,
             _ => usual,
         };
-        let color = is("colors", false);
+        let shading = match (is("rendered", false), is("colors", false)) {
+            (true, _) => Shading::Rendered,
+            (_, true) => Shading::Color,
+            _ => Shading::Solid,
+        };
         Some(View {
             panel: all.get("panel").and_then(Value::number).unwrap_or(0.0) as u64,
             camera: Camera::read(all)?,
-            shading: if color { Shading::Color } else { Shading::Solid },
+            shading,
             overlays: is("overlays", true),
             grid: is("grid", true),
             axes: is("axes", true),
@@ -595,6 +606,7 @@ impl Default for Look {
             at: 0,
             navigation: Navigation::of(&Preferences::default()),
             tool: None,
+            cuts: "cut_box",
             only: None,
             handling: Handling::default(),
             aim: None,

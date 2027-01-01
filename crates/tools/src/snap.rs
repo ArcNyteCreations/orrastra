@@ -214,7 +214,7 @@ impl Search<'_> {
                 }
                 HandleKind::Face => {
                     // along the longer way of the solid's own axes that lies in the face
-                    let lies = |v: &V3| dot(*v, one.out[0]).abs() < 0.5;
+                    let lies = |v: &V3| dot(*v, one.out[0]).abs() < 0.5 * dot(*v, *v).sqrt();
                     let way = one.axes.iter().copied().find(lies).and_then(world);
                     if self.to.has(Target::Face) {
                         found.near.push(land(Target::Face, one.at, out, way));

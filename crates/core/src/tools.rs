@@ -18,8 +18,10 @@ pub struct Pointer {
     pub at: [f64; 2],
     /// Ctrl: in round steps.
     pub steps: bool,
-    /// Shift: a tenth of the way, and of the steps.
+    /// Shift: a tenth of the way, and of the steps. While an outline is drawn: both ways the same, or straight on.
     pub fine: bool,
+    /// Alt: what is drawn has its middle where it began.
+    pub middle: bool,
 }
 
 /// The point several objects turn and scale about, in Blender's words.

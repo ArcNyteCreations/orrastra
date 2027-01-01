@@ -260,6 +260,10 @@ impl Image {
     pub fn format(&self) -> Format {
         self.format
     }
+
+    pub fn bytes(&self) -> u64 {
+        u64::from(self.size[0]) * u64::from(self.size[1]) * self.format.bytes()
+    }
 }
 
 impl Drop for Image {

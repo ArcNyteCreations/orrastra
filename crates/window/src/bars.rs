@@ -13,6 +13,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
+use crate::cutting::is_cutter;
 use crate::messages::{Help, time};
 use crate::side::{counted, grouped};
 
@@ -34,6 +35,7 @@ fn icon(name: &str) -> &'static str {
         "cursor" => "cursor",
         "measure" => "measure",
         "cut" => "select_subtract",
+        "cutter" => "mod_boolean",
         "join" => "select_extend",
         _ => "info",
     }
@@ -56,6 +58,8 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "shape_edges" => look.only == Some(HandleKind::Edge),
         "shape_faces" => look.only == Some(HandleKind::Face),
         "tool_measure" => look.tool == Some(MEASURE),
+        "tool_cut" => look.tool.is_some_and(is_cutter),
+        _ if let Some(tool) = id.strip_prefix("tool_").filter(|t| is_cutter(t)) => look.tool == Some(tool),
         "tool_cursor" => look.tool == Some(CURSOR),
         "pivot_median" => pivot(Pivot::Median),
         "pivot_active" => pivot(Pivot::Active),
@@ -129,6 +133,7 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "four_views" => many() == 4,
         "shade_solid" => view.shading == Shading::Solid,
         "shade_color" => view.shading == Shading::Color,
+        "shade_rendered" => view.shading == Shading::Rendered,
         "ways_blender" => hand.ways == Ways::Blender,
         "ways_maya" => hand.ways == Ways::Maya,
         "ways_max" => hand.ways == Ways::Max,
@@ -149,7 +154,7 @@ pub fn place_of(c: &Command) -> Option<String> {
 }
 
 /// What lies round the mouse, in the places it has in Blender: left, right, below, above, then the corners.
-const PIES: [(Pie, [&str; 8]); 4] = [
+const PIES: [(Pie, [&str; 8]); 5] = [
     (
         Pie::View,
         [
@@ -198,6 +203,19 @@ const PIES: [(Pie, [&str; 8]); 4] = [
             "pivot_bounds",
             "pivot_here",
             "pivot_cursor",
+            "",
+            "",
+        ],
+    ),
+    (
+        Pie::Cut,
+        [
+            "tool_cut_box",
+            "tool_cut_circle",
+            "tool_cut_line",
+            "tool_cut_sides",
+            "",
+            "tool_cut_lasso",
             "",
             "",
         ],
@@ -716,6 +734,7 @@ impl Inside {
         let picking = picking
             .or_else(|| self.measures_says())
             .or_else(|| self.places_says())
+            .or_else(|| self.cut_says())
             .or_else(|| self.grab_says());
         if let Some([value, keys]) = self.tool_says().or(picking) {
             let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);

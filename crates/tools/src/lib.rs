@@ -6,6 +6,7 @@
 mod drag;
 mod gizmo;
 mod held;
+mod outline;
 mod pick;
 pub mod plane;
 mod ring;
@@ -28,14 +29,18 @@ pub use strip::{Control, Of, Strip, Turned};
 /// A command that is used with the hand.
 #[derive(Clone)]
 pub struct Tool {
+    /// That of its command, but where several tools give the same one.
+    pub id: &'static str,
     /// Its name, help, icon and settings, and why it can't be used now, are the command's.
     pub command: &'static Command,
     /// What the hand moves, in this order: a click goes on to the next.
     pub numbers: Vec<Number>,
+    /// Settings that are always the same with this tool.
+    pub always: Vec<(&'static str, &'static str)>,
     /// Keys that turn a setting on while the tool runs, and which.
     pub keys: Vec<(&'static str, &'static str)>,
-    /// Settings that are remembered for the next time. Never a length that the hand gave, a mirror or a pattern: these would
-    /// come as a surprise.
+    /// Settings that are remembered for the next time. Never the size of an outline, a mirror or a pattern: these would come as a
+    /// surprise. A number with a key of its own waits for that key.
     pub keeps: Vec<&'static str>,
     /// What it makes is made at once and stays when the tool is given up, where it was made.
     pub leaves: bool,
@@ -48,6 +53,8 @@ pub struct Number {
     pub follows: Follows,
     /// What it is before the hand did anything, when the tool wasn't told.
     pub from: f64,
+    /// It is not in the row: this key gives it to the hand, and gives the hand back.
+    pub key: Option<&'static str>,
 }
 
 /// How a number goes with the hand.
@@ -55,10 +62,14 @@ pub struct Number {
 pub enum Follows {
     /// Out of the held face, in meters.
     Out,
+    /// The other way, into the face.
+    In,
     /// Along one of the held axes, in meters.
     Along(usize),
     /// Both ways in the plane of the face, in meters along the first two held axes. Its setting has two numbers.
     Across,
+    /// An outline in that plane, as points. Drawn in one go with the button held down, or click by click.
+    Drawn { free: bool },
     /// Degrees about the way out.
     Around,
     /// Meters away from the held place, as they look there.
@@ -79,6 +90,7 @@ impl Follows {
         match self {
             Follows::Place | Follows::Turn | Follows::Times => 3,
             Follows::Across => 2,
+            Follows::Drawn { .. } => 0,
             _ => 1,
         }
     }
@@ -86,22 +98,86 @@ impl Follows {
 
 /// Every tool there is, in the order they are shown.
 static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
-    let of_objects = |id: &str, follows: Follows, from: f64| Tool {
+    let of_objects = |id: &'static str, follows: Follows, from: f64| Tool {
+        id,
         command: command(id).expect("it is in the list"),
         numbers: vec![Number {
             input: "by",
             follows,
             from,
+            key: None,
         }],
+        always: vec![],
         keys: vec![],
         keeps: vec![],
         leaves: false,
     };
-    let copies = |id: &str| Tool {
+    let copies = |id: &'static str| Tool {
         leaves: true,
         ..of_objects(id, Follows::Place, 0.0)
     };
+    let cut = |id, shape, first: Vec<Number>| {
+        let number = |input, follows, from, key| Number {
+            input,
+            follows,
+            from,
+            key,
+        };
+        let mut numbers = first;
+        numbers.extend([
+            number("depth", Follows::In, 0.02, None),
+            number("bevel", Follows::Away, 0.0, Some("B")),
+            number("floor", Follows::Away, 0.0, Some("F")),
+            number("turn", Follows::Around, 0.0, Some("R")),
+        ]);
+        let mut keeps = vec!["depth", "until", "bevel", "bevel_style", "floor", "floor_style"];
+        if shape != "circle" {
+            numbers.push(number("corner", Follows::Away, 0.0, Some("Q")));
+            keeps.extend(["corner", "corner_style"]);
+        }
+        if shape == "ngon" {
+            numbers.push(number("sides", Follows::Wheel, 6.0, None));
+            keeps.push("sides");
+        }
+        Tool {
+            id,
+            command: command("draw_cut").expect("it is in the list"),
+            numbers,
+            always: vec![("shape", shape)],
+            keys: vec![
+                ("C", "mode"),
+                ("T", "until"),
+                ("Shift+B", "bevel_style"),
+                ("Shift+F", "floor_style"),
+                ("Shift+Q", "corner_style"),
+            ],
+            keeps,
+            leaves: false,
+        }
+    };
+    let drawn = |input, follows| {
+        let (from, key) = (0.0, None);
+        vec![Number {
+            input,
+            follows,
+            from,
+            key,
+        }]
+    };
+    let pull = |id, input, follows| Tool {
+        id,
+        command: command("pull").expect("it is in the list"),
+        numbers: drawn(input, follows),
+        ..of_objects("move", follows, 0.0)
+    };
     let all = [
+        pull("pull_face", "distance", Follows::Out),
+        pull("pull_part", "by", Follows::Place),
+        cut("cut_box", "box", drawn("size", Follows::Across)),
+        cut("cut_circle", "circle", drawn("size", Follows::Across)),
+        cut("cut_sides", "ngon", drawn("size", Follows::Across)),
+        cut("cut_line", "drawn", drawn("points", Follows::Drawn { free: false })),
+        cut("cut_lasso", "drawn", drawn("points", Follows::Drawn { free: true })),
         of_objects("move", Follows::Place, 0.0),
         of_objects("rotate", Follows::Turn, 0.0),
         of_objects("scale", Follows::Times, 1.0),
@@ -113,7 +189,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
     all.map(Arc::new).into()
 });
 
-/// The tool that gives this command, if a hand can use it.
+/// The tool of this id: for most, the command it gives. None when a hand can't use it.
 pub fn tool(id: &str) -> Option<Arc<Tool>> {
-    TOOLS.iter().find(|t| t.command.id == id).cloned()
+    TOOLS.iter().find(|t| t.id == id).cloned()
 }

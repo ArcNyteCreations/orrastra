@@ -100,6 +100,14 @@ impl View {
         }
     }
 
+    /// Whether the card can go on counting from this point, the [`View::middle`] of an earlier view: one that goes back and forth over
+    /// the border between two would have everything counted anew each time.
+    pub(crate) fn counts_from(&self, middle: [f64; 3]) -> bool {
+        const HOLDS: f64 = 48.0;
+        let away = (0..3).map(|k| (self.at[k] - middle[k]).powi(2)).sum::<f64>().sqrt();
+        away <= HOLDS || middle == self.middle()
+    }
+
     /// The size of the whole picture when this one has `size`, and where in it that begins.
     fn whole(&self, size: [u32; 2]) -> Part {
         self.part.unwrap_or(Part {
@@ -108,7 +116,7 @@ impl View {
         })
     }
 
-    /// The point the card counts from. It is near the eye, where its numbers have to be finest, and stays the same for small moves.
+    /// The point the card counts from. It is near the eye, where its numbers have to be finest.
     pub(crate) fn middle(&self) -> [f64; 3] {
         self.at.map(|x| (x / 64.0).round() * 64.0)
     }

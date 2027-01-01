@@ -947,6 +947,9 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
         return Ok(false);
     };
     let signed = scale;
+    // the solid looks the same from both sides, but where its middle lies from its axes does not
+    let off = three("off");
+    let off: V3 = std::array::from_fn(|i| neat(off[i] * scale[i]));
     let scale = scale.map(f64::abs);
     let fits = is_straight(&slant)
         && (across.is_empty() || (scale[0] - scale[1]).abs() <= 1e-9 * scale[0])
@@ -963,6 +966,9 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
         let size = three("size");
         let size: V3 = std::array::from_fn(|i| neat(size[i] * scale[i]));
         edit.set(node, "size", size.into())?;
+    }
+    if off != [0.0; 3] {
+        edit.set(node, "off", off.into())?;
     }
     edit.set(node, "rotation", degrees(&rotation, was).into())?;
     edit.set(node, "center", way.point(three("center")).map(neat).into())?;

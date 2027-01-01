@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Cutting an outline into shapes, or putting one on. What is given is in the world. Each object it reaches gets a step of its own
+//! for it, which stays changeable and goes along with the face it was drawn on.
+
+use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_nodes::Anchor;
+use orrastra_scene::{
+    Kind, Map, Matrix, Name, Range, Rotation, Setting, Turn, V3, Value, after, flipped, kind, lengths, minus, turned,
+    volume,
+};
+
+use super::nodes::STEP;
+use super::steps::put_on;
+use super::{Args, Command, PICKED, Run, new, objects, plain, switch, three};
+use crate::Edit;
+
+/// The type of node that is one cut.
+const CUT: &str = "cut";
+
+pub(super) fn list() -> Vec<Command> {
+    let own = kind(CUT).expect("it is in the list");
+    let given = |s: &&Setting| !["center", "rotation", "off", "on", "stays"].contains(&&*s.id);
+    let settings = own.settings.iter().filter(given).cloned().map(|mut s| {
+        // what is drawn to the left or down, and what is drawn out of the face, is below 0
+        if let ("size" | "depth", Kind::Number(range) | Kind::Numbers(range)) = (&*s.id, &mut s.kind) {
+            *range = Range {
+                min: -range.max,
+                ..*range
+            };
+        }
+        s
+    });
+    let from_middle = Setting {
+        default: true.into(),
+        ..switch(
+            "centered",
+            "From the Middle",
+            "The location is the middle of the outline. Off: it is one corner, and the size goes on from there. Of a circle and equal \
+             sides it is always the middle: off, the size goes from there to the rim",
+        )
+    };
+    let on = Setting {
+        help: "The face it is drawn on, as app.get_parts() gives it: the cut goes along with it. With none it stays"
+            .into(),
+        ..own.setting("on").expect("it has one").clone()
+    };
+    let place = [
+        three("location", "Location", "m", 10.0),
+        three("rotation", "Rotation", "°", 180.0),
+    ];
+    vec![Command {
+        words: "boolean difference union hole pocket slot boxcutter hard surface knife",
+        inputs: [objects()]
+            .into_iter()
+            .chain(place)
+            .chain([from_middle, on])
+            .chain(settings)
+            .chain([new()])
+            .collect(),
+        refuses: PICKED,
+        ..plain(
+            "draw_cut",
+            "Draw Cut...",
+            ("Object", 4),
+            "Cut an outline into what is picked, or put one on. It stays a step: size, depth and edges can be changed later",
+            Run::Change(cut),
+        )
+    }]
+}
+
+/// An outline in the world: where its middle is, which way its axes point, and its size.
+struct Outline {
+    at: V3,
+    turn: Turn,
+    size: [f64; 2],
+    points: Vec<Value>,
+    /// From its middle to the farthest of it.
+    wide: f64,
+}
+
+fn number(args: &Args, name: &str) -> f64 {
+    args.0.get(name).and_then(Value::number).unwrap_or_default()
+}
+
+fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
+    let on = args.0.get("on").and_then(Value::list).and_then(<[_]>::first);
+    let on = on.map(Anchor::read).transpose()?;
+    let drawn_on = on.as_ref().and_then(|a| a.object.clone());
+    let mut all = match (args.given("objects")?, &drawn_on) {
+        (Some(all), _) => all,
+        (None, Some(on)) if !edit.state.picked.contains(on) => vec![on.clone()],
+        (None, _) => args.objects(&edit.state)?,
+    };
+    if let Some(on) = drawn_on.filter(|on| !all.contains(on)) {
+        all.insert(0, on);
+    }
+    let outline = outline(args)?;
+    let depth = number(args, "depth");
+    let mode = match args.text("mode") {
+        "cut" if depth < 0.0 => "add",
+        "add" if depth < 0.0 => "cut",
+        mode => mode,
+    };
+    let mut made: Vec<Name> = vec![];
+    for object in &all {
+        let first = on.as_ref().is_some_and(|a| a.object.as_ref() == Some(object));
+        let Some(shape) = edit.object(object)?.node().cloned() else {
+            // picked beside the part: a light or a camera
+            ensure!(!first && all.len() > 1, "{} has no shape", edit.label(object));
+            continue;
+        };
+        // of objects that share a shape the first is enough: all of them show it
+        if made.contains(&shape) || !first && !reaches(edit, object, &shape, &outline, args, mode) {
+            continue;
+        }
+        let settings = settings(edit, object, &outline, args, mode, on.as_ref().filter(|_| first))?;
+        let [x, y] = edit.place(&shape);
+        let node = edit.add_node(CUT, [x + STEP, y])?;
+        let mut one = edit.node(&node)?;
+        settings.iter().for_each(|(name, value)| one.set(name, value.clone()));
+        edit.put_node(&node, one);
+        put_on(edit, object, &node, &node)?;
+        made.push(node);
+    }
+    if made.is_empty() {
+        bail!("The outline reaches none of the shapes that are picked");
+    }
+    edit.state.nodes = made.into();
+    Ok(())
+}
+
+/// Puts the numbers of the hand in order: a corner and how far on from there, or the middle and the whole.
+fn outline(args: &Args) -> Result<Outline> {
+    let (mut at, turn) = (args.three("location"), turned(args.three("rotation")));
+    let mut size: [f64; 2] = args.0.get("size").and_then(Value::numbers).unwrap_or_default();
+    let round = ["circle", "ngon"].contains(&args.text("shape"));
+    let points = match args.text("shape") {
+        "drawn" => Value::read(args.text("points"))
+            .ok()
+            .and_then(|all| Some(all.list()?.to_vec())),
+        _ => Some(vec![]),
+    };
+    let points = points.ok_or_else(|| anyhow!("The points of a drawn outline are a list: [[x, y], ...]"))?;
+    if args.0.get("centered") == Some(&false.into()) {
+        if round {
+            size = [2.0 * size[0].hypot(size[1]); 2];
+        } else if args.text("shape") == "box" {
+            let half = [0.5 * size[0], 0.5 * size[1], 0.0];
+            at = Matrix { turn, at }.point(half);
+        }
+    }
+    let size = size.map(f64::abs);
+    let mut wide = if round {
+        0.5 * size[0]
+    } else {
+        0.5 * size[0].hypot(size[1])
+    };
+    if args.text("shape") == "drawn" {
+        ensure!(points.len() > 2, "A drawn outline needs at least 3 points");
+        let far = points.iter().map(|p| p.outline_point().map(|(p, _)| p[0].hypot(p[1])));
+        let far: Option<Vec<f64>> = far.collect();
+        wide = far
+            .ok_or_else(|| anyhow!("Each point of an outline is [x, y]"))?
+            .into_iter()
+            .fold(0.0, f64::max);
+    } else {
+        ensure!(size.iter().all(|x| *x > 1e-6), "The outline has no size");
+    }
+    Ok(Outline {
+        at,
+        turn,
+        size,
+        points,
+        wide,
+    })
+}
+
+/// What the step in this object says: the same in its own space.
+fn settings(
+    edit: &Edit,
+    object: &Name,
+    outline: &Outline,
+    args: &Args,
+    mode: &str,
+    on: Option<&Anchor>,
+) -> Result<Map> {
+    let world = edit.world(object);
+    let long = lengths(&world.turn);
+    let size = long[0];
+    let label = edit.label(object);
+    ensure!(
+        size > 1e-9,
+        "The scale of {label} is zero, so nothing can be drawn on it"
+    );
+    let square = {
+        let across = |a: usize, b: usize| world.turn.iter().map(|row| row[a] * row[b]).sum::<f64>().abs();
+        let even = long.iter().all(|x| (x / size - 1.0).abs() < 1e-6);
+        even && [(0, 1), (0, 2), (1, 2)]
+            .iter()
+            .all(|(a, b)| across(*a, *b) < 1e-6 * size * size)
+    };
+    ensure!(
+        square,
+        "{label} is scaled unevenly, which would press the cut out of shape. Use Apply > Scale first"
+    );
+    // its own axes, each of length 1
+    let own: Turn = world.turn.map(|row| row.map(|x| x / size));
+    let back = flipped(&own);
+    let at = minus(outline.at, world.at);
+    let at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
+    let mut turn = after(&back, &outline.turn);
+    // in a mirrored object the outline is mirrored: seen in the world it is as it was drawn
+    let mirrored = volume(&world.turn) < 0.0;
+    let side = if mirrored { -1.0 } else { 1.0 };
+    turn.iter_mut().for_each(|row| row[0] *= side);
+    let real = |x: f64| Value::from(x / size);
+    let point = |p: &Value| match p.list() {
+        Some([x, y, rest @ ..]) => {
+            let [x, y] = [x, y].map(|x| x.number().unwrap_or_default());
+            Value::List(
+                [real(side * x), real(y)]
+                    .into_iter()
+                    .chain(rest.iter().cloned())
+                    .collect(),
+            )
+        }
+        _ => p.clone(),
+    };
+    let mut all = Map::default();
+    for setting in &kind(CUT).expect("it is in the list").settings {
+        let Some(value) = args.0.get(&setting.id) else { continue };
+        let value = match &*setting.id {
+            "mode" => mode.into(),
+            "size" => outline.size.map(|x| x / size).into(),
+            "points" if outline.points.is_empty() => "".into(),
+            "points" => {
+                let all: Vec<Value> = outline.points.iter().map(point).collect();
+                Value::List(all.into()).write_short().as_str().into()
+            }
+            "turn" => (side * number(args, "turn")).into(),
+            "rotation" | "on" => continue,
+            "depth" => real(number(args, "depth").abs()),
+            _ if *setting.unit == *"m" => real(value.number().unwrap_or_default()),
+            _ => value.clone(),
+        };
+        all.set(&setting.id, value);
+    }
+    all.set("center", at.into());
+    all.set("rotation", Rotation::of(&turn).into());
+    if let Some(on) = on {
+        let mut on = on.clone();
+        on.object = None;
+        all.set("on", Value::List([on.write()].into()));
+    }
+    Ok(all)
+}
+
+/// Whether the outline comes to this shape at all, by the boxes around both. When that is not known without working the shape out, it
+/// does: a cut beside a shape changes nothing.
+fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &Args, mode: &str) -> bool {
+    let Some((low, high)) = edit.state.scene.bounds(shape) else {
+        return true;
+    };
+    let world = edit.world(object);
+    let own = flipped(&outline.turn);
+    let corners = (0..8).map(|i| {
+        let p = world.point(std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] }));
+        let p = minus(p, outline.at);
+        let p: V3 = std::array::from_fn(|k| (0..3).map(|j| own[k][j] * p[j]).sum());
+        p
+    });
+    let first = ([f64::MAX; 3], [f64::MIN; 3]);
+    let (low, high) = corners.fold(first, |(a, b), p| {
+        (
+            std::array::from_fn(|i| a[i].min(p[i])),
+            std::array::from_fn(|i| b[i].max(p[i])),
+        )
+    });
+    let deep = number(args, "depth").abs();
+    let [bottom, top] = match (mode, args.text("until")) {
+        ("add", _) => [0.0, deep],
+        (_, "through") => [f64::MIN, 0.0],
+        _ => [-deep, 0.0],
+    };
+    let edge = 1e-6 * outline.wide;
+    let beside = (0..2).all(|i| low[i] < outline.wide - edge && high[i] > edge - outline.wide);
+    // what is added has to touch it, a cut to go into it
+    beside && low[2] < top + if mode == "add" { edge } else { -edge } && high[2] > bottom - edge
+}

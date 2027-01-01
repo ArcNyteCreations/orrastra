@@ -3,6 +3,8 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use crate::deform::Deform;
+use crate::gauge::Gauge;
+use crate::hang::mark;
 use crate::nurbs::Surface;
 use crate::sweep::Sweep;
 use crate::tiles::{Tiles, Within};
@@ -19,6 +21,10 @@ pub struct Shape {
     pub partly: bool,
     /// [`crate::Gauge::whole`], once somebody asked: of many parts along a curve it takes half a second.
     pub(crate) whole: OnceLock<[[f64; 3]; 2]>,
+    /// A box that surely holds it, once somebody asked.
+    hold: OnceLock<[[f64; 3]; 2]>,
+    /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
+    pub(crate) holds: u64,
 }
 
 #[derive(Debug)]
@@ -29,6 +35,8 @@ pub enum ShapeKind {
         at: [f64; 3],
         degrees: [f64; 3],
         size: [f64; 3],
+        /// As [`Pulled::off`].
+        off: [f64; 3],
     },
     /// Ring and tube.
     Torus {
@@ -286,8 +294,12 @@ pub struct Inside {
 /// An outline pulled along Z, up and down from its middle.
 #[derive(Clone, Debug)]
 pub struct Pulled {
+    /// Where its middle is.
     pub at: [f64; 3],
     pub degrees: [f64; 3],
+    /// Where its middle lies from its own axes, along them. A side that is pulled moves the middle and leaves the axes where they
+    /// are, and a place on another side is told from them: so what hangs there stays.
+    pub off: [f64; 3],
     pub outline: Contour,
     /// Half the width and height of a box. The others use the first, from the middle to a corner.
     pub half: [f64; 2],
@@ -432,13 +444,32 @@ impl Shape {
     }
 
     fn made(kind: ShapeKind, by: &Arc<str>, partly: bool) -> Arc<Shape> {
-        let by = by.clone();
-        Arc::new(Shape {
+        let mut shape = Shape {
             kind,
-            by,
+            by: by.clone(),
             partly,
             whole: OnceLock::new(),
-        })
+            hold: OnceLock::new(),
+            holds: 0,
+        };
+        let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
+        shape.holds = inside | mark(by);
+        Arc::new(shape)
+    }
+
+    /// A box that surely holds all of it, perhaps with room. Quick for a shape with many cuts: what is cut out makes it no larger,
+    /// and what was asked once is known.
+    pub fn hold(self: &Arc<Shape>) -> [[f64; 3]; 2] {
+        let mut of = self;
+        while of.hold.get().is_none()
+            && let ShapeKind::Joined { a, how, seam, .. } = &of.kind
+            && *how == Operation::Subtract
+            && seam.kind != SeamKind::Tongue
+        {
+            of = a;
+        }
+        let hold = *of.hold.get_or_init(|| Gauge::new(of).hold());
+        *self.hold.get_or_init(|| hold)
     }
 
     /// The same shape somewhere else: scaled, turned about X, then Y, then Z, then moved.

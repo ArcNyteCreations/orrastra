@@ -102,8 +102,8 @@ enum Placed {
     PlaneFacing,
 }
 
-struct Answer {
-    landing: Option<Landing>,
+pub(crate) struct Answer {
+    pub landing: Option<Landing>,
     known: Vec<Landing>,
 }
 
@@ -125,7 +125,7 @@ impl Asked {
 
 impl Spot {
     /// What the pointer could land on, the likeliest first, and the places to remember.
-    fn lands(&self, scene: &Scene, seeks: &Seeks, known: Vec<Landing>) -> Answer {
+    pub fn lands(&self, scene: &Scene, seeks: &Seeks, known: Vec<Landing>) -> Answer {
         let search = Search {
             camera: &self.camera,
             at: self.at,
@@ -629,7 +629,10 @@ fn stands(one: &Anchor, part: &Part, twins: &Twins) -> Option<Side> {
     let sum = reached.out.iter().fold([0.0; 3], |sum, n| plus(sum, *n));
     let along = match reached.out[..] {
         [a, b] => Some(across(a, b)),
-        [n] => reached.axes.into_iter().find(|v| dot(*v, n).abs() < 0.5),
+        [n] => reached
+            .axes
+            .into_iter()
+            .find(|v| dot(*v, n).abs() < 0.5 * dot(*v, *v).sqrt()),
         _ => None,
     };
     Some(Side {
@@ -774,7 +777,7 @@ fn plane_lines(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, st
 }
 
 /// A square where the work plane would lie, and the way out of it.
-fn square_at(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, size: f64) {
+pub(crate) fn square_at(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, size: f64) {
     let place = |p: V3| -> V3 {
         let to = way(turn, p.map(|x| x * size));
         std::array::from_fn(|i| at[i] + to[i])

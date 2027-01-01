@@ -145,6 +145,7 @@ impl Block {
             ShapeKind::Pulled(Pulled {
                 at: [0.0; 3],
                 degrees: [0.0, 0.0, self.turn],
+                off: [0.3, -0.2, 0.5], // as after pulling its sides
                 outline: if self.round { Contour::Circle } else { Contour::Box },
                 half: self.half,
                 tall: self.tall,
@@ -469,6 +470,7 @@ fn round_ends(name: &str, outline: Contour, z: f64, half: f64, tall: f64, round:
     let solid = Pulled {
         at: [0.0, 0.0, z],
         degrees: [0.0; 3],
+        off: [0.0; 3],
         outline,
         half: [half; 2],
         tall,

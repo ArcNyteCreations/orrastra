@@ -34,6 +34,7 @@ fn plate() -> Arc<Shape> {
     let plate = Pulled {
         at: [0.0; 3],
         degrees: [0.0; 3],
+        off: [0.0; 3],
         outline: Contour::Box,
         half: [HALF[0], HALF[1]],
         tall: HALF[2],
@@ -398,6 +399,7 @@ fn places_go_along_the_axis_and_sizes_along_each_own() {
 fn the_center_of_a_rim_faces_along_the_axis() {
     let round = Shape::new(
         ShapeKind::Pulled(Pulled {
+            off: [0.0; 3],
             at: [0.0; 3],
             degrees: [0.0; 3],
             outline: Contour::Circle,

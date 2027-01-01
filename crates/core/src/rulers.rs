@@ -160,6 +160,8 @@ impl Tip {
             on: part.on,
             rest: part.rest,
             at: part.at,
+            axes: None,
+            out: None,
         };
         Tip {
             part: Some(anchor),
@@ -195,7 +197,16 @@ impl Tip {
         let all = value.map().context(
             "An end of a ruler is a part as app.get_parts() gives it, three numbers, or a map with object and at",
         )?;
-        let part = all.get("kind").map(|_| Anchor::read(value)).transpose()?;
+        // which way its solid and its face stood then is nothing to a ruler: it asks the shape
+        let part = all
+            .get("kind")
+            .map(|_| Anchor::read(value))
+            .transpose()?
+            .map(|part| Anchor {
+                axes: None,
+                out: None,
+                ..part
+            });
         let word = all.text("spot").map_or("here", |s| s);
         let spot = SPOTS.iter().find(|(_, name)| *name == word);
         let spot = spot.context("The spot of an end is here, middle, center or origin")?.0;

@@ -590,6 +590,11 @@ Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The n
 
 *A person can* press a key, pick an outline from the ring, draw it on a face and see the real cut from the first pixel; set the depth, switch between cut, add, slice, intersect and mark, change every setting in the strip, and keep it with a click.
 
+**Built:** the cut as one step that rides on its face, its command and its tool, with box, circle, equal sides, clicked points and freehand; cut, add and keep inside; to a depth or through; bevels at the mouth, the floor and the corners; several objects at once. How it works: DESIGN.md, *The cutter*. **Left,** in two pull requests:
+
+- *second:* slice with a gap, make and mark, inset and wall, taper and wedge, up to a face, both ways and to the first wall, from the view and the work plane and from beside the part, own shapes, other objects as cutters, the last cut again and earlier ones, a cut left open to be changed by its handles, objects that stay tied, a cut done on letting go
+- *third:* arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
+
 Outlines: box, circle, any number of sides, clicked points with arcs, freehand, own shapes and what lies in a file. Several objects at once, through or up to a face, on curved faces, from the view. A cut that leaves nothing or that comes loose is said. The keys of BoxCutter come as a set to choose, beside our own.
 
 *Passes if* every key of the old app's cutter and of BoxCutter's public manual has its control in the strip or a written reason; a cut drawn, changed ten times and given up leaves the file byte for byte as it was; the trial of 114 cases, now through the app, stays within 25 ms at 3840 x 2160; 50 cuts drawn by a script's hand give the same scene as 50 commands.
@@ -607,6 +612,8 @@ It begins with the throwaway program whose questions stand in *Seams*. The proce
 *A person can* grab a face, an edge or a corner of any solid and pull it, and the solid follows and stays adjustable.
 
 The first two rows of the ladder and all tools on faces of solids: push, inset, extrude, offset several, tilt, replace, remove and heal; exact lengths and angles by typing; pins.
+
+**Built:** a face, a corner or a rim of any solid by a drag, by *G*, by typed numbers and by a script (`pull`), and the same for the walls, the floor and the corners of a cut, and for the points and sides of a drawn outline. What is picked goes together. How it works: DESIGN.md, *Pulling*. **Left:** one edge of a box by itself, for which the box becomes a drawn outline; extrude, inset, offset several faces into each other, tilt, replace, remove and heal; pins; the old names for scripts.
 
 *Passes if* choices 2 (the plain drag), 3, 4 and 5 do what they say, one test each; a box pulled by an edge is the same solid as before at every place but the moved faces; a removed bevel or pocket leaves the face whole; an extrude given up leaves nothing behind; the cube's try is ready for the owner.
 
