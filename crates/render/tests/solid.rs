@@ -265,8 +265,8 @@ fn a_part_keeps_all_its_cuts_while_one_is_dragged() {
     assert_eq!(card.mistakes(), 0);
 }
 
-/// Each work that a card is handed alone costs time of its own, more than a plain box does on one that saves power. 45 of them for each
-/// picture made every drag of a side 100 ms late on an RTX 4090.
+/// Each work that a card is handed alone costs time of its own, on one that saves power more than a plain box does. With 52 of them for a
+/// picture, a dragged box had 40 pictures a second on an RTX 4090, and 60 with 5.
 #[test]
 fn a_dragged_box_is_few_works() {
     let card = Arc::new(Card::open(None).unwrap());
