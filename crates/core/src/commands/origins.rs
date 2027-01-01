@@ -95,6 +95,7 @@ pub(super) fn list() -> Vec<Command> {
                         .into(),
                     ..maybe(text("parts", "Parts", ""))
                 },
+                places::follow(),
                 places::bake(),
             ],
             refuses: |s| {
@@ -183,6 +184,13 @@ pub(super) fn list() -> Vec<Command> {
                     "Rotations",
                     "How the axes are turned in the shape's own space, written like the points; as they are when left out",
                 )),
+                maybe(Setting {
+                    help:
+                        "For each object the part of its shape that the origin can follow, as app.get_parts() gives it"
+                            .into(),
+                    ..text("parts", "Parts", "")
+                }),
+                places::follow(),
                 places::bake(),
             ],
             ..plain(
@@ -299,6 +307,10 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
             None => edit.object(id)?.transform().origin_rotation,
         };
         places::set_origin(edit, id, point.map(neat), axes, args.is("bake_keys"))?;
+        if args.is("follow") {
+            let part = args.0.get("parts").and_then(Value::list).and_then(|all| all.get(i));
+            places::tie(edit, id, part.map(Anchor::read).transpose()?.as_ref())?;
+        }
     }
     Ok(())
 }
@@ -379,7 +391,7 @@ fn to_picked(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         Ok((by_object[&id].clone(), id, label, shape.clone(), world, near))
     });
     let all = all.collect::<Result<Vec<_>>>()?;
-    let bake = Value::Bool(args.is("bake_keys"));
+    let (bake, follow) = (Value::Bool(args.is("bake_keys")), Value::Bool(args.is("follow")));
     let (to, frame) = (desk.clone(), time.frame);
     desk.jobs().start(
         "origins",
@@ -392,7 +404,8 @@ fn to_picked(desk: &Desk, state: &State, args: &Args) -> Result<()> {
                     .ok_or_else(|| anyhow!("What was picked on {label} is no longer there, so its origin stayed"))?;
                 let axes = axes.and_then(|axes| places::seen_from(&world, &axes, near));
                 let (axes, there) = axes.unwrap_or((near, true));
-                Ok((id, at, axes, there))
+                let part = parts.last().map_or(Value::Null, Anchor::write);
+                Ok((id, at, axes, there, part))
             };
             all.into_iter().map(one).collect::<Result<Vec<_>>>()
         },
@@ -411,6 +424,8 @@ fn to_picked(desk: &Desk, state: &State, args: &Args) -> Result<()> {
                     ("objects", list(made.iter().map(|m| Value::Text(m.0.clone())).collect())),
                     ("points", list(made.iter().map(|m| m.1.into()).collect())),
                     ("rotations", list(made.iter().map(|m| m.2.into()).collect())),
+                    ("parts", list(made.iter().map(|m| m.4.clone()).collect())),
+                    ("follow", follow),
                     ("bake_keys", bake),
                     ("frame", frame.into()),
                 ];

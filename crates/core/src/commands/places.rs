@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_nodes::Anchor;
 use orrastra_scene::{
     Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, STILL, Scene, Setting, Socket, Transform, Turn, V3,
     Value, after, flipped, neat, onto, plus, sized, stretch_of, turned, unit, volume, way,
@@ -237,15 +238,48 @@ pub(super) fn list() -> Vec<Command> {
                     help: "Which way its axes point in the world; as they are when left out".into(),
                     ..three("rotation", "Rotation", "°", 180.0)
                 }),
+                parents::parts(),
+                follow(),
             ],
             |e, a| {
                 let axes = a.0.get("rotation").and_then(Value::numbers).map(turned);
+                let part = parents::last_part(a)?;
                 each(e, a, |e, id| {
-                    origin_at(e, id, a.three("at"), axes.as_ref(), a.is("bake_keys"))
+                    origin_at(e, id, a.three("at"), axes.as_ref(), a.is("bake_keys"))?;
+                    if a.is("follow") {
+                        tie(e, id, part.as_ref())?;
+                    }
+                    Ok(())
                 })
             },
         ),
     ]
+}
+
+/// For the commands that put an origin on a part of a shape.
+pub(super) fn follow() -> Setting {
+    let help =
+        "From then on the origin goes along with that face, edge, point or hole when the steps of the shape change it";
+    switch("follow", "Follow", help)
+}
+
+/// Has an origin go along with the part it was put on, when that is one of its own shape.
+pub(super) fn tie(edit: &mut Edit, id: &Name, part: Option<&Anchor>) -> Result<()> {
+    let own = |p: &&Anchor| p.object.as_ref().is_none_or(|o| o == id);
+    let part = part.ok_or_else(|| {
+        anyhow!("Put the origin on a point, an edge, a face or a hole by a click. It can follow that")
+    })?;
+    let tied = match Some(part).filter(own) {
+        Some(part) => crate::follow::tie_origin(edit, id, part)?,
+        None => false,
+    };
+    if !tied {
+        let label = edit.label(id);
+        edit.say(format!(
+            "The origin of {label} follows nothing: it can only follow a part of its own solid"
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn about() -> Setting {
@@ -381,12 +415,12 @@ fn place(edit: &mut Edit, id: &Name, object: Object, way: &Matrix, every: bool) 
     if children.is_empty() {
         return Ok(());
     }
-    let frame = edit.leads(id);
     for ((child, now), before) in children.iter().zip(held(edit)).zip(before_all) {
         if now.same(&before, 1.0) {
             continue;
         }
         let mut one = edit.object(child)?;
+        let frame = edit.leads_child(&one);
         parents::hold(&mut one, &frame, &before)
             .ok_or_else(|| anyhow!("The scale of {} is zero, and it has children", edit.label(id)))?;
         edit.put_object(child, one);
@@ -418,8 +452,8 @@ fn leaving(edit: &mut Edit, args: &Args, run: fn(&mut Edit, &Args) -> Result<()>
     }
     run(edit, args)?;
     for (id, child, before) in stay {
-        let frame = edit.leads(&id);
         let mut one = edit.object(&child)?;
+        let frame = edit.leads_child(&one);
         parents::hold(&mut one, &frame, &before)
             .ok_or_else(|| anyhow!("The scale of {} is zero, and it has children", edit.label(&id)))?;
         edit.put_object(&child, one);
@@ -723,7 +757,7 @@ pub(super) fn bounds(edit: &Edit, id: &Name) -> Result<(V3, V3)> {
 }
 
 /// Puts the origin at this point of the shape, with its axes turned so. Nothing moves.
-pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3, every: bool) -> Result<()> {
+pub(crate) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3, every: bool) -> Result<()> {
     let mut object = edit.object(id)?;
     let was = object.transform();
     if (was.origin, was.origin_rotation) == (origin, axes) {
@@ -748,6 +782,7 @@ pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3, every
             .ok_or_else(|| anyhow!("The scale of {} is zero, so its axes can't be turned", edit.label(id)))?;
     }
     object.set_transform(&to);
+    object.take("origin_part"); // it was put elsewhere by hand
     place(edit, id, object, &Matrix::NONE, every)
 }
 

@@ -661,6 +661,13 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
             "add_object",
             args([("type", "field_box".into()), ("new", PLATE.into())]),
         ),
+        ("rename", args([("label", "Plate".into())])),
+        ("follow_part", {
+            let top = format!(
+                r#"[{{"object": "Plate", "kind": "face", "of": [{{"shape": "{PLATE_BOX}", "face": "+z"}}], "rest": [0, 0, 0.5], "at": [0, 0, 0.5]}}]"#
+            );
+            args([("objects", "Other Plate".into()), ("parts", Value::read(&top).unwrap())])
+        }),
         (
             "add_step",
             args([("type", "field_transform".into()), ("new", LIFT.into())]),
@@ -707,6 +714,7 @@ const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
 
 const PLATE: &str = "~000000000000000000000b0000";
+const PLATE_BOX: &str = "~000000000000000000000b0001";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
 const LOW: &str = "~000000000000000000000f0000";
@@ -2362,7 +2370,8 @@ fn no_command_takes_long_in_a_huge_scene() {
             _ if command(id).unwrap().long => 200.0,
             _ => QUICK,
         };
-        let next = yardstick.check(id, &edit, &args, most);
+        let mut next = yardstick.check(id, &edit, &args, most);
+        next.scene().take_touched();
         if id != "select_all" {
             edit = next;
         }
