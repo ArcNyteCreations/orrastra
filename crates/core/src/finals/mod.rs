@@ -781,9 +781,7 @@ impl Manager {
         }
         // Go On may be asked of any that didn't come to its end, but only for the newest is it worth gigabytes to go on inside a picture
         for one in over.iter().rev().filter(|f| f.now.stage != Stage::Done).skip(1) {
-            for file in self.finals.sums_files(&one.of.id) {
-                let _ = std::fs::remove_file(file); // most often it is not there
-            }
+            self.finals.forget_sums(&one.of.id);
         }
     }
 }

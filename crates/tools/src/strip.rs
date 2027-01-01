@@ -55,6 +55,9 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     if matches!(setting.kind, Kind::Parts) || *setting.id == *"off" {
         return false;
     }
+    if ["reach", "falloff"].contains(&&*setting.id) && now("pull_along").is_some() {
+        return now("pull_along") == Some(true.into());
+    }
     if ["extrude", "inset_faces"].contains(&of) && *setting.id == *"together" {
         let parts = now("parts");
         return parts.as_ref().and_then(Value::list).is_some_and(|all| all.len() > 1);
@@ -65,8 +68,26 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
         let mut are_faces = kinds.filter_map(|p| Some(&**p.map()?.text("kind")? == "face"));
         return match &*setting.id {
             "distance" => are_faces.any(|is| is),
-            "by" => are_faces.any(|is| !is),
+            "by" | "alone" => are_faces.any(|is| !is),
+            "turn_fold" => now("alone") == Some(true.into()),
             _ => false,
+        };
+    }
+    if of == "pattern" {
+        let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
+        let by_hand = now("by").is_some_and(|v| v != Value::Null);
+        let (ring, more) = (is("layout", "ring"), now("rows").and_then(|v| v.number()) > Some(1.0));
+        return match &*setting.id {
+            "angle" | "turns" => ring,
+            "fit" | "rows" => !ring,
+            // the hand says these
+            "turn" => !ring && !by_hand,
+            "spacing" => !ring && !is("fit", "length") && (!by_hand || is("fit", "fill")),
+            "length" => !ring && !is("fit", "spacing") && !by_hand,
+            "count" => ring || !is("fit", "fill"),
+            "row_spacing" | "stagger" => !ring && more,
+            "square_to" | "location" | "orientation" | "axes" => false,
+            _ => true,
         };
     }
     if !["cut", "draw_cut"].contains(&of) {

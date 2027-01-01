@@ -85,6 +85,7 @@ wrong way costs a reader more than no name at all.
 | guide, `tools::Guide` | A line that a tool shows over the view | |
 | grip, `Grip` in `window/grab.rs` | A point, an edge or a face under the pointer, as a click picks it | `navigate`'s `Grip`, the hand on a view |
 | mark, `Mark` in `window/grab.rs` | How a lit or picked part is drawn | A held name of the scene, `History::marks` |
+| mouth, `Ends::Open` | Where a cut opens into the air. The solid that cuts goes on a little over it | |
 | dragged, `core::Dragged` | The newest command of the drag that goes on, and the state it began with | |
 | answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
 | ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
@@ -117,6 +118,9 @@ wrong way costs a reader more than no name at all.
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |
 | `Grainy` in `render/shaders` and `denoise` | What is to be known of a pixel to take its grain out | |
+| steady, `denoise::Steady` | A picture of an animation that also goes by those beside it, so it doesn't flicker. `Cleaned` is one pixel without its grain, before that | |
+| beside (a frame), `output::beside::Beside` | The two frames before one and the two after, as the list of a render has them | |
+| `render::Moved`, `Finder`, `Sight` | How things got from one picture to another; finds where what a pixel shows is there; one of the two pictures, as it needs it | `view::moved`, what materials move |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
 | pass, `nodes::Step` | One small move of a world. A frame can take several | A step to undo; a step of a shape |
@@ -176,6 +180,9 @@ wrong way costs a reader more than no name at all.
 | rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | hinge | The line across a face that stays where it is when the face tilts | |
+| cage, `field::Cage` | A solid given by points and the flat faces between them. On screen *Free Shape* | The old app's soft one (`field_cage`), and `Deform::Cage`, which bends space |
+| fold | The line across a face of a cage that is not flat any more. The face stays one, in flat pieces (`flats`) | |
+| crossing | A line where the surface of a cage goes through itself | |
 | rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |

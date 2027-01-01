@@ -163,11 +163,11 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
 }
 
 /// The points of an outline, what the side at each is called, and what the point itself is.
-pub(super) type Drawn = (Vec<P2>, Vec<Arc<str>>, Vec<Arc<str>>);
+pub type Drawn = (Vec<P2>, Vec<Arc<str>>, Vec<Arc<str>>);
 
 /// An outline drawn by hand, the way round that has its inside on the left.
-/// Its points may have ids.
-pub(super) fn drawn(text: &str) -> Result<Drawn> {
+/// Its points may have ids; the names are left out when none has.
+pub fn drawn(text: &str) -> Result<Drawn> {
     let ((points, names, ids), has_ids) = called(text)?;
     Ok(if has_ids {
         (points, names, ids)

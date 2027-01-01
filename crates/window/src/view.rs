@@ -167,6 +167,7 @@ impl Inside {
                 self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.mirror_marks(ui, i, *area, c);
+                self.crossing_marks(ui, *area, c, parts);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 let row = if i == self.look.at { self.sculpt.row } else { 0.0 };
                 self.words(
@@ -209,6 +210,7 @@ impl Inside {
                 by_material: look.shading == Shading::Color && look.solid.has("color_by", "material"),
                 cavity: cavity(&look.solid),
                 shine: shine(&look.solid),
+                wires: (look.solid.is("wires") && look.overlays).then(|| look.solid.number("wires_opacity") as f32),
                 // the grid of the work plane is in its place
                 grid: look.grid && look.overlays && self.now.scene.plane().is_none(),
                 axes: look.axes && look.overlays,

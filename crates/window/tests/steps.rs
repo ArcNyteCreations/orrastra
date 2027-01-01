@@ -282,3 +282,98 @@ fn layers_are_stacked_by_hand() {
     s.until(|n| n.scene.nodes().len() == 3);
     assert_eq!(names(&s), ["Ground", "Top"]);
 }
+
+/// Many steps that look alike are told apart by name and by what the row says, and one pull over their eyes is one step to undo.
+#[test]
+fn many_steps_that_look_alike() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1100.0];
+    s.window.show(Editor::Steps, true);
+    let desk = s.window.desk().clone();
+    let cut = |x: f64, y: f64, shape: &str| {
+        let args = [
+            ("shape", shape.into()),
+            ("size", [0.07, 0.07].into()),
+            ("location", [x, y, 1.0].into()),
+        ];
+        desk.run("draw_cut", args);
+    };
+    desk.run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    cut(0.4, 0.4, "circle");
+    cut(0.0, 0.0, "box");
+    for i in 0..30 {
+        cut(-0.45 + 0.03 * f64::from(i), -0.3, "box");
+    }
+    s.until(|n| n.scene.nodes().len() == 33);
+    let all = rows(&s);
+    assert_eq!(names(&s)[1..4], ["Cut", "Cut.001", "Cut.002"]);
+    assert_eq!(all[1].1.value(), Some("circle 0.07 m"));
+    assert_eq!(all[2].1.value(), Some("box 0.07 m × 0.07 m"));
+
+    // the search finds what the row says
+    s.go(row(&s, "Cut.001"));
+    s.key("Ctrl+F");
+    s.write("circle");
+    assert_eq!(names(&s), ["Cut"]);
+    s.key("Escape");
+    s.key("Escape");
+
+    // one pull over the eyes
+    let muted = |n: &orrastra_core::State| n.scene.nodes().iter().filter(|(_, n)| n.muted()).count();
+    let eye = |s: &Stage, name: &str| s.place(&format!("On, {name}"));
+    let (first, last) = (eye(&s, "Cut"), eye(&s, "Cut.003"));
+    s.go(first);
+    s.press();
+    for i in 1..=12 {
+        let y = first[1] + (last[1] - first[1]) * i as f32 / 12.0;
+        s.go([first[0], y]);
+    }
+    s.release();
+    s.until(|n| muted(n) == 4);
+    s.key("Ctrl+Z");
+    s.until(|n| muted(n) == 0);
+
+    // all that the list shows
+    s.go(row(&s, "Cut"));
+    s.key("Ctrl+A");
+    s.until(|n| n.nodes.len() == 33);
+
+    // a row held at the lower edge takes the list on
+    s.click(row(&s, "Cut"));
+    let list = s
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.1.label().is_some_and(|l| l.starts_with("Steps, ")));
+    let low = list.unwrap().1.bounds().unwrap().y1 as f32;
+    let from = row(&s, "Cut");
+    s.go(from);
+    s.press();
+    s.go([from[0], from[1] + 40.0]);
+    s.go([from[0], low - 4.0]);
+    for _ in 0..200 {
+        s.step(vec![]);
+    }
+    Camera::new(&s).save(&mut s, "steps-held-low");
+    assert!(names(&s).contains(&"Cut.031".into()), "{:?}", names(&s));
+    s.key("Escape");
+    s.release();
+
+    // copied to where it reaches nothing, it says so, and not where it does cut
+    desk.run("add_sphere", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    desk.run("select", [("objects", "Sphere".into()), ("how", "new".into())]);
+    desk.run("select", [("objects", "Cube".into()), ("how", "more".into())]);
+    s.until(|n| n.picked.len() == 2);
+    for (step, idle) in [("Cut.001", false), ("Cut.031", true)] {
+        let cut = id(&s, step);
+        let steps = s.now().scene.nodes().len();
+        desk.run("copy_steps", [("nodes", Value::Text(cut)), ("object", "Cube".into())]);
+        s.until(|n| n.scene.nodes().len() > steps);
+        s.step(vec![]);
+        assert_eq!(s.says("On Sphere it cuts nothing"), idle, "{step}");
+    }
+}

@@ -62,6 +62,7 @@ impl Shown {
             sides: self.sides,
             cavity: self.cavity,
             shine: self.shine,
+            wires: self.wires,
             side: self.eye.side,
             major: (self.eye.grid() * 10.0) as f32,
         }
