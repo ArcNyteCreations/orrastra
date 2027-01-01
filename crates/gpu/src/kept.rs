@@ -4,6 +4,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use ash::prelude::VkResult;
@@ -13,7 +14,11 @@ use crate::Card;
 
 /// What the driver made of our programs so far.
 #[derive(Default)]
-pub(crate) struct Kept(RwLock<Inner>);
+pub(crate) struct Kept {
+    inner: RwLock<Inner>,
+    /// Something was made since it was written down last.
+    has_new: AtomicBool,
+}
 
 #[derive(Default)]
 struct Inner {
@@ -28,13 +33,16 @@ struct Inner {
 impl Kept {
     /// Runs `make` with what is kept, and keeps what it makes.
     pub(crate) fn with<T>(&self, make: impl FnOnce(vk::PipelineCache) -> T) -> T {
-        make(self.0.read().unwrap_or_else(PoisonError::into_inner).cache)
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let made = make(inner.cache);
+        self.has_new.store(true, Ordering::Release); // while `save_programs` can't be at it
+        made
     }
 
     /// # Safety
     /// The card is done, and nothing is made with it any more.
     pub(crate) unsafe fn destroy(&self, device: &ash::Device) {
-        let mut inner = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut inner = self.inner.write().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: promised by the caller.
         unsafe { device.destroy_pipeline_cache(std::mem::take(&mut inner.cache), None) };
     }
@@ -62,7 +70,7 @@ impl Card {
         let Ok(cache) = new(there).or_else(|_| new(&[])) else {
             return; // it goes without; a lost card is noticed by the next who asks
         };
-        let mut inner = self.kept.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
         let saved = there.len();
         let old = std::mem::replace(
             &mut *inner,
@@ -77,11 +85,16 @@ impl Card {
         unsafe { self.device.destroy_pipeline_cache(old.cache, None) };
     }
 
+    /// Whether [`Card::save_programs`] has something to do. Asking takes no time.
+    pub fn has_new_programs(&self) -> bool {
+        self.kept.has_new.load(Ordering::Acquire)
+    }
+
     /// Writes the programs made by now into the file, if there are new ones. When that fails, the next start is slower and
     /// tries again: nothing to trouble the person with.
     pub fn save_programs(&self) {
-        let mut inner = self.kept.0.write().unwrap_or_else(PoisonError::into_inner);
-        if inner.cache == vk::PipelineCache::null() {
+        let mut inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
+        if !self.kept.has_new.swap(false, Ordering::AcqRel) || inner.cache == vk::PipelineCache::null() {
             return;
         }
         let cache = inner.cache;
