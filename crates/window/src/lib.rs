@@ -494,6 +494,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         }
         self.version = version;
         let (old, done, works, waker) = (self.get(), self.done.clone(), self.works.clone(), desk.clone());
+        let window = std::thread::current();
         desk.jobs().start(
             name,
             name,
@@ -504,6 +505,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
                     std::mem::replace(&mut *done.lock().unwrap_or_else(PoisonError::into_inner), Arc::new(new))
                 });
                 drop(works); // before the window looks again
+                window.unpark();
                 match new {
                     Ok(old) => {
                         waker.used(old);
@@ -515,6 +517,23 @@ impl<T: Send + Sync + 'static> Worked<T> {
                 }
             },
         );
+    }
+
+    /// Whether what the short way makes of this command was begun.
+    fn is_asked(&self, command: u64) -> bool {
+        (self.version.0, self.version.1) == (command, u64::MAX)
+    }
+
+    /// Waits until the job is over, if one runs, but no longer than `most`.
+    fn wait(&self, most: Duration) {
+        let end = Instant::now() + most;
+        while Arc::strong_count(&self.works) > 1 {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::park_timeout(left);
+        }
     }
 }
 
@@ -910,6 +929,11 @@ impl Window {
         &self.inside.took
     }
 
+    /// What a hand just moved can be in a picture made right now, and isn't in the last one. So that one needn't be shown.
+    pub fn hand_is_ahead(&self) -> bool {
+        self.inside.hand_is_ahead()
+    }
+
     /// What the last picture has to do with a drag, for the clocks. Asked once for each picture.
     pub fn answers(&mut self) -> Answers {
         let dragged = self.inside.desk.dragged().filter(|d| d.from.is_some());
@@ -1154,6 +1178,7 @@ impl Inside {
         );
         self.sooner.is_done([shown, number], done);
         let short = self.short_way(ui, time);
+        let drags = short.as_ref().is_some_and(|short| !short.rests);
         if let Some(short) = short.as_ref().filter(|short| !short.rests) {
             version = (short.dragged.asked, u64::MAX, version.2);
         }
@@ -1174,6 +1199,9 @@ impl Inside {
                 };
                 parts.plainly(&scene, &views, &bench)
             });
+        if drags {
+            self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later
+        }
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();

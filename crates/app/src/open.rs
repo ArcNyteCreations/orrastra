@@ -374,6 +374,7 @@ impl Open {
             self.hands.rescale(std::mem::replace(&mut self.scale, scale) / scale);
             self.moved(all);
         }
+        let mut again = false;
         loop {
             let mut input = self.hands.input([size.width, size.height], scale, time);
             input.under = self.eyedropper.as_ref().and_then(Eyedropper::look);
@@ -393,7 +394,9 @@ impl Open {
                     clipboard.paste_objects();
                 }
             }
-            if !self.hands.more() {
+            // once more when a tool moved a shape only while the picture was made: it would be seen a refresh of the screen later
+            again = !again && all.inside.hand_is_ahead();
+            if !self.hands.more() && !again {
                 return (picture, tree);
             }
         }
