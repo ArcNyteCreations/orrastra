@@ -62,8 +62,9 @@ pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of, beveled_by, chance,
-    command, commands, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over, is_off,
-    kept_planes, layers_stay, link, names_things, read_hidden, saved, sculpted_by, unused, with_ids, with_labels,
+    command, commands, copies_now, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over,
+    is_off, kept_planes, layers_stay, link, names_things, read_hidden, saved, sculpted_by, unused, with_ids,
+    with_labels,
 };
 pub use complete::{Offered, complete};
 pub use cutters::{cutter_of, cutter_says, way_of};
@@ -74,7 +75,7 @@ pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
     Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
-    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step, unfinished,
+    encoder, file_of, frames_in, is_full, long, now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
@@ -86,10 +87,10 @@ pub use look::{
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::{CardMemory, CardShare, CardUse, Short, size};
-pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
+pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
 pub use picks::{Among, Body, Item, Known, Nets, On, Sizes};
-pub use practice::hall;
+pub use practice::{hall, panel};
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script, wall_is_at};
@@ -106,7 +107,7 @@ pub use tools::{
     Axes, Base, CURSOR, Handling, MEASURE, Pivot, Pointer, SCULPT, SHAPE, Snapping, Target, Targets, round_to,
 };
 pub use town::{district, write as write_town};
-pub use trial::{Part, Trial};
+pub use trial::{Cutting, From, Part, Trial};
 pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};
 

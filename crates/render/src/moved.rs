@@ -263,7 +263,7 @@ impl Finder {
                 return Ok(false);
             }
             let mut work = begun(&mut self.turns)?;
-            let (rows, groups) = strips.next(took(&work, "find"));
+            let (rows, groups) = strips.next(took(work.times(), "find"));
             work.part("find");
             let told = Finds {
                 now: views.address(),

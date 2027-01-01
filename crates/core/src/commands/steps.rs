@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::{Reads, codes};
-use orrastra_scene::{Matrix, Name, Object, Scene, Setting, Socket, Value, Wire};
+use orrastra_scene::{Matrix, Name, Object, Scene, Setting, Socket, Value, Wire, neat};
 
 use super::groups::first_output;
 use super::nodes::{STEP, insert};
@@ -109,7 +109,23 @@ fn add_step(edit: &mut Edit, args: &Args) -> Result<()> {
     } else {
         put_on(edit, &object, &node, &node)?;
     }
+    if of == "field_array" {
+        stand_apart(edit, &node, &shape)?;
+    }
     edit.state.nodes = [node].into();
+    Ok(())
+}
+
+/// The first copies of a new row stand beside each other, a quarter of the shape's width apart, however large it is. A shape that isn't
+/// worked out yet gets the usual spacing.
+fn stand_apart(edit: &mut Edit, row: &Name, shape: &Name) -> Result<()> {
+    let wide = edit.state.scene.bounds(shape).map(|(low, high)| high[0] - low[0]);
+    let Some(wide) = wide.filter(|w| *w > 0.0 && w.is_finite()) else {
+        return Ok(());
+    };
+    let mut node = edit.node(row)?;
+    node.set("step", [neat(1.25 * wide), 0.0, 0.0].into());
+    edit.put_node(row, node);
     Ok(())
 }
 
@@ -178,6 +194,9 @@ pub(super) fn put_on(edit: &mut Edit, object: &Name, first: &Name, last: &Name) 
             "{} objects share this shape, and all of them changed",
             users.len()
         ));
+    }
+    if first == last {
+        super::step_list::under_those_kept_last(edit, first)?;
     }
     Ok(())
 }

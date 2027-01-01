@@ -201,6 +201,7 @@ fn nodes_answer_as_the_old_app() {
         "cut",
         "object_shape",
         "extrude_faces",
+        "pattern",
         "move_faces",
         "field_stretch",
         "particle_step",

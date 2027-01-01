@@ -174,7 +174,11 @@ impl Desk {
                 String::new()
             };
             if let Some(place) = first {
-                desk.note(&format!("It goes into {}{more}", place.display()));
+                let why = match state.place() {
+                    Some(_) => "",
+                    None => ". This scene isn't saved yet: after that, pictures go beside its file",
+                };
+                desk.note(&format!("It goes into {}{more}{why}", place.display()));
             }
             Ok(())
         });
@@ -259,7 +263,8 @@ impl Desk {
             Some(_) => names::of_takes(&said("output")),
             None => said("output"),
         };
-        let output = names::output(&text, scene.home(), &words, frames.len() > 1)?;
+        let home = self.home_of_pictures(state);
+        let output = names::output(&text, home.as_deref(), &words, frames.len() > 1)?;
         let files = frames.iter().map(|f| file_of(&output, *f));
         may_write(&output)?;
         if !is("overwrite") && files.clone().all(|f| f.exists()) {
@@ -271,7 +276,7 @@ impl Desk {
                     Some(_) if !said("video_file").trim().is_empty() => names::of_takes(&said("video_file")),
                     _ => said("video_file"),
                 };
-                let place = names::of_video(&text, &output, scene.home(), &words, Codec::of(&scene))?;
+                let place = names::of_video(&text, &output, home.as_deref(), &words, Codec::of(&scene))?;
                 video::may_be_made(&scene, size_of(&scene, seen))?;
                 video::may_replace(&place)?;
                 if !is("overwrite") && place.exists() {
@@ -308,10 +313,11 @@ impl Desk {
                 some.join(", ")
             );
         }
+        let title = state.place().map_or("untitled".into(), name_of);
         let one = Final {
             title: match &wish.take {
-                Some(take) => format!("{}, {take}", words.scene).as_str().into(),
-                None => words.scene.as_str().into(),
+                Some(take) => format!("{title}, {take}").as_str().into(),
+                None => title.as_str().into(),
             },
             eye: wish.eye,
             camera: wish.camera.as_ref().and(camera),
@@ -321,6 +327,25 @@ impl Desk {
             ..self.plain_final(state, frames, output)
         };
         Ok((one, scene))
+    }
+
+    /// The folder that the names of pictures begin in: that of the scene, or one among the person's pictures before there is that.
+    fn home_of_pictures(&self, state: &State) -> Option<PathBuf> {
+        let home = state.scene.home().map(Into::into);
+        home.or_else(|| Some(self.folders()?.pictures()))
+    }
+
+    /// Where the picture of this frame goes by the scene's settings, to be shown beside them. Asks no disk.
+    pub fn output_now(&self, state: &State, frame: f64) -> Result<String> {
+        let scene = &state.scene;
+        let used = camera::in_use(scene, frame);
+        let known = camera::cameras(scene);
+        let name = known.iter().find(|c| Some(c.id) == used.as_ref()).map(|c| &**c.name);
+        let text = scene.render_setting("output").text().unwrap_or_default();
+        let home = self.home_of_pictures(state);
+        let file = names::example(text, home.as_deref(), &words(state.place(), name), frame.round() as i64)?;
+        let (folder, file) = file.rsplit_once(['/', '\\']).unwrap_or(("", &file));
+        Ok(format!("In an animation: {file} in {folder}"))
     }
 
     /// A final that says nothing but which files, and what is the same for all of this PC.
@@ -405,29 +430,20 @@ impl Desk {
     }
 }
 
-/// Where the picture of this frame goes by the scene's settings, to be shown beside them. Asks no disk.
-pub fn output_now(state: &State, frame: f64) -> Result<String> {
-    let scene = &state.scene;
-    let used = camera::in_use(scene, frame);
-    let known = camera::cameras(scene);
-    let name = known.iter().find(|c| Some(c.id) == used.as_ref()).map(|c| &**c.name);
-    let text = scene.render_setting("output").text().unwrap_or_default();
-    let file = names::example(text, scene.home(), &words(state.place(), name), frame.round() as i64)?;
-    let (folder, file) = file.rsplit_once(['/', '\\']).unwrap_or(("", &file));
-    Ok(format!("In an animation: {file} in {folder}"))
-}
-
-/// What stands for the words in the name of a file. Without a camera it is the view.
+/// What stands for the words in the name of a file. Without a camera it is the view. A scene without a file says when
+/// it was: each picture of it is a new one, and none asks whether it may take the place of the last.
 fn words(file: Option<&Path>, camera: Option<&str>) -> names::Words {
-    let [date, _] = now_in_words();
+    let [year, month, day, hour, minute, second] = crate::performance::clock();
+    let date = format!("{year}-{month:02}-{day:02}");
     names::Words {
-        scene: match file {
-            Some(file) => file.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-            None => "untitled".into(),
-        },
+        scene: file.map_or_else(|| format!("untitled {date} {hour:02}.{minute:02}.{second:02}"), name_of),
         camera: camera.unwrap_or("view").into(),
         date,
     }
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// This moment on the person's clock: the date, and the time.

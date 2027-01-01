@@ -167,7 +167,7 @@ impl Scene {
     /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
     /// itself, all that it may decide on are read.
     pub fn reads(&self, node: &Node, setting: &str) -> bool {
-        if *node.kind != *"light" {
+        if !["light", "pattern"].contains(&&*node.kind) {
             return true;
         }
         let driven = self.driven(node.all());
@@ -176,13 +176,27 @@ impl Scene {
             let now = node.setting(id).and_then(Value::text).unwrap_or(usual);
             driven.contains(&id) || which.contains(&now)
         };
+        if *node.kind == *"pattern" {
+            let [ring, row] = ["ring", "row"].map(|layout| is("layout", "row", &[layout]));
+            let fit = |which: &[&str]| is("fit", "spacing", which);
+            let rows = node.setting("rows").and_then(Value::number).unwrap_or(1.0);
+            return match setting {
+                "angle" | "turns" | "center" => ring,
+                "count" => ring || fit(&["spacing", "length"]),
+                "fit" | "rows" | "turn" => row,
+                "spacing" => row && fit(&["spacing", "fill"]),
+                "length" => row && fit(&["length", "fill"]),
+                "row_spacing" | "stagger" => row && (rows > 1.0 || driven.contains(&"rows")),
+                _ => true,
+            };
+        }
         let of = |which: &[&str]| is("kind", "point", which);
         match setting {
             "temperature" => {
                 driven.contains(&"use_temperature") || node.setting("use_temperature") == Some(&Value::Bool(true))
             }
-            "strength" | "angle" => of(&["sun"]),
-            "power" | "normalize" => of(&["point", "spot", "area"]),
+            "strength" | "strength_unit" | "angle" => of(&["sun"]),
+            "power" | "power_unit" | "normalize" => of(&["point", "spot", "area"]),
             "radius" => of(&["point", "spot"]),
             "spot_angle" | "spot_blend" => of(&["spot"]),
             "shape" | "size" | "spread" => of(&["area"]),

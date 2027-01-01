@@ -40,17 +40,18 @@ pub struct Scene {
     pub(crate) actions: Table<Action>,
     pub(crate) materials: Table<Material>,
     of_group: Pairs, // finds the nodes of a group
+    of_type: Pairs,  // and those of a type
     // each finds objects: from their node, their parent, their label, their material
     of_node: Pairs,
     of_parent: Pairs,
     of_label: Pairs,
     of_material: Pairs,
     of_paint: Pairs,
-    follows: Pairs, // under an empty name, those that go along with a part of a shape
+    of_collection: Pairs, // the objects right in it
+    follows: Pairs,       // under an empty name, those that go along with a part of a shape
     // who uses an action
     acts: Pairs,
     node_acts: Pairs,
-    read_objects: Pairs, // the nodes that name other objects, by their type
     pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
     stamp: u64,          // see `stamp`
@@ -651,7 +652,7 @@ impl Scene {
 
     /// The nodes that read other objects by their ids.
     pub fn nodes_of_objects(&self) -> impl Iterator<Item = &Name> {
-        second(&self.read_objects, OF_OBJECTS)
+        self.nodes_typed(OF_OBJECTS)
     }
 
     /// Which settings of a node or an object change by themselves: with keys, or by an expression. `all` is what the file says
@@ -721,20 +722,13 @@ impl Scene {
         up.take(self.collections.len())
     }
 
-    /// The objects in a collection and in those inside it, hidden ones too. Goes through all objects.
+    /// The objects in a collection and in those inside it, hidden ones too, in the order of their ids. Goes through all collections.
     pub fn members(&self, collection: &str) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
-        let is_in = |id: &str| self.collection_line(id).any(|(id, _)| **id == *collection);
-        let all: BTreeSet<&str> = match collection {
-            "" => BTreeSet::new(),
-            _ => self
-                .collections
-                .iter()
-                .map(|(id, _)| &**id)
-                .filter(|id| is_in(id))
-                .collect(),
-        };
-        let objects = (!all.is_empty()).then(|| self.objects.iter()).into_iter().flatten();
-        objects.filter(move |(_, object)| object.collections().any(|c| all.contains(c)))
+        let is_in = |id: &&Name| self.collection_line(id).any(|(id, _)| **id == *collection);
+        let all = self.collections.iter().map(|(id, _)| id);
+        let all = all.filter(|_| !collection.is_empty()).filter(is_in);
+        let all: BTreeSet<&Name> = all.flat_map(|id| second(&self.of_collection, id)).collect();
+        all.into_iter().filter_map(|id| Some((id, self.objects.get(id)?)))
     }
 
     /// Whether an object is seen in the "view" or a "render", or "selectable": its own switches, and one of its collections at
@@ -999,23 +993,17 @@ impl Scene {
         self.nodes.put(id, what);
     }
 
-    /// Writes down which group a node is about to be in and which action it is about to use, in place of those it has.
+    /// Writes down which type and group a node is about to have and which action it is about to use, in place of those it has.
     fn ends_for(&mut self, id: &str, new: Option<&Node>) {
-        let of = |n: &Node| {
-            let reads = (*n.kind == *OF_OBJECTS).then(|| Name::from(OF_OBJECTS));
-            (n.all.text(GROUP).cloned(), n.action().cloned(), reads)
-        };
+        let of = |n: &Node| [Some(n.kind.clone()), n.all.text(GROUP).cloned(), n.action().cloned()];
         let old = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
         let new = new.map(of).unwrap_or_default();
         if old == new {
             return;
         }
         let id = self.nodes.name(id).cloned().unwrap_or_else(|| id.into());
-        for (all, old, new) in [
-            (&mut self.of_group, old.0, new.0),
-            (&mut self.node_acts, old.1, new.1),
-            (&mut self.read_objects, old.2, new.2),
-        ] {
+        let all = [&mut self.of_type, &mut self.of_group, &mut self.node_acts];
+        for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new {
                 old.map(|old| all.remove_cow(&(old, id.clone())));
                 new.map(|new| all.insert_cow((new, id.clone()), ()));
@@ -1026,6 +1014,11 @@ impl Scene {
     /// The nodes that are in a group themselves, not in one inside it.
     pub fn nodes_of(&self, group: &str) -> impl Iterator<Item = &Name> {
         second(&self.of_group, group)
+    }
+
+    /// The nodes of this type.
+    pub fn nodes_typed(&self, kind: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_type, kind)
     }
 
     /// Writes keys down, or takes them away.
@@ -1051,17 +1044,29 @@ impl Scene {
     /// paint, by which they are found. `how` says None for one that stays as it is. Gives about how many bytes keeping both scenes costs; 0
     /// when nothing changed.
     pub fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> usize {
-        let mut bytes = 0;
+        let (mut bytes, mut regroups) = (0, false);
         self.new_stamp();
         self.touched.get_or_insert_default().objects.extend_from_slice(ids);
+        let before = self.objects.clone();
         self.objects.change(ids, |old| {
             let new = how(old).filter(|new| new != old)?;
             let found_by =
                 |o: &Object| [o.node(), o.parent(), o.label(), o.material(), o.paint()].map(Option::<&Name>::cloned);
             debug_assert!(found_by(old) == found_by(&new));
+            regroups |= !old.collections().eq(new.collections());
             bytes += 128 + 2 * size_of::<Value>() * new.all().len(); // nearly all names and values are shared
             Some(new)
         });
+        let regrouped = if regroups { ids } else { &[] };
+        for (id, old) in regrouped.iter().filter_map(|id| Some((id, before.get(id)?))) {
+            let new = self.objects.get(id).expect("it was only changed").clone();
+            for collection in old.collections() {
+                self.of_collection.remove_cow(&(collection.into(), id.clone()));
+            }
+            for collection in new.collections() {
+                self.of_collection.insert_cow((collection.into(), id.clone()), ());
+            }
+        }
         bytes
     }
 
@@ -1110,6 +1115,12 @@ impl Scene {
                 all.insert_cow(key, ());
             }
         }
+        for collection in object.collections() {
+            let key = (collection.into(), id.clone());
+            if self.of_collection.get(&key).is_none() {
+                self.of_collection.insert_cow(key, ());
+            }
+        }
     }
 
     pub fn remove_object(&mut self, id: &str) {
@@ -1134,6 +1145,10 @@ impl Scene {
                 o.follows_part().then(Name::default),
             ]
         };
+        let stays = |c: &&str| new.is_some_and(|new| new.collections().any(|n| n == *c));
+        for collection in old.collections().filter(|c| !stays(c)) {
+            self.of_collection.remove_cow(&(collection.into(), id.clone()));
+        }
         let (old, new) = (ends(old), new.map(ends).unwrap_or_default());
         let all = [
             &mut self.of_node,

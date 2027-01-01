@@ -81,7 +81,7 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Ctrl+Num -"],
             at: Where::View,
-            words: "boolean subtract difference",
+            words: "boolean subtract difference hole carve",
             icon: Some("cut"),
             inputs: vec![objects(), new()],
             refuses: TWO,
@@ -97,7 +97,7 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Ctrl+J"],
             at: Where::View,
-            words: "boolean union merge",
+            words: "boolean union merge combine",
             icon: Some("join"),
             inputs: vec![objects(), new()],
             refuses: TWO,
@@ -224,14 +224,14 @@ pub(super) fn list() -> Vec<Command> {
             "Cube",
             "cube",
             "field_box",
-            "shape mesh primitive object create box block",
+            "shape mesh primitive object create box block brick slab wall floor plane",
         ),
         (
             "add_cylinder",
             "Cylinder",
             "cylinder",
             "field_cylinder",
-            "shape mesh primitive object create pipe rod",
+            "shape mesh primitive object create pipe tube rod",
         ),
         (
             "add_sphere",
@@ -723,6 +723,7 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
     if users > 1 {
         edit.say(format!("{users} objects share this shape, and all of them changed"));
     }
+    super::step_list::under_those_kept_last(edit, &both)?;
     edit.pick(vec![main]);
     Ok(())
 }

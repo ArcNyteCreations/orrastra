@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use orrastra_core::{
     Addon, Args, Ask, BEVEL, Command, PanelRow, STEPS, Viewing, command, custom_values, is_left_over, line, link,
-    output_now, shown_settings, view_settings, with_ids, with_labels,
+    shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
-use orrastra_nodes::light::light_of;
+use orrastra_nodes::light::{Measure, light_of};
 use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
@@ -465,7 +465,7 @@ impl Inside {
                 let is_file = |l: &Line| matches!(l, Line::Set(_, s, _) if *s.id == *"output");
                 if let Some(i) = lines.all[before..].iter().position(is_file) {
                     // where that is, or what is wrong with it, while it is typed
-                    let said = output_now(&self.now, self.time().frame);
+                    let said = self.desk.output_now(&self.now, self.time().frame);
                     let text = said.as_ref().map_or_else(|e| format!("{e:#}"), |file| file.clone());
                     let text = fitted(ui, &text, side.w - 36.0).into_iter().map(|line| match &said {
                         Ok(_) => Line::Note(line),
@@ -1378,6 +1378,14 @@ impl Inside {
         }
     }
 
+    /// For [`crate::Window::places`]: a row that is scrolled away is none to take hold of.
+    fn last_number(&mut self, ui: &Ui, row: Rect) {
+        let shown = row.both(&ui.clipped());
+        if shown.h > 0.0 {
+            self.number_area = shown;
+        }
+    }
+
     /// Gives numbers an expression, or with an empty one takes it away.
     fn set_expression(&self, of: Of, params: &[Name], text: &str, value: Value, all: bool) {
         let one = |n: &Name| Value::Text(n.clone());
@@ -1489,7 +1497,14 @@ impl Inside {
         let differs = |i: usize| compares && same.differs(step, &s.channel(i));
         let any = (0..s.wide()).any(differs);
         let units = self.units.clone();
-        let unit = shown_unit(&units, &s.unit);
+        let measure = match of {
+            Of::Node(node, _, object) => Measure::of(&self.now.scene, node, object, &s.id, self.time()),
+            _ => None,
+        };
+        let unit = match &measure {
+            Some(measure) => light_unit(measure, &s.unit),
+            None => shown_unit(&units, &s.unit),
+        };
         if ui.over(r) && !ui.is_typing() {
             let part = n.unwrap_or(((ui.mouse().map_or(0.0, |m| m[0] - row.x) / row.w * 3.0).max(0.0) as usize).min(2));
             ui.tip(
@@ -1538,7 +1553,7 @@ impl Inside {
         };
         match (&s.kind, n) {
             (Kind::Number(range) | Kind::Numbers(range), _) if !three => {
-                self.number_area = row.both(&ui.clipped());
+                self.last_number(ui, row);
                 let i = n.unwrap_or(0);
                 let x = match &now {
                     Value::List(l) => l.get(i).and_then(Value::number),
@@ -1554,7 +1569,7 @@ impl Inside {
                 }
             }
             (Kind::Numbers(range), _) => {
-                self.number_area = row.both(&ui.clipped());
+                self.last_number(ui, row);
                 let all: [f64; 3] = now.numbers().unwrap_or_default();
                 if ui.over(r) && !ui.is_typing() {
                     if ui.key("Ctrl+Alt+C") || on_title && ui.key("Ctrl+C") {
@@ -1815,14 +1830,22 @@ impl Inside {
         match now {
             Value::List(all) if matches!(s.kind, Kind::Parts) => {
                 // "1 face", "2 points, 3 edges"
-                let kind = |v: &Value| v.map().and_then(|m| m.text("kind")).map_or("part", |k| &**k).to_owned();
+                let kind = |v: &Value| {
+                    let word = |m: &Map| m.text("kind").map(|k| k.to_string());
+                    let other = |m: &Map| ["step", "copy"].into_iter().find(|k| m.get(k).is_some());
+                    let named = v.map().and_then(|m| word(m).or_else(|| Some(other(m)?.into())));
+                    named.unwrap_or_else(|| "part".into())
+                };
                 let kinds: Vec<String> = all.iter().map(kind).collect();
                 let many = |what: &str| kinds.iter().filter(|k| *k == what).count();
-                let each = ["point", "edge", "face", "part"].map(|what| (many(what), what));
+                let each = ["point", "edge", "face", "part", "step", "copy"].map(|what| (many(what), what));
                 let each = each.into_iter().filter(|(many, _)| *many > 0);
-                each.map(|(many, what)| counted(many, what))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                each.map(|(many, what)| match (many, what) {
+                    (2.., "copy") => format!("{} copies", grouped(many as u64)),
+                    _ => counted(many, what),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
             }
             Value::Text(object) if matches!(s.kind, Kind::Object) => self.now.scene.label(object).to_string(),
             Value::Text(id) if matches!(s.kind, Kind::Collection) => {
@@ -2390,12 +2413,22 @@ pub fn shown_unit<'a>(units: &'a Units, unit: &'a str) -> Unit<'a> {
             shown: &units.length,
             scale: units.scale,
             split: units.separate,
+            more: &[],
         },
         "°" => Unit {
             shown: &units.angle,
             ..Unit::plain("°")
         },
         _ => Unit::plain(unit),
+    }
+}
+
+/// How the strength of a light is shown.
+pub fn light_unit<'a>(measure: &'a Measure, unit: &'a str) -> Unit<'a> {
+    Unit {
+        shown: &measure.shown,
+        more: &measure.units,
+        ..Unit::plain(unit)
     }
 }
 

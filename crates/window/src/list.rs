@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use orrastra_core::{Ask, Editor, Filter, Outliner, Row, RowKind, Sort, command, hidden_by};
-use orrastra_nodes::light::light_of;
 use orrastra_scene::{COLORS, Map, Name, Value};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
@@ -18,8 +17,6 @@ const LIST: &str = "scene list";
 const STEP: f32 = 14.0; // how far a row is moved in for what it is in
 const MARK: f32 = 22.0; // how wide a switch is
 const WAIT: f64 = 0.6; // seconds until a closed row opens under what is dragged
-const LIGHTS: &str =
-    "Lights are kept in the scene, but can't be picked or changed yet. They come with the picture engine";
 
 /// The switches of a row: how a command calls it, its icons when on and off, and its name.
 const MARKS: [(&str, [&str; 2], &str); 5] = [
@@ -68,13 +65,7 @@ impl Spot {
     }
 
     fn row(&self) -> Id {
-        Id::of((
-            "row",
-            self.holds(),
-            self.kind == RowKind::Light,
-            &*self.id,
-            &*self.inside,
-        ))
+        Id::of(("row", self.holds(), &*self.id, &*self.inside))
     }
 }
 
@@ -402,7 +393,6 @@ impl Inside {
                 let one = scene.collections().get(&spot.id);
                 one.and_then(|c| c.label()).unwrap_or(&spot.id).clone()
             }
-            RowKind::Light => spot.id.clone(),
             _ => scene.label(&spot.id).clone(),
         }
     }
@@ -644,7 +634,6 @@ impl Inside {
         match row.kind {
             RowKind::Scene => self.desk.run("pick_collections", [("collections", names(&[]))]),
             RowKind::Collection => self.desk.run("pick_collections", [("collections", names(one))]),
-            RowKind::Light => {}
             _ => self.select(one, if more { "more" } else { "new" }),
         }
     }
@@ -730,7 +719,6 @@ impl Inside {
         let active = match row.kind {
             RowKind::Scene => picked.is_empty(),
             RowKind::Collection => now.collections.last() == Some(&row.id),
-            RowKind::Light => false,
             _ => now.active.as_ref() == Some(&row.id),
         };
         let mut inner = r;
@@ -763,7 +751,6 @@ impl Inside {
             RowKind::Light => "outliner_ob_light",
             RowKind::Empty => "outliner_ob_empty",
             RowKind::Object if camera_of(&now.scene, &row.id).is_some() => "view_camera",
-            RowKind::Object if object.is_some_and(|o| light_of(&now.scene, o).is_some()) => "outliner_ob_light",
             RowKind::Object => "outliner_ob_mesh",
         };
         let color = match () {
@@ -882,7 +869,8 @@ impl Inside {
             }
             n.add_action(Action::Click);
         });
-        let here = row.kind != RowKind::Object || self.shows(self.look.at)(&row.id);
+        let here = matches!(row.kind, RowKind::Scene | RowKind::Collection | RowKind::Empty)
+            || self.shows(self.look.at)(&row.id);
         let left_out = (!here).then_some("The view shows only some objects, and not this one: / shows all again");
         if touch.hover && !shows {
             let mut why: Vec<String> = hidden_by(&now.scene, self.time(), &row.id)
@@ -896,7 +884,7 @@ impl Inside {
             }
             why.extend(left_out.map(str::to_owned));
             ui.tip(id, r, true, &format!("{label}\n{}", why.join("\n")));
-        } else if touch.hover && row.kind == RowKind::Object {
+        } else if touch.hover && matches!(row.kind, RowKind::Object | RowKind::Light) {
             let told = self.told.get();
             let wrong = object.and_then(|o| told.wrong.get(o.node()?));
             let why = hidden_by(&now.scene, self.time(), &row.id);
@@ -906,9 +894,6 @@ impl Inside {
                 ui.tip(id, r, true, &format!("{label}\n{why}"));
             }
         }
-        if touch.hover && row.kind == RowKind::Light {
-            ui.tip(id, r, true, &format!("{label}\n{LIGHTS}"));
-        }
         self.touched(ui, touch, spot, i, rows);
     }
 
@@ -917,12 +902,6 @@ impl Inside {
         let row = &rows[i];
         if touch.pressed && ui.held(Button::Left) {
             self.list.held = Some(spot.clone());
-        }
-        if row.kind == RowKind::Light {
-            if touch.clicked || touch.right {
-                self.desk.note(LIGHTS);
-            }
-            return;
         }
         let one = std::slice::from_ref(&row.id);
         let (shift, ctrl) = (ui.input.shift, ui.input.ctrl);
@@ -1145,8 +1124,10 @@ impl Inside {
         let (all, picked): (_, &[Name]) = match row.kind {
             RowKind::Collection if collections.contains(&row.id) => (&mut sweep.collections, collections),
             RowKind::Collection => (&mut sweep.collections, &[]),
-            RowKind::Object | RowKind::Empty if is_picked.contains(&row.id) => (&mut sweep.objects, &self.now.picked),
-            RowKind::Object | RowKind::Empty => (&mut sweep.objects, &[]),
+            RowKind::Object | RowKind::Empty | RowKind::Light if is_picked.contains(&row.id) => {
+                (&mut sweep.objects, &self.now.picked)
+            }
+            RowKind::Object | RowKind::Empty | RowKind::Light => (&mut sweep.objects, &[]),
             _ => return,
         };
         all.push(row.id.clone());
@@ -1264,9 +1245,7 @@ impl Inside {
             let line = |i: usize| rect(area.x + 4.0, top + i as f32 * t::ROW, area.w - 14.0, t::ROW);
             match &to {
                 Some(Drop::Into(id)) => {
-                    let row = rows
-                        .iter()
-                        .position(|r| r.id == *id && !r.kind.is_object() && r.kind != RowKind::Light);
+                    let row = rows.iter().position(|r| r.id == *id && !r.kind.is_object());
                     if let Some(i) = row {
                         ui.framed(line(i), t::AMBER.thin(0.15), t::AMBER, t::RADIUS);
                     }
@@ -1315,8 +1294,10 @@ impl Inside {
                 collections = self.now.collections.to_vec();
             }
             RowKind::Collection => collections.push(held.id.clone()),
-            RowKind::Object | RowKind::Empty if self.is_picked.contains(&held.id) => objects = self.now.picked.to_vec(),
-            RowKind::Object | RowKind::Empty => objects.push(held.id.clone()),
+            RowKind::Object | RowKind::Empty | RowKind::Light if self.is_picked.contains(&held.id) => {
+                objects = self.now.picked.to_vec()
+            }
+            RowKind::Object | RowKind::Empty | RowKind::Light => objects.push(held.id.clone()),
             _ => return None,
         }
         // what hangs on another of them comes along with it
@@ -1376,7 +1357,7 @@ impl Inside {
             };
         }
         let into = match row.kind {
-            RowKind::Scene | RowKind::Light => "".into(),
+            RowKind::Scene => "".into(),
             RowKind::Collection => row.id.clone(),
             // between two rows is a place in line, on a row is that object
             _ if !links && !carried(row) && (!by_hand || (0.25..=0.75).contains(&part)) => {
@@ -1584,7 +1565,7 @@ impl Inside {
         const LINE: (&str, &str) = ("", "");
         let all: Vec<(&'static str, &str)> = match spot.as_ref().map(|s| s.kind) {
             None => vec![("new_collection", "New Collection"), ("paste", "Paste")],
-            Some(RowKind::Scene | RowKind::Light) => vec![
+            Some(RowKind::Scene) => vec![
                 ("new_collection", "New Collection"),
                 ("paste", "Paste"),
                 LINE,
