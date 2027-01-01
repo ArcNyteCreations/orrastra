@@ -279,19 +279,33 @@ impl Tilted<'_> {
         shape(self.call, ShapeKind::Placed(rims.at, solid))
     }
 
-    /// Where what is made ends: in the walls beside it, and in the new planes of those that go too.
+    /// Where what is made ends: in the walls beside it, and in the new planes of those that go too, with the walls beside these.
     fn walls(&self, comes: bool, past: f64) -> Solids {
         let rims = &self.face.rims;
+        let mut all = self.leaning(rims, if comes { 0.0 } else { past });
+        let mut known: Vec<&Face> = vec![];
+        for side in rims.all.iter().filter(|r| comes && !r.is_hole).flat_map(|r| &r.sides) {
+            if let Some(other) = self.beside(side).filter(|other| !known.contains(&&other.face)) {
+                known.push(&other.face);
+                all.push(self.under(&other.plane, &other.rims, 1.0, 0.0));
+                all.extend(self.leaning(&other.rims, 0.0));
+            }
+        }
+        all
+    }
+
+    /// What lies under each wall beside a face that leans and stays. Of another face only those that all of this one lies under.
+    fn leaning(&self, rims: &Rims, past: f64) -> Solids {
+        let own = &self.face.rims;
+        let other = !std::ptr::eq(rims, &**own);
+        let size = wide(&own.all[0]);
         let mut all: Vec<Arc<Shape>> = vec![];
         let mut known: Vec<&RimSide> = vec![];
         for rim in rims.all.iter().filter(|r| !r.is_hole) {
             let n = rim.points.len();
             for (i, side) in rim.sides.iter().enumerate() {
-                if let Some(other) = self.beside(side).filter(|_| comes) {
-                    all.push(self.under(&other.plane, &other.rims, 1.0, 0.0));
-                    continue;
-                }
-                if side.leans.abs() < 1e-9 || known.contains(&side) {
+                let goes = self.all.iter().any(|m| m.face == side.beside);
+                if (goes && (past == 0.0 || other)) || (side.leans.abs() < 1e-9 && !other) || known.contains(&side) {
                     continue;
                 }
                 known.push(side);
@@ -300,15 +314,17 @@ impl Tilted<'_> {
                 let up = if side.rises { -side.leans } else { side.leans };
                 let flat = (1.0 - up * up).sqrt();
                 let normal = [flat * (b[1] - a[1]) / long, flat * (a[0] - b[0]) / long, up];
+                let offset = dot(normal, [a[0], a[1], 0.0]);
+                let over = |p: &[f64; 2]| {
+                    let there = rims.at.inside(own.at.outside([p[0], p[1], 0.0]));
+                    dot(normal, there) - offset > 1e-6 * size
+                };
+                if other && own.all[0].points.iter().any(over) {
+                    continue;
+                }
                 // the wall of something that stands there is never cut
-                let past = if side.rises { 0.0 } else { past };
-                let solid = shape(
-                    self.call,
-                    ShapeKind::HalfSpace {
-                        normal,
-                        offset: dot(normal, [a[0], a[1], 0.0]) + past,
-                    },
-                );
+                let offset = offset + if side.rises { 0.0 } else { past };
+                let solid = shape(self.call, ShapeKind::HalfSpace { normal, offset });
                 all.push(shape(self.call, ShapeKind::Placed(rims.at, solid)));
             }
         }

@@ -51,7 +51,7 @@ fn face(by: &str, side: &str, at: P3) -> String {
 #[test]
 fn the_sides_beside_it_are_carried_on() {
     let (mut looked, mut came, mut went) = (0, 0, 0);
-    for seed in 0..std::env::var("SEEDS").map_or(120, |s| s.parse().unwrap()) {
+    for seed in 0..120 {
         let mut dice = Dice(7_919 * seed + 3);
         let n = 3 + dice.of(5) as usize;
         let mut turns: Vec<f64> = (0..n).map(|i| (i as f64 + dice.roll(-0.35, 0.35)) / n as f64).collect();
@@ -143,4 +143,45 @@ fn the_sides_beside_it_are_carried_on() {
         }
     }
     assert!(looked > 30_000 && came > 300 && went > 300, "{looked} {came} {went}");
+}
+
+/// A plate with a hole through it, a pocket and a round post, tilted on top: the hole stays open, the pocket keeps its floor, and
+/// what stands on the face stays as it is.
+#[test]
+fn what_is_in_a_tilted_face_stays() {
+    let cut = |how: &str| format!(r#"{{"mode": {how}, "center": [0.1, 0, 0.04]}}"#);
+    let hole = cut(r#""cut", "shape": "circle", "size": [0.06, 0.06], "depth": 0.3"#);
+    let pocket = hole.replace("0.1, 0,", "-0.1, 0,").replace("0.3", "0.02");
+    let steps = |faces: &str, far: f64, tilt: f64| {
+        made(&[
+            ("plate", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            ("hole", "cut", hole.clone()),
+            ("pocket", "cut", pocket.clone()),
+            (
+                "out",
+                "move_faces",
+                format!(r#"{{"distance": {far}, "tilt_y": {tilt}, "faces": [{faces}]}}"#),
+            ),
+        ])
+    };
+    let top = face("plate", "+z", [0.0, 0.1, 0.04]);
+    for (far, tilt) in [(0.01, 0.0), (0.03, 4.0), (-0.005, 0.0), (0.0, 2.0), (0.0, -2.0)] {
+        let shape = steps(&top, far, tilt);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let mut dice = Dice(11);
+        for _ in 0..4000 {
+            let p = [dice.roll(-0.22, 0.22), dice.roll(-0.14, 0.14), dice.roll(-0.05, 0.1)];
+            let over = 0.04 + far - f64::to_radians(tilt).tan() * p[0];
+            let out = [p[0].abs() - 0.2, p[1].abs() - 0.13, -0.04 - p[2], p[2] - over];
+            let out = out.into_iter().fold(f64::MIN, f64::max);
+            let hole = 0.03 - (p[0] - 0.1).hypot(p[1]);
+            let pocket = (0.03 - (p[0] + 0.1).hypot(p[1])).min(p[2] - 0.02);
+            let value = out.max(hole).max(pocket);
+            if value.abs() > 1e-4 {
+                let is = probe.value(p);
+                assert!((is < 0.0) == (value < 0.0), "{far} {tilt}: {is} at {p:?}, not {value}");
+            }
+        }
+    }
 }
