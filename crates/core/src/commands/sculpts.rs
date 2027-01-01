@@ -2,7 +2,7 @@
 //! Sculpting: the tool, which brush it holds, and a stroke as a command.
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Name, Node, Scene, Turn, Value, lengths};
+use orrastra_scene::{Map, Name, Node, Scene, Turn, Value, lengths};
 use orrastra_strokes::Stroke;
 
 use super::nodes::STEP;
@@ -88,7 +88,18 @@ pub(super) fn list() -> Vec<Command> {
             Run::Change(lay),
         )
     };
-    let mut all = vec![tool];
+    let off = Command {
+        words: "extract separate sculpt as its own object difference",
+        inputs: vec![maybe(text("object", "Object", "The active one when left out")), new()],
+        ..plain(
+            "sculpt_take_off",
+            "Take the Sculpt Off",
+            ("Object", 7),
+            "What brushes put on the object becomes an object of its own, and the object is as it was before. Hollows go with it",
+            Run::Change(take_off),
+        )
+    };
+    let mut all = vec![tool, off];
     all.extend(mirrors);
     all.extend([brush, stroke]);
     all
@@ -115,9 +126,10 @@ pub fn sculpted_by(scene: &Scene, object: &str, world: &Turn) -> Option<Name> {
     }
     let strokes = match node.setting("strokes") {
         Some(Value::Map(all)) => all,
-        // the old app's are one text, and stay as they are
-        Some(Value::Text(all)) if !["", "[]"].contains(&&**all) => return None,
-        _ => return Some(id.clone()),
+        None | Some(Value::Null) => return Some(id.clone()),
+        Some(Value::Text(all)) if ["", "[]"].contains(&&**all) => return Some(id.clone()),
+        // the old app's are one text, and a newer build may have others: they stay as they are
+        Some(_) => return None,
     };
     let first = strokes.iter().next().and_then(|(_, text)| read(text.text()?).ok());
     let fits = first.is_none_or(|first| {
@@ -129,6 +141,64 @@ pub fn sculpted_by(scene: &Scene, object: &str, world: &Turn) -> Option<Name> {
         was.iter().zip(is).all(|(a, b)| (a / b).ln().abs() < 0.05)
     });
     fits.then(|| id.clone())
+}
+
+/// What is left between two skins that lie on each other is no part: less than this part of the smallest brush's radius.
+const SKIN: f64 = 0.01;
+
+fn take_off(edit: &mut Edit, args: &Args) -> Result<()> {
+    let (object, sculpt) = shape_of(edit, args)?;
+    let label = edit.label(&object);
+    let node = edit.node(&sculpt)?;
+    ensure!(
+        *node.kind == *"sculpt_layer",
+        "The last step of {label} is no Sculpt, so there is nothing to take off"
+    );
+    let strokes = node
+        .setting("strokes")
+        .and_then(Value::map)
+        .into_iter()
+        .flat_map(Map::iter);
+    let radius = |stroke: Stroke| {
+        let long = lengths(&stroke.world).into_iter().fold(0.0, f64::max);
+        Some(stroke.points.first()?.radius / long)
+    };
+    let radii = strokes.filter_map(|(_, text)| radius(read(text.text()?).ok()?));
+    let least = radii.reduce(f64::min);
+    let least = least.ok_or_else(|| anyhow!("No brush has worked on {label} yet"))?;
+    let below = edit.state.scene.wires_in(&sculpt).next().cloned();
+    let below = below.ok_or_else(|| anyhow!("The sculpt of {label} lies on nothing"))?;
+
+    let [x, y] = edit.place(&sculpt);
+    let group = crate::graph::group_of(&edit.state.scene, &sculpt);
+    let skin = edit.add_node("field_offset", [x, y + 160.0])?;
+    let off = edit.add_node("field_boolean", [x + STEP, y + 160.0])?;
+    for node in [&skin, &off] {
+        edit.put_into(node, group.as_ref())?;
+    }
+    // the smallest brush leaves the smallest things
+    edit.set(&skin, "amount", (SKIN * least).into())?;
+    edit.set(&off, "mode", "subtract".into())?;
+    edit.connect(&below.from, &below.out, &skin, "field")?;
+    edit.connect(&sculpt, "field", &off, "a")?;
+    edit.connect(&skin, "field", &off, "b")?;
+
+    let users: Vec<Name> = edit.state.scene.objects_of(&sculpt).cloned().collect();
+    for user in &users {
+        let mut one = edit.object(user)?;
+        one.set("node", Value::Text(below.from.clone()));
+        edit.put_object(user, one);
+    }
+    let mut new = edit.object(&object)?;
+    new.set(
+        "label",
+        edit.state.scene.free_label(&format!("{label} Sculpt")).as_str().into(),
+    );
+    new.set("node", Value::Text(off));
+    let id = edit.id()?;
+    edit.put_object(&id, new);
+    edit.pick(vec![id]);
+    Ok(())
 }
 
 fn read(text: &str) -> Result<Stroke> {

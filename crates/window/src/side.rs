@@ -546,8 +546,9 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
+            let goes = |s: &Setting| is_in_layers(node, &s.id) || is_left_over(s, node.setting(&s.id));
             let all = all
-                .filter(|s| s.is_shown() && scene.reads(node, &s.id) && !is_left_over(s, node.setting(&s.id)))
+                .filter(|s| s.is_shown() && scene.reads(node, &s.id) && !goes(s))
                 .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
@@ -2347,6 +2348,12 @@ fn range(s: &Setting) -> Option<&Range> {
         Kind::Number(r) | Kind::Numbers(r) | Kind::Color(r) => Some(r),
         _ => None,
     }
+}
+
+/// The name of a layer and whether it is on are said in its row of the list: these settings are the old app's.
+fn is_in_layers(node: &Node, setting: &str) -> bool {
+    let is_layer = node.kind.starts_with("paint_");
+    is_layer && setting == "name" || (is_layer || node.kind.starts_with("mask_")) && setting == "enabled"
 }
 
 /// How a unit of a setting is shown in a scene with these units.

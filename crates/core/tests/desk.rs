@@ -88,6 +88,9 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     vec![
         ("add_cube", args([])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
+        ("sculpt_take_off", args([])),
+        ("delete", args([])),
+        ("select", args([("objects", "Cube".into())])),
         ("create_camera", args([("name", "Eye".into())])),
         ("aim_camera", args([("eye", [0.0, -9.0, 2.0].into())])),
         ("focus_camera", args([("on", "Cube".into())])),
