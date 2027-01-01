@@ -42,7 +42,6 @@ impl Dice {
         let (at, degrees) = (self.place(1.0), self.place(180.0));
         let [a, b, c] = [0; 3].map(|_| self.roll(0.2, 1.0));
         let line = vec![[a, -b], [1.5, 0.1], [0.4, 0.2], [0.3, c]];
-        let outline = self.of(4);
         shape(match self.of(12) {
             0 => ShapeKind::Cone {
                 at,
@@ -103,29 +102,31 @@ impl Dice {
                 flat: self.of(2) == 0,
                 outside: self.of(2) == 0,
             },
-            _ => ShapeKind::Pulled(Pulled {
-                at,
-                degrees,
-                off: [0.0; 3],
-                corner: match self.bend(0.1) {
-                    // the sides lie inside of the line
-                    Bend { size, flat: false } if outline == 2 => Bend {
-                        size: if self.of(2) == 0 { -size } else { size },
-                        flat: false,
-                    },
-                    corner => corner,
-                },
-                outline: match outline {
+            _ => {
+                let outline = match self.of(4) {
                     0 => Contour::Circle,
                     1 => Contour::Sides(3 + self.of(5)),
                     2 => Contour::Drawn(line),
                     _ => Contour::Box,
-                },
-                low: self.bend(0.1),
-                high: self.bend(0.1),
-                wall: self.roll(-0.1, 0.1).max(0.0),
-                ..block([a, b, c])
-            }),
+                };
+                let (size, flat) = (self.roll(-0.1, 0.1), self.of(2) == 0);
+                // below 0 the sides lie inside of a drawn line
+                let inside = matches!(outline, Contour::Drawn(_)) && !flat;
+                ShapeKind::Pulled(Pulled {
+                    at,
+                    degrees,
+                    off: [0.0; 3],
+                    outline,
+                    corner: Bend {
+                        size: if inside { size } else { size.max(0.0) },
+                        flat,
+                    },
+                    low: self.bend(0.1),
+                    high: self.bend(0.1),
+                    wall: self.roll(-0.1, 0.1).max(0.0),
+                    ..block([a, b, c])
+                })
+            }
         })
     }
 
