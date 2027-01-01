@@ -268,9 +268,13 @@ fn a_pen_that_presses_less_does_less_and_its_other_end_digs() {
         s.drag(from, to);
         rest(&mut s, &[i + 1]);
     }
-    let [full, light, dug] = far(&mut s, &y.map(|y| [0.0, y, 1.0]))[..] else {
-        panic!()
-    };
+    let picture = s.step(vec![]);
+    let part = picture.shown().unwrap().parts.all[0].clone();
+    let gauge = Gauge::new(part.shape.shape().expect("a solid"));
+    let [full, light, dug] = y.map(|y| {
+        let above = part.back.point([0.0, y, 2.0]);
+        gauge.probe().hit(above, [0.0, 0.0, -1.0], 2.0).unwrap().far - 1.0
+    });
     assert!(
         full < 2.0 * light && light < -1e-4 && dug > 1e-3,
         "{full} {light} {dug}"

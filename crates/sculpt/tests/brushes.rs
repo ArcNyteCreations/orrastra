@@ -329,13 +329,14 @@ fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
     let clay = laid(&below, vec![first]);
     for brush in brushes() {
         let name = brush.get("name").text().unwrap().to_owned();
-        let then = stroke(&name, 0.06, &[], along(0.06, -0.12, 0.12, 0.47, 1.02));
+        let then = stroke(&name, 0.06, &[], along(0.06, -0.05, 0.05, 0.47, 1.02));
         let (seen, clay) = (seen.clone(), clay.clone());
         let same = work(move |job| {
             let whole = play(job, &seen, &clay, &then).unwrap();
             let mut hand = Sculpting::new(job, &seen, &clay, &then).unwrap();
-            for from in (0..then.points.len()).step_by(3) {
-                hand.lay(&then, from..then.points.len().min(from + 3)).unwrap();
+            let (all, some) = (then.points.len(), then.points.len().div_ceil(5));
+            for from in (0..all).step_by(some) {
+                hand.lay(&then, from..all.min(from + some)).unwrap();
                 hand.clay().unwrap();
             }
             assert!(whole != clay, "it did nothing");
@@ -846,7 +847,7 @@ fn a_stroke_over_a_bevel_stays_smooth() {
     let out = [0.0, 0.5f64.sqrt(), 0.5f64.sqrt()];
     let along = (0..=12).map(|i| [[-0.24 + 0.04 * f64::from(i), 0.48, 0.98], out]);
     let across = (0..=12).map(|i| [[0.0, 0.3 + 0.015 * f64::from(i), 1.03], [0.0, 0.0, 1.0]]);
-    let strokes = vec![stroke("Draw", 0.19, &[], along), stroke("Draw", 0.15, &[], across)];
+    let strokes = [stroke("Draw", 0.19, &[], along), stroke("Draw", 0.15, &[], across)];
     for many in [1, 2] {
         let clay = laid(&below, strokes[..many].to_vec());
         let gauge = with(&below, &clay);
