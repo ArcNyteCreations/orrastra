@@ -96,6 +96,17 @@ fn answers(works: &Works, of: &str) -> String {
                 &format!("it.{}", input.id),
             );
         }
+        if of == "pattern" {
+            // without a step to do again it answers nothing
+            let hole = [("size", [0.1, 0.1].into()), ("center", [0.2, 0.0, 1.0].into())];
+            node(&mut scene, "hole", "cut", hole);
+            wire(&mut scene, "field.field", "hole.field");
+            wire(&mut scene, "hole.field", "it.field");
+            let mut it = Node::clone(scene.nodes().get("it").unwrap());
+            it.set("steps", Value::read(r#"[{"step": "hole"}]"#).unwrap());
+            it.set("rows", 2.into());
+            scene.set_node("it", it);
+        }
         let results = works.work(&scene, ["it", "geometry"]);
         let line = works::geometry(&results, "geometry");
         let outcome = &results.all[&want("it")];

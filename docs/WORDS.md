@@ -59,6 +59,7 @@ wrong way costs a reader more than no name at all.
 | cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
 | band | A cut only along its outline, so wide | |
+| pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
 | piece | What a cut took out, as an object of its own | |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |

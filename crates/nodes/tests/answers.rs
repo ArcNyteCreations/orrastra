@@ -200,6 +200,7 @@ fn nodes_answer_as_the_old_app() {
     let others = [
         "cut",
         "extrude_faces",
+        "pattern",
         "field_stretch",
         "particle_step",
         "push_apart",

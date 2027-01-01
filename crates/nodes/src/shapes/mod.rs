@@ -14,6 +14,7 @@ mod interior;
 mod meshes;
 pub(crate) mod outline;
 mod parts;
+pub(crate) mod pattern;
 pub(crate) mod sculpt;
 mod text;
 pub(crate) mod to_mesh;
@@ -81,6 +82,10 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         version: 1,
         ..quick("extrude_faces", extrude::extrude)
+    },
+    NodeCode {
+        version: 1,
+        ..quick("pattern", pattern::pattern)
     },
     NodeCode {
         reads: &[Reads::Id],

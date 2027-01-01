@@ -164,6 +164,20 @@ impl Setting {
 impl Node {
     /// Whether anything reads a setting of it while the others are as they are.
     pub fn reads(&self, setting: &str) -> bool {
+        if *self.kind == *"pattern" {
+            let word = |id, usual| self.setting(id).and_then(Value::text).unwrap_or(usual);
+            let (is_ring, fit) = (word("layout", "row") == "ring", word("fit", "spacing"));
+            let rows = self.setting("rows").and_then(Value::number).unwrap_or(1.0);
+            return match setting {
+                "angle" | "turns" | "center" => is_ring,
+                "count" => is_ring || fit != "fill",
+                "fit" | "rows" | "turn" => !is_ring,
+                "spacing" => !is_ring && fit != "length",
+                "length" => !is_ring && fit != "spacing",
+                "row_spacing" | "stagger" => !is_ring && rows > 1.0,
+                _ => true,
+            };
+        }
         if *self.kind != *"light" {
             return true;
         }

@@ -640,6 +640,31 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
                 ("location", [0.0, 0.0, 50.0].into()),
                 ("size", [200.0, 200.0].into()),
                 ("until", "through".into()),
+                ("new", HOLE.into()),
+            ]),
+        ),
+        (
+            "pattern",
+            args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),
+        ),
+        (
+            "leave_out_copies",
+            args([("node", ROW.into()), ("copies", "1, 2".into())]),
+        ),
+        (
+            "change_copies",
+            args([("node", ROW.into()), ("copies", "3".into()), ("turn", 45.0.into())]),
+        ),
+        (
+            "bring_back_copies",
+            args([("node", ROW.into()), ("copies", "2".into())]),
+        ),
+        (
+            "draw_cut",
+            args([
+                ("location", [0.0, 0.0, 50.0].into()),
+                ("size", [200.0, 200.0].into()),
+                ("until", "through".into()),
                 ("mode", "extract".into()),
             ]),
         ),
@@ -696,6 +721,8 @@ const GROUP: &str = "~00000000000000000000070000";
 const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
 
+const HOLE: &str = "~00000000000000000000120000";
+const ROW: &str = "~00000000000000000000110000";
 const PLATE: &str = "~000000000000000000000b0000";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";

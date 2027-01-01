@@ -96,11 +96,22 @@ bookmark_nodes.at - ""
 bookmark_nodes.group - None
 bookmark_nodes.name - ""
 bookmark_nodes.zoom - 1.0
+bring_back_copies
+bring_back_copies.copies - None
+bring_back_copies.node - None
 bring_in
 bring_in.groups - None
 bring_in.path - ""
 bring_in.things - None
 center_view
+change_copies
+change_copies.copies - None
+change_copies.deeper m 0.0
+change_copies.node - None
+change_copies.size - 1.0
+change_copies.turn ° 0.0
+change_copies.x m 0.0
+change_copies.y m 0.0
 change_copy
 change_copy.copy - ""
 change_copy.object - None
@@ -385,6 +396,9 @@ keep_work_plane.name - ""
 last_frame
 leave_frame
 leave_frame.nodes - None
+leave_out_copies
+leave_out_copies.copies - None
+leave_out_copies.node - None
 level_view
 link_nodes
 link_nodes.nodes - None
@@ -560,6 +574,23 @@ paste
 paste.at - None
 paste.group - None
 paste.piece - ""
+pattern
+pattern.angle ° 360.0
+pattern.centered - False
+pattern.count - 3
+pattern.fit - "spacing"
+pattern.layout - "row"
+pattern.length m 0.2
+pattern.location m None
+pattern.nodes - None
+pattern.object - None
+pattern.row_spacing m 0.05
+pattern.rows - 1
+pattern.spacing m 0.05
+pattern.square_to - "face"
+pattern.stagger - False
+pattern.turn ° 0.0
+pattern.turns - True
 pause_render
 pause_render.render - None
 pick_collections

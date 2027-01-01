@@ -1777,14 +1777,22 @@ impl Inside {
         match now {
             Value::List(all) if matches!(s.kind, Kind::Parts) => {
                 // "1 face", "2 points, 3 edges"
-                let kind = |v: &Value| v.map().and_then(|m| m.text("kind")).map_or("part", |k| &**k).to_owned();
+                let kind = |v: &Value| {
+                    let word = |m: &Map| m.text("kind").map(|k| k.to_string());
+                    let other = |m: &Map| ["step", "copy"].into_iter().find(|k| m.get(k).is_some());
+                    let named = v.map().and_then(|m| word(m).or_else(|| Some(other(m)?.into())));
+                    named.unwrap_or_else(|| "part".into())
+                };
                 let kinds: Vec<String> = all.iter().map(kind).collect();
                 let many = |what: &str| kinds.iter().filter(|k| *k == what).count();
-                let each = ["point", "edge", "face", "part"].map(|what| (many(what), what));
+                let each = ["point", "edge", "face", "part", "step", "copy"].map(|what| (many(what), what));
                 let each = each.into_iter().filter(|(many, _)| *many > 0);
-                each.map(|(many, what)| counted(many, what))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                each.map(|(many, what)| match (many, what) {
+                    (2.., "copy") => format!("{} copies", grouped(many as u64)),
+                    _ => counted(many, what),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
             }
             Value::Text(object) if matches!(s.kind, Kind::Object) => self.now.scene.label(object).to_string(),
             Value::Text(text) => text.to_string(),
