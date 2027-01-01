@@ -158,6 +158,11 @@ fn turned(mut lines: Vec<Vec<LinePoint>>) -> Vec<Vec<LinePoint>> {
     lines
 }
 
+/// As far inside of the face as is asked for, and closed.
+pub(super) fn beside(line: &[LinePoint], inset: f64) -> Result<Vec<LinePoint>> {
+    Ok(closed(inside_one(line, inset)?))
+}
+
 fn closed(mut line: Vec<LinePoint>) -> Vec<LinePoint> {
     line.extend(line.first().copied());
     line

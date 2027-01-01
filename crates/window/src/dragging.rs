@@ -483,6 +483,13 @@ impl Inside {
                 return;
             }
         }
+        if run.typing.is_empty()
+            && let Some(next) = self.repeats_otherwise(ui, &run.drag)
+        {
+            self.end(ui, run, Input::GiveUp);
+            self.next = Some(next);
+            return;
+        }
         // the cut is kept, and made again in a row
         let cuts = run.drag.tool().command.id == "draw_cut" && !run.drag.draws() && run.waits.is_none();
         if cuts && self.is_free(&run, "V") && ui.key("V") {

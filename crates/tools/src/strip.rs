@@ -119,16 +119,23 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
         let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
         let by_hand = now("by").is_some_and(|v| v != Value::Null);
         let (ring, more) = (is("layout", "ring"), now("rows").and_then(|v| v.number()) > Some(1.0));
+        let [along, area] = ["along", "area"].map(|what| is("layout", what));
+        let line = along || area;
         return match &*setting.id {
-            "angle" | "turns" => ring,
-            "fit" | "rows" => !ring,
+            "path" | "margin" | "clipped" if !line => false,
+            "margin" | "clipped" => area,
+            "angle" => ring,
+            "turns" => ring || along,
+            "fit" => !ring && !area,
+            "rows" => !ring && !line,
             // the hand says these
-            "turn" => !ring && !by_hand,
-            "spacing" => !ring && !is("fit", "length") && (!by_hand || is("fit", "fill")),
-            "length" => !ring && !is("fit", "spacing") && !by_hand,
-            "count" => ring || !is("fit", "fill"),
-            "row_spacing" | "stagger" => !ring && more,
-            "square_to" | "seen_at" | "location" | "orientation" | "axes" => false,
+            "turn" => !ring && !along && !by_hand,
+            "spacing" => area || !ring && !is("fit", "length") && (!by_hand || is("fit", "fill")),
+            "length" => !ring && !line && !is("fit", "spacing") && !by_hand,
+            "centered" => !area,
+            "count" => ring || !area && !is("fit", "fill"),
+            "row_spacing" | "stagger" => area || !ring && !along && more,
+            "square_to" | "seen_at" | "path" | "location" | "orientation" | "axes" => false,
             _ => true,
         };
     }
@@ -228,7 +235,7 @@ impl Strip {
                 .iter()
                 .filter(|s| {
                     counts(last.command.id, s, |id| last.args.0.get(id).cloned())
-                        || *s.id == *ONE_SIDE && has_mirrors(&state.scene)
+                        || *s.id == *ONE_SIDE && has_mirrors(state)
                 })
                 .filter_map(control)
                 .collect(),

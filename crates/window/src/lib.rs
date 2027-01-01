@@ -1340,6 +1340,11 @@ impl Inside {
                     self.repeats(ui, at);
                 }
                 repeating::Next::Repeat { .. } => {}
+                repeating::Next::Ask(id, args) => self.desk.ask(orrastra_core::Ask {
+                    id: id.into(),
+                    args: orrastra_core::Args(args),
+                    drag: None,
+                }),
                 repeating::Next::Tool(tool) => self.begin_tool(ui, tool, None),
             }
         }

@@ -8,7 +8,9 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{Which, face_axes};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Map, Name, Node, Rotation, Scene, Setting, Turn, V3, Value, flipped, kind, turned};
+use orrastra_scene::{
+    Map, Name, Node, Rotation, Scene, Setting, Turn, V3, Value, flipped, kind, turned, write_outline,
+};
 
 use super::cut::{even_size, shown};
 use super::mirrored::Image;
@@ -17,6 +19,7 @@ use super::step_list::{home, in_order};
 use super::steps::put_on;
 use super::{Args, Command, Run, maybe, new, nodes, one_of, places, plain, text, three};
 use crate::commands::command;
+use crate::cutters::read_lines;
 use crate::picks::unit;
 use crate::steps::{Steps, main_wire};
 use crate::{Edit, State};
@@ -63,15 +66,21 @@ pub(super) fn list() -> Vec<Command> {
             }),
             places::orientation(&["GLOBAL", "AXES"]),
             places::axes(),
+            maybe(Setting {
+                help: "How the line that copies stand along lies in the world: in its X and Y, from Location. Left out: as the first does"
+                    .into(),
+                ..three("rotation", "Rotation", "°", 180.0)
+            }),
+            maybe(Setting {
+                help: "The face that the line is on, as app.get_parts() gives it. Left out: that of the first".into(),
+                ..own.setting("on").expect("it has one").clone()
+            }),
         ]
         .into_iter()
         .chain(settings)
         .chain([new()])
         .collect(),
-        refuses: |s| {
-            let can = |n: &Name| s.scene.nodes().get(n).is_some_and(|n| JOINS.contains(&&*n.kind));
-            (!s.nodes.iter().any(can)).then_some("Pick a cut in the step list first, or something else that was put on or cut out")
-        },
+        refuses: makes_copies,
         long: true,
         ..plain(
             PATTERN,
@@ -168,6 +177,47 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
     ]
+}
+
+/// Why nothing that is picked can be repeated.
+pub(super) fn makes_copies(state: &State) -> Option<&'static str> {
+    let can = |n: &Name| state.scene.nodes().get(n).is_some_and(|n| JOINS.contains(&&*n.kind));
+    let some = state.nodes.iter().any(can);
+    (!some).then_some("Pick a cut in the step list first, or something else that was put on or cut out")
+}
+
+/// The first of the steps that are to be repeated.
+pub(super) struct First {
+    pub object: Name,
+    /// The face it is on, if it goes along with one.
+    pub on: Option<Anchor>,
+    step: Name,
+    center: V3,
+    state: State,
+}
+
+pub(super) fn first_of(state: &State, args: &Args) -> Result<First> {
+    let edit = Edit::new(state.clone());
+    let (_, sources, object) = meant_steps(&edit, args)?;
+    let step = sources[0].clone();
+    let stands = stands(&state.scene, &step);
+    let stands = stands.ok_or_else(|| anyhow!("{} stands on no face", state.scene.title(&step)))?;
+    Ok(First {
+        object,
+        on: stands.on.and_then(|on| Anchor::read(&on).ok()),
+        step,
+        center: stands.center,
+        state: state.clone(),
+    })
+}
+
+impl First {
+    /// Where it is in the world: on a mirrored part, on the side that is nearer to this place.
+    pub fn seen(&self, near: V3) -> V3 {
+        let edit = Edit::new(self.state.clone());
+        let image = image(&edit, &self.object, &self.step, self.center, Some(near));
+        edit.world(&self.object).point(image.point(self.center))
+    }
 }
 
 /// Where a step stands in its shape: the place, its axes, the face it is on, and the middle of that face.
@@ -384,7 +434,31 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
             center = std::array::from_fn(|i| first[i] + turn[i][0] * x + turn[i][1] * y);
         }
     }
-    if let Some(at) = args.0.get("location").and_then(Value::numbers::<3>) {
+    let lies = args.0.get("rotation").and_then(Value::numbers::<3>);
+    let on_line = ["along", "area"].contains(&args.text("layout"));
+    if let Some(lies) = lies.filter(|_| on_line) {
+        // the line has a place of its own
+        let on = args.0.get("on").and_then(Value::list).and_then(<[_]>::first);
+        let on = on.map(Anchor::read).transpose()?;
+        let at = args.three("location");
+        let placed = super::cut::stands(edit, &object, at, &turned(lies), on.as_ref(), false)?;
+        placed.all.iter().for_each(|(name, value)| one.set(name, value.clone()));
+        one.set("stays", on.is_none().into());
+        let mut lines = read_lines(args.text("path")).ok_or_else(|| anyhow!("The line can't be read"))?;
+        for p in lines.iter_mut().flatten() {
+            p.at = [placed.side * p.at[0] / size, p.at[1] / size];
+            p.bend *= placed.side;
+        }
+        let numbers = |id| placed.all.get(id).and_then(Value::numbers::<3>).unwrap_or_default();
+        let far = lines
+            .iter()
+            .flatten()
+            .flat_map(|p| p.at)
+            .fold(0.0, |far: f64, x| far.max(x.abs()));
+        let turn = turned(numbers("rotation"));
+        lines.extend(placed.under.middle_lines(numbers("center"), &turn, 4.0 * far));
+        one.set("path", write_outline(&lines).write_short().as_str().into());
+    } else if let Some(at) = args.0.get("location").and_then(Value::numbers::<3>) {
         let world = edit.world(&object);
         let back = world
             .back()
@@ -398,8 +472,10 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
             "The ring goes round {title} itself. Say with Location where its middle is, or with Square to which axis it goes round"
         ));
     }
-    one.set("center", center.into());
-    one.set("rotation", Rotation::of(&turn).into());
+    if !(on_line && lies.is_some()) {
+        one.set("center", center.into());
+        one.set("rotation", Rotation::of(&turn).into());
+    }
 
     // after all that only cuts and adds, so what was put on since is cut by the copies too. A bend or a mirror comes after it
     let all = &steps.chains[0].steps;

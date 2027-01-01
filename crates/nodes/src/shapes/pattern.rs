@@ -11,7 +11,7 @@ use orrastra_field::{Change, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, S
 use orrastra_scene::{Map, Name, Value};
 
 use super::cut::{face, place};
-use super::{P3, ZERO, shape};
+use super::{P3, ZERO, path, shape};
 use crate::{Call, Data};
 
 /// The first copy of the second row has this number, that of the third row twice as much. So a copy keeps its number whatever becomes
@@ -55,7 +55,12 @@ pub(super) fn pattern(call: &Call) -> Result<Vec<Data>> {
     let mut spots = vec![];
     // those that are deeper than the others are solids of their own
     let mut deeper = vec![];
-    for (id, spot) in places(call, there, seat)? {
+    let places = match call.word("layout") {
+        "along" => path::along_line(call, there, seat, &first.solids[0])?,
+        "area" => path::over_area(call, there, seat, &first.solids[0], MOST)?,
+        _ => places(call, there, seat)?,
+    };
+    for (id, spot) in places {
         let Some(own) = own.get(&id) else {
             spots.push((id, spot));
             continue;
@@ -172,7 +177,7 @@ fn seat(solid: &Arc<Shape>, there: Spot) -> Spot {
 }
 
 /// The way back from a place of size 1.
-fn back(spot: Spot) -> Spot {
+pub(super) fn back(spot: Spot) -> Spot {
     Spot {
         at: spot.inside(ZERO),
         size: 1.0,
@@ -251,7 +256,7 @@ fn places(call: &Call, there: Spot, seat: Spot) -> Result<Vec<(i64, Spot)>> {
     Ok(all)
 }
 
-fn moved(at: P3) -> Spot {
+pub(super) fn moved(at: P3) -> Spot {
     Spot { at, ..Spot::HERE }
 }
 

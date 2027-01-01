@@ -38,6 +38,7 @@ mod naming;
 mod nearby;
 mod nodes;
 mod objects;
+mod on_lines;
 mod origins;
 mod paint;
 mod paints;
@@ -713,6 +714,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         pull::list(),
         extrude::list(),
         patterns::list(),
+        on_lines::list(),
         move_faces::list(),
         mirrored::list(),
         remove_parts::list(),

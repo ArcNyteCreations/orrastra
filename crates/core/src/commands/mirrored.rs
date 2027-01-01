@@ -6,7 +6,8 @@ use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{Face, HandleKind, Which, face_axes};
 use orrastra_nodes::{Anchor, footing};
 use orrastra_scene::{
-    Map, Name, Node, Rotation, Scene, Setting, Time, Turn, V3, Value, flipped, kind, turned, unit, write_outline,
+    Map, Name, Node, OutlinePoint, Rotation, Scene, Setting, Time, Turn, V3, Value, flipped, kind, turned, unit,
+    write_outline,
 };
 
 use super::nodes::STEP;
@@ -14,7 +15,7 @@ use super::step_list::{PICKED, home, in_order, move_to, moved};
 use super::steps::put_on;
 use super::{Args, Command, Run, maybe, new, nodes, objects, one_of, plain, switch, text};
 use crate::cutters::read_lines;
-use crate::steps::Steps;
+use crate::steps::{Steps, main_wire};
 use crate::{Edit, State};
 
 /// The type of node that mirrors a part.
@@ -32,9 +33,19 @@ const PASSED: [&str; 9] = [
     "field_boolean",
 ];
 
-/// Whether any part is mirrored by a step.
-pub fn has_mirrors(scene: &Scene) -> bool {
-    scene.nodes().iter().any(|(_, n)| *n.kind == *MIRROR && !n.muted())
+/// Whether the active object is mirrored by a step of it.
+pub fn has_mirrors(state: &State) -> bool {
+    let scene = &state.scene;
+    let object = state.active.as_ref().and_then(|a| scene.objects().get(a));
+    let (mut at, mut left) = (object.and_then(|o| o.node().cloned()), scene.nodes().len());
+    while let Some(id) = at.take().filter(|_| left > 0) {
+        if is_mirror(scene, &id) && scene.nodes().get(&id).is_some_and(|n| !n.muted()) {
+            return true;
+        }
+        at = main_wire(scene, &id).map(|wire| wire.from.clone());
+        left -= 1; // wires can go round in a broken file
+    }
+    false
 }
 
 pub(super) fn is_mirror(scene: &Scene, step: &str) -> bool {
@@ -122,9 +133,6 @@ impl Under {
     pub fn of(edit: &Edit, shape: &Name, hangs: &[Anchor]) -> Under {
         let scene = &edit.state.scene;
         let mut under = Under::default();
-        if !scene.nodes().iter().any(|(_, n)| *n.kind == *MIRROR) {
-            return under;
-        }
         let steps = Steps::of(scene, shape);
         let chain = &steps.chains[0].steps;
         // no step that made what it hangs on can come after it
@@ -171,6 +179,30 @@ impl Under {
             part = named(&part, |face| face.copies.retain(|(by, _)| **by != *over.step));
         }
         (part, turned)
+    }
+
+    /// Where the planes at which the halves meet go through X and Y of a place on the part, as lines there and back. What a pattern
+    /// puts on both sides of one would lie in its own image.
+    pub fn middle_lines(&self, center: V3, turn: &Turn, far: f64) -> Vec<Vec<OutlinePoint>> {
+        let [x, y, _] = flipped(turn);
+        let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+        let line = |over: &Over| {
+            let [at, out] = over.plane.0;
+            let goes = [dot(x, out), dot(y, out)];
+            let long = goes[0].hypot(goes[1]);
+            if !over.folds || long < 1e-6 {
+                return None;
+            }
+            let off = dot(std::array::from_fn(|i| at[i] - center[i]), out) / (long * long);
+            let far = (far + off.abs() * long) / long;
+            let end = |by: f64| OutlinePoint {
+                at: [goes[0] * off - goes[1] * by, goes[1] * off + goes[0] * by],
+                id: None,
+                bend: 0.0,
+            };
+            Some(vec![end(-far), end(far), end(-far)])
+        };
+        self.all.iter().filter_map(line).collect()
     }
 
     /// The image of a part that a new step made, where `of` is.

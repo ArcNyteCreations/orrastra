@@ -18,6 +18,7 @@ mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
+mod path;
 pub(crate) mod pattern;
 mod plates;
 pub(crate) mod sculpt;
@@ -103,7 +104,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("move_faces", move_faces::moved)
     },
     NodeCode {
-        version: 1,
+        version: 2,
         ..quick("pattern", pattern::pattern)
     },
     NodeCode {

@@ -533,7 +533,7 @@ impl Inside {
         if copies.is_some() {
             on.insert(0, parts_of(&[ON_COPIES]).remove(0));
         }
-        let mirrors = orrastra_core::has_mirrors(&self.now.scene) && !self.now.parts.is_empty();
+        let mirrors = orrastra_core::has_mirrors(&self.now) && !self.now.parts.is_empty();
         if mirrors && command(ON_SIDES[0]).is_some_and(|c| (c.refuses)(&self.now).is_none()) {
             on.insert(0, parts_of(&[ON_SIDES]).remove(0));
         }

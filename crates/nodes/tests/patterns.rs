@@ -116,6 +116,51 @@ fn rows_and_rings_put_each_copy_where_it_belongs() {
     assert_eq!([deep(&alike, 0.008, 0.1), deep(&alike, 0.0, 0.108)], [30, 0]);
 }
 
+/// Along a line that goes round the plate 3 cm inside of its edges, and over the plate with a hole left free in its middle.
+#[test]
+fn copies_follow_a_line_or_fill_an_area() {
+    let round = "[[-0.15, -0.1], [0.15, -0.1], [0.15, 0.1], [-0.15, 0.1], [-0.15, -0.1]]";
+    let along = |line: &str, more: &str| {
+        let all = format!(
+            r#"{{"steps": [{{"step": "hole"}}], "center": [0, 0, 0.04], "layout": "along", "path": "{line}", {more}}}"#
+        );
+        made(&[HOLE, ("row", "pattern", &all)]).unwrap()
+    };
+    // 1 m round it: 20 cm each, from where the first stands
+    let fifth = [[-2, -4], [6, -4], [-6, 0], [-2, 4], [6, 4]];
+    for more in [
+        r#""fit": "length", "count": 5"#,
+        r#""fit": "fill", "spacing": 0.19"#,
+        r#""count": 9, "spacing": 0.2"#, // no more than go round once
+    ] {
+        let mut want = fifth.to_vec();
+        want.sort_by_key(|p| (p[1], p[0]));
+        assert_eq!(seen(&along(round, more)), want, "{more}");
+    }
+    // a line with two ends, to both sides of the first
+    let open = "[[-0.15, -0.1], [-0.15, 0.1]]";
+    let want = [[-6, -4], [-6, -2], [-6, 0], [-6, 2], [-6, 4]];
+    assert_eq!(seen(&along(open, r#""fit": "fill", "spacing": 0.05"#)), want);
+
+    // where a mirrored part has its middle, none lies partly in its own image: the last one goes, and those just in the middle stay
+    let middles = format!("[{open}, [[-0.15, -1], [-0.15, 1], [-0.15, -1]], [[-1, 0.095], [1, 0.095], [-1, 0.095]]]");
+    assert_eq!(seen(&along(&middles, r#""fit": "fill", "spacing": 0.05"#)), want[..4]);
+
+    let over = |more: &str| {
+        let plate = "[[[-0.2, -0.13], [0.2, -0.13], [0.2, 0.13], [-0.2, 0.13], [-0.2, -0.13]], [[-0.02, -0.02], [-0.02, 0.02], [0.02, 0.02], [0.02, -0.02], [-0.02, -0.02]]]";
+        let all = format!(
+            r#"{{"steps": [{{"step": "hole"}}], "center": [0, 0, 0.04], "layout": "area", "path": "{plate}", "spacing": 0.05,
+                "row_spacing": 0.05, {more}}}"#
+        );
+        seen(&made(&[HOLE, ("row", "pattern", &all)]).unwrap())
+    };
+    // 7 in a row and 5 rows, less the one in the middle
+    let all = over(r#""margin": 0.019"#);
+    assert!(all.len() == 34 && !all.contains(&[0, 0]), "{all:?}");
+    // 2 cm are free over the first row, under the last, and round the hole in the middle
+    assert_eq!(over(r#""margin": 0.021"#).len(), 16);
+}
+
 #[test]
 fn a_copy_keeps_its_number_and_what_was_changed_of_it() {
     let own = r#""spacing": 0.05, "rows": 2, "row_spacing": 0.05, "changes": [{"copy": 2, "skip": true},

@@ -24,6 +24,8 @@ pub(crate) enum Next {
         cut: Option<Name>,
         at: Option<V3>,
     },
+    /// Instead of by the hand: along the edges, or over the whole face.
+    Ask(&'static str, Map),
 }
 
 /// What is to be repeated, and where it stands by now, which a job finds.
@@ -115,6 +117,29 @@ impl Inside {
         }
     }
 
+    /// The command for which the hand gives a pattern up, when its key is pressed, with what the hand has said so far.
+    pub(crate) fn repeats_otherwise(&self, ui: &mut Ui, drag: &Drag) -> Option<Next> {
+        if drag.tool().command.id != "pattern" {
+            return None;
+        }
+        let keys = [("E", "pattern_along"), ("F", "pattern_over")];
+        let (_, id) = keys.into_iter().find(|(key, _)| ui.key(key))?;
+        let asked = drag.asked()?;
+        let mut args = Map::default();
+        for name in ["nodes", "object"] {
+            args.set(name, asked.get(name)?.clone());
+        }
+        let by = asked.get("by").and_then(Value::numbers::<3>).unwrap_or_default();
+        let by = by.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if by > 1e-6 && asked.text("layout").is_none_or(|l| **l == *"row") {
+            args.set("spacing", by.into());
+            if id == "pattern_over" {
+                args.set("row_spacing", by.into());
+            }
+        }
+        Some(Next::Ask(id, args))
+    }
+
     /// What the bar below says while it runs.
     pub(crate) fn repeat_says(&self, drag: &Drag, typing: bool) -> Option<String> {
         if drag.tool().command.id != "pattern" {
@@ -134,7 +159,7 @@ impl Inside {
             false => "Ctrl: snap, steps",
         };
         Some(format!(
-            "Click, Enter: keep   Escape: no copies   {more}   X Y: one axis   Digits: exact   {snap}"
+            "Click, Enter: keep   Escape: no copies   {more}   E: along the edges   F: over the face   X Y: one axis   Digits: exact   {snap}"
         ))
     }
 }

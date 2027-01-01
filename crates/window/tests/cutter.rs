@@ -806,6 +806,39 @@ fn a_mirrored_part_is_cut_and_repeated_on_either_side() {
     s.until(|n| (center(n) - 0.1).abs() < 0.01);
 }
 
+/// While the hand repeats a cut, E puts it along the edges of its face and F over all of it, as far apart as the hand said, also where
+/// the part is mirrored.
+#[test]
+fn a_cut_is_repeated_along_edges_and_over_a_face() {
+    for (key, layout, next) in [("E", "along", -0.28), ("F", "area", -0.26)] {
+        let mut s = cube();
+        let mut camera = Camera::new(&s);
+        s.window.desk().run("mirror_part", []);
+        s.until(|n| n.scene.nodes().len() == 2);
+        run(&mut s, "tool_cut_circle");
+        let [from, to] = [[-0.4, 0.0, 1.0], [-0.37, 0.0, 1.0]].map(|p| at(&mut s, p));
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == 3);
+        s.write("100mm");
+        s.key("V");
+        for by in [3.0, 0.0] {
+            s.until(|_| true);
+            let to = at(&mut s, [next, 0.0, 1.0]);
+            s.go([to[0] + by, to[1]]);
+        }
+        s.until(|n| n.scene.nodes().len() == 4);
+        s.key(key);
+        let is = |n: &Node| n.setting("layout").and_then(Value::text) == Some(layout);
+        s.until(|n| n.scene.nodes().iter().any(|(_, n)| is(n)));
+        photo(&mut s, &mut camera, &format!("pattern-{layout}"));
+        assert_eq!(s.now().scene.nodes().len(), 4);
+        has(&pattern(&s).unwrap(), "spacing", &[next + 0.4]);
+        // the cut and its copies are two steps to undo
+        s.key("Ctrl+Z");
+        s.until(|n| n.scene.nodes().len() == 3);
+    }
+}
+
 /// M while cutting mirrors the cut across the part's own planes, which are drawn then. The next cut is not mirrored.
 #[test]
 fn a_cut_is_mirrored_while_it_is_made() {
