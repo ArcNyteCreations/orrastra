@@ -50,6 +50,8 @@ pub struct Cage {
     surface: Vec<Facet>,
     tree: Tree,
     partings: Vec<Parting>,
+    /// Which of them lie between two flat pieces, the lower one first.
+    between: Between,
 }
 
 /// Where two faces that are one plane meet. Their planes don't say where that is, so a third one does, square to them.
@@ -342,7 +344,7 @@ impl Cage {
                 (flat.normal, flat.off) = (scale(flat.normal, -1.0), -flat.off);
             }
         }
-        let partings = partings(&mut flats, &at, fine);
+        let (partings, between) = partings(&mut flats, &at, fine);
         let surface = joined(kept, fine);
         let boxes: Vec<[V3; 2]> = surface
             .iter()
@@ -361,6 +363,7 @@ impl Cage {
             surface,
             tree,
             partings,
+            between,
         }
     }
 
@@ -456,10 +459,13 @@ impl Cage {
         self.flats.get(side as usize).is_some_and(|flat| flat.level)
     }
 
+    fn parted_by(&self, a: u32, b: u32) -> &[usize] {
+        self.between.get(&[a.min(b), a.max(b)]).map_or(&[], Vec::as_slice)
+    }
+
     /// Where two flat pieces of different faces that are one plane meet, by lines.
     pub(crate) fn partings_of(&self, a: u32, b: u32) -> impl Iterator<Item = [P3; 2]> {
-        let all = self.partings.iter().filter(move |s| s.flats == [a.min(b), a.max(b)]);
-        all.map(|s| s.ends)
+        self.parted_by(a, b).iter().map(|k| self.partings[*k].ends)
     }
 
     /// Where faces that are one plane meet, and the way out of that plane.
@@ -478,17 +484,14 @@ impl Cage {
         while !left.is_empty() {
             let mut best: Option<(f64, usize, usize)> = None;
             for (at, i) in left.iter().enumerate() {
-                for (k, parting) in self.partings.iter().enumerate() {
-                    let two = |j: &usize| {
-                        let (a, b) = (sides[*i], sides[*j]);
-                        parting.flats == [a.min(b), a.max(b)]
-                    };
+                let here = done.iter().flat_map(|j: &usize| self.parted_by(sides[*i], sides[*j]));
+                for (k, parting) in here.map(|k| (*k, &self.partings[*k])) {
                     let is_new = match &ways[..] {
                         [n] => long(cross(*n, parting.normal)) > 0.01,
                         [n, m] => dot(cross(*n, *m), parting.normal).abs() > 1e-3,
                         _ => false,
                     };
-                    if !is_new || !done.iter().any(two) {
+                    if !is_new {
                         continue;
                     }
                     let far = off_line(near, parting.ends);
@@ -582,7 +585,10 @@ pub fn off_line(p: P3, [a, b]: [P3; 2]) -> f64 {
     long(sub(to, scale(along, part)))
 }
 
-fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Parting> {
+type Between = HashMap<[u32; 2], Vec<usize>>;
+
+fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> (Vec<Parting>, Between) {
+    let mut between = Between::new();
     let mut beside: HashMap<[u32; 2], Vec<u32>> = HashMap::new();
     let mut all: Vec<Parting> = vec![];
     for i in 0..flats.len() {
@@ -607,12 +613,14 @@ fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Partin
                 (flats[other].level, flats[i].level) = (true, true);
                 let two = [other as u32, i as u32];
                 // a straight one with points on it is one
-                let goes_on = |s: &&mut Parting| {
-                    s.flats == two
-                        && ends.iter().any(|p| s.ends.iter().any(|q| long(sub(*p, *q)) <= fine))
+                let own = between.entry(two).or_default();
+                let goes_on = |i: &&usize| {
+                    let s = &all[**i];
+                    ends.iter().any(|p| s.ends.iter().any(|q| long(sub(*p, *q)) <= fine))
                         && ends.iter().all(|p| (dot(s.normal, *p) - s.off).abs() <= fine)
                 };
-                if let Some(parting) = all.iter_mut().find(goes_on) {
+                if let Some(known) = own.iter().find(goes_on) {
+                    let parting = &mut all[*known];
                     let way = sub(parting.ends[1], parting.ends[0]);
                     let far = |p: &P3| dot(*p, way);
                     let four = [parting.ends[0], parting.ends[1], ends[0], ends[1]];
@@ -621,6 +629,7 @@ fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Partin
                     parting.ends = [*low.expect("four"), *high.expect("four")];
                     continue;
                 }
+                own.push(all.len());
                 all.push(Parting {
                     flats: two,
                     ends,
@@ -631,7 +640,7 @@ fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Partin
             known.push(i as u32);
         }
     }
-    all
+    (all, between)
 }
 
 /// How far a place is from a box at least, for [`Tree::search`].
