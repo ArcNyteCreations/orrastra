@@ -129,6 +129,8 @@ pub(crate) struct Words {
     /// Which of them say where a table begins, for now counted from the first table.
     pub tables: Vec<usize>,
     pub cost: u64,
+    /// Whether any of them sends rays.
+    pub sends: bool,
 }
 
 /// What the formulas of one material share.
@@ -236,6 +238,7 @@ impl Constants {
     /// Everything of one material, once its formulas are written.
     pub fn packed(mut self, all: Words, open: Words, flags: u32, parts: Vec<Packed>, cost: u64) -> Packed {
         let tables = self.values.len();
+        let sends = all.sends || parts.iter().any(|p| p.sends);
         self.values.append(&mut self.tables);
         Packed {
             values: self.values,
@@ -246,6 +249,7 @@ impl Constants {
             parts,
             cost,
             group: 0,
+            sends,
         }
     }
 }
@@ -301,6 +305,7 @@ impl Writer<'_> {
             What::Choose => self.step(Does::Choose, 0, to, from, &[]),
             What::Row(how) => {
                 self.made.cost += cost(how, from);
+                self.made.sends |= matches!(how, RowMath::Rays(_));
                 self.row(how, to, from)
             }
         }

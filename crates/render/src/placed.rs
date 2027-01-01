@@ -11,12 +11,13 @@ use orrastra_field::V3;
 use orrastra_geometry::{Dots, Picture};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
-use crate::material::{Material, flags};
+use crate::material::{Material, Packed, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
     SubjectOnCard, ThingOnCard,
 };
 use crate::plain::{PlainThere, Plains, Wires};
+use crate::programs::Asks;
 use crate::recipes::{RecipeThere, Recipes};
 use crate::subject::{Form, Kind, Object, Rows, Subject};
 use crate::tables::tables;
@@ -36,8 +37,8 @@ pub(crate) struct SubjectThere {
     pub told: SubjectOnCard,
     pub middle: [f64; 3],
     pub bytes: u64,
-    /// Whether any of its materials has some.
-    pub formulas: bool,
+    /// Of its materials, whichever asks most.
+    pub asks: Asks,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
     _plain: Vec<Option<PlainThere>>,
@@ -287,9 +288,7 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            formulas: packed
-                .iter()
-                .any(|m| !m.words.is_empty() || m.flags & flags::MIXED != 0),
+            asks: packed.iter().map(asks).max().unwrap_or(Asks::Numbers),
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
             _plain: plain,
@@ -298,6 +297,16 @@ impl SubjectThere {
             _trees: trees,
             _box: one_box,
         })
+    }
+}
+
+fn asks(m: &Packed) -> Asks {
+    if m.sends {
+        Asks::Probes
+    } else if !m.words.is_empty() || m.flags & flags::MIXED != 0 {
+        Asks::Formulas
+    } else {
+        Asks::Numbers
     }
 }
 

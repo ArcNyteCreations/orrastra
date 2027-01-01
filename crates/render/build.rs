@@ -31,4 +31,6 @@ fn main() {
         ],
         &beside,
     );
+    // and the bounce once more for those whose materials send rays themselves
+    orrastra_slang::compile_with("PROBES", &["shaders/by_rays.slang", "shaders/by_own.slang"], &beside);
 }
