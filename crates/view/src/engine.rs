@@ -314,13 +314,11 @@ impl Parts {
         if !lamps.is_empty() || lights(scene).next().is_some() {
             return lamps;
         }
-        vec![Lamp {
-            light: [2.2; 3],
-            kind: LampKind::Sun {
-                to: [0.4, -0.3, 0.85],
-                wide: 3.0,
-            },
-        }]
+        let kind = LampKind::Sun {
+            to: [0.4, -0.3, 0.85],
+            wide: 3.0,
+        };
+        vec![Lamp::new([2.2; 3], kind)]
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
@@ -371,6 +369,9 @@ fn lamp(light: &Light, frame: &Matrix) -> Lamp {
                 spread,
             },
         },
+        shadow: light.shadow,
+        seen: light.seen,
+        shares: light.shares,
     }
 }
 

@@ -103,13 +103,15 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     Given* given = e.pixels.given + place_of(e, p.pixel);
     bool gives_out = sample == 0 && first;
     uint turn = turn_at(bounce, passed);
-    if (p.thing == NONE)
+    bool nothing_there = p.thing == NONE;
+    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there });
+    if (nothing_there)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
-        float3 lamps = L.met(lights, p.from, unpack_way16(p.left), a.way, p.chance);
         give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
         return false;
     }
+    if (any(lamps > 0.0)) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps);
     InterlockedAdd(e.counts.bounces, 1);
     float2 which = chance.two(turn, WHICH_LAMP);
     Spot spot = spot_of(s, a, { p.far, p.page, p.thing, p.box, p.step }, bounce, p.history, which.y);
@@ -130,11 +132,17 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
 
     Asks lamp = L.ask(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP));
-    Light given_on = gives(surface, spot, lamp.to);
-    float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
+    Light given_on = gives(surface, spot, lamp.to, lamp.shares);
+    // after the last bounce no path goes on that could run into a lamp
+    float3 light = p.through * given_on.light * lamp.light * (bounce + 1 >= e.bounces_most ? 1.0 : lamp.weight(given_on.chance));
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
     bool asks_lamp = any(light > 0.0);
+    if (asks_lamp && lamp.far == 0.0)
+    {
+        give(e, p.pixel, sample, bounce, sum, light); // nothing can be in its way
+        asks_lamp = false;
+    }
     if (asks_lamp)
     {
         InterlockedAdd(e.counts.shadows, 1);

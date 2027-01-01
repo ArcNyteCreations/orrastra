@@ -129,7 +129,7 @@ shared!(LightsOnCard {
     /// [`crate::lights::Branch`].
     tree: u64,
     sun_number: u32,
-    spare: u32,
+    seen: u32,
 });
 
 shared!(LampOnCard {
@@ -144,6 +144,8 @@ shared!(LampOnCard {
     soft: f32,
     trail: u32,
     number: u32,
+    flags: u32,
+    shares: V3,
     spare: u32,
 });
 
