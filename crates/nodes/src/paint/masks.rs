@@ -2,12 +2,16 @@
 //! Where a layer of paint shows: one number from 0 to 1. A mask is put together with the one before it, and some go by a rule: wear on
 //! edges, dirt in corners, dust on top, drips down the sides.
 
-use anyhow::{Result, bail, ensure};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use anyhow::{Result, ensure};
 use orrastra_geometry::vector::{cross, unit};
-use orrastra_geometry::{Compare, Formula, Math, RowMath, ValueKind};
+use orrastra_geometry::{Coat, Compare, Formula, Math, RowMath, ValueKind};
+use orrastra_paint::{CHANNELS, MASK, Strokes};
 
 use super::textures::{Texture, wired};
 use super::{Noise, ground, levels, seed, stretched, to_power};
+use crate::materials::own;
 use crate::values::{clamped, mixed, quick};
 use crate::{Call, Data, NodeCode};
 
@@ -15,14 +19,21 @@ pub(super) const AO: NodeCode = quick("mask_ao", |call| {
     let open = ground::open();
     ranged(call, if call.on("occluded") { 1.0 - open } else { open })
 });
-pub(super) const CAVITY: NodeCode = quick("mask_cavity", |call| ranged(call, ground::cavity()));
+pub(super) const CAVITY: NodeCode = quick("mask_cavity", |call| ranged(call, ground::cavity(call.number("width"))));
 pub(super) const CAVITY_GRIME: NodeCode = quick("mask_cavity_grime", |call| {
     let high = (1.0 - call.number("amount")).max(0.02);
-    put(call, between(&ground::cavity(), [0.0, high], call.number("contrast")))
+    put(
+        call,
+        between(
+            &ground::cavity(call.number("width")),
+            [0.0, high],
+            call.number("contrast"),
+        ),
+    )
 });
 pub(super) const CONSTANT: NodeCode = quick("mask_constant", |call| ranged(call, call.number("value").into()));
 pub(super) const CURVATURE: NodeCode = quick("mask_curvature", |call| {
-    let c = ground::curvature();
+    let c = ground::curvature(call.number("width"));
     ranged(
         call,
         match call.word("side") {
@@ -37,7 +48,7 @@ pub(super) const DIRT: NodeCode = quick("mask_dirt", |call| {
     let (amount, spread) = (call.number("amount"), call.number("spread"));
     let low = 0.05 + 0.5 * (1.0 - spread) * (1.0 - amount);
     let closed = between(&(1.0 - ground::open()), [low, 0.35 + 0.6 * (1.0 - amount)], 0.3);
-    let cracks = between(&ground::cavity(), [0.0, 1.0 - 0.6 * amount], 0.0);
+    let cracks = between(&ground::cavity(call.number("width")), [0.0, 1.0 - 0.6 * amount], 0.0);
     put(call, broken_up(call, closed.max(cracks)))
 });
 pub(super) const DRIPS: NodeCode = quick("mask_drips", drips);
@@ -51,7 +62,7 @@ pub(super) const EDGE_WEAR: NodeCode = quick("mask_edge_wear", |call| {
     let sharp = call.number("sharpness");
     let low = 0.05 + 0.5 * (1.0 - call.number("amount"));
     let high = (low + 0.05 + 0.4 * (1.0 - sharp)).min(1.0);
-    let edges = between(&ground::curvature().max(0.0), [low, high], sharp);
+    let edges = between(&ground::curvature(call.number("width")).max(0.0), [low, high], sharp);
     put(call, broken_up(call, edges))
 });
 pub(super) const FACING: NodeCode = quick("mask_facing", |call| {
@@ -93,6 +104,18 @@ pub(super) const REGION: NodeCode = quick("mask_region", |call| {
     };
     ranged(call, v)
 });
+/// Painted by hand. Where the strokes lie is known once the surface is: until then it is as it starts.
+pub(super) const PAINTED: NodeCode = quick("mask_painted", |call| {
+    let strokes = Strokes::read(call.setting("strokes"), call.setting("on"), call.number("detail"))?;
+    let channel = CHANNELS.iter().position(|(name, _)| *name == MASK);
+    let channel = channel.expect("it is one of them") as u32;
+    let how = RowMath::coat(awaiting(strokes), channel);
+    let there = Formula::rows(how, &[&own(), &ground::facing_own()], ValueKind::Several(4));
+    put(
+        call,
+        mixed(&call.number("start").into(), &there.pick(0), &there.pick(3)),
+    )
+});
 pub(super) const TEXTURE: NodeCode = quick("mask_texture", |call| {
     let of = wired(call, "texture");
     ranged(call, of.map_or(1.0.into(), |of| Texture::bright(&of)))
@@ -102,6 +125,23 @@ pub(super) const THIN: NodeCode = quick("mask_thin", |call| {
     let low = 0.5 * (1.0 - call.number("amount"));
     put(call, 1.0 - between(&ground::thick(), [low, 1.0], 0.0))
 });
+
+/// The same strokes have the same one as long as somebody uses it, so what was made of it stays as it is.
+fn awaiting(strokes: Strokes) -> Arc<Coat> {
+    static KNOWN: Mutex<Vec<Weak<Coat>>> = Mutex::new(vec![]);
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    known.retain(|coat| coat.strong_count() > 0);
+    let is = |coat: &Arc<Coat>| {
+        let of = coat.awaits().and_then(|of| of.downcast_ref::<Strokes>());
+        of.is_some_and(|of| of.is(&strokes))
+    };
+    if let Some(coat) = known.iter().filter_map(Weak::upgrade).find(is) {
+        return coat;
+    }
+    let new = Arc::new(Coat::awaiting(Arc::new(strokes)));
+    known.push(Arc::downgrade(&new));
+    new
+}
 
 /// What the mask before it lets through. None where no mask is.
 pub(super) fn before(call: &Call) -> Option<Formula> {
@@ -190,13 +230,22 @@ fn drips(call: &Call) -> Result<Vec<Data>> {
     let first = unit(cross(down, axis), [0.0; 3]);
     let ways = [first, cross(down, first), down].map(Formula::vector);
     let (place, n) = (ground::place(), ground::facing());
-    let at = Formula::join(ways.each_ref().map(|way| place.dot(way)));
+    let from_edges = call.word("from") == "edges";
+    let (length, width) = (call.number("length"), call.number("width"));
+    let mut at = ways.each_ref().map(|way| place.dot(way));
+    let mut there = 1.0.into();
+    if from_edges {
+        let far = ground::to_edge(down.map(|x| -x), 0.25 * width, 1.5 * length);
+        there = far.is(Compare::GreaterEqual, 0.0).named(ValueKind::Number);
+        at[2] = far.max(0.0);
+    }
+    let at = Formula::join(at);
     let wall = ways.each_ref().map(|way| n.dot(way));
     // one without a length is none, and its end would be anywhere
     let settings = ["amount", "wander", "length", "width"].map(|id| Formula::number(call.number(id).max(1e-6)));
     let mut from: Vec<&Formula> = settings.iter().collect();
     from.extend([&at, &wall[0], &wall[1]]);
-    let runs = Formula::rows(RowMath::Drips(seed(call)), &from, ValueKind::Number);
+    let runs = Formula::rows(RowMath::Drips(from_edges, seed(call)), &from, ValueKind::Number) * there;
     // only where something could run down
     let steep = (1.0 - &wall[2] * &wall[2]).max(0.0).math(Math::Root);
     put(call, runs * clamped(&((steep - 0.3) / 0.4)))
@@ -211,7 +260,13 @@ fn filter(call: &Call) -> Result<Vec<Data>> {
     let made = match call.word("filter") {
         "levels" => clamped(&levels(call, &v)),
         "warp" => ground::moved(std::slice::from_ref(&v), &push(call)).remove(0),
-        other => return no_neighbors(other),
+        other => {
+            let soft = ground::blurred(std::slice::from_ref(&v), call.number("size").max(1e-6), false).remove(0);
+            match other {
+                "sharpen" => clamped(&sharper(&v, &soft, call.number("amount"))),
+                _ => soft,
+            }
+        }
     };
     let made = stretched(&made, call.number("lo"), call.number("hi"));
     let made = if call.on("invert") { 1.0 - made } else { made };
@@ -221,12 +276,12 @@ fn filter(call: &Call) -> Result<Vec<Data>> {
     Ok(vec![Data::Value(made)])
 }
 
-/// Each Warp reads what is before it once more, so a few in a row are twice as long each time.
+/// Each Warp reads what is before it once more, so a few in a row are twice as long each time; Blur and Sharpen read it many times.
 pub(super) fn short_enough(all: &[Formula]) -> Result<()> {
     const MOST: usize = 100_000;
     ensure!(
         Formula::long(all) <= MOST,
-        "Too many Warps lie over each other to be worked out. Take one out"
+        "Too many of Blur, Sharpen and Warp lie over each other to be worked out. Take one out"
     );
     Ok(())
 }
@@ -236,9 +291,7 @@ pub(super) fn push(call: &Call) -> Formula {
     ground::along(&(Noise::of(call).push() * call.number("push")))
 }
 
-pub(super) fn no_neighbors<T>(filter: &str) -> Result<T> {
-    let name = if filter == "blur" { "Blur" } else { "Sharpen" };
-    bail!(
-        "{name} needs the paint around each place, which can't be read yet. Use Levels or Warp, or switch the filter off"
-    )
+/// What is unlike its surroundings becomes more so.
+pub(super) fn sharper(v: &Formula, soft: &Formula, much: f64) -> Formula {
+    v + (v - soft) * much
 }

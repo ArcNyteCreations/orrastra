@@ -221,7 +221,12 @@ impl SubjectThere {
             _forms: forms,
             _pages: pages_there,
             _crowds: crowds,
-            _pictures: pictures.known.values().map(|p| p.dots.clone()).collect(),
+            _pictures: packed
+                .iter()
+                .chain(packed.iter().flat_map(|m| &m.parts))
+                .flat_map(|m| &m.beside)
+                .map(|one| pictures.known[&one.key()].dots.clone())
+                .collect(),
         })
     }
 }
@@ -404,7 +409,8 @@ impl Pictures {
         self.known = known;
         // of a coat that only changed somewhat just that is sent
         let mut gone: Vec<PictureThere> = gone.into_values().collect();
-        gone.retain(|old| wanted.values().any(|one| old.can_become(one)));
+        let is_used = |old: &PictureThere| Arc::strong_count(&old.dots) > 1;
+        gone.retain(|old| is_used(old) || wanted.values().any(|one| old.can_become(one)));
         for (at, one) in wanted {
             if let Entry::Vacant(new) = self.known.entry(at) {
                 let old = gone.iter().position(|old| old.can_become(one));
@@ -414,6 +420,9 @@ impl Pictures {
                 });
             }
         }
+        // what is picked comes alone, and the others of its scene are still shown
+        let others = gone.into_iter().filter(is_used);
+        self.known.extend(others.map(|old| (old.of.key(), old)));
         Ok(())
     }
 
