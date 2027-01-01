@@ -306,7 +306,7 @@ wrong way costs a reader more than no name at all.
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
-| `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender |
+| `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender. Its `shares` say how much of it counts for what scatters, shines and lets light through |
 | in `render/src/lights`: `Lamps`, `Tree`, `Branch`, `Shine` | All lamps as the card has them; what a path goes down to choose one; one box of it; where the light of what is in a box gets to |
 | `render::Slot`, `Relief` | A number of a look that a formula can give; noise as a relief of the surface, whose finest part becomes roughness |
 | `render::Mixture`, `Part`, `Lobe` | Surfaces that share the light; one of them, with how much; whether a surface is all of a look or only one way it takes light |

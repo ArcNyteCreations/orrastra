@@ -19,6 +19,12 @@ pub struct Lamp {
     /// all of the lamp gives off together. Less than nothing, or no number, counts as nothing.
     pub light: V3,
     pub kind: LampKind,
+    /// Whether things stand in the way of its light.
+    pub shadow: bool,
+    /// By the camera itself. What is asked here doesn't count in mirrors and behind glass.
+    pub seen: bool,
+    /// How much of its light counts for what scatters it, for what shines, mirrors too, and for what lets it through.
+    pub shares: V3,
 }
 
 /// Places are in the world, in meters. Angles are in degrees, from side to side.
@@ -65,6 +71,10 @@ const SPOT: u32 = 2;
 const AREA: u32 = 3;
 const DISK: u32 = 4;
 
+const ALONE: u32 = 1;
+const NO_SHADOW: u32 = 2;
+const SEEN: u32 = 4;
+
 /// The smallest a lamp gets on the card, in meters: too small to see in any shadow, and large enough for a card's numbers.
 const LEAST: f64 = 1e-4;
 
@@ -97,6 +107,17 @@ fn single(v: V) -> V3 {
 }
 
 impl Lamp {
+    /// One that is seen, and does to everything what light does.
+    pub const fn new(light: V3, kind: LampKind) -> Lamp {
+        Lamp {
+            light,
+            kind,
+            shadow: true,
+            seen: true,
+            shares: [1.0; 3],
+        }
+    }
+
     pub fn is_sun(&self) -> bool {
         matches!(self.kind, LampKind::Sun { .. })
     }
@@ -106,10 +127,16 @@ impl Lamp {
         // whoever asks a lamp gets its light as that of a bright surface
         let light = self.light.map(|x| if x > 0.0 { f64::from(x) } else { 0.0 });
         let mean = light.iter().sum::<f64>() / 3.0;
+        let guess = mean * self.shares.iter().fold(0.0, |most: f64, s| most.max(f64::from(*s))); // for the tree
         let bright = |by: f64| light.map(|x| (x * by) as f32);
         let from_middle = |at: V| -> V { std::array::from_fn(|k| at[k] - middle[k]) };
+        let shares = self.shares.map(|s| if s > 0.0 { s.min(1e6) } else { 0.0 });
+        let alone = !self.shadow || shares != [1.0; 3];
+        let flag = |on, flag| if on { flag } else { 0 };
         let mut lamp = LampOnCard {
             number,
+            flags: flag(alone, ALONE) | flag(!self.shadow, NO_SHADOW) | flag(self.seen, SEEN),
+            shares,
             ..Default::default()
         };
         let shine;
@@ -122,7 +149,7 @@ impl Lamp {
                 lamp.at = single(to);
                 lamp.half_x = less as f32;
                 lamp.light = bright(1.0 / (std::f64::consts::PI * less * (2.0 - less)));
-                shine = Shine::sun(to, mean);
+                shine = Shine::sun(to, guess);
             }
             LampKind::Point { at, radius } | LampKind::Spot { at, radius, .. } => {
                 let (at, radius) = (from_middle(at), radius.max(LEAST));
@@ -131,7 +158,7 @@ impl Lamp {
                 lamp.half_x = radius as f32;
                 lamp.light = bright(1.0 / (4.0 * std::f64::consts::PI.powi(2) * radius * radius));
                 let around = [at.map(|x| x - radius), at.map(|x| x + radius)];
-                let strong = mean / (4.0 * std::f64::consts::PI);
+                let strong = guess / (4.0 * std::f64::consts::PI);
                 if let LampKind::Spot { way, wide, blend, .. } = self.kind {
                     let (way, half) = (unit(way), wide.clamp(0.01, 180.0).to_radians() / 2.0);
                     lamp.kind = SPOT;
@@ -175,7 +202,7 @@ impl Lamp {
                     std::array::from_fn(|k| at[k] + wide[k]),
                 ];
                 // straight ahead it is `tan * gathered` times as bright as paper, but no more light falls on anything than leaves it
-                let strong = mean / std::f64::consts::PI * (tan * gathered).min(16.0);
+                let strong = guess / std::f64::consts::PI * (tan * gathered).min(16.0);
                 shine = Shine::cone(around, way, half, strong);
             }
         }
@@ -216,6 +243,18 @@ impl Lamps {
             suns: suns as u32,
             tree: tree.branches,
         }
+    }
+
+    /// Whether the program for a lone sun does for all of them.
+    pub fn are_plain(&self) -> bool {
+        self.all.is_empty() || self.suns == 1 && self.all.len() == 1 && self.all[0].flags & ALONE == 0
+    }
+
+    /// What the camera sees: 1 for the strongest sun, 2 for any lamp that is no sun.
+    pub fn seen(&self) -> u32 {
+        let (suns, others) = self.all.split_at(self.suns as usize);
+        let is = |l: &LampOnCard| l.flags & SEEN != 0;
+        u32::from(suns.first().is_some_and(is)) | u32::from(others.iter().any(is)) << 1
     }
 
     /// For the first look, which has only that one.

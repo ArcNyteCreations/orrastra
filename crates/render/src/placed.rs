@@ -238,7 +238,7 @@ impl SubjectThere {
             lamps: send(turns, bytemuck::cast_slice(&lamps_all))?,
             tree: send(turns, bytemuck::cast_slice(&lamps.tree))?,
             sun_number: sun.map_or(0, |s| s.number),
-            ..Default::default()
+            seen: lamps.seen(),
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
@@ -309,7 +309,7 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            lamps: lamps.all.len() > 1 || lamps.suns as usize != lamps.all.len(),
+            lamps: !lamps.are_plain(),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject

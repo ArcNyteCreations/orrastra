@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The kinds of lamp, and how one is asked from a place (src/lights/mod.rs is the other half). The way to it is chosen evenly over what can be
-// seen of it from there, or over its area where that is as good: so a lamp that touches what it lights is no brighter than it is.
+// seen of it from there, or over its area where that is as good: so a lamp that touches what it lights is no brighter than it is. A path that
+// runs into one asks `hit` how likely that way was to be chosen here.
 module lamps;
 import records;
 import shapes;
@@ -12,6 +13,11 @@ static const uint SPOT = 2;
 static const uint AREA = 3;
 static const uint DISK = 4;
 
+// One flag a line, as in src/lights/mod.rs.
+public static const uint ALONE = 1;      // only who asks it gets its light, but for mirrors and clear things: what it gives depends on the kind of surface, or it has no shadow
+public static const uint NO_SHADOW = 2;
+public static const uint SEEN = 4;       // by the camera itself
+
 public struct Lamp
 {
     public float3 at; public uint kind;      // its middle; for a sun the way to it
@@ -21,6 +27,8 @@ public struct Lamp
     public float soft;                       // how quickly a spot gets bright inside of its cone
     public uint trail;                       // the way to it down the tree
     public uint number;                      // its place in Subject::lamps
+    public uint flags;
+    public float3 shares;                    // of its light, for what scatters it, for what shines and for what lets it through
     public uint spare;
 };
 
@@ -55,6 +63,18 @@ public bool in_sun(float3 sun, float wide, float3 to)
     return 0.5 * dot(beside, beside) <= wide;
 }
 
+// How much of its light a spot sends this way.
+float in_cone(Lamp* l, float3 way)
+{
+    // off the middle of its cone, also as 1 less a cosine
+    float3 beside = way - l.x;
+    float in_ = saturate((l.edge - 0.5 * dot(beside, beside)) * l.soft);
+    return in_ * in_ * (3.0 - 2.0 * in_);
+}
+
+// How wide a ball is from outside, given by the squares of its radius and its distance, as 1 less a cosine.
+float wide_of(float s2) { return s2 / (1.0 + sqrt(1.0 - s2)); }
+
 Sent ask_ball(Lamp* l, float3 at, float2 u)
 {
     float3 middle = l.at - at;
@@ -71,31 +91,32 @@ Sent ask_ball(Lamp* l, float3 at, float2 u)
     }
     else
     {
-        float s2 = r2 / d2, all_ = s2 / (1.0 + sqrt(1.0 - s2)), less = u.x * all_;
+        float all_ = wide_of(r2 / d2), less = u.x * all_;
         s.to = around(middle / d, u, less);
         s.far = max(d * (1.0 - less) - sqrt(max(r2 - d2 * less * (2.0 - less), 0.0)), 0.0) * BEFORE;
         s.chance = 1.0 / (2.0 * PI * all_);
     }
-    if (l.kind == SPOT)
-    {
-        // off the middle of its cone, also as 1 less a cosine
-        float3 beside = -s.to - l.x;
-        float in_ = saturate((l.edge - 0.5 * dot(beside, beside)) * l.soft);
-        s.light *= in_ * in_ * (3.0 - 2.0 * in_);
-    }
+    if (l.kind == SPOT) s.light *= in_cone(l, -s.to);
     return s;
+}
+
+// The four corners of a rectangle at z = -h, as angles between the planes through its sides, and how much of what is around it covers.
+float4 corners_of(float2 low, float2 high, float h, out float4 n, out float all_)
+{
+    float4 along = float4(low.x, high.y, high.x, low.y) - float4(high.x, low.y, low.x, high.y);
+    n = float4(low.y, high.x, high.y, low.x) * along;
+    n /= sqrt(h * h * along * along + n * n);
+    float4 corner = acos(clamp(-n * n.yzwx, -1.0, 1.0));
+    all_ = max(corner.x + corner.y + corner.z + corner.w - 2.0 * PI, 0.0);
+    return corner;
 }
 
 // Evenly over all ways to a rectangle at z = -h, given by its sides (after Urena, Fajardo and King, An Area-Preserving Parametrization for
 // Spherical Rectangles, 2013). `all_`: how much of what is around it covers.
 float2 on_rectangle(float2 low, float2 high, float h, float2 u, out float all_)
 {
-    float4 along = float4(low.x, high.y, high.x, low.y) - float4(high.x, low.y, low.x, high.y);
-    float4 n = float4(low.y, high.x, high.y, low.x) * along;
-    n /= sqrt(h * h * along * along + n * n);
-    float4 corner = acos(clamp(-n * n.yzwx, -1.0, 1.0));
+    float4 n, corner = corners_of(low, high, h, n, all_);
     float k = 2.0 * PI - corner.z - corner.w;
-    all_ = max(corner.x + corner.y - k, 0.0);
     float a = u.x * all_ + k, f = (cos(a) * n.x - n.z) / sin(a);
     float c = clamp((f > 0.0 ? 1.0 : -1.0) / sqrt(f * f + n.x * n.x), -1.0, 1.0);
     float x = clamp(c * h / sqrt(max(1.0 - c * c, 1.0e-14)), low.x, high.x), d = sqrt(x * x + h * h);
@@ -104,47 +125,119 @@ float2 on_rectangle(float2 low, float2 high, float h, float2 u, out float all_)
     return { x, s * s < 1.0 - 1.0e-6 ? clamp(s * d / sqrt(1.0 - s * s), low.y, high.y) : high.y };
 }
 
+// A sheet as it lies before a place.
+struct Before
+{
+    float3 way;                  // off its bright side
+    float h;                     // how far the place is from its plane. 0: nothing of it shines there
+    float2 half_, foot;          // the point of the plane that is right before the place, from the middle of the sheet
+    float2 low, high;            // the part that shines as far aside as the place is, from `foot`
+    float area;                  // of that part, where it is chosen from evenly. 0: by what is seen of it
+    bool round_;                 // and then it is an ellipse
+
+    // How bright it is there, `p` from `foot`.
+    float3 light(Lamp* l, float2 p)
+    {
+        float2 on = (p + foot) / half_;
+        return l.kind == DISK && dot(on, on) > 1.0 ? 0.0 : l.light * max(l.edge - length(p) / h, 0.0);
+    }
+
+    float chance(float2 p)
+    {
+        float l2 = h * h + dot(p, p);
+        return l2 * sqrt(l2) / (area * h);
+    }
+};
+
+Before before(Lamp* l, float3 at)
+{
+    Before b = {};
+    b.way = cross(l.y, l.x);
+    float3 from = at - l.at;
+    float h = dot(from, b.way);
+    if (!(h > 0.0)) return b;    // behind it, or in its plane
+    b.half_ = { l.half_x, l.half_y };
+    b.foot = { dot(from, l.x), dot(from, l.y) };
+    float reach = l.edge * h;
+    b.low = max(-b.half_, b.foot - reach);
+    b.high = min(b.half_, b.foot + reach);
+    float2 wide = b.high - b.low;
+    if (any(wide <= 0.0)) return b;
+    b.h = h;
+    bool whole = all(b.low == -b.half_) && all(b.high == b.half_);
+    b.low -= b.foot;
+    b.high -= b.foot;
+    float2 near = max(max(b.low, -b.high), 0.0);
+    if (wide.x * wide.y < FLAT * (h * h + dot(near, near)))
+    {
+        b.round_ = l.kind == DISK && whole;
+        b.area = wide.x * wide.y * (b.round_ ? PI / 4.0 : 1.0);
+    }
+    return b;
+}
+
 Sent ask_sheet(Lamp* l, float3 at, float2 u)
 {
     Sent s = {};
-    float3 way = cross(l.y, l.x), from = at - l.at;
-    float h = dot(from, way);
-    if (!(h > 0.0)) return s;    // behind it, or in its plane
-    float2 half_ = { l.half_x, l.half_y }, foot = { dot(from, l.x), dot(from, l.y) };
-    // only the part that shines as far aside as this place is
-    float reach = l.edge * h;
-    float2 low = max(-half_, foot - reach), high = min(half_, foot + reach), wide = high - low;
-    if (any(wide <= 0.0)) return s;
-    bool round_ = l.kind == DISK, whole = all(low == -half_) && all(high == half_);
-    low -= foot;
-    high -= foot;
-    float2 near = max(max(low, -high), 0.0), p;
-    if (wide.x * wide.y < FLAT * (h * h + dot(near, near)))
+    Before b = before(l, at);
+    if (b.h == 0.0) return s;
+    float2 p;
+    if (b.area > 0.0)
     {
-        float area = wide.x * wide.y;
-        if (round_ && whole)
+        if (b.round_)
         {
             float r = sqrt(u.x), turn = 2.0 * PI * u.y;
-            p = half_ * r * float2(cos(turn), sin(turn)) - foot;
-            area *= PI / 4.0;
+            p = b.half_ * r * float2(cos(turn), sin(turn)) - b.foot;
         }
-        else p = low + wide * u;
-        float l2 = h * h + dot(p, p);
-        s.chance = l2 * sqrt(l2) / (area * h);
+        else p = b.low + (b.high - b.low) * u;
+        s.chance = b.chance(p);
     }
     else
     {
         float all_;
-        p = on_rectangle(low, high, h, u, all_);
+        p = on_rectangle(b.low, b.high, b.h, u, all_);
         if (!(all_ > 0.0)) return s;
         s.chance = 1.0 / all_;
     }
-    s.far = sqrt(h * h + dot(p, p));
-    s.to = (l.x * p.x + l.y * p.y - way * h) / s.far;
+    s.far = sqrt(b.h * b.h + dot(p, p));
+    s.to = (l.x * p.x + l.y * p.y - b.way * b.h) / s.far;
     s.far *= BEFORE;
-    float2 on = (p + foot) / half_;
-    if (round_ && dot(on, on) > 1.0) return s;
-    s.light = l.light * max(l.edge - length(p) / h, 0.0);
+    s.light = b.light(l, p);
+    return s;
+}
+
+// What a ray that goes `to` this way from `at` finds of a lamp that is no sun: the same numbers as from `ask_one`, had it chosen this way.
+public Sent hit(Lamp* l, float3 at, float3 to)
+{
+    Sent s = {};
+    s.to = to;
+    if (l.kind == AREA || l.kind == DISK)
+    {
+        Before b = before(l, at);
+        float down = -dot(to, b.way);
+        if (b.h == 0.0 || !(down > 0.0)) return s;
+        float far = b.h / down;
+        float2 p = { dot(to, l.x) * far, dot(to, l.y) * far };
+        if (any(p < b.low) || any(p > b.high)) return s;
+        s.far = far * BEFORE;
+        s.light = b.light(l, p);
+        if (b.area > 0.0) { s.chance = b.chance(p); return s; }
+        float4 n;
+        float all_;
+        corners_of(b.low, b.high, b.h, n, all_);
+        if (!(all_ > 0.0)) { s.light = 0.0; return s; }
+        s.chance = 1.0 / all_;
+        return s;
+    }
+    float3 middle = l.at - at;
+    float along = dot(middle, to), d2 = dot(middle, middle), r2 = l.half_x * l.half_x;
+    float3 aside = middle - to * along;
+    float in2 = r2 - dot(aside, aside);
+    bool inside = d2 <= r2;
+    if (!(in2 > 0.0) || !(inside || along > 0.0)) return s;
+    s.far = max(inside ? along + sqrt(in2) : along - sqrt(in2), 0.0) * BEFORE;
+    s.chance = 1.0 / (inside ? 4.0 * PI : 2.0 * PI * wide_of(r2 / d2));
+    s.light = l.kind == SPOT ? l.light * in_cone(l, -to) : l.light;
     return s;
 }
 

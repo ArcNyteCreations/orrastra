@@ -497,7 +497,7 @@ The list, the tree and its refit, the table of what arrived, links, how each kin
 *Passes if* against a reference: 200 glowing recipes of odd form are within 1.5 times the grain of the same as meshes; behind the keyhole, equal samples give less grain than asking every lamp alike; a lamp switched on shows in the next picture; links hold on bounced paths; on the owner's PC, with leave, the hall of 2,000 lamps at 4K.
 
 It comes in steps, as other pieces wait for the first. **Built:** the list, the tree, and how a point, a spot, a sun and an area lamp in its forms are asked; zero and huge ones, and lamps touching or around what they light (E-032 but for the flag on a lamp inside a solid, which needs the scene's lamps of piece 9; E-033, L-027). Held to the same worked out by hand: 19 lamps each alone, and 1,500 of all kinds with three suns.
-**Still to come here:** lamps that a path runs into, so that mirrors show them; links; glowing meshes and recipes as lamps; the table of what arrived; a sky picture; a change of lamps alone without making the shapes ready again; lamps other than suns in what a material asks of them (cel shading, Light Info), which comes with the scene's lamps of piece 9. The tree is built by the processor and not, as planned, on the card, and built anew instead of refitted: 3,000 lamps take 18 ms in a build that is not made quick. If glowing recipes with millions of cells need more, the plan's way is open.
+Lamps are seen in mirrors, through glass and by the camera. **Still to come here:** links; glowing meshes and recipes as lamps; the table of what arrived; a sky picture; a change of lamps alone without making the shapes ready again; lamps other than suns in what a material asks of them (cel shading, Light Info), which comes with the scene's lamps of piece 9. The tree is built by the processor and not, as planned, on the card, and built anew instead of refitted: 3,000 lamps take 18 ms in a build that is not made quick. If glowing recipes with millions of cells need more, the plan's way is open.
 
 ### 9. Lamps and sky
 
@@ -509,7 +509,7 @@ The old app's 15 commands for lights and world work. A missing sky picture or IE
 
 *Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say. (Lamps of scenes from the old app are left out: only one of its scenes matters, and that is lit anew by hand.)
 
-It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux. **Still to come, in this order:** factors, shadows and who sees a light, gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
+It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux, its shadow can be left out, and one says whether the camera sees it and how much it gives to what scatters, shines and lets light through. **Still to come, in this order:** gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
 
 ### 10. Huge scenes
 
