@@ -346,8 +346,89 @@ fn a_picture_lies_on_every_side() {
     let color = ground.painted(&results, "fill", &plain(), "albedo").unwrap();
     let want = [half, 0.0, 0.0, half, 0.0, 0.0, UNDER[0], UNDER[1], UNDER[2]];
     assert!(apart(&color, &want) < 1e-5, "{color:?}");
+    // half of blue over the hole is blue that covers half, whatever color hides in the hole
+    let mut over = scene.clone();
+    node(&mut over, "blue", "tex_value", [("value", [0.0, 0.0, 1.0].into())]);
+    node(&mut over, "both", "tex_blend", [("factor", 0.5.into())]);
+    node(&mut over, "over", "paint_fill", []);
+    for (from, to) in [("picture", "both.a"), ("blue", "both.b"), ("both", "over.albedo")] {
+        wire(&mut over, &format!("{from}.texture"), to);
+    }
+    let made = ground.works.work(&over, ["over"]);
+    let color = ground.painted(&made, "over", &plain(), "albedo").unwrap();
+    let want = [UNDER[0] / 2.0, UNDER[1] / 2.0, UNDER[2] / 2.0 + 0.5];
+    assert!(apart(&color[6..], &want) < 1e-5, "{color:?}");
     // a number is no color: half is half
     let height = ground.painted(&results, "fill", &plain(), "height").unwrap();
     let half = 1.0 + 2.0 * 128.0 / 255.0;
     assert!(apart(&height, &[half, half, 0.5]) < 1e-5, "{height:?}");
+}
+
+/// A Warp moves the edge of what is below it too: the same in a folder that lets its layers through and in one that is blended as one layer.
+#[test]
+fn a_warp_moves_the_edges_as_well() {
+    let places: Vec<f32> = (0..300)
+        .map(|i| (i * (7 + 4 * (i % 3)) % 97) as f32 / 97.0 - 0.45)
+        .collect();
+    let up = [0.0, 0.6, 0.8].repeat(100);
+    let ground = Ground::new(vec![("P", 3, places), ("N", 3, up)]);
+    let mut scene = Scene::new();
+    node(
+        &mut scene,
+        "ball",
+        "mask_region",
+        [
+            ("shape", "ball".into()),
+            ("radius", 0.3.into()),
+            ("center", [0.0; 3].into()),
+            ("falloff", 0.0.into()),
+        ],
+    );
+    node(&mut scene, "red", "paint_fill", [("albedo", [0.9, 0.1, 0.1].into())]);
+    let warp = [("filter", "warp".into()), ("push", 0.3.into()), ("scale", 0.3.into())];
+    node(&mut scene, "warp", "paint_filter", warp.clone());
+    wire(&mut scene, "ball.mask", "red.mask");
+    wire(&mut scene, "red.layers", "warp.layers");
+    // in a folder there is nothing that only bends, so Auto is Normal
+    let auto = [("blend", "normal".into()), ("blends", r#"{"albedo": "auto"}"#.into())];
+    node(&mut scene, "through", "paint_folder", []);
+    node(&mut scene, "apart", "paint_folder", auto);
+    ["through", "apart"]
+        .iter()
+        .for_each(|folder| wire(&mut scene, "warp.layers", &format!("{folder}.inside")));
+    let results = ground.works.work(&scene, ["red", "through", "apart"]);
+    let color = |of| ground.painted(&results, of, &plain(), "albedo").unwrap();
+    assert!(apart(&color("through"), &color("apart")) < 1e-5);
+    assert!(apart(&color("through"), &color("red")) > 0.1, "it moves nothing");
+
+    // each one makes it twice as long
+    for i in 0..20 {
+        let of = [&warp[..], &[("strength", 0.9.into())]].concat();
+        scene.set_node(&format!("m{i}"), Node::new("mask_filter", set(&of), [0.0; 2]));
+        let before = if i == 0 { "ball".into() } else { format!("m{}", i - 1) };
+        wire(&mut scene, &format!("{before}.mask"), &format!("m{i}.mask"));
+    }
+    let results = ground.works.work(&scene, ["m5", "m19"]);
+    given(&results, "m5");
+    assert!(format!("{:?}", results.all[&want("m19")].wrong).contains("Waits"));
+}
+
+/// What can't be made yet and is switched off is in nobody's way, and a shape goes on without paint that can't be made.
+#[test]
+fn a_shape_goes_on_without_its_paint() {
+    let ground = one_place();
+    let mut scene = Scene::new();
+    node(&mut scene, "ball", "field_sphere", []);
+    node(&mut scene, "off", "paint_filter", [("enabled", false.into())]);
+    node(&mut scene, "blur", "paint_filter", []);
+    node(&mut scene, "painted", "field_paint", []);
+    wire(&mut scene, "ball.field", "painted.field");
+    wire(&mut scene, "blur.layers", "painted.layers");
+    let results = ground.works.work(&scene, ["off", "blur", "painted"]);
+    given(&results, "off");
+    assert!(results.all[&want("blur")].wrong.is_some());
+    let Data::Field(shape) = given(&results, "painted") else {
+        panic!()
+    };
+    assert!(shape.partly);
 }

@@ -107,11 +107,19 @@ pub(super) const BLEND: NodeCode = quick("tex_blend", |call| {
     let much = b.covers.as_ref().map_or(much.clone(), |covers| &much * covers);
     let mode = named(call.word("mode"));
     let both = |a: &Formula, b: &Formula| blend(mode, a, b, &much);
+    // where the first has a hole, the second one is as it is, and no color hides in there
+    let seen = |x: &Formula, y: &Formula| {
+        let Some(there) = &a.covers else { return both(x, y) };
+        let whole = blend(mode, x, y, &1.0.into())?;
+        let (alone, blended, left) = (&much * (1.0 - there), &much * there, there * (1.0 - &much));
+        let all = &much + &left;
+        Ok(color((y * alone + whole * blended + x * left) / all))
+    };
     let way = |a, b| Ok::<_, anyhow::Error>(ground::vector(both(a, b)?).unit());
     Texture {
-        color: both(&a.color, &b.color)?,
-        glow: both(&a.glow, &b.glow)?,
-        number: both(&a.number, &b.number)?.named(ValueKind::Vector),
+        color: seen(&a.color, &b.color)?,
+        glow: seen(&a.glow, &b.glow)?,
+        number: seen(&a.number, &b.number)?.named(ValueKind::Vector),
         normal: way(&a.normal, &b.normal)?,
         tangent: way(&a.tangent, &b.tangent)?,
         // the second one shows where the first has nothing
@@ -274,7 +282,8 @@ pub(super) const MATH: NodeCode = quick("tex_math", |call| {
         "power" => each([a, b], |[a, b]| {
             let b = b.max(-32.0).min(32.0);
             let zero = b.is(Compare::Equal, 0.0).choose(&1.0.into(), &0.0.into());
-            a.is(Compare::Greater, 0.0).choose(&a.with(MathTwo::Power, &b), &zero)
+            a.is(Compare::Greater, 0.0)
+                .choose(&a.with(MathTwo::Power, &b).min(1e9), &zero)
         }),
         "absolute" => a.abs(),
         "step" => each([a, b], |[a, b]| a.is(Compare::GreaterEqual, b).named(ValueKind::Number)),

@@ -178,13 +178,30 @@ impl Layers {
                     }
                 }
                 Does::Warp(channels, by) => {
-                    let below: Vec<Formula> = channels.iter().map(|c| now[*c].value.clone()).collect();
-                    for (channel, made) in channels.iter().zip(ground::moved(&below, by)) {
-                        now[*channel].filtered(*channel, made, &much(*channel));
+                    // what there is moves with how much of it is there
+                    let below = channels.iter().map(|c| &now[*c]);
+                    let below = below.flat_map(|seen| [seen.value.clone(), seen.covers.clone().unwrap_or(1.0.into())]);
+                    let moved = ground::moved(&below.collect::<Vec<_>>(), by);
+                    for (channel, there) in channels.iter().zip(moved.as_chunks::<2>().0) {
+                        let made = Seen {
+                            value: held(*channel, there[0].clone()),
+                            covers: now[*channel].covers.as_ref().map(|_| there[1].clone()),
+                            changed: true,
+                        };
+                        now[*channel].toward(*channel, &made, &much(*channel));
                     }
                 }
             }
         }
+    }
+
+    /// Whether something in it reads what is below at another place, for which that is there a second time.
+    fn warps(&self) -> bool {
+        self.0.iter().any(|layer| match &layer.does {
+            Does::Warp(..) => true,
+            Does::Through(inside) | Does::Apart(inside, _) => inside.warps(),
+            Does::Fill(_) | Does::Filter(_) => false,
+        })
     }
 
     pub(super) fn formulas(&self) -> Vec<&Formula> {
@@ -321,7 +338,7 @@ pub(super) const FOLDER: NodeCode = quick("paint_folder", |call| {
         call,
         match way {
             "pass through" => Does::Through(inside),
-            _ => Does::Apart(inside, ways),
+            _ => Does::Apart(inside, ways.map(|way| if way == "auto" { "normal" } else { way })),
         },
     )
 });
@@ -342,6 +359,7 @@ pub(super) const FILTER: NodeCode = quick("paint_filter", |call| {
         "levels" => Does::Filter(chosen.map(|c| (c, levels(call, &below(c)))).collect()),
         "hue" => Does::Filter(chosen.filter(is_color).map(|c| (c, turned(call, &below(c)))).collect()),
         "warp" => Does::Warp(chosen.collect(), masks::push(call)),
+        _ if !shows(call) => Does::Filter(vec![]),
         other => return masks::no_neighbors(other),
     };
     on_top(call, does)
@@ -396,11 +414,15 @@ fn wired_layers(call: &Call, input: &str) -> Layers {
     found.unwrap_or_default()
 }
 
+fn shows(call: &Call) -> bool {
+    call.on("enabled") && call.number("opacity") > 0.0
+}
+
 /// This layer over those that come in.
 fn on_top(call: &Call, does: Does) -> Result<Vec<Data>> {
     let mut all = wired_layers(call, "layers");
-    let opacity = call.number("opacity");
-    if call.on("enabled") && opacity > 0.0 {
+    if shows(call) {
+        let opacity = call.number("opacity");
         let mask = masks::before(call);
         let layer = Layer {
             much: mask.map_or_else(|| opacity.into(), |mask| mask * opacity),
@@ -410,5 +432,10 @@ fn on_top(call: &Call, does: Does) -> Result<Vec<Data>> {
         all.0.push(layer);
     }
     all.formulas().into_iter().try_for_each(Formula::check)?;
+    if all.warps() {
+        let any = CHANNELS.map(|channel| Formula::attribute(channel, ValueKind::Vector, [0.0; 3]));
+        let made: Vec<Formula> = all.over(&any).into_iter().flatten().collect();
+        masks::short_enough(&made)?;
+    }
     Ok(vec![Data::Layers(all.into())])
 }

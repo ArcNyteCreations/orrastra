@@ -2,7 +2,7 @@
 //! Where a layer of paint shows: one number from 0 to 1. A mask is put together with the one before it, and some go by a rule: wear on
 //! edges, dirt in corners, dust on top, drips down the sides.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use orrastra_geometry::vector::{cross, unit};
 use orrastra_geometry::{Compare, Formula, Math, RowMath, ValueKind};
 
@@ -216,7 +216,18 @@ fn filter(call: &Call) -> Result<Vec<Data>> {
     let made = if call.on("invert") { 1.0 - made } else { made };
     let made = mixed(&v, &made, &call.number("strength").into());
     made.check()?;
+    short_enough(std::slice::from_ref(&made))?;
     Ok(vec![Data::Value(made)])
+}
+
+/// Each Warp reads what is before it once more, so a few in a row are twice as long each time.
+pub(super) fn short_enough(all: &[Formula]) -> Result<()> {
+    const MOST: usize = 100_000;
+    ensure!(
+        Formula::long(all) <= MOST,
+        "Too many Warps lie over each other to be worked out. Take one out"
+    );
+    Ok(())
 }
 
 /// How far the filter Warp pushes along the surface, by chance.
