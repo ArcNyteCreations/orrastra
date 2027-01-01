@@ -51,7 +51,7 @@ fn main() -> ExitCode {
         }
     }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 10] = [
+    let all: [Test; 11] = [
         ("cuts_and_takes", cameras),
         ("a_region_and_more_around", region),
         ("large_geometry_and_a_time_limit", large),
@@ -62,6 +62,7 @@ fn main() -> ExitCode {
         ("a_simulation_is_waited_for", simulated),
         ("an_animation_is_steady_however_it_is_made", steady),
         ("its_grain_goes_and_stays_in_the_file", grain),
+        ("what_moves_blurs", blurs),
     ];
     // the programs for the card are made once: on a processor that takes longer than all the rest
     let programs = tempfile::tempdir().unwrap();
@@ -119,6 +120,15 @@ fn finals(home: &Path) -> Finals {
 fn ask(home: &Path, id: &str, scene: &Scene, frames: &[i64], output: &str, every: f64) -> Finals {
     let finals = finals(home);
     let one = Final {
+        every,
+        ..asked(home, id, frames, output)
+    };
+    finals.add(&one, scene).unwrap();
+    finals
+}
+
+fn asked(home: &Path, id: &str, frames: &[i64], output: &str) -> Final {
+    Final {
         id: id.into(),
         title: "test".into(),
         home: None,
@@ -134,10 +144,8 @@ fn ask(home: &Path, id: &str, scene: &Scene, frames: &[i64], output: &str, every
         limits: [1 << 30, 1 << 30],
         servers: Arc::new([]),
         scripts: ["Up".into()].into(),
-        every,
-    };
-    finals.add(&one, scene).unwrap();
-    finals
+        every: 0.0,
+    }
 }
 
 fn start(finals: &Finals) -> Child {
@@ -590,6 +598,152 @@ fn steady(home: &Path) {
     let log = fs::read_to_string(finals.log_file("killed")).unwrap();
     assert!(log.contains("goes on after"), "{log}");
     same("killed");
+}
+
+/// A ball that goes along, a bar that turns, a lamp that swings and a camera that is carried past them, while the shutter is open: as many pictures
+/// of a slowed down scene, each of one moment, added up. A ball that jumps at the frame leaves nothing behind.
+fn blurs(home: &Path) {
+    const MANY: i64 = 16;
+    let object = |scene: &mut Scene, id: &str, node: Option<&str>, place: [f64; 3], moves: &[(&str, String)]| {
+        let mut object = Object::new(id, node);
+        object.set("location", place.into());
+        let moves = moves.iter().map(|(what, how)| ((*what).into(), (&**how).into()));
+        object.set("expr", Value::Map(moves.collect()));
+        scene.set_object(&Name::from(id), object);
+    };
+    let render = |id: &str, frames: &[i64], [time, jumps]: [&str; 2], settings: &[(&str, Value)]| {
+        let (size, output) = ([("width", 64.into()), ("height", 36.into())], format!("{id}_####.exr"));
+        let all = [
+            &size[..],
+            &[("denoise", false.into()), ("metadata", false.into())],
+            settings,
+        ]
+        .concat();
+        let mut scene = Scene::new();
+        all.iter().for_each(|(id, value)| scene.set_render(id, value.clone()));
+        let map = |all: &[(&str, Value)]| -> Map { all.iter().map(|(n, v)| ((*n).into(), v.clone())).collect() };
+        for (id, kind, settings) in [
+            ("ball", "field_sphere", map(&[("radius", 0.4.into())])),
+            ("bar", "field_box", map(&[("size", [1.6, 0.3, 0.2].into())])),
+            ("floor", "field_box", map(&[("size", [6.0, 6.0, 0.1].into())])),
+            ("plate", "field_box", map(&[("size", [1.8, 0.2, 1.0].into())])),
+            ("drill", "field_sphere", map(&[("radius", 0.35.into())])),
+            ("at", "field_transform", map(&[])),
+            ("cut", "field_boolean", map(&[("mode", "subtract".into())])),
+            ("rod", "field_box", map(&[("size", [1.6, 0.2, 0.2].into())])),
+            ("bent", "field_simple_deform", map(&[("mode", "bend".into())])),
+            (
+                "lamp",
+                "light",
+                map(&[("kind", "point".into()), ("power", 300.into()), ("radius", 0.05.into())]),
+            ),
+            (
+                "body",
+                "camera_body",
+                map(&[
+                    ("position", [0.0, -5.0, 3.0].into()),
+                    ("target", [0.0, 0.0, 0.3].into()),
+                ]),
+            ),
+        ] {
+            scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
+        }
+        // the nodes of these change their shape: a cut that runs through a plate, and a rod that bends
+        for (from, to, socket) in [
+            ("drill", "at", "field"),
+            ("plate", "cut", "a"),
+            ("at", "cut", "b"),
+            ("rod", "bent", "field"),
+        ] {
+            scene.add_wire(Wire::new(from, "field", to, socket));
+        }
+        for (id, setting, how) in [
+            ("at", "translate.x", format!("{time} * 1.4")),
+            ("bent", "angle", format!("{time} * 200")),
+        ] {
+            let mut node = Node::clone(scene.nodes().get(id).unwrap());
+            node.set_all(
+                "expr",
+                Value::Map([(setting.into(), (&*how).into())].into_iter().collect()),
+            );
+            scene.set_node(id, node);
+        }
+        object(&mut scene, "plate", Some("cut"), [1.1, 0.4, 0.6], &[]);
+        object(&mut scene, "rod", Some("bent"), [-1.4, 1.2, 1.4], &[]);
+        scene.set_node("camera", Node::new("camera_output", Map::default(), [0.0; 2]));
+        scene.add_wire(Wire::new("body", "camera", "camera", "camera"));
+        object(
+            &mut scene,
+            "ball",
+            Some("ball"),
+            [0.0, 1.0, 0.5],
+            &[("location.x", format!("{time} * 1.2"))],
+        );
+        object(
+            &mut scene,
+            "bar",
+            Some("bar"),
+            [-1.0, -0.6, 0.5],
+            &[("rotation.z", format!("{time} * 160"))],
+        );
+        object(&mut scene, "floor", Some("floor"), [0.0, 0.0, -0.05], &[]);
+        object(
+            &mut scene,
+            "lamp",
+            Some("lamp"),
+            [0.0, -1.0, 2.5],
+            &[("location.x", format!("{time} * 1.5"))],
+        );
+        object(
+            &mut scene,
+            "camera",
+            Some("camera"),
+            [0.0; 3],
+            &[("location.z", format!("{time} * 0.5"))],
+        );
+        object(
+            &mut scene,
+            "jumper",
+            Some("ball"),
+            [0.0, -1.2, 0.5],
+            &[("location.x", format!("4 * ({jumps}) - 2.6"))],
+        );
+        let finals = finals(home);
+        let one = Final {
+            eye: None,
+            camera: Some("camera".into()),
+            ..asked(home, id, frames, &output)
+        };
+        finals.add(&one, &scene).unwrap();
+        start(&finals).wait().unwrap();
+        wait(&finals, id);
+        let picture = |frame: &i64| lights(&home.join(format!("{id}_{frame:04}.exr")), "");
+        frames.iter().map(picture).collect::<Vec<_>>()
+    };
+    let samples = |many: i64| ("spp", many.into());
+    let open = [samples(128), ("motion_blur", true.into()), ("shutter", 0.8.into())];
+    let blurred = render("blurred", &[2], ["(F - 2)", "F >= 2"], &open).remove(0);
+    let frames: Vec<i64> = (1..=MANY).collect();
+    let slow = format!("((F - {MANY} / 2 - 0.5) * 0.8 / {MANY})");
+    let single = render(
+        "single",
+        &frames,
+        [&slow, "1"],
+        &[samples(16), ("animate_seed", true.into())],
+    );
+    let mean: Vec<[f32; 3]> = (0..blurred.len())
+        .map(|i| std::array::from_fn(|k| single.iter().map(|p| p[i][k]).sum::<f32>() / MANY as f32))
+        .collect();
+    let of = |light: &[[f32; 3]]| orrastra_render::judge::Picture::new([64, 36], light.to_vec()).unwrap();
+    let off = |light: &[[f32; 3]]| {
+        orrastra_render::judge::flip(&of(&mean), &of(light))
+            .unwrap()
+            .score()
+            .mean
+    };
+    let (now, sharp) = (off(&blurred), off(&single[MANY as usize / 2]));
+    println!("{now} off, a sharp picture {sharp}");
+    assert!(now < 0.2 * sharp, "{now} {sharp} {}", told(home));
 }
 
 /// Renders one scene as a view sees it, with other settings each time.

@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use orrastra_field::outline::straight_line;
 use orrastra_field::{
     Bend, Change, Contour, Gauge, Material, Operation, Probe, Seam, SeamKind, Shape, ShapeKind, Spot, add, cross, dot,
     long, scale, sub, unit,
@@ -583,7 +584,7 @@ impl Build<'_> {
             let (sin, cos) = libm::sincos(f64::from(k) * std::f64::consts::FRAC_PI_3);
             [far * cos, far * sin]
         };
-        let outline = Contour::Drawn((0..6).map(corner).collect());
+        let outline = Contour::Drawn(straight_line((0..6).map(corner)));
         self.shape(ShapeKind::Pulled(orrastra_field::Pulled {
             at: [0.0, 0.0, up],
             ..straight(outline, [0.0; 2], 0.5 * tall, Bend::default())

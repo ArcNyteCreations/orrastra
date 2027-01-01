@@ -110,11 +110,12 @@ public float sane(float x, float low, float high) { return (asuint(x) & 0x7fffff
 float known(Here h, uint which)
 {
     Object* o = h.object;
+    float4 own = { 0.0, 0.0, 0.0, 1.0 };
     if (which >= COLUMNS) return column(h, (which - COLUMNS) >> 2)[which & 3];
     float3 a;
     switch (which >> 2)
     {
-    case 0: a = float3(dot(o.rows[0], float4(own_of(h), 1.0)), dot(o.rows[1], float4(own_of(h), 1.0)), dot(o.rows[2], float4(own_of(h), 1.0))); break;
+    case 0: own.xyz = own_of(h); a = float3(dot(row_of(h, 0), own), dot(row_of(h, 1), own), dot(row_of(h, 2), own)); break;
     case 1: a = h.faces; break;
     case 2: a = h.back; break;
     case 3: a = h.place; break;
@@ -126,13 +127,13 @@ float known(Here h, uint which)
     case 7: a = float3(h.bounce + (h.shadow ? 1 : 0), h.history & PASSES, (h.history / DIFFUSE_ONE) & 63); break;
     case 8: a = float3((h.history / GLOSSY_ONE) & 63, (h.history / THROUGH_ONE) & 63, 0.0); break;
     case 9: a = own_of(h); break;
-    case 10: a = float3(o.rows[0].w, o.rows[1].w, o.rows[2].w); break;
+    case 10: a = float3(row_of(h, 0).w, row_of(h, 1).w, row_of(h, 2).w); break;
     case 11: a = o.low; break;
     case 12: a = o.size; break;
     case 13: a = o.color.xyz; break;
     case 14: a = float3(o.color.w, o.index, o.random); break;
-    case 15: case 16: case 17: a = o.back[(which >> 2) - 15].xyz; break;
-    case 18: case 19: case 20: a = o.rows[(which >> 2) - 18].xyz; break;
+    case 15: case 16: case 17: a = back_of(h, (which >> 2) - 15).xyz; break;
+    case 18: case 19: case 20: a = row_of(h, (which >> 2) - 18).xyz; break;
     case 26: case 27: case 28:
         a = scene_there == nullptr ? 0.0 : (which >> 2) == 26 ? scene_there.lights.sun : (which >> 2) == 27 ? scene_there.lights.sunlight : float3(any(scene_there.lights.sunlight > 0.0) ? 1.0 : 0.0);
         break;
@@ -160,23 +161,39 @@ float3 column(Here h, uint which)
     return (x * sum.x + y * sum.y + z * sum.z) / dot(t.back[0], x);
 }
 
+// The rows of its object to the world, and back from there, at the moment of the ray.
+float4 row_of(Here h, uint i)
+{
+    if (!THERE_ARE_MOVES || h.object.moves == 0) return h.object.rows[i];
+    float4 row = placing_at(scene_there.shapes.ways, h.object.moves, h.time).rows[i];
+    // those of an object count from the middle as its things' do, and what is told of it from the world's
+    return { row.xyz, row.w + h.object.middle[i] };
+}
+float4 back_of(Here h, uint i)
+{
+    if (!THERE_ARE_MOVES || h.object.moves == 0) return h.object.back[i];
+    Placing p = placing_at(scene_there.shapes.ways, h.object.moves, h.time);
+    float3 row = back_from(p).rows[i];
+    return { row, -dot(row, float3(p.rows[0].w, p.rows[1].w, p.rows[2].w)) };
+}
+
 float3 own_of(Here h)
 {
     float4 at = float4(h.at, 1.0);
-    return { dot(h.object.back[0], at), dot(h.object.back[1], at), dot(h.object.back[2], at) };
+    return { dot(back_of(h, 0), at), dot(back_of(h, 1), at), dot(back_of(h, 2), at) };
 }
 
 float3 by_camera(Here h, uint which)
 {
-    View* c = seen_by;
-    if (c == nullptr) return 0.0;
+    if (seen_by == nullptr) return 0.0;
+    OneView c = seen_at(h.time);
     switch (which)
     {
     case 0: return c.right;
     case 1: return c.up;
     case 2: return -c.back;
     case 3: { float3 to = h.at - c.at; return { dot(to, c.right), dot(to, c.up), -dot(to, c.back) }; }
-    default: { float2 p = (on_picture(*c, h.at).xy + float2(c.begin)) / float2(c.whole); return { p.x, 1.0 - p.y, 0.0 }; }
+    default: { float2 p = (on_picture(all_of(c), h.at).xy + float2(c.begin)) / float2(c.whole); return { p.x, 1.0 - p.y, 0.0 }; }
     }
 }
 

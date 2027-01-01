@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_field::{Handle, HandleKind, Net, NetMaker, Reached, Shape, Tree, Twin};
+use orrastra_field::{FaceOutline, Handle, HandleKind, Net, NetMaker, Reached, Shape, Tree, Twin};
 use orrastra_jobs::Job;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Matrix, Name, V3, Value, minus};
@@ -352,6 +352,21 @@ impl Among {
             let all = (0..many as u32).map(move |i| Item { body, kind, i });
             all.filter(|i| self.shows(i))
         })
+    }
+
+    /// The line around the face picked last and around its holes, in meters of the world.
+    pub(crate) fn outline(&self) -> Result<FaceOutline> {
+        let face = self.picked.iter().rev().find(|i| i.kind == HandleKind::Face);
+        let face = *face.ok_or_else(|| anyhow!("Pick a face first"))?;
+        let place = &self.bodies[face.body].place;
+        let net = self.net(face);
+        ensure!(
+            net.faces[face.i as usize].flat,
+            "This face is round. Only flat faces have an outline to cut with"
+        );
+        net.outline(face.i, 1e-6, |p| place.point(p))
+            .filter(|o| !o.lines.is_empty())
+            .ok_or_else(|| anyhow!("The line around this face is not closed, so there is nothing to cut with"))
     }
 
     /// What a rule begins at: the part it was given, or the active one.

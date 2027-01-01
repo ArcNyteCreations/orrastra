@@ -6,8 +6,8 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use orrastra_field::{
-    Bend, Change, Contour, Edge, Ends, Join, Operation, Outline, Place, Point, Profile, Pulled, Recipe, Seam, SeamKind,
-    Shape, ShapeKind, Solid, Spot, Step, Sweep,
+    Bend, Change, Contour, Edge, Ends, Join, Lean, Operation, Outline, Place, Point, Profile, Pulled, Recipe, Seam,
+    SeamKind, Shape, ShapeKind, Solid, Spot, Step, Sweep,
 };
 
 use crate::body::{Round, RoundKind};
@@ -233,6 +233,9 @@ impl Making {
     }
 
     fn pulled(&mut self, pulled: &Pulled, spot: &Spot) -> Option<(What, [f64; 3])> {
+        if pulled.lean != Lean::default() {
+            return None;
+        }
         let there = spot.then(&pulled.spot());
         let mm = |x: f64| (x * there.size * MM) as f32;
         let edge = |bend: Bend| Edge {
@@ -247,7 +250,7 @@ impl Making {
             Contour::Drawn(points) => {
                 let first = self.points.len() as u32;
                 self.points
-                    .extend(points.iter().map(|[x, y]| [mm(*x), mm(*y), 0.0, 0.0]));
+                    .extend(points.iter().map(|[x, y, bend]| [mm(*x), mm(*y), 0.0, *bend as f32]));
                 Outline::Drawn {
                     first,
                     many: points.len() as u32,

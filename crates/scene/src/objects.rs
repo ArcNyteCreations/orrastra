@@ -583,6 +583,12 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
                     true,
                 ),
                 switch("render", "In Renders", "Seen in final renders", true),
+                switch(
+                    "motion_blur",
+                    "Motion Blur",
+                    "Off: renders with Motion Blur show it sharp, as it is at the frame",
+                    true,
+                ),
                 switch("selectable", "Selectable", "Can be picked in the 3D view", true),
                 one(
                     "shown_as",

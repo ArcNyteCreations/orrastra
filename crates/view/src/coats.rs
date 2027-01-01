@@ -2,6 +2,7 @@
 //! What brush strokes left on the shapes they were painted on, kept from one picture to the next: one more stroke is laid on what there
 //! was, and one that is taken back is soon gone.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -133,17 +134,21 @@ impl Coats {
         let all_known = || self.all.iter().chain(&old.all);
         let known = || all_known().filter(|one| one.on.key() == on.key());
         let same = known().find(|one| one.strokes.is(strokes)).cloned();
+        let mut begun = None;
         let mut laid = match same {
             Some(laid) => laid,
             None => {
                 let ground = known().next().map(|one| one.ground.clone());
                 let ground = ground.map_or_else(|| Surface::new(on, bench).map(Arc::new), Ok)?;
                 let job = &bench.job;
-                let shared = |one: &&Laid| {
-                    let both = one.strokes.all().iter().zip(strokes.all());
-                    both.filter(|(a, b)| Arc::ptr_eq(a, b)).count()
-                };
-                let nearest = known().max_by_key(shared).filter(|one| shared(one) > 0);
+                let shared = |one: &&Laid| one.strokes.shared(strokes);
+                // what it has beyond those would have to go first
+                let near = |one: &&Laid| (shared(one), Reverse(one.strokes.all().len()));
+                let nearest = known().max_by_key(near).filter(|one| shared(one) > 0);
+                // all pictures of a stroke that is being drawn are laid on the one before it
+                if let Some(one) = nearest.filter(|one| shared(one) == one.strokes.all().len()) {
+                    begun = Some(one.clone());
+                }
                 // or the same strokes on the shape as it was before a cut was made or dragged
                 let nearest = nearest.map(|one| (one, None)).or_else(|| {
                     let Source::Shape(new) = on else { return None };
@@ -154,9 +159,15 @@ impl Coats {
                     before.min_by(|a, b| a.1.map_or(0.0, long).total_cmp(&b.1.map_or(0.0, long)))
                 });
                 let (all, hung) = lying(on, strokes, nearest.map(|(one, _)| one));
-                let gathered = match nearest {
-                    Some((one, moved)) => one.gathered.with(job, &ground, &all, moved)?,
-                    None => Gathered::new(job, &ground, &all)?,
+                // and what such a picture had of it stays too
+                let last = known().find(|one| {
+                    let many = one.strokes.all().len();
+                    begun.is_some() && many == strokes.all().len() && shared(one) + 1 == many
+                });
+                let gathered = match (nearest, last) {
+                    (Some((one, None)), Some(last)) => one.gathered.grown(job, &ground, &all, &last.gathered)?,
+                    (Some((one, moved)), _) => one.gathered.with(job, &ground, &all, moved)?,
+                    (None, _) => Gathered::new(job, &ground, &all)?,
                 };
                 Laid {
                     on: on.clone(),
@@ -173,6 +184,11 @@ impl Coats {
         self.all
             .retain(|one| one.on.key() != on.key() || !one.strokes.is(strokes));
         self.all.insert(0, laid);
+        if let Some(begun) = begun {
+            self.all
+                .retain(|one| one.on.key() != on.key() || !one.strokes.is(&begun.strokes));
+            self.all.insert(1, begun);
+        }
         Ok(coat)
     }
 
@@ -180,7 +196,12 @@ impl Coats {
     pub fn remember(&mut self, old: &Coats) {
         for one in &old.all {
             let here = self.all.iter().filter(|now| now.on.key() == one.on.key());
-            let (many, known) = here.fold((0, false), |(n, k), now| (n + 1, k || now.strokes.is(&one.strokes)));
+            let (many, known) = here.fold((0, false), |(n, k), now| {
+                // or it was this one with a stroke, a path or a brush that is being changed
+                let (all, was) = (now.strokes.all().len(), one.strokes.all().len());
+                let grew = all == was && now.strokes.shared(&one.strokes) + 1 == all;
+                (n + 1, k || grew || now.strokes.is(&one.strokes))
+            });
             if (1..KEPT).contains(&many) && !known {
                 self.all.push(Laid {
                     coat: None,

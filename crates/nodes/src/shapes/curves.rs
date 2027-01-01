@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::nurbs::{MOST_ORDER, check_knots, curve_at, end_knots};
+use orrastra_field::outline::straight_line;
 use orrastra_field::{Bend, Change, Contour, Profile, ShapeKind, Spot, Stop, Sweep, turned};
 use orrastra_geometry::Geometry;
 use orrastra_scene::Value;
@@ -293,7 +294,7 @@ pub(super) fn profile(call: &Call) -> Result<Vec<Data>> {
         (ShapeKind::Revolved(points), [to(a), cross(to(b), to(a)), to(b)])
     } else {
         let mut solid = straight(
-            Contour::Drawn(points),
+            Contour::Drawn(straight_line(points)),
             [0.0; 2],
             call.number("depth") / 2.0,
             Bend::default(),

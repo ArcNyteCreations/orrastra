@@ -200,6 +200,16 @@ void finish(uint2 id : SV_DispatchThreadID)
         float3 side = across > up ? near[0].rgb + near[2].rgb : near[1].rgb + near[3].rgb;
         color = lerp(color, 0.5 * side, 0.4);
     }
+    Seen s = shown(v, at.y * uint(v.size.x) + at.x);
+    if (v.blurs > 0.0 && s.id != NONE)
+    {
+        // what the lens blurs by less than a pixel is sharp
+        Ray r = ray(v, float2(at) + 0.5 + v.shift);
+        float3 p = r.from + r.way * s.far;
+        float ahead = -dot(p, v.back) - (v.flat_ != 0 ? v.before : 0.0), sharp = v.focus + dot(v.lean, float2(dot(p, v.right), dot(p, v.up)));
+        float pixels = v.blurs * abs(1.0 - ahead / sharp) / (v.flat_ != 0 ? 1.0 : max(ahead, 1.0e-6));
+        color = lerp(color, float3(0.1, 0.95, 0.8), 0.55 * (1.0 - smoothstep(0.7, 1.3, pixels)));
+    }
     float around = 0.0;
     float3 amber = float3(0xff, 0xb2, 0x3e) / 255.0;
     if (here.a > 0.6)

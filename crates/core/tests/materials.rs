@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State};
 use orrastra_scene::{Material, Name, Value};
+use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
     "nodes": {"n1": {"type": "field_box"}, "n2": {"type": "field_box"}, "n3": {"type": "field_box"}}, "links": [],
@@ -447,6 +448,59 @@ fn strokes_stay_with_their_object() {
     let boxes = Value::read("[[[[0, 0, 1, 2, 2, 2, 0, 0, 0]]]]").unwrap();
     bench.run("separate_boxes", [("objects", names(&["a"])), ("pieces", boxes)]);
     assert_eq!(told(&bench, &["b"]), [(first.clone(), true), (first, true)], "a piece");
+}
+
+/// A stroke goes into the topmost layer while that is of strokes and can be seen, else into a new one over it; into a picked one wherever that is.
+#[test]
+fn a_stroke_finds_its_layer() {
+    let bench = Bench::new();
+    let paint = || {
+        let point = Point {
+            at: [0.0, 0.0, 0.5],
+            out: [0.0, 0.0, 1.0],
+            radius: 0.1,
+            apart: 0.02,
+            pressure: 1.0,
+            tilt: [0.0; 2],
+            turn: 0.0,
+            time: 0.0,
+        };
+        let stroke = Stroke {
+            points: vec![point],
+            ..Stroke::new(Brush::default())
+        };
+        let text = Value::Map(stroke.write()).write_short();
+        bench.run(
+            "paint_stroke",
+            [("object", "a".into()), ("stroke", text.as_str().into())],
+        );
+        let now = bench.0.now();
+        now.scene.objects().get("a").unwrap().paint().unwrap().clone()
+    };
+    let many = |layer: &str| {
+        let now = bench.0.now();
+        let strokes = now.scene.nodes().get(layer).unwrap().setting("strokes").cloned();
+        strokes
+            .as_ref()
+            .and_then(Value::map)
+            .map_or(0, |all| all.iter().count())
+    };
+    let set = |node: &str, param: &str, value: Value| {
+        bench.run(
+            "set_node_param",
+            [("node", node.into()), ("param", param.into()), ("value", value)],
+        );
+    };
+    let first = paint();
+    assert_eq!((paint(), many(&first)), (first.clone(), 2));
+    set(&first, "opacity", 0.0.into());
+    let second = paint();
+    assert_ne!(second, first);
+    assert_eq!((many(&first), many(&second)), (2, 1));
+    // picked, it is meant, once it shows again
+    set(&first, "opacity", 0.5.into());
+    bench.run("select_nodes", [("nodes", names(&[&first]))]);
+    assert_eq!((paint(), many(&first), many(&second)), (second, 3, 1));
 }
 
 /// Layers are moved among each other, into a folder and out of it, copied with their masks, and deleted without the others.

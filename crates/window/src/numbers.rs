@@ -160,7 +160,7 @@ impl Inside {
         if picked.is_empty() || picked.len() > MOST {
             return vec![];
         }
-        if !self.look.plays && !self.hand_works(ui) && !self.is_sculpting(ui) {
+        if !self.look.plays && !self.hand_works(ui) && !self.is_brushing(ui) {
             let (time, number) = (self.time(), self.results_number());
             let version = (self.now.version, number, version_of((time.frame.to_bits(), picked)));
             let (engine, nets, state) = (self.desk.engine().clone(), self.desk.nets().clone(), self.now.clone());

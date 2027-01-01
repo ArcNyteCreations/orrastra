@@ -50,6 +50,8 @@ public struct Look
     public Shapes* shapes; public uint2* faces;  // for lines along edges: which triangle of which thing a pixel sees. NONE: none of a mesh
     public float wires; public uint wires_wide;  // how much these lines cover, and how many pixels wide they are
     public uint2* deep;                          // for `WORLD`: how much lies higher and lower around a pixel, and how far it is
+    public float focus, blurs;                   // where a lens is sharp, and by how many pixels it blurs what is a meter from the eye
+    public float2 lean;                          // when its focus is there. 0: nothing is marked. `lean`: as in camera.slang
 };
 
 public uint tint(Look* v, uint id) { return id < v.tints_many ? v.tints[id] : 0x009f9e9e; }

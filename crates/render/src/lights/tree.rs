@@ -104,6 +104,14 @@ impl Shine {
         both
     }
 
+    /// One that is here now and there later.
+    pub fn or_later(&self, later: &Shine) -> Shine {
+        Shine {
+            strong: self.strong.max(later.strong),
+            ..self.and(later)
+        }
+    }
+
     /// How much the light in it spreads over ways: the measure of its two cones.
     fn ways(&self) -> f64 {
         let (o, all) = (self.faces, (self.faces + self.shines).min(PI));
