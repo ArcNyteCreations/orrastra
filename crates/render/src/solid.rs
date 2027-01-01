@@ -2,14 +2,14 @@
 //! Plain views: what each pixel sees first, and how that looks by the light of a studio. No material is asked and no light followed, so all
 //! pixels of a 4K picture are there in time for a hand that moves something.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::camera::{Projection, View};
-use crate::paths::{ShapesOnCard, SubjectOnCard};
+use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
 use crate::programs::side_by_side;
@@ -88,7 +88,7 @@ struct Told {
     size: [u32; 2],
     shift: [f32; 2],
     rows: u32,
-    own_walk: u32,
+    again: u32,
     look: u64,
 }
 
@@ -215,7 +215,6 @@ pub(crate) struct Aim<'a> {
     pub shift: [f32; 2],
     pub wires: Wires,
     /// See [`crate::Limits`].
-    pub own_walk: bool,
     pub work: f32,
 }
 
@@ -233,7 +232,8 @@ pub(crate) struct Solid {
     begin: Compute,
     see: Compute,
     go_on: Compute,
-    through: Compute,
+    /// Made when one looks through something for the first time.
+    through: OnceLock<Compute>,
     paint: Compute,
     finish: Compute,
     /// Rays that go on, from one to the other and back.
@@ -243,28 +243,28 @@ pub(crate) struct Solid {
 }
 
 impl Solid {
-    pub fn new(card: &Arc<Card>) -> Result<Solid> {
+    /// `own_walk`: see [`crate::Limits`].
+    pub fn new(card: &Arc<Card>, own_walk: bool) -> Result<Solid> {
         let (solid, look) = (orrastra_gpu::code!("solid"), orrastra_gpu::code!("look"));
         let all = [
             (solid, "blocks_begin"),
-            (solid, "see"),
+            (solid, if own_walk { "see_own" } else { "see" }),
             (solid, "go_on"),
-            (solid, "through"),
             (look, "paint"),
             (look, "finish"),
         ];
-        let [begin, see, go_on, through, paint, finish] = side_by_side(card, all)?;
+        let [begin, see, go_on, paint, finish] = side_by_side(card, all)?;
         let list = || Buffer::new(card, HEAD + LEFTS * LEFT, Memory::Card);
         Ok(Solid {
             begin,
             see,
             go_on,
-            through,
+            through: OnceLock::new(),
             paint,
             finish,
             left: [list()?, list()?],
             empty: Buffer::of(card, &[0u32, 1, 1, 0])?,
-            counts: Buffer::new(card, HEAD, Memory::Read)?,
+            counts: Buffer::new(card, 2 * HEAD, Memory::Read)?,
         })
     }
 
@@ -302,7 +302,6 @@ impl Solid {
         pane: &Pane,
         way: Way,
     ) -> Result<()> {
-        let [w, h] = pane.size;
         let view = aim.view.on_card(subject.middle, pane.size);
         let shapes = ShapesOnCard {
             eye: view.at,
@@ -320,13 +319,52 @@ impl Solid {
             begins: pane.begins.address(),
             size: pane.size,
             shift: aim.shift,
-            own_walk: aim.own_walk.into(),
             ..Told::default()
         };
         let (name, program) = match way {
-            Way::Through(_) => ("through", &self.through),
+            Way::Through(_) => ("through", self.through(&pane.card)?),
             _ => ("see", &self.see),
         };
+        let mut again = false;
+        while self.round(
+            turns,
+            load,
+            (on_card, view),
+            aim,
+            pane,
+            &way,
+            (name, program),
+            told,
+            again,
+        )? {
+            again = true;
+        }
+        Ok(())
+    }
+
+    fn through(&self, card: &Arc<Card>) -> Result<&Compute> {
+        if let Some(made) = self.through.get() {
+            return Ok(made);
+        }
+        let made = Compute::new(card, orrastra_gpu::code!("solid"), "through")?;
+        Ok(self.through.get_or_init(|| made))
+    }
+
+    /// Asks for all pixels, or `again` for those that the list of rays that go on had no room for. Gives whether there still are some.
+    #[allow(clippy::too_many_arguments)]
+    fn round(
+        &self,
+        turns: &mut Turns,
+        load: &mut Load,
+        (on_card, view): (SubjectOnCard, ViewOnCard),
+        aim: &Aim,
+        pane: &Pane,
+        way: &Way,
+        (name, program): (&'static str, &Compute),
+        told: Told,
+        again: bool,
+    ) -> Result<bool> {
+        let [w, h] = pane.size;
         // in strips, as nobody knows yet how long this takes
         let (mut rows, mut from) = (128, 0);
         while from < h {
@@ -341,7 +379,8 @@ impl Solid {
                 view: work.put(&[view])?,
                 to: self.left[0].address(),
                 rows: from,
-                look: match &way {
+                again: again.into(),
+                look: match way {
                     Way::Through(look) => work.put(&[*look])?,
                     _ => 0,
                 },
@@ -350,6 +389,8 @@ impl Solid {
             work.part(name);
             if from == 0 && !matches!(way, Way::Through(_)) {
                 work.copy(&self.empty, 0, &self.left[0], 0, HEAD);
+            }
+            if from == 0 && !again && !matches!(way, Way::Through(_)) {
                 let blocks = [w, h].map(|s| s.div_ceil(SIDE).div_ceil(8));
                 work.compute(&self.begin, &told, [blocks[0], blocks[1], 1]);
             }
@@ -358,9 +399,9 @@ impl Solid {
             from += rows;
         }
         if matches!(way, Way::Through(_)) {
-            return Ok(());
+            return Ok(false);
         }
-        let mut now = 0;
+        let (mut now, mut first) = (0, true);
         loop {
             let mut work = begun_beside(turns, load)?;
             let told = Told {
@@ -369,6 +410,10 @@ impl Solid {
                 ..told
             };
             work.part("go on");
+            if first {
+                work.copy(&self.left[0], 0, &self.counts, HEAD, HEAD); // also those there was no room for
+            }
+            first = false;
             for _ in 0..ROUNDS {
                 let [from, to] = [&self.left[now], &self.left[1 - now]];
                 work.copy(&self.empty, 0, to, 0, HEAD);
@@ -383,8 +428,9 @@ impl Solid {
             work.copy(&self.left[now], 0, &self.counts, 0, HEAD);
             work.send()?;
             turns.finish()?;
-            if self.counts.read::<u32>()[3] == 0 {
-                return Ok(());
+            let counts = self.counts.read::<u32>();
+            if counts[3] == 0 {
+                return Ok(u64::from(counts[7]) > LEFTS);
             }
         }
     }

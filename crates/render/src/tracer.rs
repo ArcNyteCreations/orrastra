@@ -424,9 +424,10 @@ pub struct Tracer {
 }
 
 impl Tracer {
-    /// Makes only the programs for [`Tracer::glance`]. The rest comes with [`Tracer::ready`].
+    /// Makes only the programs that get shapes ready. Each of the others comes when it is needed, and the large ones that follow paths with
+    /// [`Tracer::ready`].
     pub fn new(card: &Arc<Card>, limits: Limits) -> Result<Tracer> {
-        Tracer::with(card, limits, Arc::new(First::new(card, limits.own_walk)?), None)
+        Tracer::with(card, limits, Arc::new(First::new(card)?), None)
     }
 
     /// Another one with the same programs, for a picture beside this one's. Which walk it takes comes with the programs.
@@ -687,7 +688,7 @@ impl Tracer {
 
     fn solid(&mut self) -> Result<()> {
         if self.solid.is_none() {
-            self.solid = Some(Solid::new(&self.card)?);
+            self.solid = Some(Solid::new(&self.card, self.limits.own_walk || !self.card.asks_rays())?);
         }
         Ok(())
     }
@@ -734,7 +735,6 @@ impl Tracer {
             view,
             shift: shift(number.unwrap_or(0)),
             wires: Wires::of(view, size),
-            own_walk: self.limits.own_walk || !self.card.asks_rays(),
             work: self.limits.work,
         }
     }

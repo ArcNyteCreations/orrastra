@@ -30,7 +30,7 @@ struct Told
     Seen* seen; float* begins;
     Lefts* from; Lefts* to;
     uint2 size; float2 shift;
-    uint rows, own_walk;
+    uint rows, again;                        // `again`: only the pixels that the list had no room for
     Look* look;
 };
 [[vk::push_constant]] Told told;
@@ -60,37 +60,51 @@ void keep(uint2 at, Asked a, Met met)
     told.seen[at.y * told.size.x + at.x] = s;
 }
 
+// In place of a thing: no room was left in the list, and this pixel is asked once more after it.
+static const uint NO_ROOM = 0xfffffffe;
+
 void leave_it(uint pixel, Stand stand, Met met)
 {
     uint place;
     InterlockedAdd(told.to.many, 1, place);
-    if (place < LEFTS_MOST)
-    {
-        told.to.all[place] = { pixel, stand, met };
-        InterlockedMax(told.to.groups[0], place / 64 + 1);
-        return;
-    }
-    // no room is left: it goes on right here, however long that takes
-    uint2 at = uint2(pixel & 0xffff, pixel >> 16);
-    Asked a = ray_of(at);
-    for (uint i = 0; i < 64; i++) if (walk(told.subject, a, met, stand, 512, 8 * MARCH_SOLIDS)) break;
-    keep(at, a, met);
+    if (place >= LEFTS_MOST) { told.seen[(pixel >> 16) * told.size.x + (pixel & 0xffff)].id = NO_ROOM; return; }
+    told.to.all[place] = { pixel, stand, met };
+    InterlockedMax(told.to.groups[0], place / 64 + 1);
 }
 
-[shader("compute")] [numthreads(8, 8, 1)]
-void see(uint2 at : SV_DispatchThreadID)
+// Whether there is a pixel to ask for, and its ray.
+bool asks(inout uint2 at, out Asked a)
 {
     outside_only = true;
     at.y += told.rows;
-    if (any(at >= told.size)) return;
-    Asked a = ray_of(at);
+    a = {};
+    if (any(at >= told.size) || told.again != 0 && told.seen[at.y * told.size.x + at.x].id != NO_ROOM) return false;
+    a = ray_of(at);
     a.near = max(a.near, told.begins[at.y / SIDE * blocks().x + at.x / SIDE]);
+    return true;
+}
+
+// By the card's hardware, or in our own walk: two programs, as each takes long to make.
+[shader("compute")] [numthreads(8, 8, 1)]
+void see(uint2 at : SV_DispatchThreadID)
+{
+    Asked a;
+    if (!asks(at, a)) return;
     Met met = nothing(a.far);
     Stand stand = START;
-    bool done = told.own_walk != 0 ? OwnWalk.meet(told.subject, a, met, stand) : Hardware.meet(told.subject, a, met, stand);
-    if (done) { keep(at, a, met); return; }
-    if (told.own_walk == 0) { met = nothing(a.far); stand = START; }
-    leave_it(at.x | at.y << 16, stand, met);
+    if (Hardware.meet(told.subject, a, met, stand)) keep(at, a, met);
+    else leave_it(at.x | at.y << 16, START, nothing(a.far));
+}
+
+[shader("compute")] [numthreads(8, 8, 1)]
+void see_own(uint2 at : SV_DispatchThreadID)
+{
+    Asked a;
+    if (!asks(at, a)) return;
+    Met met = nothing(a.far);
+    Stand stand = START;
+    if (OwnWalk.meet(told.subject, a, met, stand)) keep(at, a, met);
+    else leave_it(at.x | at.y << 16, stand, met);
 }
 
 [shader("compute")] [numthreads(64, 1, 1)]

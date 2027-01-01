@@ -60,27 +60,17 @@ pub(crate) struct Rest {
 }
 
 impl First {
-    /// `own`: all rays take our own walk, as on a card without ray hardware.
-    pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
+    pub fn new(card: &Arc<Card>) -> Result<First> {
         let [take, cut, share, settle] = recipes::PROGRAMS;
-        let [glance, screen, take, cut, share, settle] = side_by_side(
-            card,
-            [
-                (by(card, own, false), "glance"),
-                (SCREEN, "screen"),
-                take,
-                cut,
-                share,
-                settle,
-            ],
-        )?;
+        let [screen, take, cut, share, settle] = side_by_side(card, [(SCREEN, "screen"), take, cut, share, settle])?;
         Ok(First {
             sorting: Arc::new([take, cut, share, settle]),
-            glance: Twice([glance.into(), OnceLock::new()]),
+            glance: Twice([OnceLock::new(), OnceLock::new()]),
             screen: Arc::new(screen),
         })
     }
 
+    /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn glance(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&Compute> {
         let make = || Compute::new(card, by(card, own, formulas), "glance");
         self.glance.get(formulas, make)
