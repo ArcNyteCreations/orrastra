@@ -115,6 +115,7 @@ impl Inside {
                 self.view_buttons(ui, *i, *area, top_of(whole, *area));
                 self.strip(ui, *area);
                 self.ruler_field(ui, *area);
+                self.fault_list(ui, *area, parts);
                 let touch = ui.touch(id, *area);
                 if self.navigate(ui, *i, *area, &touch, parts) {
                     return;
@@ -165,6 +166,7 @@ impl Inside {
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 self.handles(ui, i, *area, c, parts);
                 self.ruler_marks(ui, i, *area, c);
+                self.fault_marks(ui, i, *area, c);
                 if i == self.look.at {
                     self.gizmo_marks(ui, *area, c, parts);
                     self.tool_marks(ui, *area, c);
@@ -193,6 +195,8 @@ impl Inside {
                 // the grid of the work plane is in its place
                 grid: look.grid && look.overlays && self.now.scene.plane().is_none(),
                 axes: look.axes && look.overlays,
+                stripes: look.stripes && look.overlays,
+                sides: look.sides && look.overlays,
                 // light goes its own way there
                 xray: (look.xray && look.shading != Shading::Rendered).then_some(look.clear as f32),
                 rendering,
