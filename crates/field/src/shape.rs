@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::bevel::Bevel;
+use crate::cage::Cage;
 use crate::deform::Deform;
 use crate::gauge::{Face, Gauge};
 use crate::handles::{Rims, Twin};
@@ -52,6 +53,7 @@ pub enum ShapeKind {
         degrees: [f64; 3],
         size: [f64; 2],
     },
+    Cage(Arc<Cage>),
     Placed(Spot, Arc<Shape>),
     /// All of `b`, one after the other.
     Joined {
@@ -358,7 +360,7 @@ impl Pulled {
 }
 
 /// How an outline ends at its top and bottom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ends {
     /// The edges there have what `low` and `high` say.
     Edged,
@@ -367,6 +369,10 @@ pub enum Ends {
     Block,
     /// As [`Ends::Edged`], but an offset keeps the corners there sharp: it was cut to length by two planes.
     Cut,
+    /// As [`Ends::Edged`], of what is cut out. Its low and its high end have so much air past them: 0 at one that is a wall of the
+    /// cut, or is in the part anywhere. An end in the air is a mouth, and an offset of the part leaves it open, see
+    /// [`Shape::with_mouths`].
+    Open([f64; 2]),
 }
 
 #[derive(Clone, Debug)]
@@ -545,6 +551,28 @@ impl Shape {
         Shape::new(ShapeKind::Placed(spot, self.clone()), &self.by)
     }
 
+    /// Where the cages in it go through themselves, by lines. Those in copies and bent ones are left out.
+    pub fn crossings(&self) -> Vec<[[f64; 3]; 2]> {
+        let mut all = vec![];
+        let mut left = vec![(self, Spot::new([0.0; 3], [0.0; 3], 1.0))];
+        while let Some((shape, spot)) = left.pop() {
+            match &shape.kind {
+                ShapeKind::Cage(cage) => {
+                    let lines = cage.crossings.iter();
+                    all.extend(lines.map(|ends| ends.map(|p| spot.outside(p))));
+                }
+                ShapeKind::Placed(at, of) => left.push((of, spot.then(at))),
+                ShapeKind::Joined { .. }
+                | ShapeKind::Changed {
+                    change: Change::Material(_) | Change::Inside(_),
+                    ..
+                } => left.extend(shape.from().into_iter().map(|of| (&**of, spot))),
+                _ => {}
+            }
+        }
+        all
+    }
+
     /// The shapes it is made from.
     pub fn from(&self) -> Vec<&Arc<Shape>> {
         match &self.kind {
@@ -553,6 +581,33 @@ impl Shape {
             ShapeKind::Between { a, b, .. } => vec![a, b],
             _ => vec![],
         }
+    }
+
+    /// The same step made from other shapes. None when they are the same.
+    pub(crate) fn made_of(&self, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) -> Option<ShapeKind> {
+        if self.from().into_iter().all(|s| Arc::ptr_eq(&of(s), s)) {
+            return None;
+        }
+        Some(match &self.kind {
+            ShapeKind::Placed(spot, a) => ShapeKind::Placed(*spot, of(a)),
+            ShapeKind::Joined { a, b, how, seam } => ShapeKind::Joined {
+                a: of(a),
+                b: b.iter().map(of).collect(),
+                how: *how,
+                seam: *seam,
+            },
+            ShapeKind::Between { a, b, amount, grown } => ShapeKind::Between {
+                a: of(a),
+                b: of(b),
+                amount: *amount,
+                grown: *grown,
+            },
+            ShapeKind::Changed { of: a, change } => ShapeKind::Changed {
+                of: of(a),
+                change: change.clone(),
+            },
+            _ => return None,
+        })
     }
 }
 

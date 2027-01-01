@@ -860,6 +860,7 @@ fn a_stroke_over_a_bevel_stays_smooth() {
         walls: [wall(stop(0.0).at, [0.0, 1.0, 0.0]), wall(stop(0.0).at, [0.0, 0.0, 1.0])],
         flat: false,
         ratio: 1.0,
+        over: 0.0,
         stops: [-0.5, 0.5].map(stop).into(),
         ends: Some([-0.5, 0.5].map(end)),
     })));

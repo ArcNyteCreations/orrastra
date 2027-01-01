@@ -376,15 +376,12 @@ impl RenderPen {
         }
     }
 
-    /// Says whether this window has a picture of the engine yet, and hears what is about to come.
+    /// Says whether this window has a picture of the engine yet.
     fn listen(&mut self, views: &[(Shown, [u32; 2])]) {
         let Some((shown, _)) = views.first() else {
             return self.hear(None);
         };
         let all = shown.parts.plain.by_rays.clone();
-        if all.expects_pieces.load(Ordering::Relaxed) {
-            self.renderer.expect_pieces();
-        }
         let has = (0..views.len()).any(|i| self.picture(i).is_some());
         if has {
             all.shown.store(true, Ordering::Relaxed);

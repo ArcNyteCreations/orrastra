@@ -2,12 +2,13 @@
 //! One cut: an outline on a face, how deep, and its edges. All of it is one step, so it stays changeable, and it goes along with
 //! the face it was drawn on.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stand, add, cross,
-    dot, long, scale, stand, sub, unit,
+    dot, long, rises, scale, stand, sub, unit,
 };
 
 use super::outline::{corner_limit, cut_corners, drawn, inset};
@@ -51,7 +52,10 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         ..there
     };
     let below = (mode == "add").then(|| under(&of, &solid, over)).flatten();
-    let reach = reach(call, &of, &solid, over, now, below)?;
+    // a face that is folded or tilts is no plane below all of the outline
+    let rises = |(anchor, now): &(Anchor, Stand)| rises(&of, &anchor.handle.of[0], now, over, solid.wide);
+    let rise = on.as_ref().map_or(0.0, rises);
+    let reach = reach(call, &of, &solid, over, now, rise, below)?;
     let mut bevel = call.number("bevel");
     let mut behind = None;
     // what is added never comes out on the other side of a thin part
@@ -110,15 +114,18 @@ struct Reach {
     floor: f64,
     /// It comes out at the floor, which then lies in the air: nothing that belongs to a floor is there.
     comes_out: bool,
+    /// How much air is past its floor and past where it starts.
+    air: [f64; 2],
 }
 
-/// `below` is what lies under something that is added, see [`under`].
+/// `rise` is how far the face stands out over its plane there, and `below` what lies under something that is added, see [`under`].
 fn reach(
     call: &Call,
     of: &Arc<Shape>,
     solid: &Outlined,
     there: Spot,
     face: Option<&Stand>,
+    rise: f64,
     below: Option<[f64; 2]>,
 ) -> Result<Reach> {
     let (mode, until, out) = (call.word("mode"), call.word("until"), there.axes[2]);
@@ -149,7 +156,7 @@ fn reach(
     let round = || match face {
         Some(Stand { radius: Some(r), .. }) => r - (r * r - wide * wide).max(0.0).sqrt(),
         Some(Stand { flat: false, .. }) => ends()[1].max(0.0),
-        _ => 0.0,
+        _ => rise,
     };
     let past = call.number("past");
     if let "add" | "make" = mode {
@@ -169,6 +176,7 @@ fn reach(
             from,
             floor,
             comes_out: false,
+            air: [0.0; 2],
         });
     }
     let room = if ends()[1] < OFF * wide { OVER } else { OFF };
@@ -193,7 +201,50 @@ fn reach(
         }),
         _ => -depth,
     };
-    Ok(Reach { from, floor, comes_out })
+    let gauge = OnceCell::new();
+    let air = |at: f64, way: f64| air(of, &gauge, there, &solid.around(), at, way);
+    Ok(Reach {
+        from,
+        floor,
+        comes_out,
+        air: [if comes_out { air(floor, -1.0) } else { 0.0 }, air(from, 1.0)],
+    })
+}
+
+/// How much air there is over an outline at this height on the face, or under it: 0 where anything stands there already.
+pub(super) fn air(of: &Arc<Shape>, gauge: &OnceCell<Gauge>, there: Spot, outline: &[P2], at: f64, way: f64) -> f64 {
+    const APART: usize = 48; // so many places around it
+    let out = scale(there.axes[2], way);
+    let [low, high] = of.hold();
+    let most: f64 = (0..3).map(|k| (out[k] * low[k]).max(out[k] * high[k])).sum();
+    if most - dot(out, there.at) <= way * at {
+        return f64::INFINITY;
+    }
+    let n = outline.len();
+    let middle = [0, 1].map(|k| outline.iter().map(|p| p[k]).sum::<f64>() / n as f64);
+    let (each, every) = (APART.div_ceil(n), n.div_ceil(APART));
+    let around = (0..n).step_by(every).flat_map(|i| {
+        let (a, b) = (outline[i], outline[(i + 1) % n]);
+        (0..each).map(move |k| {
+            let part = k as f64 / each as f64;
+            [a[0] + part * (b[0] - a[0]), a[1] + part * (b[1] - a[1])]
+        })
+    });
+    // a hair inside of it: what stands right beside a cut is a wall of it
+    let in_by = |part: f64| move |p: P2| [0, 1].map(|k| middle[k] + part * (p[k] - middle[k]));
+    let inner = around.clone().step_by(4).map(in_by(0.5));
+    let mut probe = gauge.get_or_init(|| Gauge::new(of)).probe();
+    let far = long(sub(high, low)) + at.abs();
+    let mut least = f64::INFINITY;
+    for [x, y] in around.map(in_by(0.998)).chain(inner).chain([middle]) {
+        let start = there.outside([x, y, at]);
+        if probe.value(start) <= 0.0 {
+            return 0.0;
+        }
+        let met = probe.crossings(start, out, far.min(least), 1e-6 * far);
+        least = least.min(met.first().copied().unwrap_or(f64::INFINITY));
+    }
+    least
 }
 
 /// Where a cut has to end to be through the first wall everywhere, and in no other. None where nothing is behind it.
@@ -220,7 +271,12 @@ fn first_wall(of: &Arc<Shape>, solid: &Outlined, there: Spot, from: f64) -> Opti
 
 /// The outline from where it starts to its floor, which is this much deeper. None when nothing is left of it.
 fn pulled(call: &Call, solid: &Outlined, there: Spot, reach: Reach, more: f64) -> Option<Arc<Shape>> {
-    let Reach { from, floor, comes_out } = reach;
+    let Reach {
+        from,
+        floor,
+        comes_out,
+        air,
+    } = reach;
     let up = floor > from;
     let more = if comes_out { 0.0 } else { more };
     let floor = if up { floor + more } else { floor - more };
@@ -245,6 +301,7 @@ fn pulled(call: &Call, solid: &Outlined, there: Spot, reach: Reach, more: f64) -
         tall: 0.5 * deep,
         low,
         high,
+        ends: if up { Ends::Edged } else { Ends::Open(air) },
         ..solid.of.clone()
     };
     let solid = shape(call, ShapeKind::Pulled(of));
@@ -350,6 +407,13 @@ impl Outlined {
     /// From the place of the cut to the farthest of it.
     fn far(&self) -> f64 {
         self.wide + libm::hypot(self.aside[0], self.aside[1])
+    }
+
+    /// Its points from its middle, on the face.
+    fn around(&self) -> Vec<P2> {
+        let (sin, cos) = libm::sincos(self.of.turn);
+        let on = |[x, y]: &P2| [x * cos - y * sin, x * sin + y * cos];
+        self.points.iter().map(on).collect()
     }
 }
 

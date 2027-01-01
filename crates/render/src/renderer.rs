@@ -8,17 +8,17 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::{JoinHandle, Scope};
+use std::thread::{JoinHandle, Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use orrastra_color::{Check, Colors, Grade, Output};
-use orrastra_gpu::{Card, Format, Image};
+use orrastra_gpu::{Card, Code, Compute, Format, Image};
 
 use crate::camera::View;
 use crate::programs::Rest;
 use crate::screen::ToScreen;
-use crate::solid::{Looks, Pane};
+use crate::solid::{self, Looks, Pane};
 use crate::subject::Subject;
 use crate::tracer::{Done, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};
 
@@ -36,6 +36,8 @@ const MAKES: Duration = Duration::from_secs(120);
 
 /// After so long without work the card has fallen asleep. The first picture of a view then has only one of `FEW` pixels each way.
 const ASLEEP: Duration = Duration::from_secs(2);
+/// Programs for later are made only after so long without a change.
+const QUIET: Duration = Duration::from_secs(1);
 const FEW: u32 = 8;
 /// A plain view that rests this long gets smooth edges, as the mean of so many pictures.
 const RESTS: Duration = Duration::from_millis(150);
@@ -149,8 +151,6 @@ struct State {
     newest: Option<Shown>,
     /// What the thread has on the card, in bytes.
     bytes: u64,
-    /// See [`Renderer::expect_pieces`].
-    pieces: bool,
     over: bool,
 }
 
@@ -169,7 +169,6 @@ impl Default for State {
             read: None,
             newest: None,
             bytes: 0,
-            pieces: false,
             over: false,
         }
     }
@@ -257,14 +256,6 @@ impl Renderer {
     /// Something goes on beside the views, as when someone types. Edges get smooth only after that: it takes the card's time.
     pub fn stir(&self) {
         lock(&self.shared).stirred = Instant::now();
-    }
-
-    /// Shapes of many pieces are about to come, such as sculpts. Their programs are made beside the views, so the first one is seen at once.
-    pub fn expect_pieces(&self) {
-        let mut state = lock(&self.shared);
-        if !std::mem::replace(&mut state.pieces, true) {
-            self.shared.1.notify_all();
-        }
     }
 
     /// The newest plain picture of a view.
@@ -427,7 +418,6 @@ fn on_card(
             own_walk: limits.own_walk,
             rest: None,
             begun: false,
-            pieces: false,
             came: began,
             began,
             order: None,
@@ -444,10 +434,35 @@ fn on_card(
             asleep: true,
             changed: Instant::now(),
             lit: None,
+            later: Later::default(),
         };
         while making.step(&mut tracer, cards, kept)? {}
         Ok(())
     })
+}
+
+/// Programs that something will want sooner or later, made while nothing else is wanted. They are let go of again: the card's store has them
+/// then, so whoever wants one gets it at once, and with the next start too.
+#[derive(Default)]
+struct Later<'s> {
+    /// The next one is at the end. None: nobody has asked yet which.
+    plain: Option<Vec<(Code, &'static str)>>,
+    lit: Option<Vec<(Code, &'static str)>>,
+    goes: Option<ScopedJoinHandle<'s, ()>>,
+}
+
+impl Later<'_> {
+    /// `light`: someone followed light already.
+    fn next(&mut self, card: &Card, own_walk: bool, light: bool) -> Option<(Code, &'static str)> {
+        let own = own_walk || !card.asks_rays();
+        let turned = |mut all: Vec<_>| {
+            all.reverse();
+            all
+        };
+        let plain = self.plain.get_or_insert_with(|| turned(solid::later(own))).pop();
+        let lit = || self.lit.get_or_insert_with(|| turned(Rest::later(card, own))).pop();
+        plain.or_else(|| light.then(lit).flatten())
+    }
 }
 
 struct Making<'a, 's, 'e> {
@@ -459,8 +474,6 @@ struct Making<'a, 's, 'e> {
     /// The programs that follow light, while they are made. That begins with the first order, and a first look comes before they are there.
     rest: Option<Receiver<Result<Rest>>>,
     begun: bool,
-    /// Those for shapes of many pieces are made or being made.
-    pieces: bool,
     /// When the card came, and when the order did.
     came: Instant,
     began: Instant,
@@ -485,6 +498,7 @@ struct Making<'a, 's, 'e> {
     changed: Instant,
     /// When light was followed last, as long as what that needs is on the card.
     lit: Option<Instant>,
+    later: Later<'s>,
 }
 
 /// A view on the card.
@@ -578,9 +592,19 @@ impl<'s> Making<'_, 's, '_> {
         };
         if idle && same(&state) {
             // also those of plain views, each of which is made when first needed
-            if !steps && self.rest.is_none() && self.card.has_new_programs() {
+            if !steps && self.rest.is_none() && !self.later.goes.as_ref().is_some_and(|g| !g.is_finished()) {
+                let quiet = !self.views.is_empty() && self.changed.elapsed() >= QUIET && self.card.keeps_programs();
+                let next = quiet
+                    .then(|| self.later.next(self.card, self.own_walk, self.begun))
+                    .flatten();
                 let card = self.card.clone();
-                self.scope.spawn(move || card.save_programs());
+                if let Some((code, name)) = next {
+                    // one that can't be made is told by whoever wants it
+                    let makes = move || drop(Compute::new(&card, code, name));
+                    self.later.goes = Some(self.scope.spawn(makes));
+                } else if card.has_new_programs() {
+                    self.scope.spawn(move || card.save_programs());
+                }
             }
             let long = Duration::from_millis(if self.rest.is_some() { 3 } else { 500 });
             let long = if steps { long.min(RESTS) } else { long };
@@ -615,7 +639,6 @@ impl<'s> Making<'_, 's, '_> {
             .map(|o| (state.orders, o));
         let rests = state.order.is_none() && self.order.is_some();
         let read = state.read.take();
-        let pieces = state.pieces;
         let others = !Arc::ptr_eq(&state.colors, &self.colors);
         self.colors = state.colors.clone();
         self.changed = self.changed.max(state.stirred);
@@ -643,14 +666,6 @@ impl<'s> Making<'_, 's, '_> {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => return Err(anyhow!("Making the programs broke")),
             }
-        }
-        if pieces
-            && !self.pieces
-            && let Some(make) = tracer.pieces()
-        {
-            self.pieces = true;
-            // what went wrong comes again when one is needed
-            self.scope.spawn(move || make().ok());
         }
         // what one sees at once comes before light
         if self.draws(tracer)? {

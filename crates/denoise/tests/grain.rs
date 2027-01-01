@@ -53,7 +53,8 @@ fn card() -> Arc<Card> {
 
 fn clean(denoiser: &mut Denoiser, card: &Arc<Card>, grainy: &[Grainy], size: [u32; 2]) -> Vec<[f32; 3]> {
     let grainy = Buffer::of(card, grainy).unwrap();
-    denoiser.clean(&grainy, size, |_| Ok(true)).unwrap().unwrap()
+    let all = denoiser.clean(&grainy, size, |_| Ok(true)).unwrap().unwrap();
+    all.into_iter().map(|c| c.light).collect()
 }
 
 fn intels() -> PathBuf {

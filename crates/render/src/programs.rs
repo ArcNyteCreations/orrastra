@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The programs of a render, in the order they are made: what a first picture needs, then the rest.
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute};
@@ -64,18 +64,11 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T> {
-    all: [OnceLock<T>; 6],
-    /// Whoever needs one that is being made waits for that, and for no other.
-    making: [Mutex<()>; 6],
-}
+pub(crate) struct Each<T>([OnceLock<T>; 6]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
-        Each {
-            all: Default::default(),
-            making: Default::default(),
-        }
+        Each(Default::default())
     }
 }
 
@@ -87,22 +80,12 @@ impl<T> Each<T> {
         all
     }
 
-    fn number(has: Has) -> usize {
-        has.asks as usize + 3 * usize::from(has.pieces)
-    }
-
     fn of(&self, has: Has) -> &OnceLock<T> {
-        &self.all[Self::number(has)]
+        &self.0[has.asks as usize + 3 * usize::from(has.pieces)]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
         let place = self.of(has);
-        if let Some(made) = place.get() {
-            return Ok(made);
-        }
-        let _making = self.making[Self::number(has)]
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
         if let Some(made) = place.get() {
             return Ok(made);
         }
@@ -158,6 +141,31 @@ impl First {
 }
 
 impl Rest {
+    /// What a rendered view will want once a material reads something, as paint and worn edges do, or there are lamps or shapes of many
+    /// pieces.
+    pub fn later(card: &Card, own: bool) -> Vec<(Code, &'static str)> {
+        let has = |asks, pieces| Has { asks, pieces };
+        let plain = Has::default();
+        let mut all = vec![(by(card, own, plain), "bounce_lamps")];
+        for has in [
+            has(Asks::Formulas, false),
+            has(Asks::Probes, false),
+            has(Asks::Numbers, true),
+        ] {
+            let plainer = has.without_probes();
+            all.push((by(card, own, has), "bounce"));
+            all.push((by(card, own, has), "bounce_lamps"));
+            if has == plainer {
+                all.extend([
+                    (by(card, own, has), "glance"),
+                    (by(card, own, has), "shadows"),
+                    (slow(has), "slow"),
+                ]);
+            }
+        }
+        all
+    }
+
     pub fn new(card: &Arc<Card>, own: bool) -> Result<Rest> {
         let [bounce, shadows, slow, plan, make, show] = side_by_side(
             card,
@@ -215,4 +223,15 @@ pub(crate) fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str)
             .collect::<Result<_>>()
     })?;
     Ok(made.try_into().unwrap_or_else(|_| unreachable!("one for each")))
+}
+
+/// A name that isn't there would only show by someone waiting for a program.
+#[test]
+fn what_is_made_for_later_is_there() {
+    let card = Card::open(None).unwrap();
+    for own in [false, true] {
+        for (code, name) in crate::solid::later(own).into_iter().chain(Rest::later(&card, own)) {
+            assert!(code.has(name), "{name}");
+        }
+    }
 }

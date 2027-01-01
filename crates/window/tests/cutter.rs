@@ -486,6 +486,134 @@ fn a_cut_across_the_view_goes_through() {
     assert_eq!(all, ["depth", "through"]);
 }
 
+fn pattern(s: &Stage) -> Option<std::sync::Arc<Node>> {
+    let now = s.now();
+    let mut all = now.scene.nodes().iter().filter(|(_, n)| *n.kind == *"pattern");
+    all.next().map(|(_, n)| n.clone())
+}
+
+/// V keeps the cut and gives its copies to the hand, V again makes a ring of them.
+#[test]
+fn a_cut_is_repeated_by_hand() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let hole = |s: &mut Stage| {
+        run(s, "tool_cut_circle");
+        let [from, to] = [[-0.3, 0.0, 1.0], [-0.25, 0.0, 1.0]].map(|p| at(s, p));
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == 2);
+        s.write("100mm");
+    };
+    // the hand goes back and forth until the tool has it and the picture is ahead of the scene
+    let follow = |s: &mut Stage, to: V3| {
+        let (began, to) = (Instant::now(), at(s, to));
+        let mut by = 0.0;
+        loop {
+            by = if by == 0.0 { 3.0 } else { 0.0 };
+            s.go([to[0] + by, to[1]]);
+            let newest = s.window.desk().asked();
+            let ahead = (0..8).any(|_| {
+                std::thread::sleep(Duration::from_millis(3));
+                s.step(vec![]).shown().unwrap().parts.ahead == Some(newest)
+            });
+            if ahead && by == 0.0 && pattern(s).is_some() {
+                return;
+            }
+            assert!(began.elapsed().as_secs() < 10, "the view never was ahead");
+        }
+    };
+    let kept = |s: &mut Stage| {
+        let is = |n: &orrastra_core::State| n.scene.nodes().get(&n.nodes[0]).is_some_and(|n| *n.kind == *"pattern");
+        s.until(|n| n.nodes.len() == 1 && is(n));
+        s.until(|_| true);
+    };
+    hole(&mut s);
+    s.key("V");
+    follow(&mut s, [-0.15, 0.0, 1.0]);
+    s.step(vec![Event::Wheel([0.0, 2.0])]);
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "pattern-row");
+    s.key("X");
+    s.write("150mm");
+    s.key("Return");
+    kept(&mut s);
+    let row = pattern(&s).unwrap();
+    has(&row, "spacing", &[0.15]);
+    has(&row, "count", &[5.0]);
+    has(&row, "turn", &[0.0]);
+    has(&cuts(&s)[0], "depth", &[0.1]);
+    // one step to undo, and another for the cut
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 1);
+
+    hole(&mut s);
+    s.key("V");
+    follow(&mut s, [-0.15, 0.0, 1.0]);
+    s.key("V");
+    s.key("X");
+    s.write("300mm");
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "pattern-ring");
+    s.key("Return");
+    kept(&mut s);
+    let ring = pattern(&s).unwrap();
+    assert_eq!(ring.setting("layout").and_then(Value::text), Some("ring"));
+    has(&ring, "center", &[0.0, 0.0, 0.5]);
+}
+
+/// A shape of more than 128 cuts has a mesh for the old way of drawing. The hand waited for that at each move.
+#[test]
+fn many_copies_go_with_the_hand() {
+    let mut s = cube();
+    let desk = s.window.desk().clone();
+    let cut = [
+        ("location", [-0.45, -0.45, 1.0].into()),
+        ("shape", "circle".into()),
+        ("size", [0.01, 0.01].into()),
+        ("depth", 0.1.into()),
+    ];
+    desk.run("draw_cut", cut);
+    s.until(|n| n.scene.nodes().len() == 2);
+    let grid = [
+        ("count", 30.into()),
+        ("spacing", 0.03.into()),
+        ("rows", 10.into()),
+        ("row_spacing", 0.09.into()),
+    ];
+    desk.run("pattern", grid);
+    s.until(|n| n.scene.nodes().len() == 3);
+    let node = s.now().nodes[0].clone();
+    let mut ahead = 0;
+    for i in 0..200 {
+        let spacing = 0.025 + 0.00002 * f64::from(i);
+        let args = [
+            ("node", Value::Text(node.clone())),
+            ("param", "spacing".into()),
+            ("value", spacing.into()),
+        ];
+        let args = args.into_iter().map(|(name, value)| (name.into(), value)).collect();
+        desk.ask(orrastra_core::Ask {
+            id: "set_node_param".into(),
+            args: orrastra_core::Args(args),
+            drag: Some(77),
+        });
+        let newest = desk.asked();
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(3));
+            if s.step(vec![]).shown().unwrap().parts.ahead == Some(newest) {
+                ahead += 1;
+                break;
+            }
+        }
+        if ahead == 5 {
+            return;
+        }
+    }
+    panic!("the view was ahead {ahead} times");
+}
+
 /// A cutter that stays an object is a box of lines: it is picked by those, and what it cuts follows the hand.
 /// Who prefers it has the cut when they let go, as deep as the last one.
 #[test]

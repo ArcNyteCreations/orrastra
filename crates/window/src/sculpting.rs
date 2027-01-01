@@ -476,7 +476,6 @@ impl Inside {
             self.sculpt.ends.clear();
             return self.sculpt.stroke.is_some();
         }
-        parts.plain.by_rays.expects_pieces.store(true, Ordering::Relaxed);
         if self.turns_brush(ui, view) {
             return true;
         }

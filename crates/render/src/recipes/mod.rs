@@ -3,7 +3,7 @@
 //! in works that are all short however long a recipe is.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -32,25 +32,18 @@ pub(crate) const fn programs(pieces: bool) -> [(Code, &'static str); 4] {
 pub(crate) struct Sorting {
     plain: [Compute; 4],
     pieces: OnceLock<[Compute; 4]>,
-    /// Whoever needs those while they are made waits for them.
-    making: Mutex<()>,
 }
 
 impl Sorting {
     pub fn new(plain: [Compute; 4]) -> Sorting {
         let pieces = OnceLock::new();
-        let making = Mutex::new(());
-        Sorting { plain, pieces, making }
+        Sorting { plain, pieces }
     }
 
-    pub fn get(&self, card: &Arc<Card>, pieces: bool) -> Result<&[Compute; 4]> {
+    fn get(&self, card: &Arc<Card>, pieces: bool) -> Result<&[Compute; 4]> {
         if !pieces {
             return Ok(&self.plain);
         }
-        if let Some(made) = self.pieces.get() {
-            return Ok(made);
-        }
-        let _making = self.making.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(made) = self.pieces.get() {
             return Ok(made);
         }

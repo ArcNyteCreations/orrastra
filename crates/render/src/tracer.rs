@@ -387,6 +387,8 @@ pub struct Load {
     pub longest: f32,
     /// The longest work that was not for the paths: a first look, bringing a picture to the screen.
     pub longest_other: f32,
+    /// Milliseconds on the card for all of those.
+    pub others: f32,
     /// How long it waited for room in the line, in milliseconds: the longer, the less it holds the card up.
     pub waited: f32,
     /// Paths and slow rays that were in line for the next work, when last seen.
@@ -642,6 +644,7 @@ impl Tracer {
     /// the one with this number, from 0 on, of those whose mean is shown.
     pub fn plain(&mut self, pane: &mut Pane, plainly: &Plainly, number: Option<u32>, into: &Image) -> Result<()> {
         let Plainly { subject, view, looks } = plainly;
+        pane.has_wires(looks.wires.is_some())?;
         self.see(pane, subject, view, number)?;
         self.see_marked(pane, view, looks, number)?;
         let aim = self.aim(view, pane.size(), number);
@@ -709,16 +712,6 @@ impl Tracer {
         solid.see(&mut self.turns, &mut self.load, &there.there, &aim, pane)?;
         pane.there = Some(there);
         Ok(())
-    }
-
-    /// Makes what shapes of many pieces need in plain views, before one is there. For another thread. None before the first plain view.
-    pub(crate) fn pieces(&self) -> Option<impl FnOnce() -> Result<()> + Send + use<>> {
-        let (card, sorting) = (self.card.clone(), self.first.sorting.clone());
-        let views = self.solid.as_ref()?.pieces(&card);
-        Some(move || {
-            sorting.get(&card, true)?;
-            views()
-        })
     }
 
     fn solid(&mut self) -> Result<()> {
@@ -1126,6 +1119,12 @@ impl Tracer {
 }
 
 impl Given {
+    /// How much of white light its surface gives back, in whatever way.
+    pub fn gives_back(&self) -> [f32; 3] {
+        let of = |bits: u32, k: usize| (bits >> (8 * k) & 255) as f32 / 255.0;
+        [0, 1, 2].map(|k| (of(self.color, k) + of(self.shine, k)).min(1.0))
+    }
+
     /// Which way the surface faces, in the world. Length 1; all 0 where nothing is.
     pub fn normal(&self) -> [f32; 3] {
         if self.thing == u32::MAX {
@@ -1248,16 +1247,16 @@ fn told(engine: &Option<Buffer>) -> Result<Told> {
 }
 
 /// What one program does for every pixel in strips, when nobody knows yet how long it takes.
-struct Strips {
+pub(crate) struct Strips {
     size: [u32; 2],
     /// In milliseconds.
     work: f32,
-    from: u32,
+    pub from: u32,
     rows: u32,
 }
 
 impl Strips {
-    fn new(size: [u32; 2], work: f32) -> Strips {
+    pub fn new(size: [u32; 2], work: f32) -> Strips {
         Strips {
             size,
             work,
@@ -1268,7 +1267,7 @@ impl Strips {
 
     /// From which row on, and how many, in this work; and the groups of 8 by 8 pixels for that. No row is in two works. `took` is the time of
     /// an earlier one.
-    fn next(&mut self, took: Option<f32>) -> ([u32; 2], [u32; 3]) {
+    pub fn next(&mut self, took: Option<f32>) -> ([u32; 2], [u32; 3]) {
         let [width, high] = self.size;
         if let Some(took) = took {
             let rows = self.rows;
@@ -1306,12 +1305,13 @@ struct Sees {
 /// The same for what does not follow paths.
 pub(crate) fn begun_beside<'a>(turns: &'a mut Turns, load: &mut Load) -> Result<Work<'a>> {
     let work = begun(turns)?;
-    let took = work.times().iter().map(|t| t.1).sum();
+    let took: f32 = work.times().iter().map(|t| t.1).sum();
+    load.others += took;
     load.longest_other = load.longest_other.max(took);
     Ok(work)
 }
 
-fn begun(turns: &mut Turns) -> Result<Work<'_>> {
+pub(crate) fn begun(turns: &mut Turns) -> Result<Work<'_>> {
     turns.begin(Duration::MAX)?.context("the graphics card did not finish")
 }
 
