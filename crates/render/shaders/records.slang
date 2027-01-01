@@ -75,4 +75,4 @@ public struct Materials
 public bool is_solid(Materials* all, uint material) { return (all.all[material].flags & (OPEN_SHADOWS | HIDDEN_BACK_SHADOWS)) == 0; }
 
 // The one place that knows whose material a hit has.
-public uint material_of(Shapes* s, Met met) { return s.things[met.thing].material; }
+public uint material_of(Shapes* s, Met met) { return material_of(s, met.thing); }

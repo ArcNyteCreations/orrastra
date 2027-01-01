@@ -314,6 +314,7 @@ wrong way costs a reader more than no name at all.
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
+| `render::Crowd`, `CrowdPlaced`, page | Many things that stay as they are to each other, ready on the card once; one in its place, with what its things are made of. Things lie on the card in pages, each with a tree of its own | A page of preferences or of a script |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
 | `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender. Its `shares` say how much of it counts for what scatters, shines and lets light through |
 | in `render/src/lights`: `Lamps`, `Tree`, `Branch`, `Shine` | All lamps as the card has them; what a path goes down to choose one; one box of it; where the light of what is in a box gets to |

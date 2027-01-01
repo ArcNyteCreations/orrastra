@@ -255,6 +255,54 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     );
 }
 
+/// Thousands of copies are one crowd in a plain view, with all that a view of light has as single things. It stays the same one while it is
+/// moved as a whole or something beside it is, else each step of a drag would send all of it to the card.
+#[test]
+fn copies_are_a_crowd_that_stays() {
+    let desk = Desk::open(|| {});
+    let mut scene = crowd();
+    scene.set_node(
+        "ground",
+        shape("grid", r#"{"size": [90, 90, 0], "rows": 60, "columns": 60}"#),
+    );
+    scene.set_node("bar", shape("field_box", "{}"));
+    let (plain, lit) = ((Arc::default(), false), (Arc::default(), true));
+    let views = [plain.clone(), lit.clone()];
+    let (mut parts, mut made_before, mut all) = (Parts::default(), Subjects::default(), vec![]);
+    for (bar, copies) in [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0)] {
+        for (name, high) in [("bar", bar), ("all", copies)] {
+            let mut object = Object::new(name, Some(if name == "all" { "many" } else { name }));
+            object.set("location", [0.0, 0.0, high].into());
+            object.set("rotation", [0.0, 30.0, 0.0].into());
+            scene.set_object(name, object);
+        }
+        parts = made(&desk, &scene, &parts).0;
+        let next = stage::next(&desk, &made_before, &parts, &scene, &Arc::default(), &views);
+        let [crowded, alone] = [&plain, &lit].map(|view| next.get(view).unwrap().clone());
+        let ([crowd], [_]) = (&*crowded.crowds, &*crowded.things) else {
+            panic!("{} crowds, {} things", crowded.crowds.len(), crowded.things.len())
+        };
+        let single: Vec<_> = alone.things.iter().filter(|t| t.id == crowd.id).collect();
+        assert_eq!((single.len(), crowd.crowd.things.len()), (60 * 60 * 4, 60 * 60 * 4));
+        assert!(alone.crowds.is_empty(), "light knows nothing of crowds yet");
+        for (one, inside) in single.iter().zip(&crowd.crowd.things) {
+            let form = &crowd.crowd.forms[inside.form as usize];
+            assert!(Arc::ptr_eq(form, &alone.forms[one.form as usize]));
+            let place = orrastra_render::trials::within(&crowd.place, &inside.place);
+            let off = place.as_flattened().iter().zip(one.place.as_flattened());
+            assert!(
+                off.clone().all(|(a, b)| (a - b).abs() < 1e-9),
+                "{place:?}, not {:?}",
+                one.place
+            );
+        }
+        all.push(crowd.clone());
+        made_before = next;
+    }
+    assert!(all[0] == all[1] && Arc::ptr_eq(&all[1].crowd, &all[2].crowd));
+    assert!(all[1].place != all[2].place);
+}
+
 /// Points that say how wide they are come as balls of that size, and the others as dots.
 #[test]
 fn points_with_a_radius_are_balls() {

@@ -13,7 +13,9 @@ use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
 use orrastra_nodes::light::{Light, Shines, lights};
 use orrastra_nodes::{Results, Time, Want};
-use orrastra_render::{Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
+use orrastra_render::{
+    Crowd, CrowdPlaced, Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View,
+};
 use orrastra_scene::{Matrix, Name, Scene};
 
 use crate::coats::Coats;
@@ -262,6 +264,17 @@ impl Parts {
                 let is_smooth = moved.is_some() && materials.moves(scene, object, said).is_some();
                 let material = materials.with(scene, object, said, &[], is_smooth);
                 all.takes(0, places.len() as u64)?;
+                if all.is_crowd(places.len() as u64) {
+                    let crowd = all.crowd_of_one(what, places);
+                    all.crowds.push(CrowdPlaced {
+                        crowd,
+                        place: rows(&part.place, &SAME),
+                        materials: vec![material],
+                        id,
+                        object: id,
+                    });
+                    continue;
+                }
                 all.things.extend(places.iter().map(|own| Thing {
                     form,
                     place: rows(&part.place, own),
@@ -291,6 +304,7 @@ impl Parts {
         let subject = Subject {
             forms: all.forms,
             things: all.things,
+            crowds: all.crowds,
             objects,
             materials: std::mem::take(&mut materials.all),
             lamps: self.lamps(scene, hidden),
@@ -412,6 +426,7 @@ struct Gathered {
     laid: Option<Arc<Laid>>,
     forms: Vec<Arc<Form>>,
     things: Vec<Thing>,
+    crowds: Vec<CrowdPlaced>,
     recipes: HashMap<*const Bodies, u32>,
     /// Where in `forms` those of geometries are.
     known: HashMap<*const Form, u32>,
@@ -448,6 +463,15 @@ struct Geometries {
     shapes: HashMap<(usize, Vec<Option<Known>>), MovedShape>,
     /// Shapes with tiles, by where the shape lies, and whether the view doesn't follow light. None: it needs none.
     laid: HashMap<(usize, bool), LaidShape>,
+    /// By where what is in them lies.
+    crowds: HashMap<Vec<usize>, (Inside, Arc<Crowd>)>,
+}
+
+/// What a crowd was made of.
+#[derive(Clone)]
+enum Inside {
+    Form { _held: Arc<Form> },
+    Geometry { _held: Vec<Arc<Drawable>> },
 }
 
 /// What a geometry is made of: its object's material, if that names one, or else what its faces say.
@@ -461,13 +485,6 @@ struct MadeOf<'a, 'b> {
     drawn: Object,
 }
 
-/// What is said of a part: what it is made of, and its number.
-#[derive(Clone, Copy)]
-struct What {
-    material: u32,
-    id: u32,
-}
-
 /// What a geometry is for the engine.
 struct Drawable {
     /// Its own triangles, lines and dots, each with the number of what it is made of in the key.
@@ -475,6 +492,52 @@ struct Drawable {
     /// Its copies: of which of its things, and where that stands in it.
     copies: Vec<(usize, Matrix)>,
 }
+
+/// A geometry or a thing in one, however often it stands there.
+struct Nest {
+    drawable: Arc<Drawable>,
+    /// Where its forms stand in it.
+    middle: Matrix,
+    /// What each of its forms is made of.
+    materials: Vec<u32>,
+    /// Its things, each by its place in the list of all. None: there is nothing to see of it.
+    things: Vec<Option<usize>>,
+    /// How many things for the engine are in it, its copies included.
+    many: u64,
+}
+
+/// The nests of a geometry: what is in one comes before it, and the geometry itself last.
+#[derive(Default)]
+struct Nests {
+    all: Vec<Nest>,
+    /// By the levels, and the geometry if there is one.
+    known: HashMap<(usize, usize), Option<usize>>,
+}
+
+impl Nests {
+    /// Every form in this one: the nest it is in, its number there, and where that stands.
+    fn each(&self, nest: usize, place: &Matrix, with: &mut dyn FnMut(usize, usize, &Matrix)) {
+        // of one that is flat there is nothing to see, as in the view
+        if place.back().is_none() {
+            return;
+        }
+        let Nest { drawable, things, .. } = &self.all[nest];
+        let own = place.of(&self.all[nest].middle);
+        (0..drawable.forms.len()).for_each(|form| with(nest, form, &own));
+        for (thing, at) in &drawable.copies {
+            if let Some(thing) = things[*thing] {
+                self.each(thing, &place.of(at), with);
+            }
+        }
+    }
+}
+
+/// From this many things on, copies that stay as they are to each other are a [`Crowd`] in a plain view. Each costs every ray a look, so there
+/// are not many, and small ones are not worth it.
+const CROWD: u64 = 1 << 12;
+const CROWDS: usize = 32;
+
+const SAME: Rows = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
 
 /// So many things and corners of triangles a view gives the engine at most, some 3 GB. There they are as fine as they come, and all at once;
 /// what is far away can only be plainer once the engine picks levels of detail (piece 10).
@@ -518,14 +581,26 @@ impl Gathered {
         })
     }
 
-    fn thing(&mut self, form: u32, place: &Matrix, what: What) {
-        self.things.push(Thing {
-            form,
-            place: rows(place, &METERS),
-            material: what.material,
-            id: what.id,
-            object: what.id,
-        });
+    fn is_crowd(&self, things: u64) -> bool {
+        self.laid.is_some() && things >= CROWD && self.crowds.len() < CROWDS
+    }
+
+    /// A form that stands in many places of its shape.
+    fn crowd_of_one(&mut self, form: &Arc<Form>, places: &[Rows]) -> Arc<Crowd> {
+        let key = vec![Arc::as_ptr(form).addr()];
+        let held = Inside::Form { _held: form.clone() };
+        self.crowd(key, held, || Crowd {
+            forms: vec![form.clone()],
+            things: places.iter().map(|place| inside(0, *place, 0)).collect(),
+        })
+    }
+
+    /// The one that was made of the same before, if there is one.
+    fn crowd(&mut self, key: Vec<usize>, held: Inside, make: impl FnOnce() -> Crowd) -> Arc<Crowd> {
+        let known = self.geometries.crowds.get(&key).or_else(|| self.old.crowds.get(&key));
+        let crowd = known.map_or_else(|| Arc::new(make()), |(_, crowd)| crowd.clone());
+        self.geometries.crowds.insert(key, (held, crowd.clone()));
+        crowd
     }
 
     /// A way to move faces with a number of its own. The same as in the subject before has the same number, so what it moved stays.
@@ -653,9 +728,79 @@ impl Gathered {
         of: &mut MadeOf,
         bench: &Bench,
     ) -> Result<()> {
-        // of one that is flat there is nothing to see, as in the view
-        if levels.patches.is_empty() || place.back().is_none() {
+        if place.back().is_none() {
             return Ok(());
+        }
+        let mut nests = Nests::default();
+        let Some(whole) = self.nest(levels, from, of, &mut nests, bench)? else {
+            return Ok(());
+        };
+        let many = nests.all[whole].many;
+        self.takes(0, many)?;
+        let mut drawn = nests.all.iter().flat_map(|nest| &nest.drawable.forms);
+        if self.is_crowd(many) && !drawn.any(|(_, form)| matches!(form.kind, Kind::Lines(_) | Kind::Dots(_))) {
+            let crowd = self.crowd_of(&nests, whole);
+            self.crowds.push(CrowdPlaced {
+                crowd,
+                place: rows(place, &SAME),
+                materials: nests.all.iter().flat_map(|nest| nest.materials.clone()).collect(),
+                id,
+                object: id,
+            });
+            return Ok(());
+        }
+        nests.each(whole, place, &mut |nest, form, at| {
+            let nest = &nests.all[nest];
+            let thing = Thing {
+                form: self.form(&nest.drawable.forms[form].1),
+                place: rows(at, &METERS),
+                material: nest.materials[form],
+                id,
+                object: id,
+            };
+            self.things.push(thing);
+        });
+        Ok(())
+    }
+
+    /// All of a geometry, in its own space.
+    fn crowd_of(&mut self, nests: &Nests, whole: usize) -> Arc<Crowd> {
+        let held: Vec<_> = nests.all.iter().map(|nest| nest.drawable.clone()).collect();
+        let key = held.iter().map(|drawable| Arc::as_ptr(drawable).addr()).collect();
+        self.crowd(key, Inside::Geometry { _held: held }, || {
+            let (mut forms, mut first) = (vec![], vec![]);
+            for nest in &nests.all {
+                first.push(forms.len());
+                forms.extend(nest.drawable.forms.iter().map(|(_, form)| form.clone()));
+            }
+            let mut things = vec![];
+            nests.each(whole, &Matrix::moved([0.0; 3]), &mut |nest, form, at| {
+                // each form has a number in the list of materials too
+                let number = (first[nest] + form) as u32;
+                things.push(inside(number, rows(at, &METERS), number));
+            });
+            Crowd { forms, things }
+        })
+    }
+
+    /// Adds a geometry to the nests, and all that is in it, each once. None: there is nothing to see of it.
+    fn nest(
+        &mut self,
+        levels: &Arc<Levels>,
+        from: Option<&Arc<Geometry>>,
+        of: &mut MadeOf,
+        nests: &mut Nests,
+        bench: &Bench,
+    ) -> Result<Option<usize>> {
+        let place = (
+            Arc::as_ptr(levels).addr(),
+            from.map_or(0, |from| Arc::as_ptr(from).addr()),
+        );
+        if let Some(known) = nests.known.get(&place) {
+            return Ok(*known);
+        }
+        if levels.patches.is_empty() {
+            return Ok(None);
         }
         let all_one = of.object.is_some_and(|o| of.scene.has_material(o));
         let said = match from.filter(|_| !all_one) {
@@ -711,28 +856,45 @@ impl Gathered {
             }
         };
         let held = (levels.clone(), asked.cloned(), drawable.clone());
-        self.takes(0, (drawable.forms.len() + drawable.copies.len()) as u64)?;
-        let own = place.of(&Matrix::moved(levels.patches[0].middle));
-        for (part, form) in &drawable.forms {
+        let material = |(part, _): &(usize, _)| {
             let part = &key.2[*part];
             let said = part.said.as_deref().or(of.said);
             let is_smooth = part.moved.as_ref().is_some_and(|(how, _)| how.1.is_smooth());
-            let what = What {
-                material: (of.materials).with(of.scene, of.object, said, &part.columns, is_smooth),
-                id,
-            };
-            let form = self.form(form);
-            self.thing(form, &own, what);
-        }
+            (of.materials).with(of.scene, of.object, said, &part.columns, is_smooth)
+        };
+        let materials = drawable.forms.iter().map(material).collect();
         self.geometries.all.insert(key, held);
-        for (thing, at) in &drawable.copies {
-            let from = match from {
-                Some(geometry) => geometry.things.get(*thing),
-                None => None,
-            };
-            self.geometry(&levels.things[*thing], from, &place.of(at), id, of, bench)?;
+        let mut things = vec![None; levels.things.len()];
+        let used: BTreeSet<usize> = drawable.copies.iter().map(|(thing, _)| *thing).collect();
+        for thing in used {
+            let from = from.and_then(|geometry| geometry.things.get(thing));
+            things[thing] = self.nest(&levels.things[thing], from, of, nests, bench)?;
         }
-        Ok(())
+        let copies = drawable.copies.iter().filter_map(|(thing, _)| things[*thing]);
+        let many = copies.fold(drawable.forms.len() as u64, |many, thing| {
+            many.saturating_add(nests.all[thing].many)
+        });
+        nests.all.push(Nest {
+            drawable,
+            middle: Matrix::moved(levels.patches[0].middle),
+            materials,
+            things,
+            many,
+        });
+        let number = Some(nests.all.len() - 1);
+        nests.known.insert(place, number);
+        Ok(number)
+    }
+}
+
+/// A thing in a crowd.
+fn inside(form: u32, place: Rows, material: u32) -> Thing {
+    Thing {
+        form,
+        place,
+        material,
+        id: 0,
+        object: 0,
     }
 }
 

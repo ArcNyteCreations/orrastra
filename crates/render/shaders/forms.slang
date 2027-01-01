@@ -61,7 +61,7 @@ public static bool began_inside = false;
 public Marched meet_thing(Shapes* s, uint thing, Asked a, float most, inout float reached, uint looks_most, uint solids_most)
 {
     Thing t = thing_at(s, thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     bool begins = reached == 0.0, inside = reached < 0.0;
     if (!begins) a.near = abs(reached);
     Inner i = inner(t, f, a);
@@ -98,7 +98,7 @@ public struct Touched
 public Touched touched(Shapes* s, Asked a, Met m)
 {
     Thing t = thing_at(s, m.thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     Touched o;
     if (is_plain(f.kind)) { touch_plain(s, a, m, o.at, o.own, o.up, o.off, o.part); return o; }
     o.part = 0.0;

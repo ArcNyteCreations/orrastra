@@ -14,6 +14,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::camera::View;
 use crate::pace::Pace;
+use crate::pages::Crowds;
 use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, SubjectOnCard, Told, USED,
 };
@@ -412,6 +413,7 @@ pub struct Tracer {
     recipes: Recipes,
     plain: Plains,
     pictures: Pictures,
+    crowds: Crowds,
     subject: Option<SubjectThere>,
     /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
@@ -474,6 +476,7 @@ impl Tracer {
             recipes: Recipes::new(first.sorting.clone()),
             plain: Plains::default(),
             pictures: Pictures::default(),
+            crowds: Crowds::default(),
             first,
             to_screen,
             rest,
@@ -728,6 +731,7 @@ impl Tracer {
             &mut self.recipes,
             &mut self.plain,
             &mut self.pictures,
+            &mut self.crowds,
             subject,
             view.middle(),
             self.limits.page,
@@ -963,6 +967,7 @@ impl Tracer {
             self.recipes.bytes()
                 + self.plain.bytes()
                 + self.pictures.bytes()
+                + self.crowds.bytes()
                 + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }

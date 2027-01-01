@@ -88,6 +88,35 @@ pub struct Thing {
     pub object: u32,
 }
 
+/// Many things that stay as they are to each other, such as the copies in one geometry. They are made ready on the card once, and stay so
+/// wherever the crowd stands, whoever it belongs to and whatever changes beside it. Lines and dots can't be in one.
+#[derive(Clone, Debug, Default)]
+pub struct Crowd {
+    pub forms: Vec<Arc<Form>>,
+    /// In the crowd's own space. `form` is one of its own forms, `material` a place in [`CrowdPlaced::materials`], and the other numbers come
+    /// on top of the crowd's.
+    pub things: Vec<Thing>,
+}
+
+/// A crowd in its place. A ray goes through each alone, so a subject should have only a few, of thousands of things.
+#[derive(Clone, Debug)]
+pub struct CrowdPlaced {
+    pub crowd: Arc<Crowd>,
+    pub place: Rows,
+    pub materials: Vec<u32>,
+    pub id: u32,
+    pub object: u32,
+}
+
+impl PartialEq for CrowdPlaced {
+    /// By where the crowd is kept.
+    fn eq(&self, o: &CrowdPlaced) -> bool {
+        Arc::ptr_eq(&self.crowd, &o.crowd)
+            && (self.place, self.id, self.object) == (o.place, o.id, o.object)
+            && self.materials == o.materials
+    }
+}
+
 /// What the formulas of a material can ask of an object: see [`crate::KNOWN`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Object {
@@ -120,6 +149,7 @@ impl Default for Object {
 pub struct Subject {
     pub forms: Vec<Arc<Form>>,
     pub things: Vec<Thing>,
+    pub crowds: Vec<CrowdPlaced>,
     /// Those that aren't here are as [`Object::default`] says.
     pub objects: Vec<Object>,
     pub materials: Vec<Material>,
@@ -136,6 +166,7 @@ impl Subject {
             && self.forms.iter().zip(&other.forms).all(forms)
             && (!lit || (&self.lamps, self.sky) == (&other.lamps, other.sky))
             && self.things == other.things
+            && self.crowds == other.crowds
             && self.objects == other.objects
             && self.materials == other.materials
     }

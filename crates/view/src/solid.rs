@@ -44,9 +44,11 @@ impl Shown {
         let picked = self.picked.iter().filter(|_| self.xray.is_none());
         let marked: HashSet<u32> = picked.filter_map(number).chain(hover).collect();
         let things = subject.things.iter().filter(|t| marked.contains(&t.id));
+        let crowds = subject.crowds.iter().filter(|c| marked.contains(&c.id));
         let marked = (!marked.is_empty()).then(|| {
             Arc::new(Subject {
                 things: things.copied().collect(),
+                crowds: crowds.cloned().collect(),
                 ..subject.clone()
             })
         });
