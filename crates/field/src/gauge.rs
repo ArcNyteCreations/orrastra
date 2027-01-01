@@ -513,7 +513,7 @@ impl Gauge {
             ShapeKind::Cage(cage) if cage.is_empty() => self.nothing(),
             ShapeKind::Cage(cage) => leaf(self, Leaf::Cage(cage.clone()), whole, 1.0),
             ShapeKind::HalfSpace { normal, offset } => leaf(self, Leaf::HalfSpace(unit(*normal), *offset), whole, 1.0),
-            ShapeKind::Revolved(points) => {
+            ShapeKind::Revolved(points, _) => {
                 leaf(self, Leaf::Revolved(straight_line(points.iter().copied())), whole, 1.0)
             }
             ShapeKind::Sweep(sweep) => {
@@ -522,6 +522,7 @@ impl Gauge {
                 leaf(self, Leaf::Sweep(made), whole, grows)
             }
             ShapeKind::Surface(surface) => leaf(self, Leaf::Surface(Smooth::new(surface)), whole, 1.0),
+            ShapeKind::Thread(thread) => leaf(self, Leaf::Thread(*thread), whole, 1.0),
             ShapeKind::Lattice {
                 pattern,
                 cell,
@@ -620,7 +621,7 @@ impl Gauge {
 
     /// `once`: nothing else uses the shape, so what it is made of can be taken over.
     fn join(&mut self, (a, once): (Known, bool), (b, b_once): (Known, bool), how: Operation, seam: Seam) -> Known {
-        let marks = matches!(seam.kind, SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue) && seam.size > 0.0;
+        let marks = seam.kind.marks() && seam.size > 0.0;
         if self.is_nothing(&b) {
             return if how == Operation::Intersect && !marks { b } else { a };
         }
@@ -1504,16 +1505,17 @@ impl Joined {
             false => self.seam.intersect(a, b),
         };
         // it only ever grows with both, or it changes no faster than they do
-        let steady = !matches!(
-            self.seam.kind,
-            SeamKind::Columns | SeamKind::Pipe | SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue
-        );
+        let steady = match self.seam.kind {
+            SeamKind::Sunk | SeamKind::SunkV => true,
+            SeamKind::Columns | SeamKind::Pipe => false,
+            kind => !kind.marks(),
+        };
         let exact = a.low == a.high && low == high;
         let [new_low, new_high] = if steady || exact {
             [one(a.low, low), one(a.high, high)]
         } else {
             let wide = 0.5 * (a.high - a.low).max(high - low);
-            let more = if self.seam.kind == SeamKind::Pipe {
+            let more = if let SeamKind::Pipe | SeamKind::SunkRound = self.seam.kind {
                 std::f64::consts::SQRT_2
             } else {
                 1.0
@@ -1578,15 +1580,19 @@ impl Seam {
                 -a.min(b).min(column.max(a.max(b) - r))
             }
             SeamKind::Pipe => a.max(b).max(r - (a * a + b * b).sqrt()),
-            SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue => self.guided(a, b),
+            kind if kind.marks() => self.guided(a, b),
             _ => -self.union(-a, -b),
         }
     }
 
-    /// The second surface only marks a line on the first.
+    /// The second surface only marks a line on the first, or is sunk into it: then `b` is above 0 inside of it.
     fn guided(&self, a: f64, b: f64) -> f64 {
-        let (r, b) = (self.size, b.abs());
+        let (r, into) = (self.size, b);
+        let b = b.abs();
         match self.kind {
+            SeamKind::Sunk => a.max((a + r).min(into)),
+            SeamKind::SunkV => a.max((a + into) * 0.5),
+            SeamKind::SunkRound => a.max(r - libm::hypot(a, r - into)),
             SeamKind::Engrave => a.max((a + r - b) * 0.5),
             SeamKind::Groove => a.max((a + r).min(r - b)),
             _ => a.min((a - r).max(b - r)),
