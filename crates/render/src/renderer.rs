@@ -5,20 +5,22 @@
 //! Everything it has on a card belongs to this thread. Whoever owns the card lends it with [`Renderer::use_card`]. When what that gave is
 //! dropped, the thread lets go of all it has there first: a lost card can only be closed when nobody holds anything on it.
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
+use std::thread::{JoinHandle, Scope};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use orrastra_color::{Check, Colors, Grade, Output};
-use orrastra_gpu::{Card, Image};
+use orrastra_gpu::{Card, Format, Image};
 
 use crate::camera::View;
 use crate::programs::Rest;
 use crate::screen::ToScreen;
+use crate::solid::{Looks, Pane};
 use crate::subject::Subject;
-use crate::tracer::{Done, Limits, Load, Pixel, Quality, Saved, Tracer};
+use crate::tracer::{Done, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};
 
 /// The sums come down to main memory this often: so much a lost card costs.
 const SAVES: Duration = Duration::from_secs(10);
@@ -29,6 +31,15 @@ const TELLS: Duration = Duration::from_millis(200);
 /// How long a card is kept waiting for the thread to let go of it. While the large programs are still being made it waits for them, a second
 /// or two, since a driver can't be stopped in that; only one that does not answer takes as long as this.
 const LETS_GO: Duration = Duration::from_secs(5);
+
+/// After so long without work the card has fallen asleep. The first picture of a view then has only one of `FEW` pixels each way.
+const ASLEEP: Duration = Duration::from_secs(2);
+const FEW: u32 = 8;
+/// A plain view that rests this long gets smooth edges, as the mean of so many pictures.
+const RESTS: Duration = Duration::from_millis(150);
+const SMOOTH: u32 = 16;
+/// What only pictures need that follow light stays on the card for so long after the last one.
+const KEEPS: Duration = Duration::from_secs(10);
 
 /// How an order stands to those before and after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,16 +64,38 @@ pub struct Order {
     pub follows: Follows,
 }
 
+/// What a view shows: a plain picture, or one that follows light, with the lines of a plain view around things.
+#[derive(Clone)]
+pub struct Wanted {
+    pub plainly: Plainly,
+    pub size: [u32; 2],
+    /// It shows what [`Renderer::render_in`] makes for it, and a plain picture until there is some of that.
+    pub lit: bool,
+}
+
+/// A plain picture of a view.
+#[derive(Clone)]
+pub struct Drawn {
+    /// Of another size than the view while the card wakes up.
+    pub image: Arc<Image>,
+    /// What [`Renderer::view`] gave.
+    pub number: u64,
+    /// Nothing better comes.
+    pub finished: bool,
+}
+
 /// A picture as far as it is. Nothing writes into the image while someone holds it. Work begun after this was handed out finds it there.
 #[derive(Clone)]
 pub struct Shown {
-    /// Of the format [`ToScreen::format`] says for its colors.
+    /// Of the format [`ToScreen::format`] says for its colors, or of the view it was made for.
     pub image: Arc<Image>,
     /// Which order it is of: what [`Renderer::render`] gave.
     pub order: u64,
     pub colors: Arc<Colors>,
     /// Of each pixel. 0 is a first look without shadows.
     pub samples: f32,
+    /// Pixels that have samples.
+    pub size: [u32; 2],
     pub finished: bool,
     /// How long after the order was begun, in seconds.
     pub took: f32,
@@ -81,6 +114,16 @@ pub enum Heard {
     Read([u32; 2], [u32; 2], u64, Vec<Pixel>),
     /// The order of this number can't be made, for example because the card has no room. The next one is tried again.
     Failed(u64, anyhow::Error),
+    /// The view with this number can't be drawn plainly, as it is since [`Renderer::view`] gave the other one.
+    NotDrawn(usize, u64, anyhow::Error),
+}
+
+/// What is known of a view.
+#[derive(Default)]
+struct ViewState {
+    wanted: Option<(u64, Wanted)>,
+    drawn: Option<Drawn>,
+    lit: Option<Shown>,
 }
 
 struct State {
@@ -89,8 +132,13 @@ struct State {
     cards: u64,
     /// The thread has things on a card.
     holds: bool,
-    order: Option<Order>,
+    /// With the view it is for.
+    order: Option<(Option<usize>, Order)>,
     orders: u64,
+    views: BTreeMap<usize, ViewState>,
+    wants: u64,
+    /// When a hand did something last: see [`Renderer::stir`].
+    stirred: Instant,
     colors: Arc<Colors>,
     /// Pixels someone wants to know of.
     read: Option<([u32; 2], [u32; 2])>,
@@ -108,6 +156,9 @@ impl Default for State {
             holds: false,
             order: None,
             orders: 0,
+            views: BTreeMap::new(),
+            wants: 0,
+            stirred: Instant::now(),
             colors: Arc::new(Colors::new(&Grade::default(), Output::Srgb, Check::None, None)),
             read: None,
             newest: None,
@@ -163,11 +214,61 @@ impl Renderer {
 
     /// Wants this picture instead of the one before, and gives its number.
     pub fn render(&self, order: Order) -> u64 {
+        self.orders(None, order)
+    }
+
+    /// The same for a view, where it shows with the lines of [`Renderer::view`] around things: [`Renderer::newest_in`].
+    pub fn render_in(&self, view: usize, order: Order) -> u64 {
+        self.orders(Some(view), order)
+    }
+
+    fn orders(&self, view: Option<usize>, order: Order) -> u64 {
         let mut state = lock(&self.shared);
-        state.order = Some(order);
+        state.order = Some((view, order));
         state.orders += 1;
         self.shared.1.notify_all();
         state.orders
+    }
+
+    /// What this view shows from now on, and nothing for None. It is drawn before any light is followed. Gives its number.
+    pub fn view(&self, view: usize, wanted: Option<Wanted>) -> u64 {
+        let mut state = lock(&self.shared);
+        state.wants += 1;
+        let number = state.wants;
+        match wanted {
+            Some(wanted) => {
+                let held = state.views.entry(view).or_default();
+                held.lit.take_if(|_| !wanted.lit);
+                held.wanted = Some((number, wanted));
+            }
+            None => drop(state.views.remove(&view)),
+        }
+        self.shared.1.notify_all();
+        number
+    }
+
+    /// Something goes on beside the views, as when someone types. Edges get smooth only after that: it takes the card's time.
+    pub fn stir(&self) {
+        lock(&self.shared).stirred = Instant::now();
+    }
+
+    /// The newest plain picture of a view.
+    pub fn drawn(&self, view: usize) -> Option<Drawn> {
+        lock(&self.shared).views.get(&view)?.drawn.clone()
+    }
+
+    /// The newest picture of a view that follows light.
+    pub fn newest_in(&self, view: usize) -> Option<Shown> {
+        lock(&self.shared).views.get(&view)?.lit.clone()
+    }
+
+    /// Waits until this view has a plain picture of what this number stands for, but no longer than `most`.
+    pub fn wait(&self, view: usize, number: u64, most: Duration) {
+        let comes = |s: &mut State| {
+            let held = s.views.get(&view);
+            held.is_some_and(|v| v.drawn.as_ref().is_none_or(|d| d.number < number))
+        };
+        drop(self.shared.1.wait_timeout_while(lock(&self.shared), most, comes));
     }
 
     /// How light is shown from now on. The picture goes on as it is, and one that is finished is shown anew.
@@ -222,6 +323,9 @@ impl Drop for OnCard {
         let mut state = lock(&self.shared);
         if state.cards == self.number {
             (state.card, state.newest, state.bytes) = (None, None, 0);
+            for view in state.views.values_mut() {
+                (view.drawn, view.lit) = (None, None);
+            }
         }
         self.shared.1.notify_all();
         let newer = |s: &mut State| s.holds && s.cards == self.number;
@@ -283,19 +387,18 @@ fn on_card(
     let began = Instant::now();
     let mut tracer = Tracer::new(card, limits)?;
     std::thread::scope(|s| {
-        // the first pictures come while the large programs are still being made
-        let (send, rest) = channel();
-        s.spawn(move || {
-            let _ = send.send(Rest::new(card, limits.own_walk)); // nobody waits any more when the card is gone
-        });
         let mut making = Making {
             shared,
             card,
             tell,
-            rest: Some(rest),
+            scope: s,
+            own_walk: limits.own_walk,
+            rest: None,
+            begun: false,
             came: began,
             began,
             order: None,
+            place: None,
             subject: None,
             tried,
             images: vec![],
@@ -303,22 +406,32 @@ fn on_card(
             shown: None,
             saved: Instant::now(),
             told: (Instant::now(), Done::default()),
+            views: BTreeMap::new(),
+            busy: None,
+            asleep: true,
+            changed: Instant::now(),
+            lit: None,
         };
         while making.step(&mut tracer, cards, kept)? {}
         Ok(())
     })
 }
 
-struct Making<'a> {
+struct Making<'a, 's, 'e> {
+    scope: &'s Scope<'s, 'e>,
+    own_walk: bool,
     shared: &'a Shared,
     card: &'a Arc<Card>,
     tell: &'a dyn Fn(Heard),
-    /// The programs that are still being made.
+    /// The programs that follow light, while they are made. That begins with the first order, and a first look comes before they are there.
     rest: Option<Receiver<Result<Rest>>>,
+    begun: bool,
     /// When the card came, and when the order did.
     came: Instant,
     began: Instant,
     order: Option<(u64, Order)>,
+    /// The view it is for.
+    place: Option<usize>,
     /// What the tracer holds on the card. It stays there while nothing is wanted.
     subject: Option<Arc<Subject>>,
     /// The newest order that was begun, whether it could be made or not.
@@ -329,21 +442,108 @@ struct Making<'a> {
     shown: Option<(Instant, u64, bool)>,
     saved: Instant,
     told: (Instant, Done),
+    views: BTreeMap<usize, ViewThere>,
+    /// When the card had work last, and whether it slept before the order.
+    busy: Option<Instant>,
+    asleep: bool,
+    /// When something else was wanted last.
+    changed: Instant,
+    /// When light was followed last, as long as what that needs is on the card.
+    lit: Option<Instant>,
 }
 
-impl Making<'_> {
+/// A view on the card.
+#[derive(Default)]
+struct ViewThere {
+    /// For all pixels, and for the few of a first picture.
+    panes: [Option<Pane>; 2],
+    wanted: Option<(u64, Wanted)>,
+    /// The newest number of which something was drawn: with few pixels, and with all.
+    drawn: [u64; 2],
+    images: Vec<Arc<Image>>,
+    light: Option<Light>,
+    /// What the large pane holds a plain picture of.
+    before: Option<Plainly>,
+}
+
+/// A picture that follows light, without the lines around things.
+struct Light {
+    image: Image,
+    of: Shown,
+    view: View,
+    /// The looks it was shown with, and the pane holds what it sees.
+    looks: Option<Looks>,
+}
+
+impl ViewThere {
+    fn image(&mut self, card: &Arc<Card>, size: [u32; 2]) -> Result<Arc<Image>> {
+        free(&mut self.images, card, size, Format::Color)
+    }
+
+    fn pane(&mut self, card: &Arc<Card>, size: [u32; 2], few: bool) -> Result<&mut Pane> {
+        let pane = &mut self.panes[usize::from(few)];
+        pane.take_if(|p| p.size() != size);
+        if pane.is_none() {
+            *pane = Some(Pane::new(card, size)?);
+        }
+        Ok(pane.as_mut().expect("just made"))
+    }
+
+    /// Something else is wanted than what was drawn last.
+    fn is_old(&self) -> bool {
+        self.wanted.as_ref().is_some_and(|(number, _)| self.drawn[1] < *number)
+    }
+
+    /// Its edges can still get smoother.
+    fn has_steps(&self) -> bool {
+        let many = self.panes[0].as_ref().map_or(0, Pane::many);
+        self.light.is_none() && !self.is_old() && (1..SMOOTH).contains(&many)
+    }
+
+    fn bytes(&self) -> u64 {
+        let panes = self.panes.iter().flatten().map(Pane::bytes).sum::<u64>();
+        let images = self.images.iter().map(|i| i.bytes()).sum::<u64>();
+        panes + images + self.light.as_ref().map_or(0, |l| l.image.bytes())
+    }
+}
+
+/// An image that nobody holds: the newest is held in `State`, and one or two by whoever draws.
+fn free(images: &mut Vec<Arc<Image>>, card: &Arc<Card>, size: [u32; 2], format: Format) -> Result<Arc<Image>> {
+    images.retain(|i| i.size() == size && i.format() == format);
+    if let Some(image) = images.iter().find(|i| Arc::strong_count(i) == 1) {
+        return Ok(image.clone());
+    }
+    let new = Arc::new(Image::new(card, size, format)?);
+    images.push(new.clone());
+    Ok(new)
+}
+
+fn few(size: [u32; 2]) -> [u32; 2] {
+    size.map(|s| s.div_ceil(FEW))
+}
+
+impl<'s> Making<'_, 's, '_> {
     /// One step of the way. False when the card is wanted back.
     fn step(&mut self, tracer: &mut Tracer, cards: u64, kept: &mut Kept) -> Result<bool> {
         let done = self.shown.is_some_and(|s| s.2);
         let idle = self.order.is_none() || done || self.rest.is_some();
         let mut state = lock(self.shared);
         let mine = self.order.as_ref().map(|o| o.0);
+        let old = |s: &State| {
+            let known = |i: &usize| self.views.get(i).and_then(|v| v.wanted.as_ref()).map(|w| w.0);
+            let changed = |(i, v): (&usize, &ViewState)| v.wanted.as_ref().map(|w| w.0) != known(i);
+            s.views.len() != self.views.len() || s.views.iter().any(changed)
+        };
+        let steps = self.views.values().any(ViewThere::has_steps);
+        let works = self.views.values().any(ViewThere::is_old) || steps && self.changed.elapsed() >= RESTS;
         let same = |s: &State| {
             let wants = mine.is_some() && (s.read.is_some() || !Arc::ptr_eq(&s.colors, &self.colors));
+            let wants = wants || works || old(s);
             !s.over && s.cards == cards && s.card.is_some() && !wants && (s.order.is_none() || Some(s.orders) == mine)
         };
         if idle && same(&state) {
             let long = Duration::from_millis(if self.rest.is_some() { 3 } else { 500 });
+            let long = if steps { long.min(RESTS) } else { long };
             state = self
                 .shared
                 .1
@@ -357,6 +557,17 @@ impl Making<'_> {
         // whoever moves something would see only first looks, or nothing at all
         let first = self.shown.is_some_and(|s| s.1 == 0) && self.rest.is_none();
         let holds = first && matches!(&self.order, Some((_, o)) if o.follows == Follows::Moving);
+        if old(&state) {
+            self.views.retain(|i, _| state.views.contains_key(i));
+            for (i, view) in &state.views {
+                let there = self.views.entry(*i).or_default();
+                there.wanted = view.wanted.clone();
+                there
+                    .light
+                    .take_if(|_| view.wanted.as_ref().is_none_or(|(_, w)| !w.lit));
+            }
+            self.changed = Instant::now();
+        }
         let newer = state
             .order
             .clone()
@@ -366,10 +577,17 @@ impl Making<'_> {
         let read = state.read.take();
         let others = !Arc::ptr_eq(&state.colors, &self.colors);
         self.colors = state.colors.clone();
+        self.changed = self.changed.max(state.stirred);
         drop(state);
         if rests {
             self.order = None;
             self.tells(tracer);
+        }
+        if self.order.is_none() && self.lit.is_some_and(|l| l.elapsed() > KEEPS) {
+            (self.lit, self.subject) = (None, None);
+            self.images.clear();
+            tracer.rest();
+            self.counts(tracer);
         }
 
         if let Some(rest) = &self.rest {
@@ -385,7 +603,12 @@ impl Making<'_> {
                 Err(TryRecvError::Disconnected) => return Err(anyhow!("Making the programs broke")),
             }
         }
-        if let Some((number, order)) = newer {
+        // what one sees at once comes before light
+        if self.draws(tracer)? {
+            return Ok(true);
+        }
+        if let Some((number, (place, order))) = newer {
+            self.place = place;
             self.begins(tracer, number, order, kept)?;
             return Ok(true);
         }
@@ -409,6 +632,7 @@ impl Making<'_> {
             return Ok(true);
         }
         tracer.work()?;
+        (self.busy, self.lit) = (Some(Instant::now()), Some(Instant::now()));
         if order.quality.time.is_some_and(|t| self.began.elapsed() > t) {
             tracer.stop();
         }
@@ -440,12 +664,141 @@ impl Making<'_> {
         Ok(true)
     }
 
+    /// Draws what is wanted of one view, if anything is.
+    fn draws(&mut self, tracer: &mut Tracer) -> Result<bool> {
+        let oldest = self
+            .views
+            .iter()
+            .filter(|(_, v)| v.is_old())
+            .min_by_key(|(_, v)| v.drawn[1]);
+        let steps = || {
+            let rests = self.changed.elapsed() >= RESTS;
+            self.views.iter().find(|(_, v)| rests && v.has_steps())
+        };
+        let Some(i) = oldest.or_else(steps).map(|(i, _)| *i) else {
+            return Ok(false);
+        };
+        let asleep = self.busy.is_none_or(|b| b.elapsed() > ASLEEP);
+        let there = self.views.get_mut(&i).expect("just found");
+        let (number, wanted) = there.wanted.clone().expect("it is old or has steps");
+        let drawn = match there.light {
+            Some(_) => Self::lines(there, self.card, tracer, &wanted).map(|lit| (None, lit)),
+            None => Self::plain(there, self.card, tracer, number, &wanted, asleep).map(|drawn| (Some(drawn), None)),
+        };
+        self.busy = Some(Instant::now());
+        match drawn {
+            Ok((drawn, lit)) => {
+                let mut state = lock(self.shared);
+                if let Some(view) = state.views.get_mut(&i) {
+                    view.drawn = drawn.or(view.drawn.take());
+                    view.lit = lit.or(view.lit.take());
+                }
+                self.shared.1.notify_all();
+                drop(state);
+                self.counts(tracer);
+                (self.tell)(Heard::Shown);
+            }
+            Err(why) if self.card.is_lost() => return Err(why),
+            Err(why) => {
+                // it is tried again once it is another one
+                *there = ViewThere {
+                    drawn: [number; 2],
+                    wanted: there.wanted.take(),
+                    ..Default::default()
+                };
+                (self.tell)(Heard::NotDrawn(i, number, why));
+            }
+        }
+        Ok(true)
+    }
+
+    fn plain(
+        there: &mut ViewThere,
+        card: &Arc<Card>,
+        tracer: &mut Tracer,
+        number: u64,
+        wanted: &Wanted,
+        asleep: bool,
+    ) -> Result<Drawn> {
+        let Wanted { plainly, size, .. } = wanted;
+        if asleep && there.is_old() && there.drawn[0] < number {
+            let size = few(*size);
+            let image = there.image(card, size)?;
+            tracer.plain(there.pane(card, size, true)?, plainly, None, &image)?;
+            there.drawn[0] = number;
+            return Ok(Drawn {
+                image,
+                number,
+                finished: false,
+            });
+        }
+        let image = there.image(card, *size)?;
+        let before = there.before.replace(plainly.clone());
+        let hovers = there.is_old() && before.is_some_and(|b| b.same_but_hover(plainly));
+        let next = if there.is_old() {
+            0
+        } else {
+            there.pane(card, *size, false)?.many()
+        };
+        let pane = there.pane(card, *size, false)?;
+        if hovers && pane.many() > 0 {
+            tracer.hover(pane, &plainly.view, &plainly.looks, &image)?;
+        } else {
+            tracer.plain(pane, plainly, Some(next), &image)?;
+        }
+        let finished = pane.many() >= SMOOTH;
+        there.drawn = [number; 2];
+        Ok(Drawn {
+            image,
+            number,
+            finished,
+        })
+    }
+
+    /// Other lines over the same light, where they changed.
+    fn lines(there: &mut ViewThere, card: &Arc<Card>, tracer: &mut Tracer, wanted: &Wanted) -> Result<Option<Shown>> {
+        there.drawn = there.wanted.as_ref().map_or(there.drawn, |(number, _)| [*number; 2]);
+        let light = there.light.as_ref().expect("it is lit");
+        let looks = &wanted.plainly.looks;
+        let size = match &light.looks {
+            Some(l) if l.same_but_hover(looks) && l.hover == looks.hover => return Ok(None),
+            Some(_) => there.panes[0].as_ref().map(Pane::size),
+            None => None,
+        };
+        let Some(size) = size else { return Ok(None) }; // the next picture that follows light has them
+        let image = there.image(card, size)?;
+        let (Some(pane), Some(light)) = (&mut there.panes[0], &mut there.light) else {
+            return Ok(None);
+        };
+        tracer.lit(pane, &light.view, looks, &light.image, false, &image)?;
+        light.looks = Some(looks.clone());
+        light.of.image = image;
+        Ok(Some(light.of.clone()))
+    }
+
+    /// Says what it has of the card's memory.
+    fn counts(&self, tracer: &Tracer) {
+        let bytes = tracer.memory().iter().sum::<u64>() + self.images.iter().map(|i| i.bytes()).sum::<u64>();
+        lock(self.shared).bytes = bytes + self.views.values().map(ViewThere::bytes).sum::<u64>();
+    }
+
     fn begins(&mut self, tracer: &mut Tracer, number: u64, order: Order, kept: &mut Kept) -> Result<()> {
         if self.order.is_none() || self.shown.is_some_and(|s| s.2) {
             self.told.0 = Instant::now(); // it had nothing to do
         }
+        if !self.begun {
+            self.begun = true;
+            let (send, rest) = channel();
+            let (card, own_walk) = (self.card.clone(), self.own_walk);
+            self.scope.spawn(move || {
+                let _ = send.send(Rest::new(&card, own_walk)); // nobody waits any more when the card is gone
+            });
+            (self.rest, self.came) = (Some(rest), Instant::now());
+        }
         *self.tried = number;
         self.began = Instant::now();
+        self.lit = Some(self.began);
+        self.asleep = self.busy.is_none_or(|b| b.elapsed() > ASLEEP);
         let first = order.follows == Follows::None;
         // taken out: if it breaks halfway, nothing is known of what the tracer holds
         let had = self.subject.take();
@@ -463,8 +816,7 @@ impl Making<'_> {
         self.order = Some((number, order));
         self.told.1 = tracer.done();
         self.saved = Instant::now();
-        let bytes = tracer.memory().iter().sum::<u64>();
-        lock(self.shared).bytes = bytes + self.images.iter().map(|i| i.bytes()).sum::<u64>();
+        self.counts(tracer);
         if first {
             return self.hand_out(tracer, tracer.done().samples, false);
         }
@@ -485,33 +837,68 @@ impl Making<'_> {
     /// Makes what the tracer shows the newest picture.
     fn hand_out(&mut self, tracer: &mut Tracer, samples: u64, finished: bool) -> Result<()> {
         let (number, order) = self.order.as_ref().expect("one is being made");
-        // into one that nobody holds: the newest is held in `State`, and one or two by whoever draws
-        let format = ToScreen::format(&self.colors);
-        self.images.retain(|i| i.size() == order.size && i.format() == format);
-        let free = self.images.iter().position(|i| Arc::strong_count(i) == 1);
-        let image = match free {
-            Some(i) => self.images[i].clone(),
-            None => {
-                let new = Arc::new(Image::new(self.card, order.size, format)?);
-                self.images.push(new.clone());
-                new
-            }
-        };
-        tracer.to_screen(&image, &self.colors)?;
         let pixels = order.size.iter().map(|s| *s as f32).product::<f32>();
-        let shown = Shown {
+        let shown = |image| Shown {
             image,
             order: *number,
             colors: self.colors.clone(),
             samples: samples as f32 / pixels,
+            size: order.size,
             finished,
             took: self.began.elapsed().as_secs_f32(),
         };
+        let format = ToScreen::format(&self.colors);
+        let there = self.place.map(|i| (i, self.views.get_mut(&i)));
+        let (view, shown) = match there {
+            None => {
+                let image = free(&mut self.images, self.card, order.size, format)?;
+                tracer.to_screen(&image, &self.colors)?;
+                (None, shown(image))
+            }
+            Some((i, Some(there))) if there.wanted.as_ref().is_some_and(|(_, w)| w.lit) => {
+                let wanted = there.wanted.as_ref().expect("just seen").1.clone();
+                // the card is still slow: few pixels see what stands there, and the next picture has them all
+                let few_ = std::mem::take(&mut self.asleep) && order.follows == Follows::Moving;
+                let size = if few_ { few(wanted.size) } else { wanted.size };
+                let image = there.image(self.card, size)?;
+                let fits = |l: &Light| l.image.size() == order.size && l.image.format() == format;
+                let old = there.light.take().filter(fits);
+                let holds = old.as_ref().is_some_and(|l| l.looks.is_some() && l.of.order == *number);
+                let light = match old {
+                    Some(old) => old.image,
+                    None => Image::new(self.card, order.size, format)?,
+                };
+                tracer.to_screen(&light, &self.colors)?;
+                let looks = wanted.plainly.looks;
+                let pane = there.pane(self.card, size, few_)?;
+                tracer.lit(pane, &order.view, &looks, &light, !holds, &image)?;
+                let of = shown(image);
+                there.light = Some(Light {
+                    image: light,
+                    of: of.clone(),
+                    view: order.view,
+                    looks: (!few_).then_some(looks),
+                });
+                there.before = None;
+                (Some(i), of)
+            }
+            _ => {
+                self.shown = Some((Instant::now(), samples, finished));
+                return Ok(()); // nobody wants it any more
+            }
+        };
         self.shown = Some((Instant::now(), samples, finished));
         let mut state = lock(self.shared);
-        if state.card.is_some() {
-            state.newest = Some(shown);
+        match view {
+            _ if state.card.is_none() => {}
+            None => state.newest = Some(shown),
+            Some(i) => {
+                if let Some(view) = state.views.get_mut(&i) {
+                    (view.lit, view.drawn) = (Some(shown), None);
+                }
+            }
         }
+        self.shared.1.notify_all();
         drop(state);
         (self.tell)(Heard::Shown);
         Ok(())

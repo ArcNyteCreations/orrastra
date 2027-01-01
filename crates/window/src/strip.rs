@@ -165,7 +165,7 @@ impl Inside {
     /// Of the last thing done. What was added has its size in its step.
     fn strip_of_last(&self) -> Option<Strip> {
         let last = self.now.last.as_ref()?;
-        if matches!(last.command.menu, Some(("Add", 0 | 1)))
+        if matches!(last.command.menu, Some(("Add", 0..=2)))
             && let Some(object) = self.now.active.as_ref().and_then(|a| self.now.scene.objects().get(a))
             && let Some(node) = object.node()
         {

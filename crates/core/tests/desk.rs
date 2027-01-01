@@ -250,6 +250,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("make_single_user", args([])),
         ("add_paint_layer", args([])),
         ("show_paint", args([])),
+        ("duplicate_layers", args([])),
+        ("add_mask", args([("mask", "dust".into())])),
         ("remove_paint", args([])),
         ("turn_towards", args([("at", [3.0, 4.0, 5.0].into())])),
         ("randomize", args([])),
@@ -312,6 +314,16 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_parent_jump", objects("Cube")),
         ("parent_to_empty", args([])),
         ("add_empty", args([])),
+        ("add_light", args([])),
+        ("add_point_light", args([])),
+        (
+            "add_sun_light",
+            args([("looks_at", [0.0, 1.0, 2.0].into()), ("looks_wide", 3.0.into())]),
+        ),
+        (
+            "add_spot_light",
+            args([("aim", [1.0; 3].into()), ("power", 40.0.into())]),
+        ),
         ("paste", args([("piece", PIECE.into())])),
         ("select", objects("Pipe,Cube")),
         ("cut", args([])),
@@ -652,6 +664,17 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("duplicate_steps", nodes(&[LEAN])),
         ("copy_steps", with(nodes(&[LEAN]), &[("objects", "Other Plate".into())])),
         ("delete_steps", nodes(&[LIFT])),
+        (
+            "add_paint_layer",
+            args([("new", LOW.into())]),
+        ),
+        (
+            "add_paint_layer",
+            args([("new", HIGH.into())]),
+        ),
+        ("move_layers", with(nodes(&[HIGH]), &[("at", LOW.into()), ("where", "under".into())])),
+        ("copy_layers", with(nodes(&[LOW]), &[("objects", "Other Plate".into())])),
+        ("delete_layers", nodes(&[LOW])),
         ("duplicate_nodes", nodes(&[BOTH])),
         ("dissolve_nodes", nodes(&[TURN])),
     ]
@@ -680,6 +703,8 @@ const OPENED: &str = "~00000000000000000000090000";
 const PLATE: &str = "~000000000000000000000b0000";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
+const LOW: &str = "~000000000000000000000f0000";
+const HIGH: &str = "~00000000000000000000100000";
 const RULER: &str = "~000000000000000000000e0000";
 
 const END: &str = "~000000000000000000000a0000";

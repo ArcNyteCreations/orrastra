@@ -2750,6 +2750,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "bytemuck",
+ "libc",
  "orrastra-color",
  "orrastra-core",
  "orrastra-field",

@@ -9,7 +9,7 @@ import material;
 import subject;
 import camera;
 import engine;
-import seen;
+import grainy;
 
 [[vk::push_constant]] Told told;
 
@@ -104,7 +104,7 @@ void show(uint2 at : SV_DispatchThreadID)
     pictures[e.picture][at] = float4(min(light / float(many), 65000.0), 1.0); // more does not fit its halves
 }
 
-struct Sees { Engine* engine; Seen* into; };
+struct Sees { Engine* engine; Grainy* into; };
 [[vk::push_constant]] Sees sees;
 
 // What is to be known of every pixel before its grain is taken out. Of pictures that are finished.

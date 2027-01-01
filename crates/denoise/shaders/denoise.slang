@@ -7,7 +7,7 @@
 // blocks of 16.
 import table;
 import paths;
-import seen;
+import grainy;
 
 float2 halves(uint two) { return spirv_asm { OpExtInst $$float2 result glsl450 UnpackHalf2x16 $two }; }
 // What is too much for a half stays a number.
@@ -40,7 +40,7 @@ float bright(float3 c) { return dot(c, float3(0.212671, 0.715160, 0.072169)); }
 
 struct Measures
 {
-    Seen* seen;
+    Grainy* grainy;
     float* lights;               // one for each square
     float2* rows;                // for each row of squares, the sum of their logarithms, and how many are not black
     float* scale;                // what light is taken times, so that the middle of the picture is an ordinary gray
@@ -57,7 +57,7 @@ void measure_squares(uint2 at : SV_DispatchThreadID)
     uint2 begin = at * m.size / m.squares, end = (at + 1) * m.size / m.squares;
     float light = 0.0;
     for (uint y = begin.y; y < end.y; y++)
-        for (uint x = begin.x; x < end.x; x++) light += bright(max(m.seen[y * m.size.x + x].light, 0.0));
+        for (uint x = begin.x; x < end.x; x++) light += bright(max(m.grainy[y * m.size.x + x].light, 0.0));
     m.lights[at.y * m.squares.x + at.x] = light / float((end.x - begin.x) * (end.y - begin.y));
 }
 
@@ -88,7 +88,7 @@ void measure_all()
 
 struct Passes
 {
-    Seen* seen;
+    Grainy* grainy;
     float* scale;
     uint* known;                 // the grid the network begins with: light, color, facing, and the strength of the grain in channel 9
     uint* made;                  // the one it ends with
@@ -112,7 +112,7 @@ void enter(uint2 group : SV_DispatchThreadID)
     float numbers[16] = {};
     if (all(at < p.size))
     {
-        Seen s = p.seen[at.y * p.size.x + at.x];
+        Grainy s = p.grainy[at.y * p.size.x + at.x];
         float scale = *p.scale, light = bright(s.light);
         float3 curved = curve(max(s.light * scale, 0.0)) / CURVE_MOST;
         for (uint i = 0; i < 3; i++)
@@ -128,7 +128,7 @@ void enter(uint2 group : SV_DispatchThreadID)
     for (uint i = 0; i < 8; i++) to[i] = two_halves(float2(numbers[2 * i], numbers[2 * i + 1]));
 }
 
-// Grain as strong as the first can't be seen, and all light comes from the plain mean there. From the second on all comes from the network.
+// Grain as strong as the first can't be grainy, and all light comes from the plain mean there. From the second on all comes from the network.
 static const float SEEN_FROM = 0.001, SEEN_ALL = 0.004;
 // The strength at one pixel is a guess from two numbers. So many pixels each way tell it together.
 static const int AROUND = 3;
@@ -154,7 +154,7 @@ void leave(uint2 group : SV_DispatchThreadID)
     uint* of = p.made + (by.y * p.tile.x + by.x) * 8;
     float3 clean = uncurve(max(float3(halves(of[0]), halves(of[1]).x), 0.0) * CURVE_MOST) / *p.scale;
     uint place = at.y * p.size.x + at.x;
-    float3 plain = p.seen[place].light;
+    float3 plain = p.grainy[place].light;
     float3 light = part == 0.0 ? plain : lerp(plain, clean, part);
     for (uint i = 0; i < 3; i++) p.into[3 * place + i] = light[i];
 }

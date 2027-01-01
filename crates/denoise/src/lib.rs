@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Takes the grain out of a picture, on the graphics card, with the network of Open Image Denoise. Any card does it: the network runs in
-//! programs of our own. Knows no renderer: whoever has a picture writes its pixels as `render/shaders/seen.slang` says.
+//! programs of our own. Knows no renderer: whoever has a picture writes its pixels as `render/shaders/grainy.slang` says.
 //!
 //! A network guesses, and would blur a fine scratch that the plain mean of all samples shows well. So it only has a say where there is
 //! grain to be seen: the cleaner a pixel is, the more of its plain mean stays, until nothing else is left.
@@ -19,8 +19,8 @@ use network::{BLOCK, From, Network};
 
 const CODE: Code = orrastra_gpu::code!("denoise");
 
-/// Bytes of a pixel that comes in: `Seen` in render/shaders/seen.slang. And of one that comes out.
-const SEEN: u64 = 24;
+/// Bytes of a pixel that comes in: `Grainy` in render/shaders/grainy.slang. And of one that comes out.
+const GRAINY: u64 = 24;
 const MADE: u64 = 12;
 
 /// The network halves the picture four times.
@@ -64,7 +64,7 @@ struct Programs {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Measures {
-    seen: u64,
+    grainy: u64,
     lights: u64,
     rows: u64,
     scale: u64,
@@ -75,7 +75,7 @@ struct Measures {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Passes {
-    seen: u64,
+    grainy: u64,
     scale: u64,
     known: u64,
     made: u64,
@@ -266,16 +266,19 @@ impl Denoiser {
         self.side = side;
     }
 
-    /// The light of each pixel of `seen` without its grain, row by row. `goes` hears before each work how far it is, from 0 to 1, and may
+    /// The light of each pixel of `grainy` without its grain, row by row. `goes` hears before each work how far it is, from 0 to 1, and may
     /// end it: then there is none.
     pub fn clean(
         &mut self,
-        seen: &Buffer,
+        grainy: &Buffer,
         size: [u32; 2],
         mut goes: impl FnMut(f32) -> Result<bool>,
     ) -> Result<Option<Vec<[f32; 3]>>> {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        ensure!(pixels > 0 && seen.bytes() >= pixels * SEEN, "there is no such picture");
+        ensure!(
+            pixels > 0 && grainy.bytes() >= pixels * GRAINY,
+            "there is no such picture"
+        );
         let (places, each) = places(&self.network);
         let into = Buffer::new(&self.card, pixels * MADE, Memory::Card)?;
         let (tiles, grids) = self.room(size, each)?;
@@ -285,7 +288,7 @@ impl Denoiser {
         let scale = measured.address();
         let rows = scale + 8;
         let measures = Measures {
-            seen: seen.address(),
+            grainy: grainy.address(),
             lights: rows + 8 * u64::from(squares[1]),
             rows,
             scale,
@@ -301,7 +304,7 @@ impl Denoiser {
             let area = u64::from(tile.size[0]) * u64::from(tile.size[1]);
             let at = |i: usize| grids.address() + places[i] * area / 256;
             let passes = Passes {
-                seen: seen.address(),
+                grainy: grainy.address(),
                 scale,
                 known: at(self.network.all.len()),
                 made: at(self.network.all.len() - 1),

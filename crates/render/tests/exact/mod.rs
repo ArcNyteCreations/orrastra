@@ -98,13 +98,19 @@ impl Exact {
         all
     }
 
-    /// The pixels whose first sample is not what is there. A hit is right to a tenth of a pixel or a thousandth of a form's unit, so what
+    /// The pixels that don't have what is there, where the ray of each goes through `place`. A hit is right to a tenth of a pixel or a thousandth of a form's unit, so what
     /// a ray a little beside this one meets is right too, and all between two of them.
-    pub fn wrong(&self, view: &View, size: [u32; 2], given: &[Given]) -> Vec<String> {
+    pub fn wrong(
+        &self,
+        view: &View,
+        size: [u32; 2],
+        given: &[Given],
+        place: impl Fn([u32; 2]) -> [f64; 2],
+    ) -> Vec<String> {
         let mut wrong = vec![];
         for (i, given) in given.iter().enumerate() {
             let pixel = [i as u32 % size[0], i as u32 / size[0]];
-            let first_place = first_place(pixel);
+            let first_place = place(pixel);
             let ray = |dx: f64, dy: f64| {
                 let place = std::array::from_fn(|k| first_place[k] + [dx, dy][k]);
                 let Some(ray) = view.ray(size, place) else {
@@ -207,44 +213,4 @@ impl Solid {
         let both = [sides[0].max(ends[0]), sides[1].min(ends[1])];
         (both[0] < both[1]).then_some(both)
     }
-}
-
-/// Where on the picture the first sample of this pixel lies, with seed 0: shaders/random.slang once more.
-pub fn first_place(pixel: [u32; 2]) -> [f64; 2] {
-    let mix = |mut x: u32| {
-        x ^= x >> 16;
-        x = x.wrapping_mul(0x7feb_352d);
-        x ^= x >> 15;
-        x = x.wrapping_mul(0x846c_a68b);
-        x ^ x >> 16
-    };
-    let mix2 = |a: u32, b: u32| mix(a ^ b.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15));
-    let scramble = |x: u32, seed: u32| {
-        let mut x = x.reverse_bits();
-        x ^= x.wrapping_mul(0x3d20_adea);
-        x = x.wrapping_add(seed);
-        x = x.wrapping_mul((seed >> 16) | 1);
-        x ^= x.wrapping_mul(0x0552_6c56);
-        x ^= x.wrapping_mul(0x53a2_2864);
-        x.reverse_bits()
-    };
-    let purpose = mix2(0, 0);
-    let mut curve = 0;
-    for bit in 0..16 {
-        curve |= (pixel[0] >> bit & 1) << (2 * bit) | (pixel[1] >> bit & 1) << (2 * bit + 1);
-    }
-    let i = scramble(curve, purpose);
-    // the second row of Sobol's numbers, one bit after the other
-    let (mut y, mut column) = (0u32, 1u32 << 31);
-    for bit in 0..32 {
-        if i >> bit & 1 != 0 {
-            y ^= column;
-        }
-        column ^= column >> 1;
-    }
-    let inside = [
-        scramble(i.reverse_bits(), mix2(purpose, 1)),
-        scramble(y, mix2(purpose, 2)),
-    ];
-    std::array::from_fn(|k| f64::from(pixel[k]) + f64::from(inside[k]) / 4_294_967_296.0)
 }

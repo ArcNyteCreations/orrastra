@@ -243,6 +243,13 @@ fn a_folder_is_blended_as_one_layer() {
     let coat = ground.painted(&results, "folder", &plain(), "coat").unwrap();
     assert!(apart(&coat, &[0.5 + 0.5 * 0.8 * (0.5 * 1.0 - 0.5)]) < 1e-6, "{coat:?}");
     assert_eq!(ground.painted(&results, "folder", &plain(), "roughness"), None);
+
+    // off, what it holds goes with it, also when nothing lies below
+    let mut off = scene.nodes().get("folder").unwrap().as_ref().clone();
+    off.put("flags", Value::read(r#"{"bypass": true}"#).unwrap());
+    scene.set_node("folder", off);
+    let results = ground.works.work(&scene, ["folder"]);
+    assert!(matches!(given(&results, "folder"), Data::Nothing));
 }
 
 /// The same places in meters have the same paint on an object that was turned and made longer: it goes along, and a spot keeps its size.

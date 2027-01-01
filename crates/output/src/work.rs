@@ -636,14 +636,14 @@ impl Work<'_> {
         }
         self.does("Takes out the grain");
         let (mut ends, began) = (None, Instant::now());
-        let did = there.tracer.seen().and_then(|seen| {
+        let did = there.tracer.grainy().and_then(|grainy| {
             if there.denoiser.is_none() {
                 there.denoiser = Some(Denoiser::new(&there.card)?);
                 there.card.save_programs();
             }
             let mut hands = Instant::now();
             let denoiser = there.denoiser.as_mut().expect("just made");
-            denoiser.clean(&seen, size, |_| {
+            denoiser.clean(&grainy, size, |_| {
                 let mut moves = hands.elapsed() > HANDS && self.finals.hand_moved(HAND_RESTS);
                 while moves && ends.is_none() {
                     std::thread::sleep(Duration::from_millis(5));

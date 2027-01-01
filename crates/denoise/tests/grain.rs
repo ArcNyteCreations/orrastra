@@ -11,10 +11,10 @@ use half::f16;
 use orrastra_denoise::Denoiser;
 use orrastra_gpu::{Buffer, Card};
 
-/// As in render/shaders/seen.slang.
+/// As in render/shaders/grainy.slang.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-struct Seen {
+struct Grainy {
     light: [f32; 3],
     off: f32,
     facing: [i16; 2],
@@ -24,7 +24,7 @@ struct Seen {
 const SIZE: [u32; 2] = [150, 90];
 
 /// A ball over checkers, with the grain of a few samples. `off` is how strong its grain is said to be.
-fn ball(size: [u32; 2], off: f32) -> Vec<Seen> {
+fn ball(size: [u32; 2], off: f32) -> Vec<Grainy> {
     let mut chance = 7u32;
     let mut next = || {
         chance = chance.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -50,7 +50,7 @@ fn ball(size: [u32; 2], off: f32) -> Vec<Seen> {
         };
         let bright = 3.0 * (1.2 + (y / h * PI).sin()) * if out < 1.0 { 1.3 - out } else { 1.0 };
         let grain = -(0..4).map(|_| next().max(1e-6).ln()).sum::<f32>() / 4.0;
-        Seen {
+        Grainy {
             light: [0, 1, 2].map(|k| f32::from(color[k]) / 255.0 * bright * grain),
             off,
             facing: n.map(|k| (k * 32767.0).round() as i16),
@@ -64,9 +64,9 @@ fn card() -> Arc<Card> {
     Arc::new(Card::open(None).unwrap())
 }
 
-fn clean(denoiser: &mut Denoiser, card: &Arc<Card>, seen: &[Seen], size: [u32; 2]) -> Vec<[f32; 3]> {
-    let seen = Buffer::of(card, seen).unwrap();
-    denoiser.clean(&seen, size, |_| Ok(true)).unwrap().unwrap()
+fn clean(denoiser: &mut Denoiser, card: &Arc<Card>, grainy: &[Grainy], size: [u32; 2]) -> Vec<[f32; 3]> {
+    let grainy = Buffer::of(card, grainy).unwrap();
+    denoiser.clean(&grainy, size, |_| Ok(true)).unwrap().unwrap()
 }
 
 fn intels() -> PathBuf {
@@ -89,27 +89,27 @@ fn it_comes_out_as_from_open_image_denoise() {
     assert_eq!(card.mistakes(), 0);
 }
 
-/// Where the grain is too weak to be seen the plain mean stays, to the bit.
+/// Where the grain is too weak to be grainy the plain mean stays, to the bit.
 #[test]
 fn what_is_clean_stays_as_it_is() {
     let card = card();
-    let seen = ball(SIZE, 0.0);
-    let made = clean(&mut Denoiser::new(&card).unwrap(), &card, &seen, SIZE);
-    assert!(made.iter().zip(&seen).all(|(made, seen)| *made == seen.light));
+    let grainy = ball(SIZE, 0.0);
+    let made = clean(&mut Denoiser::new(&card).unwrap(), &card, &grainy, SIZE);
+    assert!(made.iter().zip(&grainy).all(|(made, grainy)| *made == grainy.light));
 }
 
 #[test]
 fn nobody_sees_where_tiles_meet() {
     let card = card();
     let size = [250, 230];
-    let seen = ball(size, 1e30);
+    let grainy = ball(size, 1e30);
     let mut denoiser = Denoiser::new(&card).unwrap();
-    let whole = clean(&mut denoiser, &card, &seen, size);
+    let whole = clean(&mut denoiser, &card, &grainy, size);
     denoiser.tiles_of(224);
-    assert!(clean(&mut denoiser, &card, &seen, size) == whole);
+    assert!(clean(&mut denoiser, &card, &grainy, size) == whole);
     // and it ends when it is told to
-    let seen = Buffer::of(&card, &seen).unwrap();
-    assert!(denoiser.clean(&seen, size, |part| Ok(part < 0.5)).unwrap().is_none());
+    let grainy = Buffer::of(&card, &grainy).unwrap();
+    assert!(denoiser.clean(&grainy, size, |part| Ok(part < 0.5)).unwrap().is_none());
 }
 
 /// `oidnDenoise` (version 2.5.1, `--device cpu --hdr ball.pfm --alb color.pfm --nrm facing.pfm -o clean.pfm`) gets the picture from the
@@ -131,17 +131,17 @@ fn take_intels_answer() {
             .collect();
         return fs::write(intels(), all).unwrap();
     }
-    let seen = ball(SIZE, 0.0);
-    let way = |s: &Seen| {
+    let grainy = ball(SIZE, 0.0);
+    let way = |s: &Grainy| {
         let [x, y] = s.facing.map(|k| f32::from(k) / 32767.0);
         let z = 1.0 - x.abs() - y.abs();
         [x, y, z].map(|k| k / (x * x + y * y + z * z).sqrt())
     };
-    let color = |s: &Seen| [0, 1, 2].map(|k| f32::from(s.color[k]) / 255.0);
+    let color = |s: &Grainy| [0, 1, 2].map(|k| f32::from(s.color[k]) / 255.0);
     for (name, all) in [
-        ("ball", seen.iter().map(|s| s.light).collect::<Vec<_>>()),
-        ("color", seen.iter().map(color).collect()),
-        ("facing", seen.iter().map(way).collect()),
+        ("ball", grainy.iter().map(|s| s.light).collect::<Vec<_>>()),
+        ("color", grainy.iter().map(color).collect()),
+        ("facing", grainy.iter().map(way).collect()),
     ] {
         let mut file = head.clone().into_bytes();
         file.extend(bytemuck::cast_slice::<_, u8>(&rows(all)));
