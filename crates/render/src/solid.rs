@@ -12,7 +12,7 @@ use crate::camera::{Projection, View};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
-use crate::programs::{Each, Has, side_by_side};
+use crate::programs::{Asks, Each, Has, side_by_side};
 use crate::subject::Subject;
 use crate::tracer::{Load, begun_beside, took};
 
@@ -331,7 +331,7 @@ impl Solid {
         };
         // no material is asked here
         let has = Has {
-            formulas: false,
+            asks: Asks::Numbers,
             ..subject.has
         };
         let programs = self

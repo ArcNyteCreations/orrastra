@@ -43,7 +43,7 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
         float3 one = (node.low - a.from) * over, two = (node.high - a.from) * over, n = min(one, two), x = max(one, two);
         float enter = max(max(n.x, max(n.y, n.z)), a.near), leave = min(min(x.x, min(x.y, x.z)), looks_to(a, met));
         bool outside = enter > leave + 1.0e-6 * abs(leave);
-        if (THERE_ARE_FORMULAS && a.only != 0 && node.thing != NONE && s.things[node.thing].object + 1 != a.only) outside = true;
+        if (THERE_ARE_PROBES && a.only != 0 && node.thing != NONE && s.things[node.thing].object + 1 != a.only) outside = true;
         if (!outside && node.thing == NONE) { stand.at++; continue; }
         if (!outside && is_plain(s.forms[thing_at(s, node.thing, a.time).form].kind))
         {

@@ -113,7 +113,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     InterlockedAdd(e.counts.bounces, 1);
     float2 which = chance.two(turn, WHICH_LAMP);
     Spot spot = spot_of(s, a, { p.far, p.page, p.thing, p.box, p.step }, bounce, p.history, which.y);
-    Surface surface = surface_at<true>(s, e.subject.materials, spot);
+    Surface surface = surface_at<THERE_ARE_PROBES>(s, e.subject.materials, spot);
     if (gives_out)
     {
         Looks looks_ = given_of(surface, spot);

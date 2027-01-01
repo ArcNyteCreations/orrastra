@@ -59,7 +59,8 @@ pub struct Subjects {
 pub type Left = (Arc<HashSet<Name>>, bool);
 
 impl Subjects {
-    /// Those for views that leave these out. There is none for a plain view of a scene that is too large. For jobs only, see
+    /// Those for views that leave these out. There is none for a plain view of a scene that is too large or takes too
+    /// long. For jobs only, see
     /// [`Parts::subject`].
     pub fn next(
         &self,
@@ -72,6 +73,9 @@ impl Subjects {
         let mut geometries = Geometries::default();
         let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for (hidden, lit) in views {
+            if !lit && parts.takes_long(hidden) {
+                continue;
+            }
             let gathered = Gathered {
                 room: Some(if *lit {
                     [THINGS, CORNERS]
@@ -196,6 +200,15 @@ impl Parts {
             sky: [0.25; 3],
         };
         Ok((subject, materials.wrong.into_iter().collect(), all.geometries))
+    }
+
+    /// Whether the engine is too slow for what is seen to turn a view of it: a smooth surface took a thousand times as long as the same shape
+    /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured.
+    fn takes_long(&self, hidden: &HashSet<Name>) -> bool {
+        let is_slow = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.has_pieces());
+        let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
+        seen.into_iter()
+            .any(|part| part.shape.drawn().recipes.iter().any(is_slow))
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.

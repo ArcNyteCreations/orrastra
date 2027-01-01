@@ -70,6 +70,14 @@ fn the_picture_engine_shows_the_same() {
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+        if name == "faces" {
+            // smooth surfaces are too slow to turn a view of them, so a plain one leaves them to `Viewer`
+            let plain = |hidden: &[&str]| (Arc::new(hidden.iter().map(|n| Name::from(*n)).collect()), false);
+            let views = [plain(&["rounded"]), plain(&["rounded", "smooth"])]; // the rounded one has too many corners
+            let none = Arc::default();
+            let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
+            assert_eq!(views.map(|v| made.get(&v).is_some()), [false, true]);
+        }
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         let marched = subject.forms.iter().filter(|f| marched(f)).count();
         let (forms, of_steps) = if name == "faces" { (4, 2) } else { (1, 0) };
