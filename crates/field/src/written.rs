@@ -441,6 +441,15 @@ impl Written {
             .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 
+    /// Whether it has parts of a smooth surface, or a curve of hundreds of parts: each ray takes long in those.
+    pub fn is_slow(&self) -> bool {
+        self.steps.iter().any(|step| {
+            let bits = step[0][3].to_bits();
+            let kind = bits & 0xff;
+            kind == Kind::Sheets as u32 || kind == Kind::Curve as u32 && bits & IN_BALLS != 0
+        })
+    }
+
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
     pub fn place(&self, spot: &Spot) -> [[f64; 4]; 3] {
         let at = spot.outside(self.middle);

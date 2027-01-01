@@ -338,6 +338,7 @@ impl RenderPen {
             held.drawn = self.renderer.drawn(i).or(held.drawn.take());
             if not_drawn.contains(&held.number) {
                 (held.failed, held.drawn) = (true, None);
+                held.shown.parts.plain.refuse();
             }
         }
     }

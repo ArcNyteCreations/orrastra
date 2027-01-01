@@ -436,6 +436,22 @@ fn clay_on_something_round_has_no_ripples() {
 }
 
 /// The brushes that are found by searching. Each is laid as it comes, and what it is for is looked at.
+/// Each dab ended as steep as a wall, and a hand saw them as teeth along the rim.
+#[test]
+fn clay_ends_without_teeth() {
+    let below = block([1.0; 2], 0.5, 0.0);
+    let dabs = along(0.1, -0.4, 0.4, 0.0, 0.5);
+    let clay = laid(&below, vec![stroke("Clay", 0.1, &[no_pen()], dabs)]);
+    let gauge = with(&below, &clay);
+    let middle = high(&gauge, 0.0, 0.0) - 0.5;
+    for k in 0..25 {
+        let y = 0.06 + 0.002 * f64::from(k);
+        let line: Vec<f64> = (0..100).map(|i| high(&gauge, -0.1 + 0.002 * f64::from(i), y)).collect();
+        let bends = line.windows(9).map(|w| (w[0] - 2.0 * w[4] + w[8]).abs());
+        lower(bends.fold(0.0, f64::max), 0.01 * middle);
+    }
+}
+
 #[test]
 fn each_rarer_brush_does_what_it_is_called() {
     let mm = |gauge: &Gauge, x: f64, y: f64| 1000.0 * (high(gauge, x, y) - 1.0);

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use orrastra_color::Colors;
@@ -55,12 +56,23 @@ pub struct Subjects {
     coats: Coats,
     /// What of the materials can't be drawn as it says, and why.
     pub wrong: Vec<String>,
+    /// The engine failed at a plain view: one for all that come from each other.
+    refused: Arc<AtomicBool>,
 }
 
 /// What a view leaves out, and whether it follows light.
 pub type Left = (Arc<HashSet<Name>>, bool);
 
 impl Subjects {
+    /// The engine can't draw a plain view of it, and [`Viewer`](crate::Viewer) does instead. From now on all shapes get their meshes.
+    pub fn refuse(&self) {
+        self.refused.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
+    }
+
     /// Those for views that leave these out. There is none for a plain view of a scene that is too large or takes too
     /// long. For jobs only, see
     /// [`Parts::subject`].
@@ -111,6 +123,7 @@ impl Subjects {
             geometries,
             coats,
             wrong,
+            refused: self.refused.clone(),
         })
     }
 
@@ -223,7 +236,7 @@ impl Parts {
     /// Whether the engine is too slow for what is seen to turn a view of it: a smooth surface took a thousand times as long as the same shape
     /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured.
     fn takes_long(&self, hidden: &HashSet<Name>) -> bool {
-        let is_slow = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.has_pieces());
+        let is_slow = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
         let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
         seen.into_iter()
             .any(|part| part.shape.drawn().recipes.iter().any(is_slow))
@@ -264,7 +277,7 @@ impl Bodies {
                     meshes: meshes.map(|(i, _)| i).collect(),
                 };
             };
-            let needed = |surface: &Surface| !Written::all(&surface.gauge).1.is_empty();
+            let needed = |surface: &Surface| !surface.bare && !Written::all(&surface.gauge).1.is_empty();
             let needed: Vec<(usize, &Surface)> = meshes
                 .filter_map(|(i, placed)| Some((i, placed.surface()?)))
                 .filter(|(_, surface)| needed(surface))

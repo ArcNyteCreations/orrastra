@@ -226,3 +226,63 @@ fn keys_change_the_brush() {
     s.until(|_| true);
     assert!(sculpts(&s).is_empty());
 }
+
+/// How large the mesh of each shape in the view is.
+fn meshes(s: &mut Stage) -> Vec<usize> {
+    let picture = s.step(vec![]);
+    let parts = &picture.shown().unwrap().parts;
+    let bodies = parts.all.iter().flat_map(|p| &p.shape.bodies);
+    bodies.filter_map(|b| Some(b.levels()?.patches.len())).collect()
+}
+
+fn until_meshed(s: &mut Stage, many: usize) {
+    let began = Instant::now();
+    while meshes(s).iter().filter(|m| **m > 0).count() < many {
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "a shape is missing in the view"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A mesh of a whole object is too rough for a small brush: its stroke fell through the cells.
+#[test]
+fn a_small_brush_is_seen_while_it_draws() {
+    let mut s = cube();
+    s.window.look().sculpts.set("pixels", 12.0.into()).unwrap();
+    let [from, to] = [-0.1, 0.1].map(|x| at(&mut s, [x, 0.0, 1.0]));
+    s.go(from);
+    s.press();
+    s.go(to);
+    let began = Instant::now();
+    while far(&mut s, &[[0.0, 0.0, 1.0]])[0] > -1e-4 {
+        assert!(began.elapsed() < Duration::from_secs(20), "nothing is seen");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(meshes(&mut s), [0], "the engine draws it from its own distances");
+    s.release();
+    rest(&mut s, &[1]);
+    assert_eq!(meshes(&mut s), [0]);
+    // beside a smooth surface the older drawing is at work, and that one needs a mesh
+    s.window
+        .desk()
+        .run("add_object", [("type", "field_nurbs_surface".into())]);
+    s.until(|n| n.scene.objects().len() == 2);
+    until_meshed(&mut s, 2);
+}
+
+/// When the engine fails, say for want of memory, the older drawing takes over, and it can only draw meshes.
+#[test]
+fn a_shape_stays_in_the_view_when_the_engine_fails() {
+    let mut s = cube();
+    let middle = at(&mut s, [0.0, 0.0, 1.0]);
+    s.go(middle);
+    s.press();
+    s.release();
+    rest(&mut s, &[1]);
+    assert_eq!(meshes(&mut s), [0]);
+    let picture = s.step(vec![]);
+    picture.shown().unwrap().parts.plain.refuse();
+    until_meshed(&mut s, 1);
+}

@@ -1,6 +1,6 @@
 [
 {"name": "Draw", "does": "draw"},
-{"name": "Clay", "does": "clay", "falloff": "sphere", "strength": 0.6, "height": 0.2, "auto_smooth": 0.15},
+{"name": "Clay", "does": "clay", "falloff": "curve", "falloff_curve": [[0, 1], [0.25, 0.96], [0.4, 0.88], [0.5, 0.78], [0.6, 0.62], [0.7, 0.43], [0.8, 0.23], [0.9, 0.07], [1, 0]], "strength": 0.6, "height": 0.2, "auto_smooth": 0.15},
 {"name": "Grab", "does": "grab", "strength": 1.0, "pressure_strength": false, "detail": 12.0},
 {"name": "Smooth", "does": "smooth", "strength": 0.5},
 {"name": "Flatten", "does": "flatten", "strength": 0.6},
