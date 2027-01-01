@@ -7,8 +7,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use orrastra_core::Desk;
+use orrastra_field::{Stands, Twin};
 use orrastra_geometry::{Column, Cuts, Domain, Geometry};
 use orrastra_gpu::Card;
+use orrastra_nodes::hang;
 use orrastra_render::{Limits, Quality, Slot, Subject, Tracer, trials};
 use orrastra_scene::{Map, Name, Node, Object, Scene, V3, Value, Wire};
 use orrastra_strokes::{Brush, Point, Stroke};
@@ -64,7 +66,7 @@ fn strokes(all: &[(String, Value)]) -> Node {
 }
 
 /// Whether an object is red at these places. Nothing of it is anything between.
-fn red<const N: usize>(desk: &Desk, parts: &Parts, subject: &Subject, id: &str, places: [V3; N]) -> [bool; N] {
+fn red_at<const N: usize>(desk: &Desk, parts: &Parts, subject: &Subject, id: &str, places: [V3; N]) -> [bool; N] {
     let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
     let material = subject.materials[thing.unwrap().material as usize].clone();
     let green = Slot::BASE_COLOR.part(1);
@@ -152,15 +154,15 @@ fn strokes_lie_on_each_shape_and_are_soon_laid() {
     ];
     let (parts, first, _) = show(&scene);
     assert_eq!(
-        red(&desk, &parts, &first, "solid", places),
+        red_at(&desk, &parts, &first, "solid", places),
         [true, true, false, false, false]
     );
     assert_eq!(
-        red(&desk, &parts, &first, "mesh", places),
+        red_at(&desk, &parts, &first, "mesh", places),
         [true, true, false, false, false]
     );
     assert_eq!(
-        red(&desk, &parts, &first, "other", places),
+        red_at(&desk, &parts, &first, "other", places),
         [false; 5],
         "its top is lower"
     );
@@ -169,7 +171,7 @@ fn strokes_lie_on_each_shape_and_are_soon_laid() {
     let (parts, second, _) = show(&scene);
     for id in ["solid", "mesh"] {
         assert_eq!(
-            red(&desk, &parts, &second, id, places),
+            red_at(&desk, &parts, &second, id, places),
             [true, true, true, false, false],
             "{id}"
         );
@@ -178,7 +180,7 @@ fn strokes_lie_on_each_shape_and_are_soon_laid() {
     let (parts, back, _) = show(&scene);
     for id in ["solid", "mesh"] {
         assert_eq!(
-            red(&desk, &parts, &back, id, places),
+            red_at(&desk, &parts, &back, id, places),
             [true, true, false, false, false],
             "{id}"
         );
@@ -208,7 +210,107 @@ fn strokes_lie_on_each_shape_and_are_soon_laid() {
     }
     let (parts, cut, _) = show(&scene);
     let beside = [[0.1, 0.0, 0.5], [0.1, 0.3, 0.5], [0.0, 0.0, 0.3], [0.45, 0.0, 0.5]];
-    assert_eq!(red(&desk, &parts, &cut, "solid", beside), [true, true, false, false]);
+    assert_eq!(red_at(&desk, &parts, &cut, "solid", beside), [true, true, false, false]);
+}
+
+/// Strokes go with the face they were drawn on when its solid changes, is moved or mirrored, and a layer without faces stays where it is.
+#[test]
+fn strokes_go_with_their_face() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    let box_of = |size: V3, center: V3| {
+        let settings = [("size".into(), size.into()), ("center".into(), center.into())];
+        Node::new("field_box", settings.into_iter().collect(), [0.0; 2])
+    };
+    scene.set_node("solid", box_of([1.0; 3], [0.0; 3]));
+    scene.set_node(
+        "red",
+        strokes(&[("one".into(), stroke(0.0)), ("two".into(), stroke(0.3))]),
+    );
+    for (id, paint) in [("goes", "red"), ("stays", "left")] {
+        let mut object = Object::new(id, Some("solid"));
+        object.set("paint", paint.into());
+        scene.set_object(id, object);
+    }
+    scene.set_node("left", scene.nodes().get("red").unwrap().as_ref().clone());
+    let (mut parts, mut subjects) = (Parts::default(), Subjects::default());
+    let mut show = |scene: &Scene| {
+        parts = stage::made(&desk, scene, &parts).0;
+        let results = stage::with_looks(&desk, scene, &parts).2;
+        let all = (Arc::default(), true);
+        subjects = stage::next(&desk, &subjects, &parts, scene, &results, std::slice::from_ref(&all));
+        assert!(subjects.wrong.is_empty(), "{:?}", subjects.wrong);
+        (parts.clone(), subjects.get(&all).unwrap().clone())
+    };
+    let (parts, _) = show(&scene);
+    // as the hand that draws them writes it
+    let mut red = scene.nodes().get("red").unwrap().as_ref().clone();
+    let shape = parts.all[0].shape.shape().unwrap().clone();
+    let all = red.setting("strokes").and_then(Value::map).unwrap().clone();
+    let on = all.iter().map(|(id, text)| {
+        let stroke = Value::read(text.text().unwrap()).unwrap();
+        let stroke = Stroke::read(stroke.map().unwrap()).unwrap();
+        let on = hang(&Twin::new(&shape), &mut Stands::new(&shape), &stroke);
+        assert_eq!(on.list().unwrap().len(), 1, "one face");
+        (id.clone(), on)
+    });
+    red.set("on", Value::Map(on.collect()));
+    scene.set_node("red", red);
+    let mut is = |scene: &Scene, goes: [bool; 3], stays: [bool; 3], places: [V3; 3]| {
+        let (parts, subject) = show(scene);
+        for (id, want) in [("goes", goes), ("stays", stays)] {
+            assert_eq!(red_at(&desk, &parts, &subject, id, places), want, "{id} {places:?}");
+        }
+    };
+    let none = [false; 3];
+    is(
+        &scene,
+        [true, true, false],
+        [true, true, false],
+        [[0.1, 0.0, 0.5], [0.1, 0.3, 0.5], [0.45, 0.0, 0.5]],
+    );
+    // higher, and then pushed aside
+    scene.set_node("solid", box_of([1.0, 1.0, 1.4], [0.0; 3]));
+    is(
+        &scene,
+        [true, true, false],
+        none,
+        [[0.1, 0.0, 0.7], [0.1, 0.3, 0.7], [0.45, 0.0, 0.7]],
+    );
+    scene.set_node("solid", box_of([1.0, 1.0, 1.4], [1.0, 0.0, 0.0]));
+    is(
+        &scene,
+        [true, true, false],
+        none,
+        [[1.1, 0.0, 0.7], [1.1, 0.3, 0.7], [1.45, 0.0, 0.7]],
+    );
+    // the other half has none of it
+    scene.set_node("mirror", stage::shape("field_mirror", r#"{"axis": "x"}"#));
+    scene.add_wire(Wire::new("solid", "field", "mirror", "field"));
+    for id in ["goes", "stays"] {
+        let mut object = scene.objects().get(id).unwrap().as_ref().clone();
+        object.set("node", "mirror".into());
+        scene.set_object(id, object);
+    }
+    is(
+        &scene,
+        [true, true, false],
+        none,
+        [[1.1, 0.0, 0.7], [1.1, 0.3, 0.7], [-1.1, 0.0, 0.7]],
+    );
+    // without the solid they lie where they were drawn
+    scene.set_node("other", box_of([1.0; 3], [0.0; 3]));
+    for id in ["goes", "stays"] {
+        let mut object = scene.objects().get(id).unwrap().as_ref().clone();
+        object.set("node", "other".into());
+        scene.set_object(id, object);
+    }
+    is(
+        &scene,
+        [true, true, false],
+        [true, true, false],
+        [[0.1, 0.0, 0.5], [0.1, 0.3, 0.5], [0.45, 0.0, 0.5]],
+    );
 }
 
 /// Rules go by the edges, the corners, what is around and how thick it is, and the engine draws strokes: each mask glows by itself.

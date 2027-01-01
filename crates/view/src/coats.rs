@@ -2,13 +2,15 @@
 //! What brush strokes left on the shapes they were painted on, kept from one picture to the next: one more stroke is laid on what there
 //! was, and one that is taken back is soon gone.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use orrastra_field::{Gauge, changed};
+use orrastra_field::{Gauge, Stands, changed};
 use orrastra_geometry::{Bench, Coat, near::Triangles};
-use orrastra_paint::{Gathered, Ground, Look, Strokes};
-use orrastra_scene::V3;
+use orrastra_nodes::{Anchor, hangs_on};
+use orrastra_paint::{Gathered, Ground, Laid as Stroke, Look, Strokes, Went};
+use orrastra_scene::{Matrix, V3, Value, back, flipped};
 
 use crate::parts::Source;
 
@@ -27,9 +29,102 @@ struct Laid {
     on: Source,
     ground: Arc<Surface>,
     strokes: Strokes,
+    /// Those of them that hang on a face, by where they lie in memory.
+    hung: AllHung,
     gathered: Gathered,
     /// None where nobody uses it now.
     coat: Option<Arc<Coat>>,
+}
+
+type AllHung = Arc<HashMap<usize, Hung>>;
+
+/// A stroke that goes with the faces it was drawn on.
+#[derive(Clone)]
+struct Hung {
+    /// As the layer has it.
+    on: Value,
+    /// From which of its points on it hangs on which.
+    anchors: Arc<[(usize, Anchor)]>,
+    went: Arc<[Went]>,
+    /// The stroke as it lies there.
+    now: Arc<Stroke>,
+}
+
+impl Hung {
+    fn read(stroke: &Arc<Stroke>, on: &Value) -> Hung {
+        Hung {
+            on: on.clone(),
+            anchors: hangs_on(on).into(),
+            went: [].into(),
+            now: stroke.clone(),
+        }
+    }
+
+    /// The same on another shape.
+    fn follow(&self, stroke: &Arc<Stroke>, stands: &mut Stands) -> Hung {
+        let went: Arc<[Went]> = self
+            .anchors
+            .iter()
+            .map(|(from, on)| (*from, went(on, stands)))
+            .collect();
+        let still: Vec<Went> = went.iter().map(|(from, _)| (*from, Matrix::NONE)).collect();
+        // one that lies where it lay is the same stroke, so nothing of it is laid anew
+        let (went, now) = if stroke.lies_alike(&went, &self.went) {
+            (self.went.clone(), self.now.clone())
+        } else if stroke.lies_alike(&went, &still) {
+            (still.into(), stroke.clone())
+        } else {
+            let now = stroke.moved(&went).map_or_else(|| stroke.clone(), Arc::new);
+            (went, now)
+        };
+        Hung {
+            went,
+            now,
+            ..self.clone()
+        }
+    }
+}
+
+/// Where a face went since something was put on it. Nowhere when it is gone: then what was on it stays.
+fn went(on: &Anchor, stands: &mut Stands) -> Matrix {
+    let now = stands.find(&on.handle.of[on.on], on.rest, on.at);
+    let (Ok(now), Some(then)) = (now, on.axes) else {
+        return Matrix::NONE;
+    };
+    let turn = back(&flipped(&then)).map(|then| orrastra_scene::after(&flipped(&now.axes), &then));
+    let Some(turn) = turn else { return Matrix::NONE };
+    let was = orrastra_scene::way(&turn, on.at);
+    Matrix {
+        turn,
+        at: std::array::from_fn(|k| now.at[k] - was[k]),
+    }
+}
+
+/// The strokes as they lie on a shape now, and what those that hang on its faces hang on. `known` is from before.
+fn lying(on: &Source, strokes: &Strokes, known: Option<&Laid>) -> (Arc<[Arc<Stroke>]>, AllHung) {
+    let mut hung = HashMap::new();
+    let Source::Shape(shape) = on else {
+        return (strokes.all().into(), hung.into());
+    };
+    let mut stands = Stands::new(shape);
+    let same = known.filter(|one| one.on.key() == on.key());
+    let mut one = |(i, stroke): (usize, &Arc<Stroke>)| {
+        let Some(hangs) = strokes.on(i) else {
+            return stroke.clone();
+        };
+        let key = Arc::as_ptr(stroke).addr();
+        let was = known.and_then(|one| one.hung.get(&key)).filter(|was| was.on == *hangs);
+        let now = match was {
+            Some(was) if same.is_some() => was.clone(),
+            Some(was) => was.follow(stroke, &mut stands),
+            None => Hung::read(stroke, hangs).follow(stroke, &mut stands),
+        };
+        let lies = now.now.clone();
+        hung.insert(key, now);
+        lies
+    };
+    let all = strokes.all().iter().enumerate().map(&mut one).collect();
+    (all, hung.into())
 }
 
 impl Coats {
@@ -43,32 +138,31 @@ impl Coats {
             None => {
                 let ground = known().next().map(|one| one.ground.clone());
                 let ground = ground.map_or_else(|| Surface::new(on, bench).map(Arc::new), Ok)?;
-                let (job, all) = (&bench.job, strokes.all());
+                let job = &bench.job;
                 let shared = |one: &&Laid| {
-                    let both = one.strokes.all().iter().zip(all);
+                    let both = one.strokes.all().iter().zip(strokes.all());
                     both.filter(|(a, b)| Arc::ptr_eq(a, b)).count()
                 };
                 let nearest = known().max_by_key(shared).filter(|one| shared(one) > 0);
-                let gathered = match (nearest, on) {
-                    (Some(one), _) => one.gathered.with(job, &ground, all, None)?,
-                    (None, Source::Shape(new)) => {
-                        // the same strokes on the shape as it was before a cut was made or dragged
-                        let before = all_known().filter(|one| shared(one) > 0).filter_map(|one| {
-                            let Source::Shape(old) = &one.on else { return None };
-                            let moved = changed(old, new);
-                            Some((one, moved, moved.map_or(0.0, long)))
-                        });
-                        match before.min_by(|a, b| a.2.total_cmp(&b.2)) {
-                            Some((one, moved, _)) => one.gathered.with(job, &ground, all, moved)?,
-                            None => Gathered::new(job, &ground, all)?,
-                        }
-                    }
-                    (None, Source::Geometry(_)) => Gathered::new(job, &ground, all)?,
+                // or the same strokes on the shape as it was before a cut was made or dragged
+                let nearest = nearest.map(|one| (one, None)).or_else(|| {
+                    let Source::Shape(new) = on else { return None };
+                    let before = all_known().filter(|one| shared(one) > 0).filter_map(|one| {
+                        let Source::Shape(old) = &one.on else { return None };
+                        Some((one, changed(old, new)))
+                    });
+                    before.min_by(|a, b| a.1.map_or(0.0, long).total_cmp(&b.1.map_or(0.0, long)))
+                });
+                let (all, hung) = lying(on, strokes, nearest.map(|(one, _)| one));
+                let gathered = match nearest {
+                    Some((one, moved)) => one.gathered.with(job, &ground, &all, moved)?,
+                    None => Gathered::new(job, &ground, &all)?,
                 };
                 Laid {
                     on: on.clone(),
                     ground,
                     strokes: strokes.clone(),
+                    hung,
                     gathered,
                     coat: None,
                 }
