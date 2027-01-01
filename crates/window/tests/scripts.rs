@@ -144,6 +144,7 @@ fn a_script_is_written_run_and_put_right() {
 
     // what was typed is there the next time
     let pages = s.window.desk().scripts().pages().len();
+    let _still = s.window.desk().scripts().clone(); // a thread that is not done yet
     s.window.desk().close();
     drop(s);
     let mut s = home.stage();

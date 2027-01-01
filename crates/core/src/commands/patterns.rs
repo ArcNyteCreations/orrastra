@@ -62,7 +62,7 @@ pub(super) fn list() -> Vec<Command> {
             PATTERN,
             "Pattern...",
             ("Steps", 0),
-            "Do a step again in a row, a grid or a ring. It stays one step: change the first, and all change",
+            "Do a step again in a row, a grid or a ring. It stays one step: change the first, and all change. Each goes as deep as the first",
             Run::Change(make),
         )
     };
@@ -90,21 +90,18 @@ pub(super) fn list() -> Vec<Command> {
         },
         ..plain(id, name, ("Object", 4), help, Run::Change(run))
     };
-    let usual = |id: &str, default: Value, from: Setting| Setting {
-        id: id.into(),
-        default,
-        ..from
-    };
-    let number = |id: &str, name: &str, like: &str, default: f64, help: &str| {
+    // what isn't said of a copy stays as it is
+    let number = |id: &str, name: &str, like: &str, help: &str| {
         let like = own.setting(like).expect("it is one of its settings").clone();
-        Setting {
+        maybe(Setting {
+            id: id.into(),
             name: name.into(),
             help: help.into(),
-            ..usual(id, default.into(), like)
-        }
+            ..like
+        })
     };
     let size = {
-        let mut size = number("size", "Size", "spacing", 1.0, "How many times as large as the others");
+        let mut size = number("size", "Size", "spacing", "How many times as large as the others");
         size.unit = "".into();
         if let orrastra_scene::Kind::Number(range) = &mut size.kind {
             (range.min, range.usual, range.step) = (1e-6, Some([0.0, 4.0]), 0.01);
@@ -127,30 +124,18 @@ pub(super) fn list() -> Vec<Command> {
             "pattern array single instance differ deeper",
             "Make the copies of a pattern whose faces are picked unlike the others: moved, turned, larger or deeper",
             vec![
-                number("x", "X", "spacing", 0.0, "Along the width of what is repeated"),
-                number("y", "Y", "spacing", 0.0, "Along its height"),
-                number("turn", "Turn", "turn", 0.0, "On the face, about its own middle"),
+                number("x", "X", "spacing", "Along the width of what is repeated"),
+                number("y", "Y", "spacing", "Along its height"),
+                number("turn", "Turn", "turn", "On the face, about its own middle"),
                 size,
                 number(
                     "deeper",
                     "Deeper",
                     "spacing",
-                    0.0,
                     "How much farther it goes than the others. Below 0 less far",
                 ),
             ],
-            |e, a| {
-                each_copy(e, a, |own, size| {
-                    let numbers = |ids: &[&str]| ids.iter().map(|id| a.number(id)).collect::<Vec<f64>>();
-                    let [x, y, deeper] = numbers(&["x", "y", "deeper"])[..] else {
-                        unreachable!("three were asked for")
-                    };
-                    own.set("move", [x / size, y / size].into());
-                    own.set("turn", a.number("turn").into());
-                    own.set("size", a.number("size").into());
-                    own.set("deeper", (deeper / size).into());
-                })
-            },
+            change,
         ),
         Command {
             words: "pattern array unskip restore reset instance",
@@ -285,6 +270,7 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
     let axis = ["X", "Y", "Z"].iter().position(|a| *a == args.text("square_to"));
     let stands = stands(&scene, first).filter(|_| axis.is_none());
     let (mut center, mut turn) = ([0.0; 3], turned([0.0; 3]));
+    let first_center = stands.as_ref().map(|s| s.center);
     if let Some(stands) = stands {
         let is_ring = args.text("layout") == "ring";
         (center, turn) = (if is_ring { stands.middle } else { stands.center }, stands.turn);
@@ -300,6 +286,13 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
             .back()
             .ok_or_else(|| anyhow!("The scale of {} is zero", edit.label(&object)))?;
         center = back.point(at);
+    }
+    let round_itself = |first: V3| (0..3).all(|i| (center[i] - first[i]).abs() < 1e-6 / size);
+    if args.text("layout") == "ring" && first_center.is_some_and(round_itself) {
+        let title = scene.title(first);
+        edit.say(format!(
+            "The ring goes round {title} itself. Say with Location where its middle is, or with Square to which axis it goes round"
+        ));
     }
     one.set("center", center.into());
     one.set("rotation", Rotation::of(&turn).into());
@@ -417,7 +410,7 @@ fn each_copy(edit: &mut Edit, args: &Args, change: impl Fn(&mut Map, f64)) -> Re
         let mut node = edit.node(id)?;
         let mut list = written(&node).to_vec();
         for copy in copies {
-            let is = |v: &Value| v.map().and_then(|m| m.get("copy")).and_then(Value::number) == Some(*copy as f64);
+            let is = |v: &Value| v.map().is_some_and(|own| is_copy(own, *copy));
             let at = list.iter().position(is).unwrap_or_else(|| {
                 list.push(Value::Map([("copy".into(), Value::Int(*copy))].into_iter().collect()));
                 list.len() - 1
@@ -446,6 +439,84 @@ fn each_copy(edit: &mut Edit, args: &Args, change: impl Fn(&mut Map, f64)) -> Re
     edit.state.parts = left.into();
     edit.state.nodes = all.into_keys().collect();
     Ok(())
+}
+
+fn change(edit: &mut Edit, args: &Args) -> Result<()> {
+    let given = |id: &str| args.0.get(id).and_then(Value::number);
+    each_copy(edit, args, |own, size| {
+        let mut moved: [f64; 2] = own.get("move").and_then(Value::numbers).unwrap_or_default();
+        for (at, id) in moved.iter_mut().zip(["x", "y"]) {
+            *at = given(id).map_or(*at, |x| x / size);
+        }
+        for (id, x) in [
+            ("turn", given("turn")),
+            ("size", given("size")),
+            ("deeper", given("deeper").map(|x| x / size)),
+        ] {
+            if let Some(x) = x {
+                own.set(id, x.into());
+            }
+        }
+        own.set("move", moved.into());
+    })?;
+    // the steps of which a copy can go deeper than the first
+    let scene = &edit.state.scene;
+    let deep = |id: &Name| {
+        scene
+            .nodes()
+            .get(id)
+            .is_some_and(|n| ["cut", "extrude_faces"].contains(&&*n.kind))
+    };
+    let steps = edit
+        .state
+        .nodes
+        .iter()
+        .filter_map(|id| scene.nodes().get(id))
+        .flat_map(|n| repeated(n));
+    let shallow = steps
+        .into_iter()
+        .find(|id| !deep(id))
+        .map(|id| scene.title(&id).to_string());
+    if let Some(title) = shallow.filter(|_| given("deeper").is_some_and(|x| x != 0.0)) {
+        edit.say(format!("Deeper counts for cuts and pulled faces, and not for {title}"));
+    }
+    Ok(())
+}
+
+/// What [`change_copies`](list) would change, as it is now: of several copies what they have in common, in meters of the world.
+pub fn copies_now(state: &State) -> Map {
+    let edit = Edit::new(state.clone());
+    let mut all = vec![];
+    for (id, copies) in copies_picked(state) {
+        let object = shown(&state.scene, id.clone());
+        let size = object.and_then(|o| even_size(&edit, &o).ok()).unwrap_or(1.0);
+        let node = state.scene.nodes().get(&id);
+        for copy in copies {
+            let own = node.and_then(|n| written(n).iter().filter_map(Value::map).find(|m| is_copy(m, copy)));
+            let number = |id: &str, usual: f64| own.and_then(|m| m.get(id)).and_then(Value::number).unwrap_or(usual);
+            let [x, y]: [f64; 2] = own
+                .and_then(|m| m.get("move"))
+                .and_then(Value::numbers)
+                .unwrap_or_default();
+            all.push([
+                x * size,
+                y * size,
+                number("turn", 0.0),
+                number("size", 1.0),
+                number("deeper", 0.0) * size,
+            ]);
+        }
+    }
+    let same = ["x", "y", "turn", "size", "deeper"].into_iter().enumerate();
+    let same = same.filter_map(|(i, id)| {
+        let first = all.first()?[i];
+        all.iter().all(|one| one[i] == first).then(|| (id.into(), first.into()))
+    });
+    same.collect()
+}
+
+fn is_copy(own: &Map, copy: i64) -> bool {
+    own.get("copy").and_then(Value::number) == Some(copy as f64)
 }
 
 fn bring_back(edit: &mut Edit, args: &Args) -> Result<()> {

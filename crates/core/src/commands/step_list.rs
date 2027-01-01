@@ -546,6 +546,16 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
     let (last, steps) = home(edit, args)?;
     let nodes = in_order(&edit.state.scene, &steps, &args.nodes(&edit.state)?)?;
     let scene = edit.state.scene.clone();
+    for id in &nodes {
+        let steps = scene.nodes().get(id).map(|n| repeated(n)).unwrap_or_default();
+        if let Some(step) = steps.iter().find(|step| !nodes.contains(step)) {
+            bail!(
+                "{} repeats {}. Pick both to copy them",
+                scene.title(id),
+                scene.title(step)
+            );
+        }
+    }
     let first = scene.title(&nodes[0]);
     let mut seen: HashSet<Name> = [last.clone()].into();
     let to = args.objects(&edit.state)?;

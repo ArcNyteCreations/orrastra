@@ -106,12 +106,12 @@ bring_in.things - None
 center_view
 change_copies
 change_copies.copies - None
-change_copies.deeper m 0.0
+change_copies.deeper m None
 change_copies.node - None
-change_copies.size - 1.0
-change_copies.turn ° 0.0
-change_copies.x m 0.0
-change_copies.y m 0.0
+change_copies.size - None
+change_copies.turn ° None
+change_copies.x m None
+change_copies.y m None
 change_copy
 change_copy.copy - ""
 change_copy.object - None

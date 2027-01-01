@@ -199,7 +199,14 @@ fn single_copies_are_left_out_changed_and_brought_back() {
     go(&mut edit, "leave_out_copies", &[]);
     assert!(edit.state.parts.is_empty(), "what is gone isn't picked any more");
     click(&mut edit, &row, 2);
-    go(&mut edit, "change_copies", &[("deeper", 0.2.into()), ("y", 0.3.into())]);
+    // what isn't said stays as it is, and the form begins with what there is
+    go(&mut edit, "change_copies", &[("y", 0.3.into())]);
+    click(&mut edit, &row, 2);
+    go(&mut edit, "change_copies", &[("deeper", 0.2.into())]);
+    click(&mut edit, &row, 2);
+    let now = orrastra_core::copies_now(&edit.state);
+    let now = ["x", "y", "size", "deeper"].map(|id| now.get(id).and_then(Value::number).unwrap());
+    assert_eq!(now, [0.0, 0.3, 1.0, 0.2]);
     let moved = [ROW[0], ROW[1], ROW[2], [0.2, 0.3], ROW[3]];
     assert_eq!(deep(&edit, &object, &moved), [30, 0, 0, 50, 0]);
     // more of them: each keeps what it was given
@@ -242,6 +249,13 @@ fn a_pattern_goes_where_its_steps_go() {
     go(&mut edit, "add_object", &[("type", "field_box".into())]);
     let other = active(&edit);
     let steps = Value::List([Value::Text(cut.clone()), Value::Text(row.clone())].into());
+    let only = [
+        ("nodes", Value::Text(row.clone())),
+        ("object", Value::Text(object.clone())),
+        ("objects", Value::Text(other.clone())),
+    ];
+    let why = refused(&edit, "copy_steps", &only);
+    assert!(why.contains("Pick both"), "{why}");
     let to = [
         ("nodes", steps.clone()),
         ("object", Value::Text(object.clone())),

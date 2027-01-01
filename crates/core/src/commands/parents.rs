@@ -2,9 +2,11 @@
 //! Parents: what an object goes along with. Nothing jumps when one is given or taken, unless the tool says so.
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Matrix, Name, Object, Value, keep};
+use orrastra_nodes::Anchor;
+use orrastra_scene::{Kind, Map, Matrix, Name, Object, Setting, Value, keep};
 
 use super::{Args, Command, PICKED, Run, Unseen, Where, maybe, new, objects, places, plain, text};
+use crate::follow::taken_hold;
 use crate::{Edit, State};
 
 pub(super) fn list() -> Vec<Command> {
@@ -71,6 +73,20 @@ pub(super) fn list() -> Vec<Command> {
                 change(to_empty),
             )
         },
+        Command {
+            words: "attach stick pin bolt constraint surface feature child parent",
+            inputs: vec![objects(), parts()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "follow_part",
+                "Follow Picked Part",
+                ("Object", 2),
+                "Let what is picked go along with the point, edge, face or hole that was picked last, wherever the steps of that shape take \
+                 it. Nothing moves",
+                change(follow_part),
+            )
+        },
         clear(
             "clear_parent",
             "Clear Parent",
@@ -107,6 +123,77 @@ pub(super) fn list() -> Vec<Command> {
             },
         ),
     ]
+}
+
+/// Parts of a shape, for a click or a script to give.
+pub(super) fn parts() -> Setting {
+    Setting {
+        id: "parts".into(),
+        name: "Parts".into(),
+        help: "A point, an edge or a face in a list, as app.get_parts() gives it. Of several the last one counts"
+            .into(),
+        unit: "".into(),
+        kind: Kind::Parts,
+        default: Value::Null,
+    }
+}
+
+/// The last of the parts that are given.
+pub(super) fn last_part(args: &Args) -> Result<Option<Anchor>> {
+    let all = args.0.get("parts").and_then(Value::list);
+    all.and_then(<[Value]>::last).map(Anchor::read).transpose()
+}
+
+/// The part that is given, or the last one that is picked on an object that isn't among these. With its object.
+fn given_part(edit: &Edit, args: &Args, but: &[Name]) -> Result<(Name, Anchor)> {
+    let part = match last_part(args)? {
+        Some(given) => given,
+        None => {
+            let other = |p: &&Anchor| p.object.as_ref().is_some_and(|o| !but.contains(o));
+            let last = edit.state.parts.iter().rev().find(other).cloned();
+            last.ok_or_else(|| anyhow!("Pick a point, an edge or a face of another object with the Shape tool first"))?
+        }
+    };
+    let object = part
+        .object
+        .as_ref()
+        .ok_or_else(|| anyhow!("A part says which object it is on"))?;
+    Ok((super::find_object(&edit.state, object)?, part))
+}
+
+fn follow_part(edit: &mut Edit, args: &Args) -> Result<()> {
+    let all = args.objects(&edit.state)?;
+    let (parent, part) = given_part(edit, args, &all)?;
+    let all: Vec<&Name> = all.iter().filter(|id| **id != parent).collect();
+    ensure!(
+        !all.is_empty(),
+        "An object can't go along with its own shape. Pick another one to follow it"
+    );
+    let name = edit.label(&parent);
+    let node = edit.object(&parent)?.node().cloned();
+    let node = node.ok_or_else(|| anyhow!("{name} has no shape"))?;
+    let back = edit.world(&parent).back();
+    let back = back.ok_or_else(|| anyhow!("{name} can't be followed while its scale is zero"))?;
+    for id in all {
+        apart(edit, id, &parent, "go along with")?;
+        let (before, place) = (edit.held(id), back.point(edit.frame_of(id).at));
+        let found = taken_hold(&edit.state.scene, &node, &part, place, edit.time());
+        let found = found.ok_or_else(|| {
+            anyhow!(
+                "{name} has no such point, edge or face that could be followed. Only solids and their cuts have them"
+            )
+        })?;
+        let mut object = edit.object(id)?;
+        forget(&mut object);
+        object.set("parent", Value::Text(parent.clone()));
+        object.set("parent_type", "PART".into());
+        object.set("parent_part", found.write(Map::default()));
+        let frame = edit.leads_child(&object);
+        hold(&mut object, &frame, &before)
+            .ok_or_else(|| anyhow!("{name} can't be followed while its scale is zero"))?;
+        edit.put_object(id, object);
+    }
+    Ok(())
 }
 
 fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<()>) -> Result<()> {
@@ -158,7 +245,7 @@ fn to_empty(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// Writes down what to keep of the parent, so that the object is held as it was. None when the parent is flat.
-pub(super) fn hold(object: &mut Object, parent: &Matrix, before: &Matrix) -> Option<()> {
+pub(crate) fn hold(object: &mut Object, parent: &Matrix, before: &Matrix) -> Option<()> {
     let kept = keep(object, parent, before)?;
     let still = kept.same(&Matrix::NONE, 1.0);
     object.set("parent_inverse", if still { Value::Null } else { kept.value() });
@@ -194,7 +281,7 @@ pub(super) fn apart(edit: &Edit, id: &Name, other: &Name, what: &str) -> Result<
 /// Lets an object go along with another. It stays where it is.
 pub(super) fn attach(edit: &mut Edit, id: &Name, parent: &Name) -> Result<()> {
     let (mut object, name) = (edit.object(id)?, edit.label(parent));
-    if object.parent() == Some(parent) {
+    if object.parent() == Some(parent) && object.followed_part().is_none() {
         return Ok(());
     }
     apart(edit, id, parent, "go along with")?;
