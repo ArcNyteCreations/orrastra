@@ -101,6 +101,26 @@ fn two_rods_are_joined_by_half_a_ring() {
     assert!(met.len() == 2 && met[1] > 0.3399, "{met:?}");
 }
 
+/// Halfway two bends run into each other, and the plane between them was empty when the outline isn't round: a mesh of it had
+/// a wall there.
+#[test]
+fn it_is_full_halfway_too() {
+    for k in 0..8 {
+        let x = 0.05 + 0.007 * f64::from(k);
+        let [a, b] = [x, -x]
+            .map(|x| format!(r#"{{"mode": "add", "depth": 0.05, "center": [{x}, 0, 0.04], "size": [0.06, 0.06]}}"#));
+        let steps = [("a", "cut", &*a), ("b", "cut", &*b)];
+        let faces = [("a", "+z", [x, 0.0, 0.09]), ("b", "+z", [-x, 0.0, 0.09])];
+        let [_, after] = made(&steps, faces, r#"{"height": 0.013}"#).unwrap();
+        let gauge = Gauge::new(&after);
+        let mut probe = gauge.probe();
+        for [_, y, z] in around([0.0, -0.02, 0.083 + x], [0.0, 0.02, 0.123 + x], 9) {
+            let p = [0.0, y, z];
+            assert!(probe.value(p) < -1e-3, "{x}: {} at {p:?}", probe.value(p));
+        }
+    }
+}
+
 #[test]
 fn its_height_and_its_corners_can_be_changed() {
     let top = |settings: &str| {

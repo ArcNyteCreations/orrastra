@@ -365,10 +365,12 @@ impl Swept {
             return corner(round, self.past_ends(i, [-t, t - leg.long]));
         }
         let (mut d, past) = self.alone(i, p);
-        // past a stop in the middle the next leg goes on
+        // Past a stop in the middle the next leg goes on. A place right between two is past neither: the last digits said past both, and what
+        // is joined there was empty in a plane.
+        let hair = 1e-9 * self.reach;
         if let Some(far) = [(before, past[0]), (after, past[1])]
             .into_iter()
-            .find_map(|(next, far)| (next.is_some() && far > 0.0).then_some(far))
+            .find_map(|(next, far)| (next.is_some() && far > hair).then_some(far))
         {
             d = corner(d, far);
         }

@@ -418,8 +418,10 @@ float sweep(Recipe* r, Step* s, float3 p)
     for (int j = 0; j < (turn.is_one ? 2 : 1); j++)
     {
         float4 a = at_leg(w, i, p, j == 1, turn);
-        if (j == 0 && a.z > 0.0 && w.neighbor(i, false) >= 0) a.y = a.z;
-        if (j == 0 && a.w > 0.0 && w.neighbor(i, true) >= 0) a.y = a.w;
+        // right between two legs is past neither
+        float hair = 1.0e-6 * w.leg(i).long_;
+        if (j == 0 && a.z > hair && w.neighbor(i, false) >= 0) a.y = a.z;
+        if (j == 0 && a.w > hair && w.neighbor(i, true) >= 0) a.y = a.w;
         d = min(d, a.y > 0.0 ? corner(a.x, a.y) : a.x);
     }
     if (d < 0.0) d = -goes_on(w, i, p, -d);
