@@ -381,6 +381,14 @@ fn a_slice_follows_the_hand_as_a_cut_does() {
     s.drag(from, to);
     s.until(|n| n.scene.nodes().len() == 2);
     let deep = at(&mut s, [0.1, -0.05, 0.8]);
+    // the camera's own engine says that it gets ready, over the view
+    let first = s.step(vec![]);
+    camera.whole(&first, s.size);
+    s.step(vec![]);
+    while s.says("The picture engine gets ready") {
+        std::thread::sleep(Duration::from_millis(50));
+        s.step(vec![]);
+    }
     for (key, pieces) in [("", 0), ("S", 1), ("S", 0), ("S", 1)] {
         if !key.is_empty() {
             s.key(key);

@@ -278,6 +278,9 @@ impl ViewPen {
                 }
             }
             kept.last = Some(last);
+            if let Some(engine) = self.engine.as_mut().filter(|_| self.viewer.is_whole(i)) {
+                engine.is_followed(i);
+            }
         }
         Ok((0..views.len()).filter_map(|i| self.picture(i)).collect())
     }
@@ -298,7 +301,10 @@ impl ViewPen {
 
     /// A view as it was drawn last.
     pub fn picture(&self, view: usize) -> Option<&Image> {
-        let engine = self.engine.as_ref().and_then(|e| e.picture(view));
+        let engine = self
+            .engine
+            .as_ref()
+            .and_then(|e| e.picture(view).or_else(|| e.left(view)));
         engine.or_else(|| self.viewer.picture(view))
     }
 

@@ -31,6 +31,7 @@ pub struct Shape {
     rims: Mutex<Vec<Asked>>,
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
+    tiled: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
@@ -552,10 +553,24 @@ impl Shape {
             hold: OnceLock::new(),
             rims: Mutex::new(vec![]),
             holds: 0,
+            tiled: false,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
         shape.holds = inside | mark(by);
+        let has_own = matches!(
+            &shape.kind,
+            ShapeKind::Changed {
+                change: Change::Tiles { .. },
+                ..
+            }
+        );
+        shape.tiled = has_own || shape.from().iter().any(|s| s.tiled);
         Arc::new(shape)
+    }
+
+    /// Whether tiles are in it: it can take hundreds of megabytes then, and little without.
+    pub fn is_tiled(&self) -> bool {
+        self.tiled
     }
 
     /// What a flat face is bounded by, see [`Twin::rims`]. None when it is gone, or isn't flat. While something is dragged that was made

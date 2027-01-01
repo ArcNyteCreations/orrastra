@@ -17,7 +17,7 @@ use orrastra_render::{
 };
 use orrastra_scene::Name;
 use orrastra_ui::Ui;
-use orrastra_view::{Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
+use orrastra_view::{ByRays, Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
 
 use crate::view_pen::RESTS;
 use crate::{Inside, Worked, version_of};
@@ -68,6 +68,16 @@ pub struct RenderPen {
     moved: Instant,
     colors: Option<Arc<Colors>>,
     told: Arc<Told>,
+    /// The last pictures of views that it no longer draws, until whoever draws them has one that is whole.
+    left: Vec<Option<Drawn>>,
+    /// Whom it told that it still waits for its first picture.
+    waiting: Option<Arc<ByRays>>,
+}
+
+impl Drop for RenderPen {
+    fn drop(&mut self) {
+        self.hear(None);
+    }
 }
 
 /// What it said of itself.
@@ -107,6 +117,8 @@ impl Asked {
 #[derive(Default)]
 struct Seen {
     asked: Option<Asked>,
+    /// Its grain is to be taken out.
+    calm: bool,
     /// Which change it shows, by [`RenderPen::changes`], when that was, and which was the first since it is rendered.
     change: u64,
     since: Option<Instant>,
@@ -146,6 +158,8 @@ impl Seen {
     fn samples(&self, colors: &Option<Arc<Colors>>) -> u32 {
         let Some((made, of)) = &self.made else { return 0 };
         let colored = colors.as_ref().is_some_and(|c| Arc::ptr_eq(c, &made.colors));
+        // one that began with its grain keeps it, and can't get rid of it any more
+        let colored = colored && (self.calm || made.calm != Some(true));
         match of.whole.filter(|_| colored && self.is_of(of)) {
             Some(all) if made.finished => all,
             Some(all) => (made.samples as u32).min(all - 1),
@@ -167,7 +181,7 @@ impl Seen {
         let Some((old, was)) = &self.made else { return true };
         match of.change.cmp(&was.change) {
             std::cmp::Ordering::Equal if of.whole.is_some() == was.whole.is_some() => {
-                made.samples >= old.samples || !Arc::ptr_eq(&made.colors, &old.colors)
+                made.samples >= old.samples || !Arc::ptr_eq(&made.colors, &old.colors) || made.calm != old.calm
             }
             std::cmp::Ordering::Equal => of.whole.is_some(),
             order => order.is_gt(),
@@ -200,6 +214,12 @@ impl RenderPen {
                 ready: load.ready,
                 slow: load.slow,
             }),
+            (Heard::NoRoomToCalm(why), Some(desk)) => {
+                desk.tell(
+                    &format!("A rendered view keeps its grain while it moves: {why:#}"),
+                    false,
+                );
+            }
             (Heard::Failed(order, why), desk) => {
                 tells.failed.store(order, Ordering::Release);
                 if let Some(desk) = desk {
@@ -225,6 +245,8 @@ impl RenderPen {
             moved: Instant::now(),
             colors: None,
             told,
+            left: vec![],
+            waiting: None,
         };
         pen.says();
         Ok(pen)
@@ -247,6 +269,7 @@ impl RenderPen {
                 continue;
             };
             self.colors = Some(colors.clone());
+            seen.calm = rendering.denoise;
             let asked = Asked {
                 subject: rendering.subject.clone(),
                 view: shown.eye.view(),
@@ -286,6 +309,7 @@ impl RenderPen {
             self.moved = Instant::now();
         }
         self.asks(moves);
+        self.listen(views);
     }
 
     /// Has the plain views drawn, and the lines in the others.
@@ -294,16 +318,19 @@ impl RenderPen {
             self.renderer.view(i, None);
         }
         self.plain.resize_with(views.len(), || None);
+        self.left.resize_with(views.len(), || None);
         let not_drawn = std::mem::take(&mut *self.told.not_drawn.lock().unwrap_or_else(PoisonError::into_inner));
         let began = Instant::now();
         let mut new = vec![];
         for (i, (held, (shown, size))) in self.plain.iter_mut().zip(views).enumerate() {
             let Some(rendering) = &shown.rendering else {
-                if held.take().is_some() {
+                if let Some(old) = held.take() {
+                    self.left[i] = old.drawn;
                     self.renderer.view(i, None);
                 }
                 continue;
             };
+            self.left[i] = None;
             // the engine can be a step behind, and draws the colors of what it has
             let shown = Shown {
                 parts: rendering.parts.clone(),
@@ -311,10 +338,12 @@ impl RenderPen {
             };
             let failed = self.views.get(i).is_some_and(|s| s.failed == Some(s.change));
             let lit = rendering.colors.is_some() && !failed;
-            let subject = &rendering.subject;
+            let (subject, calm) = (&rendering.subject, rendering.denoise);
             let same = |p: &Plain| {
                 let of = &p.wanted;
-                p.shown.same(&shown) && Arc::ptr_eq(&of.plainly.subject, subject) && (of.size, of.lit) == (*size, lit)
+                p.shown.same(&shown)
+                    && Arc::ptr_eq(&of.plainly.subject, subject)
+                    && (of.size, of.lit, of.calm) == (*size, lit, calm)
             };
             if !held.as_ref().is_some_and(same) {
                 let mut looks = shown.looks(subject);
@@ -333,6 +362,7 @@ impl RenderPen {
                     },
                     size: *size,
                     lit,
+                    calm,
                 };
                 let number = self.renderer.view(i, Some(wanted.clone()));
                 if drawn.as_ref().is_some_and(|d| d.took < WAITS) && !lit {
@@ -355,7 +385,37 @@ impl RenderPen {
             held.drawn = self.renderer.drawn(i).or(held.drawn.take());
             if not_drawn.contains(&held.number) {
                 (held.failed, held.drawn) = (true, None);
+                held.shown.parts.plain.by_rays.refused.store(true, Ordering::Relaxed);
             }
+        }
+    }
+
+    /// Says whether this window has a picture of the engine yet.
+    fn listen(&mut self, views: &[(Shown, [u32; 2])]) {
+        let Some((shown, _)) = views.first() else {
+            return self.hear(None);
+        };
+        let all = shown.parts.plain.by_rays.clone();
+        let has = (0..views.len()).any(|i| self.picture(i).is_some());
+        if has {
+            all.shown.store(true, Ordering::Relaxed);
+        }
+        self.hear((!has).then_some(all));
+    }
+
+    fn hear(&mut self, waits_for: Option<Arc<ByRays>>) {
+        let same = match (&self.waiting, &waits_for) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if same {
+            return;
+        }
+        if let Some(new) = &waits_for {
+            new.waiting.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(old) = std::mem::replace(&mut self.waiting, waits_for) {
+            old.waiting.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -507,6 +567,18 @@ impl RenderPen {
         made.map(|(made, _)| &*made.image).or(drawn)
     }
 
+    /// The last picture of a view that it no longer draws.
+    pub fn left(&self, view: usize) -> Option<&Image> {
+        Some(&*self.left.get(view)?.as_ref()?.image)
+    }
+
+    /// The other drawing has a whole picture of this view.
+    pub fn is_followed(&mut self, view: usize) {
+        if let Some(left) = self.left.get_mut(view) {
+            *left = None;
+        }
+    }
+
     /// Whether that picture is of what the view shows now, with all its pixels.
     pub fn is_rough(&self, view: usize) -> bool {
         let Some(Some(plain)) = self.plain.get(view) else {
@@ -650,6 +722,7 @@ impl Inside {
             subject: subject.clone(),
             parts: parts.clone(),
             colors: None,
+            denoise: false,
             lag: Arc::default(),
         };
         if !look.shows.shapes {
@@ -670,6 +743,7 @@ impl Inside {
                 subject: subject.clone(),
                 parts: made.0.clone(),
                 colors: Some(colors.clone()),
+                denoise: look.denoise,
                 lag: lag.cloned().unwrap_or_default(),
             });
         }
@@ -686,6 +760,14 @@ impl Inside {
                 lag.waits(None);
             }
         }
-        parts.plain.get(&(hidden.clone(), false)).map(plain)
+        let left = (hidden.clone(), false);
+        let before = || {
+            let before = parts.before.as_ref()?;
+            Some(Rendering {
+                parts: Parts::clone(before),
+                ..plain(before.plain.get(&left)?)
+            })
+        };
+        parts.plain.get(&left).map(plain).or_else(before)
     }
 }

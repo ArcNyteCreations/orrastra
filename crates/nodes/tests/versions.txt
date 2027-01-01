@@ -187,7 +187,7 @@ repeat_end 1 bbd0443f4499bbc2
 scatter 1 9615ed0e43685d0c
 scene_camera 1 7ac7b0d1e3c2ca9a
 scene_final 1 a4a81e148a4d8947
-sculpt_layer 2 365cd71d2b71f91b
+sculpt_layer 3 365cd71d2b71f91b
 shading_normals 1 34241259920b0513
 shape_bounds 1 da33bcbb309bd2b1
 shape_hull 1 990430ab86153e38

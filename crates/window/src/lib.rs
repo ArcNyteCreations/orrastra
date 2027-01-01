@@ -294,6 +294,8 @@ struct Inside {
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
+    /// Which material of a model file is open in the settings: the node that reads it, and its name there.
+    slot: Option<(Name, Name)>,
     /// Those of what is picked, for Statistics.
     numbers: Worked<numbers::Numbers>,
     /// The objects a field that takes one offers, for a version and a query.
@@ -739,6 +741,7 @@ impl Window {
                 same: Worked::default(),
                 overruled: RefCell::default(),
                 weighed: Worked::default(),
+                slot: None,
                 numbers: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
@@ -1115,7 +1118,8 @@ impl Inside {
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
         let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
-        let of = version_of((results, surfaces, held, &self.wanted.preview, views));
+        let by_rays = self.parts.get().plain.by_rays.is_all();
+        let of = version_of((results, surfaces, held, &self.wanted.preview, views, by_rays));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -1291,7 +1295,14 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&scene, &views, &surfaces, &bench)
+                let was = parts.is_by_rays();
+                let parts = parts.plainly(&scene, &views, &surfaces, &bench)?;
+                if was && !parts.is_by_rays() {
+                    // something came that the engine doesn't draw: now the meshes are needed
+                    let all = Parts::of(&scene, shown, time, &results, &surfaces, &parts, &bench)?;
+                    return Ok(all.plainly(&scene, &views, &surfaces, &bench)?.after(old));
+                }
+                Ok(if old.before.is_some() { parts.after(old) } else { parts })
             });
         if drags {
             self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later
