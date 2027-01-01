@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::{
-    Bend, Contour, Face, Gauge, Operation, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, scale, sub,
+    Bend, Contour, Ends, Face, Gauge, Operation, Pulled, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, scale,
+    sub,
 };
 
 use super::cut::{OFF, OVER};
@@ -180,7 +181,14 @@ impl One<'_> {
         };
         let floor = -far - more;
         let larger = self.inset < 0.0;
-        let mut all = self.bodies(&main, if larger { 0.0 } else { from }, floor, false);
+        let down = |rims: &[Option<Rim>], from: f64, to: f64| {
+            let all = self.bodies(rims, from, to, false);
+            match to == floor && more > 0.0 {
+                true => all.iter().map(through).collect(),
+                false => all,
+            }
+        };
+        let mut all = down(&main, if larger { 0.0 } else { from }, floor);
         // a wall right in a side of the part would leave one there
         let open = |rim: &Rim, side: &RimSide| {
             let own = self.inset <= 0.0 || self.is_shared(side);
@@ -209,7 +217,7 @@ impl One<'_> {
                 }
                 let goes = |side: &RimSide| some.iter().any(|s| std::ptr::eq(s.0, side));
                 let grown = self.moved(&|_, side| if goes(side) { -grows } else { keeps(side) });
-                all.extend(self.bodies(&grown, from, floor, false));
+                all.extend(down(&grown, from, floor));
             }
         } else if larger {
             let own: Vec<_> = self.rims.all.iter().cloned().map(Some).collect();
@@ -321,6 +329,9 @@ impl One<'_> {
             }
         };
         (made.at, made.off, made.tall) = (at, at, 0.5 * (to - from).abs());
+        if to < from {
+            made.ends = Ends::Mouth;
+        }
         let solid = shape(self.call, ShapeKind::Pulled(made));
         shape(self.call, ShapeKind::Placed(self.rims.at, solid))
     }
@@ -534,4 +545,23 @@ pub(super) fn is_all(of: &Arc<Shape>, rims: &Rims) -> bool {
 pub(super) fn deepest(of: &Arc<Shape>, rims: &Rims) -> f64 {
     let thick = -ends(of, rims, None).0;
     (thick - LEFT.min(0.01 * thick)).max(0.0)
+}
+
+/// The same solid, which comes out on the other side.
+fn through(solid: &Arc<Shape>) -> Arc<Shape> {
+    let kind = match &solid.kind {
+        ShapeKind::Joined { a, b, how, seam } => ShapeKind::Joined {
+            a: through(a),
+            b: b.clone(),
+            how: *how,
+            seam: *seam,
+        },
+        ShapeKind::Placed(spot, of) => ShapeKind::Placed(*spot, through(of)),
+        ShapeKind::Pulled(pulled) => ShapeKind::Pulled(Pulled {
+            ends: Ends::Through,
+            ..pulled.clone()
+        }),
+        _ => return solid.clone(),
+    };
+    Shape::new(kind, &solid.by)
 }

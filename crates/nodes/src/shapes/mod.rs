@@ -82,11 +82,11 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 4,
+        version: 5,
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 2,
+        version: 3,
         ..quick("extrude_faces", extrude::extrude)
     },
     quick("move_faces", move_faces::moved),
@@ -204,9 +204,12 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("field_morph", between::morph)
     },
     quick("field_nurbs_surface", surface),
-    quick("field_offset", |call| {
-        change(call, Change::Offset(call.number("amount")))
-    }),
+    NodeCode {
+        version: 2,
+        ..quick("field_offset", |call| {
+            change(call, Change::Offset(call.number("amount")))
+        })
+    },
     quick("field_outline", outline::outline),
     NodeCode {
         version: 3,
@@ -226,16 +229,22 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("field_profile", curves::profile)
     },
     quick("field_radial", radial),
-    quick("field_shell", |call| {
-        change(call, Change::Shell(call.number("thickness")))
-    }),
-    quick("field_shrinkwrap", |call| {
-        let (of, onto) = (call.shape("field")?, call.shape("target")?);
-        let thick = call.number("thickness");
-        let out = changed(call, onto, Change::Offset(call.number("offset") + thick / 2.0));
-        let skin = changed(call, out, Change::Shell(thick));
-        joined(call, Operation::Intersect, skin, vec![of])
-    }),
+    NodeCode {
+        version: 2,
+        ..quick("field_shell", |call| {
+            change(call, Change::Shell(call.number("thickness")))
+        })
+    },
+    NodeCode {
+        version: 2,
+        ..quick("field_shrinkwrap", |call| {
+            let (of, onto) = (call.shape("field")?, call.shape("target")?);
+            let thick = call.number("thickness");
+            let out = changed(call, onto, Change::Offset(call.number("offset") + thick / 2.0));
+            let skin = changed(call, out, Change::Shell(thick));
+            joined(call, Operation::Intersect, skin, vec![of])
+        })
+    },
     long("field_simple_deform", deforms::simple),
     quick("field_sphere", |call| {
         let size = call.number("radius");
@@ -332,6 +341,11 @@ fn there(call: &Call, kind: ShapeKind) -> Result<Vec<Data>> {
 }
 
 fn changed(call: &Call, of: Arc<Shape>, change: Change) -> Arc<Shape> {
+    let of = match change {
+        Change::Offset(by) if by > 0.0 => of.with_mouths(by),
+        Change::Shell(thick) => of.with_mouths(0.5 * thick),
+        _ => of,
+    };
     shape(call, ShapeKind::Changed { of, change })
 }
 

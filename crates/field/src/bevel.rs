@@ -106,6 +106,8 @@ pub struct Bevel {
     /// Along the edge. Closed, the last goes on to the first.
     pub stops: Vec<BevelStop>,
     pub ends: Option<[BevelEnd; 2]>,
+    /// So much farther past its walls than it has to be. An offset after it moves the walls, and it has to reach past them still.
+    pub over: f64,
 }
 
 /// Before the stops.
@@ -126,7 +128,7 @@ pub(crate) fn lengths() -> impl Iterator<Item = [bool; 4]> {
     let ending = [all, none, all, end];
     let head = [
         vec![at, at],
-        vec![none, [false, true, false, false]],
+        vec![[false, false, true, false], [false, true, false, false]],
         [wall; 2].concat(),
         [ending; 2].concat(),
     ];
@@ -243,7 +245,7 @@ impl Bevel {
             more = more.max(on(0).max(on(1)) - 0.6 * far * size);
         }
         // beside a wall that leans the end of it lies farther from the end of the edge
-        [1.6 * far, 1.5 * more + 1e-6 * far * self.most()]
+        [1.6 * far, 1.5 * more + 1e-6 * far * self.most() + 1.6 * far * self.over]
     }
 
     fn most(&self) -> f64 {
@@ -258,8 +260,8 @@ impl Bevel {
         let mut rows = vec![
             [
                 self.stops.len() as f64,
-                on(self.ends.is_none()) + 2.0 * on(self.outside),
-                on(self.flat),
+                on(self.ends.is_none()) + 2.0 * on(self.outside) + 4.0 * on(self.flat),
+                self.over * by,
                 self.ratio,
             ],
             [far, more * by, corner(0), corner(1)],
@@ -482,8 +484,12 @@ pub(crate) fn value_and_done<T: Real>(rows: &[Row<T>], p: [T; 3]) -> (T, T) {
     let (none, half) = (T::of(0.0), T::of(0.5));
     let xyz = |r: &Row<T>| [r[0], r[1], r[2]];
     let stops = &rows[HEAD..];
-    let outside = rows[0][1] >= T::of(2.0);
-    let closed = rows[0][1] == T::of(1.0) || rows[0][1] == T::of(3.0);
+    let (flat, kind) = match rows[0][1] >= T::of(4.0) {
+        true => (true, rows[0][1] - T::of(4.0)),
+        false => (false, rows[0][1]),
+    };
+    let (outside, closed) = (kind >= T::of(2.0), kind == T::of(1.0) || kind == T::of(3.0));
+    let over = rows[0][2];
     let many = if closed { stops.len() } else { stops.len() - 1 };
     let (mut near, mut size) = (T::of(1e30), none);
     for i in 0..many {
@@ -516,7 +522,7 @@ pub(crate) fn value_and_done<T: Real>(rows: &[Row<T>], p: [T; 3]) -> (T, T) {
         middle = add(sub(middle, by), scale(along, on));
     }
     let to = sub(p, middle);
-    let flat = |w: &[Row<T>; 2]| {
+    let as_flat = |w: &[Row<T>; 2]| {
         let seen = wall(w, middle);
         Seen {
             v: seen.v + dot(seen.g, to),
@@ -524,19 +530,22 @@ pub(crate) fn value_and_done<T: Real>(rows: &[Row<T>], p: [T; 3]) -> (T, T) {
             g: seen.g,
         }
     };
-    let own = match rows[0][2] != none {
+    let own = match flat {
         true => [none - size, none - size * rows[0][3]],
         false => [size; 2],
     };
-    let [a, b] = [0, 1].map(|i| flat(&walls[i]));
+    let [a, b] = [0, 1].map(|i| as_flat(&walls[i]));
     let here = walls.each_ref().map(|w| wall(w, p));
-    let past = size * T::of(PAST[usize::from(!outside)]);
+    let past = size * T::of(PAST[usize::from(!outside)]) + over;
     // at an end wall it is the other way around: there a cut goes out, and what is filled in ends flush
     let (into, out) = if outside { (none, past) } else { (past, none) };
     let (x, y) = (a.real - past, b.real - past);
     if closed {
         let done = both(a, b, own).real;
-        let all = x.max(y).max(none - done).max(over_round(a.real.max(b.real), done));
+        let all = x
+            .max(y)
+            .max(none - done)
+            .max(over_round(a.real.max(b.real) - over, done));
         return (all.min(beside.max(none) + half * size).max(beside), done);
     }
     // What stands there with sharp edges, and the finished corner of each end. Both ends count everywhere, so nothing jumps between them.
@@ -547,7 +556,7 @@ pub(crate) fn value_and_done<T: Real>(rows: &[Row<T>], p: [T; 3]) -> (T, T) {
         let (on, triangle) = (rows[at + 2], rows[at + 3]);
         let tip = (dot(xyz(&triangle), xyz(&triangle)) > half)
             .then(|| Seen::new(dot(xyz(&triangle), p) - triangle[3], xyz(&triangle)));
-        let c = flat(&[rows[at], rows[at + 1]]);
+        let c = as_flat(&[rows[at], rows[at + 1]]);
         let kind = Corner::ALL
             .iter()
             .find(|k| rows[1][2 + i] < T::of(f64::from(**k as u8) + 1.5));
@@ -592,11 +601,11 @@ pub(crate) fn value_and_done<T: Real>(rows: &[Row<T>], p: [T; 3]) -> (T, T) {
     let done = of_both(ends.map(|e| e.0), both(a, b, own).real);
     let before = of_both(before, a.real.max(b.real));
     let all = sharp[0].max(sharp[1]).max(sharp[2]).max(none - done);
-    let all = all.max(over_round(before, done));
+    let all = all.max(over_round(before - over, done));
     // what the others beside it do farther along their own edges is theirs
     let all = [(a, most[0]), (b, most[1])]
         .into_iter()
-        .fold(all, |all, (w, most)| all.max(none - w.v.max(w.real) - most));
+        .fold(all, |all, (w, most)| all.max(none - w.v.max(w.real) - most - over));
     // far away it is enough to know how far it is at least
     (all.min(beside.max(none) + half * size).max(beside), done)
 }

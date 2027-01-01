@@ -3,7 +3,7 @@
 
 mod works;
 
-use orrastra_field::{Gauge, Shape};
+use orrastra_field::{Gauge, Shape, unit};
 use orrastra_nodes::Data;
 use orrastra_scene::{Map, Node, Scene, Value};
 use std::sync::Arc;
@@ -488,4 +488,89 @@ fn a_depth_can_be_a_word() {
         &[([0.1, 0.0, -0.079], false), ([0.1, 0.0, -0.081], true)],
     );
     holds(&up_to(0.0), &[([0.1, 0.0, -0.1], false)]);
+}
+
+/// An offset or a shell put a lid over each cut, whose start is nearer to the face than they are thick, and the old corner over a bevel.
+#[test]
+fn what_makes_a_part_thicker_leaves_its_cuts_open() {
+    let made = |steps: &[(&str, &str)]| {
+        let mut scene = Scene::new();
+        node(&mut scene, "plate", "field_box", [("size", [0.4, 0.26, 0.08].into())]);
+        let mut last = "plate";
+        for (kind, settings) in steps {
+            scene.set_node(kind, Node::new(kind, with(settings), [0.0; 2]));
+            wire(&mut scene, &format!("{last}.field"), &format!("{kind}.field"));
+            last = kind;
+        }
+        let results = Works::new(2, 1 << 30, &[]).work(&scene, [last]);
+        let outcome = &results.all[&want(last)];
+        assert!(outcome.wrong.is_none(), "{:?}", outcome.wrong);
+        match &outcome.data.as_ref().unwrap()[0] {
+            Data::Field(shape) => shape.clone(),
+            _ => panic!("no shape"),
+        }
+    };
+    // where a line into it meets the surface
+    let meets = |steps: &[(&str, &str)], from: P3, to: P3, at: &[f64]| {
+        let way = std::array::from_fn(|k| to[k] - from[k]);
+        let met = Gauge::new(&made(steps)).probe().crossings(from, unit(way), 2.0, 1e-7);
+        let right = met.len() == at.len() && met.iter().zip(at).all(|(a, b)| (a - b).abs() < 1e-5);
+        assert!(right, "{steps:?}: {met:?} instead of {at:?}");
+    };
+    let (over, under) = ([0.1, 0.0, 0.5], [0.1, 0.0, 0.0]);
+    let cut = |more: &str| format!(r#"{{"center": [0.1, 0, 0.04], "size": [0.06, 0.06], "depth": 0.03{more}}}"#);
+    let (offset, shell) = (
+        ("field_offset", r#"{"amount": 0.01}"#),
+        ("field_shell", r#"{"thickness": 0.01}"#),
+    );
+
+    let pocket = cut("");
+    meets(&[("cut", &pocket), offset], over, under, &[0.48, 0.55]);
+    meets(&[("cut", &pocket), shell], over, under, &[0.485, 0.495, 0.535, 0.545]);
+    let bevel = cut(r#", "bevel": 0.004, "shape": "circle""#);
+    meets(&[("cut", &bevel), offset], over, under, &[0.48, 0.55]);
+    let hole = cut(r#", "until": "through""#);
+    meets(&[("cut", &hole), offset], over, under, &[]);
+    // also when what stands between makes the part smaller
+    let small = ("field_transform", r#"{"scale": [0.1, 0.1, 0.1]}"#);
+    meets(
+        &[("cut", &hole), small, offset],
+        [0.01, 0.0, 0.5],
+        [0.01, 0.0, 0.0],
+        &[],
+    );
+
+    let face = |more: &str| {
+        let face = r#"{"kind": "face", "of": [{"shape": "plate", "face": "+z"}], "rest": [0.1, 0, 0.04], "at": [0.1, 0, 0.04]}"#;
+        format!(r#"{{"faces": [{face}], "inset": 0.04, {more}}}"#)
+    };
+    meets(
+        &[("extrude_faces", &face(r#""distance": -0.03"#)), offset],
+        over,
+        under,
+        &[0.48, 0.55],
+    );
+    meets(
+        &[("extrude_faces", &face(r#""distance": -0.08"#)), offset],
+        over,
+        under,
+        &[],
+    );
+
+    // the corner is as round as before and by the offset more, all along
+    let edge = r#"{"kind": "edge", "of": [{"shape": "plate", "face": "+x"}, {"shape": "plate", "face": "+z"}],
+        "rest": [0.2, 0, 0.04], "at": [0.2, 0, 0.04]}"#;
+    let bevel = |more: &str| format!(r#"{{"edges": [{edge}], "size": 0.03{more}}}"#);
+    let far = 0.5 * std::f64::consts::SQRT_2;
+    for y in [-0.139, 0.0, 0.1] {
+        let (from, to) = ([0.67, y, 0.51], [0.17, y, 0.01]);
+        let first = |steps: &[(&str, &str)]| {
+            let way = std::array::from_fn(|k| to[k] - from[k]);
+            Gauge::new(&made(steps)).probe().crossings(from, unit(way), 2.0, 1e-7)[0]
+        };
+        let [round, flat] =
+            [bevel(""), bevel(r#", "style": "flat""#)].map(|b| first(&[("field_edge_bevel", &b), offset]));
+        assert!((round - (far - 0.04)).abs() < 1e-5, "{y}: {round}");
+        assert!((flat - (far - 0.01 - 0.03 / 2f64.sqrt())).abs() < 1e-5, "{y}: {flat}");
+    }
 }

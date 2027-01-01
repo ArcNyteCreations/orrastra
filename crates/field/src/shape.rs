@@ -366,6 +366,11 @@ pub enum Ends {
     Block,
     /// As [`Ends::Edged`], but an offset keeps the corners there sharp: it was cut to length by two planes.
     Cut,
+    /// As [`Ends::Edged`], of what is cut out. Its high end lies in the air over the mouth of the cut, so it is no wall of it: an
+    /// offset of the part leaves the mouth open, see [`Shape::with_mouths`].
+    Mouth,
+    /// The same with both ends in the air.
+    Through,
 }
 
 #[derive(Clone, Debug)]
@@ -538,6 +543,33 @@ impl Shape {
             ShapeKind::Between { a, b, .. } => vec![a, b],
             _ => vec![],
         }
+    }
+
+    /// The same step made from other shapes. None when they are the same.
+    pub(crate) fn made_of(&self, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) -> Option<ShapeKind> {
+        if self.from().into_iter().all(|s| Arc::ptr_eq(&of(s), s)) {
+            return None;
+        }
+        Some(match &self.kind {
+            ShapeKind::Placed(spot, a) => ShapeKind::Placed(*spot, of(a)),
+            ShapeKind::Joined { a, b, how, seam } => ShapeKind::Joined {
+                a: of(a),
+                b: b.iter().map(of).collect(),
+                how: *how,
+                seam: *seam,
+            },
+            ShapeKind::Between { a, b, amount, grown } => ShapeKind::Between {
+                a: of(a),
+                b: of(b),
+                amount: *amount,
+                grown: *grown,
+            },
+            ShapeKind::Changed { of: a, change } => ShapeKind::Changed {
+                of: of(a),
+                change: change.clone(),
+            },
+            _ => return None,
+        })
     }
 }
 

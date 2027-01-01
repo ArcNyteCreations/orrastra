@@ -245,6 +245,11 @@ fn pulled(call: &Call, solid: &Outlined, there: Spot, reach: Reach, more: f64) -
         tall: 0.5 * deep,
         low,
         high,
+        ends: match (up, comes_out) {
+            (true, _) => Ends::Edged,
+            (false, true) => Ends::Through,
+            (false, false) => Ends::Mouth,
+        },
         ..solid.of.clone()
     };
     let solid = shape(call, ShapeKind::Pulled(of));

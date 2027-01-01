@@ -171,7 +171,9 @@ public float bevel(float4* rows, float3 p, float deep)
 {
     float4 first = rows[0], second = rows[1];
     uint stops = uint(first.x);
-    bool closed = (uint(first.y) & 1) != 0, outside = first.y >= 2.0;
+    bool closed = (uint(first.y) & 1) != 0, outside = (uint(first.y) & 2) != 0, is_flat = (uint(first.y) & 4) != 0;
+    // so much farther past its walls than it has to be
+    float over = first.z;
     float near = 1.0e30, size = 0.0;
     float4 from = rows[HEAD];
     for (uint i = 0; i < (closed ? stops : stops - 1); i++)
@@ -207,9 +209,9 @@ public float bevel(float4* rows, float3 p, float deep)
     Seen here_a = wall(rows + 2, p), here_b = wall(rows + 4, p);
     a.real_ = here_a.v;
     b.real_ = here_b.v;
-    float past_ = size * (outside ? PAST_CUT : PAST_FILL), into = outside ? 0.0 : past_, out_ = outside ? past_ : 0.0;
+    float past_ = size * (outside ? PAST_CUT : PAST_FILL) + over, into = outside ? 0.0 : past_, out_ = outside ? past_ : 0.0;
     float x = a.real_ - past_, y = b.real_ - past_;
-    float2 own = first.z != 0.0 ? float2(-size, -size * first.w) : float2(size);
+    float2 own = is_flat ? float2(-size, -size * first.w) : float2(size);
     // far away it is enough to know how far it is at least
     float least = beside, most = max(beside, 0.0) + 0.5 * size;
     // What stands there with sharp edges, and the finished corner of each end. Both ends count everywhere, so nothing jumps between them.
@@ -247,8 +249,8 @@ public float bevel(float4* rows, float3 p, float deep)
         else if (in_all != before) { done += now; sharp += edge; }
         else { done = in_all ? max(done, now) : min(done, now); sharp = in_all ? max(sharp, edge) : min(sharp, edge); break; }
     }
-    float all = max(max(max(x, y), past), max(-done, over_round(sharp, done)));
+    float all = max(max(max(x, y), past), max(-done, over_round(sharp - over, done)));
     // what the others beside it do farther along their own edges is theirs
-    if (!closed) all = max(all, max(-max(a.v, a.real_) - deepest.x, -max(b.v, b.real_) - deepest.y));
+    if (!closed) all = max(all, max(-max(a.v, a.real_) - deepest.x, -max(b.v, b.real_) - deepest.y) - over);
     return clamp(all, least, most);
 }
