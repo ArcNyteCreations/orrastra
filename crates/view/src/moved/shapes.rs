@@ -12,6 +12,7 @@ use orrastra_geometry::Bench;
 use orrastra_geometry::vector::{less, plus};
 
 use super::Moved;
+use super::spots::Spots;
 use crate::surfaces::SHOWN;
 
 pub(crate) type P3 = [f64; 3];
@@ -72,6 +73,8 @@ pub(crate) struct Moving {
     pub cell: f64,
     /// What the gauge says is how far off the surface is. In what is bent it can say less.
     pub is_even: bool,
+    /// Else the surface is measured from these, once it is known what size the cells have.
+    pub spots: Option<Spots>,
 }
 
 /// How large cells can be where a shape is thin, and whether it ends near there as a tip does.
@@ -184,24 +187,40 @@ fn filled(gauge: &Arc<Gauge>, ways: Ways, anyway: bool, bench: &Bench) -> Result
     let seen = seen.len() as f64;
     // four times as many of half the size
     let mut size = (rough * (seen / TILES).sqrt()).max(longest / ALONG);
-    let (moving, there) = loop {
+    // the gauge of what is bent thinks the surface near to many tiles that it isn't in
+    let mut is_counted = is_even;
+    let (mut moving, there) = loop {
         let moving = Arc::new(Moving {
             gauge: gauge.clone(),
             ways: ways.clone(),
             cell: size / CELLS as f64,
             is_even,
+            spots: None,
         });
         // where the surface goes, and how far at most
         let some: Arc<[I3]> = near(gauge, [low, high], size, bench)?.into();
         let (way, all) = (moving.clone(), some.clone());
         let there = bench.job.share(some.len().div_ceil(256), move |i| {
             let places = all[i * 256..].iter().take(256);
-            let places = places.map(|tile| tile.map(|x| (x as f64 + 0.5) * size)).collect();
+            let places = places.map(|tile| tile.map(|x| (x as f64 + 0.5) * size));
             let mut probe = way.gauge.probe();
             let there = way.goes(places, &mut probe);
             probe.check()?;
             Ok(there)
         })?;
+        let many = if is_even {
+            some.len()
+        } else {
+            there.iter().flatten().count()
+        };
+        if !is_counted {
+            let finer = (size * (many.max(1) as f64 / TILES).sqrt()).max(longest / ALONG);
+            if finer < 0.8 * size {
+                size = finer;
+                continue;
+            }
+            is_counted = true;
+        }
         let mut thin: Vec<_> = there.iter().flatten().filter_map(|(.., thin)| *thin).collect();
         thin.sort_by(|a, b| a.0.total_cmp(&b.0));
         // a sheet counts however little of the whole it is
@@ -209,7 +228,7 @@ fn filled(gauge: &Arc<Gauge>, ways: Ways, anyway: bool, bench: &Bench) -> Result
         let tip = thin
             .iter()
             .filter(|(_, is_tip)| *is_tip)
-            .nth((TIPS * some.len() as f64) as usize);
+            .nth((TIPS * many as f64) as usize);
         // what has no end gets the tiles it has: smaller ones would never be enough for all of it
         let cell = [sheet, tip].into_iter().flatten().map(|t| t.0).min_by(f64::total_cmp);
         let Some(cell) = cell.filter(|_| !gauge.is_endless()) else {
@@ -217,7 +236,7 @@ fn filled(gauge: &Arc<Gauge>, ways: Ways, anyway: bool, bench: &Bench) -> Result
         };
         // cells half as large as it is thick tell how thick it is, and those a little smaller than it still meet it everywhere
         let (well, just) = (cell * CELLS as f64, 2.0 * cell * CELLS as f64);
-        let at_most = |tiles: f64| size * (some.len() as f64 / tiles).sqrt();
+        let at_most = |tiles: f64| size * (many as f64 / tiles).sqrt();
         let finer = well.max(at_most(SOME_TILES)).min(just);
         if size <= just && finer > 0.95 * size {
             break (moving, there);
@@ -238,6 +257,19 @@ fn filled(gauge: &Arc<Gauge>, ways: Ways, anyway: bool, bench: &Bench) -> Result
         }
         size = finer;
     };
+    if !is_even {
+        let to_tile = |p: P3| p.map(|x| (x / size).floor() as i64);
+        let room = [to_tile(low), to_tile(high)];
+        let feet = there.iter().flatten().map(|(at, ..)| to_tile(*at)).collect();
+        let cell = moving.cell;
+        moving = Arc::new(Moving {
+            gauge: gauge.clone(),
+            ways,
+            cell,
+            is_even,
+            spots: Some(Spots::new(gauge, feet, room, cell, bench)?),
+        });
+    }
     let mut farthest = 0.0f64;
     let (mut asked, mut wave) = (HashSet::new(), vec![]);
     // the gauge can think it far larger than it is
@@ -251,7 +283,13 @@ fn filled(gauge: &Arc<Gauge>, ways: Ways, anyway: bool, bench: &Bench) -> Result
             wave.push(tile);
         }
     }
-
+    for tile in moving.spots.iter().flat_map(Spots::tiles) {
+        low = [0, 1, 2].map(|k| low[k].min(tile[k] as f64 * size));
+        high = [0, 1, 2].map(|k| high[k].max((tile[k] + 1) as f64 * size));
+        if farthest == 0.0 && asked.insert(tile) {
+            wave.push(tile);
+        }
+    }
     if wave.is_empty() {
         return Ok(Err(Became::Same));
     }
@@ -377,8 +415,10 @@ pub(crate) fn place(tile: I3, at: I3, cell: f64) -> P3 {
 impl Moving {
     /// The nearest place on the surface, as far as the slope at each of these tells, and how far that goes. Where the shape is so thin that
     /// it could lie between the corners of a cell, also how large cells can be, and whether it ends near there as a tip does.
-    fn goes(&self, places: Vec<P3>, probe: &mut Probe) -> Vec<(P3, P3, Option<Thin>)> {
-        let seen: Vec<_> = places.iter().map(|p| self.seen(*p, probe)).collect();
+    fn goes(&self, places: impl Iterator<Item = P3>, probe: &mut Probe) -> Vec<(P3, P3, Option<Thin>)> {
+        // as far as the corners of a tile, and a little
+        let reach = CELLS as f64 * self.cell;
+        let (places, seen): (Vec<_>, Vec<_>) = places.filter_map(|p| Some((p, self.finds(p, reach, probe)?))).unzip();
         let on = self.ways(&places, &seen);
         // a thin shape looks to its other side from there
         let deep = 3.0 * self.cell;
@@ -387,7 +427,12 @@ impl Moving {
             .zip(&seen)
             .map(|((at, _), (_, up, _))| plus(*at, *up, -deep))
             .collect();
-        let below: Vec<_> = places.iter().map(|p| self.seen(*p, probe)).collect();
+        // what is so far off that it isn't thin is somewhere else
+        let none = (f64::MAX, [0.0; 3], None);
+        let below: Vec<_> = places
+            .iter()
+            .map(|p| self.finds(*p, reach, probe).unwrap_or(none))
+            .collect();
         let other = self.ways(&places, &below);
         let all = on.into_iter().zip(other).zip(seen.iter().zip(&below));
         all.map(|(((at, by), (_, other)), ((_, up, _), (far, down, _)))| {
@@ -403,78 +448,36 @@ impl Moving {
     }
 
     fn seen(&self, p: P3, probe: &mut Probe) -> Seen {
-        if self.is_even {
-            let (far, owner) = probe.owner(p);
-            return (far, probe.normal(p, self.cell), owner.material);
-        }
-        self.down(p, probe)
-    }
-
-    /// How far off the surface is, and what it is made of.
-    fn far(&self, p: P3, probe: &mut Probe) -> (f64, Option<u32>) {
-        if self.is_even {
-            let (far, owner) = probe.owner(p);
-            return (far, owner.material);
-        }
-        let (far, _, of) = self.down(p, probe);
-        (far, of)
-    }
-
-    /// As `seen` where the gauge only tells on which side a place is: goes down to the surface.
-    fn down(&self, p: P3, probe: &mut Probe) -> Seen {
         let (value, owner) = probe.owner(p);
-        let (mut up, mut much) = slope(p, 0.25 * self.cell, probe);
-        let mut best = (value / much, up);
-        // the first time as it slopes here, then as it does where that led to
-        for go in 0..3 {
-            let (mut far, mut last) = (value / much, (0.0, value));
-            let mut is_there = false;
-            for _ in 0..4 {
-                let left = probe.value(plus(p, up, -far));
-                is_there = left.abs() < 0.01 * self.cell * much;
-                let next = far + left * (far - last.0) / (last.1 - left);
-                if is_there || left.abs() > 0.9 * last.1.abs() || !next.is_finite() {
-                    break;
-                }
-                (far, last) = (next, (far, left));
-            }
-            // the steps are right about the side it is on, and a straight way down can miss what is bent
-            if far * value < 0.0 || !is_there {
-                if go == 0 {
-                    best = self.around(p, value, probe).unwrap_or(best);
-                }
-                break;
-            }
-            // past an edge the way of a side leads nowhere, and the one to the edge was right
-            if go > 0 && far.abs() >= best.0.abs() {
-                break;
-            }
-            best = (far, up);
-            // close to it there is no other way down
-            if far.abs() < 2.0 * self.cell {
-                break;
-            }
-            let (next, slopes) = slope(plus(p, up, -far), 0.25 * self.cell, probe);
-            if !(0.5..0.9999).contains(&dot(next, up)) {
-                break;
-            }
-            (up, much) = (next, slopes);
-        }
-        let (far, up) = best;
+        let (far, up) = match &self.spots {
+            Some(spots) => spots.from(p, value, probe),
+            None => (value, probe.normal(p, self.cell)),
+        };
         (far, up, owner.material)
     }
 
-    /// The way down for a place where the slope turns on the way: a little at a time. None where that doesn't end at the surface.
-    fn around(&self, p: P3, value: f64, probe: &mut Probe) -> Option<(f64, P3)> {
+    /// The same while there are no spots yet. None: the surface is farther than `reach`, as far as the slope tells.
+    fn finds(&self, p: P3, reach: f64, probe: &mut Probe) -> Option<Seen> {
+        if self.is_even {
+            return Some(self.seen(p, probe));
+        }
+        let (value, owner) = probe.owner(p);
+        if value.abs() > 2.0 * reach {
+            return None;
+        }
         let (mut at, mut left) = (p, value);
         for _ in 0..16 {
             let (up, much) = slope(at, 0.25 * self.cell, probe);
             at = plus(at, up, -left / much);
+            let way = less(p, at);
+            let far = long(way).copysign(value);
+            if far.abs() > reach {
+                return None;
+            }
             left = probe.value(at);
             if left.abs() < 0.01 * self.cell * much {
-                let way = less(p, at);
-                let far = long(way).copysign(value);
-                return (far != 0.0).then(|| (far, way.map(|x| x / far)));
+                let way = if far == 0.0 { up } else { way.map(|x| x / far) };
+                return Some((far, way, owner.material));
             }
         }
         None
@@ -543,11 +546,25 @@ impl Moving {
     fn corners(&self, tile: I3) -> Result<Vec<f32>> {
         let mut probe = self.gauge.probe();
         let places: Vec<P3> = every([0; 3], [CELLS; 3]).map(|at| place(tile, at, self.cell)).collect();
-        let seen = match self.bent(tile, &mut probe) {
-            Some(bent) => every([0; 3], [CELLS; 3])
-                .map(|at| bent.at(at.map(|x| x as f64 / HALF)))
-                .collect(),
-            None => places.iter().map(|p| self.seen(*p, &mut probe)).collect(),
+        let is_still = self.ways.iter().all(Option::is_none);
+        let seen = match self.spots.as_ref().filter(|_| is_still) {
+            Some(spots) if spots.is_near(tile) => {
+                let values: Vec<f64> = places.iter().map(|p| probe.value(*p)).collect();
+                let seen = spots.corners(tile, &values, &mut probe).into_iter();
+                seen.map(|(far, up)| (far, up, None)).collect()
+            }
+            // only the side counts there
+            Some(_) => {
+                let most = CELLS as f64 * self.cell;
+                let side = |p: &P3| (most.copysign(probe.value(*p)), [0.0; 3], None);
+                places.iter().map(side).collect()
+            }
+            None => match self.bent(tile, &mut probe) {
+                Some(bent) => every([0; 3], [CELLS; 3])
+                    .map(|at| bent.at(at.map(|x| x as f64 / HALF)))
+                    .collect(),
+                None => places.iter().map(|p| self.seen(*p, &mut probe)).collect(),
+            },
         };
         let moved = self.moved(&places, seen, self.cell, &mut probe);
         probe.check()?;
@@ -558,7 +575,12 @@ impl Moving {
     pub fn bent(&self, tile: I3, probe: &mut Probe) -> Option<Bent> {
         let mut ask = |at: P3| {
             let at = [0, 1, 2].map(|k| ((tile[k] * CELLS) as f64 + at[k] * HALF) * self.cell);
-            self.far(at, probe)
+            let (value, owner) = probe.owner(at);
+            let far = self
+                .spots
+                .as_ref()
+                .map_or(value, |spots| spots.from(at, value, probe).0);
+            (far, owner.material)
         };
         let (_, of) = ask([1.0; 3]);
         let mut bent = Bent { far: [0.0; 27], of };
