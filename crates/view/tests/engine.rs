@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
 use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
-use orrastra_scene::{Name, Object, Scene, Value, Wire};
+use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
 use orrastra_view::{Parts, Subjects};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
@@ -225,6 +225,131 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     assert!(!Arc::ptr_eq(now, all), "it does not show the move");
     assert!(now.forms.iter().zip(&all.forms).all(|(a, b)| Arc::ptr_eq(a, b)));
     assert!(Arc::ptr_eq(third.get(&bar).unwrap(), first.get(&bar).unwrap()));
+}
+
+/// Points that say how wide they are come as balls of that size, and the others as dots.
+#[test]
+fn points_with_a_radius_are_balls() {
+    let desk = Desk::open(|| {});
+    for is_wide in [false, true] {
+        let radius = match is_wide {
+            true => r#"{"name": "radius", "value": [0.05, 0, 0]}"#,
+            false => r#"{"name": "radius", "value": [0, 0, 0]}"#,
+        };
+        let nodes = [
+            ("box", "box_mesh", "{}"),
+            ("points", "scatter", "{}"),
+            ("wide", "attribute_create", radius),
+        ];
+        let wires = ["box.geometry points.geometry", "points.geometry wide.geometry"];
+        let scene = wired(&nodes, &wires);
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+        let [form] = &subject.forms[..] else {
+            panic!("{} forms", subject.forms.len())
+        };
+        assert_eq!(matches!(form.kind, Kind::Balls(_)), is_wide);
+        // they lie on a box of a meter, and its sides are in millimeters
+        let reach = form.high[0] - form.low[0];
+        assert!((reach > 1050.0) == is_wide && reach < 1101.0, "{reach}");
+    }
+}
+
+/// A material moves the surface for real only when it says so. What does not move keeps its bumps.
+#[test]
+fn a_material_moves_faces() {
+    use orrastra_scene::DISPLACEMENT;
+    let desk = Desk::open(|| {});
+    let settings = r#"{"middle": 0, "scale": 0.25, "height": 1}"#;
+    let mut scene = wired(&[("by", "look_displace", settings), ("box", "box_mesh", "{}")], &[]);
+    for (method, wide) in [("bump", 1000.0), ("displacement", 1500.0), ("both", 1500.0)] {
+        let mut material = Material::usual().clone();
+        material.feed(DISPLACEMENT, Some(("by", "move")));
+        material.set("displacement_method", method.into());
+        scene.set_material("m1", Some(material));
+        let (id, object) = scene.objects().iter().next().unwrap();
+        let (id, mut object) = (id.clone(), Object::clone(object));
+        object.set("material", "m1".into());
+        scene.set_object(&id, object);
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        let form = &subject.forms[0];
+        let reach = form.high[0] - form.low[0];
+        assert!((reach - wide).abs() < 0.5, "{method}: {reach}");
+    }
+}
+
+/// The same material moves our own shapes, with no mesh: they stay steps, and what it says is made of them as before.
+#[test]
+fn a_material_moves_our_own_shapes() {
+    use orrastra_scene::DISPLACEMENT;
+    let desk = Desk::open(|| {});
+    let settings = r#"{"middle": 0, "scale": 0.25, "height": 1}"#;
+    let mut scene = wired(&[("by", "look_displace", settings), ("box", "field_box", "{}")], &[]);
+    let mut wide = vec![];
+    for method in ["bump", "displacement", "both"] {
+        let mut material = Material::usual().clone();
+        material.feed(DISPLACEMENT, Some(("by", "move")));
+        material.set("displacement_method", method.into());
+        scene.set_material("m1", Some(material));
+        let (id, object) = scene.objects().iter().next().unwrap();
+        let (id, mut object) = (id.clone(), Object::clone(object));
+        object.set("material", "m1".into());
+        scene.set_object(&id, object);
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        let [form] = &subject.forms[..] else { panic!("one form") };
+        let orrastra_render::Kind::Recipe(written) = &form.kind else {
+            panic!("steps")
+        };
+        wide.push(f64::from(written.high[0] - written.low[0]) * written.unit);
+    }
+    // with a little room around it: where it lies exactly `moved/shapes.rs` tests
+    assert!(wide[0] < 1.01 && wide[1] > 1.5 && wide[1] < 1.9, "{wide:?}");
+    assert_eq!(wide[1], wide[2]);
+}
+
+/// Faces can say what they are made of, by the name of a material of the scene or by stuff. What the object is given wins.
+#[test]
+fn faces_say_what_they_are_made_of() {
+    let desk = Desk::open(|| {});
+    let says = |text: &str, group: &str| {
+        format!(r#"{{"name": "material", "element": "prim", "type": "string", "text": "{text}", "group": "{group}"}}"#)
+    };
+    let (all, some) = (says("steel", ""), says("Paint", "0"));
+    let nodes = [
+        ("ground", "grid", r#"{"size": [2, 1, 0], "rows": 2, "columns": 3}"#),
+        ("all", "attribute_create", &*all),
+        ("some", "attribute_create", &*some),
+    ];
+    let mut scene = wired(&nodes, &["ground.geometry all.geometry", "all.geometry some.geometry"]);
+    let mut paint = Material::usual().clone();
+    paint.set("label", "Paint".into());
+    scene.set_material("m1", Some(paint));
+    assert!(scene.unused_materials().is_empty(), "the node names it");
+    for given in [false, true] {
+        if given {
+            let (id, object) = scene.objects().iter().next().unwrap();
+            let (id, mut object) = (id.clone(), Object::clone(object));
+            object.set("material", "m1".into());
+            scene.set_object(&id, object);
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+        // along the ground, in millimeters
+        let reach = |t: &orrastra_render::Thing| {
+            let form = &subject.forms[t.form as usize];
+            (form.low[0].round() as i32, form.high[0].round() as i32, t.material)
+        };
+        let all: Vec<_> = subject.things.iter().map(reach).collect();
+        match given {
+            false => assert_eq!(all, [(-1000, 0, 0), (0, 1000, 1)]),
+            true => assert_eq!(all, [(-1000, 1000, 0)]),
+        }
+        assert_eq!(subject.materials.len(), all.len());
+    }
 }
 
 /// Lights of each type over a wide floor, held to what their numbers say. They stand in turned and sized parents, as lights do.

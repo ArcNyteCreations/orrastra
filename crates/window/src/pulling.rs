@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use orrastra_core::{Args, Ask, Camera};
-use orrastra_field::HandleKind;
+use orrastra_field::{HandleKind, face_axes};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Turn, V3, Value, flipped, unit, way};
 use orrastra_tools::{Drag, Follows, Hold, Speaks, Tool, tool};
@@ -65,9 +65,9 @@ impl Held {
         let outs = grip.outs.iter().map(|out| unit(way(&upright, *out)));
         let outs: Vec<V3> = outs.collect::<Option<_>>()?;
         if anchor.handle.kind == HandleKind::Face {
-            let axes = own.iter().find_map(|along| {
-                square(outs[0], *along).filter(|_| unit(*along).is_some_and(|a| dot(a, outs[0]).abs() < 0.9))
-            })?;
+            // the same that its steps go by, so angles are what they say
+            let [along, ..] = face_axes(anchor.axes?, grip.outs[0])?;
+            let axes = square(outs[0], part.place.way(along))?;
             return Some(Held { at, axes, plane: None });
         }
         let axes = square(unit(own[2])?, own[0])?;

@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use orrastra_core::{Alone, Args, Ask, Camera, Seen, Shading, Task, Through, Urgency, View, Ways, command};
-use orrastra_nodes::places;
+use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, V3, Value, turned};
 use orrastra_tools::Input;
 use orrastra_ui::accesskit::Role;
@@ -51,6 +51,8 @@ pub(crate) struct Hand {
     step: (u64, f64),
     /// Which scene the views were set up for.
     opened: Option<u64>,
+    /// The view that looks through this camera as soon as it stands where the view is.
+    lands: Option<(usize, Name)>,
     nobody: Arc<HashSet<Name>>,
     nothing: Parts,
 }
@@ -252,6 +254,7 @@ impl Inside {
             }
         }
         self.want_cameras();
+        self.lands(time);
         let shots: Vec<Option<Matrix>> = (self.look.views.iter())
             .map(|view| Some(self.shot_of(&view.through.as_ref()?.object, time)?.frame()))
             .collect();
@@ -365,6 +368,19 @@ impl Inside {
         let usual = *far.select_nth_unstable_by(most, f64::total_cmp).1;
         let strays = all.iter().filter(|(_, b)| off(b) > usual * FAR);
         strays.map(|(object, _)| (*object).clone()).collect()
+    }
+
+    /// The box around the object of this name as it is seen here, or around all that is seen but strays.
+    pub(crate) fn filmed(&self, name: Option<&Name>) -> Option<(V3, V3)> {
+        let (view, parts) = (self.look.at, self.parts.get());
+        let named = name.filter(|name| !name.trim().is_empty());
+        let (shows, strays) = (self.shows(view), self.strays(&parts, view));
+        let counts = |object: &Name| match named {
+            Some(name) => object == name || self.now.scene.label(object) == name,
+            None => shows(object) && !strays.contains(object),
+        };
+        let found = Parts::bounds(parts.all.iter().filter(|p| counts(&p.object)))?;
+        found.0.iter().chain(&found.1).all(|x| x.is_finite()).then_some(found)
     }
 
     fn frame_view(&mut self, ui: &Ui, i: usize, view: Rect, which: Option<Seen>, parts: &Parts) {
@@ -499,6 +515,7 @@ impl Inside {
                 });
             }
             Task::Through => self.look_through(i, active),
+            Task::CameraToView => self.camera_to_view(i),
             Task::OntoPlane => {
                 let (at, degrees) = self.now.scene.plane().unwrap_or_default();
                 self.look.views[i].onto_plane(at, &turned(degrees));
@@ -780,6 +797,47 @@ impl Inside {
             look.glide = None;
         } else {
             self.desk.tell("Pick an object to look through, or add a camera", true);
+        }
+    }
+
+    /// Puts the picked camera, or else the one in use, where a view looks from, and has the view look through it.
+    fn camera_to_view(&mut self, view: usize) {
+        let picked = self.now.active.clone();
+        let picked = picked.filter(|a| camera_of(&self.now.scene, a).is_some());
+        let Some(camera) = picked.or_else(|| self.camera_in_use(self.time())) else {
+            self.desk.tell("There is no camera yet. Add > Camera makes one", true);
+            return;
+        };
+        let look = &self.look.views[view];
+        if look.through.as_ref().is_some_and(|t| t.object == camera) {
+            self.desk.note("This view looks through that camera already");
+            return;
+        }
+        self.desk.ask(self.place_seen(&camera, &look.camera, None));
+        self.hand.lands = Some((view, camera));
+    }
+
+    /// Looks through the camera that was put where a view is, once it is there. Sooner, the view would jump to where it was.
+    fn lands(&mut self, time: Time) {
+        let Some((view, camera)) = self.hand.lands.clone().filter(|_| !self.desk.behind()) else {
+            return;
+        };
+        let results = self.desk.engine().results(crate::cameras::WHO);
+        if !results.done || results.version != self.now.version {
+            return;
+        }
+        self.hand.lands = None;
+        let Some(shot) = self.shot_of(&camera, time) else {
+            return;
+        };
+        let Some(look) = self.look.views.get_mut(view) else {
+            return;
+        };
+        let (at, eye) = (shot.frame().at, look.camera.eye());
+        // a place that is locked or has keys stays, and that is said already
+        if (0..3).all(|k| (at[k] - eye[k]).abs() < 1e-3) {
+            look.through = None;
+            self.look_through(view, Some(camera));
         }
     }
 

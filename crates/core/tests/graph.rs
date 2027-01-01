@@ -413,6 +413,29 @@ fn a_step_goes_between_an_object_and_its_shape() {
     go(&mut edit, "add_step", of("field_edge_bevel"));
     assert_eq!(kind(&edit), "field_edge_bevel");
     assert_eq!(wires(&edit), [format!("{label}.field Bevel Edges.field")]);
+    // the copies of a row stand apart, however large the shape is
+    let cube = edit
+        .state
+        .scene
+        .nodes()
+        .iter()
+        .find(|(_, n)| *n.kind == *"field_box")
+        .unwrap()
+        .0
+        .clone();
+    for (size, step) in [([0.02; 3], 0.025), ([4.0, 1.0, 1.0], 5.0)] {
+        let mut edit = Edit::new(edit.state.clone());
+        let to = [
+            ("node", Value::Text(cube.clone())),
+            ("param", "size".into()),
+            ("value", size.into()),
+        ];
+        go(&mut edit, "set_node_param", args(to));
+        go(&mut edit, "add_step", of("field_array"));
+        let row = edit.state.scene.nodes().get(&edit.state.nodes[0]).unwrap();
+        let step: orrastra_scene::V3 = [step, 0.0, 0.0];
+        assert_eq!(row.setting("step").unwrap().numbers::<3>(), Some(step));
+    }
     // points can't be made of a solid just so: it says what is missing
     let why = refused(&edit, "add_step", of("scatter"));
     assert!(

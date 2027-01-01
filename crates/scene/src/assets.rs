@@ -10,7 +10,7 @@ use crate::{Action, Kind, Map, Name, Node, NodeKind, Scene, Setting, Socket, Val
 
 /// What the ids of all such types begin with.
 pub const ASSET: &str = "asset.";
-const DEEPEST: usize = 32; // assets in assets
+pub(crate) const DEEPEST: usize = 32; // assets in assets
 const READ_DEEPEST: usize = 200; // far more than can be opened, and far less than the stack has room for
 const MOST: usize = 100_000; // nodes one asset may open into
 const HOLDS_ITSELF: &str = "It holds itself, so it never ends. Take it out of its own inside";

@@ -2,17 +2,36 @@
 //! Pens, fingers and 3D mice on Windows, which winit leaves out or turns into something else.
 //!
 //! A pen or a finger is a mouse: Windows itself makes one of it, with the pen's buttons as the right one, when nobody takes
-//! the pen's own messages before. A 3D mouse is read as it is, without its maker's driver.
+//! the pen's own messages before. How hard a pen presses is read beside that. A 3D mouse is read as it is, without its maker's driver.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 use std::sync::{Arc, OnceLock};
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
+use orrastra_ui::Pen;
 #[cfg(windows)]
 use winit::event_loop::{EventLoopBuilder, EventLoopProxy};
 
 /// The mouse is one that Windows made of a pen or a finger.
 static TOUCHES: AtomicBool = AtomicBool::new(false);
+
+/// A place a pen came by, in pixels of the window it is over.
+#[derive(Clone, Copy, Debug)]
+pub struct PenSeen {
+    pub at: [f32; 2],
+    pub when: Instant,
+    pub pen: Pen,
+}
+
+/// What pens told and nobody has taken yet. Windows makes a mouse of it that only knows the last place.
+static PENS: Mutex<Vec<PenSeen>> = Mutex::new(vec![]);
+
+/// Takes where the pen came by since the last time this was asked.
+pub fn pens() -> Vec<PenSeen> {
+    std::mem::take(&mut *PENS.lock().unwrap_or_else(PoisonError::into_inner))
+}
 
 /// Whether the last move came from a pen or a finger. Those are where they are, and can't be put elsewhere.
 pub fn touches() -> bool {
@@ -125,6 +144,15 @@ pub fn listen(events: &mut EventLoopBuilder<crate::What>) -> Arc<OnceLock<EventL
         let message = unsafe { &*message.cast::<MSG>() };
         match message.message {
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
+                if message.message != WM_POINTERUP {
+                    // a pen that is lifted presses no more, and the stroke ends as it was
+                    let seen = pen(message.hwnd, (message.wParam & 0xffff) as u32);
+                    let mut all = PENS.lock().unwrap_or_else(PoisonError::into_inner);
+                    // nobody takes them while no window of ours listens
+                    let too_many = (all.len() + seen.len()).saturating_sub(10_000).min(all.len());
+                    all.drain(..too_many);
+                    all.extend(seen);
+                }
                 // SAFETY: the message as Windows gave it to this thread, handed back to Windows, which sends the mouse for it.
                 unsafe { DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam) };
                 true
@@ -147,6 +175,54 @@ pub fn listen(events: &mut EventLoopBuilder<crate::What>) -> Arc<OnceLock<EventL
         }
     });
     to
+}
+
+/// Where the pen of the message that was just taken came by since the one before, the oldest first. Nothing for a finger.
+#[cfg(windows)]
+fn pen(window: windows_sys::Win32::Foundation::HWND, id: u32) -> Vec<PenSeen> {
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::Input::Pointer::{GetPointerPenInfoHistory, POINTER_PEN_INFO};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PEN_MASK_ROTATION, PEN_MASK_TILT_X, PEN_MASK_TILT_Y,
+    };
+    /// More than a pen says between two messages.
+    const MOST: usize = 256;
+    let mut all = vec![POINTER_PEN_INFO::default(); MOST];
+    let mut many = MOST as u32;
+    // SAFETY: there is room for as many as are asked for. It fails for what is no pen.
+    if unsafe { GetPointerPenInfoHistory(id, &mut many, all.as_mut_ptr()) } == 0 {
+        return vec![];
+    }
+    all.truncate(many as usize); // `many` can be more than there was room for
+    let Some(last) = all.first().map(|i| i.pointerInfo.dwTime) else {
+        return vec![];
+    };
+    let now = Instant::now();
+    let seen = all.iter().rev().map(|info| {
+        let mut at = info.pointerInfo.ptPixelLocation;
+        // SAFETY: the window the message was for, and a point of our own.
+        unsafe { ScreenToClient(window, &mut at) };
+        let has = |mask: u32, x: f32| if info.penMask & mask != 0 { x } else { 0.0 };
+        let before = std::time::Duration::from_millis(u64::from(last.wrapping_sub(info.pointerInfo.dwTime)));
+        PenSeen {
+            at: [at.x as f32, at.y as f32],
+            when: now.checked_sub(before).unwrap_or(now),
+            pen: Pen {
+                pressure: if info.penMask & PEN_MASK_PRESSURE != 0 {
+                    (info.pressure as f32 / 1024.0).min(1.0)
+                } else {
+                    1.0
+                },
+                tilt: [
+                    has(PEN_MASK_TILT_X, info.tiltX as f32),
+                    has(PEN_MASK_TILT_Y, -info.tiltY as f32),
+                ],
+                turn: has(PEN_MASK_ROTATION, -(info.rotation as f32)),
+                flipped: info.penFlags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER) != 0,
+            },
+        }
+    });
+    seen.collect()
 }
 
 /// The reports in a message of a device that is neither a mouse nor a keyboard.
@@ -238,4 +314,97 @@ fn a_3d_mouse_is_read() {
         "cut short"
     );
     assert_eq!(reports.read(&[]), []);
+}
+
+/// Windows itself moves a pen over a window of ours: how hard it presses comes with the mouse that is made of it.
+#[cfg(windows)]
+#[test]
+fn windows_tells_of_a_pen() {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::Controls::{
+        CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, POINTER_FEEDBACK_NONE, POINTER_TYPE_INFO,
+    };
+    use windows_sys::Win32::UI::Input::Pointer::{
+        InjectSyntheticPointerInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE, POINTER_FLAG_UP,
+        POINTER_FLAG_UPDATE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PEN_MASK_PRESSURE, PT_PEN};
+    use winit::event::WindowEvent;
+    use winit::platform::pump_events::EventLoopExtPumpEvents;
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+
+    let mut events = winit::event_loop::EventLoop::with_user_event();
+    events.with_any_thread(true);
+    listen(&mut events);
+    let mut events = events.build().unwrap();
+    struct App {
+        window: Option<winit::window::Window>,
+        /// For each move of the mouse, whether it was known to come from a pen.
+        moved: Vec<bool>,
+    }
+    impl winit::application::ApplicationHandler<crate::What> for App {
+        fn resumed(&mut self, on: &winit::event_loop::ActiveEventLoop) {
+            let place = winit::dpi::PhysicalPosition::new(100, 100);
+            let looks = winit::window::Window::default_attributes().with_position(place);
+            let looks = looks.with_window_level(winit::window::WindowLevel::AlwaysOnTop);
+            let window = on.create_window(looks).unwrap();
+            open(&window);
+            self.window = Some(window);
+        }
+        fn window_event(
+            &mut self,
+            _: &winit::event_loop::ActiveEventLoop,
+            _: winit::window::WindowId,
+            event: WindowEvent,
+        ) {
+            if matches!(event, WindowEvent::CursorMoved { .. }) {
+                self.moved.push(touches());
+            }
+        }
+    }
+    let mut app = App {
+        window: None,
+        moved: vec![],
+    };
+    let mut pump = |app: &mut App| {
+        for _ in 0..10 {
+            events.pump_app_events(Some(std::time::Duration::from_millis(10)), app);
+        }
+    };
+    pump(&mut app);
+    let corner = app.window.as_ref().unwrap().inner_position().unwrap();
+    // SAFETY: a pen of our own, which is given back at the end.
+    let device = unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE) };
+    assert!(!device.is_null());
+    pens();
+    let touching = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    for (x, pressure, flags) in [
+        (50, 256, POINTER_FLAG_DOWN | touching),
+        (60, 512, POINTER_FLAG_UPDATE | touching),
+        (70, 0, POINTER_FLAG_UP),
+    ] {
+        let mut info = POINTER_TYPE_INFO {
+            r#type: PT_PEN,
+            ..Default::default()
+        };
+        // SAFETY: the pen is the one of these that the type says it is.
+        let pen = unsafe { &mut info.Anonymous.penInfo };
+        pen.pointerInfo.pointerType = PT_PEN;
+        pen.pointerInfo.pointerFlags = flags;
+        pen.pointerInfo.ptPixelLocation = POINT {
+            x: corner.x + x,
+            y: corner.y + 40,
+        };
+        (pen.penMask, pen.pressure) = (PEN_MASK_PRESSURE, pressure);
+        // SAFETY: one pen, as is said.
+        let went = unsafe { InjectSyntheticPointerInput(device, &info, 1) };
+        assert!(went != 0, "{}", std::io::Error::last_os_error());
+        pump(&mut app);
+    }
+    // SAFETY: nothing uses it any more.
+    unsafe { DestroySyntheticPointerDevice(device) };
+    let mut seen: Vec<_> = pens().iter().map(|s| (s.at, s.pen.pressure)).collect();
+    seen.dedup();
+    assert_eq!(seen, [([50.0, 40.0], 0.25), ([60.0, 40.0], 0.5)]);
+    assert!(app.moved.contains(&true), "no mouse was made of it: {:?}", app.moved);
 }

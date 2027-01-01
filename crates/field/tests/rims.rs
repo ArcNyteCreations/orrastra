@@ -31,6 +31,7 @@ fn bar(outline: Contour, at: P3, half: [f64; 2], tall: f64) -> Pulled {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }
 }
 

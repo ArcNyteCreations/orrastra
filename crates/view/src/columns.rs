@@ -2,6 +2,7 @@
 //! Geometry for a material that reads what its points, corners and faces say, such as where a flat map runs.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_geometry::vector::{Vector as V3, cross, dot, less, plus, unit};
@@ -10,11 +11,14 @@ use orrastra_nodes::tangents;
 use orrastra_render::{Column, Form, Kind, Point};
 
 use crate::materials::Asks;
+use crate::moved::{self, Faces, Moved};
 use crate::parts::MM;
 
 const ALONG: &str = "sh_tangent";
 const SIDE: &str = "sh_tangent_sign";
 const MAP: &str = "uv";
+const RADIUS: &str = "radius";
+const MATERIAL: &str = "material";
 /// These are worked out from the faces.
 const OF_FACES: [&str; 4] = [PARTS, EDGES, ISLAND, POINTED];
 /// How much the first and the second corner of its triangle count.
@@ -40,6 +44,13 @@ pub(crate) fn columns(geometry: &Geometry, asks: &Asks) -> Vec<Column> {
     made.collect()
 }
 
+/// Whether its points say how wide they are, in meters, as Blender's do: each that stands alone is a ball then, not a dot.
+/// (`pscale` is not asked: it says how large a copy on a point gets, and is 1 where nobody thought of balls.)
+pub(crate) fn has_balls(geometry: &Geometry) -> bool {
+    let radius = geometry.points.get(RADIUS);
+    geometry.points.many() > 0 && radius.is_some_and(|c| c.kind == ColumnKind::Real(1))
+}
+
 fn kept<'a>(geometry: &'a Geometry, name: &str) -> Option<&'a Kept> {
     let all = [&geometry.corners, &geometry.points, &geometry.faces, &geometry.whole];
     // dots have no corners and no faces that could say anything
@@ -48,8 +59,78 @@ fn kept<'a>(geometry: &'a Geometry, name: &str) -> Option<&'a Kept> {
         .find_map(|rows| rows.get(name))
 }
 
-/// Its own faces, curves and points, counted from `middle`, with these columns. Not its copies.
-pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], columns: &[Column], bench: &Bench) -> Result<Vec<Form>> {
+/// What faces are made of, as they say it themselves: each once, in the order they come. Nothing where they don't say.
+pub(crate) fn said(geometry: &Geometry) -> Result<Vec<Arc<str>>> {
+    let mut all: Vec<Arc<str>> = vec![];
+    if let Some(column) = says(geometry) {
+        for i in 0..column.blocks().len() {
+            let block = column.text_block(i)?;
+            for (k, text) in block.iter().enumerate() {
+                // most faces have what the one before them had
+                if (k == 0 || *text != block[k - 1]) && !all.contains(text) {
+                    all.push(text.clone());
+                }
+            }
+        }
+    }
+    Ok(all)
+}
+
+fn says(geometry: &Geometry) -> Option<&Kept> {
+    geometry.faces.get(MATERIAL).filter(|c| c.kind == ColumnKind::Text)
+}
+
+/// What is of one material: what its faces say, unless all is of this one, and the columns that material reads.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Of {
+    pub said: Option<Arc<str>>,
+    pub columns: Vec<Column>,
+    /// How that moves its faces, and what it reads for it.
+    pub moved: Option<(Known, Vec<Column>)>,
+}
+
+/// A way to move faces, by a number of its own: what is worked out with formulas can only be compared, not looked up.
+#[derive(Clone)]
+pub(crate) struct Known(pub usize, pub Arc<Moved>);
+
+impl PartialEq for Known {
+    fn eq(&self, other: &Known) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Known {}
+
+impl std::hash::Hash for Known {
+    fn hash<H: std::hash::Hasher>(&self, into: &mut H) {
+        self.0.hash(into);
+    }
+}
+
+impl Of {
+    /// How many threes of numbers its form has at each corner.
+    fn many(&self) -> usize {
+        self.columns.iter().map(Column::threes).sum()
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Column> {
+        self.columns
+            .iter()
+            .chain(self.moved.iter().flat_map(|(_, reads)| reads))
+    }
+}
+
+/// Its own faces, curves and points, counted from `middle`, each form with the number of the part it is of. Not its copies. Points that
+/// stand alone are of the first part.
+pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: &Bench) -> Result<Vec<(usize, Form)>> {
+    // each column once, whoever reads it
+    let mut columns: Vec<Column> = vec![];
+    for c in parts.iter().flat_map(Of::all) {
+        if !columns.contains(c) {
+            columns.push(c.clone());
+        }
+    }
+    let columns = &columns[..];
     let own = |c: &Column| kept(geometry, &c.name).is_some();
     let mut read: Vec<Formula> = vec![];
     for c in columns {
@@ -105,37 +186,59 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], columns: &[Column], b
         }
     };
     let is_there = |p: &usize| held.place[*p].iter().all(|x| x.is_finite());
-    let (mut triangles, mut lines) = (vec![], vec![]);
+    let of_part = match says(geometry).filter(|_| parts.len() > 1) {
+        Some(column) => {
+            let number: HashMap<&str, usize> = (0..)
+                .zip(parts)
+                .filter_map(|(i, of)| Some((&**of.said.as_ref()?, i)))
+                .collect();
+            let all = column.all_texts()?;
+            all.iter()
+                .map(|text| number.get(&**text).copied().unwrap_or(0))
+                .collect()
+        }
+        None => vec![],
+    };
+    let (mut triangles, mut lines) = (vec![vec![]; parts.len()], vec![vec![]; parts.len()]);
     let mut used = vec![false; held.place.len()];
     for i in 0..held.faces() {
         bench.job.check()?;
         let all = held.face(i);
+        let part = of_part.get(i).copied().unwrap_or(0);
         if all.len() > 1 || held.closed[i] {
             held.points(i).iter().for_each(|p| used[*p] = true);
         }
         match held.closed[i] && all.len() > 2 {
-            true => held.triangles(i, &mut |t| triangles.push(t)),
-            false => lines.extend(all.clone().skip(1).map(|c| [c - 1, c])),
+            true => held.triangles(i, &mut |t| triangles[part].push(t)),
+            false => lines[part].extend(all.clone().skip(1).map(|c| [c - 1, c])),
         }
     }
-    triangles.retain(|t| t.iter().all(|c| is_there(&held.point[*c])));
-    lines.retain(|t| t.iter().all(|c| is_there(&held.point[*c])));
+    for part in 0..parts.len() {
+        triangles[part].retain(|t: &[usize; 3]| t.iter().all(|c| is_there(&held.point[*c])));
+        lines[part].retain(|t: &[usize; 2]| t.iter().all(|c| is_there(&held.point[*c])));
+    }
+    // which of the rows, three numbers each, a part reads
+    let firsts: Vec<usize> = columns
+        .iter()
+        .scan(0, |next, c| Some(std::mem::replace(next, *next + c.threes())))
+        .collect();
+    let reads = |part: usize| -> Vec<usize> {
+        parts[part]
+            .all()
+            .flat_map(|c| {
+                let at = columns.iter().position(|o| o == c).expect("all are there");
+                firsts[at]..firsts[at] + c.threes()
+            })
+            .collect()
+    };
     let mut made = vec![];
-    if !triangles.is_empty() || !lines.is_empty() {
+    if triangles.iter().any(|t| !t.is_empty()) || lines.iter().any(|t| !t.is_empty()) {
         let mut rows = rows(Domain::Corner)?;
-        let mut firsts = columns
-            .iter()
-            .scan(0, |next, c| Some(std::mem::replace(next, *next + c.threes())));
-        let made_here: Vec<(&str, usize)> = columns
-            .iter()
-            .map(|c| (&*c.name, firsts.next().expect("one each")))
+        let made_here: Vec<(&str, usize)> = (columns.iter().zip(&firsts))
+            .filter(|(c, _)| !own(c))
+            .map(|(c, at)| (&*c.name, *at))
             .collect();
-        let made_here = made_here
-            .iter()
-            .zip(columns)
-            .filter(|(_, c)| !own(c))
-            .map(|(at, _)| *at);
-        for (name, at) in made_here.clone() {
+        for &(name, at) in &made_here {
             let by_point = match name {
                 ISLAND => islands(&held),
                 POINTED => pointed(&held),
@@ -144,41 +247,108 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], columns: &[Column], b
             let all = rows[at].iter_mut().zip(&held.point);
             all.for_each(|(to, p)| *to = [by_point[*p]; 3]);
         }
-        let mut laid = laid(&triangles, &rows);
-        for (name, at) in made_here {
-            if ![PARTS, EDGES].contains(&name) {
-                continue;
-            }
-            for (i, t) in triangles.iter().enumerate() {
-                let far = heights(t.map(|c| held.place[held.point[c]]));
-                for k in 0..3 {
-                    let is = |other: usize| if other == k { 1.0 } else { 0.0 };
-                    laid[at][3 * i + k] = match name {
-                        PARTS => [is(0), is(1), 0.0],
-                        _ => std::array::from_fn(|side| is(side) * far[k]),
-                    };
+        let mut faces = vec![];
+        for (part, (triangles, lines)) in triangles.iter().zip(&lines).enumerate() {
+            let reads = reads(part);
+            let mut laid = laid(triangles, &rows, &reads);
+            for &(name, at) in made_here.iter().filter(|(name, _)| [PARTS, EDGES].contains(name)) {
+                let Some(at) = reads.iter().position(|r| *r == at) else {
+                    continue;
+                };
+                for (i, t) in triangles.iter().enumerate() {
+                    let far = heights(t.map(|c| held.place[held.point[c]]));
+                    for k in 0..3 {
+                        let is = |other: usize| if other == k { 1.0 } else { 0.0 };
+                        laid[at][3 * i + k] = match name {
+                            PARTS => [is(0), is(1), 0.0],
+                            _ => std::array::from_fn(|side| is(side) * far[k]),
+                        };
+                    }
                 }
             }
+            made.extend(
+                form(
+                    Kind::Lines,
+                    &points,
+                    lines,
+                    of,
+                    &self::laid(lines, &rows, &reads[..parts[part].many()]),
+                )?
+                .map(|form| (part, form)),
+            );
+            faces.push(moved::Part {
+                triangles,
+                laid,
+                columns: parts[part].all().cloned().collect(),
+                many: parts[part].many(),
+                how: parts[part].moved.as_ref().map(|(how, _)| how.1.clone()),
+            });
         }
-        made.extend(form(Kind::Triangles, &points, &triangles, of, &laid)?);
-        made.extend(form(Kind::Lines, &points, &lines, of, &self::laid(&lines, &rows))?);
+        if faces
+            .iter()
+            .any(|part| part.how.is_some() && !part.triangles.is_empty())
+        {
+            let up = |c: usize| match (&by_corner, &by_point) {
+                (Some(up), _) => there(up.as_chunks::<3>().0[c]),
+                (None, Some(up)) => there(up.as_chunks::<3>().0[held.point[c]]),
+                (None, None) => None,
+            };
+            let faces = Faces {
+                place: &held.place,
+                point: &held.point,
+                up: &up,
+                parts: faces,
+            };
+            for (part, all) in moved::moved(faces, middle, bench)?.into_iter().enumerate() {
+                let form = Form::with_columns(Kind::Triangles, &all.points, &all.triangles, &all.laid)?;
+                made.extend(form.map(|form| (part, form)));
+            }
+        } else {
+            for (i, part) in faces.iter().enumerate() {
+                let form = form(Kind::Triangles, &points, part.triangles, of, &part.laid[..part.many])?;
+                made.extend(form.map(|form| (i, form)));
+            }
+        }
     }
     let dots: Vec<_> = (0..used.len())
         .filter(|p| !used[*p] && is_there(p))
         .map(|p| [p])
         .collect();
     if !dots.is_empty() && !geometry.may_have_copies() {
-        let points: Vec<_> = (0..used.len()).map(|p| Point::new(at(p), None)).collect();
-        let laid = laid(&dots, &rows(Domain::Point)?);
-        made.extend(form(Kind::Dots, &points, &dots, |p| p as u32, &laid)?);
+        let wide = match has_balls(geometry) {
+            true => geometry.points.get(RADIUS).expect("it has one").all::<f32>()?,
+            false => vec![],
+        };
+        // in millimeters, or 0 for what is only a dot
+        let wide = |p: usize| wide.get(p).map_or(0.0, |r| r * MM as f32);
+        let is_ball = |p: usize| wide(p) > 0.0 && wide(p).is_finite();
+        let (balls, dots): (Vec<_>, Vec<_>) = dots.into_iter().partition(|[p]| is_ball(*p));
+        let point = |p: usize| match is_ball(p) {
+            true => Point::ball(at(p), wide(p)),
+            false => Point::new(at(p), None),
+        };
+        let points: Vec<_> = (0..used.len()).map(point).collect();
+        let rows = rows(Domain::Point)?;
+        for (kind, some) in [(Kind::Balls as fn(_) -> _, balls), (Kind::Dots, dots)] {
+            if !some.is_empty() {
+                let form = form(
+                    kind,
+                    &points,
+                    &some,
+                    |p| p as u32,
+                    &laid(&some, &rows, &reads(0)[..parts[0].many()]),
+                )?;
+                made.extend(form.map(|form| (0, form)));
+            }
+        }
     }
     Ok(made)
 }
 
-/// Each column, corner by corner of these.
-fn laid<const EACH: usize>(each: &[[usize; EACH]], rows: &[Vec<[f32; 3]>]) -> Vec<Vec<[f32; 3]>> {
+/// Those of the rows that are read, corner by corner of these.
+fn laid<const EACH: usize>(each: &[[usize; EACH]], rows: &[Vec<[f32; 3]>], reads: &[usize]) -> Vec<Vec<[f32; 3]>> {
     let one = |rows: &Vec<[f32; 3]>| each.as_flattened().iter().map(|c| rows[*c]).collect();
-    rows.iter().map(one).collect()
+    reads.iter().map(|r| one(&rows[*r])).collect()
 }
 
 /// `each`: by the numbers for which `point` says the point.
@@ -189,7 +359,19 @@ fn form<const EACH: usize>(
     point: impl Fn(usize) -> u32,
     laid: &[Vec<[f32; 3]>],
 ) -> Result<Option<Form>> {
-    let corners: Vec<_> = each.iter().map(|all| all.map(&point)).collect();
+    let mut corners: Vec<_> = each.iter().map(|all| all.map(&point)).collect();
+    // one of many parts holds no points of the others
+    if EACH * each.len() < points.len() {
+        let mut new = HashMap::new();
+        let mut own = vec![];
+        for p in corners.as_flattened_mut() {
+            *p = *new.entry(*p).or_insert_with(|| {
+                own.push(points[*p as usize]);
+                own.len() as u32 - 1
+            });
+        }
+        return Form::with_columns(kind, &own, &corners, laid);
+    }
     Form::with_columns(kind, points, &corners, laid)
 }
 

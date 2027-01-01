@@ -86,6 +86,23 @@ fn a_script_asks_for_renders() {
         ),
     );
     assert_eq!(said, format!("no\n1 {}", out.display()));
+    // a scene without a file has a place for them too, and the next one doesn't meet the last
+    let said = run(
+        &desk,
+        "one = app.renders()[0]['id']\n\
+         app.render_still()\n\
+         new = next(r for r in app.renders() if r['id'] != one)\n\
+         app.pause_render(render=new['id'])\n\
+         print(new['output'])",
+    );
+    let place = PathBuf::from(&said);
+    assert_eq!(
+        place.parent(),
+        Some(&*home.path().join("local/pictures/renders")),
+        "{said}"
+    );
+    let name = place.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("untitled 2") && name.ends_with("_####.exr"), "{name}");
     desk.close();
 }
 

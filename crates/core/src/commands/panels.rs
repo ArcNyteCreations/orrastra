@@ -284,7 +284,7 @@ pub(super) fn list() -> Vec<Command> {
             "maximize_panel",
             &["Ctrl+Space"],
             (PANEL, 2),
-            "full screen fill",
+            "full screen fullscreen fill",
             "Fill the window with the panel under the mouse. Again: everything is back as it was",
             ask!(Arrange::Maximize),
         ),

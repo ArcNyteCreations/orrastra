@@ -151,6 +151,28 @@ fn rounds_of_a_cube_are_those_of_a_ball() {
 }
 
 /// A plate with a block on it and a pocket in it: outside edges that run into a wall, inside edges, and corners of both.
+/// The mark of a picked edge lies on what is seen of it: on the round, and on the sharp edge where there is no bevel.
+#[test]
+fn a_picked_edge_is_marked_on_its_round() {
+    let sharp = cube([0.0; 3], [0.5; 3], "cube");
+    let (made, _) = beveled(&sharp, &[([0.5, 0.0, 0.5], [3.0, 0.0, 3.0])], round(0.1), "round");
+    let twin = Twin::new(&made);
+    let mut sight = twin.sight();
+    let there = 0.4 + 0.1 * 0.5f64.sqrt();
+    let on = sight.drawn([0.5, 0.2, 0.5], [0.0, 1.0, 0.0]).unwrap();
+    assert!(long(sub(on, [there, 0.2, there])) < 1e-4, "{on:?}");
+    assert_eq!(sight.drawn([-0.5, 0.2, 0.5], [0.0, 1.0, 0.0]), Some([-0.5, 0.2, 0.5]));
+    // an inside edge that is filled, where a block stands on a plate
+    let plate = cube([0.0, 0.0, -0.6], [2.0, 2.0, 0.1], "plate");
+    let stands = joined(&plate, vec![sharp], Operation::Union, "join");
+    let (made, _) = beveled(&stands, &[([0.5, 0.0, -0.5], [3.0, 0.0, 2.0])], flat(0.1), "fill");
+    let on = Twin::new(&made)
+        .sight()
+        .drawn([0.5, 0.2, -0.5], [0.0, 1.0, 0.0])
+        .unwrap();
+    assert!(long(sub(on, [0.55, 0.2, -0.45])) < 1e-4, "{on:?}");
+}
+
 fn plate() -> Arc<Shape> {
     let plate = cube([0.0; 3], [0.05, 0.05, 0.01], "plate");
     let with = joined(
