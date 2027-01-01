@@ -185,3 +185,70 @@ fn what_is_in_a_tilted_face_stays() {
         }
     }
 }
+
+/// The ids of nodes are made by chance, so a copy has them in another order. The same steps made one shape in one order and another
+/// one in the other: the line around the front was not found where it ends beside a side that had come to lie inside.
+#[test]
+fn a_face_beside_moved_ones_goes_however_the_steps_are_called() {
+    let drawn =
+        r#"{"shape": "lasso", "size": [1, 1, 1.2], "points": "[[-0.5, -0.5], [0.5, -0.5], [0.65, 0.4], [-0.5, 0.5]]"}"#;
+    let all = [["a", "b"], ["b", "a"]].map(|[block, step]| {
+        let top = face(block, "+z", [-0.25, 0.0, 0.6]);
+        let left = face(block, "s3", [-0.5, 0.0, 0.0]);
+        let steps = [
+            (block, "field_outline", drawn.to_owned()),
+            (
+                step,
+                "move_faces",
+                format!(r#"{{"distance": 0.2, "faces": [{top}, {left}]}}"#),
+            ),
+        ];
+        let handle = orrastra_field::Face {
+            by: block.into(),
+            solid: 0,
+            side: "s0".into(),
+            copies: vec![],
+        };
+        let at = [0.0, -0.5, 0.0];
+        let rims = made(&steps).rims(&handle, at, at).expect("its line closes");
+        let [[x, y], [u, v]] = [f64::min, f64::max].map(|least| {
+            let own = |k: usize| rims.all[0].points.iter().map(|p| p[k]).reduce(least).unwrap();
+            [own(0), own(1)]
+        });
+        assert!(
+            (u - x - 1.2).abs() < 1e-6 && (v - y - 1.4).abs() < 1e-6,
+            "{x} {y} {u} {v}"
+        );
+        let names = rims.all[0].sides.iter().map(|s| s.name.clone());
+        names.collect::<Vec<_>>()
+    });
+    assert_eq!(all[0], all[1]);
+}
+
+/// A block put in later covers the floor that had been moved: the step leaves that face out. It broke, and the object was gone.
+#[test]
+fn a_face_that_is_covered_by_now_is_left_out() {
+    let floor = face("pocket", "-z", [0.0, 0.0, 0.1]);
+    for far in [-0.05, 0.05] {
+        let steps = [
+            ("block", "field_box", r#"{"size": [0.4, 0.4, 0.4]}"#.to_owned()),
+            (
+                "pocket",
+                "cut",
+                r#"{"mode": "cut", "center": [0, 0, 0.2], "size": [0.1, 0.1], "depth": 0.1}"#.into(),
+            ),
+            (
+                "fill",
+                "cut",
+                r#"{"mode": "add", "center": [0, 0, 0], "size": [0.2, 0.2], "depth": 0.25}"#.into(),
+            ),
+            (
+                "out",
+                "move_faces",
+                format!(r#"{{"distance": {far}, "faces": [{floor}]}}"#),
+            ),
+        ];
+        let shape = made(&steps);
+        assert!(Gauge::new(&shape).probe().value([0.0, 0.0, 0.1]) < -0.05, "{far}");
+    }
+}

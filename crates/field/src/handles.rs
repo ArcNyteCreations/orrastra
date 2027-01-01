@@ -169,6 +169,8 @@ pub(crate) struct Finder<'a> {
     fine: f64,
     /// How often it was asked how far a place is from a side.
     asked: Cell<usize>,
+    /// Of sides that lie in one plane, the one of the earlier solid comes first, not the one whose node's id comes first.
+    by_step: bool,
 }
 
 impl Eye {
@@ -832,6 +834,7 @@ impl<'a> Finder<'a> {
             probe: of.probe(),
             fine: fine.max(1e-9 * of.long()),
             asked: Cell::new(0),
+            by_step: false,
         }
     }
 
@@ -986,18 +989,25 @@ impl<'a> Finder<'a> {
                 turns.push(0.0);
             }
             let next = turns.iter().skip(1).copied().chain([turns[0] + std::f64::consts::TAU]);
-            let out = turns.iter().zip(next).find_map(|(a, b)| {
-                let middle = 0.5 * (a + b);
-                let to = add(scale(x, middle.cos()), scale(y, middle.sin()));
+            // sides in one plane leave slits between them, where the middle still lies in both borders
+            let sectors = turns.iter().zip(next).filter(|(a, b)| b - **a > 1e-3);
+            let fine = self.fine;
+            let mut looks = sectors.flat_map(|(a, b)| {
                 // farther out in a narrow one, to stay clear of its borders
-                let far = self.fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                let far = fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                // right in the middle of a mirror neither half says that it is there
+                let some = if b - a > 0.1 { &[0.5, 0.25, 0.75][..] } else { &[0.5] };
+                some.iter().map(move |on| (a + on * (b - a), far))
+            });
+            let out = looks.find_map(|(turn, far)| {
+                let to = add(scale(x, turn.cos()), scale(y, turn.sin()));
                 self.surface(s, *n, add(p, scale(to, far)))
             });
             if let Some(out) = out {
                 all.push(((*s).clone(), out));
             }
         }
-        all.sort_by_cached_key(|(s, _)| self.of.name(&s.route, s.side));
+        all.sort_by_cached_key(|(s, _)| (self.by_step.then_some(s.route.leaf), self.of.name(&s.route, s.side)));
         all
     }
 

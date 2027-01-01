@@ -85,6 +85,8 @@ impl Twin {
     /// nearest to `near` counts, with all that are one plane with it. None when it isn't flat, or its line doesn't close.
     pub fn rims(&self, face: &Face, rest: P3, near: P3) -> Result<Option<Rims>, Gone> {
         let mut find = self.finder(1e-6 * self.real.long());
+        // a copy of a node has another id, and the same lines
+        find.by_step = true;
         let (routes, sides) = find.of.find(face)?;
         let mut best: Option<(f64, Stand, _, _)> = None;
         for route in routes.into_iter().map(Arc::new) {
