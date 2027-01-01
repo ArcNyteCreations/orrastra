@@ -2,6 +2,7 @@
 //! Whole pictures, on whatever card there is: Mesa's software driver will do.
 
 mod checks;
+#[allow(dead_code)]
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;

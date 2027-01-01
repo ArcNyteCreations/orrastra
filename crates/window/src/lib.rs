@@ -165,6 +165,8 @@ pub enum File {
     SaveScript,
     SaveOutput,
     Addon,
+    /// A drawing to cut with.
+    Drawing,
     /// Preferences from a file, and into one.
     Import,
     Export,
@@ -958,6 +960,7 @@ impl Window {
             (File::Copy, Some(path)) => inside.with_file("save_copy", path),
             (File::Pack, Some(path)) => inside.pack_into(path),
             (File::Bring, Some(path)) => inside.bring_from(ui, path),
+            (File::Drawing, Some(path)) => inside.with_file("cut_like_file", path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
             (File::Model, Some(path)) => inside.import_model(path),
             (File::Town, Some(path)) => {

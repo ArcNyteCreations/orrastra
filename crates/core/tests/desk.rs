@@ -2201,8 +2201,8 @@ fn a_cut_is_drawn_in_the_world_and_belongs_to_each_object() {
         };
         let text = step.setting("points").and_then(Value::text).unwrap().to_owned();
         let points = Value::read(&text).unwrap();
-        let all = points.list().unwrap().iter().map(|p| {
-            let [x, y] = p.outline_point().unwrap().0;
+        let all = points.outline().unwrap().swap_remove(0).into_iter().map(|p| {
+            let [x, y] = p.at;
             frame.point(own.point([x, y, 0.0]))
         });
         let deep = step.setting("depth").and_then(Value::number).unwrap();
@@ -2212,8 +2212,8 @@ fn a_cut_is_drawn_in_the_world_and_belongs_to_each_object() {
     for label in ["Cube", "Cube.001"] {
         let (points, out) = engine(&edit, label);
         assert!(far(out, [0.0, 0.0, 0.25]) < 1e-6, "{label}: {out:?}");
-        for (p, was) in points.iter().zip(drawn.list().unwrap()) {
-            let [x, y] = was.outline_point().unwrap().0;
+        for (p, was) in points.iter().zip(&drawn.outline().unwrap()[0]) {
+            let [x, y] = was.at;
             assert!(far(*p, [0.9 + x, y, 0.5]) < 1e-6, "{label}: {p:?}");
         }
     }

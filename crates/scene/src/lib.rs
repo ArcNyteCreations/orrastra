@@ -65,4 +65,4 @@ pub use stamp::Stamp;
 pub use table::Table;
 pub use time::{Frames, Time};
 pub use units::{Units, unit_settings};
-pub use value::{Map, Name, Value};
+pub use value::{Map, Name, OutlinePoint, Value, write_outline};

@@ -7,7 +7,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Checked, Desk, FaultKind, Limits, Report, Urgency, check};
-use orrastra_field::{Bend, Contour, Ends, Operation, Pulled, Seam, Shape, ShapeKind};
+use orrastra_field::{Bend, Contour, Ends, Lean, Operation, Pulled, Seam, Shape, ShapeKind};
 use orrastra_geometry::{Bench, Column, Cuts, Faces, Geometry};
 use orrastra_nodes::Data;
 use orrastra_scene::{Matrix, V3};
@@ -26,6 +26,7 @@ fn pulled(name: &str, outline: Contour, at: V3, half: [f64; 2], tall: f64) -> Ar
         low: none,
         high: none,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
