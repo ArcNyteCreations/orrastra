@@ -1,26 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What moves while the shutter of a camera is open, worked out from the scene: as few moments as each thing needs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
+use orrastra_geometry::{Bench, Domain, Formula, Geometry, ValueKind};
 use orrastra_jobs::Job;
 use orrastra_nodes::camera::{Lens, Shot, shutter_curve};
 use orrastra_nodes::light::Light;
-use orrastra_render::{Exposure, Lamp, Lines, Moves, Rolling, Rows, Subject, View};
+use orrastra_nodes::{Data, END, Results, Want};
+use orrastra_render::{Exposure, Lamp, Lines, Moves, Rolling, Rows, Subject, Thing, View};
 use orrastra_scene::{
     Matrix, Name, Rotation, STILL, Scene, Time, V3, after, back, flipped, minus, nearest, unit, volume,
 };
 
 use crate::engine::{lamp, rows};
-use crate::parts::{Parts, is_lit_by_keys};
+use crate::parts::{Part, Parts, Source, is_lit_by_keys};
 
 /// When a picture gets its light.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shutter {
     /// It opens and closes so many frames after the one it shows.
     pub open: [f64; 2],
+    /// How often shapes that change are worked out meanwhile.
+    shapes: usize,
     curve: Vec<[f64; 2]>,
     rolling: Option<Rolling>,
 }
@@ -55,12 +59,20 @@ impl Shutter {
         };
         Ok(Some(Shutter {
             open: [from, from + long],
+            shapes: scene.render_setting("shape_steps").number().unwrap_or(1.0).max(1.0) as usize,
             curve: shutter_curve(word("shutter_curve"))?,
             rolling: lines.map(|from| Rolling {
                 from,
                 line: number("rolling_share") as f32,
             }),
         }))
+    }
+
+    /// The frames at which the shapes that change are worked out: each counts from half a step before it to half a step after.
+    pub fn moments(&self, frame: f64) -> Vec<f64> {
+        let [from, to] = self.open;
+        let at = |i: usize| frame + from + (to - from) * (i as f64 + 0.5) / self.shapes as f64;
+        (0..self.shapes).map(at).collect()
     }
 
     /// The time of the frame itself, from 0 as it opens to 1 as it closes.
@@ -326,17 +338,204 @@ pub(crate) fn courses(
     Ok(done)
 }
 
+/// What says how fast a point goes, in meters a second: a simulation's own comes second, as nodes behind it may know better.
+const SPEEDS: [&str; 2] = ["velocity", "v"];
+/// So many points are worked out for all steps of a picture together. Simulations with more get fewer steps.
+const CARRIED: u64 = 40_000_000;
+
+/// Whether a simulation has a say in what a node makes. It knows whole frames only.
+fn is_simulated(scene: &Scene, node: &Name) -> bool {
+    let (mut left, mut known) = (vec![node.clone()], HashSet::new());
+    while let Some(id) = left.pop() {
+        if scene.nodes().get(&id).is_some_and(|node| *node.kind == *END) {
+            return true;
+        }
+        if known.insert(id.clone()) {
+            left.extend(scene.wires_in(&id).map(|wire| wire.from.clone()));
+        }
+    }
+    false
+}
+
+/// Shapes out of simulations, and where their points go between two frames.
+pub struct Carried {
+    of: HashMap<Name, Arc<Geometry>>,
+    steps: usize,
+    /// Objects out of a simulation that doesn't say how fast its points go. They stay sharp.
+    pub still: Vec<Name>,
+}
+
+impl Carried {
+    pub fn is_empty(&self) -> bool {
+        self.of.is_empty()
+    }
+
+    pub fn has(&self, node: &Name) -> bool {
+        self.of.contains_key(node)
+    }
+
+    /// The results of a moment with these as far as they got by the step `i` of `many`. `open`: when the shutter opens and closes, in seconds from the
+    /// frame. For jobs only.
+    pub fn at(&self, results: &Results, [i, many]: [usize; 2], open: [f64; 2], bench: &Bench) -> Result<Results> {
+        let steps = self.steps.min(many);
+        let share = ((i * steps / many) as f64 + 0.5) / steps as f64;
+        let after = open[0] + (open[1] - open[0]) * share;
+        let mut all = (*results.all).clone();
+        for (node, geometry) in &self.of {
+            let name = SPEEDS.into_iter().find(|name| geometry.points.get(name).is_some());
+            let speed = Formula::attribute(name.unwrap_or(SPEEDS[0]), ValueKind::Vector, [0.0; 3]);
+            let moved = geometry.set(bench, Domain::Point, &[("P", Formula::place() + speed * after)], None)?;
+            let want = Want {
+                node: node.clone(),
+                facts: false,
+            };
+            all.entry(want)
+                .and_modify(|outcome| outcome.data = Some([Data::from(moved)].into()));
+        }
+        Ok(Results {
+            all: Arc::new(all),
+            // no others are like these
+            changes: results.changes ^ (1 << 63 | (i as u64 + 1) << 40),
+            ..results.clone()
+        })
+    }
+}
+
+/// Whether a person lets it.
+fn blurs(scene: &Scene, object: &Name) -> bool {
+    scene
+        .objects()
+        .get(object)
+        .is_none_or(|object| object.is("motion_blur"))
+}
+
 impl Parts {
+    /// The objects whose shape may be another one while the shutter is open.
+    pub fn changing(&self, scene: &Scene, shutter: &Shutter) -> HashSet<Name> {
+        let ends = shutter.open.map(|open| self.of.1.frame + open);
+        let changes = |part: &&Arc<Part>| !ends.iter().all(|end| part.frames.has(*end)) && blurs(scene, &part.object);
+        self.all
+            .iter()
+            .filter(changes)
+            .map(|part| part.object.clone())
+            .collect()
+    }
+
+    /// Takes those that come out of a simulation from the ones that change: frames between its own are not there, so their points go by their speed.
+    pub fn carried(&self, scene: &Scene, changing: &mut HashSet<Name>) -> Carried {
+        let (mut of, mut still) = (HashMap::new(), vec![]);
+        changing.retain(|id| {
+            let part = self.places.get(id).map(|i| &self.all[*i as usize]);
+            let Some(part) = part.filter(|part| is_simulated(scene, &part.node)) else {
+                return true;
+            };
+            match &part.shape.from {
+                Source::Geometry(geometry) if geometry.points.many() == 0 => {}
+                Source::Geometry(geometry) if SPEEDS.iter().any(|name| geometry.points.get(name).is_some()) => {
+                    of.insert(part.node.clone(), geometry.clone());
+                }
+                _ => still.push(id.clone()),
+            }
+            false
+        });
+        let points: u64 = of.values().map(|geometry: &Arc<Geometry>| geometry.points.many()).sum();
+        let steps = (CARRIED / points.max(1)).max(1) as usize;
+        Carried { of, steps, still }
+    }
+
+    /// Puts what [`Parts::changing`] said into a subject of these as it is at each of [`Shutter::moments`], each there for its part of the time. One
+    /// that changes a single time has jumped, as a simulation does from frame to frame, and stays as it is at the frame.
+    pub fn put_shapes(&self, subject: &mut Subject, changing: &HashSet<Name>, all: &[(Parts, Subject)]) {
+        let part_of = |parts: &Parts, id: &Name| parts.places.get(id).map(|i| parts.all[*i as usize].clone());
+        let mut new = vec![];
+        for id in changing {
+            let (Some(part), Some(number)) = (part_of(self, id), self.places.get(id)) else {
+                continue;
+            };
+            // what isn't there at a moment is as at the frame
+            let then: Vec<Option<Arc<Part>>> = all.iter().map(|(parts, _)| part_of(parts, id)).collect();
+            let shape = |i: usize| then[i].as_ref().map_or(&part.shape.from, |p| &p.shape.from);
+            let news: Vec<usize> = (1..all.len()).filter(|i| !shape(*i).same(shape(i - 1))).collect();
+            if news.is_empty() || news.len() == 1 && all.len() > 3 {
+                continue;
+            }
+            let begins = std::iter::once(0).chain(news.iter().copied());
+            for (from, to) in begins.zip(news.iter().copied().chain([all.len()])) {
+                new.push((
+                    *number,
+                    from,
+                    [from, to].map(|i| i as f32 / all.len() as f32),
+                    then[from].clone(),
+                ));
+            }
+        }
+        let gone: HashSet<u32> = new.iter().map(|(number, ..)| *number).collect();
+        let before = std::mem::take(&mut subject.things);
+        let (changed, stay): (Vec<_>, Vec<_>) = before.into_iter().partition(|thing| gone.contains(&thing.id));
+        subject.things = stay;
+        let mut forms: HashMap<_, u32> = subject
+            .forms
+            .iter()
+            .zip(0..)
+            .map(|(form, i)| (Arc::as_ptr(form), i))
+            .collect();
+        let mut materials = HashMap::new();
+        for (number, moment, time, then) in new {
+            let place = &self.all[number as usize].place;
+            let mut put = |things: Vec<Thing>| {
+                for thing in things {
+                    subject.moves.whiles.push((subject.things.len() as u32, time));
+                    subject.things.push(thing);
+                }
+            };
+            let Some(part) = then else {
+                put(changed.iter().filter(|thing| thing.id == number).copied().collect());
+                continue;
+            };
+            let (parts, from) = &all[moment];
+            let own = parts.places[&part.object];
+            let things: Vec<Thing> = from
+                .things
+                .iter()
+                .filter(|thing| thing.id == own)
+                .map(|thing| {
+                    let form = &from.forms[thing.form as usize];
+                    let form = *forms.entry(Arc::as_ptr(form)).or_insert_with(|| {
+                        subject.forms.push(form.clone());
+                        subject.forms.len() as u32 - 1
+                    });
+                    let material = *materials.entry((moment, thing.material)).or_insert_with(|| {
+                        let material = &from.materials[thing.material as usize];
+                        let known = subject.materials.iter().position(|m| m == material);
+                        known.unwrap_or_else(|| {
+                            subject.materials.push(material.clone());
+                            subject.materials.len() - 1
+                        }) as u32
+                    });
+                    Thing {
+                        form,
+                        material,
+                        id: number,
+                        object: number,
+                        // as if the object stood as at the frame: how it moves comes on top of that
+                        place: rows(&place.of(&part.back), &thing.place),
+                    }
+                })
+                .collect();
+            put(things);
+        }
+    }
+
     /// What of a subject made of these moves while the shutter is open: objects and lamps by their own places. For jobs only.
     pub fn moves(&self, subject: &Subject, scene: &Scene, shutter: &Shutter, job: &Arc<Job>) -> Result<Moves> {
         let movers = scene.movers();
-        let moves = |id: &Name| movers.contains(id);
+        let moves = |id: &Name| movers.contains(id) && blurs(scene, id);
         let parts = self.all.iter().zip(0..).filter(|(part, _)| moves(&part.object));
         let parts: Vec<(u32, &Name)> = parts.map(|(part, number)| (number, &part.object)).collect();
         let lit = self.empties.iter().filter(|e| e.light.is_some()).zip(0..);
         let lit = lit.filter(|(e, _)| {
             let object = scene.objects().get(&e.object);
-            moves(&e.object) || object.is_some_and(|object| is_lit_by_keys(scene, object))
+            moves(&e.object) || blurs(scene, &e.object) && object.is_some_and(|object| is_lit_by_keys(scene, object))
         });
         let lamps: Vec<(u32, &Name)> = lit.map(|(e, number)| (number, &e.object)).collect();
         let of_part = |(number, _): &(u32, &Name)| {
@@ -380,6 +579,7 @@ impl Parts {
             things: things.collect(),
             objects: by_part.iter().map(object).collect(),
             lamps: lamps.collect(),
+            whiles: subject.moves.whiles.clone(),
         })
     }
 }

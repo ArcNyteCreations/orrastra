@@ -139,11 +139,14 @@ pub struct Moves {
     pub objects: Vec<(u32, Vec<Rows>)>,
     /// They keep their kind.
     pub lamps: Vec<(u32, Vec<Lamp>)>,
+    /// Things that are there from one time to another alone, counted from 0 as it opens to 1 as it closes. What changes its shape is one of these for
+    /// each of many moments.
+    pub whiles: Vec<(u32, [f32; 2])>,
 }
 
 impl Moves {
     pub fn is_empty(&self) -> bool {
-        self.things.is_empty() && self.objects.is_empty() && self.lamps.is_empty()
+        self.things.is_empty() && self.objects.is_empty() && self.lamps.is_empty() && self.whiles.is_empty()
     }
 }
 

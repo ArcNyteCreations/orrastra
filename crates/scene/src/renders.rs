@@ -301,6 +301,18 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
         (
             "Motion Blur",
             one(
+                "shape_steps",
+                "Shape Steps",
+                "So many times a shape is worked out while the shutter is open, when it bends, is cut or changes in any other way. More for what does it \
+                 quickly. What only moves and turns as a whole needs none",
+                "",
+                number([1.0, 128.0], [4.0, 64.0], 1.0, 0),
+                16.into(),
+            ),
+        ),
+        (
+            "Motion Blur",
+            one(
                 "rolling",
                 "Rolling Shutter",
                 "Reads the picture line by line, as phones and many video cameras do: what is fast leans",

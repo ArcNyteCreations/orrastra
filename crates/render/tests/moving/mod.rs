@@ -43,6 +43,14 @@ fn at(t: f64) -> (Subject, View) {
     );
     let (ours, own) = Form::all_of(&spokes).remove(0);
     let (floor, floors) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
+    // a plate with a cut that runs through it
+    let hole = put(
+        block([80.0, 300.0, 80.0]),
+        [400.0 * t - 200.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    );
+    let (plate, plates) = Form::all_of(&cut(block([400.0, 40.0, 150.0]), vec![hole])).remove(0);
     let wing = block_of_triangles([300.0, 40.0, 60.0]);
     let bar = trials::plain(
         Kind::Lines,
@@ -62,6 +70,7 @@ fn at(t: f64) -> (Subject, View) {
         thing(1, within(&turned([-1.1, 0.0, 0.2], 1.3 * t, 0.003), &own[0]), 1, 1),
         thing(2, turned([1.0 + 0.5 * t, 0.0, 0.3], 0.3 - 2.2 * t, 0.003), 2, 2),
         thing(3, upright([0.0, 0.6 * t, 1.0 + 0.4 * t], 0.003), 1, 3),
+        thing(4, within(&upright([0.2, 1.5, -0.2], 0.002), &plates[0]), 2, 4),
     ];
     let objects = things
         .iter()
@@ -75,7 +84,7 @@ fn at(t: f64) -> (Subject, View) {
         radius: 0.05,
     };
     let subject = Subject {
-        forms: [floor, ours, Arc::new(wing), Arc::new(bar)].into(),
+        forms: [floor, ours, Arc::new(wing), Arc::new(bar), plate].into(),
         things,
         objects,
         materials: vec![
@@ -95,8 +104,24 @@ fn open(from: f64, to: f64, many: u32) -> (Subject, View, Vec<View>) {
     let time = |i: u32| from + (to - from) * f64::from(i) / f64::from(many - 1);
     let all: Vec<_> = (0..many).map(|i| at(time(i))).collect();
     let (mut subject, view) = at(0.5 * (from + to));
+    let plate = subject.things.pop().unwrap();
     let numbers = 1..subject.things.len() as u32;
+    // one that changes its shape is another thing for each part of the time
+    let mut whiles = vec![];
+    subject.forms.pop();
+    for i in 0..MOMENTS {
+        let part = |i: u32| f64::from(i) / f64::from(MOMENTS);
+        let (then, _) = at(from + (to - from) * part(i) + 0.5 * (to - from) / f64::from(MOMENTS));
+        whiles.push((subject.things.len() as u32, [part(i), part(i + 1)].map(|t| t as f32)));
+        subject.things.push(Thing {
+            form: subject.forms.len() as u32,
+            place: then.things[4].place,
+            ..plate
+        });
+        subject.forms.push(then.forms[4].clone());
+    }
     subject.moves = Moves {
+        whiles,
         things: numbers
             .clone()
             .map(|i| (i, all.iter().map(|(s, _)| s.things[i as usize].place).collect()))

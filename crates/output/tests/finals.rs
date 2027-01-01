@@ -599,6 +599,12 @@ fn blurs(home: &Path) {
             ("ball", "field_sphere", map(&[("radius", 0.4.into())])),
             ("bar", "field_box", map(&[("size", [1.6, 0.3, 0.2].into())])),
             ("floor", "field_box", map(&[("size", [6.0, 6.0, 0.1].into())])),
+            ("plate", "field_box", map(&[("size", [1.8, 0.2, 1.0].into())])),
+            ("drill", "field_sphere", map(&[("radius", 0.35.into())])),
+            ("at", "field_transform", map(&[])),
+            ("cut", "field_boolean", map(&[("mode", "subtract".into())])),
+            ("rod", "field_box", map(&[("size", [1.6, 0.2, 0.2].into())])),
+            ("bent", "field_simple_deform", map(&[("mode", "bend".into())])),
             (
                 "lamp",
                 "light",
@@ -615,6 +621,28 @@ fn blurs(home: &Path) {
         ] {
             scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
         }
+        // the nodes of these change their shape: a cut that runs through a plate, and a rod that bends
+        for (from, to, socket) in [
+            ("drill", "at", "field"),
+            ("plate", "cut", "a"),
+            ("at", "cut", "b"),
+            ("rod", "bent", "field"),
+        ] {
+            scene.add_wire(Wire::new(from, "field", to, socket));
+        }
+        for (id, setting, how) in [
+            ("at", "translate.x", format!("{time} * 1.4")),
+            ("bent", "angle", format!("{time} * 200")),
+        ] {
+            let mut node = Node::clone(scene.nodes().get(id).unwrap());
+            node.set_all(
+                "expr",
+                Value::Map([(setting.into(), (&*how).into())].into_iter().collect()),
+            );
+            scene.set_node(id, node);
+        }
+        object(&mut scene, "plate", Some("cut"), [1.1, 0.4, 0.6], &[]);
+        object(&mut scene, "rod", Some("bent"), [-1.4, 1.2, 1.4], &[]);
         scene.set_node("camera", Node::new("camera_output", Map::default(), [0.0; 2]));
         scene.add_wire(Wire::new("body", "camera", "camera", "camera"));
         object(
@@ -688,7 +716,7 @@ fn blurs(home: &Path) {
     };
     let (now, sharp) = (off(&blurred), off(&single[MANY as usize / 2]));
     println!("{now} off, a sharp picture {sharp}");
-    assert!(now < 0.3 * sharp, "{now} {sharp} {}", told(home));
+    assert!(now < 0.2 * sharp, "{now} {sharp} {}", told(home));
 }
 
 /// Renders one scene as a view sees it, with other settings each time.

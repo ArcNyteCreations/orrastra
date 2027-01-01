@@ -64,7 +64,7 @@ pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
 pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, tangents};
-pub use world::{BAKED, Run, Step, Wish};
+pub use world::{BAKED, END, Run, Step, Wish};
 pub use zones::Zone;
 
 /// What runs through a wire.

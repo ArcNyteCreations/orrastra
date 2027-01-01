@@ -103,7 +103,7 @@ public static const bool THERE_ARE_MOVES = false;
 #endif
 
 // Where something is at a moment of the shutter: its rows to the world. `ways` has how many moments it is known at, then the rows of each.
-// They are evenly apart, the first as the shutter opens and the last as it closes. In between it goes straight from one to the next, so that the
+// Beside how many they are stands from when to when it is there at all. They are evenly apart, the first as the shutter opens and the last as it closes. In between it goes straight from one to the next, so that the
 // box around it at all of them holds it all the way.
 public struct Placing { public float4 rows[3]; };
 
@@ -119,6 +119,16 @@ public Placing placing_at(float4* ways, uint first, float time)
     float2 when = between(asuint(ways[first].x), time);
     float4* at = ways + first + 1 + 3 * uint(when.x);
     return { { lerp(at[0], at[3], when.y), lerp(at[1], at[4], when.y), lerp(at[2], at[5], when.y) } };
+}
+
+// Whether a thing is there at this time: what changes its shape is another thing for each of many moments.
+public bool is_there(Shapes* s, uint thing, float time)
+{
+    if (!THERE_ARE_MOVES) return true;
+    uint moves = s.things[thing].moves;
+    if (moves == 0) return true;
+    float4 way = s.ways[moves];
+    return time >= way.y && (time < way.z || way.z >= 1.0);
 }
 
 // The turn and stretch back, by rows.

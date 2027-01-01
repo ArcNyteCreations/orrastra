@@ -188,10 +188,20 @@ impl Parts {
     /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
     ///
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
-    pub fn subject(&self, scene: &Scene, results: &Results, bench: &Bench) -> Result<(Subject, Vec<String>)> {
-        let (old, none) = (Coats::default(), HashSet::new());
+    /// With `only`, the others are left out.
+    pub fn subject(
+        &self,
+        scene: &Scene,
+        results: &Results,
+        only: Option<&HashSet<Name>>,
+        bench: &Bench,
+    ) -> Result<(Subject, Vec<String>)> {
+        let old = Coats::default();
+        let others = self.all.iter().map(|part| &part.object);
+        let others = others.filter(|id| only.is_some_and(|only| !only.contains(*id)));
+        let hidden: HashSet<Name> = others.cloned().collect();
         let materials = Materials::new(Some(results), Coats::default(), &old);
-        let (subject, used, _) = self.gathered(scene, materials, &none, Gathered::default(), bench)?;
+        let (subject, used, _) = self.gathered(scene, materials, &hidden, Gathered::default(), bench)?;
         Ok((subject, used.wrong.into_iter().collect()))
     }
 

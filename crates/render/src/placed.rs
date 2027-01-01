@@ -21,7 +21,7 @@ use crate::paths::{
 use crate::plain::{PlainThere, Plains, Wires};
 use crate::programs::{Asks, Has};
 use crate::recipes::{RecipeThere, Recipes};
-use crate::subject::{Form, Kind, Moves, Object, Rows, Subject};
+use crate::subject::{Form, Kind, Object, Rows, Subject};
 use crate::tables::tables;
 use crate::tree::{NONE, Node, Tree};
 
@@ -115,7 +115,7 @@ impl SubjectThere {
             plain.iter().map(|p| p.as_ref().and_then(|p| p.tree.clone())).collect();
         let forms_at = send(turns, bytemuck::cast_slice(&forms))?;
 
-        let ways = Ways::of(&subject.moves, middle);
+        let ways = Ways::of(subject, middle);
         let (mut things, mut boxes, mut placed) = (vec![], vec![], vec![]);
         for (number, thing) in (0..).zip(&subject.things) {
             let form = subject
@@ -361,19 +361,32 @@ struct Ways<'a> {
 }
 
 impl<'a> Ways<'a> {
-    fn of(moves: &'a Moves, middle: [f64; 3]) -> Ways<'a> {
+    fn of(subject: &'a Subject, middle: [f64; 3]) -> Ways<'a> {
+        let moves = &subject.moves;
         let mut all = vec![[0.0; 4]]; // at 0 is nothing
         let mut those = |of: &'a [(u32, Vec<Rows>)]| {
             let some = of.iter().filter(|(_, places)| places.len() > 1 && goes_through(places));
             some.map(|(number, places)| {
                 let at = all.len() as u32;
-                all.push([f32::from_bits(places.len() as u32), 0.0, 0.0, 0.0]);
+                all.push([f32::from_bits(places.len() as u32), 0.0, 1.0, 0.0]);
                 all.extend(places.iter().flat_map(|place| counted_from(place, middle)));
                 (*number, (at, &places[..]))
             })
             .collect()
         };
-        let (things, objects) = (those(&moves.things), those(&moves.objects));
+        let (mut things, objects): (HashMap<_, _>, _) = (those(&moves.things), those(&moves.objects));
+        for (number, [from, to]) in &moves.whiles {
+            let Some(thing) = subject.things.get(*number as usize) else {
+                continue;
+            };
+            let (at, _) = *things.entry(*number).or_insert_with(|| {
+                let at = all.len() as u32;
+                all.push([f32::from_bits(2), 0.0, 0.0, 0.0]);
+                all.extend([0, 1].iter().flat_map(|_| counted_from(&thing.place, middle)));
+                (at, std::slice::from_ref(&thing.place))
+            });
+            (all[at as usize][1], all[at as usize][2]) = (*from, *to);
+        }
         Ways { all, things, objects }
     }
 
