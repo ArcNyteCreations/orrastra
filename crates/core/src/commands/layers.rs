@@ -390,11 +390,36 @@ fn leave(edit: &mut Edit, has: Has, id: &Name) -> Result<()> {
     }
 }
 
+/// Says it when a layer that moved is gone from an object that isn't the one it moved on.
+fn say_lost(edit: &mut Edit, before: &Scene, all: &[Name], at: &Name) {
+    let now = edit.state.scene.clone();
+    let here = owners(before, at);
+    for id in all {
+        let (had, has) = (owners(before, id), owners(&now, id));
+        let is_object = |id: &&Name| now.objects().get(id).is_some();
+        let mut lost = had.difference(&has).filter(is_object).filter(|o| !here.contains(*o));
+        if let Some(one) = lost.next() {
+            let more = more_than(lost.count());
+            let (title, one) = (now.title(id), edit.label(one));
+            return edit.say_done(format!("{title} was shared and is gone from {one}{more}"));
+        }
+    }
+}
+
+/// Behind the name of one, when there are others.
+fn more_than(others: usize) -> String {
+    match others {
+        0 => String::new(),
+        _ => format!(" and {others} more"),
+    }
+}
+
 fn go(edit: &mut Edit, args: &Args) -> Result<()> {
     let all = meant(edit, args)?;
     let at = Name::from(args.text("at"));
     let way = way(&edit.state.scene, &all, &at, args.text("where"))?;
     let others = others(&edit.state.scene, &all, &at);
+    let before = edit.state.scene.clone();
     for id in &all {
         lift(edit, id)?;
     }
@@ -405,6 +430,7 @@ fn go(edit: &mut Edit, args: &Args) -> Result<()> {
     for (has, id) in others {
         leave(edit, has, &id)?;
     }
+    say_lost(edit, &before, &all, &at);
     beside(edit, &all, &at)
 }
 
@@ -539,12 +565,7 @@ pub(super) fn put_new(edit: &mut Edit, new: &Name, top: Option<&Name>, on: &[Nam
             .iter()
             .filter(|id| scene.objects().get(id).is_some() && !on.contains(id));
         if let Some(one) = more.next() {
-            let more = more.count();
-            let more = if more == 0 {
-                String::new()
-            } else {
-                format!(" and {more} more")
-            };
+            let more = more_than(more.count());
             let (title, one) = (scene.title(&at), edit.label(one));
             edit.say_done(format!("{title} is shared, so this goes on {one}{more} too"));
         }
