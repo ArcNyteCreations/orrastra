@@ -635,17 +635,29 @@ impl Gathered {
                     Ok(made)
                 };
             }
-            // too many: all of it again, with cells twice as large
+            // too many: all of it again, with larger cells
             ensure!(
                 most < MOST_AT_ALL,
                 "There are more fine strokes of paint than fit in the memory. Use larger brushes, or divide the object"
             );
-            let least = |all: &[Arc<Laid>]| all.iter().map(|one| one.cell).fold(f64::INFINITY, f64::min);
-            finest = 2.0 * finest.max(least(&laid));
-            let now = coarser(finest, &HashMap::new());
-            if least(&now) < 1.01 * least(&laid) {
-                most = MOST_AT_ALL;
+            if finest == 0.0 {
+                finest = laid.iter().map(|one| one.cell).fold(f64::INFINITY, f64::min);
             }
+            // one without dabs has no size
+            let largest = laid.iter().map(|one| one.coarsest()).filter(|size| size.is_finite());
+            let largest = largest.fold(0.0, f64::max);
+            let now = loop {
+                // powers of two, so that strokes that come one by one end with the same cells as all at once
+                finest = (2.0 * finest).log2().floor().exp2();
+                let now = coarser(finest, &HashMap::new());
+                if now.iter().zip(laid.iter()).any(|(now, was)| now.cell > was.cell) {
+                    break now;
+                }
+                if finest > largest {
+                    most = MOST_AT_ALL;
+                    break now;
+                }
+            };
             (laid, moved) = (now, None);
             (from.laid, from.root) = (Arc::default(), None);
         }

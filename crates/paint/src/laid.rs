@@ -131,13 +131,18 @@ impl Laid {
         self
     }
 
+    /// No cell of it can be larger.
+    pub(crate) fn coarsest(&self) -> f64 {
+        self.thin / FEWEST
+    }
+
     /// The same with cells of this size at least, and so a softer rim. Never so large that its dabs would fall between them.
     pub(crate) fn coarser(&self, cell: f64) -> Laid {
         let mut now = self.clone();
         loop {
             let detail = now.detail / SQRT_2;
             let next = Laid { detail, ..now.clone() }.looked();
-            if now.cell >= cell || next.cell > next.thin / FEWEST {
+            if now.cell >= cell || next.cell > now.coarsest() {
                 return now;
             }
             now = next;
