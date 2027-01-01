@@ -947,9 +947,15 @@ fn what_is_picked_follows_the_face_that_is_clicked() {
         .run("select", [("objects", "Cube".into()), ("how", "new".into())]);
     s.until(|n| n.picked.len() == 1);
     s.window.look().aim = Some(Aim::Origin);
-    let on = over(&mut s, top);
-    s.click(on);
-    s.until(|n| far(frame(&n.scene, "Cube").at, top) < 1e-9);
+    // beside the middle: there the origin itself comes under the pointer while the button is down
+    let [a, b] = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]].map(|c| corner(&s, "Cube", c));
+    let beside = std::array::from_fn(|i| 0.65 * a[i] + 0.35 * b[i]);
+    over(&mut s, beside);
+    s.press();
+    s.until(|n| far(frame(&n.scene, "Cube").at, beside) < 0.1);
+    s.release();
+    s.until(|_| true);
+    let put = frame(&s.now().scene, "Cube").at;
     photo(&mut s, &mut camera, "follow-origin");
     hand(&mut s, "Follow"); // its tick box
     s.until(|n| n.scene.followers().count() == 2);
@@ -957,7 +963,7 @@ fn what_is_picked_follows_the_face_that_is_clicked() {
     // 2 m more on both sides of its middle, at a scale of 0.4
     let now = frame(&s.now().scene, "Cube");
     let up = now.way([0.0, 0.0, 1.0]);
-    let to = std::array::from_fn(|i| top[i] + up[i]);
+    let to = std::array::from_fn(|i| put[i] + up[i]);
     assert!(far(now.at, to) < 1e-9, "{:?} is not {to:?}", now.at);
 }
 
