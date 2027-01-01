@@ -47,7 +47,7 @@ public static const bool THERE_ARE_PIECES = false;
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
     SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15;
-public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39;
+public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
 public static const uint SHARP = 0, ROUND = 1, CHAMFER = 2, SMOOTH = 3, COLUMNS = 4, STAIRS = 5, PIPE = 6, ENGRAVE = 7, GROOVE = 8,
@@ -641,12 +641,32 @@ float on_leg(float4* legs, int many, int i, uint axis, float3 p, out float3 q)
     return length(off);
 }
 
+int parts_of(float4* data) { return min(int(data[4].x), THERE_ARE_PIECES ? 4096 : 256); }
+
+// Of a curve with more parts than this there is a ball around each few of them, after the parts.
+bool is_in_balls(int many) { return THERE_ARE_PIECES && many > 256; }
+
+static const int EACH = 16;
+
+// With part `i` begin some that share a ball: how far that is, at least. 0 for others.
+float off_ball(float4* data, int many, int i, float3 p)
+{
+    // the first and the last part go on beyond their ends
+    if (!is_in_balls(many) || i % EACH != 0 || i == 0 || i + EACH >= many) return 0.0;
+    float4 ball = data[5 + 4 * many + i / EACH];
+    return length(p - ball.xyz) - ball.w;
+}
+
 Curved on_curve(float4* data, uint axis, float3 p)
 {
-    int many = min(int(data[4].x), 256);
+    int many = parts_of(data);
     Curved best = { FAR, 0, 0.0 };
+    float4* balls = data + 5 + 4 * many;
+    float most = FAR;
+    if (is_in_balls(many)) for (int i = 0; i * EACH < many; i++) most = min(most, length(p - balls[i].xyz) + balls[i].w);
     for (int i = 0; i < many; i++)
     {
+        if (off_ball(data, many, i, p) > most) { i += EACH - 1; continue; }
         float3 q;
         float far = on_leg(data + 5, many, i, axis, p, q);
         // around a corner two parts are as near: always the first
@@ -765,12 +785,13 @@ public float ball(Recipe* r, Step* s, float3 l, float3 q, float d)
     {
         uint axis = axis_of(s);
         Curved near = on_curve(data, axis, l);
-        int many = min(int(data[4].x), 256);
-        float most = d;
+        int many = parts_of(data);
+        float most = d, far = near.far * (1.0 + 1.0e-5) + 2.0 * d;
         for (int i = 0; i < many; i++)
         {
             float3 other;
-            if (on_leg(data + 5, many, i, axis, l, other) <= near.far * (1.0 + 1.0e-5) + 2.0 * d) most = max(most, d + length(other - near.q));
+            if (off_ball(data, many, i, l) > far) { i += EACH - 1; continue; }
+            if (on_leg(data + 5, many, i, axis, l, other) <= far) most = max(most, d + length(other - near.q));
         }
         return most;
     }
@@ -800,10 +821,22 @@ float2 jump_of(Recipe* r, Step* s, float3 l, float3 q, float most)
     else if (kind == CURVE)
     {
         uint axis = axis_of(s);
-        int many = min(int(data[4].x), 256);
+        int many = parts_of(data);
         Curved near = on_curve(data, axis, l);
+        // how far from the curve the shape reaches at most
+        float3 wide = max(abs(data[2].xyz), abs(data[3].xyz));
+        wide[axis] = 0.0;
+        float reach = length(wide);
         for (int i = 0; i < many; i++)
         {
+            // parts that are so far that their jump is no nearer than the shape is thick, and to no less
+            float off = off_ball(data, many, i, l);
+            if (off > near.far + 2.0 * reach)
+            {
+                all_ = min(all_, float2(0.5 * (off - near.far), (off - reach) / most));
+                i += EACH - 1;
+                continue;
+            }
             if (i == near.leg) continue;
             float3 other;
             float far = on_leg(data + 5, many, i, axis, l, other);
@@ -929,6 +962,208 @@ public float slowed(Step* s)
     return (kind == NOISE || kind == PICTURE) && s.a != 0.0 ? s.f : 1.0;
 }
 
+// Distances in tiles: what a filter or a hand made of a shape, which no formula describes. A tree of boxes says which tile a place lies in
+// (src/tiles/on_card.rs writes it). All lengths in here are counted in cells, 7 along the side of a tile.
+
+// The tile of a place, or the box without any that it lies in. `row`: what stands of it, `corner` and `size`: where it is. With `levels` left
+// above the tiles it stops at a box so many levels up.
+struct Found { float4 row; float3 corner; float size; bool none; };
+
+Found find(float4* tree, float3 g, uint above)
+{
+    uint levels = uint(tree[0].w);
+    uint3 count = uint3(tree[0].xyz);
+    Found f = {};
+    f.size = 7.0 * float(1u << (2 * levels));
+    uint3 in_ = uint3(clamp(int3(floor(g / f.size)), int3(0), int3(count) - 1));
+    f.corner = f.size * float3(in_);
+    f.row = tree[3 + (in_.z * count.y + in_.y) * count.x + in_.x];
+    for (uint i = levels; i > above && f.row.z >= 0.0; i--)
+    {
+        f.size *= 0.25;
+        in_ = uint3(clamp(int3(floor((g - f.corner) / f.size)), int3(0), int3(3)));
+        f.corner += f.size * float3(in_);
+        f.row = tree[uint(f.row.z) + (in_.z * 4 + in_.y) * 4 + in_.x];
+    }
+    f.none = f.row.z < 0.0;
+    return f;
+}
+
+static const uint WEIGHTS = 64;
+
+// How far up between its least and its most a tile is at a place, or with 64 rows skipped its weight there: straight between its corners.
+// `g` counts from the first of them.
+float in_tile(float4* tree, float4 row, uint skipped, float3 g)
+{
+    uint4* corners = (uint4*)(tree + uint(row.z) + skipped);
+    g = clamp(g, 0.0, 7.0);
+    uint3 at = min(uint3(g), 6);
+    float3 part = g - float3(at);
+    float v = 0.0;
+    for (uint i = 0; i < 8; i++)
+    {
+        uint3 by = uint3(i & 1, i >> 1 & 1, i >> 2), on = at + by;
+        uint n = (on.x * 8 + on.y) * 8 + on.z;
+        float3 much = select(by == 1, part, 1.0 - part);
+        v += much.x * much.y * much.z * float(corners[n / 8][n / 2 % 4] >> (16 * (n & 1)) & 0xffff);
+    }
+    return v / 65535.0;
+}
+
+// `weight`: how much of the shape below the value takes the place of, for BLEND.
+struct InTiles { float v, weight, jump; bool none; };
+
+// The value at a place, and how far it is from there to where tiles begin or end.
+InTiles in_tiles(float4* tree, float3 g)
+{
+    g -= tree[1].xyz;
+    float size = 7.0 * float(1u << (2 * uint(tree[0].w))), far = beside(g, 0.0, size * tree[0].xyz);
+    if (far > 0.0) return { 0.0, 0.0, far, true };
+    Found f = find(tree, g, 0);
+    float3 low = g - f.corner, high = f.size - low;
+    if (f.none) return { 0.0, 0.0, max(min(min(low.x, min(low.y, low.z)), min(high.x, min(high.y, high.z))), 0.0) + f.row.w, true };
+    uint open = uint(f.row.w);
+    float jump = FAR;
+    for (uint k = 0; k < 3; k++)
+    {
+        if ((open >> (2 * k) & 1) != 0) jump = min(jump, low[k]);
+        if ((open >> (2 * k + 1) & 1) != 0) jump = min(jump, high[k]);
+    }
+    float v = lerp(f.row.x, f.row.y, in_tile(tree, f.row, 0, low));
+    return { v, (open & WEIGHTS) != 0 ? in_tile(tree, f.row, 64, low) : 0.0, max(jump, 0.0), false };
+}
+
+// What tiles do to the shape: `Within` in src/tiles.rs.
+public static const uint ADD = 0, CUT = 1, INSTEAD = 2, SHIFT = 3, BLEND = 4;
+
+public float within(uint how, float v, float own)
+{
+    return how == ADD ? min(v, own) : how == CUT ? max(v, own) : how == INSTEAD ? own : v + own;
+}
+
+Value tiled(Recipe* r, Step* s, float3 p, Value a)
+{
+    solids += uint(s.cost);
+    float3 g = own(s, p) * s.b;
+    uint how = uint(s.d);
+    InTiles t = in_tiles(r.data + uint(s.a), g);
+    float jump = min(a.jump, t.jump / s.b);
+    if (t.none) return { a.v, a.v > 0.0 ? min(a.clear, jump) : max(a.clear, -jump), a.grows, jump, -FAR };
+    if (s.e >= 0.0)
+    {
+        // where they stop on their way, as a sharp crease
+        InTiles e = in_tiles(r.data + uint(s.e), g);
+        if (!e.none) t.v = how == ADD ? max(t.v, e.v) : min(t.v, e.v);
+        jump = min(jump, e.jump / s.b);
+    }
+    float grows = how == INSTEAD ? s.c : how >= SHIFT ? a.grows + s.c : max(a.grows, s.c);
+    float weight_steep = r.data[uint(s.a) + 2].z;
+    if (how == BLEND && weight_steep > 0.0)
+    {
+        // the weights change what is left of a value, and more so of a large one: no farther than this is it known how much
+        const float KNOWN = 2.0;
+        jump = min(jump, KNOWN / s.b);
+        grows += weight_steep * (abs(a.v) * s.b + a.grows * KNOWN);
+        a.v *= 1.0 - t.weight;
+    }
+    return sure(within(how, a.v, t.v), 0.0, grows, jump, -FAR);
+}
+
+// `weights`: the least and the most of those.
+public struct Around { public float low, high; public float2 weights; public bool any_, gap; };
+
+// The least and the most of the tiles that a ball touches, and whether part of it is outside of them all.
+Around in_ball(float4* tree, float3 g, float far, float steep)
+{
+    g -= tree[1].xyz;
+    uint levels = uint(tree[0].w), above = 0;
+    float size = 7.0;
+    while (above < levels && size < 2.0 * far) { size *= 4.0; above++; }
+    float3 all_ = 7.0 * float(1u << (2 * levels)) * tree[0].xyz;
+    Around a = { FAR, -FAR, float2(1.0, 0.0), false, false };
+    if (beside(g, 0.0, all_) > far) { a.gap = true; return a; }
+    if (size < 2.0 * far) return { tree[2].x, tree[2].y, float2(0.0, 1.0), true, true };
+    for (uint i = 0; i < 8; i++)
+    {
+        // a box is as large as the ball, so its eight outer corners meet all boxes it touches
+        float3 q = g + far * float3((i & 1) != 0 ? 1.0 : -1.0, (i & 2) != 0 ? 1.0 : -1.0, (i & 4) != 0 ? 1.0 : -1.0);
+        if (any(q < 0.0 || q > all_)) { a.gap = true; q = clamp(q, 0.0, all_); }
+        Found f = find(tree, q, above);
+        if (f.none) { a.gap = true; continue; }
+        float low = f.row.x, high = f.row.y;
+        uint open = uint(f.row.w);
+        float2 weights = float2(0.0, (open & WEIGHTS) != 0 ? 1.0 : 0.0);
+        if (above == 0)
+        {
+            // from the nearest place in it, it is no farther to any other
+            float v = lerp(low, high, in_tile(tree, f.row, 0, g - f.corner)), by = steep * far;
+            low = max(low, v - by);
+            high = min(high, v + by);
+            if ((open & WEIGHTS) != 0) weights = saturate(in_tile(tree, f.row, 64, g - f.corner) + far * tree[2].z * float2(-1.0, 1.0));
+        }
+        else a.gap = a.gap || (open & 1) != 0;
+        a.weights = float2(min(a.weights.x, weights.x), max(a.weights.y, weights.y));
+        a.any_ = true;
+        a.low = min(a.low, low);
+        a.high = max(a.high, high);
+    }
+    return a;
+}
+
+public Around tiles_around(Recipe* r, Step* s, float3 p, float d)
+{
+    float3 g = own(s, p) * s.b;
+    float far = d * s.b, steep = s.c / s.b;
+    Around a = in_ball(r.data + uint(s.a), g, far, steep);
+    if (s.e < 0.0 || !a.any_) return a;
+    Around e = in_ball(r.data + uint(s.e), g, far, steep);
+    if (!e.any_) return a;
+    if (uint(s.d) == ADD) return { max(a.low, e.gap ? a.low : e.low), max(a.high, e.high), a.weights, true, a.gap };
+    return { min(a.low, e.low), min(a.high, e.gap ? a.high : e.high), a.weights, true, a.gap };
+}
+
+// The value of tiles for which way their surface faces. Straight between corners it would face another way in each cell, and the light would
+// show them all. So this goes in a curve past them (a quadratic B-spline), from 8 places that lie so that each stands for the corners
+// around it with the right share.
+InTiles in_a_curve(float4* tree, float3 g)
+{
+    InTiles t = in_tiles(tree, g);
+    if (t.none) return t;
+    float3 near = floor(g + 0.5), past = g - near, low = 0.5 * (0.5 - past) * (0.5 - past), high = 0.5 * (0.5 + past) * (0.5 + past);
+    float3 half_ = 0.5 * (1.0 - low - high), before = low + half_, after = high + half_, from = near - low / before, to = near + high / after;
+    float v = 0.0;
+    for (uint i = 0; i < 8; i++)
+    {
+        bool3 other = bool3((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+        InTiles one = in_tiles(tree, select(other, to, from));
+        // nothing goes on past their end
+        if (one.none) return t;
+        float3 much = select(other, after, before);
+        v += much.x * much.y * much.z * one.v;
+    }
+    t.v = v;
+    return t;
+}
+
+// As `tiled`, for which way it faces. `own_`: whether the tiles say what the surface is there. At an edge between them and the shape that
+// stays as it was at the place itself.
+float tiled(Recipe* r, Step* s, float3 p, float v, bool asks, inout bool own_)
+{
+    solids += uint(s.cost);
+    float3 g = own(s, p) * s.b;
+    uint how = uint(s.d);
+    InTiles t = in_a_curve(r.data + uint(s.a), g);
+    if (t.none) return v;
+    if (s.e >= 0.0)
+    {
+        InTiles e = in_tiles(r.data + uint(s.e), g);
+        if (!e.none) t.v = how == ADD ? max(t.v, e.v) : min(t.v, e.v);
+    }
+    if (how > CUT) return within(how, how == BLEND ? v * (1.0 - t.weight) : v, t.v);
+    if (asks) own_ = how == ADD ? t.v < v : t.v > v;
+    return own_ ? t.v : v;
+}
+
 float changed(Recipe* r, Step* s, float3 p, float v)
 {
     uint kind = kind_of(s);
@@ -943,6 +1178,7 @@ float changed(Recipe* r, Step* s, float3 p, float v)
 public Value changed(Recipe* r, Step* s, float3 p, Value a)
 {
     uint kind = kind_of(s);
+    if (THERE_ARE_PIECES && kind == TILES) return tiled(r, s, p, a);
     if (kind == SHELL) return sure(abs(a.v) - s.a, 0.0, a.grows, a.jump, max(a.after, 0.0) - s.a);
     if (kind == OFFSET) return sure(a.v - s.a, 0.0, a.grows, a.jump, a.after - s.a);
     solids += uint(s.cost);
@@ -1105,7 +1341,8 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
         else if (kind < MIRROR)
         {
             if (asks) second = now < 0.0;
-            now = kind == SHELL ? (second ? -now : now) - s.a : changed(r, s, p, now);
+            if (THERE_ARE_PIECES && kind == TILES) now = tiled(r, s, p, now, asks, second);
+            else now = kind == SHELL ? (second ? -now : now) - s.a : changed(r, s, p, now);
         }
         else if (kind != BACK)
         {

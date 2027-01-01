@@ -45,7 +45,7 @@ fn the_picture_engine_shows_the_same() {
     let mut bent = Object::new("bent", Some("bent"));
     bent.set("location", [1.5, -1.5, 1.5].into());
     both.set_object("bent", bent);
-    // and one that it has no steps for comes as the mesh that the view has
+    // distances in tiles, and a smooth surface
     both.set_node("block", shape("field_box", r#"{"size": [1, 1, 1]}"#));
     both.set_node(
         "rounded",
@@ -72,7 +72,7 @@ fn the_picture_engine_shows_the_same() {
         let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         let marched = subject.forms.iter().filter(|f| marched(f)).count();
-        let (forms, of_steps) = if name == "faces" { (4, 2) } else { (1, 0) };
+        let (forms, of_steps) = if name == "faces" { (4, 3) } else { (1, 0) };
         assert_eq!((subject.forms.len(), marched), (forms, of_steps), "{name}");
         for (distance, flat) in [(9.0, false), (1.0, false), (9.0, true)] {
             let camera = Camera {
