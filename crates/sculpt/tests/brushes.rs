@@ -274,6 +274,7 @@ fn grab_leaves_the_other_lip_alone() {
 fn grab_takes_thin_parts_whole_and_old_strokes_as_they_were() {
     let bend = Bend { size: 0.0, flat: false };
     let sheet = shape(ShapeKind::Pulled(Pulled {
+        along: 2,
         at: [0.0; 3],
         degrees: [0.0, 45.0, 0.0],
         off: [0.0; 3],
