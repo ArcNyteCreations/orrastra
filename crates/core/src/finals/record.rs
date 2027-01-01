@@ -28,6 +28,10 @@ const MADE: &str = "made.txt";
 const GOING: &str = "going";
 /// How the files of pictures that wait begin.
 const WAITS: &str = "waits-";
+/// There from when a window starts that process until it holds its turn.
+const STARTING: &str = "starting";
+/// After so long it is not coming any more.
+const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
 /// Where a picture is taken from without a camera in the scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -517,6 +521,24 @@ impl Finals {
             .ok()
             .and_then(|t| t.trim().parse::<u128>().ok());
         at.is_some_and(|at| millis().abs_diff(at) < within.as_millis())
+    }
+
+    /// Said before the process is started: on a slow PC it takes a while until it holds its turn, and a window that opens
+    /// meanwhile must not take its renders for broken off.
+    pub fn starts(&self) -> Result<()> {
+        fs::create_dir_all(&self.0)?;
+        Ok(fs::write(self.0.join(STARTING), millis().to_string())?)
+    }
+
+    /// The process holds its turn.
+    pub fn has_started(&self) {
+        let _ = fs::remove_file(self.0.join(STARTING)); // it may have been gone
+    }
+
+    pub fn is_starting(&self) -> bool {
+        let at = fs::read_to_string(self.0.join(STARTING)).ok();
+        let at = at.and_then(|t| t.trim().parse::<u128>().ok());
+        at.is_some_and(|at| millis().abs_diff(at) < STARTS_WITHIN.as_millis())
     }
 
     /// Takes the turn of going through all finals. None while another process has it.

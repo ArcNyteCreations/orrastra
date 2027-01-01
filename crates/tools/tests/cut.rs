@@ -4,10 +4,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Ask, Camera, Desk, Pointer, State, change, command};
+use orrastra_core::{Ask, Camera, Desk, Pointer, State, Target, change, command};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, V3, Value};
-use orrastra_tools::{Drag, End, Hold, Input, Told, as_in_boxcutter, tool};
+use orrastra_tools::{Drag, End, Hold, Input, Landing, Told, as_in_boxcutter, tool};
 
 /// Waits until the desk has done all it was asked.
 fn done(desk: &Desk) -> Arc<State> {
@@ -113,6 +113,53 @@ impl Hand {
             "{name}: {is:?}, not {want:?}"
         );
     }
+}
+
+/// A small circle is within the reach of what the press landed on: that is no size 0.
+#[test]
+fn a_small_circle_keeps_its_size_while_it_snaps() {
+    let (node, object) = ("a".into(), "b".into());
+    let mut hold = hold(&node, &object);
+    (hold.snapping.on, hold.snapping.moves) = (true, true);
+    let drag = Drag::new(
+        tool("cut_circle").unwrap(),
+        hold,
+        &Map::default(),
+        1,
+        &camera(),
+        seen(ON),
+    );
+    let mut circle = Hand {
+        drag,
+        asked: None,
+        camera: camera(),
+    };
+    let back = Landing {
+        at: ON,
+        out: None,
+        target: Target::Point,
+        says: None,
+        along: None,
+        object: None,
+        tip: None,
+        beside: None,
+    };
+    circle.does(Input::Snap(Some(back)));
+    // less than one round step: it keeps what was drawn
+    circle.to([0.04, 0.0, 0.0]);
+    assert!(circle.numbers("size")[0] > 0.02, "{:?}", circle.numbers("size"));
+    let back = Landing {
+        at: ON,
+        out: None,
+        target: Target::Point,
+        says: None,
+        along: None,
+        object: None,
+        tip: None,
+        beside: None,
+    };
+    circle.does(Input::Snap(Some(back)));
+    assert!(circle.numbers("size")[0] > 0.02, "{:?}", circle.numbers("size"));
 }
 
 #[test]
@@ -242,6 +289,39 @@ fn a_cut_is_where_the_hand_drew_it() {
         .zip([0.0, 1.0, 0.0, 1.0])
         .all(|(a, b)| (a - b).abs() < 0.03);
     assert!(near, "{found:?}");
+
+    // a line has two ends, and begins as thin as a panel line; its own first point makes it go round
+    let mut path = hand("cut_path", &Map::default());
+    path.to([0.5, 0.0, 0.0]);
+    same(&points(&path), &[[0.0, 0.0], [0.5, 0.0]]);
+    path.has("band", &[0.004]);
+    path.does(Input::Next);
+    path.key("L");
+    path.to([0.5, 0.4, 0.0]);
+    path.does(Input::Next);
+    let mut round = path.drag.clone();
+    assert!(
+        path.does(Input::Next).end.is_some(),
+        "it is as deep as it says, not as the hand goes on"
+    );
+    same(&points(&path), &[[0.0, 0.0], [0.5, 0.0], [0.5, 0.4]]);
+    path.has("depth", &[0.002]);
+    assert_eq!(
+        path.asked.as_ref().unwrap().args.0.text("profile").map(|p| &**p),
+        Some("v")
+    );
+    round.take(Input::Pointer(seen([ON[0], ON[1], ON[2]])), &camera());
+    let told = round.take(Input::Next, &camera());
+    let asked = told.ask.expect("it goes round").args.0.text("points").unwrap().clone();
+    let all = Value::read(&asked).unwrap().outline().unwrap();
+    assert!(all[0].len() == 4 && all[0][0].at == all[0][3].at, "{asked}");
+    // a slot has two clicks, and is as wide and as deep as the last one
+    let mut slot = hand("cut_slot", &Map::default());
+    slot.to([0.4, 0.0, 0.0]);
+    assert!(slot.does(Input::Next).end.is_some());
+    same(&points(&slot), &[[0.0, 0.0], [0.4, 0.0]]);
+    slot.has("band", &[0.01]);
+    slot.has("depth", &[0.01]);
 
     // in one go: a square drawn with a hand that is not quite straight becomes four sides
     let mut free = hand("cut_lasso", &kept);
@@ -425,7 +505,15 @@ fn every_key_does_one_thing() {
         "cut_line",
         "cut_lasso",
         "cut_side",
+        "cut_path",
+        "cut_slot",
         "cut_again",
+        "cut_hole",
+        "cut_screw",
+        "cut_rivet",
+        "cut_vent",
+        "cut_panel",
+        "cut_handle",
     ] {
         let ours = tool(id).unwrap();
         for tool in [ours.clone(), as_in_boxcutter(&ours).into()] {
@@ -438,4 +526,30 @@ fn every_key_does_one_thing() {
             assert_eq!(keys.len(), all, "{id}: {keys:?}");
         }
     }
+}
+
+#[test]
+fn a_screw_is_one_click_and_the_wheel_changes_its_size() {
+    let mut screw = begin("cut_screw", &"n".into(), &"o".into(), 1, &Map::default());
+    assert!(screw.drag.is_last());
+    let asked = |hand: &Hand, name: &str| {
+        let args = &hand.asked.as_ref().unwrap().args.0;
+        args.get(name).and_then(Value::text).unwrap_or_default().to_owned()
+    };
+    screw.does(Input::Wheel(1.0));
+    assert_eq!([asked(&screw, "what"), asked(&screw, "size")], ["screw", "M8"]);
+    screw.does(Input::Wheel(-100.0));
+    assert_eq!(asked(&screw, "size"), "M1.6");
+    screw.key("H");
+    assert_eq!(asked(&screw, "head"), "hex");
+    let told = screw.does(Input::Next);
+    let Some(End::Kept(kept)) = told.end else {
+        panic!("one click is all")
+    };
+    // the next one is like it, and a hole is not
+    assert_eq!(kept.text("size").map(|s| &**s), Some("M1.6"));
+    assert_ne!(
+        tool("cut_screw").unwrap().kept_as(),
+        tool("cut_hole").unwrap().kept_as()
+    );
 }

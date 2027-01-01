@@ -6,6 +6,7 @@ mod names;
 mod record;
 mod video;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -665,6 +666,9 @@ impl Manager {
     fn look(&mut self) {
         let ids = self.finals.ids();
         let going = !ids.is_empty() && self.finals.is_going();
+        // another window started the process, and it is not there yet: nothing of it is broken off
+        let coming = !going && self.finals.is_starting();
+        let mut undecided = HashSet::new();
         let before = self.desk.finals();
         let mut all = vec![];
         for id in &ids {
@@ -674,7 +678,11 @@ impl Manager {
             };
             let wanted = self.finals.wanted(id);
             let mut now = self.finals.progress(id).unwrap_or_default();
-            if !going && !now.stage.is_over() {
+            let on_its_way = coming && !self.begun.contains(id);
+            if on_its_way && self.old.contains(id) {
+                undecided.insert(id.clone());
+            }
+            if !going && !on_its_way && !now.stage.is_over() {
                 if self.old.contains(id) && !wanted.stop {
                     // the process would take it along with the next one that is asked for
                     let _ = self.finals.want(
@@ -707,7 +715,7 @@ impl Manager {
             self.desk.wake();
         }
         self.looked = true;
-        self.old.clear();
+        self.old.retain(|id| undecided.contains(id));
     }
 
     /// Starts the process that goes through them, when there is something for it.
@@ -722,6 +730,9 @@ impl Manager {
             return;
         }
         self.share = None;
+        if self.begun.is_empty() && self.finals.is_starting() {
+            return; // another window's is on its way
+        }
         if !all.iter().any(|f| f.now.stage == Stage::Waits) {
             return;
         }
@@ -857,8 +868,10 @@ fn start(finals: &Finals) -> Result<()> {
     let program: PathBuf = std::env::current_exe().context("Orrastra can't find itself")?;
     let mut command = Command::new(program);
     command.arg(RENDER).arg(finals.folder());
+    finals.starts()?;
     let mut child = apart(&mut command)
         .spawn()
+        .inspect_err(|_| finals.has_started())
         .context("The process that renders can't start")?;
     std::thread::spawn(move || child.wait()); // on Linux what nobody waits for stays in the list of processes
     Ok(())

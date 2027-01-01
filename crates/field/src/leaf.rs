@@ -7,9 +7,9 @@ use crate::bevel::{self, Bevel, Row};
 use crate::cage::Cage;
 use crate::nurbs::Smooth;
 use crate::outline::{self, LinePoint, after, before, drawn, from_side};
-use crate::shape::{Bend, Contour, Ends, Lean, Pattern, Pulled};
+use crate::shape::{Bend, Contour, Ends, Lean, Pattern, Pulled, Thread};
 use crate::solid::{both, regular};
-use crate::sweep::Swept;
+use crate::sweep::{Swept, beside};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 type P3 = [f64; 3];
@@ -26,6 +26,7 @@ pub(crate) enum Leaf {
     Torus([f64; 2]),
     HalfSpace(P3, f64),
     Revolved(Vec<LinePoint>),
+    Thread(Thread),
     Sweep(Swept),
     Surface(Smooth),
     Cage(Arc<Cage>),
@@ -177,6 +178,7 @@ impl Leaf {
             Leaf::Pulled(pulled) => pulled.side_at(p),
             Leaf::Cone([_, _, tall]) if p[2].abs() - tall > self.side(WALL, p) => end(p[2]),
             Leaf::Cone(_) => WALL,
+            Leaf::Thread(t) if p[2].abs() - t.tall > self.side(WALL, p) => end(p[2]),
             Leaf::Revolved(points) => WALL + nearest([out, p[2]], points) as u32,
             Leaf::Cage(cage) => cage.side_at(p),
             _ => WALL,
@@ -191,7 +193,7 @@ impl Leaf {
         let mut all = match self {
             Leaf::Cage(cage) => return cage.sides(p, d),
             Leaf::Pulled(o) => o.sides(p, d),
-            Leaf::Cone(_) => vec![LOW, HIGH, WALL],
+            Leaf::Cone(_) | Leaf::Thread(_) => vec![LOW, HIGH, WALL],
             Leaf::Revolved(points) => (0..points.len() as u32)
                 .filter(|i| from_side([p[0].hypot(p[1]), p[2]], points, *i as usize)[0] <= d)
                 .map(|i| WALL + i)
@@ -209,6 +211,8 @@ impl Leaf {
             Leaf::Cage(cage) => cage.side(side, p),
             Leaf::Pulled(o) => o.side(side, p),
             Leaf::Cone([.., tall]) if side < WALL => far_end(side, p, *tall),
+            Leaf::Thread(t) if side < WALL => far_end(side, p, t.tall),
+            Leaf::Thread(t) => ridges(t, out, p),
             Leaf::Cone([low, high, tall]) => {
                 let long = (2.0 * tall).hypot(low - high);
                 (out - 0.5 * (low + high) + 0.5 * (low - high) * p[2] / tall) * 2.0 * tall / long
@@ -255,7 +259,7 @@ impl Leaf {
         let all = match self {
             Leaf::Cage(cage) => return cage.named(name).into_iter().map(|side| vec![side]).collect(),
             Leaf::Pulled(o) => o.named(name),
-            Leaf::Cone(_) => match name {
+            Leaf::Cone(_) | Leaf::Thread(_) => match name {
                 "-z" => vec![LOW],
                 "+z" => vec![HIGH],
                 "wall" => vec![WALL],
@@ -411,6 +415,7 @@ impl Leaf {
             Leaf::Pulled(o) => o.middle(side),
             Leaf::Cage(cage) => cage.middle(side),
             Leaf::Cone([.., tall]) if side < WALL => Some(end(*tall)),
+            Leaf::Thread(t) if side < WALL => Some(end(t.tall)),
             _ => None,
         }
     }
@@ -427,6 +432,8 @@ impl Leaf {
                     1.0
                 }
             }
+            // beyond the rim of an end it goes by the farther of the two
+            Leaf::Thread(t) => std::f64::consts::FRAC_1_SQRT_2 / t.steep(),
             _ => 1.0,
         }
     }
@@ -450,6 +457,7 @@ impl Leaf {
         let one = match self {
             Leaf::Pulled(p) => p.bounds(),
             Leaf::Cone([a, b, h]) => even([a.max(*b), a.max(*b), *h]),
+            Leaf::Thread(t) => even([t.radius, t.radius, t.tall]),
             Leaf::Torus([ring, tube]) => even([ring + tube, ring + tube, *tube]),
             Leaf::HalfSpace(n, offset) => {
                 return ENDLESS.map(|far| {
@@ -497,6 +505,22 @@ impl Leaf {
         [one; 2]
     }
 
+    pub fn is_bevel(&self) -> bool {
+        matches!(self, Leaf::Edge(_) | Leaf::Rim { .. } | Leaf::Bevel(_))
+    }
+
+    /// Whether it is a bevel that may change something within `d` of a place.
+    pub fn is_bevel_near(&self, p: P3, d: f64) -> bool {
+        let [_, [low, high]] = self.bounds();
+        self.is_bevel()
+            && beside(p, low, high) <= d
+            && match self {
+                // its value is above the distance by less than the half of its size
+                Leaf::Bevel(bevel) => self.value(p) <= d + 0.5 * bevel.of.most(),
+                _ => true,
+            }
+    }
+
     pub fn value(&self, p: P3) -> f64 {
         let [x, y, z] = p;
         let out = || (x * x + y * y).sqrt();
@@ -514,6 +538,7 @@ impl Leaf {
                     .min(cb[0] * cb[0] + cb[1] * cb[1])
                     .sqrt()
             }
+            Leaf::Thread(t) => ridges(t, out(), p).max(z.abs() - t.tall),
             Leaf::Torus([ring, tube]) => {
                 let off = out() - ring;
                 (off * off + z * z).sqrt() - tube
@@ -559,6 +584,17 @@ fn taken([a, b]: [f64; 2], size: f64, flat: bool, outside: bool) -> f64 {
     } else {
         (-both(-a, -b, size, flat)).max(-a.min(b))
     }
+}
+
+/// How far a place is from the wall of a thread without ends. `out`: from its axis.
+fn ridges(t: &Thread, out: f64, [x, y, z]: P3) -> f64 {
+    let pitch = t.pitch.abs();
+    let turns = z / t.pitch - libm::atan2(y, x) / std::f64::consts::TAU;
+    // along the axis from the middle of the nearest ridge, less half of its top
+    let beside = pitch * ((turns - turns.round()).abs() - 1.0 / 16.0);
+    let over = out - t.radius;
+    let ridge = over.max(0.5 * over + 0.75f64.sqrt() * beside);
+    ridge.min(out - t.core()) / t.steep()
 }
 
 fn lattice(pattern: Pattern, cell: f64, p: P3) -> f64 {
