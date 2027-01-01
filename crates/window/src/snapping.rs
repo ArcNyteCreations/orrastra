@@ -485,21 +485,10 @@ impl Inside {
                     .desk
                     .note("Click a face, an edge or a point: the work plane lies there then");
             }
-            // on nothing: on the work plane, and where that is not ahead as deep as it was
-            None => {
-                let (zero, degrees) = scene.plane().unwrap_or_default();
-                let out = turned(degrees).map(|row| row[2]);
-                let [from, along] = camera.ray(at);
-                let far = dot(minus(zero, from), out) / dot(along, out);
-                let seen = far > 0.0 && far < 1e3 * camera.distance;
-                let there = match seen {
-                    true => std::array::from_fn(|i| from[i] + along[i] * far),
-                    false => camera.point(at, camera.place(was.0)[2].max(Camera::NEAR)),
-                };
-                // no more digits than the view can show
-                let step = camera.least_step(there);
-                (there.map(|x| orrastra_core::round_to(x, step)), degrees)
-            }
+            None => (
+                on_nothing(scene, &camera, at, was.0),
+                scene.plane().unwrap_or_default().1,
+            ),
         };
         let args = [("location", location.map(neat)), ("rotation", rotation)];
         self.desk.ask(Ask {
@@ -617,6 +606,23 @@ impl Inside {
         };
         Some([format!("{what}   {on}").trim_end().to_owned(), keys.into()])
     }
+}
+
+/// Where a click on nothing lands: on the work plane, and where that is not ahead as deep as `was`.
+pub(crate) fn on_nothing(scene: &Scene, camera: &Camera, at: [f64; 2], was: V3) -> V3 {
+    let (zero, degrees) = scene.plane().unwrap_or_default();
+    let out = turned(degrees).map(|row| row[2]);
+    let [from, along] = camera.ray(at);
+    let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let far = dot(minus(zero, from), out) / dot(along, out);
+    let seen = far > 0.0 && far < 1e3 * camera.distance;
+    let there = match seen {
+        true => std::array::from_fn(|i| from[i] + along[i] * far),
+        false => camera.point(at, camera.place(was)[2].max(Camera::NEAR)),
+    };
+    // no more digits than the view can show
+    let step = camera.least_step(there);
+    there.map(|x| orrastra_core::round_to(x, step))
 }
 
 /// The axes of a place that lies on something, by columns: Z out of it, X along its edge or side. None in the air.

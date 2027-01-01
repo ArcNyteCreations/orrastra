@@ -832,12 +832,14 @@ fn geometry_to_origin(edit: &mut Edit, args: &Args) -> Result<()> {
         let users: Vec<Name> = edit.state.scene.objects_of(&node).cloned().collect();
         also += users.iter().filter(|u| !all.contains(u)).count();
         let out = carries(edit, &node)?;
-        let (new, _) = put_shape(edit, &node, &out, &Matrix::moved(less(origin, middle)), &label)?;
+        let way = Matrix::moved(less(origin, middle));
+        let (new, _) = put_shape(edit, &node, &out, &way, &label)?;
         done.insert(new.clone());
         for user in users {
             let mut one = edit.object(&user)?;
             one.set("node", Value::Text(new.clone()));
             edit.put_object(&user, one);
+            crate::rulers::go_over(edit, &user, &user, &way);
         }
     }
     if also > 0 {
@@ -905,6 +907,7 @@ fn apply(edit: &mut Edit, id: &Name, [location, rotation, scale]: [bool; 3], eve
         let out = carries(edit, &node)?;
         let (node, _) = put_shape(edit, &node, &out, &way, &label)?;
         object.set("node", Value::Text(node));
+        crate::rulers::go_over(edit, id, id, &way);
     }
     if location {
         let whole = to.frame().of(&to.from_shape());
@@ -998,6 +1001,7 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
     let Some((rotation, scale, slant)) = whole.apart() else {
         return Ok(false);
     };
+    let signed = scale;
     // the solid looks the same from both sides, but where its middle lies from its axes does not
     let off = three("off");
     let off: V3 = std::array::from_fn(|i| neat(off[i] * scale[i]));
@@ -1023,5 +1027,6 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
     }
     edit.set(node, "rotation", degrees(&rotation, was).into())?;
     edit.set(node, "center", way.point(three("center")).map(neat).into())?;
+    crate::rulers::resized(edit, node, signed);
     Ok(true)
 }

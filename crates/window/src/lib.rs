@@ -19,6 +19,7 @@ mod list;
 mod many;
 mod many_marks;
 mod material;
+mod measuring;
 mod memory;
 mod messages;
 mod mirror;
@@ -231,6 +232,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
+    measuring: measuring::Measuring,
     cutter: cutting::Cutter,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
@@ -575,6 +577,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
+                measuring: measuring::Measuring::default(),
                 cutter: Default::default(),
                 gizmo: gizmo::Gizmo::default(),
                 added: BTreeMap::new(),

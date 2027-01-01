@@ -6,6 +6,7 @@
 //! is found that way counts only if there is surface on each of them right beside it.
 
 mod net;
+mod sizes;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, S
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint};
+pub use sizes::Bearing;
 
 type P3 = [f64; 3];
 type P2 = [f64; 2];
