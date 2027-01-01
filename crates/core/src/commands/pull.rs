@@ -12,6 +12,7 @@ use orrastra_scene::{
 };
 
 use super::extrude::{EXTRUDE, pulled};
+use super::move_faces::{self, MOVE};
 use super::settings::free;
 use super::{Args, Command, Run, expressions::is_said, places, plain, three};
 use crate::Edit;
@@ -421,7 +422,7 @@ impl<'a> Solid<'a> {
         if let Some(outer) = side.strip_suffix(INSIDE) {
             return Ok(self.faces(outer)?.map(|x| -x));
         }
-        if *self.node.kind == *EXTRUDE {
+        if [EXTRUDE, MOVE].contains(&&*self.node.kind) {
             return Ok(self.out.unwrap_or([0.0, 0.0, 1.0]));
         }
         if let Some((axis, sign)) = along(side).filter(|_| !self.is_drawn(side)) {
@@ -582,8 +583,11 @@ impl<'a> Solid<'a> {
             let side = side.to_string();
             let far = |solid: &Solid| Ok::<f64, anyhow::Error>(dot(solid.faces(&side)?, goes));
             match (&*kind, along(&side)) {
-                (EXTRUDE, _) => {
-                    let found = self.out.and_then(|out| pulled(self.node.all(), &side, goes, out));
+                (EXTRUDE | MOVE, _) => {
+                    let found = self.out.and_then(|out| match &*kind {
+                        MOVE => move_faces::pulled(goes, out),
+                        _ => pulled(self.node.all(), &side, goes, out),
+                    });
                     let (name, by) = found.ok_or_else(|| {
                         anyhow!(
                             "This part of {} has no number of its own. Pull one of its faces",

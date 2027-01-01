@@ -176,8 +176,7 @@ impl Tilted<'_> {
         let size = wide(&rims.all[0]);
         let none = 1e-9 * size;
         let (high, low) = (self.reaches(1.0, size), self.reaches(-1.0, size));
-        // the face is called by the first of these two in every case
-        let air = self.under(plane, rims, -1.0, 0.0);
+        // the new face is called by this, which is the first solid of the step
         let solid = self.under(plane, rims, 1.0, 0.0);
         let (mut cuts, mut fills) = (vec![], vec![]);
         if low < -none {
@@ -188,7 +187,10 @@ impl Tilted<'_> {
             } * size;
             let grows = |side: &RimSide| self.grows(side, low, size);
             let bodies = self.one(&grows).pushed(-low + over);
-            let air = self.both(Operation::Subtract, air.clone(), vec![solid.clone()]);
+            // all that there is comes first, and then the solid is taken out of it, so the face has its name here too
+            let air = self.under(plane, rims, -1.0, size);
+            let all = self.both(Operation::Union, solid.clone(), vec![air]);
+            let air = self.both(Operation::Subtract, all, vec![solid.clone()]);
             let mut ends = vec![air];
             ends.extend(self.walls(false, OFF * size));
             cuts.extend(bodies.into_iter().map(|one| self.cut(&ends, one)));
@@ -196,8 +198,6 @@ impl Tilted<'_> {
         if high > none {
             let grows = |side: &RimSide| self.grows(side, high, size);
             let bodies = self.one(&grows).pulled(high + OFF * size);
-            let thin = self.both(Operation::Intersect, air, vec![solid.clone()]);
-            let solid = self.both(Operation::Union, thin, vec![solid]);
             let mut ends = vec![solid];
             ends.extend(self.walls(true, 0.0));
             fills.extend(bodies.into_iter().map(|one| self.cut(&ends, one)));

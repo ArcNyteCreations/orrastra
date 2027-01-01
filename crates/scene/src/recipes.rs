@@ -144,7 +144,12 @@ pub(crate) trait Recipes {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         // faces that go in leave less
-        if kind == "extrude_faces" && self.number(node, "distance") <= 0.0 {
+        let tilts = |id| self.number(node, id) != 0.0;
+        if kind == "extrude_faces" && self.number(node, "distance") <= 0.0
+            || kind == "move_faces"
+                && self.number(node, "distance") <= 0.0
+                && !["tilt_x", "tilt_y"].into_iter().any(tilts)
+        {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         // it rounds edges, and leaves the faces where they are

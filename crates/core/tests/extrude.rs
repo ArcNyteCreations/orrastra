@@ -186,3 +186,53 @@ fn it_stays_when_the_part_goes_into_an_asset() {
         }
     }
 }
+
+/// Offset and tilt: lengths and angles are of the world, also in a mirror, and the face that came of it can go on.
+#[test]
+fn faces_move_and_tilt_as_they_are() {
+    let here = |edit: &Edit| {
+        let [part] = &edit.state.parts[..] else {
+            panic!("one is picked")
+        };
+        let twin = Twin::new(&shape(edit));
+        let rims = twin.rims(&part.handle.of[0], part.rest, part.at).unwrap();
+        let out = rims.expect("it is where it says").at.axes[2];
+        let off: f64 = (0..3).map(|i| (out[i] - part.out.unwrap()[i]).abs()).sum();
+        assert!(off < 1e-9, "{out:?}, not {:?}", part.out);
+    };
+    let mut edit = cube([2.0; 3], &["+z"]);
+    go(&mut edit, "offset_faces", &[("distance", 0.5.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.75]);
+    here(&edit);
+    go(&mut edit, "pull", &[("distance", 0.1.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.8], "a pull changes the number of the step");
+    go(&mut edit, "pull", &[("distance", (-0.1).into())]).unwrap();
+    here(&edit);
+    go(&mut edit, "extrude", &[("distance", 0.1.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.8]);
+
+    for (scale, high) in [([2.0; 3], -1.0), ([2.0, -2.0, 2.0], 1.0)] {
+        for hinge in ["middle", "low"] {
+            let mut edit = cube(scale, &["+z"]);
+            let all = [("tilt_x", 20.0.into()), ("hinge", hinge.into())];
+            go(&mut edit, "tilt_faces", &all).unwrap();
+            here(&edit);
+            // about X the side of +Y goes up in the world, and that is -Y of a part that is mirrored along it
+            let solid = Gauge::new(&shape(&edit));
+            let (tan, mut probe) = (20f64.to_radians().tan(), solid.probe());
+            let low = if hinge == "low" { 0.5 } else { 0.0 };
+            for y in [-0.45, 0.1, 0.45] {
+                let top = probe.crossings([0.1, y, 3.0], [0.0, 0.0, -1.0], 9.0, 1e-9)[0];
+                let up = -high * tan * (y + low);
+                assert!(
+                    (3.0 - top - 0.5 - up).abs() < 1e-6,
+                    "{scale:?} {hinge} {y}: {}",
+                    2.5 - top
+                );
+            }
+        }
+    }
+    let mut edit = cube([1.0, 1.0, 4.0], &["+z"]);
+    let why = go(&mut edit, "tilt_faces", &[("tilt_x", 9.0.into())]).unwrap_err();
+    assert!(why.to_string().contains("Apply > Scale"), "{why}");
+}
