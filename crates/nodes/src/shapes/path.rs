@@ -22,7 +22,7 @@ fn lines(call: &Call) -> Result<[Vec<Vec<LinePoint>>; 2]> {
     );
     let read = Value::read(text).ok().and_then(|v| v.outline());
     let read = read.ok_or_else(|| anyhow!("The line is a list of points: [[x, y], ...]"))?;
-    let all: Vec<Vec<LinePoint>> = read
+    let mut all: Vec<Vec<LinePoint>> = read
         .iter()
         .map(|line| line.iter().map(|p| [p.at[0], p.at[1], p.bend]).collect())
         .collect();
@@ -30,7 +30,16 @@ fn lines(call: &Call) -> Result<[Vec<Vec<LinePoint>>; 2]> {
         all.iter().flatten().flatten().all(|x| x.is_finite()) && all.iter().all(|line| line.len() > 1),
         "The line is a list of points: [[x, y], ...]"
     );
-    let (middles, lines): (Vec<_>, Vec<_>) = all.into_iter().partition(|line| line.len() == 3 && line[0] == line[2]);
+    // the point that closes a line is the first one again, and no round side begins there
+    for line in &mut all {
+        let n = line.len();
+        if line[0][..2] == line[n - 1][..2] {
+            line[n - 1][2] = 0.0;
+        }
+    }
+    // straight there and back; two half circles are a round face
+    let is_middle = |line: &Vec<LinePoint>| line.len() == 3 && line[0] == line[2] && line[1][2] == 0.0;
+    let (middles, lines): (Vec<_>, Vec<_>) = all.into_iter().partition(is_middle);
     ensure!(
         !lines.is_empty(),
         "It has no line yet. Repeat along Edges and Fill a Face give it one"

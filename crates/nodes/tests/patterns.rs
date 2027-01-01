@@ -169,6 +169,18 @@ fn copies_follow_a_line_or_fill_an_area() {
     );
     let all = seen(&made(&[("hole", "cut", &hole), ("row", "pattern", &all)]).unwrap());
     assert!(all.len() > 20 && all.iter().all(|p| p[0] != 0), "{all:?}");
+
+    // a round face, as two half circles and as four quarters: the 13 that lie in it, and the first
+    let q = 2f64.sqrt() - 1.0;
+    let quarters = format!("[[-0.12, 0, {q}], [0, -0.12, {q}], [0.12, 0, {q}], [0, 0.12, {q}], [-0.12, 0, {q}]]");
+    for round in ["[[-0.12, 0, 1], [0.12, 0, 1], [-0.12, 0, 1]]", &quarters] {
+        let all = format!(
+            r#"{{"steps": [{{"step": "hole"}}], "center": [0, 0, 0.04], "layout": "area", "path": "{round}", "spacing": 0.05,
+                "row_spacing": 0.05}}"#
+        );
+        let all = seen(&made(&[HOLE, ("row", "pattern", &all)]).unwrap());
+        assert!(all.len() == 14 && all.contains(&[0, 4]), "{round}: {all:?}");
+    }
 }
 
 #[test]
