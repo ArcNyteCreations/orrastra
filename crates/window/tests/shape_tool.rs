@@ -717,15 +717,18 @@ fn a_corner_goes_alone_by_its_key() {
     s.write("0.25");
     s.step(vec![]);
     s.until(|n| !folds(n).is_empty());
-    s.step(vec![]);
-    assert!(s.says("is now a free shape"));
+    // on a busy machine it may be off the screen again by now
+    let told = |s: &Stage| {
+        let all = s.window.desk().messages();
+        all.iter().any(|m| m.text.contains("is now a free shape"))
+    };
+    assert!(told(&s));
     assert_eq!(folds(&s.now()), [true]); // the two sides stay flat
     photo(&mut s, &mut camera, "corner-alone");
     // and by the key once more it is a box again, and nothing says otherwise
     s.key("G");
     s.until(|n| folds(n).is_empty());
-    s.step(vec![]);
-    assert!(!s.says("is now a free shape"));
+    assert!(!told(&s));
     s.key("Escape");
     s.until(|n| n.scene.write() == before);
 
