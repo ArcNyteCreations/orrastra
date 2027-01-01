@@ -169,6 +169,64 @@ pub fn from_side(p: P2, points: &[LinePoint], i: usize) -> [f64; 2] {
     [far, right]
 }
 
+/// The sides of an outline in boxes, and these in larger ones, so that a place is held against the near ones only.
+pub struct NearSides<'a> {
+    points: &'a [LinePoint],
+    /// First a box for each side, then one for each few of the row before.
+    rows: Vec<Vec<[P2; 2]>>,
+}
+
+/// So many boxes lie in one of the next row.
+const IN_A_BOX: usize = 8;
+
+impl NearSides<'_> {
+    pub fn new(points: &[LinePoint]) -> NearSides<'_> {
+        let one = |i: usize| {
+            let ([a, b], bend) = side(points, i);
+            if is_lifted(bend) {
+                return [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+            }
+            // a round side goes no farther out than this, to any side of its ends
+            let more = 0.5 * bend.abs() * (b[0] - a[0]).hypot(b[1] - a[1]);
+            [
+                [0, 1].map(|k| a[k].min(b[k]) - more),
+                [0, 1].map(|k| a[k].max(b[k]) + more),
+            ]
+        };
+        let mut rows = vec![(0..points.len()).map(one).collect::<Vec<_>>()];
+        while let Some(last) = rows.last().filter(|row| row.len() > IN_A_BOX) {
+            let around = |some: &[[P2; 2]]| {
+                let end = |e: usize, k: usize, f: fn(f64, f64) -> f64| some.iter().map(|b| b[e][k]).reduce(f);
+                [
+                    [0, 1].map(|k| end(0, k, f64::min).unwrap_or(f64::INFINITY)),
+                    [0, 1].map(|k| end(1, k, f64::max).unwrap_or(f64::NEG_INFINITY)),
+                ]
+            };
+            rows.push(last.chunks(IN_A_BOX).map(around).collect());
+        }
+        NearSides { points, rows }
+    }
+
+    /// Whether a place is farther than this from every side.
+    pub fn all_beyond(&self, p: P2, far: f64) -> bool {
+        let top = self.rows.len() - 1;
+        (0..self.rows[top].len()).all(|i| self.is_beyond(p, far, top, i))
+    }
+
+    fn is_beyond(&self, p: P2, far: f64, row: usize, i: usize) -> bool {
+        let [low, high] = self.rows[row][i];
+        let [x, y] = [0, 1].map(|k| (low[k] - p[k]).max(p[k] - high[k]).max(0.0));
+        if x.hypot(y) > far {
+            return true;
+        }
+        if row == 0 {
+            return from_side(p, self.points, i)[0] > far;
+        }
+        let end = ((i + 1) * IN_A_BOX).min(self.rows[row - 1].len());
+        (i * IN_A_BOX..end).all(|k| self.is_beyond(p, far, row - 1, k))
+    }
+}
+
 /// Of a round side: the middle of its circle, and its radius.
 pub fn circle([a, b]: [P2; 2], bend: f64) -> Option<(P2, f64)> {
     if bend == 0.0 || is_lifted(bend) {

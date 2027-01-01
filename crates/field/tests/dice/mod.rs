@@ -43,6 +43,17 @@ impl Dice {
             [0.3, b, 0.0],
             [-0.5, 0.3, 0.3],
         ];
+        // the card finds the near sides of many by a grid
+        let line = match a > 0.5 {
+            true => (0..20)
+                .map(|i| {
+                    let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 20.0).sin_cos();
+                    let far = if i % 2 == 0 { a } else { 0.5 * (a + b) };
+                    [far * cos, far * sin, if i % 5 == 0 { 0.2 } else { 0.0 }]
+                })
+                .collect(),
+            false => line,
+        };
         let rate = self.roll(-1.0, 1.0);
         let ends = [0; 2].map(|_| match self.of(2) {
             0 => [0.0; 2],

@@ -613,7 +613,7 @@ fn a_mark_is_a_line_and_takes_nothing_out() {
 }
 
 /// Laid around a round wall a cut is as wide on it as it was drawn and as deep everywhere, in a hole as on a bar, however the outline is
-/// turned. By hand its middle lies beside the spot where the plane touches the wall: it goes as far around from there.
+/// turned. By hand its middle lies beside the spot where the plane touches the wall: it goes as far around from there, past the back too.
 #[test]
 fn an_outline_is_laid_around_a_round_wall() {
     let bar = ("plate", "field_cylinder", with(r#"{"radius": 0.05, "height": 0.4}"#));
@@ -625,7 +625,14 @@ fn an_outline_is_laid_around_a_round_wall() {
         let turned = if out > 0.0 { 90 } else { -90 };
         // the outline is 10 cm wide round the wall and 4 cm along it, whichever way it was turned
         for (turn, size) in [(0, "[0.04, 0.1]"), (90, "[0.1, 0.04]")] {
-            for (mode, aside) in [("cut", 0.0), ("add", 0.0), ("cut", 0.03), ("add", -0.05)] {
+            for (mode, aside) in [
+                ("cut", 0.0),
+                ("add", 0.0),
+                ("cut", 0.03),
+                ("add", -0.05),
+                ("cut", 0.14),
+                ("add", 0.2),
+            ] {
                 let shape = cut(
                     &before,
                     &format!(
@@ -650,5 +657,27 @@ fn an_outline_is_laid_around_a_round_wall() {
                 holds(&shape, &[(at(0.051, by, 0.0), !is), (at(0.0, by, 0.021), !is)]);
             }
         }
+    }
+}
+
+/// What comes out of a file may have thousands of round sides. It is made in no time, also with round corners and a round floor.
+#[test]
+fn an_outline_with_many_points_is_quick() {
+    let turn = |k: usize| std::f64::consts::TAU * k as f64 / 2000.0;
+    let at = |k: usize| {
+        let (sin, cos) = turn(k).sin_cos();
+        let far = 0.03 * (1.0 + 0.002 * (0.7 * k as f64).sin());
+        format!("[{}, {}, 0.05]", far * cos, far * sin)
+    };
+    let points = (0..2000).map(at).collect::<Vec<_>>().join(", ");
+    for edges in ["", r#", "floor": 0.002"#] {
+        let began = std::time::Instant::now();
+        let made = cut(
+            &[],
+            &format!(r#"{{"shape": "drawn", "depth": 0.02, "points": "[{points}]"{edges}}}"#),
+        );
+        let took = began.elapsed();
+        assert!(took.as_secs_f64() < 5.0, "{took:?}");
+        holds(&made, &[([0.1, 0.0, 0.021], false), ([0.1, 0.0, 0.019], true)]);
     }
 }

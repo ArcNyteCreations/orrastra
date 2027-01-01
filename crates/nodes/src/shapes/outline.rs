@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use orrastra_field::outline::{
-    self as line, LIFTED, LinePoint, after, before, from_side, is_inside, is_lifted, moved, side, sides, straight_line,
+    self as line, LIFTED, LinePoint, NearSides, after, before, is_inside, is_lifted, moved, side, sides, straight_line,
     ways,
 };
 use orrastra_field::{Bend, Contour, Ends, Pulled, ShapeKind, Spot};
@@ -317,24 +317,22 @@ pub(super) fn corner_limit(points: &[LinePoint], round: bool) -> f64 {
         }
     }
     let most = if most.is_finite() { 0.999 * most } else { 0.0 };
-    if !round || fits(points, most) {
+    let near = NearSides::new(points);
+    let fits = |r: f64| fits(points, &near, r);
+    if !round || fits(most) {
         return most;
     }
     // a thin neck: no rounder than half of it, or the outline would turn inside out there
     let (mut low, mut high) = (0.0, most);
     for _ in 0..30 {
         let middle = 0.5 * (low + high);
-        if fits(points, middle) {
-            low = middle
-        } else {
-            high = middle
-        }
+        if fits(middle) { low = middle } else { high = middle }
     }
     0.98 * low
 }
 
 /// Whether the outline moved in by `r` is still that far from every side of the first.
-fn fits(points: &[LinePoint], r: f64) -> bool {
+fn fits(points: &[LinePoint], near: &NearSides, r: f64) -> bool {
     let inner = moved(points, r);
     sides(points).all(|i| {
         let ((was, bend), (now, bent)) = (side(points, i), side(&inner, i));
@@ -346,7 +344,7 @@ fn fits(points: &[LinePoint], r: f64) -> bool {
         same_way
             && [0.0, 0.25, 0.5, 0.75].iter().all(|s| {
                 let [q, _] = line::along(now, bent, *s);
-                sides(points).all(|k| from_side(q, points, k)[0] > 0.999 * r)
+                near.all_beyond(q, 0.999 * r)
             })
     })
 }

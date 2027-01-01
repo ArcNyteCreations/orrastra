@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use orrastra_field::outline::{in_pieces, moved, straight_line};
 use orrastra_field::{
     Bend, Change, Contour, Deform, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stand,
@@ -56,7 +56,9 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     let mut below = (mode == "add").then(|| under(&of, &solid, over)).flatten();
     let mut round = now
         .filter(|_| call.on("wrap"))
-        .and_then(|now| wall_round(&of, now, there));
+        .map(|now| wall_round(&of, &solid, now, there))
+        .transpose()?
+        .flatten();
     let mut reach = reach(call, &of, &solid, over, now.filter(|_| round.is_none()), below)?;
     if let Some(wall) = &round {
         // toward the middle it can go nearly as far as that
@@ -147,36 +149,59 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
 
 /// A round wall that an outline is laid around.
 struct WallRound {
-    /// On the wall at the place of the cut: X goes round, Z out of it.
+    /// On the wall at the middle of the outline: X goes round, Z out of it.
     at: Spot,
+    /// These axes before they were turned around the wall: where the plane the outline was drawn on touches it.
+    flat: [P3; 3],
     /// Below 0 when its middle line lies out of the wall, as in a hole.
     radius: f64,
-    /// How far around the wall from there the place of the cut is. It lies beside the wall on the plane it was drawn on.
+    /// How far around the wall from there the place of the cut is.
     far: f64,
 }
 
-fn wall_round(of: &Arc<Shape>, face: &Stand, there: Spot) -> Option<WallRound> {
-    let (round, radius) = goes_round(of, face)?;
+fn wall_round(of: &Arc<Shape>, solid: &Outlined, face: &Stand, there: Spot) -> Result<Option<WallRound>> {
+    let Some((round, radius)) = goes_round(of, face) else {
+        return Ok(None);
+    };
     let axis = cross(face.out, round);
     // the plane of the cut touches the wall where that faces the same way
     let out = there.axes[2];
     let out = sub(out, scale(axis, dot(out, axis)));
     if long(out) < 1e-3 {
-        return None;
+        return Ok(None);
     }
     let out = unit(out);
     let round = cross(axis, out);
-    let middle = sub(face.at, scale(face.out, radius));
-    let far = dot(sub(there.at, middle), round);
-    Some(WallRound {
+    let [u, v] = [0, 1].map(|k| dot(there.axes[k], round));
+    let (sin, cos) = libm::sincos(solid.of.turn);
+    let ends = solid
+        .points
+        .iter()
+        .map(|[x, y]| (x * cos - y * sin) * u + (x * sin + y * cos) * v);
+    let [low, high] = ends.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+    ensure!(
+        high - low <= std::f64::consts::TAU * radius.abs() * (1.0 + 1e-6),
+        "This outline is wider than the wall is around. Make it smaller, or turn Wrap off"
+    );
+    // The plane the outline was drawn on leaves the wall, and its middle may lie beside it. It goes as far around as it lay beside the
+    // place where the plane touches, and is bent from there on to both sides, half the way around at most.
+    let to = sub(there.at, sub(face.at, scale(face.out, radius)));
+    let beside = solid.aside[0] * u + solid.aside[1] * v + 0.5 * (low + high);
+    let far = dot(to, round) + beside;
+    let (sin, cos) = libm::sincos(far / radius);
+    let turned = add(scale(out, cos), scale(round, sin));
+    let (up, along) = (dot(to, out), scale(axis, dot(to, axis)));
+    let middle = add(sub(face.at, scale(face.out, radius)), along);
+    Ok(Some(WallRound {
         at: Spot {
-            at: sub(there.at, scale(round, far)),
+            at: add(middle, scale(turned, up)),
             size: 1.0,
-            axes: [round, axis, out],
+            axes: [cross(axis, turned), axis, turned],
         },
+        flat: [round, axis, out],
         radius,
-        far,
-    })
+        far: -beside,
+    }))
 }
 
 /// How far the walls move with each meter away from the face: in above 0, out below it.
@@ -374,13 +399,14 @@ fn pulled(
         ..solid.of.clone()
     };
     let solid = shape(call, ShapeKind::Pulled(of));
-    let Some(WallRound { at, radius, far }) = round else {
+    let Some(WallRound { at, flat, radius, far }) = round else {
         return Some(shape(call, ShapeKind::Placed(there, solid)));
     };
     let turned = Spot {
         at: [*far, 0.0, 0.0],
         size: 1.0,
-        axes: there.axes.map(|axis| std::array::from_fn(|k| dot(axis, at.axes[k]))),
+        // as it lay on the plane, where that touched the wall
+        axes: there.axes.map(|axis| flat.map(|way| dot(axis, way))),
     };
     let bend = Change::Deform(Deform::Bend {
         axis: 0,
@@ -575,7 +601,10 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
         return Ok(None);
     }
     let mut whole = joined(lines.clone());
+    let is_round = corner > 0.0 || call.number("floor") > 0.0;
     let mut most = match contour {
+        // nobody asks for it then, and with many points it takes a while
+        _ if !is_round => f64::INFINITY,
         Contour::Circle => 0.999 * x,
         Contour::Drawn(_) => corner_limit(&whole.points, true),
         _ => corner_limit(&straight_line(points.iter().copied()), true),

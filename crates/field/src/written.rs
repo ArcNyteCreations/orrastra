@@ -1130,8 +1130,9 @@ impl Writer<'_> {
                             _ => unreachable!("done above"),
                         };
                         let edges = n[3].abs().max(n[4]).max(n[5]);
-                        let (first, many, near) =
-                            self.outline(&points, 1.75 * edges + n[6] + pulled.most_grown() * k + joint.deep_in());
+                        // beside a wall that leans the distance along the outline is larger than the one to the wall
+                        let exact = (1.75 * edges + n[6] + joint.deep_in()) / lean.nearer() + pulled.most_moved() * k;
+                        let (first, many, near) = self.outline(&points, exact);
                         cost += if near < 0.0 { points.len() as u32 / 4 } else { 1 };
                         (n[0], n[1], last) = (first, many, near);
                         Kind::Drawn

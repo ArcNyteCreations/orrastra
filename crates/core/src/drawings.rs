@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
-use orrastra_field::outline::{LinePoint, along, area, fitted, with_ways};
+use orrastra_field::outline::{LinePoint, along, area, fitted, long, with_ways};
 use usvg::tiny_skia_path::PathSegment;
 
 type P2 = [f64; 2];
@@ -247,7 +247,7 @@ fn dxf(data: &[u8]) -> Result<Drawn> {
             None => {}
         }
     }
-    let (mut drawing, mut blocks): (Vec<Entity>, HashMap<String, Vec<Entity>>) = (vec![], HashMap::new());
+    let (mut drawing, mut blocks): (Vec<Entity>, Blocks) = (vec![], HashMap::new());
     let (mut meters, mut is_drawing, mut block) = (1e-3, false, None); // most files that don't say it are in millimeters
     for one in all {
         match one.kind {
@@ -265,10 +265,14 @@ fn dxf(data: &[u8]) -> Result<Drawn> {
                     _ => meters,
                 };
             }
-            "BLOCK" => block = Some(one.text(2).to_owned()),
+            "BLOCK" => {
+                let name = one.text(2).to_owned();
+                blocks.insert(name.clone(), (one.place(10), vec![]));
+                block = Some(name);
+            }
             "ENDBLK" => block = None,
             _ => match &block {
-                Some(name) => blocks.entry(name.clone()).or_default().push(one),
+                Some(name) => blocks.get_mut(name).expect("it was just put in").1.push(one),
                 // what has 67 is on a sheet, not in the drawing itself
                 None if is_drawing && one.number(67, 0.0) == 0.0 => drawing.push(one),
                 None => {}
@@ -276,13 +280,17 @@ fn dxf(data: &[u8]) -> Result<Drawn> {
         }
     }
     let mut pieces = vec![];
-    from_entities(&drawing, &blocks, &Put::default(), 0, &mut pieces)?;
+    let mut puts = 0;
+    from_entities(&drawing, &blocks, &Put::default(), 0, &mut puts, &mut pieces)?;
     let mut drawn = joined(pieces);
     for p in drawn.lines.iter_mut().flatten() {
         (p[0], p[1]) = (p[0] * meters, p[1] * meters);
     }
     Ok(drawn)
 }
+
+/// The blocks of a DXF file by their names: the place in each that is put where it goes, and what is in it.
+type Blocks<'a> = HashMap<String, (P2, Vec<Entity<'a>>)>;
 
 /// Where a block is put: each axis of it, and its zero.
 #[derive(Clone, Copy)]
@@ -350,12 +358,15 @@ impl Put {
 
 /// So deep blocks may lie in blocks.
 const DEEP: usize = 16;
+/// So many blocks may be put, those in blocks counted each time.
+const MOST_PUTS: usize = 200_000;
 
 fn from_entities(
     all: &[Entity],
-    blocks: &HashMap<String, Vec<Entity>>,
+    blocks: &Blocks,
     put: &Put,
     deep: usize,
+    puts: &mut usize,
     pieces: &mut Vec<Piece>,
 ) -> Result<()> {
     let mut i = 0;
@@ -417,13 +428,13 @@ fn from_entities(
                     (to - from).rem_euclid(TAU)
                 };
                 let turn = if turn < 1e-9 { TAU } else { turn };
+                // its middle and its long axis are told in the drawing itself, also when it is seen from below. Then it goes round
+                // the other way
+                let ratio = if one.number(230, 1.0) < 0.0 { -ratio } else { ratio };
                 let oval = Put([long, [-long[1] * ratio, long[0] * ratio], middle]);
                 let places = (0..=256).map(|k| {
                     let (sin, cos) = (from + turn * f64::from(k) / 256.0).sin_cos();
-                    [
-                        side.point(oval.point([cos, sin])),
-                        unit(side.way(oval.way([-sin, cos]))),
-                    ]
+                    [put.point(oval.point([cos, sin])), unit(put.way(oval.way([-sin, cos])))]
                 });
                 let places: Vec<_> = places.collect();
                 let [end, _] = places[256];
@@ -436,11 +447,25 @@ fn from_entities(
             "SPLINE" => pieces.extend(spline(one, put, closed)),
             "INSERT" => {
                 ensure!(deep < DEEP, "This DXF file has blocks that lie in themselves");
-                let Some(inner) = blocks.get(one.text(2)) else { continue };
+                let Some((base, inner)) = blocks.get(one.text(2)) else {
+                    continue;
+                };
                 let (sin, cos) = one.number(50, 0.0).to_radians().sin_cos();
                 let (x, y) = (one.number(41, 1.0), one.number(42, 1.0));
-                let here = Put([[x * cos, x * sin], [-y * sin, y * cos], one.place(10)]);
-                from_entities(inner, blocks, &side.of(&here), deep + 1, pieces)?;
+                let (a, b, at) = ([x * cos, x * sin], [-y * sin, y * cos], one.place(10));
+                let [columns, rows] = [70, 71].map(|code| one.number(code, 1.0).max(1.0) as usize);
+                let apart = [44, 45].map(|code| one.number(code, 0.0));
+                for i in 0..columns.saturating_mul(rows) {
+                    *puts += 1;
+                    ensure!(*puts <= MOST_PUTS, "This DXF file has too many blocks to cut with");
+                    let [u, v] = [apart[0] * (i % columns) as f64, apart[1] * (i / columns) as f64];
+                    // the steps from one to the next are turned with the block, but not scaled
+                    let zero = [
+                        at[0] + u * cos - v * sin - base[0] * a[0] - base[1] * b[0],
+                        at[1] + u * sin + v * cos - base[0] * a[1] - base[1] * b[1],
+                    ];
+                    from_entities(inner, blocks, &side.of(&Put([a, b, zero])), deep + 1, puts, pieces)?;
+                }
             }
             _ => {}
         }
@@ -507,6 +532,9 @@ fn spline(one: &Entity, put: &Put, closed: bool) -> Option<Piece> {
     })
 }
 
+/// Two ends are one when they are this near, of the length of the line.
+const SLIGHT: f64 = 0.01;
+
 /// Lines that end where another begins are one. In a drawing they often miss each other by a hair.
 fn joined(pieces: Vec<Piece>) -> Drawn {
     let mut drawn = Drawn::default();
@@ -524,6 +552,12 @@ fn joined(pieces: Vec<Piece>) -> Drawn {
         .next()
         .map_or(0.0, |a| ends().map(|b| far(a, b)).fold(0.0, f64::max));
     let hair = 1e-5 * size;
+    // and never more than a small part of what would be joined
+    let length = |p: &Piece| {
+        let to = p.line.iter().skip(1).map(|p| [p[0], p[1]]).chain([p.end]);
+        let all = p.line.iter().zip(to);
+        all.map(|(a, b)| long([[a[0], a[1]], b], a[2])).sum::<f64>()
+    };
     // those that may be near are in the same cell or the next
     let cell = |p: P2| p.map(|x| (x / hair.max(1e-300)).round() as i64);
     let mut near: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
@@ -534,24 +568,27 @@ fn joined(pieces: Vec<Piece>) -> Drawn {
     }
     let mut left: Vec<Option<Piece>> = left.into_iter().map(Some).collect();
     for i in 0..left.len() {
-        let Some(Piece { mut line, mut end, .. }) = left[i].take() else {
-            continue;
-        };
+        let Some(piece) = left[i].take() else { continue };
+        let mut so_far = length(&piece);
+        let Piece { mut line, mut end, .. } = piece;
         let begin = [line[0][0], line[0][1]];
         let closes_here = loop {
-            if far(begin, end) <= hair {
+            if far(begin, end) <= hair.min(SLIGHT * so_far) {
                 break true;
             }
             let [x, y] = cell(end);
             let around = (-1..=1).flat_map(|a| (-1..=1).map(move |b| [x + a, y + b]));
             let next = around.filter_map(|c| near.get(&c)).flatten().copied().find(|k| {
                 let other = left[*k].as_ref();
-                other.is_some_and(|o| far(begins(o), end) <= hair || far(o.end, end) <= hair)
+                other.is_some_and(|o| {
+                    far(begins(o), end).min(far(o.end, end)) <= hair.min(SLIGHT * length(o).min(so_far))
+                })
             });
             let Some(next) = next.and_then(|k| left[k].take()) else {
                 break false;
             };
-            let next = if far(begins(&next), end) <= hair {
+            so_far += length(&next);
+            let next = if far(begins(&next), end) <= far(next.end, end) {
                 next
             } else {
                 turned(next)
@@ -661,6 +698,41 @@ mod tests {
     }
 
     /// A curve with knots bends where its handles say, and what can't be read is said.
+    /// An ellipse that is seen from below, blocks with a place of their own, in a grid, a small ring of two arcs in a large plan, and blocks
+    /// in blocks without an end.
+    #[test]
+    fn what_a_dxf_holds_lies_where_it_should() {
+        let blocks = "0 SECTION 2 BLOCKS 0 BLOCK 2 a 10 5 20 5 0 CIRCLE 10 5 20 5 40 2 0 ENDBLK 0 ENDSEC";
+        let places = |blocks: &str, all: &str| {
+            let text = format!("{blocks} 0 SECTION 2 ENTITIES {all} 0 ENDSEC")
+                .trim()
+                .replace(' ', "\n");
+            let middle = |line: &Vec<LinePoint>| {
+                let [low, high] = orrastra_field::outline::bounds(line);
+                [0, 1].map(|k| (500.0 * (low[k] + high[k])).round() as i32)
+            };
+            read_text("a.dxf", &text).map(|drawn| drawn.lines.iter().map(middle).collect::<Vec<_>>())
+        };
+        let oval = "0 ELLIPSE 10 30 20 20 11 6 21 0 40 0.5 41 0 42 6.283185307179586 230 -1";
+        assert_eq!(places("", oval).unwrap(), [[30, 20]]);
+        assert_eq!(places("", "0 CIRCLE 10 30 20 20 40 5 230 -1").unwrap(), [[-30, 20]]);
+        assert_eq!(places(blocks, "0 INSERT 2 a 10 30 20 20 41 2").unwrap(), [[30, 20]]);
+        let grid = places(blocks, "0 INSERT 2 a 10 30 20 20 50 90 70 3 71 2 44 10 45 20").unwrap();
+        assert_eq!(grid, [[30, 20], [30, 30], [30, 40], [10, 20], [10, 30], [10, 40]]);
+        let plan =
+            "0 LINE 10 0 20 0 11 60000 21 0 0 ARC 10 9 20 9 40 0.25 50 0 51 180 0 ARC 10 9 20 9 40 0.25 50 180 51 360";
+        assert_eq!(places("", plan).unwrap(), [[9, 9]]);
+        let mut deep = String::from("0 SECTION 2 BLOCKS");
+        for i in 0..15 {
+            deep += &format!(
+                " 0 BLOCK 2 b{i}{} 0 ENDBLK",
+                format!(" 0 INSERT 2 b{}", i + 1).repeat(10)
+            );
+        }
+        let many = places(&(deep + " 0 ENDSEC"), "0 INSERT 2 b0");
+        assert!(many.unwrap_err().to_string().contains("too many blocks"));
+    }
+
     #[test]
     fn curves_and_broken_files() {
         // a parabola, closed by a line: two thirds of the box around it

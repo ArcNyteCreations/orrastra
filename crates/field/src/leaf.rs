@@ -629,6 +629,24 @@ impl Outlined {
         (rate.abs() * (top - level)).max(0.0)
     }
 
+    /// How far its sides move at most, out or in, from where they are drawn. In, no farther than to its middle.
+    pub fn most_moved(&self) -> f64 {
+        let Lean { rate, level, ends } = self.lean;
+        if rate == 0.0 {
+            return 0.0;
+        }
+        // at the other end, where it is the narrowest
+        let ([u, v], level) = match rate > 0.0 {
+            true => (ends[0].map(|x| -x), -level),
+            false => (ends[1], level),
+        };
+        let line = self.around_line();
+        let sinks = rate.abs() * (self.tall + Self::highest([u, v], line) - level);
+        let [low, high] = line;
+        let half = 0.5 * (high[0] - low[0]).min(high[1] - low[1]);
+        self.most_grown().max(sinks.min(half))
+    }
+
     fn bounds(&self) -> [P3; 2] {
         let more = self.most_grown() * self.corners();
         let [low, high] = self.around_line();

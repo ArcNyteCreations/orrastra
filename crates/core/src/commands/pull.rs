@@ -884,6 +884,9 @@ impl Points {
         if !self.is_plain() {
             return self.stop_round(before);
         }
+        if self.at.len() > MOST_HELD {
+            return false;
+        }
         let was = &before.at[..];
         let n = was.len();
         if crosses(was) {
@@ -928,13 +931,19 @@ impl Points {
 
     /// The same where sides are round or there are holes: the last step that leaves it sound, looked for by halves.
     fn stop_round(&mut self, before: &Points) -> bool {
-        let sound = |points: &Points| {
+        let pieces = |points: &Points| -> Vec<_> {
             let ends = |line: &Vec<OutlinePoint>| {
                 let pieces = outline::in_pieces(&one_line(&vec![line.clone()]), 0.2);
                 let next = pieces.iter().cycle().skip(1);
                 pieces.iter().zip(next).map(|(a, b)| (*a, *b)).collect::<Vec<_>>()
             };
-            let all: Vec<_> = points.lines.iter().flat_map(ends).collect();
+            points.lines.iter().flat_map(ends).collect()
+        };
+        if pieces(before).len() > MOST_HELD {
+            return false;
+        }
+        let sound = |points: &Points| {
+            let all = pieces(points);
             all.iter()
                 .all(|(a, b)| libm::hypot(b[0] - a[0], b[1] - a[1]) > 0.1 * APART)
                 && !(0..all.len()).any(|i| (0..i).any(|k| cross(all[i], all[k])))
@@ -976,6 +985,9 @@ fn less(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 fn turn(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
+
+/// Every side is held against every other, so an outline with more of them than this, out of a file, goes as far as it is pulled.
+const MOST_HELD: usize = 1000;
 
 /// Whether two sides of an outline cross.
 fn crosses(at: &[[f64; 2]]) -> bool {
