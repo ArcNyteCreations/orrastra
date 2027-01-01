@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Follows the color nodes of Cycles (kernel/svm/color_util.h, util/color.h; tables of kernel/tables.h),
 // SPDX-FileCopyrightText: 2011-2026 Blender Foundation, Apache-2.0.
-//! Colors, and curves and ramps that a person draws.
+//! Colors.
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Result, bail};
 use orrastra_geometry::{Compare, Formula, Math, MathTwo, RowMath, ValueKind};
 
-use super::maths::{broken, smooth, some_value};
+use super::maths::{broken, some_value};
+use super::ramps::{Curve, Ramp};
 use super::{clamped, color, each, mixed, quick, values};
 use crate::{Call, Data, NodeCode};
 
@@ -24,11 +25,7 @@ pub(super) const CODES: &[NodeCode] = &[
     }),
     quick("value_curve", curve),
     quick("value_ramp", |call| {
-        let made = color(ramp(
-            &stops(call.word("ramp"))?,
-            &call.value("factor"),
-            call.word("how"),
-        ));
+        let made = color(Ramp::read(call.word("ramp"))?.at(&call.value("factor"), call.word("how")));
         values([made.clone(), made.sized(1)])
     }),
     quick("value_separate", |call| {
@@ -82,7 +79,7 @@ const SEEN: [[u16; 3]; 81] = [
 ];
 
 /// Straight lines between numbers at even steps from 0 to 1.
-fn table(numbers: Vec<f32>, t: &Formula) -> Formula {
+pub(super) fn table(numbers: Vec<f32>, t: &Formula) -> Formula {
     Formula::rows(RowMath::table(numbers), &[t], ValueKind::Number)
 }
 
@@ -304,90 +301,11 @@ pub(crate) fn glowing(t: &Formula) -> Formula {
     color(t.is(Compare::GreaterEqual, 12000.0).choose(&hottest, &made).max(0.0))
 }
 
-/// `0: 0 0 0, 1: 1 0.5 0` as places with colors, in order.
-fn stops(text: &str) -> Result<Vec<(f64, [f64; 3])>> {
-    const LIKE: &str = "like 0: 0 0 0, 1: 1 0.5 0";
-    let mut all = vec![];
-    for part in text.split([',', ';']).filter(|part| !part.trim().is_empty()) {
-        let read = || {
-            let (at, color) = part.split_once(':').unwrap_or((part, ""));
-            let color = color.split_whitespace().map(typed).collect::<Option<Vec<f64>>>()?;
-            Some((typed(at)?, color))
-        };
-        let (at, color) = read().ok_or_else(|| anyhow!("a ramp is stops {LIKE}; can't read {:?}", part.trim()))?;
-        let color = match color[..] {
-            [one] => [one; 3],
-            [r, g, b] => [r, g, b],
-            _ => bail!("a stop is a place and a color, {LIKE}"),
-        };
-        ensure!(
-            at.is_finite() && color.iter().all(|x| x.is_finite()),
-            "a ramp has a number that is too big"
-        );
-        all.push((at, color));
-    }
-    ensure!((1..=32).contains(&all.len()), "a ramp has 1 to 32 stops, {LIKE}");
-    all.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Ok(all)
-}
-
 /// A number as Python reads it from a text.
 pub(super) fn typed(text: &str) -> Option<f64> {
     let text = text.trim();
     let fine = !text.starts_with('_') && !text.ends_with('_') && !text.contains("__");
     text.replace('_', "").parse().ok().filter(|_| fine)
-}
-
-fn ramp(stops: &[(f64, [f64; 3])], t: &Formula, how: &str) -> Formula {
-    let mut places: Vec<f64> = stops.iter().map(|s| s.0).collect();
-    let mut colors: Vec<Formula> = stops.iter().map(|s| Formula::fixed(&s.1, ValueKind::Color)).collect();
-    let curved = matches!(how, "spline" | "cardinal") && stops.len() > 1;
-    if curved {
-        // the curve goes on to both ends
-        places.insert(0, places[0].min(0.0));
-        places.push(places[places.len() - 1].max(1.0));
-        colors.insert(0, colors[0].clone());
-        colors.push(colors[colors.len() - 1].clone());
-    }
-    let last = colors.len() - 1;
-    let mut made = colors[0].clone();
-    for k in 1..=last {
-        if how == "constant" {
-            made = t.is(Compare::GreaterEqual, places[k]).choose(&colors[k], &made);
-            continue;
-        }
-        let from = places[k - 1];
-        // as numbers of 32 bits, as the places are
-        let u = clamped(&((t - from) / (places[k] - from).max(1e-9)));
-        let u = if how == "ease" { smooth(&u) } else { u };
-        let part = if curved {
-            let near = [k.saturating_sub(2), k - 1, k, (k + 1).min(last)];
-            let all = weights(&u, how).into_iter().zip(near).map(|(w, i)| &colors[i] * w);
-            clamped(&all.reduce(|a, b| a + b).expect("four"))
-        } else {
-            mixed(&colors[k - 1], &colors[k], &u)
-        };
-        made = match curved && k == 1 {
-            true => part,
-            false => t.is(Compare::GreaterEqual, from).choose(&part, &made),
-        };
-    }
-    made
-}
-
-/// How much of four stops in a row a place `u` between the middle two takes.
-fn weights(u: &Formula, how: &str) -> [Formula; 4] {
-    let v = &(1.0 - u);
-    if how == "spline" {
-        // near the stops, not through them
-        let side = |x: &Formula| x * x * x * (1.0 / 6.0);
-        let middle = |x: &Formula| x * x * x * 0.5 - x * x + 2.0 / 3.0;
-        return [side(v), middle(u), middle(v), side(u)];
-    }
-    let c = 0.71; // through the stops, as Blender's cardinal
-    let side = |x: &Formula| c * x * x * (x - 1.0);
-    let middle = |x: &Formula| (2.0 - c) * x * x * x + (c - 3.0) * x * x + 1.0;
-    [side(v), middle(u), middle(v), side(u)]
 }
 
 fn curve(call: &Call) -> Result<Vec<Data>> {
@@ -407,118 +325,4 @@ fn curve(call: &Call) -> Result<Vec<Data>> {
         Formula::together(&parts).sized(x.size())
     };
     values([mixed(&x, &bent, &call.value("factor")).named(broken(x.kind()))])
-}
-
-/// A line that a person drew through points, from left to right.
-struct Curve {
-    ends: [f64; 2],
-    heights: Vec<f32>,
-}
-
-impl Curve {
-    fn read(text: &str) -> Result<Curve> {
-        let mut points = vec![];
-        for part in text
-            .split(|c: char| c == ';' || c.is_whitespace())
-            .filter(|p| !p.is_empty())
-        {
-            let (x, y) = part.split_once(',').unwrap_or((part, ""));
-            let point = typed(x).zip(typed(y));
-            let (x, y) = point.ok_or_else(|| anyhow!("a curve is points like 0,0 0.5,0.8 1,1; can't read {part:?}"))?;
-            ensure!(x.is_finite() && y.is_finite(), "a curve has a number that is too big");
-            points.push([x, y]);
-        }
-        ensure!(
-            (2..=64).contains(&points.len()),
-            "a curve has 2 to 64 points, like 0,0 0.5,0.8 1,1"
-        );
-        points.sort_by(|a, b| a.partial_cmp(b).expect("no odd numbers"));
-        let (low, high) = (points[0][0], points[points.len() - 1][0]);
-        let ends = [low, if high > low { high } else { low + 1.0 }];
-        Ok(Curve {
-            heights: heights(&points, ends),
-            ends,
-        })
-    }
-
-    /// Past its ends it stays level.
-    fn at(&self, x: &Formula) -> Formula {
-        let [low, high] = self.ends;
-        let wide = Formula::number(high) - low;
-        table(self.heights.clone(), &clamped(&((x - low) / wide)))
-    }
-}
-
-/// The curve at 257 even places: Bezier pieces with automatic handles.
-fn heights(p: &[[f64; 2]], [low, high]: [f64; 2]) -> Vec<f32> {
-    type Two = [f64; 2];
-    const EVEN: usize = 256;
-    let long = |v: Two| libm::hypot(v[0], v[1]);
-    let add = |a: Two, b: Two, much: f64| -> Two { [a[0] + b[0] * much, a[1] + b[1] * much] };
-    let way = |from: Two, to: Two| add(to, from, -1.0);
-    let last = p.len() - 1;
-    let (mut before, mut behind) = (p.to_vec(), p.to_vec());
-    for k in 0..=last {
-        // an end goes on as it came
-        let a = if k > 0 { way(p[k - 1], p[k]) } else { way(p[0], p[1]) };
-        let b = if k < last {
-            way(p[k], p[k + 1])
-        } else {
-            way(p[last - 1], p[last])
-        };
-        let size = |v: Two| if long(v) == 0.0 { 1.0 } else { long(v) };
-        let (la, lb) = (size(a), size(b));
-        let t = add(a.map(|x| x / la), b, 1.0 / lb);
-        let all = long(t) * 2.5614;
-        if all != 0.0 {
-            before[k] = add(p[k], t, -la / all);
-            behind[k] = add(p[k], t, lb / all);
-        }
-    }
-    if last > 1 {
-        // the ends point at their neighbor's handle
-        for (end, near, sign) in [(0, before[1], 1.0), (last, behind[last - 1], -1.0)] {
-            let handle = if end == 0 { &mut behind[0] } else { &mut before[last] };
-            let mut to = way(p[end], near);
-            to[0] = (to[0] * sign).max(0.0) * sign;
-            let all = long(to);
-            if all > 1e-5 {
-                *handle = add(p[end], to, long(way(p[end], *handle)) / all);
-            }
-        }
-    }
-    let mut line: Vec<Two> = vec![];
-    for k in 0..last {
-        let (mut u, mut v) = (way(p[k], behind[k]), way(p[k + 1], before[k + 1]));
-        let (room, used) = (p[k + 1][0] - p[k][0], u[0].abs() + v[0].abs());
-        if used > room {
-            // handles that would make it run backwards
-            (u, v) = (u.map(|x| x * room / used), v.map(|x| x * room / used));
-        }
-        let four = [p[k], add(p[k], u, 1.0), add(p[k + 1], v, 1.0), p[k + 1]];
-        for i in 0..32 {
-            let s = f64::from(i) / 31.0;
-            let r = 1.0 - s;
-            let much = [r * r * r, 3.0 * s * r * r, 3.0 * s * s * r, s * s * s];
-            line.push([0, 1].map(|k| (0..4).map(|i| four[i][k] * much[i]).sum()));
-        }
-    }
-    let mut most = f64::MIN;
-    for point in &mut line {
-        most = most.max(point[0]);
-        point[0] = most;
-    }
-    let height = |i: usize| {
-        let x = low + (high - low) * i as f64 / EVEN as f64;
-        let next = line.partition_point(|point| point[0] <= x);
-        let (Some(a), b) = (next.checked_sub(1), line.get(next)) else {
-            return line[0][1];
-        };
-        let a = line[a];
-        match b {
-            Some(b) => a[1] + (b[1] - a[1]) / (b[0] - a[0]) * (x - a[0]),
-            None => a[1],
-        }
-    };
-    (0..=EVEN).map(|i| height(i) as f32).collect()
 }

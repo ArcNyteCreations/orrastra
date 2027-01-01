@@ -6,6 +6,13 @@ import formulas;
 
 public static const float PI = 3.14159265;
 
+// The chance of a way that is the only one, as in a mirror or through clear glass, or toward a lamp without size. `gives` answers nothing
+// for a way that only `goes_on` can find: no lamp that is asked shines along it, and what the path meets there counts whole.
+public static const float ONLY_WAY = 1.0e30;
+
+// Two ways to find the same light, one that took it with this chance and another that would have with that: the part that is counted here.
+public float weigh(float chance, float other) { return chance >= ONLY_WAY ? 1.0 : chance / max(chance + other, 1.0e-30); }
+
 // What a material is on the card.
 public struct Material
 {
@@ -33,11 +40,16 @@ public struct Object
 };
 
 // Whether materials here have formulas at all. Programs for pictures without any are made without what works them out, which is most of
-// their length: src/programs.rs.
+// their length: src/programs.rs. And whether any sends rays of its own (probes.slang): that brings our whole walk into the program.
 #ifdef FORMULAS
 public static const bool THERE_ARE_FORMULAS = true;
 #else
 public static const bool THERE_ARE_FORMULAS = false;
+#endif
+#ifdef PROBES
+public static const bool THERE_ARE_PROBES = true;
+#else
+public static const bool THERE_ARE_PROBES = false;
 #endif
 
 public static const uint OPEN_PBR = 1;

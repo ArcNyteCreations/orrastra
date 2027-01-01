@@ -9,6 +9,7 @@ mod bars;
 mod cameras;
 mod cutting;
 mod dragging;
+mod drawn;
 pub mod drops;
 mod files;
 mod form;
@@ -304,6 +305,8 @@ struct Inside {
     ai: ai::Page,
     /// The add-on that is shown.
     addon: Option<Name>,
+    /// The ramp in the settings, as it looks.
+    shown_ramp: drawn::ShownRamp,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     recover: recover::Recover,
@@ -642,6 +645,7 @@ impl Window {
                 scripting: Default::default(),
                 ai: ai::Page::new(&desk),
                 addon: None,
+                shown_ramp: drawn::ShownRamp::default(),
                 leaving: None,
                 sight: sight::Sight::default(),
                 seen: vec![],
@@ -962,6 +966,9 @@ impl Window {
         }
         inside.window = window;
         let views = inside.show(ui);
+        if let Some((color, on)) = ui.asks.swatch.take() {
+            inside.desk.prefer([Preferences::keep_swatch(color, on)]);
+        }
         let (thumbnails, wanted) = inside.recover.thumbnails(!views.is_empty());
         let (frame, access) = ui.end(&inside.title(window));
         self.forget_windows();
@@ -1014,6 +1021,7 @@ impl Inside {
             self.chosen = chosen;
         }
         ui.tips = self.chosen.is("tooltips");
+        ui.swatches = self.chosen.swatches();
         self.over = None;
         let done = self.desk.done(); // first: what is done meanwhile counts with the next picture
         let now = self.desk.now();

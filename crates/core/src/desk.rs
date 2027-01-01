@@ -1435,6 +1435,7 @@ impl Desk {
             "{} was not opened",
             file_name(path)
         );
+        self.wait_for_frames(|| true);
         Ok(())
     }
 
@@ -1453,6 +1454,7 @@ impl Desk {
         self.put(put, self.now().version);
         self.settle();
         ensure!(self.now().opened != before, "The scene of this render was not opened");
+        self.wait_for_frames(|| true);
         Ok(())
     }
 

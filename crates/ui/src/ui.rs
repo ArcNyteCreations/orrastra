@@ -11,6 +11,8 @@ use accesskit::{Action, ActionRequest, Node, NodeId, Rect as AccessRect, Role, T
 
 use crate::color::{Mixing, Rgb};
 use crate::draw::{Color, Draw, Frame, Quad, Rect, Sheet, rect};
+use crate::drawn::{CurvePoint, Held, RampStop};
+use crate::eyedropper::{Eyedropper, Under};
 use crate::number::{Nudge, Scrub};
 use crate::text_field::Editing;
 use crate::theme as t;
@@ -113,6 +115,8 @@ pub struct Input {
     /// How far a 3D mouse is pushed and turned, from -1 to 1: to the right, up, toward the person, then about these.
     pub push: [f32; 6],
     pub events: Vec<Event>,
+    /// What the eyedropper sees, as long as [`Asks::eyedropper`] wants to know.
+    pub under: Option<Under>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,6 +143,10 @@ pub struct Asks {
     pub typing: Option<Rect>,
     /// The mouse goes on where the screen ends: what is dragged has no end.
     pub endless: bool,
+    /// A color is taken from the screen: say what is under the mouse, and keep its buttons from everything else.
+    pub eyedropper: bool,
+    /// Keep this color among the saved ones, or no longer.
+    pub swatch: Option<(Rgb, bool)>,
     /// Make another picture after this many seconds, though nothing happens.
     pub again: Option<f64>,
 }
@@ -242,6 +250,16 @@ pub struct Ui {
     /// The color that is being picked, and those picked before.
     pub(crate) mixing: Option<Mixing>,
     pub(crate) recent: Vec<Rgb>,
+    /// Colors the person saved. The window says which.
+    pub swatches: Vec<Rgb>,
+    /// Whether the program can look at the screen.
+    pub sees_screen: bool,
+    pub(crate) eyedropper: Option<Eyedropper>,
+    /// A color that is drawn from its field to another one.
+    pub(crate) carried: Option<Rgb>,
+    /// The ramp and the curve that were worked in last.
+    pub(crate) ramp: Option<Held<RampStop>>,
+    pub(crate) curve: Option<Held<CurvePoint>>,
     /// Something to say about one field, and until when.
     remark: Option<(Id, String, f64)>,
     /// What a press on a switch turned it to. Others the mouse comes over get the same.
@@ -316,6 +334,12 @@ impl Ui {
             pastes: None,
             mixing: None,
             recent: vec![],
+            swatches: vec![],
+            sees_screen: false,
+            eyedropper: None,
+            carried: None,
+            ramp: None,
+            curve: None,
             remark: None,
             sweep: None,
             typed: vec![],
@@ -409,6 +433,10 @@ impl Ui {
             }
         }
         self.input = input;
+        self.begins_eyedropper();
+        if !self.held(Button::Left) && !self.released[Button::Left as usize] {
+            self.carried = None;
+        }
         self.clip = vec![rect(0.0, 0.0, self.input.size[0], self.input.size[1])];
         self.stops.clear();
         self.layer = 0;

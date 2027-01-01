@@ -196,6 +196,7 @@ impl Hands {
             push: self.push,
             path: path.collect(),
             events,
+            under: None,
         }
     }
 
