@@ -135,7 +135,7 @@ impl Inside {
         given.set("parts", Value::List(all.iter().map(Anchor::write).collect()));
         // the points of a free shape always do
         let is_free = |p: &Anchor| {
-            let step = self.now.scene.nodes().get(&*p.handle.of[p.on].by);
+            let step = self.now.scene.nodes().get(&p.handle.of[p.on].by);
             step.is_some_and(|n| *n.kind == *"cage")
         };
         if all.iter().any(is_free) {
