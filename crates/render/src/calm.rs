@@ -16,15 +16,15 @@ use crate::tracer::{Load, begun_beside};
 
 const CODE: Code = orrastra_gpu::code!("calm");
 
-/// Bytes of a pixel: `Kept` in shaders/calm.slang, and two times four halves for the passes.
-const KEPT: u64 = 28;
-const HALVES: u64 = 8;
+/// Bytes of a pixel: `near`, `light` and `mark` in shaders/calm.slang, and `one` with `color`, and `other`.
+const KEPT: u64 = 20;
+const PASSES: u64 = 20;
 
 /// What is known counts for so many samples at most: while only the eye moves, and while anything else does, when old light has to go soon.
 const KNOWN: f32 = 32.0;
 const KNOWN_CHANGED: f32 = 4.0;
-/// How often a pixel takes the mean of those around it, each time from twice as far.
-const SPREADS: u32 = 5;
+/// How often a pixel of the half picture takes the mean of those around it, each time from twice as far.
+const SPREADS: u32 = 4;
 /// A picture at rest is the plain mean from so many samples on. Before that, what is cleaned counts like so many.
 const PLAIN_FROM: f32 = 128.0;
 const COUNTS_LIKE: f32 = 16.0;
@@ -42,8 +42,13 @@ shared!(CalmsOnCard {
     was: ViewOnCard,
     moved: MovedOnCard,
     given: u64,
-    now: u64,
-    before: u64,
+    near: u64,
+    near_before: u64,
+    light: u64,
+    light_before: u64,
+    mark: u64,
+    mark_before: u64,
+    color: u64,
     one: u64,
     other: u64,
     size: [u32; 2],
@@ -67,11 +72,21 @@ pub(crate) struct Grainy<'a> {
     pub picture: &'a Image,
 }
 
-pub(crate) struct Programs([Compute; 7]);
+pub(crate) struct Programs([Compute; 9]);
 
 impl Programs {
     pub fn new(card: &Arc<Card>) -> Result<Programs> {
-        let names = ["gather", "reuse", "spread", "colors", "settle", "mix", "keep"];
+        let names = [
+            "gather",
+            "reuse",
+            "spread",
+            "halve",
+            "spread_half",
+            "colors",
+            "settle",
+            "mix",
+            "keep",
+        ];
         Ok(Programs(crate::programs::side_by_side(card, names.map(|n| (CODE, n)))?))
     }
 }
@@ -85,13 +100,16 @@ struct Known {
     of: Option<(Arc<Subject>, View)>,
 }
 
+/// A program by its name, what it is told, and how many pixels it goes over.
+type Step<'a> = (&'static str, &'a Compute, u32, [u32; 2]);
+
 /// What is kept for a view from one picture to the next.
 pub struct Calm {
     card: Arc<Card>,
     now: Known,
     before: Known,
-    passes: [Buffer; 2],
-    flat: Image,
+    passes: Buffer,
+    /// While it works, the picture with the steps along its edges. Then what was mixed last.
     into: Image,
     /// What is known is what the samples of a picture at rest say, as of [`Calm::keep`].
     keeps: bool,
@@ -144,13 +162,11 @@ impl Calm {
     }
 
     pub fn new(card: &Arc<Card>, size: [u32; 2]) -> Result<Calm> {
-        let pass = || Buffer::new(card, many(size) * HALVES, Memory::Card);
         Ok(Calm {
             card: card.clone(),
             now: Known::new(card, size)?,
             before: Known::new(card, size)?,
-            passes: [pass()?, pass()?],
-            flat: Image::new(card, size, Format::Light)?,
+            passes: Buffer::new(card, many(size) * PASSES, Memory::Card)?,
             into: Image::new(card, size, Format::Light)?,
             keeps: false,
             small: 0,
@@ -158,8 +174,7 @@ impl Calm {
     }
 
     pub fn bytes(&self) -> u64 {
-        let passes = self.passes.iter().map(Buffer::bytes).sum::<u64>();
-        self.now.bytes() + self.before.bytes() + passes + self.flat.bytes() + self.into.bytes()
+        self.now.bytes() + self.before.bytes() + self.passes.bytes() + self.into.bytes()
     }
 
     /// What was mixed last.
@@ -177,12 +192,10 @@ impl Calm {
             }
             self.now.size = size;
         }
-        if self.flat.size() != size {
-            if !roomy(&self.passes[0], size, HALVES) {
-                let pass = || Buffer::new(&self.card, many(size) * HALVES, Memory::Card);
-                self.passes = [pass()?, pass()?];
+        if self.into.size() != size {
+            if !roomy(&self.passes, size, PASSES) {
+                self.passes = Buffer::new(&self.card, many(size) * PASSES, Memory::Card)?;
             }
-            self.flat = Image::new(&self.card, size, Format::Light)?;
             self.into = Image::new(&self.card, size, Format::Light)?;
         }
         Ok(())
@@ -191,18 +204,29 @@ impl Calm {
     fn told(&self, grainy: &Grainy, samples: f32) -> Result<CalmsOnCard> {
         let (_, view) = self.now.of.as_ref().context("nothing was cleaned yet")?;
         let before = self.before.of.as_ref();
+        // the larger numbers first, so that each lies where it has to
+        let parts = |buffer: &Buffer, size| [0, 8, 16].map(|at| buffer.address() + at * many(size));
+        let [near, light, mark] = parts(&self.now.kept, self.now.size);
+        let [near_before, light_before, mark_before] =
+            before.map_or([0; 3], |_| parts(&self.before.kept, self.before.size));
+        let [one, other, color] = parts(&self.passes, self.now.size);
         Ok(CalmsOnCard {
             view: view.on_card(grainy.middle, self.now.size),
             was: before.map_or_else(Default::default, |(_, v)| v.on_card(v.middle(), self.before.size)),
             given: grainy.given.address(),
-            now: self.now.kept.address(),
-            before: before.map_or(0, |_| self.before.kept.address()),
-            one: self.passes[0].address(),
-            other: self.passes[1].address(),
+            near,
+            near_before,
+            light,
+            light_before,
+            mark,
+            mark_before,
+            color,
+            one,
+            other,
             size: self.now.size,
             size_before: self.before.size,
             picture: grainy.picture.number(),
-            flat: self.flat.number(),
+            flat: self.into.number(),
             steady: self.now.steady.number(),
             steady_before: self.before.steady.number(),
             into: self.into.number(),
@@ -257,18 +281,28 @@ impl Calm {
             changed,
             ..self.told(grainy, 1.0)?
         };
-        let [gather, reuse, spread, colors, settle, ..] = &programs.0;
-        let steps: [&[(&Compute, u32)]; 3] = [
-            &[(gather, 0), (reuse, 0)],
-            &[(spread, 0), (spread, 1), (spread, 2)],
-            &[(spread, 3), (spread, 4), (colors, SPREADS), (settle, 0)],
+        let [gather, reuse, spread, halve, spread_half, colors, settle, ..] = &programs.0;
+        let half = grainy.size.map(|s| s.div_ceil(2));
+        let steps: [&[Step]; 3] = [
+            &[("gather", gather, 0, grainy.size), ("reuse", reuse, 0, grainy.size)],
+            &[("spread", spread, 0, grainy.size), ("halve", halve, 0, half)],
+            &[
+                ("colors", colors, SPREADS, grainy.size),
+                ("settle", settle, 0, grainy.size),
+            ],
         ];
-        for steps in steps {
+        for (i, steps) in steps.into_iter().enumerate() {
             let mut work = begun_beside(turns, load)?;
-            work.part("calm");
             let at = work.put(&[calms])?;
-            for (program, step) in steps {
-                run(&mut work, program, at, *step, 0.0, grainy.size);
+            for (name, program, step, size) in steps {
+                work.part(name);
+                run(&mut work, program, at, *step, 0.0, *size);
+            }
+            if i == 1 {
+                work.part("spread half");
+                for step in 0..SPREADS {
+                    run(&mut work, spread_half, at, step, 0.0, half);
+                }
             }
             work.send()?;
         }
@@ -289,7 +323,7 @@ impl Calm {
         let mut work = begun_beside(turns, load)?;
         work.part("calm");
         let at = work.put(&[calms])?;
-        run(&mut work, &programs.0[5], at, 0, share(samples), grainy.size);
+        run(&mut work, &programs.0[7], at, 0, share(samples), grainy.size);
         work.send()
     }
 
@@ -309,7 +343,7 @@ impl Calm {
         let mut work = begun_beside(turns, load)?;
         work.part("calm");
         let at = work.put(&[calms])?;
-        run(&mut work, &programs.0[6], at, 0, 0.0, grainy.size);
+        run(&mut work, &programs.0[8], at, 0, 0.0, grainy.size);
         work.send()?;
         self.keeps = true;
         Ok(())

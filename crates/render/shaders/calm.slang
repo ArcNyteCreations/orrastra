@@ -10,15 +10,11 @@ import moved;
 import shapes;
 import grainy;
 
-// What is kept of each pixel for the next picture. 28 bytes.
-struct Kept
+// Where the surface of a pixel is. Every step looks at those around, so it is as small as it can be: 8 bytes.
+struct Near
 {
-    uint2 light;                 // halves: the light without the color, and how many samples it is the mean of
-    uint facing;
-    float depth;                 // of the surface at the pixel's middle; as `Given` counts it
-    uint thing;
-    float mirror;                // from 0 to 1, how much a surface shows as in a mirror. 2 more: it glows, and its color says nothing
-    float square;                // the root of the mean square of how bright the samples were
+    float depth;                 // of the surface at the pixel's middle, as `Given` counts it. 0: nothing
+    uint way;                    // which way it faces, 12 bits twice; `mirror`, 6 bits; in a half picture, which of its four pixels it is
 };
 
 struct Calms
@@ -26,8 +22,11 @@ struct Calms
     View view, was;              // of this picture, and of the one before, each counted from a point of its own
     Moved moved;
     Given* given;
-    Kept* now; Kept* before;     // 0 without one
-    uint2* one; uint2* other;    // halves: light without the color, and how far it may be off
+    Near* near; Near* near_before;       // 0 without one before
+    uint2* light; uint2* light_before;   // halves: the light without the color, and how many samples it is the mean of
+    uint* mark; uint* mark_before;       // `marked`
+    uint* color;                 // what the light is taken times at the end: 10 bits each, of 2. `GLOWS`, and 0 where nothing is
+    uint2* one; uint2* other;    // halves: light without the color, and how far it may be off. At last `other` holds the half pictures
     uint2 size, size_before;
     uint picture;                // what the samples gave
     uint flat_;                  // the cleaned picture, with the steps along its edges
@@ -45,6 +44,39 @@ float bright(float3 c) { return dot(c, float3(0.212671, 0.715160, 0.072169)); }
 
 float4 unpacked(uint2 v) { return float4(unpack_half(v.x), unpack_half(v.y)); }
 uint2 packed(float4 v) { return { pack_half(v.xy), pack_half(v.zw) }; }
+
+// What a pixel shows, unpacked.
+struct Seen
+{
+    float depth;
+    float3 up;
+    float mirror;                // from 0 to 1, how much a surface shows as in a mirror. 2: it glows, and its color says nothing
+    int2 part;                   // in a half picture: which of its four pixels it is
+};
+
+static const uint GLOWS = 1u << 30;
+
+Near near_of(float depth, uint facing, float mirror)
+{
+    uint how = mirror >= 2.0 ? 63 : uint(saturate(mirror) * 62.0 + 0.5);
+    return { depth, ((facing >> 4) & 0xfff) | ((facing >> 20) << 12) | (how << 24) };
+}
+
+Seen seen(Near n)
+{
+    uint how = (n.way >> 24) & 63;
+    // the middle of what was cut off
+    uint facing = ((n.way & 0xfff) << 4) | (((n.way >> 12) & 0xfff) << 20) | 0x80008;
+    return { n.depth, unpack_way16(facing), how == 63 ? 2.0 : float(how) / 62.0, int2(n.way >> 30 & 1, n.way >> 31) };
+}
+
+// The id of a thing, and how far its samples are from each other: 22 bits and 10. So small a step of that is 2 in 100.
+static const uint THINGS = (1u << 22) - 1;
+uint marked(uint thing, float apart)
+{
+    return min(thing, THINGS) | (uint(clamp((log2(max(apart, 1.0e-9)) + 16.0) * 32.0, 0.0, 1023.0) + 0.5) << 22);
+}
+float apart_of(uint mark) { uint v = mark >> 22; return v == 0 ? 0.0 : exp2(float(v) / 32.0 - 16.0); }
 
 // Places. -----------------------------------------------------------------------------------------------------------------------------
 
@@ -79,10 +111,10 @@ float on_plane(View v, float2 place, float3 at, float3 up, float depth)
 // What a pixel shows, and how to tell whether another one shows more of it.
 struct Here { float3 up; float even_; float2 slope; float mirror; };
 
-Here here(View v, uint2 at, Kept k)
+Here here(View v, uint2 at, Seen k)
 {
     Here h;
-    h.up = unpack_way16(k.facing);
+    h.up = k.up;
     h.mirror = k.mirror;
     h.even_ = even(v, k.depth);
     float2 middle = float2(at) + 0.5;
@@ -92,16 +124,16 @@ Here here(View v, uint2 at, Kept k)
     return h;
 }
 
-float even_of(Kept k) { return even(told.c.view, k.depth); }
-
 // From 0 to 1. `off`: how many pixels away the other one is.
-float same(Here h, Kept k, float2 off)
+float same(Here h, Near other, float2 off)
 {
-    if (k.thing == NONE || abs(k.mirror - h.mirror) > 0.3) return 0.0;
-    float away = abs(even_of(k) - h.even_ - dot(h.slope, off));
+    if (!(other.depth > 0.0)) return 0.0;
+    float away = abs(even(told.c.view, other.depth) - h.even_ - dot(h.slope, off));
     float may = 0.01 * abs(h.even_) + 0.3 * dot(abs(h.slope), abs(off));
     if (away > may) return 0.0;
-    float turned = saturate(dot(h.up, unpack_way16(k.facing)));
+    Seen k = seen(other);
+    if (abs(k.mirror - h.mirror) > 0.3) return 0.0;
+    float turned = saturate(dot(h.up, k.up));
     turned *= turned; turned *= turned; turned *= turned; turned *= turned;
     return turned * turned;
 }
@@ -141,22 +173,22 @@ void gather(uint2 at : SV_DispatchThreadID)
     if (any(at >= c.size)) return;
     uint i = at.y * c.size.x + at.x;
     Given g = c.given[i];
-    Kept k = {};
-    k.thing = g.thing;
     c.one[i] = 0;
-    if (g.thing != NONE)
-    {
-        bool glows;
-        float3 light = picture_at(at), color = color_of(g, light, glows), shine = float3((uint3(g.shine) >> uint3(0, 8, 16)) & 255) / 255.0;
-        float rough = float(g.rough_shift & 255) / 255.0;
-        k.mirror = glows ? 2.0 : saturate(bright(shine) / max(bright(color), LEAST)) * saturate((0.5 - rough) / 0.4);
-        k.facing = g.facing;
-        float2 place = float2(at) + float2((g.rough_shift >> 16) & 255, g.rough_shift >> 24) / 255.0;
-        float3 up = unpack_way16(g.facing), p = point_at(c.view, place, g.depth);
-        k.depth = on_plane(c.view, float2(at) + 0.5, p, up, g.depth);
-        c.one[i] = packed(float4(without(light, color), 0.0));
-    }
-    c.now[i] = k;
+    c.color[i] = 0;
+    c.mark[i] = 0;
+    c.near[i] = {};
+    if (g.thing == NONE) return;
+    bool glows;
+    float3 light = picture_at(at), color = color_of(g, light, glows), shine = float3((uint3(g.shine) >> uint3(0, 8, 16)) & 255) / 255.0;
+    float rough = float(g.rough_shift & 255) / 255.0;
+    float mirror = glows ? 2.0 : saturate(bright(shine) / max(bright(color), LEAST)) * saturate((0.5 - rough) / 0.4);
+    float2 place = float2(at) + float2((g.rough_shift >> 16) & 255, g.rough_shift >> 24) / 255.0;
+    float3 up = unpack_way16(g.facing), p = point_at(c.view, place, g.depth);
+    c.near[i] = near_of(max(on_plane(c.view, float2(at) + 0.5, p, up, g.depth), 1.0e-9), g.facing, mirror);
+    c.mark[i] = marked(g.thing, 0.0);
+    uint3 parts = uint3(color * 510.0 + 0.5);
+    c.color[i] = parts.x | (parts.y << 10) | (parts.z << 20) | (glows ? GLOWS : 0) | (1u << 31);
+    c.one[i] = packed(float4(without(light, color), 0.0));
 }
 
 // The pictures before. --------------------------------------------------------------------------------------------------------------------
@@ -173,12 +205,12 @@ bool before_at(inout Place p, out float3 place)
 }
 
 // The light that was known there: in `a` how many samples it is the mean of, 0 for none.
-float4 known(Place p, float mirror, out float square)
+float4 known(Place p, float mirror, out float apart)
 {
     Calms* c = told.c;
-    square = 0.0;
+    apart = 0.0;
     float3 place;
-    if (c.before == nullptr || !before_at(p, place)) return 0.0;
+    if (c.near_before == nullptr || !before_at(p, place)) return 0.0;
     float off = 0.01 * place.z + 0.5 * c.was.grows * (c.was.kind == FLAT ? 1.0 : place.z);
     int2 low = int2(floor(place.xy - 0.5));
     float2 part = place.xy - 0.5 - float2(low);
@@ -188,19 +220,22 @@ float4 known(Place p, float mirror, out float square)
     {
         int2 at = low + int2(i & 1, i >> 1);
         if (any(at < 0) || any(at >= int2(c.size_before))) continue;
-        Kept k = c.before[at.y * int(c.size_before.x) + at.x];
-        if (k.thing != p.thing || abs(k.mirror - mirror) > 0.3 || dot(unpack_way16(k.facing), p.up) < 0.8) continue;
+        uint n = at.y * int(c.size_before.x) + at.x, mark = c.mark_before[n];
+        Near b = c.near_before[n];
+        if (!(b.depth > 0.0) || (mark & THINGS) != p.thing) continue;
+        Seen k = seen(b);
+        if (abs(k.mirror - mirror) > 0.3 || dot(k.up, p.up) < 0.8) continue;
         float3 q = point_at(c.was, float2(at) + 0.5, k.depth);
         if (abs(dot(q - p.at, p.up)) > off) continue;
-        float4 light = unpacked(k.light);
+        float4 light = unpacked(c.light_before[n]);
         if (!(light.a > 0.0)) continue;
         float w = ((i & 1) != 0 ? part.x : 1.0 - part.x) * ((i >> 1) != 0 ? part.y : 1.0 - part.y) + 1.0e-4;
         sum += w * light;
-        square += w * k.square * k.square;
+        apart += w * apart_of(mark);
         all_ += w;
     }
     if (all_ < 0.01) return 0.0;
-    square /= all_;
+    apart /= all_;
     return sum / all_;
 }
 
@@ -211,59 +246,68 @@ void reuse(uint2 at : SV_DispatchThreadID)
     Calms* c = told.c;
     if (any(at >= c.size)) return;
     uint i = at.y * c.size.x + at.x;
-    Kept k = c.now[i];
-    if (k.thing == NONE) { c.other[i] = 0; return; }
-    Here h = here(c.view, at, k);
+    Near near = c.near[i];
+    if (!(near.depth > 0.0)) { c.other[i] = 0; c.light[i] = 0; return; }
+    Seen k = seen(near);
+    uint thing = c.mark[i] & THINGS;
     float3 light = unpacked(c.one[i]).rgb;
-    // what the pixels around say, without this one
-    float3 mean = 0.0;
-    float squares = 0.0, all_ = 0.0;
-    for (int y = -2; y <= 2; y++)
-        for (int x = -2; x <= 2; x++)
+    float apart = 0.0;
+    float4 old = 0.0;
+    if (thing != THINGS) old = known({ point_at(c.view, float2(at) + 0.5, k.depth), k.up, thing }, k.mirror, apart);
+    float own = bright(light), around = bright(old.rgb), spread_ = 0.0, all_ = 0.0;
+    float3 mean = old.rgb;
+    bool alone = old.a < 4.0;
+    // where little is known: what the pixels around say, without this one. Every second one does where something changed
+    if (alone || c.changed != 0)
+    {
+        Here h = here(c.view, at, k);
+        float squares = 0.0;
+        mean = 0.0;
+        for (int n = 0; n < 25; n += alone ? 1 : 2)
         {
-            int2 to = int2(at) + int2(x, y);
-            if ((x == 0 && y == 0) || any(to < 0) || any(to >= int2(c.size))) continue;
-            uint n = to.y * c.size.x + to.x;
-            float w = same(h, c.now[n], float2(x, y));
+            int2 off = int2(n % 5, n / 5) - 2, to = int2(at) + off;
+            if (n == 12 || any(to < 0) || any(to >= int2(c.size))) continue;
+            uint j = to.y * c.size.x + to.x;
+            float w = same(h, c.near[j], float2(off));
             if (w <= 0.0) continue;
-            float3 l = unpacked(c.one[n]).rgb;
+            float3 l = unpacked(c.one[j]).rgb;
             float b = bright(l);
             mean += w * l;
             squares += w * b * b;
             all_ += w;
         }
-    mean = all_ > 0.0 ? mean / all_ : light;
-    float around = bright(mean), own = bright(light), middle_ = (around * all_ + own) / (all_ + 1.0);
-    float spread_ = all_ > 1.0 ? sqrt(max((squares + own * own) / (all_ + 1.0) - middle_ * middle_, 0.0)) : own;
-    float square;
-    float4 old = known({ point_at(c.view, float2(at) + 0.5, k.depth), h.up, k.thing }, k.mirror, square);
+        mean = all_ > 0.0 ? mean / all_ : light;
+        around = bright(mean);
+        float middle = (around * all_ + own) / (all_ + 1.0);
+        spread_ = all_ > 1.0 ? sqrt(max((squares + own * own) / (all_ + 1.0) - middle * middle, 0.0)) : own;
+    }
     // one path that found a tiny bright thing would be a spot in many pictures
-    float b = bright(light), most = 12.0 * max(around, bright(old.rgb)) + 1.0e-3;
-    if (all_ > 4.0 && b > most) { light *= most / b; b = most; }
+    float b = bright(light), most = 12.0 * (1.0 + old.a) * max(around, bright(old.rgb)) + 1.0e-3;
+    if ((all_ > 4.0 || !alone) && b > most) { light *= most / b; b = most; }
     if (old.a > 0.0 && c.changed != 0)
     {
         // light may be another one now: what is known stays near what the samples around say
         bool other = c.changed > 1;
         float wide = other ? 2.0 * spread_ / sqrt(all_ + 1.0) : spread_;
         float was = bright(old.rgb), to = clamp(was, around - wide, around + wide);
-        if (all_ > (other ? 1.0 : 8.0) && (other || to != was))
+        if (all_ > (other ? 1.0 : 4.0) && (other || to != was))
         {
             // another lamp has another color, too
             old.rgb = was > 1.0e-6 && !other ? old.rgb * (to / was) : mean * (to / max(around, 1.0e-6));
-            square = square * (to * to) / max(was * was, 1.0e-12);
+            apart *= to / max(was, 1.0e-6);
             old.a = min(old.a, other ? 1.0 : 2.0);
         }
         else if (other) old.a = 0.0;
     }
     float mirrors = k.mirror >= 2.0 ? 0.0 : k.mirror;
     float many = min(old.a, lerp(c.most, 1.0, mirrors)), part = 1.0 / (many + 1.0);
+    float before = bright(old.rgb), square = lerp(apart * apart + before * before, b * b, part);
     light = lerp(old.rgb, light, part);
-    square = lerp(square, b * b, part);
     many += 1.0;
     float middle = bright(light), off = max(square - middle * middle, 0.0);
+    c.mark[i] = marked(thing, sqrt(off));
     off = many < 4.0 ? max(off, spread_ * spread_) : off * many / (many - 1.0);
-    c.now[i].light = packed(float4(light, many));
-    c.now[i].square = sqrt(square);
+    c.light[i] = packed(float4(light, many));
     c.other[i] = packed(float4(light, sqrt(off / many)));
 }
 
@@ -271,42 +315,37 @@ void reuse(uint2 at : SV_DispatchThreadID)
 
 static const float AT[3] = { 0.5, 0.25, 0.0 };
 
-// A mean over the same surface, each time from twice as far. What differs by more than the grain explains stays apart.
-[shader("compute")] [numthreads(8, 8, 1)]
-void spread(uint2 at : SV_DispatchThreadID)
+uint2 half_size() { return (told.c.size + 1) / 2; }
+
+// One step over a picture of this size, whose pixels lie `grid` of the whole one's apart. What differs by more than the grain explains stays apart.
+uint2 spreads(uint2 at, uint2 size, int grid, int apart, Near* near, uint2* from, Seen k, float samples)
 {
-    Calms* c = told.c;
-    if (any(at >= c.size)) return;
-    uint i = at.y * c.size.x + at.x;
-    uint2* from = (told.step & 1) != 0 ? c.one : c.other;
-    uint2* into = (told.step & 1) != 0 ? c.other : c.one;
-    Kept k = c.now[i];
-    if (k.thing == NONE) { into[i] = 0; return; }
-    Here h = here(c.view, at, k);
-    int apart = 1 << told.step;
+    uint i = at.y * size.x + at.x;
     float4 own = unpacked(from[i]);
-    if (k.mirror < 2.0 && k.mirror > 0.5 && told.step > 1) { into[i] = from[i]; return; }
+    Here h = here(told.c.view, at * grid + uint2(k.part), k);
     // how far off it may be is a guess itself, and steadier as a mean
     float off = 0.0, all_ = 0.0;
     for (int y = -1; y <= 1; y++)
         for (int x = -1; x <= 1; x++)
         {
-            int2 to = clamp(int2(at) + int2(x, y), int2(0), int2(c.size) - 1);
-            float v = unpack_half(from[to.y * c.size.x + to.x].y).y, w = AT[abs(x)] * AT[abs(y)];
+            int2 to = clamp(int2(at) + int2(x, y), int2(0), int2(size) - 1);
+            float v = unpack_half(from[to.y * size.x + to.x].y).y, w = AT[abs(x)] * AT[abs(y)];
             off += w * v * v;
             all_ += w;
         }
     // of few samples nobody can tell light from grain yet
-    float samples = unpacked(k.light).a, may = (3.0 + 20.0 / (samples * samples)) * sqrt(off / all_) + 1.0e-4, b = bright(own.rgb);
+    float may = (3.0 + 20.0 / (samples * samples)) * sqrt(off / all_) + 1.0e-4, b = bright(own.rgb);
     float whole = AT[0] * AT[0], errors = whole * whole * own.a * own.a;
     float3 sum = whole * own.rgb;
     for (int y = -1; y <= 1; y++)
         for (int x = -1; x <= 1; x++)
         {
             int2 to = int2(at) + int2(x, y) * apart;
-            if ((x == 0 && y == 0) || any(to < 0) || any(to >= int2(c.size))) continue;
-            uint n = to.y * c.size.x + to.x;
-            float w = AT[abs(x)] * AT[abs(y)] * same(h, c.now[n], float2(x, y) * apart);
+            if ((x == 0 && y == 0) || any(to < 0) || any(to >= int2(size))) continue;
+            uint n = to.y * size.x + to.x;
+            Near other = near[n];
+            float2 away = float2((to - int2(at)) * grid + int2(other.way >> 30 & 1, other.way >> 31) - k.part);
+            float w = AT[abs(x)] * AT[abs(y)] * same(h, other, away);
             if (w <= 0.0) continue;
             float4 l = unpacked(from[n]);
             w *= exp(-abs(bright(l.rgb) - b) / may);
@@ -314,10 +353,82 @@ void spread(uint2 at : SV_DispatchThreadID)
             errors += w * w * l.a * l.a;
             whole += w;
         }
-    sum /= whole;
-    into[i] = packed(float4(sum, sqrt(errors) / whole));
-    // the next picture goes on from here: so what is known spreads as well
-    if (told.step == 0) c.now[i].light = packed(float4(sum, unpacked(k.light).a));
+    return packed(float4(sum / whole, sqrt(errors) / whole));
+}
+
+// A mean over the same surface with the pixels right beside. The next picture goes on from here: so what is known spreads as well.
+[shader("compute")] [numthreads(8, 8, 1)]
+void spread(uint2 at : SV_DispatchThreadID)
+{
+    Calms* c = told.c;
+    if (any(at >= c.size)) return;
+    uint i = at.y * c.size.x + at.x;
+    Near near = c.near[i];
+    if (!(near.depth > 0.0)) { c.one[i] = 0; return; }
+    float samples = unpack_half(c.light[i].y).y;
+    uint2 made = spreads(at, c.size, 1, 1, c.near, c.other, seen(near), samples);
+    c.one[i] = made;
+    c.light[i] = uint2(made.x, pack_half(float2(unpack_half(made.y).x, samples)));
+}
+
+// From here on a quarter of the pixels does: light that still has to be spread changes slowly. Each stands for one of its four, in turns the
+// nearest and the farthest, so that what is thin stays in, and what is behind it too.
+[shader("compute")] [numthreads(8, 8, 1)]
+void halve(uint2 at : SV_DispatchThreadID)
+{
+    Calms* c = told.c;
+    uint2 size = half_size();
+    if (any(at >= size)) return;
+    uint i = at.y * size.x + at.x, all_ = size.x * size.y;
+    bool nearest = ((at.x + at.y) & 1) == 0;
+    Near best = {};
+    uint2 part = 0;
+    for (uint n = 0; n < 4; n++)
+    {
+        uint2 to = 2 * at + uint2(n & 1, n >> 1);
+        if (any(to >= c.size)) continue;
+        Near k = c.near[to.y * c.size.x + to.x];
+        if (k.depth > 0.0 && (!(best.depth > 0.0) || (k.depth < best.depth) == nearest)) { best = k; part = uint2(n & 1, n >> 1); }
+    }
+    c.other[all_ + i] = 0;
+    best.way |= (part.x << 30) | (part.y << 31);
+    ((Near*)c.other)[i] = best;
+    if (!(best.depth > 0.0)) return;
+    Here h = here(c.view, 2 * at + part, seen(best));
+    float3 sum = 0.0;
+    float errors = 0.0, whole = 0.0;
+    for (uint n = 0; n < 4; n++)
+    {
+        uint2 to = 2 * at + uint2(n & 1, n >> 1);
+        if (any(to >= c.size)) continue;
+        uint j = to.y * c.size.x + to.x;
+        float w = all(to == 2 * at + part) ? 1.0 : same(h, c.near[j], float2(int2(to) - int2(2 * at + part)));
+        if (w <= 0.0) continue;
+        float4 l = unpacked(c.one[j]);
+        sum += w * l.rgb;
+        errors += w * w * l.a * l.a;
+        whole += w;
+    }
+    c.other[all_ + i] = packed(float4(sum / whole, sqrt(errors) / whole));
+}
+
+// The same mean in the half picture, each time from twice as far.
+[shader("compute")] [numthreads(8, 8, 1)]
+void spread_half(uint2 at : SV_DispatchThreadID)
+{
+    Calms* c = told.c;
+    uint2 size = half_size();
+    if (any(at >= size)) return;
+    uint i = at.y * size.x + at.x, all_ = size.x * size.y;
+    uint2* from = c.other + all_ * (1 + (told.step & 1));
+    uint2* into = c.other + all_ * (2 - (told.step & 1));
+    Near* near = (Near*)c.other;
+    if (!(near[i].depth > 0.0)) { into[i] = 0; return; }
+    Seen k = seen(near[i]);
+    // a picture in a mirror has edges that the mirror doesn't
+    if (k.mirror < 2.0 && k.mirror > 0.5 && told.step > 0) { into[i] = from[i]; return; }
+    uint2 whole = 2 * at + uint2(k.part);
+    into[i] = spreads(at, size, 2, 1 << told.step, near, from, k, unpack_half(c.light[whole.y * c.size.x + whole.x].y).y);
 }
 
 // Back to a picture. ------------------------------------------------------------------------------------------------------------------------
@@ -327,14 +438,34 @@ void colors(uint2 at : SV_DispatchThreadID)
 {
     Calms* c = told.c;
     if (any(at >= c.size)) return;
-    uint i = at.y * c.size.x + at.x;
-    Given g = c.given[i];
-    float3 light = picture_at(at);
-    if (g.thing != NONE)
+    uint i = at.y * c.size.x + at.x, color = c.color[i];
+    float3 light;
+    if (color == 0) light = picture_at(at);
+    else
     {
-        bool glows;
-        float3 color = color_of(g, light, glows);
-        light = unpacked(((told.step & 1) != 0 ? c.one : c.other)[i]).rgb * color;
+        // the half pictures around, as far as they show the same surface in the same light
+        float4 own = unpacked(c.one[i]);
+        Here h = here(c.view, at, seen(c.near[i]));
+        uint2 size = half_size();
+        uint2* from = c.other + size.x * size.y * (1 + (told.step & 1));
+        int2 middle = int2(at / 2), aside = int2(at & 1) * 2 - 1;
+        float samples = unpack_half(c.light[i].y).y, b = bright(own.rgb), whole = 0.01;
+        float3 sum = whole * own.rgb;
+        for (int n = 0; n < 4; n++)
+        {
+            int2 off = int2(n & 1, n >> 1), to = middle + off * aside;
+            if (any(to < 0) || any(to >= int2(size))) continue;
+            uint j = to.y * size.x + to.x;
+            Near other = ((Near*)c.other)[j];
+            float2 away = float2(2 * to + int2(other.way >> 30 & 1, other.way >> 31) - int2(at));
+            float w = (off.x != 0 ? 0.25 : 0.75) * (off.y != 0 ? 0.25 : 0.75) * same(h, other, away);
+            if (w <= 0.0) continue;
+            float4 l = unpacked(from[j]);
+            w *= exp(-abs(bright(l.rgb) - b) / ((3.0 + 20.0 / (samples * samples)) * max(own.a, l.a) + 1.0e-4));
+            sum += w * l.rgb;
+            whole += w;
+        }
+        light = sum / whole * ((color & GLOWS) != 0 ? float3(1.0) : float3((uint3(color) >> uint3(0, 10, 20)) & 1023) / 510.0);
     }
     pictures[c.flat_][at] = float4(light, 1.0);
 }
@@ -361,9 +492,9 @@ void settle(uint2 at : SV_DispatchThreadID)
 {
     Calms* c = told.c;
     if (any(at >= c.size)) return;
-    Kept k = c.now[at.y * c.size.x + at.x];
+    Near k = c.near[at.y * c.size.x + at.x];
     float3 own = pressed(images[c.flat_][at].rgb), mean = own, squares = own * own;
-    float nearest = k.thing == NONE ? 1.0e30 : k.depth, all_ = 1.0;
+    float nearest = k.depth > 0.0 ? k.depth : 1.0e30, all_ = 1.0;
     int2 of = int2(at);
     for (int i = 0; i < 9; i++)
     {
@@ -374,15 +505,15 @@ void settle(uint2 at : SV_DispatchThreadID)
         squares += l * l;
         all_ += 1.0;
         // an edge moves as what is in front
-        Kept n = c.now[to.y * c.size.x + to.x];
-        if (n.thing != NONE && n.depth < nearest) { nearest = n.depth; of = to; }
+        float depth = c.near[to.y * c.size.x + to.x].depth;
+        if (depth > 0.0 && depth < nearest) { nearest = depth; of = to; }
     }
     float3 result = own;
-    if (c.before != nullptr)
+    if (c.near_before != nullptr)
     {
-        Kept n = c.now[of.y * c.size.x + of.x];
-        bool empty = n.thing == NONE;
-        Place p = { point_at(c.view, float2(of) + 0.5, empty ? 1.0e6 : n.depth), empty ? 0.0 : unpack_way16(n.facing), n.thing };
+        uint n = of.y * c.size.x + of.x;
+        bool empty = nearest == 1.0e30;
+        Place p = { point_at(c.view, float2(of) + 0.5, empty ? 1.0e6 : nearest), empty ? 0.0 : float3(0.0, 0.0, 1.0), empty ? NONE : c.mark[n] & THINGS };
         float3 place;
         if (before_at(p, place))
         {
@@ -415,8 +546,9 @@ void keep(uint2 at : SV_DispatchThreadID)
     uint i = at.y * c.size.x + at.x;
     pictures[c.steady][at] = float4(picture_at(at), 1.0);
     Given g = c.given[i];
-    Kept k = c.now[i];
-    if (g.thing == NONE || k.thing != g.thing) return;
+    Near near = c.near[i];
+    if (g.thing == NONE || !(near.depth > 0.0) || (c.mark[i] & THINGS) != min(g.thing, THINGS)) return;
+    Seen k = seen(near);
     float3 light = picture_at(at);
     bool glows;
     float3 color = color_of(g, light, glows);
@@ -428,11 +560,9 @@ void keep(uint2 at : SV_DispatchThreadID)
         uint by = to.y * c.size.x + to.x;
         bool other;
         float3 beside = color_of(c.given[by], 0.0, other);
-        if (same(h, c.now[by], float2(to - int2(at))) < 0.1 || (!glows && any(abs(beside - color) > 0.1 * color + 0.01))) return;
+        if (same(h, c.near[by], float2(to - int2(at))) < 0.1 || (!glows && any(abs(beside - color) > 0.1 * color + 0.01))) return;
     }
     float3 alone = without(light, color);
-    float was = bright(unpacked(k.light).rgb), now = bright(alone), many = float(c.samples);
-    c.now[i].light = packed(float4(alone, many));
     // how much the samples differ among each other is known from before
-    c.now[i].square = sqrt(max(k.square * k.square - was * was, 0.0) + now * now);
+    c.light[i] = packed(float4(alone, float(c.samples)));
 }

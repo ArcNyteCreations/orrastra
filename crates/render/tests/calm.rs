@@ -246,29 +246,27 @@ fn a_view_at_rest_is_as_without() {
 #[test]
 #[ignore = "a measurement, not a check"]
 fn how_long() {
-    const TIMES: u32 = 100;
+    const TIMES: usize = 300;
     let mut stage = Stage::new();
     let (subject, view) = trials::yard();
-    let subject = Arc::new(subject);
+    // the same twice, but nobody knows that before having looked
+    let twice = [Arc::new(subject.clone()), Arc::new(subject)];
     for size in [[960, 540], [1920, 1080], [3840, 2160]] {
         stage.size = size;
-        stage.follows(&subject, &view, 1, 5);
+        stage.follows(&twice[0], &view, 1, 5);
         let mut calm = Calm::new(&stage.card, size).unwrap();
-        // once before, for what has to be made first
-        let mut took = [1, TIMES].map(|times| {
+        for (name, others) in [("first", 0), ("only the eye moves", 0), ("something else does too", 1)] {
+            let times = if name == "first" { 1 } else { TIMES };
             stage.tracer.load();
             let began = Instant::now();
-            for _ in 0..times {
-                stage.tracer.calm(&mut calm, &subject, &view).unwrap();
+            for i in 0..times {
+                stage.tracer.calm(&mut calm, &twice[i & others], &view).unwrap();
             }
+            // it waits for the card, and is no more than one in a hundred of it
             stage.shot(Some((&mut calm, 1.0)));
-            began.elapsed().as_secs_f32() * 1e3
-        });
-        took[1] = (took[1] - took[0]) / (TIMES - 1) as f32;
-        let (longest, bytes) = (stage.tracer.load().longest_other, calm.bytes() >> 20);
-        println!(
-            "{size:?}: {:.2} ms a picture, {longest:.2} the longest work, {bytes} MB",
-            took[1]
-        );
+            let took = began.elapsed().as_secs_f32() * 1e3 / times as f32;
+            let (longest, bytes) = (stage.tracer.load().longest_other, calm.bytes() >> 20);
+            println!("{size:?}, {name}: {took:.2} ms a picture, {longest:.2} the longest work, {bytes} MB");
+        }
     }
 }
