@@ -2286,7 +2286,10 @@ mod tests {
             let runs = [0.7, 0.5, 0.6, 0.05].map(number);
             let wall = [0.6, 0.8].map(number);
             let from: Vec<&Formula> = runs.iter().chain([&place]).chain(&wall).collect();
-            row(format!("Drips {seed}"), RowMath::Drips(seed), &from, ValueKind::Number);
+            for from_edges in [false, true] {
+                let name = format!("Drips {from_edges} {seed}");
+                row(name, RowMath::Drips(from_edges, seed), &from, ValueKind::Number);
+            }
         }
         row(
             "Heat".into(),

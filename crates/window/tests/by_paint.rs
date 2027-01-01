@@ -151,3 +151,24 @@ fn a_hand_paints_a_cube() {
     rest(&mut s, &[3]);
     assert_eq!(s.now().scene.write(), before);
 }
+
+/// With a painted mask picked the same brush paints that, in numbers and not in colors.
+#[test]
+fn a_hand_paints_a_mask() {
+    let mut s = cube();
+    s.window.desk().run("add_paint_layer", []);
+    s.window.desk().run("add_mask", [("mask", "painted".into())]);
+    s.until(|n| n.scene.nodes().iter().any(|(_, n)| *n.kind == *"mask_painted"));
+    let [from, _, to] = TOP.map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().iter().any(|(_, n)| many(n, "strokes") == 1));
+    let now = s.now();
+    let mask = now.scene.nodes().iter().find(|(_, n)| *n.kind == *"mask_painted");
+    let strokes = mask.unwrap().1.setting("strokes").unwrap().map().unwrap().clone();
+    let stroke = Value::read(strokes.iter().next().unwrap().1.text().unwrap()).unwrap();
+    let paint = stroke.map().unwrap().map("brush").unwrap().map("paint").unwrap();
+    assert_eq!(
+        paint.iter().map(|(k, v)| (&**k, v.number())).collect::<Vec<_>>(),
+        [("mask", Some(1.0))]
+    );
+}
