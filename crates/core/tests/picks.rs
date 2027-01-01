@@ -80,6 +80,7 @@ fn part(seed: u64) -> (Arc<Shape>, Vec<Tool>) {
             wall: 0.0,
             names: vec![],
             points: vec![],
+            along: 2,
         })
     };
     let plate = pulled(Contour::Box, [0.0; 3], 0.0, [3.0 * CELL, 2.0 * CELL], TOP);
@@ -332,6 +333,7 @@ fn solid(outline: Contour, at: [f64; 3], half: [f64; 2], tall: f64) -> Arc<Shape
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     });
     Shape::new(solid, &"solid".into())
 }
