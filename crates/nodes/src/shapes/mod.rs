@@ -132,7 +132,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     quick("cage", cage::cage),
     NodeCode {
-        version: 1,
+        version: 2,
         reads: &[Reads::Id, Reads::TimeUnless0("wind"), Reads::Places(hanging::HELD)],
         ..long("hanging_cable", hanging::cable)
     },

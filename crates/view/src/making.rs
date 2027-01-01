@@ -217,7 +217,7 @@ impl Making {
         let Profile::Round(radius) = sweep.profile else {
             return None;
         };
-        if sweep.flat || sweep.closed || sweep.stops.len() < 2 {
+        if sweep.flat || sweep.closed || sweep.stops.len() < 2 || !sweep.middles.is_empty() {
             return None;
         }
         let mm = |x: f64| (x * spot.size * MM) as f32;

@@ -166,3 +166,42 @@ fn a_chain_in_a_narrow_loop_hangs_all_the_way_down() {
         }
     }
 }
+
+/// How smooth a wire is never hangs on how many points its middle line gets, and a link is two half circles and what is straight between them.
+#[test]
+fn wires_are_round_and_bend_in_true_curves() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let thick = 0.1;
+    let hang = |kind: &str, points: f64, sag: f64| {
+        let mut scene = Scene::new();
+        let settings = [
+            ("kind", kind.into()),
+            ("thickness", thick.into()),
+            ("sag", sag.into()),
+            ("points", points.into()),
+            ("end", [2.0, 0.0, 2.5].into()),
+        ];
+        node(&mut scene, "it", "hanging_cable", settings);
+        hung(&works, &scene, 0.0)
+    };
+    let (coarse, fine) = (hang("cable", 2.0, 2.0).0, hang("cable", 4000.0, 2.0).1);
+    let gauge = Gauge::new(&coarse);
+    let mut probe = gauge.probe();
+    for p in &places(&fine)[50..3950] {
+        let d = probe.value(*p);
+        assert!((d + 0.5 * thick).abs() < 0.02 * 0.5 * thick, "{d} at {p:?}");
+    }
+    // one link of a chain that is pulled straight, the middle one of 13: 0.3 by 0.34 outside what it takes from the next
+    let chain = hang("chain", 2.0, 0.0).0;
+    let gauge = Gauge::new(&chain);
+    let mut probe = gauge.probe();
+    let size = 4.0 / (4.0f64 / 0.3).round() / 0.3;
+    let (bend, half) = (0.5 * 2.4 * thick * size, 0.5 * 4.0 * thick * size);
+    for i in 0..=90 {
+        let (sin, cos) = f64::from(i).to_radians().sin_cos();
+        let (x, out) = (half - bend + bend * cos, bend * sin);
+        let on = [[x, out, 2.5], [x, 0.0, 2.5 + out]].map(|p| probe.value(p));
+        let least = on[0].min(on[1]);
+        assert!((least + 0.5 * thick * size).abs() < 1e-6, "{i}: {on:?}");
+    }
+}

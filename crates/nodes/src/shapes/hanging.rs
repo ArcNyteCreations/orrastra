@@ -20,9 +20,9 @@ const EARTH: f64 = 9.81;
 const AIR: f64 = 1.2 * 1.1;
 /// The strands of a rope go round once in so many of its widths.
 const LAY: f64 = 3.5;
-/// So many straight pieces make one turn of a strand, or one bend of a link.
-const PIECES: usize = 12;
-/// A rope with more pieces is drawn smooth: from where all of it is seen nobody sees a strand.
+/// So far from its true line a wire may lie, in its radius. It goes along parts of circles, each running on from the one before as it does.
+const OFF: f64 = 0.015;
+/// A rope with more such parts is drawn smooth: from where all of it is seen nobody sees a strand.
 const ROPE_MOST: usize = 20_000;
 const LINKS_MOST: f64 = 20_000.0;
 
@@ -173,6 +173,17 @@ impl Hung {
         plus(plus(self.from, flat, on), self.up, high)
     }
 
+    /// Which way it runs there.
+    fn way(&self, share: f64) -> P3 {
+        let flat = plus(self.way, self.up, -dot(self.way, self.up));
+        match self.how {
+            How::Straight => unit(self.way),
+            How::Folded(low) => self.up.map(|x| if share * self.long < low { -x } else { x }),
+            // it is as steep as it is long from its lowest place
+            How::Curve(a, low) => unit(plus(unit(flat), self.up, share * self.long / a + sinh(-low / a))),
+        }
+    }
+
     fn places(&self, many: usize) -> Vec<P3> {
         (0..many).map(|i| self.at(i as f64 / (many - 1) as f64)).collect()
     }
@@ -243,21 +254,131 @@ pub(super) fn cable(call: &Call) -> Result<Vec<Data>> {
     let thick = call.number("thickness");
     let field = match call.word("kind") {
         "chain" => chain(call, &hung, thick)?,
-        "rope" => rope(call, &hung, thick, many)?,
-        _ => vec![Data::Field(round(call, places.clone(), 0.5 * thick, false))],
+        "rope" => rope(call, &hung, thick)?,
+        _ => vec![Data::Field(smooth(call, &hung, thick))],
     };
     Ok(field.into_iter().chain([line(call, &hung, places)?]).collect())
 }
 
-/// A round wire along these places.
-fn round(call: &Call, places: Vec<P3>, radius: f64, closed: bool) -> std::sync::Arc<orrastra_field::Shape> {
-    let stops = places.into_iter().map(|at| Stop {
+/// A line of straight parts and parts of circles.
+struct Wire {
+    places: Vec<P3>,
+    /// On the way to the next place.
+    middles: Vec<P3>,
+}
+
+impl Wire {
+    fn from(place: P3) -> Wire {
+        Wire {
+            places: vec![place],
+            middles: vec![],
+        }
+    }
+
+    fn straight(&mut self, to: P3) {
+        let from = self.places[self.places.len() - 1];
+        self.middles.push(plus(from, plus(to, from, -1.0), 0.5));
+        self.places.push(to);
+    }
+
+    /// On in a part of a circle that starts toward `corner`, which is as far from both its ends.
+    fn bend(&mut self, corner: P3, to: P3) {
+        let from = self.places[self.places.len() - 1];
+        let half = plus(from, plus(to, from, -1.0), 0.5);
+        let cos = 0.5 * long(plus(to, from, -1.0)) / long(plus(corner, from, -1.0)).max(1e-300);
+        self.middles
+            .push(plus(half, plus(corner, half, -1.0), cos / (1.0 + cos)));
+        self.places.push(to);
+    }
+
+    /// Along a curve, in as many parts as it takes to lie this near. `at` gives the place at a share of it, and which way it runs there.
+    /// It begins with `first` even pieces, of two parts each. None when that takes more than `most`.
+    fn along(at: impl Fn(f64) -> (P3, P3), first: usize, off: f64, most: usize) -> Option<Wire> {
+        let mut made = Wire::from(at(0.0).0);
+        // what is still to do, the next one last
+        let mut todo: Vec<[f64; 2]> = (0..first)
+            .rev()
+            .map(|i| [i, i + 1].map(|i| i as f64 / first as f64))
+            .collect();
+        while let Some([from, to]) = todo.pop() {
+            let middle = 0.5 * (from + to);
+            let ([a, way], [b, next], [half, _]) = (
+                <[P3; 2]>::from(at(from)),
+                <[P3; 2]>::from(at(to)),
+                <[P3; 2]>::from(at(middle)),
+            );
+            let chord = plus(b, a, -1.0);
+            let fits = || {
+                let (corners, joint) = bends([a, b], [way, next])?;
+                let mut two = Wire::from(a);
+                two.bend(corners[0], joint);
+                two.bend(corners[1], b);
+                // it is farthest off at the quarters and, where it leans to one side, in the middle
+                let all = [0.25, 0.5, 0.75].map(|s| if s == 0.5 { half } else { at(from + s * (to - from)).0 });
+                let near = all.iter().all(|p| two.misses(*p) < off);
+                near.then_some(two)
+            };
+            let last = to - from < 1e-9 || long(chord) < 1e-3 * off;
+            match if dot(way, next) > 0.3 || last { fits() } else { None } {
+                Some(two) => {
+                    made.middles.extend(&two.middles);
+                    made.places.extend(&two.places[1..]);
+                }
+                None if last => made.straight(b),
+                None => todo.extend([[middle, to], [from, middle]]),
+            }
+            if made.middles.len() + todo.len() > most {
+                return None;
+            }
+        }
+        Some(made)
+    }
+
+    /// How far a place is from the nearest of its circles, which it is beside.
+    fn misses(&self, p: P3) -> f64 {
+        let each = self.places.windows(2).zip(&self.middles).map(|(two, middle)| {
+            let half = plus(two[0], plus(two[1], two[0], -1.0), 0.5);
+            let (out, chord) = (plus(*middle, half, -1.0), 0.5 * long(plus(two[1], two[0], -1.0)));
+            let high = long(out);
+            let to = plus(p, *middle, -1.0);
+            let y = dot(to, unit(plus(two[1], two[0], -1.0)));
+            let x = if high > 1e-12 * chord { dot(to, unit(out)) } else { 0.0 };
+            let z2 = (dot(to, to) - y * y - x * x).max(0.0);
+            let round = 2.0 * high / (chord * chord + high * high);
+            let (a, b) = (1.0 + round * x, round * y);
+            if y.abs() > chord * 1.01 {
+                return f64::INFINITY;
+            }
+            let off = match high > 1e-12 * chord {
+                true => (2.0 * x + round * (x * x + y * y)) / (sqrt(a * a + b * b) + 1.0),
+                false => 0.0,
+            };
+            sqrt(off * off + z2)
+        });
+        each.fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// Two parts of circles from one place to another that start and end this way and run into each other: the corner of each, and where they meet.
+fn bends([from, to]: [P3; 2], [way, next]: [P3; 2]) -> Option<([P3; 2], P3)> {
+    let (chord, both) = (plus(to, from, -1.0), plus(way, next, 1.0));
+    // corners as far from each other as both are from their ends
+    let (square, on, far) = (2.0 * (1.0 - dot(way, next)), dot(chord, both), dot(chord, chord));
+    let long = far / (on + sqrt(on * on + square * far));
+    let corners = [plus(from, way, long), plus(to, next, -long)];
+    (long > 0.0 && long.is_finite()).then(|| (corners, plus(corners[0], plus(corners[1], corners[0], -1.0), 0.5)))
+}
+
+/// A round wire.
+fn round(call: &Call, wire: Wire, radius: f64, closed: bool) -> std::sync::Arc<orrastra_field::Shape> {
+    let stops = wire.places.into_iter().map(|at| Stop {
         at,
         size: 1.0,
         tilt: 0.0,
     });
     let sweep = Sweep {
         stops: stops.collect(),
+        middles: wire.middles,
         profile: Profile::Round(radius),
         flat: !closed,
         closed,
@@ -265,28 +386,69 @@ fn round(call: &Call, places: Vec<P3>, radius: f64, closed: bool) -> std::sync::
     shape(call, ShapeKind::Sweep(sweep))
 }
 
+/// One wire as thick as all of it.
+fn smooth(call: &Call, hung: &Hung, thick: f64) -> std::sync::Arc<orrastra_field::Shape> {
+    let wire = match hung.how {
+        How::Curve(..) => Wire::along(
+            |share| (hung.at(share), hung.way(share)),
+            1,
+            OFF * 0.5 * thick,
+            usize::MAX,
+        )
+        .expect("any number will do"),
+        How::Straight => {
+            let mut wire = Wire::from(hung.at(0.0));
+            wire.straight(hung.at(1.0));
+            wire
+        }
+        How::Folded(low) => {
+            let mut wire = Wire::from(hung.at(0.0));
+            for share in [low / hung.long, 1.0] {
+                wire.straight(hung.at(share));
+            }
+            wire
+        }
+    };
+    round(call, wire, 0.5 * thick, false)
+}
+
 /// Three strands laid round each other.
-fn rope(call: &Call, hung: &Hung, thick: f64, many: usize) -> Result<Vec<Data>> {
+fn rope(call: &Call, hung: &Hung, thick: f64) -> Result<Vec<Data>> {
     let turns = hung.long / (LAY * thick);
-    let fine = many.max((turns * PIECES as f64).ceil().min(1e9) as usize + 1);
-    if 3 * fine > ROPE_MOST {
-        return Ok(vec![Data::Field(round(call, hung.places(many), 0.5 * thick, false))]);
-    }
-    let places = hung.places(fine);
-    let ways = ways(&places);
     let side = hung.side();
     // round strands that touch each other, in a circle of the rope's width. A little thicker, as they press into each other
     let radius = 1.06 * 0.5 * thick / (1.0 + 2.0 / sqrt(3.0));
     let strand = |k: usize| {
-        let at = |i: usize| {
-            let angle = TAU * (turns * i as f64 / (fine - 1) as f64 + k as f64 / 3.0);
-            let (sin, cos) = sincos(angle);
-            let out = plus(side.map(|x| x * cos), cross(ways[i], side), sin);
-            plus(places[i], out, 0.5 * thick - radius)
+        let at = |share: f64| {
+            let (sin, cos) = sincos(TAU * (turns * share + k as f64 / 3.0));
+            let out = plus(side.map(|x| x * cos), cross(hung.way(share), side), sin);
+            plus(hung.at(share), out, 0.5 * thick - radius)
         };
-        round(call, (0..fine).map(at).collect(), radius, false)
+        // so little of a turn that what is left out is nothing
+        let step = (1e-5 / turns).min(1e-5);
+        let way = |share: f64| unit(plus(at((share + step).min(1.0)), at((share - step).max(0.0)), -1.0));
+        // four pieces for each turn are as near as that
+        Wire::along(
+            |share| (at(share), way(share)),
+            (4.0 * turns).ceil() as usize,
+            OFF * radius,
+            ROPE_MOST / 3,
+        )
     };
-    all(call, (0..3).map(strand).collect())
+    let strands = match turns * 8.0 > (ROPE_MOST / 3) as f64 {
+        true => None,
+        false => (0..3).map(strand).collect::<Option<Vec<_>>>(),
+    };
+    match strands {
+        Some(strands) => all(
+            call,
+            strands
+                .into_iter()
+                .map(|wire| round(call, wire, radius, false))
+                .collect(),
+        ),
+        None => Ok(vec![Data::Field(smooth(call, hung, thick))]),
+    }
 }
 
 /// Links, each a quarter turned from the one before. One is a closed wire, and the others are copies of it.
@@ -320,18 +482,22 @@ fn chain(call: &Call, hung: &Hung, thick: f64) -> Result<Vec<Data>> {
     });
     // one right in the fold of a loop has no length
     let spots = spots.filter(|(_, spot)| spot.size > 1e-3).collect();
-    // two bends and what is straight between them, to the middle of the wire
-    let bend = 0.5 * (wide - thick);
-    let straight = (0.5 * (carries + thick) - bend).max(0.0);
-    let flat = bend.min(0.5 * (carries + thick));
-    let half = |sign: f64| {
-        (0..=PIECES).map(move |i| {
-            let (sin, cos) = sincos(PI * (i as f64 / PIECES as f64 - 0.5));
-            [sign * (straight + flat * cos), sign * bend * sin, 0.0]
-        })
-    };
-    let mut wire: Vec<P3> = half(1.0).chain(half(-1.0)).collect();
-    wire.push(wire[0]);
+    // to the middle of the wire: straight sides, and as much of a circle between them as has room
+    let half = [0.5 * (carries + thick), 0.5 * (wide - thick)];
+    let bend = half[0].min(half[1]);
+    let corners = [[1.0, -1.0], [1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0]];
+    let on = |[x, y]: [f64; 2]| [x * half[0], y * half[1], 0.0];
+    let mut wire = Wire::from(plus(on(corners[0]), [-1.0, 0.0, 0.0], bend));
+    for i in 0..4 {
+        let (corner, next) = (corners[i], corners[(i + 1) % 4]);
+        let way = |to: [f64; 2]| unit(plus(on(to), on(corner), -1.0));
+        let after = plus(on(corner), way(next), bend);
+        wire.bend(on(corner), after);
+        let before = plus(on(next), way(next), -bend);
+        if long(plus(before, after, -1.0)) > 1e-9 * bend {
+            wire.straight(before);
+        }
+    }
     let link = round(call, wire, 0.5 * thick, true);
     Ok(vec![Data::Field(changed(call, link, Change::Copies(spots)))])
 }

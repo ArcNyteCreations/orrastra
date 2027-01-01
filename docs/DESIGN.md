@@ -219,6 +219,7 @@ An object has one material: what it is made of, how that looks, and what lies on
 ## What hangs
 
 - **A Hanging Cable is a shape** (`nodes/shapes/hanging.rs`): a wire along the curve that its weight gives it, three such strands round each other for a rope, and for a chain one link with copies, each a quarter turned. A rope of more than 20,000 pieces is smooth. Its second output is the middle line, for nodes that work with curves.
+- **Wires bend in parts of circles** (`field::Sweep::middles`), each worked out exactly and running on into the next one. A link is two half circles and two rods. A cable and a strand are no circles: they get as many parts as it takes to lie within 1.5 % of the wire's radius, 8 for a turn of a strand. On the software driver that renders 10 to 27 % quicker than the 12 straight pieces a bend had before. Only a round wire can bend so.
 - **Its ends go by other objects** through `Reads::Places`: where the origins of the objects stand that some settings name, seen from the one in `from`. Only places count, so another look or shape of the holder makes nothing anew. One that is gone leaves the end where the step says.
 - **Form 5 of the scene file** turns old cables, which gave faces, over: a *Material Output* they went through becomes the one for shapes, and what takes only faces gets a mesh of them.
 
