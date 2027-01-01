@@ -447,6 +447,12 @@ impl Finals {
         all.lines().filter_map(|l| l.parse().ok()).collect()
     }
 
+    /// Forgets all but these: the others are gone or damaged, and are made again.
+    pub fn keeps_made(&self, id: &str, frames: &[i64]) -> Result<()> {
+        let all: String = frames.iter().map(|f| format!("{f}\n")).collect();
+        Ok(fs::write(self.folder_of(id).join(MADE), all)?)
+    }
+
     pub fn has_made(&self, id: &str, frame: i64) -> Result<()> {
         let path = self.folder_of(id).join(MADE);
         let mut file = File::options().create(true).truncate(false).write(true).open(path)?;

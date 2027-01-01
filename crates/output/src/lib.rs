@@ -11,6 +11,6 @@ mod video;
 mod words;
 mod work;
 
-pub use pictures::is_whole;
+pub use orrastra_core::is_whole;
 pub use process::{Awake, render_here};
 pub use work::work;

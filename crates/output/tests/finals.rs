@@ -51,13 +51,14 @@ fn main() -> ExitCode {
         }
     }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 8] = [
+    let all: [Test; 9] = [
         ("cuts_and_takes", cameras),
         ("a_region_and_more_around", region),
         ("large_geometry_and_a_time_limit", large),
         ("the_window_goes_and_all_frames_come", window_goes),
         ("killed_again_and_again_it_comes_to_the_same_picture", killed),
         ("pause_stop_and_go_on", paused),
+        ("broken_pictures_are_made_again", broken_pictures),
         ("a_simulation_is_waited_for", simulated),
         ("its_grain_goes_and_stays_in_the_file", grain),
     ];
@@ -305,6 +306,25 @@ fn window_goes(home: &Path) {
         last + 1,
         "and the video"
     );
+}
+
+/// The list says two frames are made, but one picture was taken away and one broken since: both are made again.
+fn broken_pictures(home: &Path) {
+    let scene = scene(&[("width", 32.into()), ("height", 18.into()), ("spp", 1.into())]);
+    let finals = ask(home, "broken", &scene, &[1, 2, 3], "a_####.png", 300.0);
+    finals.has_made("broken", 1).unwrap();
+    finals.has_made("broken", 2).unwrap();
+    fs::write(
+        home.join("a_0002.png"),
+        b"\x89PNG\r\n\x1a\n cut off here, and longer than a head",
+    )
+    .unwrap();
+    start(&finals).wait().unwrap();
+    wait(&finals, "broken");
+    assert_eq!(finals.progress("broken").unwrap().done, 3);
+    for frame in 1..=3 {
+        read(home.join(format!("a_{frame:04}.png")));
+    }
 }
 
 fn paused(home: &Path) {

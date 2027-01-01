@@ -23,7 +23,7 @@ use crate::desk::file_name;
 use crate::edit::checked;
 use crate::{Desk, State, lock, memory};
 
-pub use names::{Format, file_of, frames_in};
+pub use names::{Format, file_of, frames_in, is_whole};
 pub use record::{Eye, Final, Finals, Progress, Stage, Wanted, is_full, unfinished};
 pub use video::{Codec, encoder, sound as sound_of_video, step};
 
@@ -66,8 +66,8 @@ pub struct Wish {
 pub enum VideoOf {
     /// As the setting *Render File* names them, or one of them by its name. Empty: what that setting says.
     Named(Name),
-    /// Their files, with `#` for the frame.
-    Files(PathBuf),
+    /// Those of a render: their files, with `#` for the frame, and all the frames it was asked for.
+    Of(PathBuf, Arc<[i64]>),
 }
 
 impl Wish {
@@ -383,19 +383,36 @@ impl Desk {
         let known = camera::cameras(scene);
         let camera = known.iter().find(|c| Some(c.id) == used.as_ref()).map(|c| &**c.name);
         let words = words(state.place(), camera);
-        let (output, frames) = match of {
+        let (output, mut frames) = match of {
             VideoOf::Named(text) if text.trim().is_empty() => {
                 names::pictures_there(said("output"), scene.home(), &words)?
             }
             VideoOf::Named(text) => names::pictures_there(text, scene.home(), &words)?,
-            VideoOf::Files(files) => (files.clone(), names::frames_there(files)?),
+            VideoOf::Of(files, _) => (files.clone(), names::frames_there(files)?),
         };
-        let missing = video::missing(&frames);
+        // a damaged picture counts as a missing one
+        let mut missing = video::missing(&frames);
+        let there = frames.len();
+        let (whole, damaged): (Vec<i64>, Vec<i64>) =
+            frames.into_iter().partition(|f| is_whole(&names::file_of(&output, *f)));
+        frames = whole;
+        let damaged_too = !damaged.is_empty();
+        match of {
+            VideoOf::Of(_, asked) => missing = asked.iter().copied().filter(|f| !frames.contains(f)).collect(),
+            VideoOf::Named(_) => missing.extend(damaged),
+        }
+        missing.sort();
+        ensure!(
+            !frames.is_empty(),
+            "All {there} pictures {} are damaged",
+            output.display()
+        );
         if !missing.is_empty() && !anyway {
             let some: Vec<String> = missing.iter().take(8).map(i64::to_string).collect();
             let more = if missing.len() > 8 { " and more" } else { "" };
             bail!(
-                "These frames are missing in {}: {}{more}. Render them first, or turn on Make It Anyway: then the picture before stays until the next",
+                "These frames are missing{} in {}: {}{more}. Render them first, or turn on Make It Anyway: then the picture before stays until the next",
+                if damaged_too { " or damaged" } else { "" },
                 output.display(),
                 some.join(", ")
             );

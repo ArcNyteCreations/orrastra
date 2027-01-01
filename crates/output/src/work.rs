@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use orrastra_core::{
-    Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, long, now_in_words,
-    scripts_of_render, size,
+    Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, is_whole, long,
+    now_in_words, scripts_of_render, size,
 };
 use orrastra_denoise::{Denoiser, Grainy};
 use orrastra_gpu::Card;
@@ -22,7 +22,7 @@ use orrastra_render::{Done, Limits, Part, Projection, Quality, Saved, Tracer, Vi
 use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Meshes, Ready};
-use crate::pictures::{How, Picture, is_other, is_whole};
+use crate::pictures::{How, Picture, is_other};
 use crate::sums::{Kept, Pace, SumsFiles};
 use crate::video::Video;
 use crate::words::About;
@@ -133,7 +133,13 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
     desk.log_performance(None);
     let mut now = finals.progress(id).unwrap_or_default();
     (now.stage, now.does) = (Stage::Renders, "Opening the scene".into());
-    let made = finals.made(id);
+    // what a person or a crash took away or broke since is made again
+    let mut made = finals.made(id);
+    let there = made.len();
+    made.retain(|f| is_whole(&one.file(*f)));
+    if made.len() < there {
+        finals.keeps_made(id, &made)?;
+    }
     now.skipped = 0;
     now.done = made.len();
     let _ = finals.say(id, &now);
@@ -188,7 +194,10 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
     if let Err(e) = did {
         (now.stage, now.why) = (Stage::Failed, format!("{e:#}"));
     }
-    (now.does, now.part) = (String::new(), 0.0);
+    now.does = String::new();
+    if !matches!(now.stage, Stage::Paused | Stage::Stopped) {
+        now.part = 0.0; // else it says how far the picture is that it goes on with
+    }
     finals.log(
         id,
         &format!("Ends: {}, after {}. {}", now.stage.word(), long(now.spent), now.why),
@@ -324,8 +333,10 @@ impl Work<'_> {
                 self.now.skipped += 1;
                 continue;
             }
-            self.now.frame = Some(frame);
-            (self.now.part, self.now.samples) = (0.0, 0.0);
+            if self.now.frame != Some(frame) {
+                self.now.part = 0.0;
+            }
+            (self.now.frame, self.now.samples) = (Some(frame), 0.0);
             let next = coming.take().filter(|c| c.frame == frame);
             let next = next.unwrap_or_else(|| Coming::begin(&self.desk, &self.one, frame, i, &meshes));
             let ready = loop {
@@ -371,7 +382,10 @@ impl Work<'_> {
                 .find(|f| !skips || !is_whole(&self.one.file(*f)));
             coming = after.map(|f| Coming::begin(&self.desk, &self.one, f, i + 1, &meshes));
             match self.trace(frame, &ready, &mut on_card) {
-                Ok(Ok(picture)) => self.writes(frame, place, picture)?,
+                Ok(Ok(picture)) => {
+                    self.now.part = 0.0; // it counts as a whole one now
+                    self.writes(frame, place, picture)?
+                }
                 Ok(Err(ends)) => return Ok(Some(ends)),
                 Err(e) => {
                     if on_card.is_none() {
@@ -592,7 +606,8 @@ impl Work<'_> {
                                 return Ok(Err(ends));
                             }
                         };
-                        self.took = (self.took.0 + working + began.elapsed(), self.took.1 + 1);
+                        // with what it had before going on, or the others would seem quick
+                        self.took = (self.took.0 + time + began.elapsed(), self.took.1 + 1);
                         return Ok(Ok(Made {
                             saved: new,
                             clean,
