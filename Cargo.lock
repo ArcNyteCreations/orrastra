@@ -2816,6 +2816,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-denoise"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "half",
+ "orrastra-gpu",
+ "orrastra-slang",
+]
+
+[[package]]
 name = "orrastra-field"
 version = "0.0.1"
 dependencies = [
@@ -2934,6 +2945,7 @@ dependencies = [
  "image",
  "orrastra-color",
  "orrastra-core",
+ "orrastra-denoise",
  "orrastra-gpu",
  "orrastra-nodes",
  "orrastra-render",
