@@ -35,6 +35,7 @@ pub struct Edit {
 }
 
 /// What a command has to say.
+#[derive(PartialEq)]
 pub(crate) struct Said {
     what: String,
     done: bool,
