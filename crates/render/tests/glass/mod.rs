@@ -14,7 +14,7 @@ const ICE: f32 = 1.31;
 const UP: [f64; 3] = [0.0, 0.0, 1.0];
 const AHEAD: [f64; 3] = [1.0, 0.0, 0.0];
 
-fn clear(ior: f32, color: [f32; 3]) -> Material {
+pub(super) fn clear(ior: f32, color: [f32; 3]) -> Material {
     Material::new(Look::Principled(Principled {
         base_color: color,
         roughness: 0.0,
@@ -155,6 +155,9 @@ fn clear_things_in_each_other_have_one_surface_between_them() {
         for (name, plates, triangles, high, iors, color) in &cases {
             // straight down and aslant, but not so far that no light gets out
             for aslant in [0.0, 0.6_f64] {
+                if own_walk && aslant == 0.0 {
+                    continue; // the other walk has shown that, and this test is long
+                }
                 let ahead = aslant.tan() + 1e-4;
                 let view = look([0.0, 0.0, *high], [0.0, ahead, high - 1.0], 1e-3);
                 let many = Quality {
@@ -176,6 +179,28 @@ fn clear_things_in_each_other_have_one_surface_between_them() {
             }
         }
     }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// A shape that changes while the shutter is open is another thing for each part of the time. Here the eye is in a clear one for half of it,
+/// and for the other half in the air over a colored one.
+#[test]
+fn what_is_gone_is_not_around_a_path() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let plates = [Plate(0.1, 1.5, GLASS, WHITE, 0), Plate(0.0, 0.3, GLASS, [0.25; 3], 0)];
+    let mut subject = stack(&plates, |_| false);
+    subject.moves.whiles = vec![(0, [0.0, 0.5]), (1, [0.5, 1.0])];
+    let mut tracer = stage.tracer(SMALL);
+    tracer.exposes(orrastra_render::Exposure::default());
+    let view = look([0.0, 0.0, 0.9], [0.0, 1e-4, -0.1], 1e-3);
+    tracer
+        .begin(&subject, false, &view, [12, 12], quality(256), None)
+        .unwrap();
+    let all = light(&mut tracer);
+    let mean = all.iter().map(|p| f64::from(p[0])).sum::<f64>() / all.len() as f64;
+    let is = 0.5 * gets_through(&[GLASS, 1.0], 0.0) + 0.5 * 0.25 * gets_through(&[1.0, GLASS, 1.0], 0.0);
+    assert!((mean - is).abs() < 0.006, "{mean} and not {is}");
     assert_eq!(stage.card.mistakes(), 0);
 }
 

@@ -72,6 +72,7 @@ uint2 around(Subject* subject, float3 at, float time, uint but, uint2 known)
         looks++;
         Node* node = s.clear_nodes + n;
         bool outside = any(at < node.low) || any(at > node.high);
+        if (!outside && node.thing != NONE && !is_there(s, node.thing, time)) outside = true;
         n = !outside && node.thing == NONE ? n + 1 : node.past;
         if (outside || node.thing == NONE || node.thing == but) continue;
         Thing t = thing_at(s, node.thing, time);
@@ -142,6 +143,7 @@ public bool meets_at_once(Subject* subject, Asked a, uint left, bool through, ui
         looks++;
         Node* node = nodes + n;
         bool outside = any(high < node.low) || any(low > node.high);
+        if (!outside && node.thing != NONE && !is_there(s, node.thing, a.time)) outside = true;
         n = !outside && node.thing == NONE ? n + 1 : node.past;
         if (outside || node.thing == NONE || node.thing == left) continue;
         Thing t = thing_at(s, node.thing, a.time);
