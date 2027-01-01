@@ -89,7 +89,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 4,
+        version: 5,
         ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {

@@ -33,6 +33,8 @@ const LOOKS: usize = 24;
 /// So much of a face's size a pocket goes out over its open sides, or a wall of no thickness would be left there. Little, as it takes that
 /// much of something thin beside it that no look met.
 const BESIDE: [f64; 2] = [2e-3, 2e-4];
+/// The same over sides where the whole part ends: from afar the view takes half a pixel for the surface, and a gap of that for a wall.
+const WELL_OVER: f64 = 2e-2;
 
 pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
@@ -219,7 +221,7 @@ impl One<'_> {
                 None if self.is_shared(side) => 0.0,
                 None => self.inset.max(0.0),
             };
-            let Room { grows, sides } = self.room(&edges, &open, from, far);
+            let Room { grows, sides, ends } = self.room(&edges, &open, from, far);
             // beside some nothing stands, all the way down. Beside the others it goes only as far as what stands there
             let free: Vec<_> = sides.iter().filter(|s| s.1 >= far).collect();
             let all_open: Vec<_> = sides.iter().filter(|s| s.1 > 0.0).collect();
@@ -230,7 +232,14 @@ impl One<'_> {
                 }
                 let some: HashSet<*const RimSide> = some.iter().map(|s| std::ptr::from_ref(s.0)).collect();
                 let goes = |side: &RimSide| some.contains(&std::ptr::from_ref(side));
-                let grown = self.moved(&|_, side| if goes(side) { -grows } else { keeps(side) });
+                let by = |side: &RimSide, over: f64| match goes(side) {
+                    true if ends.contains(&std::ptr::from_ref(side)) => -over,
+                    true => -grows,
+                    false => keeps(side),
+                };
+                let out = |over: f64| self.rims.moved(&|_, side| by(side, over));
+                let wide = out(grows.max(WELL_OVER * size));
+                let grown = if wide.1 < 1.0 { out(grows).0 } else { wide.0 };
                 all.extend(down(&grown, from, floor));
             }
         } else if larger {
@@ -496,8 +505,11 @@ impl One<'_> {
             return Room {
                 grows: OVER * size,
                 sides,
+                ends: HashSet::new(),
             };
         }
+        let ends = sides.iter().filter(|s| is_end(s));
+        let ends: HashSet<_> = ends.map(|s| std::ptr::from_ref(s.0)).collect();
         // the pieces of a round wall are many, and alike
         let every = sides.len().div_ceil(4 * LOOKS);
         let room = |share: f64| {
@@ -536,11 +548,15 @@ impl One<'_> {
             let looked: Vec<f64> = looked.collect();
             let sides = sides.iter().enumerate().map(|(i, s)| {
                 let next = i.div_ceil(every) % looked.len();
-                (s.0, looked[i / every].min(looked[next]))
+                match ends.contains(&std::ptr::from_ref(s.0)) {
+                    true => (s.0, far),
+                    false => (s.0, looked[i / every].min(looked[next])),
+                }
             });
             Room {
                 grows,
                 sides: sides.collect(),
+                ends: ends.clone(),
             }
         };
         let free = |room: &Room| room.sides.iter().map(|s| s.1).sum::<f64>();
@@ -549,7 +565,9 @@ impl One<'_> {
             return first;
         }
         let less = room(BESIDE[1]);
-        if free(&less) > free(&first) { less } else { first }
+        // what `room` keeps off is no gain. So near to the part the view would take the gap for a wall, so only where it is needed
+        let gain = 0.01 * first.grows * first.sides.len() as f64;
+        if free(&less) > free(&first) + gain { less } else { first }
     }
 }
 
@@ -559,6 +577,8 @@ struct Room<'a> {
     grows: f64,
     /// The sides, each with how deep nothing stands there.
     sides: Vec<(&'a RimSide, f64)>,
+    /// Those where the whole part ends, where nothing of it can be in the way.
+    ends: HashSet<*const RimSide>,
 }
 
 /// How far a shape goes along a way, at the most.
