@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What extruding and insetting need of the window: which faces the hand takes hold of, and how wide a rim can get.
+//! What extruding, insetting, moving and tilting faces need of the window: which faces the hand takes hold of, and how far they can go.
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use orrastra_core::command;
-use orrastra_nodes::{Anchor, face_room};
+use orrastra_nodes::{Anchor, can_move, face_room};
 use orrastra_scene::{Map, Value};
 use orrastra_tools::{Drag, Hold, tool};
 use orrastra_ui::Ui;
@@ -19,6 +19,9 @@ use crate::side::shown_unit;
 /// How deep an inset goes that was never used before: some is needed, or there would be nothing to see of it.
 const DEPTH: f64 = -0.01;
 
+/// The tools that take a face along with the walls beside it.
+const MOVES: [&str; 2] = ["offset_faces", "tilt_faces"];
+
 /// The depth of the last inset is used again only up to this part of the smallest side of what is held.
 const MOST_KEPT: f64 = 0.25;
 
@@ -30,12 +33,12 @@ pub(crate) enum FaceRoom {
     #[default]
     Unasked,
     /// Of this drag.
-    Coming(u64, Receiver<Option<Most>>),
+    Coming(u64, Receiver<Result<Most, &'static str>>),
     Known(u64, Most),
 }
 
 impl Inside {
-    /// Begins one of the two with the faces that are picked.
+    /// Begins one of these with the faces that are picked.
     pub(crate) fn extrudes(&mut self, ui: &mut Ui, id: &str) {
         let Some(tool) = tool(id) else { return };
         let picked: Vec<Anchor> = self.now.parts.iter().filter(|p| is_face(p)).cloned().collect();
@@ -55,7 +58,7 @@ impl Inside {
         };
         if found.iter().any(|(_, grip)| !grip.flat) {
             self.desk.tell(
-                "A round face can't be extruded. Pull it instead: that changes its radius",
+                "A round face can't go as a whole. Pull it instead: that changes its radius",
                 true,
             );
             return;
@@ -91,14 +94,30 @@ impl Inside {
         if !self.takes(ui, tool, hold, &all, None) {
             return;
         }
+        if id == "tilt_faces"
+            && let Some(mut run) = self.drag.take()
+        {
+            // the one of its two axes that points more to the person, or the hand would hardly see it turn
+            let axes = held.hold().axes;
+            let [_, _, back] = camera.axes();
+            let much = |i: usize| (0..3).map(|k| axes[k][i] * back[k]).sum::<f64>().abs();
+            if let Some(other) = run.drag.key("Y").filter(|_| much(1) > much(0)) {
+                self.told(&mut run, other, &camera);
+            }
+            self.drag = Some(run);
+        }
         let Some(run) = &self.drag else { return };
         let own = all.into_iter().filter(|p| p.object.as_ref() == Some(&last.object));
         let (own, place) = (own.collect::<Vec<_>>(), on.place);
         if let Some(shape) = on.shape.shape().cloned() {
             let number = run.drag.number();
             let size = place.turn.iter().map(|row| row[0] * row[0]).sum::<f64>().sqrt();
-            let coming =
-                self.work_out(move |_| Ok(face_room(&shape, &own).map(|(x, d)| (x * size, d.map(|d| d * size)))));
+            let goes_whole = MOVES.contains(&id);
+            let coming = self.work_out(move |_| {
+                let moves = own.iter().filter(|_| goes_whole).try_for_each(|face| can_move(&shape, face));
+                let room = || face_room(&shape, &own).ok_or("The outline of this face can't be read, so nothing can be made out of it. Cut with an outline of your own instead");
+                Ok(moves.and_then(|()| room()).map(|(x, d)| (x * size, d.map(|d| d * size))))
+            });
             self.face_room = FaceRoom::Coming(number, coming);
         }
     }
@@ -108,11 +127,13 @@ impl Inside {
         if let FaceRoom::Coming(of, coming) = &self.face_room
             && let Ok(found) = coming.try_recv()
         {
-            if found.is_none() {
-                let why = "The outline of this face can't be read, so nothing can be made out of it. Cut with an outline of your own instead";
-                self.desk.tell(why, true);
-            }
-            self.face_room = found.map_or(FaceRoom::Unasked, |most| FaceRoom::Known(*of, most));
+            self.face_room = match found {
+                Ok(most) => FaceRoom::Known(*of, most),
+                Err(why) => {
+                    self.desk.tell(why, true);
+                    FaceRoom::Unasked
+                }
+            };
         }
     }
 
@@ -126,12 +147,14 @@ impl Inside {
         }
     }
 
-    /// What the bar below says while one of the two runs.
+    /// What the bar below says while one of these runs.
     pub(crate) fn extrude_says(&self, drag: &Drag, pressed: bool, typing: bool) -> Option<String> {
         let id = drag.tool().command.id;
         let more = match id {
             "extrude" => "I: rim",
             "inset_faces" => "D: depth   O: outset",
+            "offset_faces" => "",
+            "tilt_faces" => "Y: the other way   H: what stays",
             _ => return None,
         };
         let keep = if pressed { "Let go" } else { "Click, Enter" };
@@ -144,7 +167,7 @@ impl Inside {
             let shown = long.trim_end_matches('0').trim_end_matches('.').to_owned();
             format!("{shown} {}", if unit.shown.is_empty() { unit.kept } else { unit.shown })
         };
-        let far = asked(if id == "extrude" { "distance" } else { "depth" }).and_then(|v| v.number());
+        let far = asked(if id == "inset_faces" { "depth" } else { "distance" }).and_then(|v| v.number());
         let stops = match self.face_room {
             FaceRoom::Known(of, (most, _)) if of == drag.number() && !outset && wide.is_some_and(|w| w >= most) => {
                 format!("The rim stops at {}   ", size(most))
@@ -159,13 +182,14 @@ impl Inside {
         if typing {
             return (!stops.is_empty()).then(|| format!("{stops}Enter: keep   Escape: back   Backspace: delete"));
         }
-        let several = if self.now.parts.len() > 1 {
+        let several = if self.now.parts.len() > 1 && !MOVES.contains(&id) {
             "   T: each on its own"
         } else {
             ""
         };
         Some(format!(
-            "{stops}{keep}: keep   Escape: back   {more}{several}   Digits: exact   Ctrl: steps   Shift: fine"
+            "{stops}{keep}: keep   Escape: back{}{more}{several}   Digits: exact   Ctrl: steps   Shift: fine",
+            if more.is_empty() { "" } else { "   " }
         ))
     }
 }

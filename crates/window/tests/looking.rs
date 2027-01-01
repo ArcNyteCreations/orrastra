@@ -171,6 +171,11 @@ fn views_come_back_with_the_scene() {
     s.key("Ctrl+Alt+Q");
     rest(&mut s);
     assert_eq!(s.window.look().views.len(), 4);
+    let solid = &mut s.window.look().view_mut().solid;
+    solid.set("cavity", true.into()).unwrap();
+    solid.set("reach", 2.0.into()).unwrap();
+    rest(&mut s);
+    let solids: Vec<_> = s.window.look().views.iter().map(|v| v.solid.clone()).collect();
     let were: Vec<_> = s.window.look().views.iter().map(|v| v.camera).collect();
     s.window.desk().run("save_scene", [("path", path.clone())]);
     s.until(|n| n.file.is_some() && !n.changed());
@@ -184,7 +189,83 @@ fn views_come_back_with_the_scene() {
         let gap = (0..3).map(|i| (are.eye()[i] - was.eye()[i]).abs()).fold(0.0, f64::max);
         assert!(gap < 1e-6 && are.flat == was.flat, "{are:?} was {was:?}");
     }
+    let solid = other.window.look().views.iter().map(|v| v.solid.clone());
+    assert_eq!(solid.collect::<Vec<_>>(), solids);
     assert!(!other.now().changed());
+}
+
+/// The box with how Solid looks shows what counts, and what is set there is seen in the view once the engine draws it.
+#[test]
+fn solid_options_change_the_view() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    rest(&mut s);
+    let mut camera = Camera::new(&s);
+    let wide = s.size[0] as usize;
+    // whether the edge of the cube that is nearest is lighter than both sides beside it
+    let comes = |camera: &mut Camera, s: &mut Stage, lighter: bool| {
+        let began = std::time::Instant::now();
+        loop {
+            let now = camera.take(s);
+            let row = &now[430 * wide * 4..];
+            let most = (560..640).map(|x| row[x * 4]).max().unwrap();
+            if (most > row[500 * 4].max(row[660 * 4]).saturating_add(20)) == lighter {
+                return camera.save(s, if lighter { "solid cavity" } else { "solid usual" });
+            }
+            assert!(began.elapsed().as_secs() < 60, "{lighter} never comes");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let set = |s: &mut Stage, on: bool| {
+        let orrastra_core::Run::Window(run) = orrastra_core::command("solid_options").unwrap().run else {
+            panic!("it is about the window");
+        };
+        run(s.window.look(), &Args::default());
+        rest(s);
+        assert_eq!(s.says("Ridge"), !on, "only with cavity does it do something");
+        s.click_on("Cavity");
+        rest(s);
+        assert!(s.says("Ridge") == on && s.window.look().view().solid.is("cavity") == on);
+        s.key("Escape");
+        rest(s);
+    };
+    set(&mut s, true);
+    comes(&mut camera, &mut s, true);
+    set(&mut s, false);
+    comes(&mut camera, &mut s, false);
+    // each ball that can be picked is there, and the view gets its color
+    let names = orrastra_render::MATCAPS.iter().map(|ball| ball.name);
+    assert!(names.eq(orrastra_core::MATCAPS));
+    let orrastra_core::Run::Window(run) = orrastra_core::command("solid_options").unwrap().run else {
+        panic!("it is about the window");
+    };
+    run(s.window.look(), &Args::default());
+    rest(&mut s);
+    // the list of a setting opens over the box, which stays
+    s.click_on("Light");
+    rest(&mut s);
+    assert!(s.says("matcap") && s.says("Cavity"));
+    s.key("Escape");
+    rest(&mut s);
+    assert!(!s.says("matcap") && s.says("Cavity"), "only the list closes");
+    s.click_on("Light");
+    rest(&mut s);
+    s.click_on("matcap");
+    rest(&mut s);
+    s.click_on("MatCap red wax");
+    let began = std::time::Instant::now();
+    loop {
+        let now = camera.take(&mut s);
+        let side = &now[(430 * wide + 660) * 4..];
+        if side[0] / 2 > side[1] {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 60, "{:?} is no red wax", &side[..3]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    camera.save(&mut s, "solid matcap");
 }
 
 #[test]
@@ -798,6 +879,65 @@ fn a_view_through_a_camera_shows_its_picture_and_cuts_with_it() {
     Camera::new(&s).save(&mut s, "camera");
     s.key("Ctrl+Alt+B");
     s.until(|n| *n.scene.render_setting("region") == false.into());
+}
+
+/// The key moved whatever was picked to the eye, and people lost their part.
+#[test]
+fn the_camera_comes_to_the_view_and_the_picked_part_stays() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    s.key("Ctrl+Alt+Num 0");
+    s.until(|_| true);
+    let stands = at(&s, 0);
+    assert_eq!(stands, [0.0, 0.0, 0.5], "without a camera nothing moves");
+    // one that is shaken stands elsewhere than its object
+    s.window.desk().run("create_camera", [("shot", "portrait".into())]);
+    s.until(|n| n.scene.objects().len() == 2);
+    s.window.desk().run("select", [("objects", "Cube".into())]);
+    s.until(|n| n.scene.label(n.active.as_ref().unwrap()) == &"Cube".into());
+    s.key("Num 3");
+    rest(&mut s);
+    let eye = s.window.look().view().camera.eye();
+    s.key("Ctrl+Alt+Num 0");
+    let began = std::time::Instant::now();
+    while s.window.look().view().through.is_none() {
+        assert!(began.elapsed() < stage::PATIENCE, "it never looks through the camera");
+        s.step(vec![]);
+        std::thread::yield_now();
+    }
+    s.until(|_| true);
+    let now = s.window.look().view().camera.eye();
+    assert!((0..3).all(|k| (now[k] - eye[k]).abs() < 1e-3), "{now:?} is not {eye:?}");
+    assert_eq!(of(&s, "Cube"), stands);
+}
+
+/// Where the object of this name stands.
+fn of(s: &Stage, name: &str) -> [f64; 3] {
+    let now = s.now();
+    let mut all = now.scene.objects().iter();
+    at(s, all.position(|(id, _)| **now.scene.label(id) == *name).unwrap())
+}
+
+/// What the settings of its nodes don't tell the size of was filmed as if it were a meter large and stood in the middle.
+#[test]
+fn a_new_camera_shows_what_is_there() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.window.desk().run("add_step", [("type", "field_array".into())]);
+    s.window.desk().run("move", [("by", [40.0, 0.0, 0.0].into())]);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.go(middle(&s));
+    s.key("F3");
+    s.write("camera");
+    s.key("Return");
+    s.until(|_| true);
+    s.key("Return");
+    s.until(|n| n.scene.objects().len() == 2);
+    let eye = of(&s, "Camera");
+    assert!((eye[0] - 40.0).abs() < 15.0, "{eye:?} is not before what stands at 40");
 }
 
 #[test]

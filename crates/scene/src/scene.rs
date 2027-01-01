@@ -50,6 +50,7 @@ pub struct Scene {
     // who uses an action
     acts: Pairs,
     node_acts: Pairs,
+    read_objects: Pairs, // the nodes that name other objects, by their type
     pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
     stamp: u64,          // see `stamp`
@@ -65,6 +66,9 @@ pub enum User {
     /// A part of the file, by its name there, such as "lighting".
     Part(Name),
 }
+
+/// The type of node that gives the shape of other objects.
+pub const OF_OBJECTS: &str = "object_shape";
 
 type Pairs = Shared<(Name, Name), (), 64>;
 
@@ -87,6 +91,7 @@ pub fn stem(label: &str) -> &str {
 /// One step of a shape's recipe, or of anything else that is worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
+    /// Its type. [`Node::set_kind`] changes it.
     pub kind: Name,
     pub(crate) all: Map,
 }
@@ -165,6 +170,12 @@ impl Node {
     /// What the file says about it, all of it.
     pub fn all(&self) -> &Map {
         &self.all
+    }
+
+    /// Makes it a node of another type, in the file too. Its settings stay as they are.
+    pub fn set_kind(&mut self, kind: &str) {
+        self.kind = kind.into();
+        self.all.set("type", kind.into());
     }
 
     /// The version of its type, which counts for an asset.
@@ -638,6 +649,11 @@ impl Scene {
         second(&self.node_acts, action)
     }
 
+    /// The nodes that read other objects by their ids.
+    pub fn nodes_of_objects(&self) -> impl Iterator<Item = &Name> {
+        second(&self.read_objects, OF_OBJECTS)
+    }
+
     /// Which settings of a node or an object change by themselves: with keys, or by an expression. `all` is what the file says
     /// about it.
     pub fn driven<'a>(&'a self, all: &'a Map) -> Vec<&'a str> {
@@ -703,6 +719,22 @@ impl Scene {
             Some(now)
         });
         up.take(self.collections.len())
+    }
+
+    /// The objects in a collection and in those inside it, hidden ones too. Goes through all objects.
+    pub fn members(&self, collection: &str) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+        let is_in = |id: &str| self.collection_line(id).any(|(id, _)| **id == *collection);
+        let all: BTreeSet<&str> = match collection {
+            "" => BTreeSet::new(),
+            _ => self
+                .collections
+                .iter()
+                .map(|(id, _)| &**id)
+                .filter(|id| is_in(id))
+                .collect(),
+        };
+        let objects = (!all.is_empty()).then(|| self.objects.iter()).into_iter().flatten();
+        objects.filter(move |(_, object)| object.collections().any(|c| all.contains(c)))
     }
 
     /// Whether an object is seen in the "view" or a "render", or "selectable": its own switches, and one of its collections at
@@ -969,16 +1001,20 @@ impl Scene {
 
     /// Writes down which group a node is about to be in and which action it is about to use, in place of those it has.
     fn ends_for(&mut self, id: &str, new: Option<&Node>) {
-        let of = |n: &Node| (n.all.text(GROUP).cloned(), n.action().cloned());
-        let (old_group, old_action) = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
-        let (new_group, new_action) = new.map(of).unwrap_or_default();
-        if old_group == new_group && old_action == new_action {
+        let of = |n: &Node| {
+            let reads = (*n.kind == *OF_OBJECTS).then(|| Name::from(OF_OBJECTS));
+            (n.all.text(GROUP).cloned(), n.action().cloned(), reads)
+        };
+        let old = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
+        let new = new.map(of).unwrap_or_default();
+        if old == new {
             return;
         }
         let id = self.nodes.name(id).cloned().unwrap_or_else(|| id.into());
         for (all, old, new) in [
-            (&mut self.of_group, old_group, new_group),
-            (&mut self.node_acts, old_action, new_action),
+            (&mut self.of_group, old.0, new.0),
+            (&mut self.node_acts, old.1, new.1),
+            (&mut self.read_objects, old.2, new.2),
         ] {
             if old != new {
                 old.map(|old| all.remove_cow(&(old, id.clone())));

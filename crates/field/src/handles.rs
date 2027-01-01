@@ -169,6 +169,8 @@ pub(crate) struct Finder<'a> {
     fine: f64,
     /// How often it was asked how far a place is from a side.
     asked: Cell<usize>,
+    /// Of sides that lie in one plane, the one of the earlier solid comes first, not the one whose node's id comes first.
+    by_step: bool,
 }
 
 impl Eye {
@@ -227,6 +229,61 @@ impl Sight<'_> {
     /// Whether nothing of the shape hides a place on its sharp self.
     pub fn sees(&mut self, eye: &Eye, p: P3) -> bool {
         self.twin.seen(&mut self.real, &mut self.sharp, eye, p)
+    }
+
+    /// A place on an edge as the shape is drawn: in the middle of the bevel or the round that took the sharp edge away. `along` is which
+    /// way the edge goes there. None where that can't be told, as right at its end.
+    pub fn drawn(&mut self, p: P3, along: P3) -> Option<P3> {
+        let size = self.twin.real.long();
+        if self.twin.sharp.is_none() || self.real.value(p).abs() <= 1e-6 * size {
+            return Some(p);
+        }
+        // Halfway between both walls. The real shape can't be asked for that: so far off a bevel its value is only a guide.
+        let out = self.between_walls(p, along, 1e-5 * size)?;
+        // a bevel outside lies in the sharp shape, one that fills an inside edge lies out of it
+        let way = scale(out, -self.real.value(p).signum());
+        let (mut on, mut far) = (p, 0.0);
+        for _ in 0..64 {
+            let v = self.real.value(on);
+            if v.abs() <= 1e-9 * size {
+                return Some(on);
+            }
+            far += if dot(way, out) < 0.0 { v } else { -v };
+            on = add(p, scale(way, far));
+        }
+        None
+    }
+
+    /// The middle of the air around an edge of the sharp shape, looked at on a small ring around it. None where that isn't one piece.
+    fn between_walls(&mut self, p: P3, along: P3, near: f64) -> Option<P3> {
+        const PLACES: usize = 24;
+        let [one, other] = sizes::across(unit(along));
+        let at = |turn: f64| add(scale(one, turn.cos()), scale(other, turn.sin()));
+        let mut is_air = |turn: f64| self.sharp.value(add(p, scale(at(turn), near))) > 1e-3 * near;
+        let step = std::f64::consts::TAU / PLACES as f64;
+        let all: Vec<bool> = (0..PLACES).map(|i| is_air((i as f64 + 0.37) * step)).collect();
+        let (mut begins, mut ends) = (vec![], vec![]);
+        for i in 0..PLACES {
+            let next = all[(i + 1) % PLACES];
+            if next == all[i] {
+                continue;
+            }
+            let (mut before, mut after) = ((i as f64 + 0.37) * step, (i as f64 + 1.37) * step);
+            for _ in 0..12 {
+                let middle = 0.5 * (before + after);
+                if is_air(middle) == next {
+                    after = middle;
+                } else {
+                    before = middle;
+                }
+            }
+            if next { &mut begins } else { &mut ends }.push(after);
+        }
+        let ([from], [to]) = (&begins[..], &ends[..]) else {
+            return None;
+        };
+        let to = if to < from { to + std::f64::consts::TAU } else { *to };
+        Some(at(0.5 * (from + to)))
     }
 
     /// The face that is seen at a pixel, and where.
@@ -708,7 +765,10 @@ impl Twin {
     pub fn axis(&self, face: &Reached) -> Option<[P3; 2]> {
         let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
         let find = self.finder(1e-6 * self.real.long());
-        let ([low, high], line) = self.real.leaf(&side.route).axis(side.side, face.rest)?;
+        let ([low, high], line) = self
+            .real
+            .leaf(&side.route)
+            .axis(side.side, self.real.lies_at(&side.route, face.rest))?;
         let there = |p: P3| find.forth(&side.route, p, None);
         let (a, b) = (there(low)?, there(high)?);
         let along = |[a, b]: [P3; 2], s: f64| add(a, scale(sub(b, a), s));
@@ -787,12 +847,11 @@ fn axes(of: &Gauge, route: &Route, p: P3, step: f64) -> [P3; 3] {
     let step = if of.bends(route) { step } else { of.long() };
     let rows = slopes(of, route, p, step);
     let all = dot(rows[0], cross(rows[1], rows[2]));
-    [
-        cross(rows[1], rows[2]),
-        cross(rows[2], rows[0]),
-        cross(rows[0], rows[1]),
-    ]
-    .map(|v| scale(v, 1.0 / all))
+    let found = [(1, 2), (2, 0), (0, 1)].map(|(i, k)| scale(cross(rows[i], rows[k]), 1.0 / all));
+    let mut own = found;
+    let ways = of.leaf(route).ways();
+    (0..3).for_each(|k| own[ways[k]] = found[k]);
+    own
 }
 
 /// How each number of a place as the solid on a way sees it changes with the place.
@@ -816,6 +875,7 @@ impl<'a> Finder<'a> {
             probe: of.probe(),
             fine: fine.max(1e-9 * of.long()),
             asked: Cell::new(0),
+            by_step: false,
         }
     }
 
@@ -970,18 +1030,25 @@ impl<'a> Finder<'a> {
                 turns.push(0.0);
             }
             let next = turns.iter().skip(1).copied().chain([turns[0] + std::f64::consts::TAU]);
-            let out = turns.iter().zip(next).find_map(|(a, b)| {
-                let middle = 0.5 * (a + b);
-                let to = add(scale(x, middle.cos()), scale(y, middle.sin()));
+            // sides in one plane leave slits between them, where the middle still lies in both borders
+            let sectors = turns.iter().zip(next).filter(|(a, b)| b - **a > 1e-3);
+            let fine = self.fine;
+            let mut looks = sectors.flat_map(|(a, b)| {
                 // farther out in a narrow one, to stay clear of its borders
-                let far = self.fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                let far = fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                // right in the middle of a mirror neither half says that it is there
+                let some = if b - a > 0.1 { &[0.5, 0.25, 0.75][..] } else { &[0.5] };
+                some.iter().map(move |on| (a + on * (b - a), far))
+            });
+            let out = looks.find_map(|(turn, far)| {
+                let to = add(scale(x, turn.cos()), scale(y, turn.sin()));
                 self.surface(s, *n, add(p, scale(to, far)))
             });
             if let Some(out) = out {
                 all.push(((*s).clone(), out));
             }
         }
-        all.sort_by_cached_key(|(s, _)| self.of.name(&s.route, s.side));
+        all.sort_by_cached_key(|(s, _)| (self.by_step.then_some(s.route.leaf), self.of.name(&s.route, s.side)));
         all
     }
 

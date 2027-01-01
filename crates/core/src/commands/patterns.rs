@@ -112,7 +112,7 @@ pub(super) fn list() -> Vec<Command> {
         makes,
         on_copies(
             "leave_out_copies",
-            "Leave Out Copies",
+            "Leave Out of Pattern",
             "pattern array skip suppress remove single instance",
             "Take the copies of a pattern out whose faces are picked. They stay out when its count changes",
             vec![],
@@ -120,7 +120,7 @@ pub(super) fn list() -> Vec<Command> {
         ),
         on_copies(
             "change_copies",
-            "Change Copies...",
+            "Change in Pattern...",
             "pattern array single instance differ deeper",
             "Make the copies of a pattern whose faces are picked unlike the others: moved, turned, larger or deeper",
             vec![
@@ -146,7 +146,7 @@ pub(super) fn list() -> Vec<Command> {
             },
             ..plain(
                 "bring_back_copies",
-                "Bring Back All Copies",
+                "Bring Back in Pattern",
                 ("Steps", 0),
                 "The copies of a pattern that were left out or changed are as the others again",
                 Run::Change(bring_back),

@@ -65,7 +65,7 @@ fn answers(works: &Works, of: &str) -> String {
         if of == "field_filter" {
             settings.set("cell", 0.1.into()); // with its own it takes a minute here
         }
-        if of == "extrude_faces" {
+        if ["extrude_faces", "move_faces"].contains(&of) {
             // without a face it answers nothing
             let top =
                 r#"[{"kind": "face", "of": [{"shape": "field", "face": "+z"}], "rest": [0, 0, 1], "at": [0, 0, 1]}]"#;

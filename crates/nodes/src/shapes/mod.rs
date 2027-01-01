@@ -12,6 +12,7 @@ mod flat;
 mod hull;
 mod interior;
 mod meshes;
+pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
 pub(crate) mod pattern;
@@ -26,10 +27,10 @@ use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind,
-    Spot,
+    Spot, dot, scale,
 };
 use orrastra_geometry::Bench;
-use orrastra_scene::{Value, flipped, stretched};
+use orrastra_scene::{Matrix, Value, flipped, lengths, stretched, volume};
 
 use crate::{Call, Data, NodeCode, Reads, Sort};
 
@@ -73,6 +74,11 @@ fn points_need(call: &Call) -> Result<u64> {
 }
 
 pub(crate) const CODES: &[NodeCode] = &[
+    NodeCode {
+        version: 1,
+        reads: &[Reads::Id, Reads::Objects],
+        ..quick("object_shape", of_objects)
+    },
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
@@ -83,6 +89,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         version: 2,
         ..quick("extrude_faces", extrude::extrude)
     },
+    quick("move_faces", move_faces::moved),
     NodeCode {
         version: 1,
         ..quick("pattern", pattern::pattern)
@@ -388,6 +395,7 @@ fn straight(outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Pulled {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }
 }
 
@@ -419,8 +427,13 @@ fn about(pivot: P3, degrees: P3, size: f64, by: P3) -> P3 {
 }
 
 fn boolean(call: &Call) -> Result<Vec<Data>> {
-    let a = call.shape("a")?;
-    let b: Vec<Arc<Shape>> = call.shapes("b").cloned().collect();
+    let mut b: Vec<Arc<Shape>> = call.shapes("b").cloned().collect();
+    let a = match call.is_gone("a") {
+        false => call.shape("a")?,
+        // joined with others it leaves these, and of nothing nothing is left
+        true if call.word("mode") == "union" && !b.is_empty() => b.remove(0),
+        true => return Ok(vec![Data::Nothing]),
+    };
     if b.is_empty() {
         return Ok(vec![Data::Field(a)]);
     }
@@ -454,6 +467,43 @@ fn boolean(call: &Call) -> Result<Vec<Data>> {
         },
     };
     made(call, ShapeKind::Joined { a, b, how, seam })
+}
+
+/// All the objects it reads as one shape, each where it stands.
+fn of_objects(call: &Call) -> Result<Vec<Data>> {
+    let one = |(place, of): (&Matrix, &Arc<Shape>)| {
+        let long = lengths(&place.turn);
+        let [x, y, z] = flipped(&place.turn);
+        let (size, of) = (long[0], of.clone());
+        let even = long.iter().all(|l| (l / size - 1.0).abs() < 1e-9);
+        let square = [(x, y), (y, z), (z, x)]
+            .iter()
+            .all(|(a, b)| dot(*a, *b).abs() < 1e-9 * size * size);
+        // one that is only turned and sized keeps its faces and distances as they are
+        match even && square && volume(&place.turn) > 0.0 {
+            true => {
+                let axes = [x, y, z].map(|a| scale(a, 1.0 / size));
+                shape(
+                    call,
+                    ShapeKind::Placed(
+                        Spot {
+                            at: place.at,
+                            size,
+                            axes,
+                        },
+                        of,
+                    ),
+                )
+            }
+            false => changed(call, of, Change::Matrix([x, y, z, place.at])),
+        }
+    };
+    let all_of_them: Vec<Arc<Shape>> = call.placed().map(one).collect();
+    match all_of_them.len() {
+        0 => Ok(vec![Data::Nothing]), // whoever cuts with it goes on without
+        1 => Ok(vec![Data::Field(all_of_them[0].clone())]),
+        _ => all(call, all_of_them),
+    }
 }
 
 fn array(call: &Call) -> Result<Vec<Data>> {

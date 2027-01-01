@@ -115,7 +115,7 @@ wrong way costs a reader more than no name at all.
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |
-| `Grainy` in `render/shaders` | What is to be known of a pixel to take its grain out | |
+| `Grainy` in `render/shaders` and `denoise` | What is to be known of a pixel to take its grain out | |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
 | pass, `nodes::Step` | One small move of a world. A frame can take several | A step to undo; a step of a shape |
@@ -174,6 +174,7 @@ wrong way costs a reader more than no name at all.
 | sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
 | rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
+| hinge | The line across a face that stays where it is when the face tilts | |
 | rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |

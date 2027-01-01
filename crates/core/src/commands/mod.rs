@@ -29,6 +29,7 @@ mod lines;
 mod loading;
 mod matching;
 mod materials;
+mod move_faces;
 mod naming;
 mod nodes;
 mod objects;
@@ -41,6 +42,7 @@ mod patterns;
 mod places;
 mod planes;
 mod pull;
+mod remove_parts;
 pub(crate) mod renders;
 mod rulers;
 mod scripts;
@@ -51,6 +53,7 @@ mod settings;
 pub(crate) mod simulations;
 mod step_list;
 mod steps;
+mod tied;
 mod tools;
 mod towards;
 mod view;
@@ -77,6 +80,7 @@ pub use select::{count_pattern, saved};
 pub(crate) use step_list::moved;
 pub(crate) use steps::is_shape;
 pub use steps::{Adding, adding};
+pub(crate) use tied::rides_itself;
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, PoisonError, RwLock};
@@ -691,10 +695,13 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         nodes::list(),
         step_list::list(),
         steps::list(),
+        tied::list(),
         cut::list(),
         pull::list(),
         extrude::list(),
         patterns::list(),
+        move_faces::list(),
+        remove_parts::list(),
         frames::list(),
         groups::list(),
         custom::list(),

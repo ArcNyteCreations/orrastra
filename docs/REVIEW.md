@@ -12,7 +12,7 @@ The author fixes them and you check the fixes.
 
 **Verdict.** End with a comment that names the commit: "blocks at `abc1234`" or "clear at `abc1234`". A new push needs a new verdict on what changed.
 
-**Who merges.** The Opus reviewer, and nobody else: once every review the change needs is clear at the newest commit, and the checks are green.
+**Who merges.** The Opus reviewer, and nobody else: once every review the change needs is clear at the newest commit, and the checks are green, all of them: a draft's run goes without the tests on Windows and doesn't count.
 
 ## Blocks the merge
 

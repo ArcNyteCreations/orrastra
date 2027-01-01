@@ -46,8 +46,9 @@ Asked ray_of(uint2 at)
 uint step_of(Met met)
 {
     Shapes* s = &told.subject.shapes;
-    uint kind = s.forms[s.things[met.thing].form].kind;
-    return kind != RECIPE && kind != TRIANGLES ? WIRE : met.step;
+    Thing* t = s.things + met.thing;
+    uint kind = s.forms[t.form].kind, made_of = min(t.material, MADE_OF_MOST) << MADE_OF;
+    return made_of | (is_wire(kind) ? WIRE : min(met.step, STEP_MOST));
 }
 
 uint2 blocks() { return (told.size + SIDE - 1) / SIDE; }
@@ -208,7 +209,7 @@ void through(uint2 at : SV_DispatchThreadID)
             if (met.thing == NONE) break;
             Touched t = touched(s, b, met);
             float4 color = colored(v, s.things[met.thing].id, step_of(met), t.up, a.way);
-            color = thin(v, color, step_of(met) == WIRE ? 0.0 : abs(dot(t.up, a.way)));
+            color = thin(v, color, (step_of(met) & WIRE) != 0 ? 0.0 : abs(dot(t.up, a.way)));
             // the nearest first, and the farthest falls out
             if (many == LAYERS && met.far >= fars[LAYERS - 1]) break;
             uint to = many < LAYERS ? many++ : LAYERS - 1;

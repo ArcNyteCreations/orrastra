@@ -32,10 +32,12 @@ pub struct Form {
 #[derive(Clone, Debug)]
 pub enum Kind {
     Recipe(Arc<Written>),
-    /// These three come from [`Form::plain`].
+    /// These come from [`Form::plain`].
     Triangles(Plain),
     Lines(Plain),
     Dots(Plain),
+    /// Points with a size: see [`crate::Point::ball`].
+    Balls(Plain),
 }
 
 impl Form {

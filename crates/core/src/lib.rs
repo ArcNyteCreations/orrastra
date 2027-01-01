@@ -43,6 +43,7 @@ mod sculpts;
 mod search;
 mod sessions;
 mod simulations;
+mod solid;
 mod steps;
 mod tools;
 mod town;
@@ -74,7 +75,7 @@ pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
     Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
-    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step, unfinished,
+    encoder, file_of, frames_in, is_full, long, now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
@@ -100,6 +101,7 @@ pub use sculpts::Sculpts;
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
+pub use solid::{MATCAPS, SolidLook, solid_settings};
 pub use steps::{StepRow, Steps};
 pub use tools::{
     Axes, Base, CURSOR, Handling, MEASURE, Pivot, Pointer, SCULPT, SHAPE, Snapping, Target, Targets, round_to,

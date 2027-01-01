@@ -253,6 +253,31 @@ fn a_click_draws_a_straight_stroke_from_the_last_one() {
 }
 
 #[test]
+fn a_pen_that_presses_less_does_less_and_its_other_end_digs() {
+    let mut s = cube();
+    let y = [-0.3, 0.0, 0.3];
+    let hold = [(1.0, false), (0.3, false), (1.0, true)];
+    for (i, (pressure, flipped)) in hold.into_iter().enumerate() {
+        let [from, to] = [-0.2, 0.2].map(|x| at(&mut s, [x, y[i], 1.0]));
+        s.pen = Some(orrastra_ui::Pen {
+            pressure,
+            tilt: [0.0; 2],
+            turn: 0.0,
+            flipped,
+        });
+        s.drag(from, to);
+        rest(&mut s, &[i + 1]);
+    }
+    let [full, light, dug] = far(&mut s, &y.map(|y| [0.0, y, 1.0]))[..] else {
+        panic!()
+    };
+    assert!(
+        full < 2.0 * light && light < -1e-4 && dug > 1e-3,
+        "{full} {light} {dug}"
+    );
+}
+
+#[test]
 fn a_press_beside_the_shape_turns_the_view_and_one_on_another_object_takes_that() {
     let mut s = cube();
     let was = camera(s.window.look());

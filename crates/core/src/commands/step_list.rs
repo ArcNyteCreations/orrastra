@@ -325,7 +325,7 @@ fn move_to(edit: &mut Edit, steps: &Steps, at: usize, nodes: &[Name], order: &[N
     Ok(())
 }
 
-fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
+pub(super) fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
     let (last, steps) = home(edit, args)?;
     let mut nodes = args.nodes(&edit.state)?;
     // a pattern goes with the last step that it repeats

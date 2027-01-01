@@ -144,7 +144,12 @@ pub(crate) trait Recipes {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         // faces that go in leave less
-        if kind == "extrude_faces" && self.number(node, "distance") <= 0.0 {
+        let tilts = |id| self.number(node, id) != 0.0;
+        if kind == "extrude_faces" && self.number(node, "distance") <= 0.0
+            || kind == "move_faces"
+                && self.number(node, "distance") <= 0.0
+                && !["tilt_x", "tilt_y"].into_iter().any(tilts)
+        {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         // and so does what is cut out again and again
@@ -206,12 +211,16 @@ pub(crate) trait Recipes {
                 if self.word(node, "shape") != "lasso" || points.is_empty() {
                     both(size)
                 } else {
-                    let end =
-                        |i: usize, f: fn(f64, f64) -> f64| points.iter().map(|p| p[i]).reduce(f).unwrap_or_default();
-                    (
-                        [end(0, f64::min), end(1, f64::min), -size[2]],
-                        [end(0, f64::max), end(1, f64::max), size[2]],
-                    )
+                    let along = ["x", "y", "z"].iter().position(|a| *a == self.word(node, "along"));
+                    let along = along.unwrap_or(2);
+                    let (mut low, mut high) = both(size);
+                    for i in 0..2 {
+                        let all = points.iter().map(|p| p[i]);
+                        let k = (along + 1 + i) % 3;
+                        low[k] = all.clone().reduce(f64::min).unwrap_or_default();
+                        high[k] = all.reduce(f64::max).unwrap_or_default();
+                    }
+                    (low, high)
                 }
             }
             _ => return None,

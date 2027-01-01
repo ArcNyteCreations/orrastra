@@ -10,7 +10,7 @@ use anyhow::Result;
 use orrastra_core::{Among, Body, Camera, Job, Nets};
 use orrastra_field::{Eye, HandleKind, Shape, Twin};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Name, V3};
+use orrastra_scene::{Name, V3, minus, plus};
 use orrastra_tools::eye_in;
 use orrastra_ui::{Color, Rect, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
@@ -160,7 +160,7 @@ impl Of {
 }
 
 /// Cuts a line on a shape into what is seen of it and what the shape hides. `long` is how long a piece is that is either, in
-/// pixels, and `most` how many there are at most.
+/// pixels, and `most` how many there are at most. Where a bevel or a round took an edge away, the line lies on that.
 pub(crate) fn seen_and_behind(twin: &Twin, eye: &Eye, line: &[V3], long: f64, most: f64) -> [Vec<Vec<V3>>; 2] {
     let mut all: [Vec<Vec<V3>>; 2] = Default::default();
     let mut sight = twin.sight();
@@ -170,23 +170,49 @@ pub(crate) fn seen_and_behind(twin: &Twin, eye: &Eye, line: &[V3], long: f64, mo
     };
     let whole: f64 = line.windows(2).map(pixels).sum();
     let long = long.max(whole / most);
+    let pieces: Vec<([V3; 2], f64, usize)> = line
+        .windows(2)
+        .map(|w| ([w[0], w[1]], pixels(w)))
+        .map(|(w, wide)| (w, wide, (wide / long).ceil().clamp(1.0, most) as usize))
+        .collect();
+    let place = |[a, b]: [V3; 2], part: f64| -> V3 { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part) };
+    // how far off the sharp edge it is drawn, at both ends of each piece. Where that can't be told it is as beside it
+    let mut off: Vec<Option<V3>> = vec![];
+    for (w, _, many) in &pieces {
+        for i in 0..=*many {
+            let p = place(*w, i as f64 / *many as f64);
+            off.push(sight.drawn(p, minus(w[1], w[0])).map(|on| minus(on, p)));
+        }
+    }
+    for i in 1..off.len() {
+        off[i] = off[i].or(off[i - 1]);
+    }
+    for i in (1..off.len()).rev() {
+        off[i - 1] = off[i - 1].or(off[i]);
+    }
+    let mut off = off.into_iter().map(Option::unwrap_or_default);
     let mut last = None;
+    // whether the newest bit lies where it did on the sharp shape
+    let mut is_sharp = false;
     // short bits of a round line are asked together
     let (mut asked, mut since) = (0, f64::INFINITY);
-    for w in line.windows(2) {
-        let wide = pixels(w);
-        let many = (wide / long).ceil().clamp(1.0, most);
-        let place = |part: f64| -> V3 { std::array::from_fn(|i| w[0][i] + (w[1][i] - w[0][i]) * part / many) };
-        for i in 0..many as usize {
-            let (a, b) = (place(i as f64), place(i as f64 + 1.0));
-            if since + 0.5 * wide / many >= 0.5 * long {
-                asked = usize::from(!sight.sees(eye, place(i as f64 + 0.5)));
+    for (w, wide, many) in pieces {
+        let wide = wide / many as f64;
+        let at = |i: f64| place(w, i / many as f64);
+        let mut before = off.next().unwrap_or_default();
+        for i in 0..many {
+            if since + 0.5 * wide >= 0.5 * long {
+                asked = usize::from(!sight.sees(eye, at(i as f64 + 0.5)));
                 since = 0.0;
             }
-            since += wide / many;
+            since += wide;
+            let now = off.next().unwrap_or_default();
+            let was_sharp = std::mem::replace(&mut is_sharp, before == [0.0; 3] && now == [0.0; 3]);
+            let (a, b) = (plus(at(i as f64), before), plus(at(i as f64 + 1.0), now));
+            before = now;
             let lines = &mut all[asked];
             match lines.last_mut().filter(|_| last == Some(asked)) {
-                Some(line) if i > 0 => *line.last_mut().expect("it has two ends") = b,
+                Some(line) if i > 0 && is_sharp && was_sharp => *line.last_mut().expect("it has two ends") = b,
                 Some(line) => line.push(b),
                 None => lines.push(vec![a, b]),
             }

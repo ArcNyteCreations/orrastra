@@ -332,6 +332,12 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("cut", args([])),
         ("extrude", args([("parts", top()), ("distance", 0.25.into())])),
         ("inset_faces", args([("parts", top()), ("width", 0.1.into())])),
+        ("offset_faces", args([("parts", top()), ("distance", 0.1.into())])),
+        (
+            "tilt_faces",
+            args([("parts", top()), ("tilt_x", 5.0.into()), ("new", TILT.into())]),
+        ),
+        ("remove_parts", args([("parts", top_of(TILT))])),
         ("clear_location", args([])),
         ("clear_rotation", args([])),
         ("clear_scale", args([])),
@@ -419,6 +425,21 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("remove_rulers", args([])),
         ("unlock_all", args([])),
+        ("add_cube", args([("new", TIED.into())])),
+        ("select", objects("Torus")),
+        ("cut_with", args([("objects", format!("{TIED},Torus").as_str().into())])),
+        ("select", objects("Torus")),
+        ("swap_cutter", args([])),
+        ("swap_cutter", args([])),
+        ("untie", args([])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("join_with", args([("cutters", "solid".into())])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("keep_inside", args([("cutters", "hidden".into())])),
+        ("untie", args([])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("slice_with", args([])),
+        ("delete", objects(&format!("{TIED},Torus Piece"))),
         ("select", objects("Cone,Torus")),
         ("join", args([])),
         ("separate_joined", args([])),
@@ -524,7 +545,11 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
 
 /// The upper face of the box, as it is picked.
 fn top() -> Value {
-    let face = format!(r#"{{"shape": "{BOX}", "face": "+z"}}"#);
+    top_of(BOX)
+}
+
+fn top_of(step: &str) -> Value {
+    let face = format!(r#"{{"shape": "{step}", "face": "+z"}}"#);
     Value::read(&format!(
         r#"[{{"kind": "face", "of": [{face}], "rest": [0, 0, 1], "at": [0, 0, 1]}}]"#
     ))
@@ -744,8 +769,10 @@ const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
+const TIED: &str = "~000000000000000000000c0001";
 const LOW: &str = "~000000000000000000000f0000";
 const HIGH: &str = "~00000000000000000000100000";
+const TILT: &str = "~00000000000000000000110000";
 const RULER: &str = "~000000000000000000000e0000";
 
 const END: &str = "~000000000000000000000a0000";
@@ -2736,10 +2763,11 @@ fn every_tool_can_be_found_on_screen() {
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt tool, whose
-            // brushes search finds by their names.
+            // brushes search finds by their names. What set_solid sets is in the box of Solid Options.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
+                    "set_solid",
                     "select_parts",
                     "set_unloaded",
                     "put_down",
@@ -2783,6 +2811,25 @@ fn every_tool_can_be_found_on_screen() {
     }
     assert_eq!(&*search("cyl", &none)[0].1.name, "Cylinder");
     assert!(search("boolean", &none).iter().any(|f| &*f.1.name == "Add Boolean"));
+    // words of people who don't know ours
+    for (words, name) in [
+        ("copies", "Duplicate"),
+        ("copies", "Add Array"),
+        ("row", "Add Array"),
+        ("grab", "Move"),
+        ("resize", "Scale"),
+        ("knife", "Cut Point by Point"),
+        ("vertex", "Shape Tool"),
+        ("hollow", "Add Solidify"),
+        ("bend", "Add Simple Deform"),
+        ("screenshot", "Render View"),
+    ] {
+        let first: Vec<Name> = search(words, &none).iter().take(7).map(|f| f.1.name.clone()).collect();
+        assert!(
+            first.iter().any(|n| **n == *name),
+            "searching {words} finds {first:?}, and not {name}"
+        );
+    }
     let _ = Ask {
         id: "undo".into(),
         args: Args::default(),

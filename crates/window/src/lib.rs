@@ -48,6 +48,7 @@ mod side;
 mod sight;
 mod simulations;
 mod snapping;
+mod solid;
 mod sooner;
 mod steps;
 mod strip;
@@ -1171,7 +1172,7 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&views, &bench)
+                parts.plainly(&scene, &views, &bench)
             });
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
@@ -1328,10 +1329,17 @@ impl Inside {
         }
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
-            ("extrude" | "inset_faces", _) => self.extrudes(ui, command.id),
+            ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
                 self.extrudes(ui, "inset_faces");
+            }
+            ("rotate", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
+                self.extrudes(ui, "tilt_faces");
+            }
+            // Alt+S makes what is picked thicker in Blender, and with objects it takes back their size
+            ("clear_scale", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
+                self.extrudes(ui, "offset_faces");
             }
             // with points, edges and faces in the hand its key takes those
             ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),

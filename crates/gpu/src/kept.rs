@@ -4,7 +4,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use ash::prelude::VkResult;
@@ -18,6 +18,9 @@ pub(crate) struct Kept {
     inner: RwLock<Inner>,
     /// Something was made since it was written down last.
     has_new: AtomicBool,
+    /// How many were made, and how many were begun.
+    made: AtomicU32,
+    begun: AtomicU32,
 }
 
 #[derive(Default)]
@@ -33,8 +36,10 @@ struct Inner {
 impl Kept {
     /// Runs `make` with what is kept, and keeps what it makes.
     pub(crate) fn with<T>(&self, make: impl FnOnce(vk::PipelineCache) -> T) -> T {
+        self.begun.fetch_add(1, Ordering::AcqRel);
         let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
         let made = make(inner.cache);
+        self.made.fetch_add(1, Ordering::AcqRel);
         self.has_new.store(true, Ordering::Release); // while `save_programs` can't be at it
         made
     }
@@ -85,6 +90,13 @@ impl Card {
         unsafe { self.device.destroy_pipeline_cache(old.cache, None) };
     }
 
+    /// How many programs were made with this card so far, and how many were begun. The first ones of a kind can take a driver long.
+    pub fn programs(&self) -> [u32; 2] {
+        // in this order there are never more made than begun
+        let made = self.kept.made.load(Ordering::Acquire);
+        [made, self.kept.begun.load(Ordering::Acquire)]
+    }
+
     /// Whether [`Card::save_programs`] has something to do. Asking takes no time.
     pub fn has_new_programs(&self) -> bool {
         self.kept.has_new.load(Ordering::Acquire)
@@ -93,28 +105,34 @@ impl Card {
     /// Writes the programs made by now into the file, if there are new ones. When that fails, the next start is slower and
     /// tries again: nothing to trouble the person with.
     pub fn save_programs(&self) {
-        let mut inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
-        if !self.kept.has_new.swap(false, Ordering::AcqRel) || inner.cache == vk::PipelineCache::null() {
-            return;
-        }
-        let cache = inner.cache;
-        // SAFETY: the cache lives as long as the lock is held.
-        let data: VkResult<Vec<u8>> = self.ask(|d| unsafe { d.get_pipeline_cache_data(cache) });
-        let Ok(data) = data else { return };
-        if data.len() <= inner.saved {
-            return;
-        }
         // each window has a card of its own, and they start side by side
         static WRITES: Mutex<()> = Mutex::new(());
         let _writes = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
+        let (data, file, stamp) = {
+            let inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
+            if !self.kept.has_new.swap(false, Ordering::AcqRel) || inner.cache == vk::PipelineCache::null() {
+                return;
+            }
+            let cache = inner.cache;
+            // SAFETY: the cache lives as long as the lock is held.
+            let data: VkResult<Vec<u8>> = self.ask(|d| unsafe { d.get_pipeline_cache_data(cache) });
+            let Ok(data) = data else { return };
+            if data.len() <= inner.saved {
+                return;
+            }
+            (data, inner.file.clone(), inner.stamp)
+        }; // whoever needs a program now doesn't wait for the disk
         // another Orrastra may read the file right now, or write its own
-        let new = inner.file.with_extension(format!("{}.new", std::process::id()));
-        let written = inner.file.parent().map_or(Ok(()), std::fs::create_dir_all);
+        let new = file.with_extension(format!("{}.new", std::process::id()));
+        let written = file.parent().map_or(Ok(()), std::fs::create_dir_all);
         let written = written
-            .and_then(|()| std::fs::write(&new, closed(&data, inner.stamp)))
-            .and_then(|()| std::fs::rename(&new, &inner.file));
+            .and_then(|()| std::fs::write(&new, closed(&data, stamp)))
+            .and_then(|()| std::fs::rename(&new, &file));
         match written {
-            Ok(()) => inner.saved = data.len(),
+            Ok(()) => {
+                let mut inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
+                inner.saved = data.len();
+            }
             Err(_) => drop(std::fs::remove_file(&new)),
         }
     }

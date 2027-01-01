@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::assets::DEEPEST;
 use crate::materials::free_label;
 use crate::{Action, Collection, Map, Material, Name, Node, Object, Scene, Value};
 
@@ -12,6 +13,15 @@ pub const ON_CANVAS: [&str; 2] = ["boxes", "notes"];
 
 /// Entries whose text is the id of something, also ids of the old app, which look like any word.
 const POINTS: [&str; 6] = ["node", "paint", "parent", "net", "collections", "action"];
+
+/// Settings of nodes that say what faces are made of, by the type of the node. An attribute does when it is the one of that name.
+const NAME_MATERIALS: [(&str, &str); 5] = [
+    ("attribute_create", "text"),
+    ("material_change", "old"),
+    ("material_change", "new"),
+    ("material_info", "material"),
+    ("change_copy", "material"),
+];
 
 /// Where a piece says what could not come with it.
 const LEFT_OUT: &str = "left_out";
@@ -77,6 +87,8 @@ impl Scene {
             next.push(id.clone());
             piece.set_default_material(Some(id));
         }
+        // faces can be made of what the nodes name
+        next.extend(self.materials_in(wanted.iter().filter_map(|id| self.nodes().get(id).map(|n| &**n))));
         let mut made_of = BTreeSet::new();
         while let Some(id) = next.pop() {
             if let Some((id, material)) = self.materials().full(&id)
@@ -256,48 +268,20 @@ impl Scene {
     /// the piece as it fits now: where this scene has another thing of the same name, the one that comes gets a name of its own.
     pub fn take_in(&mut self, piece: &Scene) -> Scene {
         let mut piece = piece.clone();
-        let theirs = piece.graph_part("assets").cloned().unwrap_or_default();
-        let mut ours = self.graph_part("assets").cloned().unwrap_or_default();
-        let mut new: HashMap<Name, Name> = HashMap::new();
-        for (kind, what) in theirs.iter() {
-            // two may each have versions the other lacks. The same one twice has to be the same
-            let clash = ours
-                .map(kind)
-                .zip(what.map())
-                .is_some_and(|(a, b)| a.iter().any(|(v, x)| b.get(v).is_some_and(|y| x != y)));
-            if clash {
-                let names = (2..).map(|n| Name::from(format!("{kind}_{n}")));
-                let mut free = names.filter(|n| ours.get(n).is_none() && theirs.get(n).is_none());
-                new.insert(kind.clone(), free.next().expect("numbers don't end"));
-            }
-        }
-        let other = |v: &Value| new.get(v.text()?).cloned().map(Value::Text);
-        for (kind, what) in theirs.iter() {
-            let what = what.changed(&[], &mut |v| other(v)).unwrap_or_else(|| what.clone());
-            let kind = new.get(kind).unwrap_or(kind);
-            let mut all = ours.map(kind).cloned().unwrap_or_default();
-            what.map()
-                .into_iter()
-                .flat_map(Map::iter)
-                .for_each(|(v, one)| all.set(v, one.clone()));
-            ours.set(kind, Value::Map(all));
-        }
-        if !theirs.is_empty() {
-            self.set_graph_part("assets", ours);
-        }
-        for (id, node) in self::nodes_of(&piece) {
-            if let Some(kind) = new.get(&node.kind) {
-                let mut all = node.all().clone();
-                all.set("type", Value::Text(kind.clone()));
-                piece.set_node(&id, Node::of(all));
-            }
-        }
+        self.tell_assets_apart(&mut piece);
         // what names no material goes on being made of what it was
         let usual = |scene: &Scene| scene.default_material().map(|(id, m)| (id.clone(), m.clone()));
         let (ours, theirs) = (usual(self), usual(&piece));
         let unnamed = |scene: &Scene| -> Vec<Name> {
             let all = scene.objects().iter();
-            all.filter(|(_, o)| o.node().is_some() && !scene.has_material(o))
+            // what its nodes name would be hidden by a material of its own
+            let any = !scene.materials_in_nodes().is_empty();
+            let named = |node: &Name| {
+                let steps = scene.steps(node, usize::MAX);
+                let steps = steps.iter().filter_map(|id| scene.nodes().get(id).map(|n| &**n));
+                any && !scene.materials_in(steps).is_empty()
+            };
+            all.filter(|(_, o)| o.node().is_some_and(|node| !scene.has_material(o) && !named(node)))
                 .map(|(id, _)| id.clone())
                 .collect()
         };
@@ -382,6 +366,41 @@ impl Scene {
                 self.set_material(id, Some(material));
             }
         }
+        // nodes can name a material too, by its id or by its name
+        let mut said: HashMap<Name, Name> = HashMap::new();
+        for (old, material) in piece.materials().iter() {
+            let id = other.get(old).unwrap_or(old);
+            let now = self.materials().get(id).and_then(|m| m.label());
+            if let Some(label) = material.label().filter(|l| Some(*l) != now) {
+                said.insert(label.clone(), id.clone());
+            }
+        }
+        said.extend(
+            other
+                .iter()
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| (a.clone(), b.clone())),
+        );
+        for (id, node) in piece.clone().nodes().iter() {
+            if let Some(new) = piece.naming(node, &said) {
+                piece.set_node(id, new);
+            }
+        }
+        // one that names another material now is another asset than the one of that name here
+        if let Some(assets) = piece.assets_naming(&said) {
+            piece.set_graph_part("assets", assets);
+            self.tell_assets_apart(&mut piece);
+        }
+        if let Some(theirs) = piece.graph_part("assets").filter(|all| !all.is_empty()) {
+            let mut ours = self.graph_part("assets").cloned().unwrap_or_default();
+            for (kind, what) in theirs.iter() {
+                let mut all = ours.map(kind).cloned().unwrap_or_default();
+                let versions = what.map().into_iter().flat_map(Map::iter);
+                versions.for_each(|(v, one)| all.set(v, one.clone()));
+                ours.set(kind, Value::Map(all));
+            }
+            self.set_graph_part("assets", ours);
+        }
         piece.leave_nodes_of(&here);
         for (id, object) in piece.clone().objects().iter() {
             if let Some(new) = object.material().and_then(|m| other.get(m)) {
@@ -402,6 +421,96 @@ impl Scene {
             self.set_top("files", Value::Map(ours));
         }
         piece
+    }
+
+    /// Gives nodes made of nodes another name in a piece when this scene has others by that name.
+    fn tell_assets_apart(&self, piece: &mut Scene) {
+        let none = Map::default();
+        let ours = self.graph_part("assets").unwrap_or(&none);
+        loop {
+            let theirs = piece.graph_part("assets").cloned().unwrap_or_default();
+            let mut new: HashMap<Name, Name> = HashMap::new();
+            for (kind, what) in theirs.iter() {
+                // two may each have versions the other lacks. The same one twice has to be the same
+                let clash = ours
+                    .map(kind)
+                    .zip(what.map())
+                    .is_some_and(|(a, b)| a.iter().any(|(v, x)| b.get(v).is_some_and(|y| x != y)));
+                if clash {
+                    let names = (2..).map(|n| Name::from(format!("{kind}_{n}")));
+                    let mut free = names.filter(|n| ours.get(n).is_none() && theirs.get(n).is_none());
+                    new.insert(kind.clone(), free.next().expect("numbers don't end"));
+                }
+            }
+            if new.is_empty() {
+                return;
+            }
+            let other = |v: &Value| new.get(v.text()?).cloned().map(Value::Text);
+            let theirs = theirs.iter().map(|(kind, what)| {
+                let what = what.changed(&[], &mut |v| other(v)).unwrap_or_else(|| what.clone());
+                (new.get(kind).unwrap_or(kind).clone(), what)
+            });
+            piece.set_graph_part("assets", theirs.collect());
+            for (id, node) in self::nodes_of(piece) {
+                if let Some(kind) = new.get(&node.kind) {
+                    let mut all = node.all().clone();
+                    all.set("type", Value::Text(kind.clone()));
+                    piece.set_node(&id, Node::of(all));
+                }
+            }
+            // what holds one of them is another one now too, so once more
+        }
+    }
+
+    /// Whether a setting of a node says what faces are made of, also when it stands for one of a node inside.
+    fn says_material(&self, mut node: &Node, mut setting: &str) -> bool {
+        for _ in 0..DEEPEST {
+            let Some(asset) = self.asset(node) else { break };
+            let shown = asset.kind.settings.iter().position(|s| *s.id == *setting);
+            let Some((id, inner)) = shown.and_then(|i| asset.settings.get(i)) else {
+                return false;
+            };
+            let Some((_, inside)) = asset.nodes.iter().find(|(inside, _)| inside == id) else {
+                return false;
+            };
+            (node, setting) = (inside, inner);
+        }
+        let name = || node.setting("name").and_then(Value::text).map(|name| name.trim());
+        NAME_MATERIALS.contains(&(&*node.kind, setting))
+            && (*node.kind != *"attribute_create" || name() == Some("material"))
+    }
+
+    /// A node that names other materials, by what was said before. None: it says nothing of them.
+    fn naming(&self, node: &Node, said: &HashMap<Name, Name>) -> Option<Node> {
+        let mut new = node.clone();
+        for (setting, text) in node.all().map("params").into_iter().flat_map(Map::iter) {
+            if let Some(id) = text.text().and_then(|t| said.get(t.trim()))
+                && self.says_material(node, setting)
+            {
+                new.set(setting, Value::Text(id.clone()));
+            }
+        }
+        (new != *node).then_some(new)
+    }
+
+    /// The same of all nodes in the scene's assets.
+    fn assets_naming(&self, said: &HashMap<Name, Name>) -> Option<Map> {
+        let all = self.graph_part("assets").filter(|_| !said.is_empty())?;
+        let mut new = all.clone();
+        for (kind, versions) in all.iter() {
+            for (version, one) in versions.map().into_iter().flat_map(Map::iter) {
+                let Some(nodes) = one.map().and_then(|one| one.map("graph")?.map("nodes")) else {
+                    continue;
+                };
+                for (id, node) in nodes.iter() {
+                    if let Some(node) = Node::read(node.clone()).ok().and_then(|node| self.naming(&node, said)) {
+                        let path = [&**kind, &**version, "graph", "nodes", &**id];
+                        new = with(&new, &path, Value::Map(node.all().clone()));
+                    }
+                }
+            }
+        }
+        (new != *all).then_some(new)
     }
 
     /// Takes out the nodes that only these materials need, and the materials.
@@ -559,6 +668,17 @@ fn copied((name, value): (&Name, &Value)) -> (Name, Value) {
     (name.clone(), value.clone())
 }
 
+/// The same with another value at the end of a path of maps.
+fn with(all: &Map, path: &[&str], value: Value) -> Map {
+    let (mut all, (first, rest)) = (all.clone(), path.split_first().expect("a path leads somewhere"));
+    let value = match rest {
+        [] => value,
+        _ => Value::Map(with(all.map(first).unwrap_or(&Map::default()), rest, value)),
+    };
+    all.set(first, value);
+    all
+}
+
 fn nodes_of(scene: &Scene) -> Vec<(Name, std::sync::Arc<Node>)> {
     scene.nodes().iter().map(|(id, n)| (id.clone(), n.clone())).collect()
 }
@@ -596,6 +716,15 @@ fn each_id(all: &Map, how: How) -> Map {
                 let mut one = v.map()?.clone();
                 one.set("target", setting(one.text("target")?, how)?.as_str().into());
                 Some(Value::Map(one))
+            }),
+            "params" if all.text("type").is_some_and(|t| **t == *crate::OF_OBJECTS) => value.map().map(|settings| {
+                let mut new = settings.clone();
+                for name in ["object", "collection", "from"] {
+                    if let Some(id) = settings.get(name).and_then(|v| one_id(v, how)) {
+                        new.set(name, id);
+                    }
+                }
+                Value::Map(new)
             }),
             _ => value.changed(&[], &mut |v| match v {
                 Value::Text(t) if ours(t) => one_id(v, how),
