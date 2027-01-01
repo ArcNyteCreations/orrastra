@@ -1767,7 +1767,7 @@ mod tests {
 
     fn ask(card: &std::sync::Arc<Card>, materials: Vec<Material>, place: Rows, questions: &[Question]) -> Vec<Answer> {
         let mut turns = Turns::new(card).unwrap();
-        let first = crate::programs::First::new(card, true).unwrap();
+        let first = crate::programs::First::new(card).unwrap();
         let program = Compute::new(card, orrastra_gpu::code!("surfaces_formulas"), "ask").unwrap();
         let forms = Form::all_of(&crate::trials::block([1.0; 3]));
         let subject = Subject {

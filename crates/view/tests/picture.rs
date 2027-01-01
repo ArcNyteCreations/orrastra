@@ -1702,7 +1702,7 @@ fn nodes_say_how_a_material_looks() {
     assert_eq!(of("no picture").look, orrastra_render::Material::cannot().look, "pink");
 
     // formulas that are made once more are the same for the engine, and others are not
-    let views = [Arc::default()];
+    let views = [(Arc::default(), true)];
     let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
     let second = stage::next(&desk, &first, &parts, &scene, &results, &views);
     assert!(Arc::ptr_eq(
