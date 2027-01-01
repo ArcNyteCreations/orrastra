@@ -647,9 +647,11 @@ impl Inside {
     pub(crate) fn render(&mut self) {
         let mut views: Vec<Left> = vec![];
         for (i, look) in self.look.views.iter().enumerate() {
-            let one = (self.leaves_out(i).clone(), self.tells(look.only));
-            if look.shading == Shading::Rendered && look.shows.shapes && !views.contains(&one) {
-                views.push(one);
+            let (hidden, tells) = (self.leaves_out(i), self.tells(look.only));
+            // by where it lies, as `Subjects::get` finds it
+            let is_there = views.iter().any(|(h, t)| Arc::ptr_eq(h, hidden) && *t == tells);
+            if look.shading == Shading::Rendered && look.shows.shapes && !is_there {
+                views.push((hidden.clone(), tells));
             }
         }
         if views.is_empty() {

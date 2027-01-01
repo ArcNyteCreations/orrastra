@@ -129,7 +129,12 @@ pub struct Picture {
 impl Picture {
     /// What the first 3D view shows, for tests.
     pub fn shown(&self) -> Option<&Shown> {
-        self.views.first().map(|(shown, _)| shown)
+        self.all_shown().next()
+    }
+
+    /// What each 3D view shows, for tests.
+    pub fn all_shown(&self) -> impl Iterator<Item = &Shown> {
+        self.views.iter().map(|(shown, _)| shown)
     }
 
     /// What is drawn around the 3D views, for tests.
