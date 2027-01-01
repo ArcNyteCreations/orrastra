@@ -104,7 +104,7 @@ impl Dice {
                 normal: unit(at),
                 offset: a,
             },
-            3 => ShapeKind::Revolved(line),
+            3 => ShapeKind::Revolved(line, [0.0; 2]),
             4 => ShapeKind::Lattice {
                 pattern: [Pattern::Gyroid, Pattern::SchwarzP, Pattern::Cubic][(1000.0 * b) as usize % 3],
                 cell: 1.0 + a,

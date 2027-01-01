@@ -469,7 +469,7 @@ fn outline(args: &Args) -> Result<Outline> {
     let mut size: [f64; 2] = args.0.get("size").and_then(Value::numbers).unwrap_or_default();
     let round = ["circle", "ngon"].contains(&args.text("shape"));
     let points = match args.text("shape") {
-        "drawn" => read_lines(args.text("points")),
+        "drawn" | "line" => read_lines(args.text("points")),
         _ => Some(vec![]),
     };
     let points = points.ok_or_else(|| anyhow!("The points of a drawn outline are a list: [[x, y], ...]"))?;
@@ -493,11 +493,18 @@ fn outline(args: &Args) -> Result<Outline> {
     } else {
         0.5 * size[0].hypot(size[1])
     };
-    if args.text("shape") == "drawn" {
-        let is_round = |line: &[OutlinePoint]| line.len() == 2 && line.iter().any(|p| p.bend != 0.0);
+    if let "drawn" | "line" = args.text("shape") {
+        let is_line = args.text("shape") == "line";
+        ensure!(!is_line || number(args, "band") > 0.0, "Give the line a width, in Band");
+        let is_round = |line: &[OutlinePoint]| line.len() == 2 && (is_line || line.iter().any(|p| p.bend != 0.0));
         ensure!(
             points.iter().all(|line| line.len() > 2 || is_round(line)),
-            "A drawn outline needs at least 3 points"
+            "{}",
+            if is_line {
+                "A line needs at least 2 points"
+            } else {
+                "A drawn outline needs at least 3 points"
+            }
         );
         let [low, high] = bounds(&one_line(&points));
         wide = [low[0], high[0]]
@@ -549,25 +556,13 @@ fn settings(
     mode: &str,
     on: Option<&Anchor>,
 ) -> Result<Map> {
-    let world = edit.world(object);
-    let size = even_size(edit, object)?;
-    // its own axes, each of length 1
-    let own: Turn = world.turn.map(|row| row.map(|x| x / size));
-    let back = flipped(&own);
-    let at = minus(outline.at, world.at);
-    let at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
-    let mut turn = after(&back, &outline.turn);
-    // in a mirrored object the outline is mirrored: seen in the world it is as it was drawn
-    let mirrored = volume(&world.turn) < 0.0;
-    let side = if mirrored { -1.0 } else { 1.0 };
-    turn.iter_mut().for_each(|row| row[0] *= side);
+    let Stands { mut all, size, side } = stands(edit, object, outline.at, &outline.turn, on)?;
     let real = |x: f64| Value::from(x / size);
     let point = |p: &OutlinePoint| OutlinePoint {
         at: [side * p.at[0] / size, p.at[1] / size],
         id: p.id.clone(),
         bend: side * p.bend,
     };
-    let mut all = Map::default();
     for setting in &kind(CUT).expect("it is in the list").settings {
         let Some(value) = args.0.get(&setting.id) else { continue };
         let value = match &*setting.id {
@@ -597,6 +592,31 @@ fn settings(
         };
         all.set(&setting.id, value);
     }
+    Ok(all)
+}
+
+/// A place of the world as an object has it.
+pub(super) struct Stands {
+    /// The settings that say so: `center`, `rotation` and `on`.
+    pub all: Map,
+    /// How many meters of the world one of the object is.
+    pub size: f64,
+    /// -1 in a mirrored object: what is drawn along X has to be mirrored there, to be seen in the world as it was drawn.
+    pub side: f64,
+}
+
+pub(super) fn stands(edit: &Edit, object: &Name, at: V3, turn: &Turn, on: Option<&Anchor>) -> Result<Stands> {
+    let world = edit.world(object);
+    let size = even_size(edit, object)?;
+    // its own axes, each of length 1
+    let own: Turn = world.turn.map(|row| row.map(|x| x / size));
+    let back = flipped(&own);
+    let at = minus(at, world.at);
+    let at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
+    let mut turn = after(&back, turn);
+    let side = if volume(&world.turn) < 0.0 { -1.0 } else { 1.0 };
+    turn.iter_mut().for_each(|row| row[0] *= side);
+    let mut all = Map::default();
     all.set("center", at.into());
     all.set("rotation", Rotation::of(&turn).into());
     if let Some(on) = on {
@@ -604,7 +624,7 @@ fn settings(
         on.object = None;
         all.set("on", Value::List([on.write()].into()));
     }
-    Ok(all)
+    Ok(Stands { all, size, side })
 }
 
 /// Whether the outline comes to this shape at all, by the boxes around both. When that is not known without working the shape out, it
@@ -638,6 +658,7 @@ fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &A
     let band = number(args, "band");
     let wide = outline.wide
         + match args.text("band_side") {
+            _ if args.text("shape") == "line" => 0.5 * band,
             "middle" => 0.5 * band,
             "outside" => band,
             _ => 0.0,

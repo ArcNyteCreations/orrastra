@@ -323,6 +323,19 @@ impl Clay {
     }
 }
 
+/// This box of tiles and what touches it, counted in tiles of another size.
+pub(crate) fn near(fine: i32, [low, high]: [I3; 2]) -> impl Fn(i32) -> [I3; 2] {
+    let [low, high] = [low.map(|x| x - 1), high.map(|x| x + 1)];
+    move |other| {
+        let by = (other - fine).unsigned_abs();
+        if other >= fine {
+            [low.map(|x| x << by), high.map(|x| ((x + 1) << by) - 1)]
+        } else {
+            [low.map(|x| x >> by), high.map(|x| x >> by)]
+        }
+    }
+}
+
 /// Values are whole numbers of this part of a cell, so a file has them to the last digit.
 pub(crate) const QUANTUM: f64 = 1.0 / 4096.0;
 
@@ -360,7 +373,7 @@ impl Ground {
     /// How far a place is from the surface, for a tile as fine as this. `soft` as in [`Look::distance`]: the folds between the cells of a
     /// coarser tile would show in a finer one, too.
     pub fn value(&self, look: &mut Look, p: P3, fine: i32, soft: f64) -> f64 {
-        let (coarse, at) = match self.under(look, p) {
+        let (coarse, at) = match self.under(look, p, fine) {
             None => return look.distance(p, fine, soft),
             Some(all) => all,
         };
@@ -369,7 +382,7 @@ impl Ground {
         }
         let corner =
             |i: usize| -> P3 { std::array::from_fn(|k| p[k] + ((i >> k & 1) as f64 - 0.5) * soft * cell(coarse)) };
-        let one = |p: P3| match self.under(look, p) {
+        let one = |p: P3| match self.under(look, p, fine) {
             Some((_, at)) => at_once(look, p, fine, at, 0.0),
             None => look.distance(p, fine, 0.0),
         };
@@ -379,13 +392,21 @@ impl Ground {
 
 impl Ground {
     /// As [`Clay::found`]: most often in the tile that the last place was in.
-    fn under(&self, look: &mut Look, p: P3) -> Option<(i32, [f64; 2])> {
+    fn under(&self, look: &mut Look, p: P3, fine: i32) -> Option<(i32, [f64; 2])> {
         if let Some((slot, tile)) = &look.tile {
             let low = slot.low();
             let on: P3 = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
             if on.iter().all(|x| *x > 0.0 && *x < CELLS as f64) {
                 return Some((slot.fine, tile.at(on)));
             }
+        }
+        // most places have none near, and to look for one in every size takes longer than all else
+        let slot = Slot::of(p, fine);
+        if look.free.is_none_or(|(last, _)| last != slot) {
+            look.free = Some((slot, !self.whole.any(&near(fine, [slot.at; 2]))));
+        }
+        if look.free == Some((slot, true)) {
+            return None;
         }
         let (fine, at) = self.whole.found(p)?;
         let slot = Slot::of(p, fine);

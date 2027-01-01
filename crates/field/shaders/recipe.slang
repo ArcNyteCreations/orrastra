@@ -48,12 +48,12 @@ public static const bool THERE_ARE_PIECES = false;
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
-    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, FACET = 18;
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, FACET = 18, THREAD = 19;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
 public static const uint SHARP = 0, ROUND = 1, CHAMFER = 2, SMOOTH = 3, COLUMNS = 4, STAIRS = 5, PIPE = 6, ENGRAVE = 7, GROOVE = 8,
-    TONGUE = 9;
+    TONGUE = 9, SUNK = 10, SUNK_V = 11, SUNK_ROUND = 12;
 public static const uint SWAPPED = 1u << 15;
 static const uint FLAT_CORNER = 1u << 16, FLAT_LOW = 1u << 17, FLAT_HIGH = 1u << 18, CUT_ENDS = 1u << 19, BLOCK = 1u << 20;
 
@@ -142,6 +142,15 @@ float cone(Step* s, float3 l)
     float2 ca = float2(q.x - min(q.x, q.y < 0.0 ? s.a : s.b), abs(q.y) - s.c);
     float2 cb = q - k1 + k2 * saturate(dot(k1 - q, k2) / dot(k2, k2));
     return (cb.x < 0.0 && ca.y < 0.0 ? -1.0 : 1.0) * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+
+// Ridges around a rod: a and b are its radii outside and between them, c from one ridge to the next, d half its height.
+float thread(Step* s, float3 l)
+{
+    float out = length(l.xy), turns = l.z / s.c - (out > 0.0 ? atan2(l.y, l.x) : 0.0) / 6.28318530718;
+    float beside = abs(s.c) * (abs(turns - round(turns)) - 0.0625), over = out - s.a;
+    float ridge = max(over, 0.5 * over + 0.86602540378 * beside);
+    return max(min(ridge, out - s.b) * s.e, abs(l.z) - s.d);
 }
 
 float lattice(Step* s, uint kind, float3 l)
@@ -768,6 +777,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case HALF_SPACE: return dot(l, float3(s.a, s.b, s.c)) - s.d;
         case REVOLVED: return line;
         case TUBE: return tube(s, l);
+        case THREAD: return thread(s, l);
         case SWEEP: if (ALL) return sweep(r, s, l); else return FAR;
         case SHEETS:
             if (!ALL || !THERE_ARE_PIECES) return FAR;
@@ -792,11 +802,14 @@ public float steep(Step* s)
 
 // The seams. ----------------------------------------------------------------------------------------------------------------------------
 
-// Whether the second surface only marks a line on the first.
+// Whether the second surface only marks a line on the first, or is sunk into it.
 public bool marks(uint seam) { return seam >= ENGRAVE; }
 
 public float marked(uint seam, float r, float a, float b)
 {
+    if (seam == SUNK) return max(a, min(a + r, -b));
+    if (seam == SUNK_V) return max(a, (a - b) * 0.5);
+    if (seam == SUNK_ROUND) return max(a, r - length(float2(a, r + b)));
     b = abs(b);
     if (seam == ENGRAVE) return max(a, (a + r - b) * 0.5);
     if (seam == GROOVE) return max(a, min(a + r, r - b));
@@ -876,7 +889,9 @@ public Value joined(Step* s, uint how, Value a, Value b, out bool takes)
     }
     if (marks(seam))
     {
-        float v = marked(seam, r, a.v, b.v), grows = max(a.grows, seam == ENGRAVE ? 0.5 * (a.grows + b.grows) : b.grows), clear = 0.0;
+        float v = marked(seam, r, a.v, b.v), clear = 0.0;
+        float grows = max(a.grows, seam == ENGRAVE || seam == SUNK_V ? 0.5 * (a.grows + b.grows) : b.grows);
+        if (seam == SUNK_ROUND) grows = length(float2(a.grows, b.grows));
         // a groove only takes away, a tongue only adds near both
         if (seam != TONGUE) clear = max(a.clear, 0.0);
         else if (v > 0.0)

@@ -12,6 +12,7 @@ mod edges;
 pub(crate) mod extrude;
 mod filter;
 mod flat;
+mod hardware;
 mod hull;
 mod interior;
 mod meshes;
@@ -19,7 +20,9 @@ pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
 pub(crate) mod pattern;
+mod plates;
 pub(crate) mod sculpt;
+mod sizes;
 mod text;
 pub(crate) mod to_mesh;
 
@@ -85,8 +88,12 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 5,
+        version: 7,
         ..quick("cut", cut::cut)
+    },
+    NodeCode {
+        version: 3,
+        ..quick("hardware", hardware::hardware)
     },
     NodeCode {
         version: 5,

@@ -2,10 +2,11 @@
 //! Strokes laid on shapes, and what is there afterwards, felt with rays.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use orrastra_field::{
     Bend, Bevel, BevelEnd, BevelStop, Contour, Corner, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape,
-    ShapeKind, Wall,
+    ShapeKind, Wall, long,
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{STILL, Turn, Value, sized};
@@ -841,9 +842,8 @@ fn a_large_brush_that_swells_goes_over_what_is_small() {
     }
 }
 
-/// Away from its surface a bevel says only about how far off one is. What a stroke moved there was splinters.
-#[test]
-fn a_stroke_over_a_bevel_stays_smooth() {
+/// A cube of 1 m with one round edge, along X.
+fn beveled() -> Arc<Shape> {
     let wall = Wall::plane;
     let stop = |x: f64| BevelStop {
         at: [x, 0.5, 1.0],
@@ -867,7 +867,7 @@ fn a_stroke_over_a_bevel_stays_smooth() {
         stops: [-0.5, 0.5].map(stop).into(),
         ends: Some([-0.5, 0.5].map(end)),
     })));
-    let below = shape(ShapeKind::Joined {
+    shape(ShapeKind::Joined {
         a: block([0.5, 0.5], 1.0, 0.0),
         b: vec![round],
         how: Operation::Subtract,
@@ -876,7 +876,13 @@ fn a_stroke_over_a_bevel_stays_smooth() {
             size: 0.0,
             steps: 1,
         },
-    });
+    })
+}
+
+/// Away from its surface a bevel says only about how far off one is. What a stroke moved there was splinters.
+#[test]
+fn a_stroke_over_a_bevel_stays_smooth() {
+    let below = beveled();
     // along the bevel, then across it
     let out = [0.0, 0.5f64.sqrt(), 0.5f64.sqrt()];
     let along = (0..=12).map(|i| [[-0.24 + 0.04 * f64::from(i), 0.48, 0.98], out]);
@@ -893,6 +899,39 @@ fn a_stroke_over_a_bevel_stays_smooth() {
             let (_, turns) = facing(&gauge, 1e-4, rays);
             // one cell of the tiles turns by 11 degrees on this round
             lower(turns, 14.0);
+        }
+    }
+}
+
+/// The numbers of a stretched shape are no distances, far from its bevels too.
+#[test]
+fn a_stretched_shape_with_a_bevel_is_sculpted_like_one_made_that_large() {
+    let large = [1.0, 1.6, 0.7];
+    let (made, world) = (block([0.5, 0.8], 0.7, 0.0), sized(large));
+    let far = |gauge: &Gauge, size: P3, x: f64, turn: f64| {
+        let (sin, cos) = turn.sin_cos();
+        let (from, way) = ([x, -0.8 - cos, 0.7 + sin], [0.0, cos, -sin]);
+        let [from, way] = [from, way].map(|p| std::array::from_fn(|k| p[k] / size[k]));
+        let at = gauge.probe().hit(from, way, 4.0).unwrap().at;
+        long(std::array::from_fn(|k| (at[k] - from[k]) * size[k]))
+    };
+    for name in ["Inflate", "Clay Strips", "Scrape"] {
+        // over the edge that has no bevel
+        let over = |y: f64, z: f64| stroke(name, 0.3, &[no_pen()], along(0.3, -0.2, 0.2, y, z));
+        let by_size = with(&made, &laid(&made, vec![over(-0.72, 0.7)]));
+        let stretched = Stroke {
+            world,
+            ..over(-0.45, 1.0)
+        };
+        let by_scale = with_world(&beveled(), &laid(&beveled(), vec![stretched]), &world);
+        for x in [-0.17, 0.003, 0.11] {
+            for turn in (1..40).map(|i| f64::from(i) * std::f64::consts::FRAC_PI_2 / 40.0) {
+                let [a, b] = [far(&by_size, [1.0; 3], x, turn), far(&by_scale, large, x, turn)];
+                assert!(
+                    (a - b).abs() < 6e-3,
+                    "{name}, {turn} at {x}: {a} by its size, {b} by its scale"
+                );
+            }
         }
     }
 }
@@ -928,4 +967,30 @@ fn an_edge_has_no_steps_where_coarse_tiles_meet_fine_ones() {
     let all: Vec<f64> = (-90..=90).map(far).collect();
     let bends = all.windows(3).map(|w| (w[0] + w[2] - 2.0 * w[1]).abs());
     lower(bends.fold(0.0, f64::max), 0.0007);
+}
+
+/// A large stroke over bevels showed half a second after the press. What takes longest is asked while the pointer hovers.
+#[test]
+fn a_stroke_where_the_pointer_was_begins_at_once() {
+    let out = [0.0, 0.5f64.sqrt(), 0.5f64.sqrt()];
+    let first = stroke("Draw", 0.15, &[], std::iter::once([[0.0, 0.48, 0.98], out]));
+    let begins = |ahead: bool| {
+        let (below, first) = (Arc::new(Below::new(&beveled(), &STILL)), first.clone());
+        work(move |job| {
+            let new = || Sculpting::new(job, &below, &Clay::on(&below), &first).unwrap();
+            if ahead {
+                new().look_ahead(&first).unwrap();
+            }
+            let began = Instant::now();
+            let mut sculpting = new();
+            sculpting.lay(&first, 0..1).unwrap();
+            (sculpting.clay().unwrap(), began.elapsed())
+        })
+    };
+    // other tests run beside this one, so the quickest of three counts
+    let best = |ahead: bool| (0..3).map(|_| begins(ahead)).min_by_key(|(_, took)| *took).unwrap();
+    let [(cold, long), (warm, short)] = [false, true].map(best);
+    println!("{long:?}, and {short:?} where the pointer was");
+    assert!(cold == warm, "another shape");
+    assert!(3 * short < 2 * long, "{short:?} of {long:?}");
 }
