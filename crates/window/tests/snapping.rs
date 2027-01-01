@@ -1304,3 +1304,101 @@ app.select_parts(parts=[p for p in app.get_parts() if p["of"][0]["face"][1] == "
     photo(&mut s, &mut camera, "measure-picked");
     assert!(s.says("2 faces: 4.4 m\u{b2}"));
 }
+
+/// Check Shapes lists what is wrong. A click on one goes there and picks its faces, and the list says when it is out of date.
+#[test]
+fn what_a_check_finds_is_listed_and_shown() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let desk = s.window.desk().clone();
+    let code = r#"
+app.add_cube()
+app.scale(by=[1, 1, 0.0005])
+app.move(by=[0, 6, 0])
+app.select(objects=["Cube", "Cube.001", "Cube.002"])
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    s.until(|n| n.picked.len() == 3);
+    desk.run("check_shapes", []);
+    let wait = |s: &mut Stage, words: &str| {
+        for _ in 0..400 {
+            s.step(vec![]);
+            if s.says(words) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let all = desk.report().map(|r| {
+            r.faults
+                .iter()
+                .map(|f| (f.kind, f.objects.clone(), f.size))
+                .collect::<Vec<_>>()
+        });
+        panic!(
+            "it never says {words}: {all:?}, {:?}",
+            desk.notice().map(|n| n.text.clone())
+        );
+    };
+    wait(&mut s, "1 thing found");
+    photo(&mut s, &mut camera, "check-found");
+    s.click_on("Thin wall, Cube.002, 0.5 mm");
+    s.until(|n| n.parts.len() == 2);
+    photo(&mut s, &mut camera, "check-gone-to");
+    desk.run("move", [("by", [0.0, 0.0, 1.0].into())]);
+    wait(&mut s, "Changed since. Check again to see what is true now");
+    s.click_on("Check Again");
+    wait(&mut s, "1 thing found");
+    s.click_on("Close this list");
+    s.step(vec![]);
+    assert!(!s.says("1 thing found"));
+}
+
+/// Statistics say what is picked comes to, with the size an object has in the scene, and follow a change.
+#[test]
+fn the_numbers_of_what_is_picked_are_in_the_corner() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    let desk = s.window.desk().clone();
+    let code = r#"
+app.add_cube()
+app.scale(by=[2, 3, 1])
+app.toggle_counts()
+app.toggle_sides()
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    let wait = |s: &mut Stage, all: &[&str]| {
+        for _ in 0..400 {
+            s.step(vec![]);
+            if all.iter().all(|words| s.says(words)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let missing: Vec<_> = all.iter().filter(|words| !s.says(words)).collect();
+        panic!("it never says {missing:?}: {:?}", desk.notice().map(|n| n.text.clone()));
+    };
+    // 2 by 3 by 1 m, of plastic where nothing else is said
+    wait(
+        &mut s,
+        &[
+            "Points 8",
+            "Edges 12",
+            "Faces 6",
+            "Area 22 m\u{b2}",
+            "Volume 6 m\u{b3}",
+            "Weight 6,300 kg",
+        ],
+    );
+    photo(&mut s, &mut camera, "statistics");
+    desk.run("scale", [("by", [0.5, 1.0, 1.0].into())]);
+    wait(&mut s, &["Volume 3 m\u{b3}"]);
+    // a ball has no edges, though the cylinder it is made of has two
+    desk.run("add_sphere", []);
+    wait(&mut s, &["Volume 0.524 m\u{b3}"]);
+    assert!(!s.says("Edges") && !s.says("Faces"));
+    desk.run("select", [("objects", Value::List([].into()))]);
+    s.until(|n| n.picked.is_empty());
+    s.step(vec![]);
+    assert!(!s.says("Volume"));
+}

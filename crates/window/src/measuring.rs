@@ -970,7 +970,7 @@ fn label_at(ui: &mut Ui, view: Rect, camera: &Camera, shown: &Shown, text: &str)
 }
 
 /// 1.2000 is 1.2
-fn short(number: &str) -> &str {
+pub(crate) fn short(number: &str) -> &str {
     match number.contains('.') {
         true => number.trim_end_matches('0').trim_end_matches('.'),
         false => number,

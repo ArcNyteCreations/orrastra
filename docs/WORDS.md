@@ -166,6 +166,7 @@ wrong way costs a reader more than no name at all.
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | ruler, `core::Ruler` | What a person measures between two places. It stays in the scene (`rulers`) | `nodes::Measure`: numbers of a shape, for formulas |
+| fault, `core::Fault` | One thing that Check Shapes found wrong, or the gap between two objects, which is none. A `Report` holds them | An error: something that could not be done |
 | tip, `core::Tip` | A place a ruler holds on to: its start, end or corner. A part of a shape by its handle, or a place | |
 | reading, `core::Reading` | What a ruler says now: a length, a radius or an angle, and from where to where | |
 | bearing, `field::Bearing` | What a handle is without its ends: a place, a line, a plane or the middle line of a round wall | |
