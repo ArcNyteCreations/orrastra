@@ -2454,6 +2454,10 @@ pub(crate) fn promoted(scene: &Scene, group: &Name) -> Vec<(Name, Setting)> {
 
 /// What a person calls one number of several.
 pub fn axis(s: &Setting, i: usize) -> String {
+    // a pair is a place or a size on a face: people call those X and Y, whatever a script calls them
+    if matches!(s.kind, Kind::Numbers(_)) && s.wide() == 2 {
+        return ["X", "Y"][i].into();
+    }
     let channel = s.channel(i);
     channel.rsplit('.').next().unwrap_or_default().to_uppercase()
 }

@@ -4,10 +4,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Ask, Camera, Desk, Pointer, State, change, command};
+use orrastra_core::{Ask, Camera, Desk, Pointer, State, Target, change, command};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, V3, Value};
-use orrastra_tools::{Drag, End, Hold, Input, Told, as_in_boxcutter, tool};
+use orrastra_tools::{Drag, End, Hold, Input, Landing, Told, as_in_boxcutter, tool};
 
 /// Waits until the desk has done all it was asked.
 fn done(desk: &Desk) -> Arc<State> {
@@ -113,6 +113,53 @@ impl Hand {
             "{name}: {is:?}, not {want:?}"
         );
     }
+}
+
+/// A small circle is within the reach of what the press landed on: that is no size 0.
+#[test]
+fn a_small_circle_keeps_its_size_while_it_snaps() {
+    let (node, object) = ("a".into(), "b".into());
+    let mut hold = hold(&node, &object);
+    (hold.snapping.on, hold.snapping.moves) = (true, true);
+    let drag = Drag::new(
+        tool("cut_circle").unwrap(),
+        hold,
+        &Map::default(),
+        1,
+        &camera(),
+        seen(ON),
+    );
+    let mut circle = Hand {
+        drag,
+        asked: None,
+        camera: camera(),
+    };
+    let back = Landing {
+        at: ON,
+        out: None,
+        target: Target::Point,
+        says: None,
+        along: None,
+        object: None,
+        tip: None,
+        beside: None,
+    };
+    circle.does(Input::Snap(Some(back)));
+    // less than one round step: it keeps what was drawn
+    circle.to([0.04, 0.0, 0.0]);
+    assert!(circle.numbers("size")[0] > 0.02, "{:?}", circle.numbers("size"));
+    let back = Landing {
+        at: ON,
+        out: None,
+        target: Target::Point,
+        says: None,
+        along: None,
+        object: None,
+        tip: None,
+        beside: None,
+    };
+    circle.does(Input::Snap(Some(back)));
+    assert!(circle.numbers("size")[0] > 0.02, "{:?}", circle.numbers("size"));
 }
 
 #[test]

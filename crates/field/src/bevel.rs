@@ -249,7 +249,7 @@ impl Bevel {
         [1.6 * far, 1.5 * more + 1e-6 * far * self.most() + 1.6 * far * self.over]
     }
 
-    fn most(&self) -> f64 {
+    pub(crate) fn most(&self) -> f64 {
         self.stops.iter().map(|s| s.size).fold(0.0, f64::max)
     }
 

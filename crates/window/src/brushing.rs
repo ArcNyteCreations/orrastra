@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_core::{Args, Ask, Brushes, Camera, Desk, Job, Kit, PAINT, SCULPT, chance};
+use orrastra_core::{Args, Ask, Brushes, Camera, Desk, Job, Kit, PAINT, SCULPT, Urgency, chance};
 use orrastra_field::{Gauge, Probe, Shape};
 use orrastra_scene::{Kind, Map, Matrix, Name, Setting, V3, Value, dot, minus, unit};
 use orrastra_sculpt::{pulls, sculpt_settings};
@@ -25,6 +25,7 @@ use crate::Inside;
 use crate::grab::part_of;
 use crate::overlays::on_screen;
 use crate::painting::{paint_settings, set_paint};
+use crate::sculpting::Fresh;
 use crate::side::shown_unit;
 use crate::view::seen_at;
 
@@ -34,6 +35,8 @@ pub(crate) const MOMENT: Duration = Duration::from_millis(25);
 const IN_SIGHT: usize = 8;
 /// Out of a surface is asked around a place as large as this part of the brush.
 const AROUND: f64 = 0.15;
+/// The next place under the brush is got ready once it is this part of its radius away from the last one.
+const AWAY: f64 = 0.25;
 /// A straight stroke this near to an even angle is at that angle, in radians.
 const NEARLY: f32 = 0.03;
 
@@ -46,6 +49,9 @@ pub(crate) struct Brushing {
     finds: Option<(Asked, Receiver<Option<Under>>)>,
     /// The shape that was asked last, got ready.
     ready: Arc<Ready>,
+    pub(crate) fresh: Arc<Fresh>,
+    /// The place that is ready for a stroke, or soon is.
+    ahead: Option<Ahead>,
     /// A press that isn't a stroke yet: nobody knows what it is on, or the last stroke isn't done.
     press: Option<Press>,
     stroke: Option<Arc<Drawn>>,
@@ -99,6 +105,14 @@ struct Under {
     pixel: f64,
 }
 
+/// Where a stroke can begin without waiting.
+struct Ahead {
+    on: Arc<Shape>,
+    brush: Brush,
+    place: Matrix,
+    at: V3,
+}
+
 struct Press {
     asked: Asked,
     answer: Option<Receiver<Option<Under>>>,
@@ -135,6 +149,11 @@ pub(crate) trait Lays: Send {
     fn go_on(&mut self, drawn: &Drawn, job: &Arc<Job>, desk: &Desk) -> Result<Reached>;
 
     fn end(&self) -> Option<End>;
+
+    /// Gets ready what the first dab will need, should the hand press here.
+    fn look_ahead(&mut self, _: &Drawn, _: &Arc<Job>) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Where a stroke ends, in the space of its object, and where it is kept.
@@ -281,7 +300,7 @@ struct Turns {
     typed: String,
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -453,6 +472,7 @@ impl Inside {
             }
         }
         let known = self.brushing.under.as_ref().filter(|(of, _)| of.same(&asked));
+        let known_now = known.is_some();
         if touch.pressed && ui.held(Button::Left) && self.brushing.press.is_none() {
             let (at, time, pen) = (mouse, ui.input.time, ui.input.pen);
             let line = lines && (self.last_end().is_some() || self.brushing.stroke.is_some());
@@ -468,7 +488,10 @@ impl Inside {
             });
         } else if touch.hover && known.is_none() && self.brushing.finds.is_none() {
             let answer = self.finds(&asked);
-            self.brushing.finds = Some((asked, answer));
+            self.brushing.finds = Some((asked.clone(), answer));
+        }
+        if touch.hover && known_now && self.brushing.press.is_none() && self.brushing.stroke.is_none() {
+            self.look_ahead(&asked, other, ui.input.time);
         }
         self.begin_stroke(ui, view, parts);
         if touch.hover || drawing {
@@ -625,6 +648,13 @@ impl Inside {
             let time = ui.input.time;
             press.samples = ends.map(|at| sample(Passed { at, time, pen: None })).into();
         }
+        ui.drag += 1;
+        let drawn = self.drawn(object, &part, lays, press, ui.input.time, (1 << 62) + ui.drag);
+        self.brushing.stroke = Some(Arc::new(drawn));
+        self.stroke_job();
+    }
+
+    fn drawn(&self, object: Name, part: &Part, lays: Box<dyn Lays>, press: Press, until: f64, drag: u64) -> Drawn {
         let brushes = self.look.brushes();
         let sight = press.asked.sight;
         let mut brush = self.brush_now(press.other);
@@ -635,8 +665,6 @@ impl Inside {
             }
         }
         let [right, _, toward] = sight.camera.axes();
-        ui.drag += 1;
-        let drag = (1 << 62) + ui.drag;
         let seed = (chance() >> 96) as u32;
         let begins = Stroke {
             invert: press.invert && !press.other,
@@ -653,7 +681,7 @@ impl Inside {
             world: part.place.turn,
             ..Stroke::new(brush)
         };
-        let drawn = Drawn {
+        Drawn {
             drag,
             object,
             begins,
@@ -661,7 +689,7 @@ impl Inside {
             sight,
             told: Mutex::new(Told {
                 samples: press.samples,
-                until: ui.input.time,
+                until,
                 ended: press.ended,
                 dropped: false,
             }),
@@ -670,9 +698,60 @@ impl Inside {
             asked: AtomicBool::new(false),
             more: AtomicBool::new(true),
             done: AtomicBool::new(false),
+        }
+    }
+
+    /// Gets the place under the brush ready while nobody presses yet, so that a stroke shows at once.
+    fn look_ahead(&mut self, asked: &Asked, other: bool, time: f64) {
+        let Some((_, Some(under))) = &self.brushing.under else {
+            return;
         };
-        self.brushing.stroke = Some(Arc::new(drawn));
-        self.stroke_job();
+        let object = under.object.clone();
+        let sculpts = self.look.brushes().kit() == Kit::Sculpt;
+        if !sculpts || self.now.active.as_ref() != Some(&object) || !self.is_picked.contains(&object) {
+            return;
+        }
+        let Some(part) = part_of(&asked.parts, &object).cloned() else {
+            return;
+        };
+        let Some(shape) = part.shape.shape() else { return };
+        if !has_size(&part.place.turn) || self.desk.behind() {
+            return;
+        }
+        let brush = self.look.brushes().brush(other);
+        let radius = wide(&brush).map_or_else(|meters| meters, |points| points * under.pixel);
+        let is_ready = |ahead: &Ahead| {
+            let off = minus(under.at, ahead.at);
+            Arc::ptr_eq(&ahead.on, shape)
+                && ahead.brush == brush
+                && ahead.place == part.place
+                && dot(off, off).sqrt() < AWAY * radius
+        };
+        if self.brushing.ahead.as_ref().is_some_and(is_ready) {
+            return;
+        }
+        // what is wrong with it is said when the hand presses
+        let Ok(Some(lays)) = self.sculpts(&object, &part) else {
+            return;
+        };
+        let (at, on, place) = (under.at, shape.clone(), part.place);
+        self.brushing.ahead = Some(Ahead { on, brush, place, at });
+        let (at, pen) = (asked.at, None);
+        let press = Press {
+            answer: None,
+            under: None,
+            asked: asked.clone(),
+            samples: [sample(Passed { at, time, pen })].into(),
+            ended: false,
+            invert: false,
+            line: false,
+            other,
+        };
+        let drawn = self.drawn(object, &part, lays, press, time, 0);
+        // one for another place stops the last one, which keeps what it has found
+        let work = move |job: &Arc<Job>| lock(&drawn.lays).look_ahead(&drawn, job);
+        let name = "Getting ready to sculpt";
+        self.desk.jobs().start(name, name, Urgency::Ahead, work, |_| {});
     }
 
     /// Tells the stroke where the hand went since the last picture.
