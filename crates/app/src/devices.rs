@@ -339,7 +339,8 @@ fn windows_tells_of_a_pen() {
     let mut events = events.build().unwrap();
     struct App {
         window: Option<winit::window::Window>,
-        moved: usize,
+        /// For each move of the mouse, whether it was known to come from a pen.
+        moved: Vec<bool>,
     }
     impl winit::application::ApplicationHandler<crate::What> for App {
         fn resumed(&mut self, on: &winit::event_loop::ActiveEventLoop) {
@@ -356,10 +357,15 @@ fn windows_tells_of_a_pen() {
             _: winit::window::WindowId,
             event: WindowEvent,
         ) {
-            self.moved += usize::from(matches!(event, WindowEvent::CursorMoved { .. }));
+            if matches!(event, WindowEvent::CursorMoved { .. }) {
+                self.moved.push(touches());
+            }
         }
     }
-    let mut app = App { window: None, moved: 0 };
+    let mut app = App {
+        window: None,
+        moved: vec![],
+    };
     let mut pump = |app: &mut App| {
         for _ in 0..10 {
             events.pump_app_events(Some(std::time::Duration::from_millis(10)), app);
@@ -400,5 +406,5 @@ fn windows_tells_of_a_pen() {
     let mut seen: Vec<_> = pens().iter().map(|s| (s.at, s.pen.pressure)).collect();
     seen.dedup();
     assert_eq!(seen, [([50.0, 40.0], 0.25), ([60.0, 40.0], 0.5)]);
-    assert!(app.moved > 0 && touches(), "no mouse was made of it");
+    assert!(app.moved.contains(&true), "no mouse was made of it: {:?}", app.moved);
 }
