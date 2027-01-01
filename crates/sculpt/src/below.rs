@@ -284,9 +284,10 @@ impl Look<'_> {
         let on = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
         let value = between(on, |i| f64::from(numbers.all[i]));
         let around = numbers.is_straight(on, 0.5 * soft);
-        if around == Some(true)
-            || value.abs() > (SOFT + 1.0) * slot.cell()
-            || numbers.is_straight(on, 0.0) == Some(true)
+        // measured ones may be off by a part of a cell, so on the surface the shape's own say where it is
+        let is_own = last.measured.is_some() && value.abs() <= slot.cell();
+        if value.abs() > (SOFT + 1.0) * slot.cell()
+            || !is_own && (around == Some(true) || numbers.is_straight(on, 0.0) == Some(true))
         {
             return (value, around == Some(true));
         }
