@@ -243,13 +243,13 @@ fn chance(from: u64, many: usize) -> Vec<Arc<Shape>> {
     shapes.filter(is_small).take(many).collect()
 }
 
-/// Twenty of them near each other. Not from 300 on: two of those are bent along a curve with sharp corners, which takes minutes here.
+/// Twenty of them near each other. Not from 300 or 400 on: some of those are bent along a curve with sharp corners, which takes minutes here.
 fn crowd() -> (Subject, View) {
     let at = |i: u32| [f64::from(i % 5) * 3.0 - 6.0, f64::from(i / 5) * 3.0 - 6.0, 0.0];
     let places: Vec<_> = (0..20).map(|i| (i, upright(at(i), 1.0))).collect();
     let sun = sun([0.5, -0.4, 0.8], [3.0; 3], 3.0);
     (
-        trials::subject(&chance(400, 20), &places, sun),
+        trials::subject(&chance(500, 20), &places, sun),
         look([4.0, -14.0, 11.0], [0.0; 3], 0.5),
     )
 }
@@ -1903,14 +1903,21 @@ fn what_a_pixel_shows_is_found_in_another_picture() {
         subject,
         given: &there[i],
     };
-    let into = Buffer::new(&stage.card, u64::from(size[0] * size[1]) * 8, Memory::Read).unwrap();
+    let into = Buffer::new(&stage.card, u64::from(size[0] * size[1]) * 8, Memory::Card).unwrap();
     let mut finder = Finder::new(&stage.card).unwrap();
     let went = finder.find(&sight(0, &now), &sight(1, &known), &into, &mut || Ok(true));
     assert!(went.unwrap());
+    // the card may still be at it
+    let here = Buffer::new(&stage.card, into.bytes(), Memory::Read).unwrap();
+    let mut turns = Turns::new(&stage.card).unwrap();
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    work.copy(&into, 0, &here, 0, into.bytes());
+    work.send().unwrap();
+    turns.finish().unwrap();
     let axis = |view: &View| view.axes[2].map(|x| -x);
     let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
     let (mut found, mut all) = ([0; 3], [0; 3]);
-    for (i, to) in into.read::<[f32; 2]>().into_iter().enumerate() {
+    for (i, to) in here.read::<[f32; 2]>().into_iter().enumerate() {
         let pixel = [i as u32 % size[0], i as u32 / size[0]];
         let g = &given[0][i];
         if g.thing == u32::MAX {

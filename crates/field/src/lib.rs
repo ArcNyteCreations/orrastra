@@ -7,6 +7,7 @@
 
 mod apart;
 mod bevel;
+mod cage;
 mod deform;
 mod gauge;
 mod grid;
@@ -15,6 +16,7 @@ mod hang;
 mod inset;
 mod leaf;
 mod mesh;
+mod mouths;
 pub mod nurbs;
 mod shape;
 mod solid;
@@ -28,13 +30,14 @@ use anyhow::{Result, ensure};
 
 pub use apart::changed;
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
+pub use cage::{Cage, CageFace, CagePoint};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
     Bearing, Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint,
     Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
 };
-pub use hang::{Ground, Stand, Stands, stand};
+pub use hang::{Ground, Stand, Stands, rises, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,

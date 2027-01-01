@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
-use orrastra_field::{Ground, Shape, Stand, Standing, Twin, cross, dot, long, scale, sub, unit};
+use orrastra_field::{Gauge, Ground, Shape, Stand, Standing, Twin, cross, dot, long, scale, sub, unit};
 use orrastra_geometry::Bench;
 use orrastra_jobs::Job;
 use orrastra_scene::{Frames, Map, Matrix, Name, Scene, Time, V3, Value};
@@ -299,6 +299,44 @@ impl Followed {
 }
 
 impl Footing {
+    /// Whether no place at all is inside this shape, as far as places a sixteenth of its thinnest side apart can tell. None
+    /// when that is not known: not a solid, or one that takes too long to search.
+    pub fn is_empty(&self) -> Option<bool> {
+        const MOST: usize = 100_000;
+        let shape = Gauge::new(self.shape.as_ref()?);
+        let [low, high] = shape.hold();
+        let edges: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
+        if !edges.iter().all(|e| e.is_finite()) {
+            return None;
+        }
+        if edges.iter().any(|e| *e <= 0.0) {
+            return Some(true);
+        }
+        let fine = edges.iter().fold(f64::MAX, |a, b| a.min(*b)) / 16.0;
+        let mut probe = shape.probe();
+        let mut left = vec![[low, high]];
+        for _ in 0..MOST {
+            let Some([low, high]) = left.pop() else {
+                return Some(true);
+            };
+            let middle: [f64; 3] = std::array::from_fn(|i| 0.5 * (low[i] + high[i]));
+            if probe.value(middle) < 0.0 {
+                return Some(false);
+            }
+            let half: f64 = (0..3).map(|i| (0.5 * (high[i] - low[i])).powi(2)).sum::<f64>().sqrt();
+            let long = (0..3)
+                .max_by(|a, b| (high[*a] - low[*a]).total_cmp(&(high[*b] - low[*b])))
+                .unwrap_or(0);
+            if high[long] - low[long] < fine || probe.look(middle, half)[0] > 0.0 {
+                continue;
+            }
+            let (mut first, mut second) = ([low, high], [low, high]);
+            (first[1][long], second[0][long]) = (middle[long], middle[long]);
+            left.extend([first, second]);
+        }
+        None
+    }
+
     fn covers(&self, part: &Anchor) -> bool {
         let Some(shape) = &self.shape else { return false };
         let whole = self.whole.get_or_init(|| Twin::new(shape));

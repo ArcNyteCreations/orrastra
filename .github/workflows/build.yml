@@ -1,11 +1,13 @@
-# Builds and tests every pull request, and main after each merge. The Windows build can be downloaded from the run.
+# Builds and tests every pull request, and main once an hour when something was merged. The Windows build can be downloaded from the run.
 name: build
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
-  push:
-    branches: [main]
+  # Main not after each merge: what is merged was tested, a whole run takes three and a half minutes of all the machines we get, and
+  # several merges an hour are usual. GitHub may begin it some minutes late. To test main at once: "Run workflow".
+  schedule:
+    - cron: '7 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +23,7 @@ env:
   CARGO_INCREMENTAL: 0  # its files only help a second build in the same place
   CARGO_PROFILE_DEV_DEBUG: line-tables-only  # enough for the places in a failure, and quicker to build and link
 
-# All of it together takes 10 minutes at most, also on GitHub's slow machines. When a job nears 8, split it into two side by
+# All of it together takes 15 minutes at most, waiting for a machine included. When a job nears 9, split it into two side by
 # side.
 # What outside code builds to is saved once for each set of it, without our own crates, which every run builds anew. Saving
 # everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing when the outside
@@ -29,8 +31,8 @@ env:
 # without that every run built it anew, up to three minutes. A pull request takes the nearest there is, and saves only when it brings
 # outside code of its own, also when a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
 jobs:
-  # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
-  # several merges.
+  # A pull request that changes nothing but docs builds nothing. Main runs everything, as a run there stands for several merges, unless
+  # the same commit was green before.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -44,8 +46,16 @@ jobs:
         with:
           fetch-depth: 2  # a pull request is checked out joined with main, and the first parent is main
       - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           code=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?branch=main&head_sha=$GITHUB_SHA&status=success" \
+              --jq .total_count) || green=0
+            echo "green runs of this commit: $green"
+            if [ "$green" -gt 0 ]; then code=false; fi
+          fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             code=false
             while read -r file; do
@@ -291,23 +301,24 @@ jobs:
       matrix:
         include:
           - part: shapes  # as the view draws them: every file of its tests that is not in the next three parts
-            crates: -p orrastra-view --lib --test '[!epl]*'
+            crates: -p orrastra-view --lib --test '[!elps]*'
           - part: render materials  # the one file of the view's tests that makes the picture engine's programs, in two halves
             crates: -p orrastra-view --test like_cycles -- nodes pictures
             pack: shapes
           - part: render surfaces
             crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
             pack: shapes
-          - part: render view  # what the picture engine gets of the view, and whole pictures of shapes
-            crates: -p orrastra-view --test 'e*' --test 'p*'
+          - part: render view  # what the picture engine gets of the view, whole pictures of shapes, and strokes
+            crates: -p orrastra-view --test '[eps]*'
             pack: shapes
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
+            pack: panels
           - part: hand  # brushes, pulling, cutting and snapping in the view, and the files that begin with the same letters
-            crates: -p orrastra-window --test '[bcd]*' --test 's[!o]*'
+            crates: -p orrastra-window --test '[bcd]*' --test 's[!cot]*'
             pack: panels
           - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!bcdlrsw]*'
+            crates: -p orrastra-window --test '[!bcdlrsw]*' --test 's[ct]*'
           - part: render window  # the engine in a view, renders into a file, and what is seen sooner than it is worked out
             crates: -p orrastra-window --test 'r*' --test 'so*'
             pack: panels
@@ -332,10 +343,10 @@ jobs:
           # Renders from start to file. Each is a process with a card of its own. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip killed_again --skip pause_stop'
+            later: '-- --skip killed_again --skip pause_stop --skip an_animation'
           - part: files stopped
             crates: -p orrastra-output --test finals
-            later: '-- killed_again pause_stop'
+            later: '-- killed_again pause_stop an_animation'
             pack: files
           - part: core
             crates: -p orrastra-core -p orrastra-field
@@ -426,8 +437,10 @@ jobs:
           - part: render window  # and looking around, which takes a minute of its own
             crates: -p orrastra-window --test '[lr]*'
             pack: window tests
-          - part: programs  # renders into files, and the app started, used by an AI, and killed
-            crates: -p orrastra-output -p orrastra -p orrastra-mcp
+          - part: programs  # the app started, used by an AI, and killed
+            crates: -p orrastra -p orrastra-mcp
+          - part: files  # renders into files
+            crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
             later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever'
@@ -486,7 +499,7 @@ jobs:
         id: build
         run: cargo ${{ matrix.crates && format('test --no-run --locked {0}', matrix.crates) || 'build --locked' }}
       - name: Get what makes the videos
-        if: matrix.part == 'programs'
+        if: matrix.part == 'files'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

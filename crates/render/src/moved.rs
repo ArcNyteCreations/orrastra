@@ -235,6 +235,7 @@ impl Finder {
 
     /// Writes two numbers for each pixel of `now` into `into`, row by row: where in `then` what it shows is, in pixels from the upper left
     /// corner. Far below 0 where `then` doesn't show it or nobody knows. `goes` is asked before each work and may end it: then it gives false.
+    /// The card may still be at it afterwards: what is sent to it next finds all of it.
     pub fn find(
         &mut self,
         now: &Sight,
@@ -278,7 +279,6 @@ impl Finder {
             work.compute(&self.find, &told, groups);
             work.send()?;
         }
-        self.turns.finish()?; // what it read goes now
         Ok(true)
     }
 }

@@ -26,7 +26,7 @@ const FINEST: u32 = 320;
 /// A finer mesh has four times as many triangles or more. It isn't made when it would have more than this.
 const MANY: usize = 2_000_000;
 /// Of a shape without an end, at most so much is shown on each side of the middle, in meters.
-const SHOWN: f64 = 50.0;
+pub(crate) const SHOWN: f64 = 50.0;
 /// Faces that lean less than this against each other, as a cosine, look like one round surface.
 const ROUND: f64 = 0.86;
 

@@ -809,6 +809,19 @@ fn shown() -> Vec<Command> {
             },
         ),
         (
+            "toggle_wires",
+            "Wireframe",
+            &[],
+            "edges mesh lines topology overlay creases seams",
+            2,
+            "Dark lines over Solid and Color, along the edges of shapes, where their steps meet, and around the faces of meshes",
+            |l, _| {
+                let solid = &mut l.view_mut().solid;
+                let on = !solid.is("wires");
+                solid.set("wires", on.into()).expect("it is a switch");
+            },
+        ),
+        (
             "toggle_sides",
             "Front and Back of Faces",
             &[],

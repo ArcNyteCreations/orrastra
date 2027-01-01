@@ -376,7 +376,10 @@ impl Ui {
             lit = touch.hover || touch.down;
         }
         self.scrollers.push((id, r));
+        // what is inside may ask for a stretch of itself to be seen, which counts from the next picture on
+        self.scrolls.insert(id, by);
         let did = self.within(r, |ui| inside(ui, r.y - by.round()));
+        by = self.scrolls.get(&id).copied().unwrap_or(by).clamp(0.0, most);
         self.scrollers.pop();
         if most > 0.0 {
             // the middle button takes hold of the panel itself

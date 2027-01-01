@@ -172,14 +172,17 @@ float mark(uint flags)
 
 float3 own_color(Thing* t) { return float3(t.color & 255, (t.color >> 8) & 255, (t.color >> 16) & 255) / 255; }
 
+// As in studio.slang.
+float soft(float straight) { float x = max(straight + 0.3, 0.0); return straight < 0.3 ? x * x / 1.2 : straight; }
+
 // The color of a thing where its surface faces this way.
 float4 lit(Thing* t, float3 normal, float3 own)
 {
     View* v = told.view;
     // As a studio in front of the camera: one light from the upper left, a soft one from the right, and sky from above.
     float3 n = float3(dot(normal, v.right), dot(normal, v.up), dot(normal, v.back));
-    float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55))))
-                + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5)))) + 0.10 * saturate(normal.z);
+    float light = 0.30 + 0.52 * soft(dot(n, normalize(float3(-0.4, 0.75, 0.55))))
+                + 0.16 * soft(dot(n, normalize(float3(0.8, 0.1, 0.5)))) + 0.10 * soft(normal.z);
     return float4(sqrt(saturate(own * light)), mark(t.flags));
 }
 

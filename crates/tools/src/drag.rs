@@ -1667,7 +1667,7 @@ impl Drag {
         }
     }
 
-    fn setting_now(&self, id: &str) -> Option<Value> {
+    pub fn setting_now(&self, id: &str) -> Option<Value> {
         let setting = self.tool.command.inputs.iter().find(|s| *s.id == *id)?;
         Some(self.value(setting))
     }
@@ -1885,7 +1885,7 @@ fn refused(why: impl Into<String>) -> Told {
 /// Of one number of a setting that may have several.
 fn refuses(setting: &Setting, x: f64) -> Option<String> {
     let value = match &setting.kind {
-        Kind::Numbers(_) => Value::List(vec![x.into(); setting.default.list().map_or(1, <[Value]>::len)].into()),
+        Kind::Numbers(_) => Value::List(vec![x.into(); setting.default.list().map_or(3, <[Value]>::len)].into()),
         _ if x.fract() == 0.0 => Value::Int(x as i64),
         _ => x.into(),
     };

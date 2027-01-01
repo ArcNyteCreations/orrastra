@@ -49,7 +49,7 @@ impl Form {
                     (Kind::Recipe(a), Kind::Recipe(b)) => a == b,
                     (Kind::Triangles(a), Kind::Triangles(b)) => a.same(b),
                     (Kind::Lines(a), Kind::Lines(b)) => a.same(b),
-                    (Kind::Dots(a), Kind::Dots(b)) => a.same(b),
+                    (Kind::Dots(a), Kind::Dots(b)) | (Kind::Balls(a), Kind::Balls(b)) => a.same(b),
                     _ => false,
                 }
     }
