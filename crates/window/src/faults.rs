@@ -127,7 +127,10 @@ impl Inside {
         let (mut limits, asked) = self.faults.limits.take().unwrap_or((known, true));
         let again = ui.button(id.and("again"), line.cut_right(94.0), "Check Again", false);
         line.cut_right(8.0);
-        let units = self.units.clone();
+        let mut units = self.units.clone();
+        if &*units.length == "m" {
+            units.length = "mm".into(); // as the sizes in the list
+        }
         let mut is_new = false;
         for ((name, short), limit) in [("wall", "Wall"), ("sliver", "Face")].into_iter().zip(&mut limits) {
             let setting = check.inputs.iter().find(|s| &*s.id == name).expect("it has both");
@@ -218,19 +221,24 @@ impl Inside {
             .iter()
             .filter_map(|o| parts.all.get(*parts.places.get(o)? as usize));
         let on: Vec<&Arc<Part>> = on.collect();
-        let bounds = self.around_fault(ui, view, report, fault.bounds, &on);
+        let bounds = self.around_fault(ui, view, report, fault, &on);
         self.frame_box(ui, self.look.at, view, Some(bounds));
     }
 
     /// What to look at to see a fault: so much of the smallest part it is on that one knows where that is, and from outside of
-    /// the material.
-    fn around_fault(&self, ui: &Ui, view: Rect, report: &Report, [low, high]: [V3; 2], on: &[&Arc<Part>]) -> (V3, V3) {
-        let middle: V3 = std::array::from_fn(|k| 0.5 * (low[k] + high[k]));
+    /// the material. Where two reach into each other, all of the smaller one: near by there is nothing but the side of one of them.
+    fn around_fault(&self, ui: &Ui, view: Rect, report: &Report, fault: &Fault, on: &[&Arc<Part>]) -> (V3, V3) {
         let boxes = || {
             on.iter()
                 .filter_map(|part| Some((*part, Parts::bounds(std::iter::once(*part))?)))
         };
         let long = |(low, high): (V3, V3)| minus(high, low).iter().map(|x| x * x).sum::<f64>().sqrt();
+        let is_overlap = fault.kind == FaultKind::Overlap;
+        let smaller = boxes().map(|(_, b)| b).min_by(|a, b| long(*a).total_cmp(&long(*b)));
+        let [low, high] = smaller
+            .filter(|_| is_overlap)
+            .map_or(fault.bounds, |(low, high)| [low, high]);
+        let middle: V3 = std::array::from_fn(|k| 0.5 * (low[k] + high[k]));
         let least = boxes().map(|(_, b)| SHARE * long(b)).fold(f64::INFINITY, f64::min);
         let least = if least.is_finite() { least } else { 0.0 };
         let half: V3 = std::array::from_fn(|k| (0.5 * (high[k] - low[k])).max(least));
@@ -248,6 +256,16 @@ impl Inside {
             let shape = report.on.iter().find(|(o, _)| *o == part.object); // a mesh has none
             in_box && shape.is_none_or(|(_, s)| s.twin.gauge().probe().value(part.back.point(eye)) <= 0.0)
         };
+        if is_overlap && boxes().any(|(part, b)| is_in(part, b)) {
+            // the other one is around it: both, as just outside of that its side would be all one sees
+            let all = boxes().map(|(_, b)| b).reduce(|(a, b), (c, d)| {
+                (
+                    std::array::from_fn(|k| a[k].min(c[k])),
+                    std::array::from_fn(|k| b[k].max(d[k])),
+                )
+            });
+            return all.unwrap_or(sized(1.0));
+        }
         // as far beyond where the box of what is in the way ends
         let out = boxes().filter(|(part, b)| is_in(part, *b)).map(|(_, (low, high))| {
             let end = |k: usize| (if back[k] > 0.0 { high[k] } else { low[k] } - middle[k]) / back[k];

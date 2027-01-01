@@ -1577,6 +1577,58 @@ app.select(objects=[block])
     );
 }
 
+/// Two cubes that reach 2 mm into each other: a click shows all of one, and the line around where they meet.
+#[test]
+fn an_overlap_is_shown_from_far_enough() {
+    let (mut s, woken) = waking();
+    let mut camera = Camera::new(&s);
+    let desk = s.window.desk().clone();
+    let code = r#"
+app.add_cube()
+app.add_cube()
+app.move(by=[0.998, 0.1, 0])
+app.select(objects=["Cube", "Cube.001"])
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    s.until(|n| n.picked.len() == 2);
+    desk.run("check_shapes", []);
+    for _ in 0..400 {
+        s.step(vec![]);
+        if s.says("1 thing found") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "overlap-found");
+    let fault = desk.report().unwrap().faults[0].clone();
+    let limits = ["Thinnest Wall", "Narrowest Face"]
+        .map(|name| s.find(name).map(|n| n.0.value().unwrap_or_default().to_owned()));
+    assert_eq!(limits, ["1.00 mm", "0.10 mm"].map(|x| Some(x.to_owned())));
+    // it goes around the 0.9 by 1 m that both share
+    let ends = |k: usize| {
+        let all = fault.lines.iter().flatten().map(|p| p[k]);
+        all.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)])
+    };
+    for (k, [low, high]) in [[0.498, 0.5], [-0.4, 0.5], [0.0, 1.0]].into_iter().enumerate() {
+        let [a, b] = ends(k);
+        assert!(a > low - 1e-4 && b < high + 1e-4, "{k}: {a} {b}");
+        assert!(k == 0 || a < low + 0.01 && b > high - 0.01, "{k}: {a} {b}");
+    }
+    s.click_on("Overlap, Cube and Cube.001, 2 mm");
+    rests(&mut s, &woken);
+    for _ in 0..30 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    photo(&mut s, &mut camera, "overlap-gone-to");
+    let camera = s.window.look().view().camera;
+    assert!((0.5..4.0).contains(&camera.half()), "{} m are seen", camera.half());
+    for p in [[0.5, -0.4, 0.0], [0.5, 0.5, 1.0]] {
+        let [x, y, _] = camera.place(p);
+        assert!(x.abs() < 1.6 && y.abs() < 1.0, "{p:?} is out of sight");
+    }
+}
+
 /// Statistics say what is picked comes to, with the size an object has in the scene, and follow a change.
 #[test]
 fn the_numbers_of_what_is_picked_are_in_the_corner() {
