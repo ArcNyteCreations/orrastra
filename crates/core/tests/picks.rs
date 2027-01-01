@@ -66,6 +66,7 @@ fn part(seed: u64) -> (Arc<Shape>, Vec<Tool>) {
     let pulled = |outline, at, turn, half, tall| {
         let none = Bend::default();
         ShapeKind::Pulled(Pulled {
+            off: [0.0; 3],
             at,
             degrees: [0.0, 0.0, turn],
             outline,
@@ -301,6 +302,7 @@ fn a_rule_picks_what_is_there_on_a_chance_part() {
 fn solid(outline: Contour, at: [f64; 3], half: [f64; 2], tall: f64) -> Arc<Shape> {
     let none = Bend::default();
     let solid = ShapeKind::Pulled(Pulled {
+        off: [0.0; 3],
         at,
         degrees: [0.0; 3],
         outline,

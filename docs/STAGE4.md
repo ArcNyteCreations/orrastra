@@ -613,6 +613,8 @@ It begins with the throwaway program whose questions stand in *Seams*. The proce
 
 The first two rows of the ladder and all tools on faces of solids: push, inset, extrude, offset several, tilt, replace, remove and heal; exact lengths and angles by typing; pins.
 
+**Built:** a face, a corner or a rim of any solid by a drag, by *G*, by typed numbers and by a script (`pull`), and the same for the walls, the floor and the corners of a cut, and for the points and sides of a drawn outline. What is picked goes together. How it works: DESIGN.md, *Pulling*. **Left:** one edge of a box by itself, for which the box becomes a drawn outline; extrude, inset, offset several faces into each other, tilt, replace, remove and heal; pins; the old names for scripts.
+
 *Passes if* choices 2 (the plain drag), 3, 4 and 5 do what they say, one test each; a box pulled by an edge is the same solid as before at every place but the moved faces; a removed bevel or pocket leaves the face whole; an extrude given up leaves nothing behind; the cube's try is ready for the owner.
 
 ### 6. The step list
@@ -716,6 +718,8 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 *Passes if* a masked place does not change by a bit; a layer at strength 0 is the shape without it, at 1 the shape as sculpted; a made-even half is the other's mirror exactly.
 
 ### 20. Paint layers and rules
+
+**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers. **Left:** the object that carries its paint; the noise of paint on the card; measuring curvature, cracks, openness and thickness, which rules go by; strokes and paths as a layer; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the panel; test 6. No crate `paint` yet: it comes with the strokes.
 
 *A person can* stack layers of paint, pictures and rules such as edge wear, dust and drips, with masks, and change any of them later.
 

@@ -33,6 +33,16 @@ impl Map {
         self.0.iter().find(|(n, _)| &**n == name).map(|(_, v)| v)
     }
 
+    /// The same, and at which place it stands. It is looked for from this place on and then from the start: who goes through two
+    /// maps that are nearly the same finds each at once, however long they are.
+    pub(crate) fn find(&self, name: &str, from: usize) -> Option<(usize, &Value)> {
+        let from = from.min(self.0.len());
+        let (before, after) = self.0.split_at(from);
+        let there = |all: &[(Name, Value)]| all.iter().position(|(n, _)| &**n == name);
+        let at = there(after).map(|i| from + i).or_else(|| there(before))?;
+        Some((at, &self.0[at].1))
+    }
+
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&Name, &Value)> {
         self.0.iter().map(|(n, v)| (n, v))
     }
@@ -200,9 +210,11 @@ impl Value {
             (Value::Text(t) | Value::Odd(t), _) => own + t.len(),
             (Value::List(l), _) => own + l.iter().map(|v| v.added(None)).sum::<usize>(),
             (Value::Map(m), _) => {
-                let before = |name: &str| match old {
-                    Some(Value::Map(old)) => old.get(name),
-                    _ => None,
+                let mut next = 0;
+                let mut before = |name: &str| {
+                    let (at, value) = old?.map()?.find(name, next)?;
+                    next = at + 1;
+                    Some(value)
                 };
                 own + m.iter().map(|(n, v)| own + v.added(before(n))).sum::<usize>()
             }

@@ -61,6 +61,12 @@ wrong way costs a reader more than no name at all.
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
 | dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
+| layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
+| mask | Where a layer of paint shows, 0 to 1. A value like any other | |
+| channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
+| texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
+| ground, `paint/ground.rs` | The surface in the object's own axes, with real lengths: what paint lies on | |
+| grain, spots, drips, `geometry::RowMath` | The three kinds of chance that only paint uses | `Noise` and `Voronoi`, which are Blender's |
 | sample, `strokes::Sample` | Where the hand was at one moment, with pressure and tilt | One path of light for each pixel, in `render` |
 | share, `Dab::share` | What part of a stroke's strength falls to each dab, as they lie over each other | `store::Budget`'s |
 | strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
@@ -147,6 +153,7 @@ wrong way costs a reader more than no name at all.
 | weight, weigh | Kilograms, worked out from volume and density each time | How much a point follows a bone |
 | handle, `field::Handle` | A point, an edge or a face of a shape that a hand can grab, named by the sides that make it | What a window system gives for a window; a handle of a key's curve |
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
+| `off` | Where the middle of a solid or an outline lies from its own axes, along them. A pulled side moves the middle, never the axes | How far away: that is *far* |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
 | net, `field::Net` | All points, edges and faces of a shape, each with its neighbors | A network of computers |
@@ -251,7 +258,7 @@ wrong way costs a reader more than no name at all.
 | `nodes::Center` | Which middle of a shape: of its volume, its skin or its points |
 | `field::Gauge`, `Probe` | A shape made ready for questions, shared; what one thread asks it with. `Owner` is whose surface is the nearest |
 | `field::Mesher`, `Meshed`, `Crossing` | Makes a mesh of a shape's surface, piece by piece; the mesh; a cell that the surface goes through |
-| `field::Tiles` | Distances near a surface that no formula describes: what a filter made |
+| `field::Tiles` | Distances near a surface that no formula describes: what a filter made or a brush left |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `core::ai::Ai`, `Agent`, `Call`, `Level` | What AI programs can do and did; one program; one script it ran; how much it may do |
 | `core::ai::Question` | What only the person can allow, waiting on the screen |
@@ -287,6 +294,7 @@ wrong way costs a reader more than no name at all.
 | `render::trials` | Made-up subjects for tests and for measuring a card |
 | `render::Tracer`, `Quality`, `Limits` | One picture in the making, work by work; what differs between a quick look and a final; how the work is cut up, which changes no bit of it |
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
+| `render::Follows` | How a picture that is wanted stands to those before and after it: alone, one of many while something moves, or the one at rest after them |
 | `render::OnCard` | The renderer works on a card as long as this is there |
 | `render::Saved`, `Given` | The sums of a picture in main memory; what a pixel gives out beside its light |
 | `color::Look`, `Grade` | As Blender's "Look" in Color Management (`render::Look` is how a material takes light): a change of contrast before the view; all a scene says about its colors |
@@ -296,6 +304,8 @@ wrong way costs a reader more than no name at all.
 | `render::ToScreen`, `Lay` | The step on the card from light to screen; lays a picture into a larger image |
 | path, bounce, sample | Light followed from the eye; its way from one surface to the next; one path of a pixel, to its end |
 | `core::Rendered` | What a render did on the card in a while, for the performance log |
+| `view::Rendering`, `Subjects` | What the engine gets to render a view; those of all views, so that what did not change stays the same one |
+| `window::ViewPen`, `RenderPen` | Draws the 3D views on the thread that draws; has the engine make those that are rendered |
 | `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |

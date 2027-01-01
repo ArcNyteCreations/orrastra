@@ -13,6 +13,7 @@ fancy-regex = "0.20" # the one Python uses for its re
 zip = { version = "9", default-features = false, features = ["deflate"] }
 getrandom = "0.4"
 icu_normalizer = "2.1"
+libm = "0.2" # the same digits on every system
 mimalloc = { version = "3.7.3", features = ["no_thp"] } # large pages would hold more than was asked for
 orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }

@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -515,6 +515,24 @@ pub struct Desk {
     pub(crate) shared: Arc<Shared>,
 }
 
+/// The way to a [`Desk`] for whoever may outlive it: it keeps nothing of it open.
+#[derive(Clone)]
+pub struct LooseDesk {
+    to: Sender<Message>,
+    shared: Weak<Shared>,
+}
+
+impl LooseDesk {
+    /// None once everyone else has let go of it.
+    pub fn desk(&self) -> Option<Desk> {
+        let shared = self.shared.upgrade()?;
+        Some(Desk {
+            to: self.to.clone(),
+            shared,
+        })
+    }
+}
+
 /// How Orrastra was started.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Start {
@@ -557,6 +575,7 @@ pub(crate) struct Shared {
     behind: AtomicU64, // what was asked for and is not done
     asked: AtomicU64,  // how much ever was
     dragged: Mutex<Option<Arc<Dragged>>>,
+    refused: Mutex<Option<Ask>>,
     messages: Mutex<VecDeque<Notice>>, // the newest last
     preferences: Mutex<Arc<Preferences>>,
     drawer: Mutex<Option<Drawer>>,         // where those are on disk
@@ -654,6 +673,7 @@ impl Desk {
                 behind: AtomicU64::new(0),
                 asked: AtomicU64::new(0),
                 dragged: Mutex::default(),
+                refused: Mutex::default(),
                 messages: Mutex::default(),
                 card_memory: CardMemory::new(crate::memory::card_limit(&preferences)),
                 preferences: Mutex::new(Arc::new(preferences)),
@@ -789,6 +809,14 @@ impl Desk {
 
     pub(crate) fn store(&self) -> &Store {
         &self.shared.store
+    }
+
+    /// For whoever may outlive it, as what draws the window does.
+    pub fn loose(&self) -> LooseDesk {
+        LooseDesk {
+            to: self.to.clone(),
+            shared: Arc::downgrade(&self.shared),
+        }
     }
 
     /// The memory of the graphics card that the 3D views may take.
@@ -942,6 +970,11 @@ impl Desk {
     /// Picks points, edges and faces, however many.
     pub fn pick(&self, what: PickParts) {
         self.tell_scene(Message::Pick(what));
+    }
+
+    /// The last command a person asked for, not in a drag, that said why it can't. Whoever asked for it takes it.
+    pub fn take_refused(&self) -> Option<Ask> {
+        lock(&self.shared.refused).take()
     }
 
     /// The last drag, also after its end.
@@ -1899,7 +1932,11 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 // It works on a copy: when it fails or breaks, nothing has happened.
                 let did = catch_unwind(AssertUnwindSafe(|| now.ask(desk, &ask)));
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
-                (ask.id, did)
+                let id = ask.id.clone();
+                if did.is_err() && ask.drag.is_none() {
+                    *lock(&desk.shared.refused) = Some(ask);
+                }
+                (id, did)
             }
             Message::Landed(landed) => {
                 let id = landed.of.command.id.into();

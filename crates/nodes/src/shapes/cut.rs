@@ -48,7 +48,11 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         });
         corners.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)])
     };
-    let wide = solid.wide;
+    // in its own axes, which are turned as the outline is
+    let shifted: P2 = call.numbers("off");
+    let (sin, cos) = libm::sincos(solid.of.turn);
+    let aside = [shifted[0] * cos - shifted[1] * sin, shifted[0] * sin + shifted[1] * cos];
+    let wide = solid.wide + libm::hypot(aside[0], aside[1]);
     let room = if !adds && ends()[1] < OFF * wide { OVER } else { OFF };
     let mut off = (room * wide).max(2.0 * call.number("bevel"));
     match face.as_ref().map(|(_, now)| now) {
@@ -59,7 +63,11 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     }
     let mut bevel = call.number("bevel");
     let mut behind = None;
-    if adds && let Some([sinks, ends]) = under(&of, &solid, there) {
+    let over = Spot {
+        at: there.outside([aside[0], aside[1], 0.0]),
+        ..there
+    };
+    if adds && let Some([sinks, ends]) = under(&of, &solid, over) {
         // it holds on to a face by next to nothing, and never comes out on the other side of a thin part
         off = sinks + (OFF * wide).min(OFF * ends);
         if off >= ends {
@@ -85,14 +93,12 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         false => (0.5 * (off - deep), [floor, none]),
     };
     let solid = Pulled {
+        at: [aside[0], aside[1], middle],
+        off: [shifted[0], shifted[1], middle],
         tall,
         low,
         high,
         ..solid.of
-    };
-    let there = Spot {
-        at: add(there.at, scale(out, middle)),
-        ..there
     };
     let mut solid = shape(call, ShapeKind::Placed(there, shape(call, ShapeKind::Pulled(solid))));
     if let Some(behind) = behind {

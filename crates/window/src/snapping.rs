@@ -640,7 +640,10 @@ fn stands(one: &Anchor, part: &Part, twins: &Twins) -> Option<Side> {
     let sum = reached.out.iter().fold([0.0; 3], |sum, n| plus(sum, *n));
     let along = match reached.out[..] {
         [a, b] => Some(across(a, b)),
-        [n] => reached.axes.into_iter().find(|v| dot(*v, n).abs() < 0.5),
+        [n] => reached
+            .axes
+            .into_iter()
+            .find(|v| dot(*v, n).abs() < 0.5 * dot(*v, *v).sqrt()),
         _ => None,
     };
     Some(Side {

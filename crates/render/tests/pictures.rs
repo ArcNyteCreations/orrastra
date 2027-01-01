@@ -7,14 +7,15 @@ mod dice;
 mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Mixed, Mixture, Order, Part, Principled, Projection,
-    Quality, Renderer, Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
+    Bend, Follows, Form, Given, Heard, Kind, Limits, Look, Material, Mixed, Mixture, Order, Part, Principled,
+    Projection, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -336,6 +337,70 @@ fn the_same_picture_whatever_the_works_are_like() {
         let other = Quality { seed: 1, ..quality(5) };
         seed.begin(&scene.0, false, &scene.1, size, other, None).unwrap();
         assert!(sums(&mut seed) != first, "another seed gives other grain");
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// A picture at rest is the same to the bit whichever way the eye came, also from where the card counted from another point.
+#[test]
+fn at_rest_it_is_the_same_whichever_way_the_eye_came() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let ((mut subject, mut view), size) = (heap(), [90, 57]);
+    subject.things.iter_mut().for_each(|t| t.place[0][3] += 40.0);
+    view.at[0] += 40.0;
+    let mut from = view;
+    from.at[0] -= 12.0;
+    let whole = sums(&mut stage.began(SMALL, &(subject.clone(), view), size, 4));
+    let mut tracer = stage.tracer(SMALL);
+    tracer.moves(true);
+    tracer.begin(&subject, false, &from, size, quality(4), None).unwrap();
+    tracer.begin(&subject, true, &view, size, quality(4), None).unwrap();
+    assert!(sums(&mut tracer) != whole, "the eye came too near to tell");
+    tracer.moves(false);
+    tracer.begin(&subject, true, &view, size, quality(4), None).unwrap();
+    assert!(sums(&mut tracer) == whole);
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// Large meshes that are changed again and again beside a small one leave nothing of the old ones on the card.
+#[test]
+fn old_meshes_leave_the_card() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let sheet = |many: u32, high: f32| {
+        let row = |y| (0..=many).map(move |x| ([x as f32, y as f32, high * ((x * y) % 3) as f32], None));
+        let points: Vec<_> = (0..=many).flat_map(row).collect();
+        let at = |x: u32, y: u32| y * (many + 1) + x;
+        let two = |x, y| {
+            let (a, b, c, d) = (at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1));
+            [[a, b, c], [b, d, c]]
+        };
+        let corners: Vec<_> = (0..many).flat_map(|y| (0..many).flat_map(move |x| two(x, y))).collect();
+        Arc::new(trials::plain(Kind::Triangles, &points, &corners).unwrap())
+    };
+    let (mut subject, view) = trials::yard();
+    subject.forms = [(200, 1.0), (200, 2.0), (2, 1.0)]
+        .map(|(many, high)| sheet(many, high))
+        .into();
+    let things = (0..3).map(|i| Thing {
+        form: i,
+        place: upright([0.0; 3], 0.001),
+        material: 0,
+        id: i,
+        object: 0,
+    });
+    subject.things = things.collect();
+    let mut tracer = stage.tracer(SMALL);
+    let mut has = |subject: &Subject| {
+        tracer.begin(subject, false, &view, [32, 32], quality(1), None).unwrap();
+        tracer.memory().iter().sum::<u64>()
+    };
+    let first = has(&subject);
+    for large in [0, 1, 0] {
+        subject.forms[large] = sheet(200, 3.0 + large as f32);
+        let now = has(&subject);
+        assert!(now < first + first / 20, "{now} bytes instead of {first}");
     }
     assert_eq!(stage.card.mistakes(), 0);
 }
@@ -1179,6 +1244,79 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// While something moves, orders come much quicker than pictures. Whole pictures come all the same, one after the other.
+#[test]
+fn the_thread_shows_what_moves() {
+    let _turn = turn();
+    let (tell, heard) = std::sync::mpsc::channel();
+    let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
+    let card = card();
+    let _lent = renderer.use_card(&card);
+    let (subject, mut view) = trials::yard();
+    let subject = Arc::new(subject);
+    let mut moves = || {
+        view.at[0] += 0.002;
+        renderer.render(Order {
+            subject: subject.clone(),
+            view,
+            size: [900, 700],
+            quality: quality(1024),
+            follows: Follows::Moving,
+        })
+    };
+    while !matches!(heard.recv_timeout(Duration::from_secs(180)).unwrap(), Heard::Ready(_)) {}
+    let one = moves();
+    while renderer.newest().is_none_or(|s| s.order != one) {
+        heard.recv_timeout(Duration::from_secs(180)).unwrap();
+    }
+    let long = Duration::from_secs_f32(renderer.newest().unwrap().took).max(Duration::from_millis(200));
+    let (began, mut came) = (Instant::now(), vec![one]);
+    while began.elapsed() < long * 10 {
+        moves();
+        std::thread::sleep(Duration::from_millis(16));
+        let shown = renderer.newest().unwrap();
+        assert!(shown.samples >= 1.0);
+        if came.last() != Some(&shown.order) {
+            came.push(shown.order);
+        }
+    }
+    assert!(came.len() > 3, "{} pictures in the time of ten", came.len());
+
+    // the first one of a small picture has a sample of each pixel and nothing of the picture before, though many paths fit beside each other
+    let pixels = |shown: &Shown| shown.image.read(&mut Turns::new(&card).unwrap()).unwrap();
+    let first = |view, samples, follows| {
+        let number = renderer.render(Order {
+            subject: subject.clone(),
+            view,
+            size: [32, 24],
+            quality: quality(samples),
+            follows,
+        });
+        loop {
+            heard.recv_timeout(Duration::from_secs(180)).unwrap();
+            let whole = |s: &Shown| s.order == number && (samples > 1 || s.finished);
+            if let Some(shown) = renderer.newest().filter(whole) {
+                return shown;
+            }
+        }
+    };
+    let away = View {
+        at: [view.at[0], view.at[1], view.at[2] + 500.0],
+        ..view
+    };
+    let wants = pixels(&first(view, 1, Follows::None));
+    let mut seen = 0;
+    for _ in 0..20 {
+        first(away, 1024, Follows::Moving);
+        let shown = first(view, 1024, Follows::Moving);
+        if shown.samples == 1.0 {
+            assert!(pixels(&shown) == wants);
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "no first picture has one sample of each pixel");
+}
+
 /// The engine's own thread: a picture comes, a new order takes its place, and after a lost card the same picture goes on, to the same bits
 /// as one that was never disturbed. Taking a card away leaves nothing on it.
 #[test]
@@ -1193,13 +1331,14 @@ fn the_thread_goes_on_when_the_card_is_lost() {
         view: scene.1,
         size,
         quality: quality(samples),
+        follows: Follows::None,
     };
     let wait = |number: u64| {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(180);
+        let end = Instant::now() + Duration::from_secs(180);
         loop {
-            let left = end.saturating_duration_since(std::time::Instant::now());
+            let left = end.saturating_duration_since(Instant::now());
             match heard.recv_timeout(left).expect("it does not come") {
-                Heard::Failed(why) => panic!("{why:#}"),
+                Heard::Failed(_, why) => panic!("{why:#}"),
                 Heard::Shown => {
                     if let Some(shown) = renderer.newest().filter(|s| s.order == number && s.finished) {
                         return shown;
@@ -1219,14 +1358,14 @@ fn the_thread_goes_on_when_the_card_is_lost() {
 
     // out of time long before all its samples are in, it ends with whole ones
     let mut short = order(1 << 17);
-    short.quality.time = Some(std::time::Duration::from_millis(300));
+    short.quality.time = Some(Duration::from_millis(300));
     let stopped = wait(renderer.render(short)).samples;
     assert!(stopped > 0.0 && stopped < 1e5, "{stopped}");
 
     // lost in the middle of it
     let number = renderer.render(order(8));
     while renderer.newest().is_none_or(|s| s.order != number) {
-        heard.recv_timeout(std::time::Duration::from_secs(180)).unwrap();
+        heard.recv_timeout(Duration::from_secs(180)).unwrap();
     }
     first.lose();
     drop(lent);
@@ -1337,9 +1476,9 @@ fn the_thread_never_restarts_a_picture_for_exposure_or_view() {
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let made = std::cell::Cell::new(0);
     let next = || {
-        let heard = heard.recv_timeout(std::time::Duration::from_secs(180));
+        let heard = heard.recv_timeout(Duration::from_secs(180));
         match heard.expect("it does not come") {
-            Heard::Failed(why) => panic!("{why:#}"),
+            Heard::Failed(_, why) => panic!("{why:#}"),
             Heard::Did(done, load, seconds) => {
                 made.set(made.get() + done.samples);
                 Heard::Did(done, load, seconds)
@@ -1358,6 +1497,7 @@ fn the_thread_never_restarts_a_picture_for_exposure_or_view() {
         view: look([0.0; 3], [1.0, 0.0, 0.0], 0.5),
         size: [40, 24],
         quality: quality(4),
+        follows: Follows::None,
     });
     let finished = |shown: &Shown| shown.order == number && shown.finished;
     while !renderer.newest().is_some_and(|s| finished(&s)) {
@@ -1418,17 +1558,18 @@ fn the_thread_does_not_build_everything_anew_after_a_rest() {
     let (subject, mut view) = trials::leaves(50_000);
     let mut first_after = |subject: &Arc<Subject>| {
         view.at[0] += 0.01;
-        let began = std::time::Instant::now();
+        let began = Instant::now();
         let number = renderer.render(Order {
             subject: subject.clone(),
             view,
             size: [32, 24],
             quality: quality(1),
+            follows: Follows::None,
         });
         let mut first = None;
         loop {
-            match heard.recv_timeout(std::time::Duration::from_secs(180)).unwrap() {
-                Heard::Failed(why) => panic!("{why:#}"),
+            match heard.recv_timeout(Duration::from_secs(180)).unwrap() {
+                Heard::Failed(_, why) => panic!("{why:#}"),
                 Heard::Shown => {}
                 _ => continue,
             }
@@ -1445,7 +1586,7 @@ fn the_thread_does_not_build_everything_anew_after_a_rest() {
     let mut rested = vec![];
     for _ in 0..3 {
         renderer.rest();
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100));
         rested.push(first_after(&held));
     }
     let anew: Vec<_> = (0..3).map(|_| first_after(&Arc::new(Subject::clone(&held)))).collect();

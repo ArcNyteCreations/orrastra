@@ -3,7 +3,7 @@
 //! formulas. It is worked out where it is used, a block of rows at a time, with 32-bit numbers as in the old app and later
 //! on the card.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -187,6 +187,23 @@ impl Step {
         }
     }
 
+    /// Whether it does the same with the formulas inside it, whatever those are.
+    fn is_alike(&self, other: &Step) -> bool {
+        match (self, other) {
+            (Step::Number(a), Step::Number(b)) => a.map(f32::to_bits) == b.map(f32::to_bits),
+            (Step::Attribute(a, _), Step::Attribute(b, _)) => a == b,
+            (Step::One(a, _), Step::One(b, _)) => a == b,
+            (Step::Two(a, ..), Step::Two(b, ..)) => a == b,
+            (Step::Compare(a, ..), Step::Compare(b, ..)) => a == b,
+            (Step::Pick(_, a), Step::Pick(_, b)) => a == b,
+            (Step::Row(a, _), Step::Row(b, _)) => a == b,
+            (Step::Look(a, i), Step::Look(b, k)) => i == k && Arc::ptr_eq(&a.0.how, &b.0.how),
+            (Step::Place, Step::Place) | (Step::Count, Step::Count) | (Step::Random, Step::Random) => true,
+            (Step::Choose(..), Step::Choose(..)) | (Step::Join(_), Step::Join(_)) => true,
+            _ => false,
+        }
+    }
+
     /// The same with other formulas inside.
     fn with(&self, mut parts: Vec<Formula>, looks: &mut HashMap<Shared<Asked>, Shared<Asked>>) -> Step {
         let mut next = parts.drain(..);
@@ -248,6 +265,30 @@ impl Drop for Term {
                 Step::Look(asked, _) => inside(Arc::into_inner(asked.0).map(|a| a.asks).unwrap_or_default()),
             }
         }
+    }
+}
+
+/// Two are the same when they work out the same from the same, step by step. A look is only the same as itself.
+impl PartialEq for Formula {
+    fn eq(&self, other: &Formula) -> bool {
+        // not one inside the other: some are ten thousand deep. And no pair twice, or one that is used twice in each step takes forever.
+        let (mut left, mut seen) = (vec![(self, other)], HashSet::new());
+        while let Some((a, b)) = left.pop() {
+            let pair = (Arc::as_ptr(&a.term), Arc::as_ptr(&b.term));
+            if a.kind != b.kind {
+                return false;
+            }
+            if pair.0 == pair.1 || !seen.insert(pair) {
+                continue;
+            }
+            let (parts, others) = (a.term.step.parts(), b.term.step.parts());
+            let alike = a.term.size == b.term.size && a.term.wrong == b.term.wrong && parts.len() == others.len();
+            if !alike || !a.term.step.is_alike(&b.term.step) {
+                return false;
+            }
+            left.extend(parts.into_iter().zip(others));
+        }
+        true
     }
 }
 

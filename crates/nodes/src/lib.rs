@@ -18,6 +18,7 @@ mod loose;
 mod materials;
 mod measure;
 mod moves;
+mod paint;
 mod plan;
 mod points;
 mod runs;
@@ -48,7 +49,9 @@ pub use loose::{Loose, Pieces, Room, loose};
 pub use materials::{FILLING, Lobe, Part, Shader, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
+pub use paint::{CHANNELS, Layers, Texture};
 pub use runs::{Bake, Frames as RunFrames, Runs};
+pub use shapes::outline::drawn_names;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
 pub use world::{BAKED, Run, Step, Wish};
@@ -70,6 +73,10 @@ pub enum Data {
     Geometry(Arc<Geometry>),
     Text(Arc<str>),
     Shader(Arc<Shader>),
+    /// What paint has at each place.
+    Texture(Arc<Texture>),
+    /// Layers of paint, the lowest first.
+    Layers(Arc<Layers>),
     Bundle(Arc<Bundle>),
     /// Things for the solvers, one for each point: its attributes say what it is.
     Objects(Arc<Geometry>),
@@ -124,6 +131,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         camera::CODES,
         materials::CODES,
         moves::CODES,
+        paint::CODES,
         shapes::CODES,
         zones::CODES,
         simulations::CODES,

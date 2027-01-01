@@ -18,7 +18,7 @@ use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, SubjectOnCard, Told, USED,
 };
 use crate::placed::{SubjectThere, sent};
-use crate::plain::Wires;
+use crate::plain::{Plains, Wires};
 use crate::programs::{First, Rest};
 use crate::recipes::Recipes;
 use crate::screen::ToScreen;
@@ -37,6 +37,9 @@ const STRIP: usize = 16 << 20;
 /// What a work may cost for each millisecond it is to take, however quick the card seemed, and what the first one may cost.
 const SPENT_MOST: f32 = (1 << 25) as f32;
 const SPENT_FIRST: f32 = (1 << 22) as f32;
+
+/// What bounces and slow rays get of a work's time when there is enough of both.
+const SHARES: [f32; 2] = [0.7, 0.3];
 
 /// Pixels in one work of the first look. It can't stop on its way, so all of them together may cost the most a ray can.
 const GLANCES: u32 = 1 << 18;
@@ -152,14 +155,21 @@ impl Pool {
 /// What is held for each pixel.
 struct PixelsThere {
     size: [u32; 2],
+    /// There is room for so many.
+    room: u64,
     sums: [Option<Buffer>; SUMS],
     samples: Buffer,
     given: Buffer,
     /// Light, as far as it is known.
     picture: Image,
+    /// The same of another size: a view that moves goes back and forth between two.
+    other: Option<Image>,
 }
 
 impl PixelsThere {
+    /// Pictures down to this part of its size share the room of a larger one.
+    const LEAST: u64 = 100;
+
     fn new(card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
         let many = u64::from(size[0]) * u64::from(size[1]);
         let mut sums = [const { None }; SUMS];
@@ -168,11 +178,35 @@ impl PixelsThere {
         }
         Ok(PixelsThere {
             size,
+            room: many,
             sums,
             samples: Buffer::new(card, many * 4, Memory::Card)?,
             given: Buffer::new(card, many * GIVEN, Memory::Card)?,
             picture: Image::new(card, size, Format::Light)?,
+            other: None,
         })
+    }
+
+    /// The room for a picture of this size, out of `old` if that fits.
+    fn of(old: Option<PixelsThere>, card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
+        let many = u64::from(size[0]) * u64::from(size[1]);
+        let fits = |p: &PixelsThere| (many..=many.saturating_mul(Self::LEAST)).contains(&p.room);
+        // what doesn't fit goes first, or the card has to hold both
+        let Some(mut there) = old.filter(fits) else {
+            return PixelsThere::new(card, size);
+        };
+        if there.size != size {
+            let known = there.other.take().filter(|i| i.size() == size);
+            let picture = known.map_or_else(|| Image::new(card, size, Format::Light), Ok)?;
+            there.other = Some(std::mem::replace(&mut there.picture, picture));
+            there.size = size;
+        }
+        Ok(there)
+    }
+
+    fn bytes(&self) -> u64 {
+        let buffers: u64 = self.all().map(|(b, _)| b.bytes()).sum();
+        buffers + self.picture.bytes() + self.other.as_ref().map_or(0, Image::bytes)
     }
 
     /// Everything that has to outlive the card, and how many bytes of it each pixel has.
@@ -342,6 +376,7 @@ pub struct Tracer {
     rest: Option<Arc<Rest>>,
     pool: Pool,
     recipes: Recipes,
+    plain: Plains,
     subject: Option<SubjectThere>,
     pixels: Option<PixelsThere>,
     engine: Option<Buffer>,
@@ -359,6 +394,9 @@ pub struct Tracer {
     /// No path begins any more, and none is under way, as far as the newest counts go.
     stopped: bool,
     still: bool,
+    moves: bool,
+    /// Only the first sample of each pixel, until this is off.
+    once: bool,
     /// What the last picture that was shown took on the card, in milliseconds.
     show_took: f32,
 }
@@ -390,6 +428,7 @@ impl Tracer {
             line: Turns::of(card, in_line)?,
             slots: (0..in_line).map(slot).collect::<Result<_>>()?,
             recipes: Recipes::new(first.sorting.clone()),
+            plain: Plains::default(),
             first,
             to_screen,
             rest,
@@ -402,14 +441,16 @@ impl Tracer {
             counted: Counts::zeroed(),
             done: Done::default(),
             pace: [
-                Pace::new(limits.work * 0.7, 2048, limits.paths),
-                Pace::new(limits.work * 0.3, 256, limits.paths),
+                Pace::new(limits.work * SHARES[0], 2048, limits.paths),
+                Pace::new(limits.work * SHARES[1], 256, limits.paths),
             ],
             speed: None,
             load: Load::default(),
             saving: None,
             saved: None,
             stopped: false,
+            moves: false,
+            once: false,
             still: false,
             show_took: 0.0,
             card: card.clone(),
@@ -424,6 +465,12 @@ impl Tracer {
             self.rest = Some(Arc::new(Rest::new(&self.card, self.limits.own_walk)?));
         }
         Ok(())
+    }
+
+    /// Whether the pictures that begin from now on are of something that moves. Those may count from where the eye was before, so a few of
+    /// their pixels depend on the way it came. All others are the same to the bit however it came.
+    pub fn moves(&mut self, moves: bool) {
+        self.moves = moves;
     }
 
     /// Begins a picture: from nothing, or from where `saved` ends, and with a first look at what every pixel sees, without shadows. With
@@ -447,32 +494,44 @@ impl Tracer {
         self.engine = None;
         self.saving = None;
         self.saved = None;
-        (self.stopped, self.still) = (false, false);
+        (self.stopped, self.still, self.once) = (false, false, false);
         self.picture += 1;
-        let middle = view.middle();
         let (mut known, wires) = (same, Wires::of(view, size));
-        let fits = |s: &SubjectThere| s.middle == middle && s.holds(&wires);
+        let counts = |middle| {
+            if self.moves {
+                view.counts_from(middle)
+            } else {
+                middle == view.middle()
+            }
+        };
+        let fits = |s: &SubjectThere| counts(s.middle) && s.holds(&wires);
         if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
             self.subject = None; // first, or the card has to hold two
             let (card, recipes) = (&self.card, &mut self.recipes);
             let (page, roomy) = (self.limits.page, Wires::roomy(view, size));
-            let there = SubjectThere::new(card, &mut self.turns, recipes, subject, middle, page, roomy)?;
+            let there = SubjectThere::new(
+                card,
+                &mut self.turns,
+                recipes,
+                &mut self.plain,
+                subject,
+                view.middle(),
+                page,
+                roomy,
+            )?;
             self.subject = Some(there);
         }
         self.speed = None;
         for pace in &mut self.pace {
             if known { pace.rested() } else { pace.again() }
         }
-        if self.pixels.as_ref().is_none_or(|p| p.size != size) {
-            self.pixels = None;
-            self.pixels = Some(PixelsThere::new(&self.card, size)?);
-        }
+        self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size)?);
         let (there, pixels) = (self.subject.as_ref(), self.pixels.as_ref());
         let (there, pixels, pool) = (there.expect("just made"), pixels.expect("just made"), &self.pool);
         self.samples_all = pixels.many() * u64::from(quality.samples);
         let saved = saved.filter(|s| s.size == size);
-        let told = view.on_card(middle, size);
+        let told = view.on_card(there.middle, size);
         let engine = Engine {
             subject: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -558,7 +617,7 @@ impl Tracer {
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
-        let [bounce, slow] = rest.follow(&self.card, self.limits.own_walk, formulas)?;
+        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, formulas)?;
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
@@ -574,7 +633,20 @@ impl Tracer {
         if let Some(sent) = slot.sent.take() {
             // the card is done with that one
             let counts = slot.counts.read::<Counts>()[0];
-            let [bounces, slow] = [took(&work, "bounces"), took(&work, "slow")];
+            // Bounces, with their shadow rays, and slow rays run side by side, so nobody knows how long each took alone. When there were
+            // more slow rays than the work took, each has the part of the time that it cost, and so they keep to their shares. Else the work
+            // may take all of its time: a few slow rays cost little, but a single one can take long.
+            let time = took(&work, "bounces").zip(took(&work, "shadows")).map(|(a, b)| a + b);
+            let cost = [
+                counts.spent as f32 + counts.shadow_spent as f32,
+                counts.slow_spent as f32,
+            ];
+            let every = cost[0] + cost[1];
+            let parts = match counts.many[2] < sent.most[1] {
+                true => SHARES,
+                false => cost.map(|c| c / every.max(1.0)),
+            };
+            let [bounces, slow] = parts.map(|part| time.map(|t| t * part));
             let all = work.times().iter().map(|t| t.1).sum::<f32>();
             self.load.works += 1;
             self.load.busy += all;
@@ -583,8 +655,8 @@ impl Tracer {
             if sent.picture == self.picture {
                 self.pace[0].took(sent.most[0], counts.many[1], bounces);
                 self.pace[1].took(sent.most[1], counts.many[2], slow);
-                if let Some(time) = bounces.filter(|t| *t > 0.05) {
-                    self.speed = Some(counts.spent as f32 / time);
+                if let Some(time) = time.filter(|t| *t > 0.05) {
+                    self.speed = Some(every / time);
                 }
                 self.done.add(&self.counted, &counts);
                 let c = &counts;
@@ -599,7 +671,11 @@ impl Tracer {
                 }
             }
         }
-        told.until = if self.stopped { 0 } else { self.samples_all };
+        told.until = match (self.stopped, self.once) {
+            (true, _) => 0,
+            (_, true) => pixels.many().min(self.samples_all),
+            _ => self.samples_all,
+        };
         let mut rows = None;
         if let Some(saving) = &mut self.saving {
             (told.until, rows) = saving.next(&self.card, pixels, self.counted.begun, self.still, told.until)?;
@@ -621,9 +697,11 @@ impl Tracer {
         work.compute(&rest.plan, &told, [1; 3]);
         work.compute_by(&rest.make, &told, counts, GROUPS);
         work.part("bounces");
-        work.compute_by(bounce, &told, counts, GROUPS + 12);
-        work.part("slow");
-        work.compute_by(slow, &told, counts, GROUPS + 24);
+        // The slow rays beside the bounces: a single one of them can take as long as thousands of quick ones, and nothing should wait for it.
+        // The two have no path in common, and what both write is only ever added to.
+        work.compute_beside(&[(bounce, GROUPS + 12), (slow, GROUPS + 24)], &told, counts);
+        work.part("shadows");
+        work.compute_by(shadows, &told, counts, GROUPS + 12);
         work.part("counts");
         work.copy(counts, 0, &slot.counts, 0, COUNTS);
         if let Some((from, many, strip)) = &rows {
@@ -670,6 +748,12 @@ impl Tracer {
         self.engine.is_some() && (self.done.samples == self.samples_all || self.stopped && self.still)
     }
 
+    /// Whether every pixel gets its first sample before any gets another. Else a small picture has hundreds in its sky before the first path
+    /// between things has ended, and those pixels still show what was there before.
+    pub(crate) fn once(&mut self, once: bool) {
+        self.once = once;
+    }
+
     /// Begins no more samples: the picture is finished once those under way are.
     pub fn stop(&mut self) {
         self.stopped = true;
@@ -682,12 +766,10 @@ impl Tracer {
 
     /// Bytes of its memory that the paths, the pixels and the subject take.
     pub fn memory(&self) -> [u64; 3] {
-        let pixels = self.pixels.as_ref();
-        let light = |p: &PixelsThere| p.all().map(|(b, _)| b.bytes()).sum::<u64>() + p.many() * 8;
         [
             self.pool.bytes(),
-            pixels.map_or(0, light),
-            self.recipes.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
+            self.pixels.as_ref().map_or(0, PixelsThere::bytes),
+            self.recipes.bytes() + self.plain.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }
 
@@ -698,7 +780,10 @@ impl Tracer {
                 into: Saved {
                     size: pixels.size,
                     begun: 0,
-                    all: pixels.all().map(|(b, _)| vec![0; b.bytes() as usize]).collect(),
+                    all: pixels
+                        .all()
+                        .map(|(_, each)| vec![0; (pixels.many() * each) as usize])
+                        .collect(),
                 },
                 copied: None,
                 arrived: 0,
@@ -771,10 +856,11 @@ impl Tracer {
 
     /// What the pixels give out beside their light, row by row. Waits for the card.
     pub fn given(&mut self) -> Result<Vec<Given>> {
-        let given = &self.pixels.as_ref().context("no picture was begun")?.given;
-        let to = Buffer::new(&self.card, given.bytes(), Memory::Read)?;
+        let pixels = self.pixels.as_ref().context("no picture was begun")?;
+        let bytes = pixels.many() * GIVEN;
+        let to = Buffer::new(&self.card, bytes, Memory::Read)?;
         let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-        work.copy(given, 0, &to, 0, given.bytes());
+        work.copy(&pixels.given, 0, &to, 0, bytes);
         work.send()?;
         self.turns.finish()?;
         Ok(to.read())

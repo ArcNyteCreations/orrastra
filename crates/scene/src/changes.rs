@@ -12,6 +12,8 @@
 //! In "nodes", "objects", "actions", "collections" and "materials" a place is the thing's number in the order of the file, and `["~", [was, is], ...]` is one that moved
 //! in it. "links" is a list.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
 use crate::table::Entry;
@@ -439,30 +441,42 @@ fn between_maps(was: &Map, is: &Map) -> Option<Value> {
     if was.shares(is) {
         return None;
     }
-    let mut all: Vec<(Name, Value)> = vec![];
-    fn shared<'a>(a: &'a Map, b: &'a Map) -> impl Iterator<Item = &'a Name> {
-        a.iter().filter(|(n, _)| b.get(n).is_some()).map(|(n, _)| n)
-    }
-    let names = |m: &Map, other: &Map| m.iter().zip(other.iter()).all(|((a, _), (b, _))| a == b);
-    let in_order = was.len() == is.len() && names(was, is) || shared(was, is).eq(shared(is, was));
-    let twice = |m: &Map| {
-        m.iter()
-            .enumerate()
-            .any(|(i, (n, _))| m.iter().take(i).any(|(other, _)| other == n))
+    // where each of them stands in the other
+    let places = |of: &Map, other: &Map| -> Vec<Option<usize>> {
+        let mut next = 0;
+        let mut place = |name: &Name| {
+            let (at, _) = other.find(name, next)?;
+            next = at + 1;
+            Some(at)
+        };
+        of.iter().map(|(name, _)| place(name)).collect()
     };
-    if !in_order || twice(was) || twice(is) {
+    let (in_new, in_old) = (places(was, is), places(is, was));
+    let in_order = |all: &[Option<usize>]| all.iter().flatten().is_sorted_by(|a, b| a < b);
+    let twice = |m: &Map| {
+        let mut seen = HashSet::new();
+        !m.iter().all(|(n, _)| seen.insert(n))
+    };
+    if !in_order(&in_new) || !in_order(&in_old) || twice(was) || twice(is) {
         let whole = Value::List([Value::Map(was.clone()), Value::Map(is.clone())].into());
         return (!same(&Value::Map(was.clone()), &Value::Map(is.clone()))).then_some(whole);
     }
-    for (place, (name, old)) in was.iter().enumerate() {
-        let change = match is.get(name) {
-            Some(new) => between(old, new),
+    let mut all: Vec<(Name, Value)> = vec![];
+    let mut new = is.iter().map(|(_, new)| new);
+    let mut passed = 0;
+    for (place, ((name, old), at)) in was.iter().zip(in_new).enumerate() {
+        let change = match at {
+            Some(at) => {
+                let new = new.nth(at - passed).expect("it was found there");
+                passed = at + 1;
+                between(old, new)
+            }
             None => Some(sided("-", place as u64, old.clone())),
         };
         all.extend(change.map(|c| (name.clone(), c)));
     }
-    for (place, (name, new)) in is.iter().enumerate() {
-        if was.get(name).is_none() {
+    for (place, ((name, new), at)) in is.iter().zip(in_old).enumerate() {
+        if at.is_none() {
             all.push((name.clone(), sided("+", place as u64, new.clone())));
         }
     }

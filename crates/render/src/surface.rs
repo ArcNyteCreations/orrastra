@@ -1770,8 +1770,19 @@ mod tests {
             ..Default::default()
         };
         let mut recipes = crate::recipes::Recipes::new(first.sorting);
+        let mut plains = crate::plain::Plains::default();
         let wires = Default::default();
-        let there = SubjectThere::new(card, &mut turns, &mut recipes, &subject, [0.0; 3], 64, wires).unwrap();
+        let there = SubjectThere::new(
+            card,
+            &mut turns,
+            &mut recipes,
+            &mut plains,
+            &subject,
+            [0.0; 3],
+            64,
+            wires,
+        )
+        .unwrap();
         let told = sent(card, &mut turns, bytemuck::bytes_of(&there.told)).unwrap();
         let asked = sent(card, &mut turns, bytemuck::cast_slice(questions)).unwrap();
         let bytes = size_of_val(questions) / size_of::<Question>() * size_of::<Answer>();
@@ -2239,11 +2250,11 @@ mod tests {
         );
         let table = RowMath::table((0..40).map(|i| ((i * 7) % 11) as f32).collect());
         row("Table".into(), table, &[&(&x + 0.5)], ValueKind::Number);
-        let bytes = (0..15).map(|i: u8| [i * 17, 255 - i * 9, i * 3, 200 + i]).collect();
+        let bytes: Vec<_> = (0..15).map(|i: u8| [i * 17, 255 - i * 9, i * 3, 200 + i]).collect();
         let picture = |dots| std::sync::Arc::new(Picture::new(5, dots));
         let dots = [
             picture(Dots::Bytes {
-                all: bytes,
+                all: bytes.into(),
                 screen: true,
             }),
             picture(Dots::Reals(

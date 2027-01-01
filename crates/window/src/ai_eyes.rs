@@ -203,6 +203,7 @@ fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), 
         xray: None,
         hidden: Arc::default(),
         hover: None,
+        rendering: None,
     };
     let card = Arc::new(Card::open_named(None, card)?);
     let (mut turns, mut viewer) = (Turns::new(&card)?, Viewer::new(&card, jobs, memory.share())?);

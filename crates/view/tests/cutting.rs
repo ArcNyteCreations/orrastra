@@ -40,6 +40,7 @@ fn solids(solid: &Solid) -> Vec<Arc<Shape>> {
     let one = |middle: [f32; 2], half: [f32; 2], corner| {
         let kind = ShapeKind::Pulled(Pulled {
             at: [0.0; 3],
+            off: [0.0; 3],
             degrees: [0.0; 3],
             outline: match solid.outline {
                 Outline::Box => Contour::Box,
