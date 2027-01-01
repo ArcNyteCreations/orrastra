@@ -108,7 +108,7 @@ fn show(edit: &mut Edit, args: &Args) -> Result<()> {
     let node = node.or_else(|| edit.state.nodes.last().cloned());
     let node = node.ok_or_else(|| anyhow!("No node is picked in the node editor"))?;
     let kind = edit.state.scene.kind(&edit.node(&node)?);
-    let is_paint = kind.is_none_or(|k| k.outputs.first().is_some_and(|o| *o.carries == *"layers"));
+    let is_paint = kind.is_none_or(|k| k.paint().is_some());
     ensure!(is_paint, "{} is no layer of paint", edit.state.scene.title(&node));
     let on = args.objects(&edit.state)?;
     edit.paint_with(&on, Some(&node))

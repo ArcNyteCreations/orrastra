@@ -352,6 +352,12 @@ impl Edit {
         Ok(())
     }
 
+    /// Lets the objects that wear one node as their paint wear another, or none.
+    pub(crate) fn wear_instead(&mut self, old: &str, new: Option<&Name>) -> Result<()> {
+        let all: Vec<Name> = self.state.scene.painted_by(old).cloned().collect();
+        self.paint_with(&all, new)
+    }
+
     /// Lets the objects that show one node show another.
     pub(crate) fn show_instead(&mut self, old: &str, new: &str) -> Result<()> {
         let all: Vec<Name> = self.state.scene.objects_of(old).cloned().collect();

@@ -1652,6 +1652,11 @@ fn paint_goes_to_the_engine_over_the_material() {
         &[("set_albedo", false.into()), ("set_height", on), ("height", 2.0.into())],
     );
     add("blurred", "paint_filter", &[]);
+    let layers: Vec<String> = (0..400).map(|i| format!("much{i}")).collect();
+    for (i, layer) in layers.iter().enumerate() {
+        add(layer, "paint_fill", &[("opacity", 0.7.into())]);
+        add(&format!("{layer} where"), "mask_noise", &[("seed", (i as i64).into())]);
+    }
     add("red", "look_surface", &[("colour", [0.5, 0.0, 0.0].into())]);
     add("glass", "look_lobe", &[("kind", "glass".into())]);
     add("half", "look_mix", &[]);
@@ -1663,6 +1668,12 @@ fn paint_goes_to_the_engine_over_the_material() {
         ("glass", "shader", "half", "b"),
     ] {
         scene.add_wire(Wire::new(from, out, to, into));
+    }
+    for (i, layer) in layers.iter().enumerate() {
+        scene.add_wire(Wire::new(&format!("{layer} where"), "mask", layer, "mask"));
+        if i > 0 {
+            scene.add_wire(Wire::new(&layers[i - 1], "layers", layer, "layers"));
+        }
     }
     let gold = matter("gold").unwrap();
     let mut open = Material::new("Open", gold);
@@ -1683,6 +1694,7 @@ fn paint_goes_to_the_engine_over_the_material() {
         ("parted", "mixed", Some("coat")),
         ("wrong", "gold", Some("blurred")),
         ("lost", "gold", Some("gone")),
+        ("heavy", "gold", Some(&**layers.last().unwrap())),
     ] {
         let mut object = Object::new(id, Some("box"));
         object.set("material", material.into());
@@ -1728,9 +1740,9 @@ fn paint_goes_to_the_engine_over_the_material() {
     assert_eq!(given("roughened"), [Slot::ROUGHNESS]);
     assert_eq!(given("raised"), [0, 1, 2].map(|k| Slot::NORMAL.part(k)));
     let bare = format!("{:?}", of("bare"));
-    for id in ["wrong", "lost"] {
+    for id in ["wrong", "lost", "heavy"] {
         assert_eq!(format!("{:?}", of(id)), bare, "{id}: seen without its paint");
     }
-    assert_eq!(wrong.len(), 1, "{wrong:?}");
-    assert!(wrong[0].starts_with("Paint: "), "{wrong:?}");
+    assert_eq!(wrong.len(), 2, "{wrong:?}");
+    assert!(wrong.iter().all(|why| why.starts_with("Paint: ")), "{wrong:?}");
 }

@@ -65,9 +65,17 @@ impl<'a> Materials<'a> {
         let kept = make();
         let paint = of.1.as_ref().map(|node| layers(self.results, node));
         let paint = paint.and_then(|paint| paint.map_err(|why| self.wrong.push(why)).ok().flatten());
-        let made = by_nodes(&kept, self.results).map(|mut made| {
-            paint.into_iter().for_each(|layers| paint::put_on(&mut made, layers));
-            made
+        let made = by_nodes(&kept, self.results).map(|bare| {
+            let Some(layers) = paint else { return bare };
+            let mut made = bare.clone();
+            paint::put_on(&mut made, layers);
+            match made.wrong().filter(|_| bare.wrong().is_none()) {
+                Some(why) => {
+                    self.wrong.push(format!("Paint: {why}"));
+                    bare
+                }
+                None => made,
+            }
         });
         let (made, wrong) = match made {
             Ok(made) => {
@@ -100,7 +108,12 @@ impl<'a> Materials<'a> {
 
 /// The paint whose topmost layer this node is, or why it can't be shown: the object is then seen without.
 fn layers<'a>(results: &'a Results, node: &str) -> Result<Option<&'a Layers>, String> {
-    match given(results, node, "layers") {
+    let scene = &results.scene;
+    let kind = scene.nodes().get(node).and_then(|node| scene.kind(node));
+    let Some(out) = kind.and_then(|kind| kind.paint()) else {
+        return Ok(None);
+    };
+    match given(results, node, &out.id) {
         Ok(Some(Data::Layers(layers))) => Ok(Some(layers)),
         Ok(_) => Ok(None),
         Err(why) => Err(format!("Paint: {why}")),

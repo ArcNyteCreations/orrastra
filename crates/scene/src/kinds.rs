@@ -18,6 +18,13 @@ pub struct NodeKind {
     pub settings: Vec<Setting>,
 }
 
+impl NodeKind {
+    /// What an object gets that names a node of this type as its paint.
+    pub fn paint(&self) -> Option<&Socket> {
+        self.outputs.iter().find(|out| *out.carries == *"layers")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Socket {
     pub id: Name,

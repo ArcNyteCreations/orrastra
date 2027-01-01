@@ -679,7 +679,9 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
             node
         };
         crate::rulers::go_over(edit, other, &main, &here.of(&there));
+        let paint = edit.object(other)?.paint().cloned();
         edit.remove_object(other);
+        paint.into_iter().for_each(|paint| delete_unused(edit, paint));
         let put = places::put_shape(edit, &node, &out, &here.of(&there), &label)?;
         edit.connect(&put.0, &put.1, &both, "b")?;
     }

@@ -500,7 +500,7 @@ impl<'a> Old<'a> {
         };
         object.set("node", Value::Text(shape));
         object.set("paint", Value::Text(layers));
-        let is_alone = users.get(&node).is_none_or(|n| *n == 1) && !self.out.contains_key(&node);
+        let is_alone = users.get(&node).is_none_or(|n| *n == 1) && !self.is_wired_on(&node, gone);
         if is_alone && !words.contains(&*node) && self.display.as_ref() != Some(&node) {
             gone.insert(node);
         }
@@ -666,24 +666,24 @@ impl<'a> Old<'a> {
         }
     }
 
+    /// Whether a wire goes from it to something that stays.
+    fn is_wired_on(&self, node: &Name, gone: &HashSet<Name>) -> bool {
+        let mut out = self.out.get(node).into_iter().flatten();
+        out.any(|i| match &self.wires[*i] {
+            Value::Map(w) => w.text("to").is_none_or(|n| !gone.contains(n)),
+            _ => false,
+        })
+    }
+
     /// The old app's empty was a node without a shape. Here it is an object without a node.
     fn become_empty(&self, object: &mut Object, node: &Name, words: &HashSet<String>, gone: &mut HashSet<Name>) {
         let Some(all) = self.nodes.get(node).filter(|_| self.kind(node) == "empty") else {
             return;
         };
-        let used = self
-            .out
-            .get(node)
-            .into_iter()
-            .flatten()
-            .filter(|i| match &self.wires[**i] {
-                Value::Map(w) => w.text("to").is_none_or(|n| !gone.contains(n)),
-                _ => false,
-            });
         let driven = ["anim", "expr", "curves"]
             .iter()
             .any(|p| all.map(p).is_some_and(|m| !m.is_empty()));
-        if used.count() > 0 || driven || words.contains(&**node) {
+        if self.is_wired_on(node, gone) || driven || words.contains(&**node) {
             return;
         }
         let mut now = object.transform();
