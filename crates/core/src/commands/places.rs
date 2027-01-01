@@ -63,7 +63,7 @@ pub(super) fn list() -> Vec<Command> {
             ],
             keys: &["G"],
             at: Where::View,
-            words: "translate location",
+            words: "translate location position grab drag",
             refuses: PICKED,
             ..plain("move", "Move", ("Object", 0), "Move what is picked", change(|e, a| leaving(e, a, moved)))
         },
@@ -79,7 +79,7 @@ pub(super) fn list() -> Vec<Command> {
             ],
             keys: &["R"],
             at: Where::View,
-            words: "turn",
+            words: "turn spin tilt orientation",
             refuses: PICKED,
             ..plain("rotate", "Rotate", ("Object", 0), "Turn what is picked", change(|e, a| leaving(e, a, rotate)))
         },
@@ -100,7 +100,7 @@ pub(super) fn list() -> Vec<Command> {
             ],
             keys: &["S"],
             at: Where::View,
-            words: "size bigger smaller mirror",
+            words: "size resize bigger larger smaller mirror",
             refuses: PICKED,
             ..plain(
                 "scale",

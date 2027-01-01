@@ -116,12 +116,12 @@ pub struct Subject {
 }
 
 impl Subject {
-    /// Whether a picture of this is a picture of the other, too. Forms are only compared by where they are kept.
-    pub fn same(&self, other: &Subject) -> bool {
+    /// Whether a picture of this is a picture of the other, too, for a plain view or for one that is `lit` by what is there. Forms are only compared by where they are kept.
+    pub fn same(&self, other: &Subject, lit: bool) -> bool {
         let forms = |(a, b): (&Arc<Form>, &Arc<Form>)| Arc::ptr_eq(a, b);
         self.forms.len() == other.forms.len()
             && self.forms.iter().zip(&other.forms).all(forms)
-            && (&self.lamps, self.sky) == (&other.lamps, other.sky)
+            && (!lit || (&self.lamps, self.sky) == (&other.lamps, other.sky))
             && self.things == other.things
             && self.objects == other.objects
             && self.materials == other.materials

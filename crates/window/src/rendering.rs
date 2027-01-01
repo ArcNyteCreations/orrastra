@@ -16,7 +16,8 @@ use orrastra_render::{
     Drawn, Follows, Heard, Limits, OnCard, Order, Plainly, Quality, Renderer, Shown as Made, Subject, View, Wanted,
 };
 use orrastra_scene::Name;
-use orrastra_view::{Left, Parts, Rendering, Shown, Subjects, Surfaces};
+use orrastra_ui::Ui;
+use orrastra_view::{Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
 
 use crate::view_pen::RESTS;
 use crate::{Inside, Worked, version_of};
@@ -47,6 +48,7 @@ pub struct RenderPen {
     // in the order they have to go
     views: Vec<Seen>,
     plain: Vec<Option<Plain>>,
+    card: Arc<Card>,
     quiet: Instant,
     _on_card: OnCard,
     renderer: Renderer,
@@ -112,6 +114,8 @@ struct Seen {
     made: Option<(Made, Ordered)>,
     /// The newest order for it that came to a picture, or failed.
     came: u64,
+    /// One came since that was looked at last.
+    news: bool,
     /// This change can't be made.
     failed: Option<u64>,
 }
@@ -172,7 +176,6 @@ impl Seen {
 
 impl RenderPen {
     pub fn new(card: &Arc<Card>, desk: &Desk) -> Result<RenderPen> {
-        desk.note("The picture engine gets ready");
         let (loose, told) = (desk.loose(), Arc::<Told>::default());
         let tells = told.clone();
         let tell = move |heard| match (heard, loose.desk()) {
@@ -208,6 +211,7 @@ impl RenderPen {
         let pen = RenderPen {
             views: vec![],
             plain: vec![],
+            card: card.clone(),
             quiet: Instant::now(),
             _on_card: renderer.use_card(card),
             renderer,
@@ -262,6 +266,18 @@ impl RenderPen {
         self.says();
         self.takes_failed();
         self.takes_newest();
+        for (seen, (shown, _)) in self.views.iter_mut().zip(views) {
+            let Some(rendering) = shown.rendering.as_ref().filter(|r| r.colors.is_some()) else {
+                continue;
+            };
+            // while something moves, each is old at once
+            if std::mem::take(&mut seen.news) || !seen.is_old() {
+                rendering.lag.came();
+            }
+            if seen.is_old() {
+                rendering.lag.waits(Some(&self.card));
+            }
+        }
         if moves {
             if self.moved.elapsed() > ASLEEP {
                 self.fewer = FEWEST;
@@ -459,6 +475,9 @@ impl RenderPen {
         };
         let is_first = of.number > seen.came;
         seen.came = seen.came.max(of.number);
+        if is_first {
+            seen.news = true;
+        }
         if is_first && of.whole.is_none() && made.took > 0.0 {
             self.waits = None;
             let pixels = made.size.iter().map(|s| *s as f32).product::<f32>();
@@ -521,6 +540,10 @@ pub(crate) struct Prepared {
     colors: Worked<Option<Arc<Colors>>>,
     /// Of a view that shows no shapes.
     nothing: Arc<Subject>,
+    /// Of each view, how long its rendered picture is on its way.
+    lags: Vec<Arc<Lag>>,
+    /// Nodes say something of how its materials look.
+    fed: bool,
 }
 
 impl Inside {
@@ -549,6 +572,12 @@ impl Inside {
             }
             return;
         }
+        self.rendering.lags.resize_with(self.look.views.len(), Arc::default);
+        for (lag, view) in self.rendering.lags.iter().zip(&self.look.views) {
+            if view.shading != Shading::Rendered {
+                lag.came();
+            }
+        }
         let (parts, scene) = (self.parts.get(), self.now.scene.clone());
         let hidden: Vec<_> = views.iter().map(|(h, _)| Arc::as_ptr(h).addr()).collect();
         // How materials look is asked of nodes only where a view shows it.
@@ -560,6 +589,7 @@ impl Inside {
             });
         }
         self.rendering.looks = Some((number, time));
+        self.rendering.fed = fed;
         let news = if fed { engine.number() } else { 0 };
         let of = version_of((self.parts.version, Arc::as_ptr(&parts).addr(), hidden, news));
         let version = (self.now.version, of, 0);
@@ -592,6 +622,26 @@ impl Inside {
             });
     }
 
+    /// What to say of a rendered picture that lets one wait: until it is there the view shows something else. Nothing when it is there, or
+    /// comes soon.
+    pub(crate) fn rendered_late(&self, ui: &mut Ui, view: usize) -> Vec<String> {
+        const SOON: Duration = Duration::from_millis(500);
+        let Some(late) = self.rendering.lags.get(view).and_then(|lag| lag.now()) else {
+            return vec![];
+        };
+        let long = late.since.elapsed();
+        ui.again(SOON.saturating_sub(long).as_secs_f64().max(0.1));
+        let seconds = long.as_secs();
+        match late.programs {
+            _ if long < SOON => vec![],
+            Some([made, of]) => vec![
+                format!("Rendered gets ready: {made} of {of}, {seconds} s"),
+                "The graphics card is set up for it. Next time it is quicker".into(),
+            ],
+            None => vec![format!("The rendered picture is on its way, {seconds} s")],
+        }
+    }
+
     /// What the engine draws a view from, if that is there. `parts`: see [`Inside::drawn_in`].
     pub(crate) fn rendering(&self, view: usize, hidden: &Arc<HashSet<Name>>, parts: &Parts) -> Option<Rendering> {
         let look = &self.look.views[view];
@@ -599,10 +649,16 @@ impl Inside {
             subject: subject.clone(),
             parts: parts.clone(),
             colors: None,
+            lag: Arc::default(),
         };
         if !look.shows.shapes {
             return Some(plain(&self.rendering.nothing));
         }
+        let lag = self
+            .rendering
+            .lags
+            .get(view)
+            .filter(|_| look.shading == Shading::Rendered);
         let (made, colors) = (self.rendering.subjects.get(), self.rendering.colors.get());
         if let (true, Some(subject), Some(colors)) = (
             look.shading == Shading::Rendered,
@@ -613,7 +669,21 @@ impl Inside {
                 subject: subject.clone(),
                 parts: made.0.clone(),
                 colors: Some(colors.clone()),
+                lag: lag.cloned().unwrap_or_default(),
             });
+        }
+        if let Some(lag) = lag {
+            let subjects = &self.rendering.subjects;
+            // it failed, for example because the scene is too large, and that is said
+            let colored = colors.is_some() && self.rendering.colors.is_done(self.rendering.colors.version);
+            let is_over = colored
+                && subjects.is_done(subjects.version)
+                && (!self.rendering.fed || self.desk.engine().results(WHO).done);
+            if is_over {
+                lag.came();
+            } else {
+                lag.waits(None);
+            }
         }
         parts.plain.get(&(hidden.clone(), false)).map(plain)
     }

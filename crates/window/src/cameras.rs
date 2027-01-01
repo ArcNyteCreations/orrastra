@@ -15,7 +15,7 @@ use crate::navigate::place_object;
 /// What a camera that sees more than a straight lens can show is drawn with, half its picture's height at distance 1.
 const WIDEST: f64 = 2.0;
 /// Who asks the engine for the paths.
-const WHO: &str = "cameras";
+pub(crate) const WHO: &str = "cameras";
 
 /// The camera whose place an object shows.
 pub(crate) fn camera_of<'a>(scene: &'a Scene, object: &str) -> Option<&'a Name> {
@@ -43,8 +43,9 @@ impl Inside {
     pub(crate) fn want_cameras(&mut self) {
         let time = self.time_asked();
         let through = self.look.views.iter().filter_map(|view| view.through.as_ref());
-        // and the active one, which may be put where the view is
-        let objects = through.map(|t| &t.object).chain(&self.now.active);
+        // and the active one and that in use, which may be put where the view is
+        let used = self.camera_in_use(time);
+        let objects = through.map(|t| &t.object).chain(&self.now.active).chain(&used);
         let wanted = objects.filter_map(|object| camera_of(&self.now.scene, object).cloned());
         let nodes: Vec<Name> = wanted.collect();
         let wanted = (!nodes.is_empty()).then(|| (self.now.version, time, nodes.clone()));

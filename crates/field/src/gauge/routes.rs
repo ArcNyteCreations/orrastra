@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::{Face, Gauge, Group, Node, P3, Probe, Which};
 use crate::leaf::Leaf;
-use crate::vec3::{add, dot, sub};
+use crate::vec3::{dot, sub};
 
 /// More solids at one place are not looked at. Only a shape made of itself again and again comes there.
 const MOST: usize = 4096;
@@ -253,12 +253,16 @@ impl Gauge {
 
     /// A place as the solid on a way has it, told from the solid's own axes.
     pub(crate) fn rest(&self, route: &Route, at: P3) -> P3 {
-        add(at, self.offs[route.leaf as usize])
+        let (off, ways) = (self.offs[route.leaf as usize], self.leaf(route).ways());
+        let mut all = off;
+        (0..3).for_each(|k| all[ways[k]] = at[k] + off[ways[k]]);
+        all
     }
 
     /// The other way round.
     pub(crate) fn lies_at(&self, route: &Route, rest: P3) -> P3 {
-        sub(rest, self.offs[route.leaf as usize])
+        let own = sub(rest, self.offs[route.leaf as usize]);
+        self.leaf(route).ways().map(|k| own[k])
     }
 
     /// Which of the solids of its node a solid is.

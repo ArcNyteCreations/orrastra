@@ -1241,8 +1241,8 @@ float in_tile(float4* tree, float4 row, uint skipped, float3 g)
     return v / 65535.0;
 }
 
-// `weight`: how much of the shape below the value takes the place of, for BLEND.
-struct InTiles { float v, weight, jump, next; bool none; };
+// `weight`: how much of the shape below the value takes the place of, for BLEND. `steep` and `left`: see `in_cell`.
+struct InTiles { float v, weight, jump, next, steep, left; bool none; };
 
 // How far along `way` a box begins, if it ever does, or for one that is `inside` where it ends.
 float to_box(float3 g, float3 way, float3 low, float3 high, bool inside)
@@ -1253,21 +1253,60 @@ float to_box(float3 g, float3 way, float3 low, float3 high, bool inside)
     return leave < 0.0 || enter > leave + 1.0e-3 ? FAR : max(enter, 0.0);
 }
 
+// Of BLEND, for a ray that asks: what the tile says holds no farther than to the end of the cell, and for that it says how much the two
+// together can change there at most. Each alone can change much quicker: where the weight grows within a cell, the shape below goes and the
+// tile comes, both a long way from 0. What is left is how far they are apart. So `steep` is that of the tile less `below` times its weight,
+// for each cell, and `left` the most that is left of how the shape below changes.
+InTiles in_cell(float4* tree, float4 row, float3 g, float3 way, float below)
+{
+    const bool weighs = (uint(row.w) & WEIGHTS) != 0;
+    uint4* corners = (uint4*)(tree + uint(row.z));
+    g = clamp(g, 0.0, 7.0);
+    // on the border of two cells it is the one that the ray goes into
+    int3 at = clamp(select(way < 0.0, int3(ceil(g)) - 1, int3(floor(g))), 0, 6);
+    float3 part = g - float3(at);
+    InTiles t = { 0.0, 0.0, FAR, to_box(g, way, float3(at), float3(at + 1), true), 0.0, 0.0, false };
+    float both[8];
+    for (uint i = 0; i < 8; i++)
+    {
+        uint3 by = uint3(i & 1, i >> 1 & 1, i >> 2), on = uint3(at) + by;
+        uint n = (on.x * 8 + on.y) * 8 + on.z, shift = 16 * (n & 1);
+        float3 much = select(by == 1, part, 1.0 - part);
+        float share = much.x * much.y * much.z;
+        float v = lerp(row.x, row.y, float(corners[n / 8][n / 2 % 4] >> shift & 0xffff) / 65535.0);
+        float weight = weighs ? float(corners[64 + n / 8][n / 2 % 4] >> shift & 0xffff) / 65535.0 : 0.0;
+        t.v += share * v;
+        t.weight += share * weight;
+        t.left = max(t.left, 1.0 - weight);
+        both[i] = v - below * weight;
+    }
+    float3 most = 0.0;
+    for (uint i = 0; i < 4; i++)
+    {
+        uint y = (i & 1) | (i & 2) << 1;
+        most = max(most, abs(float3(both[2 * i + 1] - both[2 * i], both[y + 2] - both[y], both[i + 4] - both[i])));
+    }
+    t.steep = length(most);
+    return t;
+}
+
 // The value at a place, and how far it is from there to where tiles begin or end: `jump` whichever way, `next` at least so far along `way`.
-InTiles in_tiles(float4* tree, float3 g, float3 way)
+// `mixes`: as `in_cell` says it of a shape whose value is `below` there.
+InTiles in_tiles(float4* tree, float3 g, float3 way, bool mixes, float below)
 {
     g -= tree[1].xyz;
     float size = 7.0 * float(1u << (2 * uint(tree[0].w))), far = beside(g, 0.0, size * tree[0].xyz);
-    if (far > 0.0) return { 0.0, 0.0, far, to_box(g, way, 0.0, size * tree[0].xyz, false), true };
+    if (far > 0.0) return { 0.0, 0.0, far, to_box(g, way, 0.0, size * tree[0].xyz, false), 0.0, 1.0, true };
     Found f = find(tree, g, 0);
     float3 low = g - f.corner, high = f.size - low;
     float next = to_box(g, way, f.corner, f.corner + f.size, true);
     if (f.none)
     {
         float jump = max(min(min(low.x, min(low.y, low.z)), min(high.x, min(high.y, high.z))), 0.0) + f.row.w;
-        return { 0.0, 0.0, jump, next + f.row.w / max(length(way), 1.0e-9), true };
+        return { 0.0, 0.0, jump, next + f.row.w / max(length(way), 1.0e-9), 0.0, 1.0, true };
     }
     uint open = uint(f.row.w);
+    if (mixes) return in_cell(tree, f.row, low, way, below);
     float jump = FAR;
     for (uint k = 0; k < 3; k++)
     {
@@ -1275,7 +1314,7 @@ InTiles in_tiles(float4* tree, float3 g, float3 way)
         if ((open >> (2 * k + 1) & 1) != 0) jump = min(jump, high[k]);
     }
     float v = lerp(f.row.x, f.row.y, in_tile(tree, f.row, 0, low));
-    return { v, (open & WEIGHTS) != 0 ? in_tile(tree, f.row, 64, low) : 0.0, max(jump, 0.0), next, false };
+    return { v, (open & WEIGHTS) != 0 ? in_tile(tree, f.row, 64, low) : 0.0, max(jump, 0.0), next, 0.0, 1.0, false };
 }
 
 // What tiles do to the shape: `Within` in src/tiles.rs.
@@ -1299,7 +1338,8 @@ Value tiled(Recipe* r, Step* s, float3 p, Value a)
     const bool is_ray = any(along != 0.0);
     float3 g = own(s, p) * s.b, way = float3(dot(along, s.x), dot(along, s.y), dot(along, s.z)) * s.b;
     uint how = uint(s.d);
-    InTiles t = in_tiles(r.data + uint(s.a), g, way);
+    const bool mixes = is_ray && how == BLEND;
+    InTiles t = in_tiles(r.data + uint(s.a), g, way, mixes, a.v);
     float jump = is_ray ? a.jump : min(a.jump, t.jump / s.b);
     to_jump = min(to_jump, t.next);
     if (how == LAID)
@@ -1309,7 +1349,7 @@ Value tiled(Recipe* r, Step* s, float3 p, Value a)
         if (t.none)
         {
             float4* ends = r.data + uint(s.e);
-            InTiles e = in_tiles(ends, g / 7.0, way / 7.0);
+            InTiles e = in_tiles(ends, g / 7.0, way / 7.0, false, 0.0);
             grows = ends[1].w * s.b / 7.0;
             if (is_ray) to_jump = min(to_jump, e.next);
             else jump = min(jump, 7.0 * e.jump / s.b);
@@ -1320,10 +1360,15 @@ Value tiled(Recipe* r, Step* s, float3 p, Value a)
         return sure(t.v, 0.0, grows, jump, -FAR);
     }
     if (t.none) return { a.v, a.v > 0.0 ? min(a.clear, jump) : max(a.clear, -jump), a.grows, jump, -FAR };
+    if (mixes)
+    {
+        float grows = max(t.left * a.grows + t.steep * s.b, 1.0);
+        return sure((1.0 - t.weight) * a.v + t.v, 0.0, grows, jump, -FAR);
+    }
     if (s.e >= 0.0)
     {
         // where they stop on their way, as a sharp crease
-        InTiles e = in_tiles(r.data + uint(s.e), g, way);
+        InTiles e = in_tiles(r.data + uint(s.e), g, way, false, 0.0);
         if (!e.none) t.v = how == ADD ? max(t.v, e.v) : min(t.v, e.v);
         if (is_ray) to_jump = min(to_jump, e.next);
         else jump = min(jump, e.jump / s.b);
@@ -1334,8 +1379,7 @@ Value tiled(Recipe* r, Step* s, float3 p, Value a)
     {
         // the weights change what is left of a value, and more so of a large one: no farther than this is it known how much
         const float KNOWN = 2.0;
-        if (is_ray) to_jump = min(to_jump, KNOWN / s.b);
-        else jump = min(jump, KNOWN / s.b);
+        jump = min(jump, KNOWN / s.b);
         grows += weights.x * (abs(a.v) * s.b + a.grows * KNOWN);
         a.v *= 1.0 - t.weight;
     }

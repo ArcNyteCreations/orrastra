@@ -100,7 +100,19 @@ fn a_rendered_view_is_what_a_render_is() {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
+    // until then it says that one has to wait, and for what
+    let says = |s: &mut Stage| {
+        s.step(vec![]);
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let mut said = nodes.iter().filter_map(|n| n.1.value());
+        said.any(|v| v.starts_with("Rendered gets ready") || v.starts_with("The rendered picture is on"))
+    };
+    std::thread::sleep(Duration::from_millis(600));
+    camera.take(&mut s);
+    camera.save(&mut s, "waits");
+    assert!(says(&mut s), "nothing says that it gets ready");
     came(&mut camera, &mut s);
+    assert!(!says(&mut s), "it still says so with the picture there");
     s.go(area.middle());
     s.step(vec![Event::Press(Button::Middle, 1)]);
     for i in 1..=12 {

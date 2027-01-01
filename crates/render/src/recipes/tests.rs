@@ -820,6 +820,59 @@ fn tiles_are_met() {
     assert_eq!(bench.card.mistakes(), 0);
 }
 
+/// Where a sculpt ends over a bevel or a cut its weight goes from all to nothing within a cell, a long way from 0. Every ray through any of the
+/// sculpt then crept, and a render of such a part came to nothing.
+#[test]
+fn a_weight_that_ends_at_once_makes_no_ray_creep() {
+    use orrastra_field::{Change, Tile, Tiles, Within, long};
+    let ball = dice::shape(ShapeKind::Surface(orrastra_field::nurbs::Surface::sphere(1.0)));
+    let sculpted = |ends_at_once: bool| {
+        let mut tiles = Tiles::new(1.0 / 32.0);
+        let size = tiles.cell * Tiles::CELLS as f64;
+        for i in 0..4096 {
+            let tile = [i % 16, i / 16 % 16, i / 256].map(|x| x - 8);
+            let middle = tile.map(|x| (x as f64 + 0.5) * size);
+            if (long(middle) - 1.0).abs() > 1.5 * size {
+                continue;
+            }
+            let at = |i| Tiles::corner(tile, i).map(|x| x as f64 * tiles.cell);
+            let weight = |p: P3| match ends_at_once && long(p) < 0.9 && p[2] > 0.0 {
+                true => 0.0,
+                false => 1.0,
+            };
+            let values = (0..Tiles::CORNERS).map(|i| (weight(at(i)) * (long(at(i)) - 1.01)) as f32);
+            let weights = (0..Tiles::CORNERS).map(|i| (weight(at(i)) * f64::from(Tile::ALL)) as u16);
+            tiles.put(tile, Some(Tile::new(values.collect(), Some(weights.collect())).into()));
+        }
+        let change = Change::Tiles {
+            all: vec![(Within::Blend, Arc::new(tiles))],
+            room: [[-1.1; 3], [1.1; 3]],
+        };
+        let of = ball.clone();
+        dice::shape(ShapeKind::Changed { of, change })
+    };
+    let shapes = [sculpted(false), sculpted(true)];
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut Dice(7));
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    let work = shapes.map(|shape| {
+        let parts = bench.parts(&[Gauge::new(&shape)]);
+        let mut dice = Dice(8);
+        let mut ray = || {
+            let from = scale(unit(dice.place(1.0)), 9.0);
+            let way = unit(sub(dice.place(1.0), from));
+            parts[0].as_ref().unwrap()[0].ray(from, way).0
+        };
+        let rays: Vec<_> = (0..1000).map(|_| ray()).collect();
+        let mut all: Vec<u32> = bench.meet(&rays).iter().map(|hit| hit.looks).collect();
+        all.sort();
+        [all[500], all[990]]
+    });
+    println!("looks of half the rays and of the worst: {work:?}");
+    assert!(work[1][0] < 2 * work[0][0] && work[1][1] < 2 * work[0][1], "{work:?}");
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
 /// A bar along a curve of a thousand parts, as a rope that was wound up.
 #[test]
 fn a_long_curve_is_met() {

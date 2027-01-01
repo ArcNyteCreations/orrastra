@@ -22,6 +22,7 @@ wrong way costs a reader more than no name at all.
 | object, `scene::Object` | A shape in a place, with an origin; or an empty, without a shape | The node that makes the shape |
 | id, label | What everything inside goes by, and never changes; what people call it. `name` in a function's inputs is an id | A file's name |
 | light, `nodes::light::Light` | An object that shines, and what its node says of it: color, watts and form (`Shines`). On screen always *Light*, as in Blender | `render::Lamp`, one that the picture engine asks |
+| `nodes::light::Measure` | What the strength of a light is shown in, and how many of each unit make one of what is kept | `Unit`, how any number is shown |
 | reads, `Scene::reads` | Of a setting: it changes something while the others are as they are. One that isn't read doesn't show | |
 | origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
@@ -173,6 +174,7 @@ wrong way costs a reader more than no name at all.
 | sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
 | rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
+| hinge | The line across a face that stays where it is when the face tilts | |
 | rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |
