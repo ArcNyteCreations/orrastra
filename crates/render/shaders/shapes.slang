@@ -31,6 +31,8 @@ public struct Thing
     public Form* form;
     public uint id;              // what is given out for it
     public uint object;          // which one it belongs to: see values.slang
+    public uint moves;           // where its places lie in `ways` while the shutter is open. 0: it stands still
+    public uint spare;
 };
 
 // A box of our own tree, of which every page has one. The nodes of a tree lie one after the other, a box before what is in it, so a walk is one number that only
@@ -68,6 +70,7 @@ public struct Shapes
     public float3 eye;                           // of the picture
     public float wire_wide, wire_grows;          // half of how thick lines are, and how much more with each meter from the eye
     public uint spare;
+    public float4* ways;                         // see `Placing`
 };
 
 // The number of a thing among all is that of its page, and in so many low bits its own in there. The same with nodes, in a `Stand`.
@@ -110,8 +113,52 @@ public float looks_to(Asked a, Met met) { return a.any ? a.far : met.far; }
 public struct Stand { public uint at; public float reached; };
 public static const Stand START = { 0, 0.0 };
 
-// Where a thing is at a moment of the shutter. Everything that asks for a place goes through here.
-public Thing thing_at(Shapes* s, uint thing, float time) { return thing_of(s, thing); }
+// Whether anything here moves while the shutter is open. Programs for pictures where nothing does are made without what asks for it.
+#ifdef MOVES
+public static const bool THERE_ARE_MOVES = true;
+#else
+public static const bool THERE_ARE_MOVES = false;
+#endif
+
+// Where something is at a moment of the shutter: its rows to the world. `ways` has how many moments it is known at, then the rows of each.
+// Beside how many they are stands from when to when it is there at all. They are evenly apart, the first as the shutter opens and the last as it closes. In between it goes straight from one to the next, so that the
+// box around it at all of them holds it all the way.
+public struct Placing { public float4 rows[3]; };
+
+// Between which two of so many a moment lies: the first, and how far it is from there to the next.
+public float2 between(uint many, float time)
+{
+    float at = saturate(time) * float(many - 1), first = min(floor(at), float(many - 2));
+    return { first, at - first };
+}
+
+public Placing placing_at(float4* ways, uint first, float time)
+{
+    float2 when = between(asuint(ways[first].x), time);
+    float4* at = ways + first + 1 + 3 * uint(when.x);
+    return { { lerp(at[0], at[3], when.y), lerp(at[1], at[4], when.y), lerp(at[2], at[5], when.y) } };
+}
+
+// Whether a thing is there at this time: what changes its shape is another thing for each of many moments.
+public bool is_there(Shapes* s, uint thing, float time)
+{
+    if (!THERE_ARE_MOVES) return true;
+    uint moves = kept(s, thing).moves;
+    if (moves == 0) return true;
+    float4 way = s.ways[moves];
+    return time >= way.y && (time < way.z || way.z >= 1.0);
+}
+
+// The turn and stretch back, by rows.
+public struct Back { public float3 rows[3]; };
+
+public Back back_from(Placing p)
+{
+    float3 a = p.rows[0].xyz, b = p.rows[1].xyz, c = p.rows[2].xyz;
+    float3 x = cross(b, c), y = cross(c, a), z = cross(a, b);
+    float one = 1.0 / dot(a, x);
+    return { { float3(x.x, y.x, z.x) * one, float3(x.y, y.y, z.y) * one, float3(x.z, y.z, z.z) * one } };
+}
 
 public float3 inward(Thing t, float3 v) { return float3(dot(t.back[0], v), dot(t.back[1], v), dot(t.back[2], v)); }
 
@@ -125,10 +172,9 @@ public uint material_of(Shapes* s, uint thing)
 public uint id_of(Shapes* s, uint thing) { return s.pages[page_of(thing)].id + kept(s, thing).id; }
 public uint object_of(Shapes* s, uint thing) { return s.pages[page_of(thing)].object + kept(s, thing).object; }
 
-public Thing thing_of(Shapes* s, uint thing)
+// A thing of a page where that page stands.
+Thing in_place(Page* p, Thing t)
 {
-    Page* p = s.pages + page_of(thing);
-    Thing t = p.things[thing & IN_PAGE_MOST];
     if (p.turned == 0) return t;
     for (uint r = 0; r < 3; r++) t.back[r] = p.back[0] * t.back[r].x + p.back[1] * t.back[r].y + p.back[2] * t.back[r].z;
     t.at = p.at + float3(dot(p.rows[0], t.at), dot(p.rows[1], t.at), dot(p.rows[2], t.at));
@@ -137,6 +183,21 @@ public Thing thing_of(Shapes* s, uint thing)
     t.id += p.id;
     t.object += p.object;
     return t;
+}
+
+public Thing thing_of(Shapes* s, uint thing) { return in_place(s.pages + page_of(thing), *kept(s, thing)); }
+
+// Where a thing is at a moment of the shutter. Everything that asks for a place goes through here. What moves does so in its page.
+public Thing thing_at(Shapes* s, uint thing, float time)
+{
+    Thing t = *kept(s, thing);
+    if (THERE_ARE_MOVES && t.moves != 0)
+    {
+        Placing p = placing_at(s.ways, t.moves, time);
+        t.back = back_from(p).rows;
+        t.at = { p.rows[0].w, p.rows[1].w, p.rows[2].w };
+    }
+    return in_place(s.pages + page_of(thing), t);
 }
 
 // The same ray in the space of a page: whatever it meets there is as far along it.

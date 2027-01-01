@@ -90,6 +90,7 @@ impl SubjectThere {
         let crowds_plain = plain.split_off(subject.forms.len());
         let crowds_recipes = there.split_off(subject.forms.iter().filter(is_recipe).count());
         let forms = FormsThere::new(card, turns, &subject.forms, plain, there)?;
+        let ways = Ways::of(subject, middle);
         // the numbers and formulas of all materials one after the other
         let packed: Vec<_> = subject.materials.iter().map(Material::packed).collect();
         let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
@@ -135,7 +136,9 @@ impl SubjectThere {
             "a thing without a material"
         );
         let mut standing = Standing::new(&subject.forms, &forms, middle, wires);
-        subject.things.iter().try_for_each(|thing| standing.add(thing))?;
+        for (number, thing) in (0..).zip(&subject.things) {
+            standing.add(thing, ways.thing(number).unwrap_or((0, &[])))?;
+        }
         // whatever object a thing names, there is one
         let of_things = standing.things.iter().map(|t| t.object);
         let of_crowds = subject.crowds.iter().map(|c| c.object);
@@ -145,7 +148,8 @@ impl SubjectThere {
             "a thing of an object that isn't there"
         );
         let all = subject.objects.iter().copied().chain([Object::default()]);
-        let objects: Vec<_> = all.map(|o| object_on_card(&o, middle)).collect();
+        let object = |(number, o): (u32, Object)| object_on_card(&o, middle, ways.object(number));
+        let objects: Vec<_> = (0..).zip(all).map(object).collect();
         let all = MaterialsOnCard {
             all: send(turns, bytemuck::cast_slice(&materials))?,
             tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
@@ -154,8 +158,9 @@ impl SubjectThere {
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
-        let lamps = Lamps::new(&subject.lamps, middle);
-        let lamps_all: Vec<_> = lamps.all.iter().copied().chain([Zeroable::zeroed()]).collect();
+        let lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle);
+        let lamps_all = lamps.all.iter().copied().chain([Zeroable::zeroed()]);
+        let lamps_all: Vec<_> = lamps_all.chain(lamps.moments.iter().copied()).collect();
         let sun = lamps.strongest_sun();
         let lights = LightsOnCard {
             sun: sun.map_or([0.0, 0.0, 1.0], |s| s.at),
@@ -184,6 +189,7 @@ impl SubjectThere {
             pages.extend(there.in_place(of, middle, made_of_at));
             made_of_at += 4 * of.materials.len() as u64;
         }
+        let ways_at = send(turns, bytemuck::cast_slice(&ways.all))?;
         ensure!(pages.len() < PAGES, "it is too much at once: {} pages", pages.len());
         let pages_many = pages.len() as u32;
         pages.push(Page::zeroed());
@@ -194,6 +200,7 @@ impl SubjectThere {
                 shapes: ShapesOnCard {
                     pages: pages_at,
                     pages_many,
+                    ways: ways_at,
                     ..Default::default()
                 },
                 materials: materials_at,
@@ -206,6 +213,7 @@ impl SubjectThere {
                 pieces: all_forms
                     .iter()
                     .any(|f| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces())),
+                moves: !subject.moves.is_empty(),
             },
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + forms.bytes() + pages_there.bytes(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
@@ -216,6 +224,97 @@ impl SubjectThere {
             _pictures: pictures.known.values().map(|p| p.dots.clone()).collect(),
         })
     }
+}
+
+/// Where all that moves is while the shutter is open, as the card reads it: `placing_at` in shaders/shapes.slang.
+struct Ways<'a> {
+    all: Vec<[f32; 4]>,
+    things: HashMap<u32, (u32, &'a [Rows])>,
+    objects: HashMap<u32, (u32, &'a [Rows])>,
+}
+
+impl<'a> Ways<'a> {
+    fn of(subject: &'a Subject, middle: [f64; 3]) -> Ways<'a> {
+        let moves = &subject.moves;
+        let mut all = vec![[0.0; 4]]; // at 0 is nothing
+        let mut those = |of: &'a [(u32, Vec<Rows>)]| {
+            let some = of.iter().filter(|(_, places)| places.len() > 1 && goes_through(places));
+            some.map(|(number, places)| {
+                let at = all.len() as u32;
+                all.push([f32::from_bits(places.len() as u32), 0.0, 1.0, 0.0]);
+                all.extend(places.iter().flat_map(|place| counted_from(place, middle)));
+                (*number, (at, &places[..]))
+            })
+            .collect()
+        };
+        let (mut things, objects): (HashMap<_, _>, _) = (those(&moves.things), those(&moves.objects));
+        for (number, [from, to]) in &moves.whiles {
+            let Some(thing) = subject.things.get(*number as usize) else {
+                continue;
+            };
+            let (at, _) = *things.entry(*number).or_insert_with(|| {
+                let at = all.len() as u32;
+                all.push([f32::from_bits(2), 0.0, 0.0, 0.0]);
+                all.extend([0, 1].iter().flat_map(|_| counted_from(&thing.place, middle)));
+                (at, std::slice::from_ref(&thing.place))
+            });
+            (all[at as usize][1], all[at as usize][2]) = (*from, *to);
+        }
+        Ways { all, things, objects }
+    }
+
+    fn thing(&self, number: u32) -> Option<(u32, &'a [Rows])> {
+        self.things.get(&number).copied()
+    }
+
+    fn object(&self, number: u32) -> u32 {
+        self.objects.get(&number).map_or(0, |(at, _)| *at)
+    }
+}
+
+/// Whether it is never flat on its way, nor turned inside out.
+fn goes_through(places: &[Rows]) -> bool {
+    let much = |m: &Rows| (0..3).map(|k| m[0][k] * across(m, 1, 2)[k]).sum::<f64>();
+    places.iter().all(|place| turned_back(place).is_some())
+        && places.windows(2).all(|two| {
+            let half = std::array::from_fn(|r| std::array::from_fn(|c| 0.5 * (two[0][r][c] + two[1][r][c])));
+            let [a, b, c] = [&two[0], &half, &two[1]].map(much);
+            // it may shrink, but half a turn in one go comes through nothing
+            let least = 1e-6 * a.abs().min(c.abs());
+            [b, c].iter().all(|x| x * a.signum() > least)
+        })
+}
+
+pub(crate) fn counted_from(place: &Rows, middle: [f64; 3]) -> [[f32; 4]; 3] {
+    std::array::from_fn(|r| {
+        let [x, y, z, at] = place[r];
+        [x, y, z, at - middle[r]].map(|x| x as f32)
+    })
+}
+
+/// The box around a thing at all of these places.
+pub(crate) fn box_of_all(places: &[Rows], middle: [f64; 3], form: &Form, wires: &Wires) -> [V3; 2] {
+    let boxes = places.iter().map(|place| {
+        let (around, _) = box_of(place, middle, form.low, form.high);
+        let thick = if form.kind.is_wire() { wires.most(around) } else { 0.0 };
+        [around[0].map(|x| x - thick), around[1].map(|x| x + thick)]
+    });
+    let both = |a: [V3; 2], b: [V3; 2]| {
+        [
+            std::array::from_fn(|k| a[0][k].min(b[0][k])),
+            std::array::from_fn(|k| a[1][k].max(b[1][k])),
+        ]
+    };
+    boxes.reduce(both).expect("two places at least")
+}
+
+/// What brings the box from 0 to 1 to this one.
+pub(crate) fn rows_of([low, high]: [V3; 2]) -> [[f32; 4]; 3] {
+    std::array::from_fn(|r| {
+        let mut row = [0.0, 0.0, 0.0, low[r]];
+        row[r] = high[r] - low[r];
+        row
+    })
 }
 
 fn asks(m: &Packed) -> Asks {
@@ -394,7 +493,7 @@ impl PictureThere {
     }
 }
 
-fn object_on_card(o: &Object, middle: [f64; 3]) -> ObjectOnCard {
+fn object_on_card(o: &Object, middle: [f64; 3], moves: u32) -> ObjectOnCard {
     // one that is flat has no way back: there every place of the world is at its origin
     let back = undone(&o.place).map(|row| {
         let at = (0..3).map(|k| row[k] * (middle[k] - o.place[k][3])).sum::<f64>();
@@ -408,20 +507,24 @@ fn object_on_card(o: &Object, middle: [f64; 3]) -> ObjectOnCard {
         size: std::array::from_fn(|k| o.high[k] - o.low[k]),
         random: o.random,
         color: o.color,
+        moves,
+        middle: middle.map(|x| x as f32),
     }
+}
+
+/// What stands upright on two of its rows.
+fn across(m: &Rows, a: usize, b: usize) -> [f64; 3] {
+    let (a, b) = (&m[a], &m[b]);
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// The turn and stretch back, by rows. Not of numbers for something flat.
 pub(crate) fn undone(m: &Rows) -> [[f64; 3]; 3] {
-    let cross = |a: usize, b: usize| {
-        let (a, b) = (&m[a], &m[b]);
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let columns = [cross(1, 2), cross(2, 0), cross(0, 1)];
+    let columns = [across(m, 1, 2), across(m, 2, 0), across(m, 0, 1)];
     let whole: f64 = (0..3).map(|k| m[0][k] * columns[0][k]).sum();
     std::array::from_fn(|r| std::array::from_fn(|c| columns[c][r] / whole))
 }
@@ -437,7 +540,7 @@ pub(crate) fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
 }
 
 /// How long a length of 1 becomes at most: the root of the largest number that `m` times its own turn leaves a way as it is by.
-fn longest(m: &Rows) -> f64 {
+pub(crate) fn longest(m: &Rows) -> f64 {
     let s = |a: usize, b: usize| (0..3).map(|r| m[r][a] * m[r][b]).sum::<f64>();
     let (a, b, c, d, e, f) = (s(0, 0), s(1, 1), s(2, 2), s(0, 1), s(0, 2), s(1, 2));
     let mean = (a + b + c) / 3.0;

@@ -37,6 +37,8 @@ public struct Object
     public float3 low; public float index;       // the corner of its box, in its own space
     public float3 size; public float random;
     public float4 color;
+    public uint moves;           // as of a thing
+    public float3 middle;        // of the subject: `rows` bring it to the world itself, and `back` starts here
 };
 
 // Whether materials here have formulas at all. Programs for pictures without any are made without what works them out, which is most of

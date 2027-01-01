@@ -384,6 +384,7 @@ impl Ui {
                 name: None,
                 along: &[],
                 group: None,
+                rungs: &[],
             };
             for (title, names, kind) in [
                 ("Linear", ["Red", "Green", "Blue"], 0),

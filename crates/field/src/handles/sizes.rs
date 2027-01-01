@@ -169,13 +169,14 @@ impl Twin {
                 if let Some(out) = flat(side, of.out[0]) {
                     return Bearing::Plane(out);
                 }
-                // the solid of a round wall has its middle along its own Z
-                let middle = |z: f64| find.forth(&side.route, [0.0, 0.0, z], None);
+                // the solid of a round wall has its middle line along its own Z
+                let [u, v] = self.real.leaf(&side.route).middle_line(side.side);
+                let middle = |z: f64| find.forth(&side.route, [u, v, z], None);
                 let is_round = of.radius.is_some() && find.of.is_straight(&side.route);
                 // where it is on the wall now: `rest` is from before the solid got another size
                 let [x, y, z] = find.of.back(&side.route, of.at).at;
                 let (at, on) = (middle(z), middle(z + wide));
-                let quarter = find.forth(&side.route, [-y, x, z], None);
+                let quarter = find.forth(&side.route, [u - (y - v), v + (x - u), z], None);
                 match (at, on, quarter) {
                     (Some(at), Some(on), Some(quarter)) if is_round => Bearing::Round(at, unit(sub(on, at)), quarter),
                     _ => Bearing::Place,

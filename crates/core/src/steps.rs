@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
+use orrastra_nodes::{Anchor, Followed, Time, footing};
 use orrastra_scene::{Name, Node, Scene, Value, Wire};
 
 use crate::commands::{is_shape, moved};
@@ -38,6 +39,8 @@ pub struct StepRow {
 pub struct Steps {
     pub rows: Vec<StepRow>,
     pub(crate) chains: Vec<Chain>,
+    /// Those that hang on a face or an edge that is gone, once [`Steps::find_lost`] has looked.
+    pub lost: HashSet<Name>,
 }
 
 /// The wire that brings a step what it changes. None for one that makes a shape from nothing.
@@ -126,6 +129,12 @@ impl Steps {
         all
     }
 
+    /// Looks which steps have lost what they hang on. Their shapes are gone through, so not on the window's thread.
+    pub fn find_lost(&mut self, scene: &Scene, time: Time) {
+        let lost = self.rows.iter().filter(|r| !lost_parts(scene, &r.id, time).is_empty());
+        self.lost = lost.map(|r| r.id.clone()).collect();
+    }
+
     pub fn has(&self, id: &str) -> bool {
         self.rows.iter().any(|r| *r.id == *id)
     }
@@ -176,6 +185,36 @@ impl Steps {
         }
         hang
     }
+}
+
+/// The faces and edges a step hangs on that are not there in what it goes on from, each with the setting that names it.
+pub fn lost_parts(scene: &Scene, step: &Name, time: Time) -> Vec<(&'static str, Anchor)> {
+    let mut all = vec![];
+    let Some(node) = scene.nodes().get(step) else {
+        return all;
+    };
+    for (setting, part) in named_parts(node) {
+        let Some(before) = main_wire(scene, step) else { break };
+        let on = footing(scene, &before.from, time);
+        if on.is_solid() && Followed::of(&part, false, &on).is_none() {
+            all.push((setting, part));
+        }
+    }
+    all
+}
+
+/// The places by which a step hangs on those before it.
+fn named_parts(node: &Node) -> impl Iterator<Item = (&'static str, Anchor)> {
+    let counts = |setting: &str| match setting {
+        "on" => node.setting("stays") != Some(&Value::Bool(true)),
+        "up_to" => node.setting("until").and_then(Value::text) == Some("face"),
+        _ => true,
+    };
+    let settings = ["on", "up_to", "faces", "edges"].into_iter().filter(move |s| counts(s));
+    settings.flat_map(|setting| {
+        let named = node.setting(setting).and_then(Value::list).unwrap_or_default();
+        named.iter().filter_map(move |v| Some((setting, Anchor::read(v).ok()?)))
+    })
 }
 
 /// Goes through every place in a setting where the id of a step stands because a face or a copy is said by it.

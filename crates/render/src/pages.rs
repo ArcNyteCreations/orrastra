@@ -10,10 +10,10 @@ use orrastra_field::V3;
 use orrastra_gpu::{BoxTree, Buffer, Card, Placed, PlacedTree, TriangleTree, Turns};
 
 use crate::paths::{FormOnCard, Page, ThingOnCard};
-use crate::placed::{box_of, sent, turned_back};
+use crate::placed::{box_of, box_of_all, counted_from, longest, rows_of, sent, turned_back};
 use crate::plain::{PlainThere, Wires};
 use crate::recipes::RecipeThere;
-use crate::subject::{Crowd, CrowdPlaced, Form, Kind, Thing};
+use crate::subject::{Crowd, CrowdPlaced, Form, Kind, Rows, Thing};
 use crate::tree::Tree;
 
 /// The tree of a page with fewer things waits on the card for what comes next, and goes with it.
@@ -104,14 +104,18 @@ impl<'a> Standing<'a> {
         }
     }
 
-    pub fn add(&mut self, thing: &Thing) -> Result<()> {
+    /// `moves`: where its places lie in the list of all ways while the shutter is open, and those places. 0 and none if it stands still.
+    pub fn add(&mut self, thing: &Thing, (moves, moments): (u32, &[Rows])) -> Result<()> {
         let (forms, there) = self.forms;
         let number = thing.form as usize;
         let form = forms.get(number).context("a thing without a form")?;
         let (address, tree) = &there.all[number];
-        let Some((back, least)) = turned_back(&thing.place) else {
+        let Some((back, mut least)) = turned_back(&thing.place) else {
             return Ok(()); // it is flat or not there at all: nothing to see
         };
+        for place in moments {
+            least = least.min((1.0 / longest(place)) as f32);
+        }
         let middle = self.middle;
         self.things.push(ThingOnCard {
             back,
@@ -121,7 +125,17 @@ impl<'a> Standing<'a> {
             material: thing.material,
             id: thing.id,
             object: thing.object,
+            moves,
+            spare: 0,
         });
+        if moves != 0 {
+            // the hardware knows one place for each: what moves is a box that our own code looks into
+            let around = box_of_all(moments, middle, form, &self.wires);
+            self.boxes.push(around);
+            self.rows.push(rows_of(around));
+            self.trees.push(None);
+            return Ok(());
+        }
         let (mut around, mut rows) = box_of(&thing.place, middle, form.low, form.high);
         if form.kind.is_wire() {
             let thick = self.wires.most(around);
@@ -133,10 +147,7 @@ impl<'a> Standing<'a> {
             (around, rows) = box_of(&thing.place, middle, low, high);
         }
         if tree.is_some() {
-            rows = std::array::from_fn(|r| {
-                let [x, y, z, at] = thing.place[r];
-                [x, y, z, at - middle[r]].map(|x| x as f32)
-            });
+            rows = counted_from(&thing.place, middle);
         }
         self.boxes.push(around);
         self.rows.push(rows);
@@ -357,7 +368,10 @@ fn crowd_there(
         _ => 0.0,
     });
     let mut standing = Standing::new(&crowd.forms, &forms, middle, Wires::default());
-    crowd.things.iter().try_for_each(|thing| standing.add(thing))?;
+    crowd
+        .things
+        .iter()
+        .try_for_each(|thing| standing.add(thing, (0, &[])))?;
     let pages = PagesThere::new(card, turns, standing, most, is_solid)?;
     Ok(CrowdThere { middle, pages, forms })
 }

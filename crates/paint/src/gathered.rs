@@ -195,6 +195,9 @@ enum Cut {
     Parts(Vec<Cut>),
 }
 
+/// What lies somewhere in another state, and the dabs there that only one of the two has.
+type Last = (Option<Arc<Node>>, [Vec<u32>; 2]);
+
 struct Piece {
     cube: Cube,
     /// Those that are laid: on what there is, or all of them where some of it is gone.
@@ -202,6 +205,16 @@ struct Piece {
     /// What comes near of the strokes that are no longer there, or that came in between: by their places in [`Maker::other`].
     other: Near,
     old: Option<Arc<Node>>,
+    /// The same strokes, but for the last that was still shorter: what lies here then, and what differs here of that stroke.
+    last: Option<Last>,
+}
+
+impl Piece {
+    /// What lies here already, in the end.
+    fn done(&self) -> Option<&Option<Arc<Node>>> {
+        let (last, unlike) = self.last.as_ref()?;
+        unlike.iter().all(Vec::is_empty).then_some(last)
+    }
 }
 
 /// So many pieces at least, so that no thread waits long for another.
@@ -215,6 +228,8 @@ struct Maker {
     /// Where the surface is another one than it was.
     moved: Option<[V3; 2]>,
     job: Arc<Job>,
+    /// The last stroke, and as it was before it grew.
+    grows: Option<[Arc<Laid>; 2]>,
     /// How many tiles it made, and how many there may be.
     made: AtomicUsize,
     most: usize,
@@ -276,6 +291,7 @@ impl Maker {
                 near: vec![],
                 other,
                 old: old[i].clone(),
+                last: self.last(piece, cube, i),
             };
             if anew && !self.anew(&part) && matches!(piece.old.as_deref(), Some(Node::Parts(..))) {
                 near.retain(|(i, _)| *i as usize >= self.from); // the others are in what there is
@@ -284,6 +300,16 @@ impl Maker {
             part
         };
         Some((0..8).map(part).collect())
+    }
+
+    fn last(&self, piece: &Piece, part: Cube, i: usize) -> Option<Last> {
+        let ((last, unlike), grows) = (piece.last.as_ref()?, self.grows.as_ref()?);
+        let last = match last.as_deref() {
+            Some(Node::Parts(parts)) => parts.all[i].clone(),
+            _ => return None,
+        };
+        let unlike = [0, 1].map(|k| part.dabs(&grows[k], unlike[k].iter().copied()));
+        Some((last, unlike))
     }
 
     fn cut(&self, look: &mut dyn Look, first: Piece) -> (Vec<Option<Piece>>, Cut) {
@@ -296,7 +322,7 @@ impl Maker {
             && let Some((_, i)) = left.pop()
         {
             let piece = pieces[i].as_mut().expect("it is cut once");
-            if piece.near.is_empty() || !look.is_near(piece.cube.middle(), piece.cube.far()) {
+            if piece.near.is_empty() || piece.done().is_some() || !look.is_near(piece.cube.middle(), piece.cube.far()) {
                 continue;
             }
             let Some(parts) = self.parts(piece) else {
@@ -325,6 +351,9 @@ impl Maker {
         // then nothing of it is used
         if self.made.load(Ordering::Relaxed) > self.most || self.job.check().is_err() {
             return None;
+        }
+        if let Some(done) = piece.done() {
+            return done.clone();
         }
         if piece.near.is_empty() {
             return piece.old.filter(|_| !anew);
@@ -601,6 +630,29 @@ impl Gathered {
         strokes: &[Arc<Laid>],
         moved: Option<[V3; 2]>,
     ) -> Result<Gathered> {
+        self.with_last(job, ground, strokes, moved, None)
+    }
+
+    /// These strokes, where `last` has them too, only that the last of them was still shorter: a stroke that is being drawn. Only what it
+    /// grew by is laid, on what was there before it.
+    pub fn grown(
+        &self,
+        job: &Arc<Job>,
+        ground: &Arc<impl Ground>,
+        strokes: &[Arc<Laid>],
+        last: &Gathered,
+    ) -> Result<Gathered> {
+        self.with_last(job, ground, strokes, None, Some(last))
+    }
+
+    fn with_last(
+        &self,
+        job: &Arc<Job>,
+        ground: &Arc<impl Ground>,
+        strokes: &[Arc<Laid>],
+        moved: Option<[V3; 2]>,
+        last: Option<&Gathered>,
+    ) -> Result<Gathered> {
         if moved.is_some() && half(ground.bounds()) != self.half {
             return Gathered::new(job, ground, strokes);
         }
@@ -616,9 +668,10 @@ impl Gathered {
         };
         let (mut from, mut finest, mut laid) = (self.clone(), self.finest, coarser(self.finest, &known));
         let mut moved = moved.filter(|moved| self.cube().meets(*moved));
+        let mut last = last.filter(|last| (last.half, last.finest) == (self.half, self.finest));
         let mut most = if self.tiles() > MOST { MOST_AT_ALL } else { MOST };
         loop {
-            if let Some(root) = from.laid_on(job, ground, &laid, moved, most)? {
+            if let Some(root) = from.laid_on(job, ground, &laid, moved, last, most)? {
                 let made = Gathered {
                     half: self.half,
                     strokes: strokes.into(),
@@ -662,7 +715,7 @@ impl Gathered {
                     break now;
                 }
             };
-            (laid, moved) = (now, None);
+            (laid, moved, last) = (now, None, None);
             (from.laid, from.root) = (Arc::default(), None);
         }
     }
@@ -674,6 +727,7 @@ impl Gathered {
         ground: &Arc<impl Ground>,
         strokes: &Arc<[Arc<Laid>]>,
         moved: Option<[V3; 2]>,
+        last: Option<&Gathered>,
         most: usize,
     ) -> Result<Option<Option<Arc<Node>>>> {
         // walks along both: what only one of them has is either new on top, or other
@@ -688,6 +742,20 @@ impl Gathered {
                 _ => other.push(old.clone()),
             }
         }
+        let grows = last.and_then(|last| {
+            let (new, before) = strokes.split_last()?;
+            let (old, was) = last.laid.split_last()?;
+            let is = |a: &[Arc<Laid>], b: &[Arc<Laid>]| {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b))
+            };
+            let is = is(before, was) && is(before, &self.laid);
+            // their tiles are equally fine, whatever the size of the brush did since
+            let level = |laid: &Laid| (laid.cell * (1.0 + 1e-9) / self.cube().cell()).log2().floor();
+            let is = is && level(new) == level(old);
+            let unlike = new.unlike(old).filter(|_| is)?;
+            Some(([new.clone(), old.clone()], (last.root.clone(), unlike)))
+        });
+        let (grows, last) = grows.unzip();
         let cube = self.cube();
         let others = Maker::near(cube, &other, 0);
         let first = Piece {
@@ -699,6 +767,7 @@ impl Gathered {
             ),
             other: others,
             old: self.root.clone(),
+            last,
         };
         let maker = Maker {
             strokes: strokes.clone(),
@@ -706,6 +775,7 @@ impl Gathered {
             other,
             moved,
             job: job.clone(),
+            grows,
             made: AtomicUsize::new(0),
             most,
         };

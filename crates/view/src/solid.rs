@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use orrastra_render::{Look, Looks, Plainly, Subject};
+use orrastra_render::{Look, Looks, Plainly, Subject, View};
 use orrastra_scene::Name;
 
 use crate::viewer::Shown;
@@ -17,8 +17,16 @@ impl Shown {
     pub fn plainly(&self, subject: &Arc<Subject>) -> Plainly {
         Plainly {
             subject: subject.clone(),
-            view: self.eye.view(),
+            view: self.view(),
             looks: self.looks(subject),
+        }
+    }
+
+    /// Where the engine takes it from, and through what.
+    pub fn view(&self) -> View {
+        View {
+            iris: self.lens,
+            ..self.eye.view()
         }
     }
 
@@ -62,6 +70,7 @@ impl Shown {
             axes: self.axes,
             stripes: self.stripes,
             sides: self.sides,
+            peaking: self.peaking,
             cavity: self.cavity,
             shine: self.shine,
             wires: self.wires,

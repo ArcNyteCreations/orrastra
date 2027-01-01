@@ -10,7 +10,7 @@ use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
 use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
 use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
-use orrastra_view::{Parts, Subjects};
+use orrastra_view::{Parts, Shutter, Subjects};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
 
@@ -331,6 +331,77 @@ fn points_with_a_radius_are_balls() {
     }
 }
 
+/// A simulation knows whole frames only. For motion blur its points go by the speed they have, so it doesn't matter when others come or go.
+#[test]
+fn points_of_a_simulation_go_by_their_speed() {
+    let desk = Desk::open(|| {});
+    let way = r#"{"start": [0, 0, 0], "end": [20, 0, 0], "start_frame": -120, "seconds": 10, "ease": "steady"}"#;
+    let nodes = [
+        ("grid", "grid", r#"{"rows": 3, "columns": 3}"#),
+        ("move", "geometry_move", way),
+        ("sim", "sim_begin", "{}"),
+        ("all", "sim_end", "{}"),
+    ];
+    let wires = [
+        "grid.geometry move.geometry",
+        "move.geometry sim.geometry",
+        "sim.geometry all.geometry",
+        "sim.zone all.zone",
+    ];
+    let mut scene = wired(&nodes, &wires);
+    for (id, value) in [
+        ("motion_blur", true.into()),
+        ("shutter", 0.5.into()),
+        ("shape_steps", 8.into()),
+    ] {
+        scene.set_render(id, value);
+    }
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let shutter = Shutter::of(&scene, None).unwrap().unwrap();
+    let mut changing = parts.changing(&scene, &shutter);
+    let names = changing.clone();
+    assert_eq!(names.len(), 1, "its shape is another one at other frames");
+    let carried = Arc::new(parts.carried(&scene, &mut changing));
+    assert!(changing.is_empty() && carried.still.is_empty() && !carried.is_empty());
+    let results = desk.engine().results("view");
+    let mut subject = stage::subject(&desk, &parts, &scene, &results).0;
+    let moments = shutter.moments(results.time.frame);
+    let open = shutter.open.map(|frames| frames / results.time.fps);
+    let all: Vec<_> = (0..moments.len())
+        .map(|i| {
+            let (carried, then, many) = (carried.clone(), results.clone(), moments.len());
+            let then = stage::in_a_job(&desk, move |bench| carried.at(&then, [i, many], open, bench));
+            let then = Arc::new(then);
+            let parts = stage::meshed(&desk, true, |surfaces| {
+                stage::of(&desk, &scene, then.version, then.time, &then, surfaces, &parts)
+            });
+            let subject = stage::subject(&desk, &parts, &scene, &then).0;
+            (parts, subject)
+        })
+        .collect();
+    parts.put_shapes(&mut subject, &names, &all);
+    assert_eq!((subject.things.len(), subject.moves.whiles.len()), (8, 8));
+    let middle = |thing: &orrastra_render::Thing| {
+        let form = &subject.forms[thing.form as usize];
+        let at = |k: usize| f64::from(form.low[k] + form.high[k]) / 2.0;
+        thing.place[0][3] + (0..3).map(|k| thing.place[0][k] * at(k)).sum::<f64>()
+    };
+    let here = middle(&subject.things[0]);
+    for (i, (thing, (number, [from, to]))) in subject.things.iter().zip(&subject.moves.whiles).enumerate() {
+        assert_eq!(
+            (*number as usize, *from, *to),
+            (i, i as f32 / 8.0, (i + 1) as f32 / 8.0)
+        );
+        // 2 m a second, and half a frame of 24 is open
+        let gone = 2.0 * 0.5 / 24.0 * i as f64 / 8.0;
+        assert!(
+            (middle(thing) - here - gone).abs() < 1e-5,
+            "{i}: {} {gone}",
+            middle(thing) - here
+        );
+    }
+}
+
 /// A material moves the surface for real only when it says so. What does not move keeps its bumps.
 #[test]
 fn a_material_moves_faces() {
@@ -426,6 +497,57 @@ fn faces_say_what_they_are_made_of() {
         }
         assert_eq!(subject.materials.len(), all.len());
     }
+}
+
+/// A Material Output gives a part of a geometry the look of what is wired into it, with no material in the scene. Another look makes no new
+/// geometry, and what has none says so.
+#[test]
+fn a_material_output_gives_faces_their_look() {
+    let desk = Desk::open(|| {});
+    let nodes = [
+        ("ground", "grid", r#"{"size": [2, 1, 0], "rows": 2, "columns": 3}"#),
+        ("red", "look_surface", r#"{"colour": [1, 0, 0]}"#),
+        ("blue", "look_surface", r#"{"colour": [0, 0, 1]}"#),
+        (
+            "first",
+            "attribute_create",
+            r#"{"name": "first", "element": "prim", "group": "0", "value": [1, 1, 1]}"#,
+        ),
+        ("is", "value_attribute", r#"{"name": "first"}"#),
+        ("all", "look_output", "{}"),
+        ("some", "look_output", "{}"),
+    ];
+    let wires = [
+        "ground.geometry first.geometry",
+        "first.geometry all.geometry",
+        "red.shader all.shader",
+        "all.geometry some.geometry",
+        "blue.shader some.shader",
+        "is.number some.where",
+    ];
+    let mut scene = wired(&nodes, &wires);
+    let looks = |scene: &Scene| {
+        let parts = made(&desk, scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, scene, &parts);
+        let color = |m: u32| match subject.materials[m as usize].look {
+            orrastra_render::Look::Principled(look) => look.base_color,
+            _ => panic!(),
+        };
+        let all: Vec<_> = subject.things.iter().map(|t| color(t.material)).collect();
+        let shown = desk.engine().results("view");
+        let (_, shape) = shown.all.iter().find(|(want, _)| *want.node == *"some").unwrap();
+        (all, format!("{wrong:?}"), shape.data.clone().unwrap())
+    };
+    let (all, _, before) = looks(&scene);
+    assert_eq!(all, [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]);
+    scene.set_node("blue", shape("look_surface", r#"{"colour": [0, 1, 0]}"#));
+    let (all, _, now) = looks(&scene);
+    assert_eq!(all[0], [0.0, 1.0, 0.0]);
+    assert!(Arc::ptr_eq(&before, &now));
+    scene.unplug("some", "shader");
+    let (all, wrong, _) = looks(&scene);
+    assert_eq!(all[1], [1.0, 0.0, 0.0]);
+    assert!(wrong.contains("nothing is wired into its shader"), "{wrong}");
 }
 
 /// Lights of each type over a wide floor, held to what their numbers say. They stand in turned and sized parents, as lights do.

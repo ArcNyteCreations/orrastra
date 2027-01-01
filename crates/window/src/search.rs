@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 
-use orrastra_core::{Adding, Found, FoundKind, Kept, PreferenceChange, Search, adding, plain_name, search, zone_of};
+use orrastra_core::{
+    Adding, Found, FoundKind, Kept, Kit, PreferenceChange, Search, adding, plain_name, search, zone_of,
+};
 use orrastra_scene::{Name, Value, object_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, half_width, rect, theme as t};
@@ -216,10 +218,14 @@ impl Inside {
                 &*p.setting.help,
                 None,
             ),
-            FoundKind::Brush(name) => (
-                Id::of(("found brush", &**name)),
+            FoundKind::Brush(kit, name) => (
+                Id::of(("found brush", &*f.name, &**name)),
                 "",
-                "Brush for sculpting".into(),
+                match kit {
+                    Kit::Sculpt => "Brush for sculpting",
+                    Kit::Paint => "Brush for painting",
+                }
+                .into(),
                 "",
                 None,
             ),
@@ -300,9 +306,13 @@ impl Inside {
             }
             FoundKind::Asset(of) => self.add_type(of, self.search_in_nodes),
             FoundKind::Later(why) => self.desk.tell(&format!("{} is not here yet. {why}", f.name), true),
-            FoundKind::Brush(name) => {
+            FoundKind::Brush(kit, name) => {
                 self.look.preferences = false;
-                self.does("sculpt_brush", [("name", Value::Text(name.clone()))]);
+                let takes = match kit {
+                    Kit::Sculpt => "sculpt_brush",
+                    Kit::Paint => "paint_brush",
+                };
+                self.does(takes, [("name", Value::Text(name.clone()))]);
             }
             FoundKind::Preference(p) => self.page_for(ui, &p.setting.name),
             FoundKind::Object(object) => {

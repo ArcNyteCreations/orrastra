@@ -67,6 +67,7 @@ public struct Hardware : IWalk
             while (query.Proceed())
             {
                 uint own_number = query.CandidateInstanceID(), thing = page << IN_PAGE | own_number;
+                if (!is_there(s, thing, a.time)) continue;
                 if (boxes++ >= BOXES_MOST || spent() - before >= SOLIDS_MOST)
                 {
                     query.Abort();

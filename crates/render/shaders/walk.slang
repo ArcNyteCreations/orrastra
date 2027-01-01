@@ -46,6 +46,7 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
         bool outside = enter > leave + 1.0e-6 * abs(leave);
         if (THERE_ARE_PROBES && a.only != 0 && node.thing != NONE && object_of(s, thing) + 1 != a.only) outside = true;
         if (!outside && node.thing == NONE) { stand.at++; continue; }
+        if (!outside && !is_there(s, thing, a.time)) outside = true;
         if (!outside && is_plain(p.things[node.thing].form.kind))
         {
             // where it stands in there is a number of a box, kept as the bits of a plain number above 0

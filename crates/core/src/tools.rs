@@ -10,6 +10,8 @@ pub const SHAPE: &str = "shape";
 pub const CURSOR: &str = "cursor";
 /// The tool that shapes with brushes.
 pub const SCULPT: &str = "sculpt";
+/// And the one that paints with them.
+pub const PAINT: &str = "paint";
 /// The tool that puts rulers into the scene.
 pub const MEASURE: &str = "measure";
 

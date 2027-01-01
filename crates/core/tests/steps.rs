@@ -264,3 +264,155 @@ fn every_step_of_old_scenes_is_in_the_list() {
         assert!(met > 100, "{name}: only {met} steps");
     }
 }
+
+/// Any node of a graph can become an object. One at the old app's Effect Output shows what came into that.
+#[test]
+fn a_node_becomes_an_object() {
+    let mut edit = scene();
+    let end = orrastra_scene::Node::new("effect_output", Default::default(), [0.0; 2]);
+    edit.state.scene.set_node("end", end);
+    let wire = orrastra_scene::Wire::new("ball", "field", "end", "geometry");
+    edit.state.scene.add_wire(wire);
+    go(
+        &mut edit,
+        "object_from_nodes",
+        args([("nodes", Value::List(["round".into(), "end".into()].into()))]),
+    );
+    let made: Vec<_> = edit
+        .state
+        .picked
+        .iter()
+        .map(|id| {
+            let object = edit.state.scene.objects().get(id).unwrap();
+            (object.label().unwrap().to_string(), object.node().unwrap().to_string())
+        })
+        .collect();
+    let pair = |label: &str, node: &str| (label.to_string(), node.to_string());
+    assert_eq!(made, [pair("round", "round"), pair("ball", "ball")]);
+}
+
+/// A hole drawn on the floor of a pocket says that it is lost when the pocket goes, and hangs on another face when told.
+#[test]
+fn a_step_that_lost_its_face_says_so_and_is_attached_again() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_object", args([("type", "field_box".into())]));
+    let object = edit.state.active.clone().unwrap();
+    // the box is 1 m, and stands on the ground
+    let face = |step: &str, side: &str, z: f64| {
+        let text = format!(
+            r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{step}", "face": "{side}"}}],
+            "rest": [0, 0, {z}], "at": [0, 0, {z}], "out": [0, 0, 1]}}]"#
+        );
+        Value::read(&text).unwrap()
+    };
+    let cut = |edit: &mut Edit, z: f64, size: f64, on: Value| {
+        let all = [
+            ("location", [0.0, 0.0, z].into()),
+            ("size", [size, size].into()),
+            ("depth", 0.2.into()),
+            ("on", on),
+        ];
+        go(edit, "draw_cut", args(all));
+        edit.state.nodes.last().unwrap().clone()
+    };
+    let solid = edit.object(&object).unwrap().node().unwrap().clone();
+    let pocket = cut(&mut edit, 1.0, 0.6, face(&solid, "+z", 0.5));
+    let hole = cut(&mut edit, 0.8, 0.2, face(&pocket, "-z", -0.2));
+    let lost = |edit: &Edit, step: &Name| {
+        let time = orrastra_nodes::Time::first(&edit.state.scene);
+        !orrastra_core::lost_parts(&edit.state.scene, step, time).is_empty()
+    };
+    assert!(!lost(&edit, &pocket) && !lost(&edit, &hole));
+
+    go(
+        &mut edit,
+        "delete_steps",
+        args([("nodes", Value::Text(pocket.clone()))]),
+    );
+    assert!(lost(&edit, &hole));
+    let why = refused(
+        &edit,
+        "attach_step",
+        args([("node", Value::Text(hole.clone())), ("on", face(&pocket, "-z", -0.2))]),
+    );
+    assert!(why.contains("Pick a face that is there"), "{why}");
+    let to = args([("node", Value::Text(hole.clone())), ("on", face(&solid, "+z", 0.5))]);
+    go(&mut edit, "attach_step", to);
+    assert!(!lost(&edit, &hole));
+    // up to the face it was given to, where it was across it
+    assert_eq!(setting(&edit, &hole, "center"), Value::from([0.0, 0.0, 0.5]));
+
+    // a hole from below that only lost what it goes up to stays where it is, and goes up to what is picked
+    let pocket = cut(&mut edit, 1.0, 0.6, face(&solid, "+z", 0.5));
+    let below = [
+        ("location", [0.0, 0.0, 0.0].into()),
+        ("rotation", [180.0, 0.0, 0.0].into()),
+        ("size", [0.1, 0.1].into()),
+        ("until", "face".into()),
+        ("up_to", face(&pocket, "-z", -0.2)),
+    ];
+    go(&mut edit, "draw_cut", args(below));
+    let below = edit.state.nodes.last().unwrap().clone();
+    assert!(!lost(&edit, &below));
+    go(&mut edit, "delete_steps", args([("nodes", Value::Text(pocket))]));
+    assert!(lost(&edit, &below));
+    let was = setting(&edit, &below, "center");
+    let to = args([("node", Value::Text(below.clone())), ("on", face(&solid, "+z", 0.5))]);
+    go(&mut edit, "attach_step", to);
+    assert!(!lost(&edit, &below));
+    assert_eq!(setting(&edit, &below, "center"), was);
+}
+
+/// What is still there is never called lost: a hole, a bevel and an extrude after the box they are on is made larger.
+#[test]
+fn a_face_that_is_still_there_is_not_lost() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_object", args([("type", "field_box".into())]));
+    let object = edit.state.active.clone().unwrap();
+    let solid = edit.object(&object).unwrap().node().unwrap().clone();
+    let part = |kind: &str, sides: &[&str], rest: [f64; 3]| {
+        let of: Vec<String> = sides
+            .iter()
+            .map(|s| format!(r#"{{"shape": "{solid}", "face": "{s}"}}"#))
+            .collect();
+        let text = format!(
+            r#"[{{"object": "{object}", "kind": "{kind}", "of": [{}], "rest": {rest:?}, "at": {rest:?}}}]"#,
+            of.join(",")
+        );
+        Value::read(&text).unwrap()
+    };
+    let mut made: Vec<Name> = vec![];
+    let hole = [
+        ("location", [0.2, 0.2, 1.0].into()),
+        ("size", [0.1, 0.1].into()),
+        ("on", part("face", &["+z"], [0.2, 0.2, 0.5])),
+    ];
+    for (id, all) in [
+        ("draw_cut", args(hole)),
+        (
+            "bevel",
+            args([("parts", part("edge", &["+x", "-y"], [0.5, -0.5, 0.0]))]),
+        ),
+        (
+            "extrude",
+            args([
+                ("parts", part("face", &["-x"], [-0.5, 0.0, 0.0])),
+                ("distance", 0.2.into()),
+            ]),
+        ),
+    ] {
+        go(&mut edit, id, all);
+        made.push(edit.state.nodes.last().unwrap().clone());
+    }
+    let resize = [
+        ("node", Value::Text(solid.clone())),
+        ("param", "size".into()),
+        ("value", [1.5, 1.5, 1.5].into()),
+    ];
+    go(&mut edit, "set_node_param", args(resize));
+    let time = orrastra_nodes::Time::first(&edit.state.scene);
+    for step in made {
+        let gone = orrastra_core::lost_parts(&edit.state.scene, &step, time);
+        assert!(gone.is_empty(), "{}: {gone:?}", edit.state.scene.title(&step));
+    }
+}

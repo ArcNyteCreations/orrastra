@@ -6,8 +6,9 @@ use std::sync::Arc;
 use crate::bevel::{self, Bevel, Row};
 use crate::cage::Cage;
 use crate::nurbs::Smooth;
-use crate::shape::{Bend, Contour, Ends, Pattern, Pulled};
-use crate::solid::{both, drawn, regular};
+use crate::outline::{self, LinePoint, after, before, drawn, from_side};
+use crate::shape::{Bend, Contour, Ends, Lean, Pattern, Pulled};
+use crate::solid::{both, regular};
 use crate::sweep::Swept;
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
@@ -24,7 +25,7 @@ pub(crate) enum Leaf {
     /// Ring and tube.
     Torus([f64; 2]),
     HalfSpace(P3, f64),
-    Revolved(Vec<[f64; 2]>),
+    Revolved(Vec<LinePoint>),
     Sweep(Swept),
     Surface(Smooth),
     Cage(Arc<Cage>),
@@ -65,6 +66,7 @@ pub(crate) struct Outlined {
     pub corner: Bend,
     pub low: Bend,
     pub high: Bend,
+    pub lean: Lean,
     pub ends: Ends,
     pub wall: f64,
     names: Vec<Arc<str>>,
@@ -80,7 +82,7 @@ pub(crate) enum Outline {
     Box,
     Circle,
     Sides(u32),
-    Drawn(Vec<[f64; 2]>),
+    Drawn(Vec<LinePoint>),
 }
 
 /// The piece along an edge.
@@ -127,13 +129,17 @@ impl Leaf {
             corner: p.corner,
             low: p.low,
             high: p.high,
+            lean: match p.ends {
+                Ends::Block => Lean::default(),
+                _ => p.lean,
+            },
             ends: p.ends,
             wall: p.wall,
             names: p.names.clone(),
             points: p.points.clone(),
             along: p.along,
             round: match &p.outline {
-                Contour::Drawn(points) => area(points).signum(),
+                Contour::Drawn(points) => outline::area(points).signum(),
                 _ => 1.0,
             },
         })
@@ -184,10 +190,10 @@ impl Leaf {
         }
         let mut all = match self {
             Leaf::Cage(cage) => return cage.sides(p, d),
-            Leaf::Pulled(o) => o.sides([p[0], p[1]], d),
+            Leaf::Pulled(o) => o.sides(p, d),
             Leaf::Cone(_) => vec![LOW, HIGH, WALL],
             Leaf::Revolved(points) => (0..points.len() as u32)
-                .filter(|i| off([p[0].hypot(p[1]), p[2]], points, *i as usize) <= d)
+                .filter(|i| from_side([p[0].hypot(p[1]), p[2]], points, *i as usize)[0] <= d)
                 .map(|i| WALL + i)
                 .collect(),
             _ => vec![WALL],
@@ -209,7 +215,7 @@ impl Leaf {
             }
             Leaf::Revolved(points) => {
                 let i = (side - WALL) as usize;
-                line([out, p[2]], points[i], points[(i + 1) % points.len()]) * area(points).signum()
+                from_side([out, p[2]], points, i)[1] * outline::area(points).signum()
             }
             _ => self.value(p),
         }
@@ -294,6 +300,27 @@ impl Leaf {
         matches!(self, Leaf::Cage(cage) if cage.beside(a, b) && cage.side_name(a) == cage.side_name(b))
     }
 
+    /// Where two walls of a drawn outline go on smoothly from one to the other at this height, and which way the line goes there.
+    pub fn joint(&self, a: u32, b: u32, z: f64) -> Option<[[f64; 2]; 2]> {
+        let (Leaf::Pulled(o), true) = (self, a.min(b) >= WALL && a % 2 == b % 2) else {
+            return None;
+        };
+        let Outline::Drawn(points) = &o.outline else {
+            return None;
+        };
+        let [i, k] = [a, b].map(|side| ((side - WALL) / 2) as usize);
+        let at = match () {
+            _ if outline::after(points, i) == k => k,
+            _ if outline::after(points, k) == i => i,
+            _ => return None,
+        };
+        (!is_sharp(points, at)).then(|| {
+            let ([x, y, _], [u, v]) = (points[at], outline::ways(points, at)[1]);
+            let out = o.lean.grows(z) * o.round;
+            [[x + out * v, y - out * u], [u, v]]
+        })
+    }
+
     /// Whether two sides of it can meet at an edge. A few that can't may be said to.
     pub fn touch(&self, a: u32, b: u32) -> bool {
         if let Leaf::Cage(cage) = self {
@@ -303,13 +330,20 @@ impl Leaf {
             return a != b;
         };
         let (i, k, n) = ((a - WALL) / 2, (b - WALL) / 2, o.around());
-        let next = (i + 1) % n == k || (k + 1) % n == i;
+        let next = match &o.outline {
+            Outline::Drawn(points) => {
+                let is_corner =
+                    |a: u32, b: u32| after(points, a as usize) == b as usize && is_sharp(points, b as usize);
+                is_corner(i, k) || is_corner(k, i)
+            }
+            _ => (i + 1) % n == k || (k + 1) % n == i,
+        };
         (a + b).is_multiple_of(2) && (next || matches!(o.outline, Outline::Box))
     }
 
     pub fn is_flat(&self, side: u32) -> bool {
         match self {
-            Leaf::Pulled(o) => side < WALL || !matches!(o.outline, Outline::Circle),
+            Leaf::Pulled(o) => side < WALL || o.round_wall(side).is_none(),
             Leaf::HalfSpace(..) | Leaf::Cage(_) => true,
             Leaf::Cone(_) => side < WALL,
             _ => false,
@@ -319,10 +353,16 @@ impl Leaf {
     /// Of the round wall of a cylinder.
     pub fn radius(&self, side: u32) -> Option<f64> {
         match self {
-            Leaf::Pulled(o) if side >= WALL && matches!(o.outline, Outline::Circle) => {
-                Some(o.half[0] - if (side - WALL) % 2 == 1 { o.wall } else { 0.0 })
-            }
+            Leaf::Pulled(o) if side >= WALL && o.lean.rate == 0.0 => Some(o.round_wall(side)?.1),
             _ => None,
+        }
+    }
+
+    /// Where in its own X and Y the middle line of a round wall is.
+    pub fn middle_line(&self, side: u32) -> [f64; 2] {
+        match self {
+            Leaf::Pulled(o) if side >= WALL => o.round_wall(side).map_or([0.0; 2], |(at, _)| at),
+            _ => [0.0; 2],
         }
     }
 
@@ -337,23 +377,37 @@ impl Leaf {
     /// What a round wall goes round, from end to end, and the straight line on the wall through a place on it, where it has one.
     pub fn axis(&self, side: u32, p: P3) -> Option<([P3; 2], Option<[P3; 2]>)> {
         let radii = match self {
-            Leaf::Pulled(o) if side >= WALL && matches!(o.outline, Outline::Circle) => Some([1.0, 1.0]),
+            Leaf::Pulled(o) if side >= WALL && o.round_wall(side).is_some() => {
+                let (_, r) = o.round_wall(side)?;
+                Some([-o.tall, o.tall].map(|z| r + o.faces(side) * o.lean.grows(z)))
+            }
             Leaf::Cone([low, high, _]) if side >= WALL => Some([*low, *high]),
             Leaf::Revolved(_) | Leaf::Torus(_) => None,
             _ => return None,
         };
-        let [[.., low], [.., high]] = self.bounds()[0];
+        let ([[.., low], [.., high]], [x, y]) = (self.bounds()[0], self.middle_line(side));
         let line = radii.map(|r| {
             let here = r[0] + (r[1] - r[0]) * (p[2] - low) / (high - low);
-            [(r[0], low), (r[1], high)].map(|(r, z)| [p[0] * r / here, p[1] * r / here, z])
+            [(r[0], low), (r[1], high)].map(|(r, z)| [x + (p[0] - x) * r / here, y + (p[1] - y) * r / here, z])
         });
-        Some(([[0.0, 0.0, low], [0.0, 0.0, high]], line))
+        Some(([[x, y, low], [x, y, high]], line))
     }
 
     /// The middle of a flat side.
     pub fn middle(&self, side: u32) -> Option<P3> {
         let end = |tall: f64| [0.0, 0.0, if side == HIGH { tall } else { -tall }];
         match self {
+            Leaf::Pulled(o) if side >= WALL && o.lean.rate != 0.0 => {
+                let p = o.middle(side)?;
+                // its side is flat, so this says exactly how far it is from it, and which way
+                let ahead = [0, 1].map(|k| {
+                    let (mut a, mut b) = (p, p);
+                    (a[k], b[k]) = (p[k] - o.tall, p[k] + o.tall);
+                    0.5 * (o.side(side, b) - o.side(side, a)) / o.tall
+                });
+                let by = o.side(side, p) / (ahead[0] * ahead[0] + ahead[1] * ahead[1]);
+                Some([p[0] - by * ahead[0], p[1] - by * ahead[1], p[2]])
+            }
             Leaf::Pulled(o) => o.middle(side),
             Leaf::Cage(cage) => cage.middle(side),
             Leaf::Cone([.., tall]) if side < WALL => Some(end(*tall)),
@@ -367,8 +421,8 @@ impl Leaf {
             Leaf::Pulled(p) => {
                 let flat = [p.corner, p.low, p.high].iter().any(|b| b.flat && b.size > 0.0);
                 // inside of a drawn line, a corner of the box is farther from it than its sides are
-                if flat || p.corner.size < 0.0 || p.ends == Ends::Cut {
-                    1.0 / 3f64.sqrt()
+                if flat || p.corner.size < 0.0 || p.ends == Ends::Cut || !p.lean.is_upright() {
+                    p.lean.grows_outside()
                 } else {
                     1.0
                 }
@@ -384,6 +438,8 @@ impl Leaf {
             Leaf::Lattice(Pattern::SchwarzP, ..) => 3f64.sqrt() / 1.6,
             Leaf::Edge(..) | Leaf::Rim { .. } => std::f64::consts::SQRT_2,
             Leaf::Bevel(bevel) => bevel.of.slope(),
+            // round an edge that isn't square
+            Leaf::Pulled(p) => p.lean.slope(),
             _ => 1.0,
         }
     }
@@ -392,32 +448,7 @@ impl Leaf {
     pub fn bounds(&self) -> [[P3; 2]; 2] {
         let even = |h: P3| [h.map(|x| -x), h];
         let one = match self {
-            Leaf::Pulled(p) => {
-                let around = |points: &mut dyn Iterator<Item = [f64; 2]>, more: f64| {
-                    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-                    for q in points {
-                        low = [0, 1].map(|k| low[k].min(q[k]));
-                        high = [0, 1].map(|k| high[k].max(q[k]));
-                    }
-                    [
-                        [low[0] - more, low[1] - more, -p.tall],
-                        [high[0] + more, high[1] + more, p.tall],
-                    ]
-                };
-                match &p.outline {
-                    Outline::Box => even([p.half[0], p.half[1], p.tall]),
-                    Outline::Circle => even([p.half[0], p.half[0], p.tall]),
-                    Outline::Sides(n) => {
-                        let mut points = (0..*n).map(|i| {
-                            let turn = std::f64::consts::PI * (2.0 * f64::from(i) / f64::from(*n) + 0.5);
-                            let (sin, cos) = libm::sincos(turn);
-                            [p.half[0] * cos, p.half[0] * sin]
-                        });
-                        around(&mut points, 0.0)
-                    }
-                    Outline::Drawn(points) => around(&mut points.iter().copied(), p.corner.size),
-                }
-            }
+            Leaf::Pulled(p) => p.bounds(),
             Leaf::Cone([a, b, h]) => even([a.max(*b), a.max(*b), *h]),
             Leaf::Torus([ring, tube]) => even([ring + tube, ring + tube, *tube]),
             Leaf::HalfSpace(n, offset) => {
@@ -561,27 +592,16 @@ fn far_end(side: u32, p: P3, tall: f64) -> f64 {
     (if side == HIGH { p[2] } else { -p[2] }) - tall
 }
 
-/// Twice what an outline covers, below 0 when it goes round to the right.
-pub(crate) fn area(points: &[[f64; 2]]) -> f64 {
-    let next = points.iter().cycle().skip(1);
-    points.iter().zip(next).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum()
-}
-
-/// How far a point is to the right of the line from `a` to `b`.
-fn line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let to = [b[0] - a[0], b[1] - a[1]];
-    ((p[0] - a[0]) * to[1] - (p[1] - a[1]) * to[0]) / to[0].hypot(to[1]).max(1e-300)
-}
-
-/// How far a point is from one side of an outline.
-fn off(p: [f64; 2], points: &[[f64; 2]], i: usize) -> f64 {
-    drawn(p, [points[i], points[(i + 1) % points.len()]].into_iter()).abs()
+/// Whether an outline turns at a point, or goes on as it came.
+fn is_sharp(points: &[LinePoint], at: usize) -> bool {
+    let [a, b] = outline::ways(points, at);
+    (a[0] * b[1] - a[1] * b[0]).abs() > 1e-4 || a[0] * b[0] + a[1] * b[1] < 0.0
 }
 
 /// The number of the side of an outline that is nearest.
-fn nearest(p: [f64; 2], points: &[[f64; 2]]) -> usize {
+fn nearest(p: [f64; 2], points: &[LinePoint]) -> usize {
     (0..points.len())
-        .min_by(|a, b| off(p, points, *a).total_cmp(&off(p, points, *b)))
+        .min_by(|a, b| from_side(p, points, *a)[0].total_cmp(&from_side(p, points, *b)[0]))
         .unwrap_or_default()
 }
 
@@ -595,6 +615,117 @@ impl Outlined {
             Outline::Circle => 1,
             Outline::Sides(n) => (*n).max(3),
             Outline::Drawn(points) => points.len() as u32,
+        }
+    }
+
+    /// How much farther a corner goes when the sides move out by 1.
+    fn corners(&self) -> f64 {
+        match &self.outline {
+            Outline::Sides(n) => 1.0 / libm::cos(std::f64::consts::PI / f64::from((*n).max(3))),
+            _ => 1.0,
+        }
+    }
+
+    /// The box around the outline as it is drawn.
+    fn around_line(&self) -> [[f64; 2]; 2] {
+        let [x, y] = self.half;
+        let more = match &self.outline {
+            Outline::Drawn(_) => self.corner.size,
+            _ => 0.0,
+        };
+        let points: Vec<[f64; 2]> = match &self.outline {
+            Outline::Box => return [[-x, -y], [x, y]],
+            Outline::Circle => return [[-x; 2], [x; 2]],
+            Outline::Sides(n) => (0..*n)
+                .map(|i| {
+                    let turn = std::f64::consts::PI * (2.0 * f64::from(i) / f64::from(*n) + 0.5);
+                    let (sin, cos) = libm::sincos(turn);
+                    [x * cos, x * sin]
+                })
+                .collect(),
+            Outline::Drawn(points) => outline::bounds(points).into(),
+        };
+        let end = |k: usize, f: fn(f64, f64) -> f64, none: f64| points.iter().map(|p| p[k]).fold(none, f);
+        [
+            [0, 1].map(|k| end(k, f64::min, f64::INFINITY) - more),
+            [0, 1].map(|k| end(k, f64::max, f64::NEG_INFINITY) + more),
+        ]
+    }
+
+    /// The highest that an end goes over the outline, when it goes up by so much along X and Y.
+    fn highest([u, v]: [f64; 2], [low, high]: [[f64; 2]; 2]) -> f64 {
+        (u * low[0]).max(u * high[0]) + (v * low[1]).max(v * high[1])
+    }
+
+    /// How far out its sides go at most, from where they are drawn.
+    pub fn most_grown(&self) -> f64 {
+        let Lean { rate, level, ends } = self.lean;
+        // at the end where it is the widest. That may slope, so it goes up as the sides go out
+        let ([u, v], level) = match rate > 0.0 {
+            true => (ends[1], level),
+            false => (ends[0].map(|x| -x), -level),
+        };
+        let by = (u.abs() + v.abs()) * self.corners() * rate.abs();
+        let top = (self.tall + Self::highest([u, v], self.around_line()) - by * level) / (1.0 - by).max(0.01);
+        (rate.abs() * (top - level)).max(0.0)
+    }
+
+    /// How far its sides move at most, out or in, from where they are drawn. In, no farther than to its middle.
+    pub fn most_moved(&self) -> f64 {
+        let Lean { rate, level, ends } = self.lean;
+        if rate == 0.0 {
+            return 0.0;
+        }
+        // at the other end, where it is the narrowest
+        let ([u, v], level) = match rate > 0.0 {
+            true => (ends[0].map(|x| -x), -level),
+            false => (ends[1], level),
+        };
+        let line = self.around_line();
+        let sinks = rate.abs() * (self.tall + Self::highest([u, v], line) - level);
+        let [low, high] = line;
+        let half = 0.5 * (high[0] - low[0]).min(high[1] - low[1]);
+        self.most_grown().max(sinks.min(half))
+    }
+
+    fn bounds(&self) -> [P3; 2] {
+        let more = self.most_grown() * self.corners();
+        let [low, high] = self.around_line();
+        let (low, high) = (low.map(|x| x - more), high.map(|x| x + more));
+        let [down, up] = self.lean.ends;
+        [
+            [
+                low[0],
+                low[1],
+                -self.tall - Self::highest(down.map(|x| -x), [low, high]),
+            ],
+            [high[0], high[1], self.tall + Self::highest(up, [low, high])],
+        ]
+    }
+
+    /// 1 for a round wall with its middle line inside of it, -1 for one that is seen from there.
+    fn faces(&self, side: u32) -> f64 {
+        let inner = if (side - WALL) % 2 == 1 { -1.0 } else { 1.0 };
+        match &self.outline {
+            Outline::Drawn(points) => {
+                let (_, bend) = outline::side(points, (side - WALL) as usize / 2);
+                inner * bend.signum() * self.round
+            }
+            _ => inner,
+        }
+    }
+
+    /// Of a wall that is part of a cylinder: where its middle line is, and its radius.
+    fn round_wall(&self, side: u32) -> Option<([f64; 2], f64)> {
+        let inner = if (side - WALL) % 2 == 1 { self.wall } else { 0.0 };
+        match &self.outline {
+            Outline::Circle => Some(([0.0; 2], self.half[0] - inner)),
+            Outline::Drawn(points) => {
+                let (ends, bend) = outline::side(points, (side - WALL) as usize / 2);
+                let (middle, r) = outline::circle(ends, bend)?;
+                Some((middle, r + bend.signum() * self.round * (self.corner.size - inner)))
+            }
+            _ => None,
         }
     }
 
@@ -620,17 +751,20 @@ impl Outlined {
                 (far, nearest([x, y], points) as u32)
             }
         };
+        let beside = beside - self.lean.grows(z);
         let is_inner = self.wall > 0.0 && beside < -0.5 * self.wall;
         let beside = if is_inner { -beside - self.wall } else { beside };
-        match z.abs() - self.tall > beside {
-            true => end(z),
+        let [low, high] = self.lean.past_ends([x, y, z], self.tall);
+        match low.max(high) > beside * self.lean.nearer() {
+            true => u32::from(high > low),
             false => WALL + 2 * i + u32::from(is_inner),
         }
     }
 
-    fn sides(&self, p: [f64; 2], d: f64) -> Vec<u32> {
+    fn sides(&self, [x, y, z]: P3, d: f64) -> Vec<u32> {
+        let far = d / self.lean.nearer() + self.lean.grows(z).abs() + self.wall + self.corner.size.abs();
         let near = |i: &u32| match &self.outline {
-            Outline::Drawn(points) => off(p, points, *i as usize) <= d + self.wall + self.corner.size.abs(),
+            Outline::Drawn(points) => from_side([x, y], points, *i as usize)[0] <= far,
             _ => true,
         };
         let around = (0..self.around()).filter(near).flat_map(|i| {
@@ -642,9 +776,9 @@ impl Outlined {
 
     fn side(&self, side: u32, p: P3) -> f64 {
         if side < WALL {
-            return far_end(side, p, self.tall);
+            return self.lean.past_ends(p, self.tall)[side as usize];
         }
-        let (i, [x, y, _]) = ((side - WALL) / 2, p);
+        let (i, [x, y, z]) = ((side - WALL) / 2, p);
         let far = match &self.outline {
             Outline::Box => [x - self.half[0], -x - self.half[0], y - self.half[1], -y - self.half[1]][i as usize],
             Outline::Circle => x.hypot(y) - self.half[0],
@@ -653,12 +787,11 @@ impl Outlined {
                 let (sin, cos) = libm::sincos(slice * f64::from(2 * i + 1));
                 x * sin + y * cos - self.half[0] * libm::cos(slice)
             }
-            Outline::Drawn(points) => {
-                let (a, b) = (points[i as usize], points[(i as usize + 1) % points.len()]);
-                line([x, y], a, b) * self.round - self.corner.size
-            }
+            Outline::Drawn(points) => from_side([x, y], points, i as usize)[1] * self.round - self.corner.size,
         };
-        if (side - WALL) % 2 == 1 { -far - self.wall } else { far }
+        let far = far - self.lean.grows(z);
+        let far = if (side - WALL) % 2 == 1 { -far - self.wall } else { far };
+        far * self.lean.nearer()
     }
 
     /// The middle of a side. Of an end, the middle of the box around the outline.
@@ -676,12 +809,19 @@ impl Outlined {
                     [self.half[0] * sin, self.half[0] * cos]
                 })
                 .collect(),
-            Outline::Drawn(points) => points.clone(),
+            Outline::Drawn(points) if side < WALL => outline::bounds(points).into(),
+            Outline::Drawn(points) => {
+                let (ends, bend) = outline::side(points, (side - WALL) as usize / 2);
+                let [[x, y], _] = outline::along(ends, bend, 0.5);
+                return (bend == 0.0).then_some([x, y, 0.0]);
+            }
         };
         if side < WALL {
             let end = |k: usize, f: fn(f64, f64) -> f64| corners.iter().map(|c| c[k]).reduce(f).unwrap_or(0.0);
             let [x, y] = [0, 1].map(|k| 0.5 * (end(k, f64::min) + end(k, f64::max)));
-            return Some([x, y, if side == HIGH { self.tall } else { -self.tall }]);
+            let [u, v] = self.lean.ends[side as usize];
+            let up = if side == HIGH { self.tall } else { -self.tall };
+            return Some([x, y, up + u * x + v * y]);
         }
         let i = ((side - WALL) / 2) as usize;
         if matches!(self.outline, Outline::Box) {
@@ -718,18 +858,18 @@ impl Outlined {
         if a.min(b) < WALL || (a + b) % 2 == 1 {
             return None;
         }
-        let (i, k, n) = ((a - WALL) / 2, (b - WALL) / 2, points.len() as u32);
+        let (i, k) = ((a - WALL) as usize / 2, (b - WALL) as usize / 2);
         let at = match () {
-            () if (i + 1) % n == k => k,
-            () if (k + 1) % n == i => i,
+            () if after(points, i) == k => k,
+            () if after(points, k) == i => i,
             () => return None,
         };
-        if self.points.get(at as usize).is_some_and(|id| is_way(id)) {
+        if self.points.get(at).is_some_and(|id| is_way(id)) {
             return None;
         }
         let name = self
             .points
-            .get(at as usize)
+            .get(at)
             .map_or_else(|| format!("p{at}"), |id| format!("p{id}"));
         Some(if (a - WALL) % 2 == 1 { name + INSIDE } else { name })
     }
@@ -740,11 +880,15 @@ impl Outlined {
             Some(_) => return vec![],
             None => (name, 0),
         };
-        if let (Outline::Drawn(_), Some(id)) = (&self.outline, plain.strip_prefix('p')) {
+        if let (Outline::Drawn(points), Some(id)) = (&self.outline, plain.strip_prefix('p')) {
             let n = self.around();
             let at = self.points.iter().position(|p| **p == *id).map(|i| i as u32);
             let at = at.or_else(|| id.parse().ok().filter(|i| self.points.is_empty() && *i < n));
-            return at.map_or(vec![], |i| [(i + n - 1) % n, i].map(|i| WALL + 2 * i + inner).into());
+            return at.map_or(vec![], |i| {
+                [before(points, i as usize) as u32, i]
+                    .map(|i| WALL + 2 * i + inner)
+                    .into()
+            });
         }
         let around = (0..self.around()).map(|i| WALL + 2 * i + inner);
         let ends = [LOW, HIGH].into_iter().filter(|_| inner == 0);
@@ -755,7 +899,8 @@ impl Outlined {
     }
 
     fn value(&self, [x, y, z]: P3) -> f64 {
-        let sides = [x.abs() - self.half[0], y.abs() - self.half[1]];
+        let grown = self.lean.grows(z);
+        let sides = [x.abs() - self.half[0] - grown, y.abs() - self.half[1] - grown];
         if self.ends == Ends::Block {
             let flat = Bend {
                 flat: true,
@@ -771,14 +916,15 @@ impl Outlined {
         }
         let mut side = match &self.outline {
             Outline::Box => self.corner.both(sides[0], sides[1]),
-            Outline::Circle => (x * x + y * y).sqrt() - self.half[0],
-            Outline::Sides(n) => regular(x, y, (*n).max(3), self.half[0], self.corner.size),
-            Outline::Drawn(points) => drawn([x, y], points.iter().copied()) - self.corner.size,
+            Outline::Circle => (x * x + y * y).sqrt() - self.half[0] - grown,
+            Outline::Sides(n) => regular(x, y, (*n).max(3), self.half[0], self.corner.size) - grown,
+            Outline::Drawn(points) => drawn([x, y], points.iter().copied()) - self.corner.size - grown,
         };
         if self.wall > 0.0 {
             side = side.max(-side - self.wall);
         }
-        let (low, high) = (-self.tall - z, z - self.tall);
+        side *= self.lean.nearer();
+        let [low, high] = self.lean.past_ends([x, y, z], self.tall);
         match self.ends {
             Ends::Cut => self.high.cut(self.low.cut(side, low), high),
             _ => self.high.both(self.low.both(side, low), high),

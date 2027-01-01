@@ -77,7 +77,12 @@ pub(crate) fn said(geometry: &Geometry) -> Result<Vec<Arc<str>>> {
 }
 
 fn says(geometry: &Geometry) -> Option<&Kept> {
-    geometry.faces.get(MATERIAL).filter(|c| c.kind == ColumnKind::Text)
+    // dots have no faces: all of them are of one
+    let rows = match geometry.faces.many() {
+        0 => &geometry.whole,
+        _ => &geometry.faces,
+    };
+    rows.get(MATERIAL).filter(|c| c.kind == ColumnKind::Text)
 }
 
 /// What is of one material: what its faces say, unless all is of this one, and the columns that material reads.

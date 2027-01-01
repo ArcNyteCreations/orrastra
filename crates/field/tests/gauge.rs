@@ -6,8 +6,8 @@ mod dice;
 use std::sync::Arc;
 
 use orrastra_field::{
-    Change, Contour, Deform, Gauge, Operation, Profile, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep,
-    Tile, Tiles, Within, add, scale, sub, unit,
+    Bend, Change, Contour, Deform, Gauge, Operation, Profile, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stop,
+    Sweep, Tile, Tiles, Within, add, outline, scale, sub, unit,
 };
 
 use dice::{Dice, block, shape};
@@ -351,6 +351,69 @@ fn a_bevel_is_as_steep_as_it_says() {
         }
     }
     assert!(seen.iter().all(|n| *n > 100), "{seen:?}");
+}
+
+/// Sides and ends that lean: what is inside follows from the outline at each height, and a distance is never too long.
+#[test]
+fn what_leans_is_where_it_should_be() {
+    for i in 0..600 {
+        let mut dice = Dice(7_000_000 + i);
+        let sharp = dice.leaning();
+        let line = match &sharp.outline {
+            Contour::Drawn(line) => line.clone(),
+            Contour::Box => {
+                let [a, b] = sharp.half;
+                outline::straight_line([[-a, -b], [a, -b], [a, b], [-a, b]])
+            }
+            _ => vec![],
+        };
+        let there = Spot::new(sharp.at, sharp.degrees, 1.0);
+        let gauge = Gauge::new(&shape(ShapeKind::Pulled(sharp.clone())));
+        let mut probe = gauge.probe();
+        for _ in 0..if line.is_empty() { 0 } else { 200 } {
+            let [x, y, z] = dice.place(1.2);
+            let grown = sharp.lean.rate * (z - sharp.lean.level);
+            let [low, high] = sharp.lean.ends.map(|[u, v]| u * x + v * y);
+            // a box keeps its corners where it grows, a drawn one gets round around them
+            let beside = match &sharp.outline {
+                Contour::Box => (x.abs() - sharp.half[0]).max(y.abs() - sharp.half[1]) - grown,
+                _ => {
+                    let sides = (0..line.len()).map(|i| outline::from_side([x, y], &line, i)[0]);
+                    let far = sides.fold(f64::MAX, f64::min);
+                    (if outline::is_inside(&line, [x, y]) { -far } else { far }) - grown
+                }
+            };
+            let past = beside.max(low - sharp.tall - z).max(z - sharp.tall - high);
+            if past.abs() > 1e-9 {
+                let v = probe.value(there.outside([x, y, z]));
+                assert_eq!(v < 0.0, past < 0.0, "{v} at {:?} of {sharp:?}", [x, y, z]);
+            }
+        }
+        let bend = |size, flat| Bend { size, flat };
+        let round = Pulled {
+            corner: bend(0.03, i % 2 == 0),
+            low: bend(0.1, i % 3 == 0),
+            high: bend(0.1, i % 5 == 0),
+            wall: [0.0, 0.15][i as usize / 4 % 2],
+            ..sharp
+        };
+        let gauge = Gauge::new(&shape(ShapeKind::Pulled(round.clone())));
+        let (mut probe, [low, high]) = (gauge.probe(), gauge.whole());
+        for _ in 0..200 {
+            let p = dice.place(2.0);
+            let far = probe.distance(p);
+            let q = add(p, scale(unit(dice.place(1.0)), far.abs() * dice.roll(0.5, 0.999)));
+            assert!(
+                probe.value(q) * far.signum() > -1e-9,
+                "{p:?} is {far} away, but not {q:?} from {round:?}"
+            );
+            let is_in = (0..3).all(|k| low[k] - 1e-9 <= p[k] && p[k] <= high[k] + 1e-9);
+            assert!(
+                is_in || probe.value(p) > 0.0,
+                "{p:?} is not in {low:?} to {high:?} of {round:?}"
+            );
+        }
+    }
 }
 
 /// What a brush leaves: differences to the shape, whole distances, and anything between, in cells of unlike sizes. Rays, picks and

@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use orrastra_field::{
-    Bend, Contour, Ends, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, V3, cross, dot, scale, sub, unit,
+    Bend, Contour, Ends, Lean, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, V3, cross, dot, scale, sub,
+    unit,
 };
 
 use crate::View;
@@ -58,6 +59,7 @@ fn pulled(outline: Contour, [a, b, tall]: [f64; 3], corner: Bend) -> Arc<Shape> 
         low: Bend::default(),
         high: Bend::default(),
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],

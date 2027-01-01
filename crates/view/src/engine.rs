@@ -215,10 +215,20 @@ impl Parts {
     /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
     ///
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
-    pub fn subject(&self, scene: &Scene, results: &Results, bench: &Bench) -> Result<(Subject, Vec<String>)> {
-        let (old, none) = (Coats::default(), HashSet::new());
+    /// With `only`, the others are left out.
+    pub fn subject(
+        &self,
+        scene: &Scene,
+        results: &Results,
+        only: Option<&HashSet<Name>>,
+        bench: &Bench,
+    ) -> Result<(Subject, Vec<String>)> {
+        let old = Coats::default();
+        let others = self.all.iter().map(|part| &part.object);
+        let others = others.filter(|id| only.is_some_and(|only| !only.contains(*id)));
+        let hidden: HashSet<Name> = others.cloned().collect();
         let materials = Materials::new(Some(results), Coats::default(), &old);
-        let (subject, used, _) = self.gathered(scene, materials, &none, Gathered::default(), bench)?;
+        let (subject, used, _) = self.gathered(scene, materials, &hidden, Gathered::default(), bench)?;
         Ok((subject, used.wrong.into_iter().collect()))
     }
 
@@ -334,6 +344,7 @@ impl Parts {
             materials: std::mem::take(&mut materials.all),
             lamps: self.lamps(scene, hidden),
             sky: [0.25; 3],
+            ..Subject::default()
         };
         Ok((subject, materials, all.geometries))
     }
@@ -374,7 +385,8 @@ impl Parts {
         );
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
-        let nodes = feeds.chain(paint.map(|p| &**p));
+        let outputs = scene.output_shaders().map(|node| &**node);
+        let nodes = feeds.chain(outputs).chain(paint.map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {
@@ -386,7 +398,7 @@ impl Parts {
 }
 
 /// A light as the engine has it, from where it stands with axes of length 1.
-fn lamp(light: &Light, frame: &Matrix) -> Lamp {
+pub(crate) fn lamp(light: &Light, frame: &Matrix) -> Lamp {
     let axis = |i: usize| frame.turn.map(|row| row[i]);
     let (at, back, watts) = (frame.at, axis(2), light.watts());
     Lamp {
@@ -966,7 +978,7 @@ fn copies(levels: &Levels) -> Result<Vec<(usize, Matrix)>> {
 }
 
 /// From a form's own space to the world.
-fn rows(place: &Matrix, own: &Rows) -> Rows {
+pub(crate) fn rows(place: &Matrix, own: &Rows) -> Rows {
     std::array::from_fn(|r| {
         let on = |c: usize| (0..3).map(|k| place.turn[r][k] * own[k][c]).sum::<f64>();
         [on(0), on(1), on(2), on(3) + place.at[r]]

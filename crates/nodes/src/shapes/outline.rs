@@ -5,10 +5,14 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
+use orrastra_field::outline::{
+    self as line, LIFTED, LinePoint, NearSides, after, before, is_inside, is_lifted, moved, side, sides, straight_line,
+    ways,
+};
 use orrastra_field::{Bend, Contour, Ends, Pulled, ShapeKind, Spot};
 use orrastra_scene::Value;
 
-use super::{P3, ZERO, all, axis, list, made, middle, shape, straight};
+use super::{P3, ZERO, all, axis, made, middle, shape, straight};
 use crate::{Call, Data};
 
 type P2 = [f64; 2];
@@ -20,8 +24,8 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
     let [mut corner, mut cap, wall, turn] = ["corner", "cap", "wall", "turn"].map(|id| call.number(id));
     let (every, tall) = (call.number("corner_radius"), thick / 2.0);
     let (copies, mirror) = (call.word("copies") != "none", call.word("mirror") != "none");
-    let (mut names, mut ids) = (vec![], vec![]);
-    let points = match call.word("shape") {
+    let around = |points: Vec<P2>| Some(vec![Line::new(straight_line(points))]);
+    let lines = match call.word("shape") {
         "circle" => None,
         "ngon" => {
             let n = call.number("sides").max(3.0) as u32;
@@ -29,14 +33,10 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
                 let (sin, cos) = libm::sincos(2.0 * PI * f64::from(i) / f64::from(n) + FRAC_PI_2);
                 [0.5 * w * cos, 0.5 * w * sin]
             };
-            Some((0..n).map(at).collect::<Vec<P2>>())
+            around((0..n).map(at).collect())
         }
-        "lasso" => {
-            let points;
-            (points, names, ids) = drawn(call.word("points"))?;
-            Some(points)
-        }
-        _ => Some(vec![
+        "lasso" => Some(drawn(call.word("points"))?),
+        _ => around(vec![
             [-0.5 * w, -0.5 * h],
             [0.5 * w, -0.5 * h],
             [0.5 * w, 0.5 * h],
@@ -61,24 +61,27 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
         };
         return made(
             call,
-            here(match (call.word("shape"), points) {
+            here(match (call.word("shape"), lines) {
                 ("box", _) => straight(Contour::Box, half, tall, bend(half[0].min(half[1]).min(tall))),
                 (_, None) => straight(Contour::Circle, [half[0]; 2], tall, bend(half[0].min(tall))),
-                // what was a box is round at every edge, as the box was
-                (_, Some(points)) if every > 0.0 && names.iter().any(|n| n.starts_with(['+', '-'])) => {
-                    let size = every.min(tall).min(corner_limit(&points, true));
+                (_, Some(lines)) => {
+                    let Line { points, names, ids } = joined(lines);
+                    // what was a box is round at every edge, as the box was
+                    let was_box = names.iter().any(|n| n.starts_with(['+', '-']));
+                    let (points, edge, corner) = match was_box && every > 0.0 {
+                        true => {
+                            let size = every.min(tall).min(corner_limit(&points, true));
+                            (moved(&points, size), bend(size), bend(size))
+                        }
+                        false => (points, bend(tall), Bend::default()),
+                    };
                     Pulled {
+                        corner,
                         names,
                         points: ids,
-                        ..straight(Contour::Drawn(inset(&points, size)), half, tall, bend(size))
+                        ..straight(Contour::Drawn(points), half, tall, edge)
                     }
                 }
-                (_, Some(points)) => Pulled {
-                    corner: Bend::default(),
-                    names,
-                    points: ids,
-                    ..straight(Contour::Drawn(points), half, tall, bend(tall))
-                },
             }),
         );
     }
@@ -104,18 +107,19 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
     };
     let one = |mirrored: bool| {
         let (mut outline, mut round) = (Contour::Circle, 0.0);
-        let (mut names, mut ids) = (names.clone(), ids.clone());
-        if let Some(points) = &points {
-            let mut points = points.clone();
+        let (mut names, mut ids) = (vec![], vec![]);
+        if let Some(mut lines) = lines.clone() {
             if mirrored {
-                points.iter_mut().for_each(|p| p[0] = -p[0]);
-                turn_round(&mut points, &mut names, &mut ids);
+                lines.iter_mut().for_each(Line::mirror);
             }
             if corner > 0.0 && flat {
-                (points, [names, ids]) = cut_corners(&points, [&names, &ids], corner);
-            } else if corner > 0.0 {
+                lines = cut_corners(lines, corner);
+            }
+            let mut points;
+            Line { points, names, ids } = joined(lines);
+            if corner > 0.0 && !flat {
                 round = corner.min(corner_limit(&points, true));
-                points = inset(&points, round);
+                points = moved(&points, round);
             }
             outline = Contour::Drawn(points);
         }
@@ -162,67 +166,124 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
     }
 }
 
-/// The points of an outline, what the side at each is called, and what the point itself is.
-pub type Drawn = (Vec<P2>, Vec<Arc<str>>, Vec<Arc<str>>);
+/// One closed line of an outline: its points, what the side at each is called, and what the point itself is.
+#[derive(Clone, Default)]
+pub struct Line {
+    pub points: Vec<LinePoint>,
+    pub names: Vec<Arc<str>>,
+    pub ids: Vec<Arc<str>>,
+}
 
-/// An outline drawn by hand, the way round that has its inside on the left.
-/// Its points may have ids; the names are left out when none has.
-pub fn drawn(text: &str) -> Result<Drawn> {
-    let ((points, names, ids), has_ids) = called(text)?;
-    Ok(if has_ids {
-        (points, names, ids)
-    } else {
-        (points, vec![], vec![])
-    })
+impl Line {
+    pub fn new(points: Vec<LinePoint>) -> Line {
+        Line {
+            points,
+            ..Line::default()
+        }
+    }
+
+    /// The other way round. Each side keeps its name, though it starts at its other end now.
+    fn turn_round(&mut self) {
+        let Line { points, names, ids } = self;
+        let mut bends: Vec<f64> = points.iter().map(|p| -p[2]).collect();
+        bends.reverse();
+        bends.rotate_left(1);
+        points.reverse();
+        points.iter_mut().zip(bends).for_each(|(p, bend)| p[2] = bend);
+        ids.reverse();
+        names.reverse();
+        let one = names.len().min(1);
+        names.rotate_left(one);
+    }
+
+    /// As in a mirror, and then the other way round, so its inside stays on the left.
+    fn mirror(&mut self) {
+        for p in &mut self.points {
+            (p[0], p[2]) = (-p[0], -p[2]);
+        }
+        self.turn_round();
+    }
+}
+
+/// All lines as the field takes them.
+pub(super) fn joined(mut lines: Vec<Line>) -> Line {
+    if lines.len() > 1 {
+        for line in &mut lines {
+            let [x, y, _] = line.points[0];
+            line.points.push([x, y, LIFTED]);
+            for names in [&mut line.names, &mut line.ids] {
+                names.extend(names.first().cloned());
+            }
+        }
+    }
+    let join = |mut all: Line, one: Line| {
+        all.points.extend(one.points);
+        all.names.extend(one.names);
+        all.ids.extend(one.ids);
+        all
+    };
+    lines.into_iter().reduce(join).unwrap_or_default()
+}
+
+/// An outline drawn by hand, each line the way round that has its inside on the left. Its points may have ids.
+pub fn drawn(text: &str) -> Result<Vec<Line>> {
+    let (mut lines, has_ids) = called(text)?;
+    if !has_ids {
+        lines
+            .iter_mut()
+            .for_each(|line| (line.names, line.ids) = (vec![], vec![]));
+    }
+    Ok(lines)
 }
 
 /// For the sides and for the points of a drawn outline, as the shape counts them: what each is called in the list as it is written,
 /// by its id or its place there. `flat` is how far its corners are cut off flat. The bool says whether the shape itself has these names.
 pub fn drawn_names(text: &str, flat: f64) -> Result<([Vec<Arc<str>>; 2], bool)> {
-    let ((points, names, ids), has_ids) = called(text)?;
-    let all = match flat > 0.0 {
-        true => cut_corners(&points, [&names, &ids], flat).1,
-        false => [names, ids],
-    };
-    Ok((all, has_ids))
-}
-
-/// Where a point has no id, its place in the list is its name.
-fn called(text: &str) -> Result<(Drawn, bool)> {
-    let points: Option<Vec<_>> = list(text)?.iter().map(Value::outline_point).collect();
-    let points = points.context("An outline is a list of points [x, y]")?;
-    let has_ids = points.iter().any(|(_, id)| id.is_some());
-    let name = |(i, (_, id)): (usize, &(P2, Option<Arc<str>>))| id.clone().unwrap_or_else(|| i.to_string().into());
-    let mut names: Vec<_> = points.iter().enumerate().map(name).collect();
-    let mut ids = names.clone();
-    let mut points: Vec<P2> = points.iter().map(|(p, _)| *p).collect();
-    ensure!(points.len() >= 3, "A drawn outline needs at least 3 points");
-    ensure!(
-        points.iter().flatten().all(|x| x.is_finite()),
-        "A point of the outline is no place"
-    );
-    if around(&points)
-        .map(|[_, p, next]| p[0] * next[1] - next[0] * p[1])
-        .sum::<f64>()
-        < 0.0
-    {
-        turn_round(&mut points, &mut names, &mut ids);
+    let (mut lines, has_ids) = called(text)?;
+    if flat > 0.0 {
+        lines = cut_corners(lines, flat);
     }
-    Ok(((points, names, ids), has_ids))
+    let Line { names, ids, .. } = joined(lines);
+    Ok(([names, ids], has_ids))
 }
 
-/// The other way round. Each side keeps its name, though it starts at its other end now.
-fn turn_round(points: &mut [P2], names: &mut [Arc<str>], ids: &mut [Arc<str>]) {
-    points.reverse();
-    ids.reverse();
-    names.reverse();
-    names.rotate_left(names.len().min(1));
-}
-
-/// Each point with the one before and the one after it.
-fn around(points: &[P2]) -> impl Iterator<Item = [P2; 3]> {
-    let n = points.len();
-    (0..n).map(move |i| [points[(i + n - 1) % n], points[i], points[(i + 1) % n]])
+/// Where a point has no id, its place in the list is its name, counted through all lines.
+fn called(text: &str) -> Result<(Vec<Line>, bool)> {
+    let written = match text.trim() {
+        "" => vec![],
+        text => Value::read(text)?
+            .outline()
+            .context("An outline is a list of points [x, y]")?,
+    };
+    let has_ids = written.iter().flatten().any(|p| p.id.is_some());
+    let mut many = 0;
+    let mut lines = vec![];
+    for points in &written {
+        let name = |(i, id): (usize, &Option<Arc<str>>)| id.clone().unwrap_or_else(|| (many + i).to_string().into());
+        let names: Vec<_> = points.iter().map(|p| &p.id).enumerate().map(name).collect();
+        many += points.len();
+        let least = if points.iter().any(|p| p.bend != 0.0) { 2 } else { 3 };
+        ensure!(points.len() >= least, "A drawn outline needs at least 3 points");
+        let points: Vec<LinePoint> = points.iter().map(|p| [p.at[0], p.at[1], p.bend]).collect();
+        ensure!(
+            points.iter().flatten().all(|x| x.is_finite()) && !points.iter().any(|p| is_lifted(p[2].abs())),
+            "A point of the outline is no place"
+        );
+        let ids = names.clone();
+        lines.push(Line { points, names, ids });
+    }
+    ensure!(!lines.is_empty(), "A drawn outline needs at least 3 points");
+    // a line inside another is a hole, and one inside of that is no hole again
+    for i in 0..lines.len() {
+        let (ends, bend) = side(&lines[i].points, 0);
+        let [at, _] = line::along(ends, bend, 0.5);
+        let around = (0..lines.len()).filter(|k| *k != i && is_inside(&lines[*k].points, at));
+        let is_hole = around.count() % 2 == 1;
+        if (line::area(&lines[i].points) < 0.0) != is_hole {
+            lines[i].turn_round();
+        }
+    }
+    Ok((lines, has_ids))
 }
 
 fn way(a: P2, b: P2) -> (P2, f64) {
@@ -232,10 +293,10 @@ fn way(a: P2, b: P2) -> (P2, f64) {
 }
 
 /// The largest corners that leave something of every side.
-pub(super) fn corner_limit(points: &[P2], round: bool) -> f64 {
-    let uses: Vec<f64> = around(points)
-        .map(|[before, p, after]| {
-            let ((a, _), (b, _)) = (way(before, p), way(p, after));
+pub(super) fn corner_limit(points: &[LinePoint], round: bool) -> f64 {
+    let uses: Vec<f64> = (0..points.len())
+        .map(|i| {
+            let [a, b] = ways(points, i);
             let turn = libm::atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]); // above 0 at an outside corner
             match round {
                 true => libm::tan(0.5 * turn.clamp(0.0, 3.0)),
@@ -244,83 +305,102 @@ pub(super) fn corner_limit(points: &[P2], round: bool) -> f64 {
         })
         .collect();
     let mut most = f64::INFINITY;
-    for (i, [_, p, after]) in around(points).enumerate() {
-        let need = uses[i] + uses[(i + 1) % uses.len()];
+    for i in sides(points) {
+        let need = uses[i] + uses[after(points, i)];
+        let (ends, bend) = side(points, i);
         if need > 1e-6 {
-            most = most.min(way(p, after).1 / need);
+            most = most.min(line::long(ends, bend) / need);
+        }
+        // one that bulges out gets smaller, and goes when it has no radius left
+        if let Some((_, r)) = line::circle(ends, bend).filter(|_| round && bend > 0.0) {
+            most = most.min(r);
         }
     }
     let most = if most.is_finite() { 0.999 * most } else { 0.0 };
-    if !round || fits(points, most) {
+    let near = NearSides::new(points);
+    let fits = |r: f64| fits(points, &near, r);
+    if !round || fits(most) {
         return most;
     }
     // a thin neck: no rounder than half of it, or the outline would turn inside out there
     let (mut low, mut high) = (0.0, most);
     for _ in 0..30 {
         let middle = 0.5 * (low + high);
-        if fits(points, middle) {
-            low = middle
-        } else {
-            high = middle
-        }
+        if fits(middle) { low = middle } else { high = middle }
     }
     0.98 * low
 }
 
 /// Whether the outline moved in by `r` is still that far from every side of the first.
-fn fits(points: &[P2], r: f64) -> bool {
-    let (moved, n) = (inset(points, r), points.len());
-    let side = |all: &[P2], i: usize| {
-        let (a, b) = (all[i], all[(i + 1) % n]);
-        [b[0] - a[0], b[1] - a[1]]
-    };
-    (0..n).all(|i| {
-        let (a, b) = (side(points, i), side(&moved, i));
-        a[0] * b[0] + a[1] * b[1] >= 0.0
+fn fits(points: &[LinePoint], near: &NearSides, r: f64) -> bool {
+    let inner = moved(points, r);
+    sides(points).all(|i| {
+        let ((was, bend), (now, bent)) = (side(points, i), side(&inner, i));
+        let [a, b] = [was, now].map(|[a, b]| [b[0] - a[0], b[1] - a[1]]);
+        let same_way = match bend == 0.0 {
+            true => a[0] * b[0] + a[1] * b[1] >= 0.0,
+            false => (libm::atan(bend) - libm::atan(bent)).abs() < 0.25 * PI,
+        };
+        same_way
             && [0.0, 0.25, 0.5, 0.75].iter().all(|s| {
-                let q = [moved[i][0] + s * b[0], moved[i][1] + s * b[1]];
-                (0..n).all(|k| {
-                    let (from, a) = (points[k], side(points, k));
-                    let to = [q[0] - from[0], q[1] - from[1]];
-                    let t = ((to[0] * a[0] + to[1] * a[1]) / (a[0] * a[0] + a[1] * a[1])).clamp(0.0, 1.0);
-                    libm::hypot(to[0] - t * a[0], to[1] - t * a[1]) > 0.999 * r
-                })
+                let [q, _] = line::along(now, bent, *s);
+                near.all_beyond(q, 0.999 * r)
             })
     })
 }
 
 /// Every outside corner cut flat, this far back along each side. What is new is called after the point it replaces.
-pub(super) fn cut_corners(points: &[P2], names: [&[Arc<str>]; 2], size: f64) -> (Vec<P2>, [Vec<Arc<str>>; 2]) {
-    let size = size.min(corner_limit(points, false));
-    let (mut cut, mut called) = (vec![], [vec![], vec![]]);
-    for (i, [before, p, after]) in around(points).enumerate() {
-        let ((a, _), (b, _)) = (way(p, before), way(p, after));
-        let (cross, along) = (a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
-        if cross < -f64::sin(0.1) || along > 0.0 && cross < 0.0 {
-            cut.extend([a, b].map(|to| [p[0] + size * to[0], p[1] + size * to[1]]));
-            for (called, names) in called.iter_mut().zip(names) {
-                called.extend(names.get(i).map(|name| format!("{name}, corner").into()));
+pub(super) fn cut_corners(lines: Vec<Line>, size: f64) -> Vec<Line> {
+    let limit = corner_limit(&joined(lines.clone()).points, false);
+    let size = size.min(limit);
+    let cut = |Line { points, names, ids }: Line| {
+        let is_cut: Vec<bool> = (0..points.len())
+            .map(|i| {
+                let [a, b] = ways(&points, i);
+                let a = a.map(|x| -x); // back along the side before
+                let (cross, along) = (a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+                cross < -f64::sin(0.1) || along > 0.0 && cross < 0.0
+            })
+            .collect();
+        let mut new = Line::default();
+        for i in 0..points.len() {
+            let k = before(&points, i);
+            if is_cut[i] {
+                let (ends, bend) = side(&points, k);
+                let [[x, y], _] = match bend == 0.0 {
+                    true => {
+                        let (to, _) = way(ends[1], ends[0]);
+                        [[0, 1].map(|k| ends[1][k] + size * to[k]), to]
+                    }
+                    false => line::along(ends, bend, 1.0 - size / line::long(ends, bend)),
+                };
+                new.points.push([x, y, 0.0]);
+                for (new, old) in [(&mut new.names, &names), (&mut new.ids, &ids)] {
+                    new.extend(old.get(i).map(|name| format!("{name}, corner").into()));
+                }
             }
-        } else {
-            cut.push(p);
+            let (ends, bend) = side(&points, i);
+            let share = size / line::long(ends, bend);
+            let gone = [i, after(&points, i)].map(|i| if is_cut[i] { share } else { 0.0 });
+            let [x, y] = match (is_cut[i], bend == 0.0) {
+                (false, _) => ends[0],
+                (true, true) => {
+                    let (to, _) = way(ends[0], ends[1]);
+                    [0, 1].map(|k| ends[0][k] + size * to[k])
+                }
+                (true, false) => line::along(ends, bend, share)[0],
+            };
+            let bend = match gone == [0.0; 2] {
+                true => bend,
+                false => libm::tan(libm::atan(bend) * (1.0 - gone[0] - gone[1])),
+            };
+            new.points.push([x, y, bend]);
+            new.names.extend(names.get(i).cloned());
+            new.ids.extend(ids.get(i).cloned());
         }
-        for (called, names) in called.iter_mut().zip(names) {
-            called.extend(names.get(i).cloned());
-        }
-    }
-    (cut, called)
-}
-
-/// The outline with every side moved in.
-pub(super) fn inset(points: &[P2], by: f64) -> Vec<P2> {
-    around(points)
-        .map(|[before, p, after]| {
-            let ((a, _), (b, _)) = (way(before, p), way(p, after));
-            let (a, b) = ([-a[1], a[0]], [-b[1], b[0]]); // into the shape
-            let share = by / (1.0 + a[0] * b[0] + a[1] * b[1]).max(1e-3);
-            [p[0] + share * (a[0] + b[0]), p[1] + share * (a[1] + b[1])]
-        })
-        .collect()
+        new
+    };
+    lines.into_iter().map(cut).collect()
 }
 
 /// Where each copy goes on the plane, how many degrees it is turned, and whether it is mirrored.
