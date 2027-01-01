@@ -198,7 +198,7 @@ fn blocks_of_pixels_pass_nothing() {
     let card = Arc::new(Card::open(None).unwrap());
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let is_small = |shape: &Arc<Shape>| {
-        let [low, high] = Gauge::new(shape).size();
+        let [low, high] = Gauge::new(shape).whole();
         (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
     };
     let shapes = (100..).map(|i| dice::Dice(i).recipe(2)).filter(is_small);

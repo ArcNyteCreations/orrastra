@@ -7,6 +7,7 @@
 //! they are worked into the solids. What folds space (a mirror, a bend) is a step before and one after what it folds.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 
@@ -18,6 +19,7 @@ use crate::leaf::{Along, Leaf, Outline, Outlined};
 use crate::nurbs::Smooth;
 use crate::shape::{Ends, Operation, Pattern, Relief, SeamKind, Spot};
 use crate::sweep::{Profile, Swept};
+use crate::tiles::{Tile, Tiles, Within};
 use crate::vec3::{add, cross, dot, long, scale, sub};
 
 type P3 = [f64; 3];
@@ -51,6 +53,11 @@ const STEPS: usize = 1 << 16;
 /// Values that can be put aside at once, and folds inside each other. The same as in recipe.slang.
 const ASIDE: u32 = 12;
 const FOLDS: u32 = 4;
+/// A curve of more parts than the first has balls around them, and of more than the second it has no steps. The same as in recipe.slang.
+const LEGS: [usize; 2] = [256, 4096];
+const IN_BALLS: u32 = 1 << 20;
+/// Rows of numbers in one recipe.
+const MOST_DATA: usize = 1 << 24;
 /// So often a shape can stand somewhere as a thing of its own.
 const COPIES: usize = 1 << 20;
 
@@ -84,6 +91,7 @@ enum Kind {
     Bumps,
     Noise,
     Picture,
+    Tiles,
     /// From here on space is folded, up to the `Back` that belongs to it.
     Mirror = 48,
     Bend,
@@ -427,10 +435,11 @@ impl Written {
 
     /// Whether it has steps that read many pieces, or bevels: only programs with `PIECES` in recipe.slang know them.
     pub fn has_pieces(&self) -> bool {
-        let much = [Kind::Sheets, Kind::Bevel].map(|kind| kind as u32);
+        let of_pieces = [Kind::Sheets, Kind::Tiles, Kind::Bevel].map(|kind| kind as u32);
         self.steps
             .iter()
-            .any(|step| much.contains(&(step[0][3].to_bits() & 0xff)))
+            .map(|step| step[0][3].to_bits())
+            .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
@@ -767,8 +776,52 @@ impl Writer<'_> {
                 self.back(f, deep)
             }
             Node::Deform(a, deform, hold) => self.deform(*a, deform, hold, f, deep),
-            Node::Tiles(..) => bail!("a filter worked out distances for it, which have no formula"),
+            Node::Tiles(a, all) => {
+                let shift = |(within, tiles): &(Within, Arc<Tiles>)| match within {
+                    Within::Shift | Within::Blend => tiles
+                        .whole()
+                        .map_or(0.0, |all| all.low.abs().max(all.high.abs()) * tiles.times.abs() * f.by),
+                    _ => 0.0,
+                };
+                self.node(*a, f, deep + all.iter().map(shift).sum::<f64>())?;
+                all.iter()
+                    .try_for_each(|(within, tiles)| self.tiles(*within, tiles, f, deep))
+            }
         }
+    }
+
+    fn tiles(&mut self, within: Within, tiles: &Tiles, f: &Frame, deep: f64) -> Result<()> {
+        if tiles.is_empty() {
+            return Ok(());
+        }
+        // a number of 32 bits counts no farther without gaps. Asked first, as writing them down takes much memory
+        let rows = |tiles: &Tiles| {
+            let of_one = |tile: &Tile| if tile.weights().is_some() { 128 } else { 64 };
+            tiles.iter().map(|(_, tile)| of_one(tile)).sum::<usize>()
+        };
+        let all = self.data.len() + rows(tiles) + tiles.ends.as_ref().map_or(0, |ends| rows(ends));
+        ensure!(all < MOST_DATA, "its tiles are too many");
+        let mut put = |made: Vec<[f32; 4]>| {
+            let first = self.data.len();
+            self.data.extend(made);
+            first as f64
+        };
+        let made = tiles.on_card(f.by, None);
+        let own = put(made.rows);
+        let ends = tiles.ends.as_ref().filter(|ends| !ends.is_empty());
+        let end = ends.map_or(-1.0, |ends| put(ends.on_card(f.by, Some(made.low)).rows));
+        ensure!(self.data.len() < MOST_DATA, "its tiles are too many");
+        let steepest = |tiles: &Tiles| tiles.whole().map_or(0.0, |all| all.steep);
+        // what is stretched most has axes of length 1, so nothing is farther there than here
+        let most = tiles.stretch.into_iter().fold(0.0, f64::max);
+        let cell = tiles.cell / most;
+        let steep = ends.map_or(0.0, |ends| steepest(ends)).max(steepest(tiles)) * tiles.times.abs() / cell;
+        let at = f.turned(
+            std::array::from_fn(|k| made.low[k] as f64 * tiles.cell / tiles.stretch[k]),
+            std::array::from_fn(|k| std::array::from_fn(|i| if i == k { tiles.stretch[k] / most } else { 0.0 })),
+        );
+        let numbers = [own, 1.0 / (cell * f.by), steep, f64::from(within as u8), end];
+        self.push(step(Kind::Tiles as u32, &at, &numbers, 0.0, deep), 4)
     }
 
     fn fold(&mut self, step: &StepOnCard, cost: u32) -> Result<()> {
@@ -939,7 +992,8 @@ impl Writer<'_> {
                 (Kind::Cage as u32, vec![], goes * moved.len() as u32 / 4)
             }
             Deform::Curve { axis, .. } => {
-                ensure!(made.legs.len() <= 256, "it follows a curve of more than 256 parts");
+                let many = made.legs.len();
+                ensure!(many <= LEGS[1], "it follows a curve of more than {} parts", LEGS[1]);
                 rows.push([made.legs.len() as f32, (made.much / k) as f32, 0.0, 0.0]);
                 for leg in &made.legs {
                     rows.push(row(scale(leg.at, k), leg.long * k));
@@ -947,11 +1001,21 @@ impl Writer<'_> {
                     rows.push(row(leg.axes[1], 0.0));
                     rows.push(row(leg.axes[2], 0.0));
                 }
-                (
-                    Kind::Curve as u32 | axes(*axis, 0),
-                    vec![],
-                    1 + made.legs.len() as u32 / 4,
-                )
+                let in_balls = many > LEGS[0];
+                for some in made.legs.chunks(16).filter(|_| in_balls) {
+                    let ends = || {
+                        some.iter()
+                            .flat_map(|leg| [leg.at, add(leg.at, scale(leg.axes[0], leg.long))])
+                    };
+                    let middle = scale(ends().fold([0.0; 3], add), 0.5 / some.len() as f64);
+                    let around = ends().map(|p| long(sub(p, middle))).fold(0.0, f64::max);
+                    rows.push(row(scale(middle, k), around * k * (1.0 + 1e-5) + 1e-3));
+                }
+                let bits = Kind::Curve as u32 | axes(*axis, 0);
+                match in_balls {
+                    true => (bits | IN_BALLS, vec![], 8 + many as u32 / 32),
+                    false => (bits, vec![], 1 + many as u32 / 4),
+                }
             }
             Deform::Stretch { .. } | Deform::Noise { .. } | Deform::Picture { .. } => unreachable!("done above"),
         };
@@ -1172,9 +1236,13 @@ impl Writer<'_> {
             at.at = at.at.map(|x| f64::from(x as f32));
             let from = f.inside(at.at);
             let roomy = |around: f64| around * k * (1.0 + 1e-5) + 1e-3;
-            let balls = balls.iter().map(|(at, around)| {
+            let reaches = balls.iter().map(|(at, around)| {
                 let p = scale(sub(*at, from), k);
                 [p[0], p[1], p[2], roomy(*around)]
+            });
+            let slabs = sheets.iter().zip(&balls).map(|(sheet, (at, _))| {
+                let (up, off) = sheet.slab(*at);
+                [up[0], up[1], up[2], roomy(off)]
             });
             // each one's points, and of a solid which way its corners face
             let points = sheets.iter().flat_map(|sheet| {
@@ -1185,7 +1253,13 @@ impl Writer<'_> {
                 let corners = sheet.corners.iter().filter(|_| half.is_err());
                 points.chain(corners.map(|[x, y, z]| [*x, *y, *z, 0.0]))
             });
-            let first = self.data(balls.chain(points).map(|row| row.map(|x| x as f32)).collect());
+            let first = self.data(
+                reaches
+                    .chain(slabs)
+                    .chain(points)
+                    .map(|row| row.map(|x| x as f32))
+                    .collect(),
+            );
             let (half, out) = match half {
                 Ok(half) => (half * k, 0.0),
                 Err(out) => (0.0, out),

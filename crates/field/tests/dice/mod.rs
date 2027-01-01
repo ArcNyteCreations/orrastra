@@ -7,8 +7,8 @@ use std::sync::Arc;
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
     Bend, Bevel, BevelEnd, BevelStop, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Operation, Pattern,
-    Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Wall, add, cross, dot, scale, sub,
-    unit,
+    Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Wall, Within, add,
+    cross, dot, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -271,7 +271,7 @@ impl Dice {
         }
         let axis = self.of(3) as usize;
         let toward = (axis + 1) % 3;
-        let change = match self.of(17) {
+        let change = match self.of(18) {
             0 => Change::Shell(self.roll(0.02, 0.5)),
             1 => Change::Offset(self.roll(-0.1, 0.5)),
             2 => Change::Mirror(axis),
@@ -346,6 +346,13 @@ impl Dice {
                 wide: self.roll(0.5, 3.0),
                 axis,
             }),
+            16 => {
+                let [low, high] = Gauge::new(&a).size();
+                Change::Tiles {
+                    all: vec![self.tiles(&a)],
+                    room: [low.map(|x| x - 0.2), high.map(|x| x + 0.2)],
+                }
+            }
             _ => Change::Matrix([self.place(1.5), self.place(1.5), self.place(1.5), self.place(1.0)]),
         };
         let made = shape(ShapeKind::Changed { of: a, change });
@@ -357,6 +364,49 @@ impl Dice {
             }),
             _ => made,
         }
+    }
+
+    /// Waves on a shape, as distances in tiles where its surface is near.
+    fn tiles(&mut self, of: &Arc<Shape>) -> (Within, Arc<Tiles>) {
+        let gauge = Gauge::new(of);
+        let bounds = gauge.size().map(|p| p.map(|x| x.clamp(-3.0, 3.0)));
+        let long = (0..3).map(|k| bounds[1][k] - bounds[0][k]).fold(0.1, f64::max); // there may be nothing of it
+        let (cell, waves) = (long / self.roll(14.0, 40.0), self.place(3.0).map(|x| x / long));
+        let within = [Within::Add, Within::Cut, Within::Instead, Within::Shift, Within::Blend][self.of(5) as usize];
+        let (mut probe, mut tiles) = (gauge.probe(), Tiles::new(cell));
+        let size = cell * Tiles::CELLS as f64;
+        let [low, high] = [
+            bounds[0].map(|x| (x / size).floor() as i64 - 1),
+            bounds[1].map(|x| (x / size).floor() as i64 + 1),
+        ];
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    // where they stop, the value may jump but not change its sign
+                    let [least, most] =
+                        probe.look([x, y, z].map(|x| (x as f64 + 0.5) * size), 0.87 * size + 0.6 * cell);
+                    if least > 0.0 || most < 0.0 {
+                        continue;
+                    }
+                    let (corners, weights) = (0..Tiles::CORNERS)
+                        .map(|i| {
+                            let p = Tiles::corner([x, y, z], i).map(|x| x as f64 * cell);
+                            let wave = (0..3).map(|k| (20.0 * waves[k] * p[k]).sin()).product::<f64>();
+                            // of nothing up to all of the shape below is left
+                            let weight = match within {
+                                Within::Shift => 0,
+                                Within::Blend => (f64::from(Tile::ALL) * (0.5 + wave).clamp(0.0, 1.0)) as u16,
+                                _ => Tile::ALL,
+                            };
+                            let part = f64::from(weight) / f64::from(Tile::ALL);
+                            ((part * probe.value(p) + 0.5 * cell * wave) as f32, weight)
+                        })
+                        .unzip();
+                    tiles.put([x, y, z], Some(Arc::new(Tile::new(corners, Some(weights)))));
+                }
+            }
+        }
+        (within, Arc::new(tiles))
     }
 
     pub fn spot(&mut self) -> Spot {
