@@ -1166,7 +1166,7 @@ impl Drag {
                 let goes = |i: usize| i < 2 && (moved.lock == Lock::Free || moved.lock == Lock::Axis(i));
                 std::array::from_fn(|i| if goes(i) { dot(by, hold.axis(i)) } else { 0.0 })
             }
-            Follows::Away => [long(by), 0.0, 0.0],
+            Follows::Away | Follows::Apart => [long(by), 0.0, 0.0],
             Follows::Wheel | Follows::Drawn { .. } | Follows::Side => return None,
         })
     }
@@ -1273,6 +1273,10 @@ impl Drag {
             Some(Follows::Away) => {
                 let far = |p: [f64; 2]| (p[0] - x).hypot(p[1] - y);
                 [(far(to) - far(self.start)) * camera.half_at(at), 0.0, 0.0]
+            }
+            Some(Follows::Apart) => {
+                let [x, y] = [0, 1].map(|i| to[i] - self.start[i]);
+                [x.hypot(y) * camera.half_at(at), 0.0, 0.0]
             }
             Some(Follows::Wheel | Follows::Drawn { .. } | Follows::Side) | None => [0.0; 3],
         }

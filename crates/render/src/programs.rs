@@ -64,12 +64,18 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-struct Each<T>([OnceLock<T>; 6]);
+pub(crate) struct Each<T>([OnceLock<T>; 6]);
+
+impl<T> Default for Each<T> {
+    fn default() -> Each<T> {
+        Each(Default::default())
+    }
+}
 
 impl<T> Each<T> {
     /// With that of the plainest pictures.
-    fn new(plain: T) -> Each<T> {
-        let all = Each::none();
+    pub fn new(plain: T) -> Each<T> {
+        let all = Each::default();
         let _ = all.of(Has::default()).set(plain);
         all
     }
@@ -78,11 +84,7 @@ impl<T> Each<T> {
         &self.0[has.asks as usize + 3 * usize::from(has.pieces)]
     }
 
-    fn none() -> Each<T> {
-        Each([const { OnceLock::new() }; 6])
-    }
-
-    fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
+    pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
         let place = self.of(has);
         if let Some(made) = place.get() {
             return Ok(made);
@@ -112,27 +114,17 @@ pub(crate) struct Rest {
 }
 
 impl First {
-    /// `own`: all rays take our own walk, as on a card without ray hardware.
-    pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
+    pub fn new(card: &Arc<Card>) -> Result<First> {
         let [take, cut, share, settle] = recipes::programs(false);
-        let [glance, screen, take, cut, share, settle] = side_by_side(
-            card,
-            [
-                (by(card, own, Has::default()), "glance"),
-                (SCREEN, "screen"),
-                take,
-                cut,
-                share,
-                settle,
-            ],
-        )?;
+        let [screen, take, cut, share, settle] = side_by_side(card, [(SCREEN, "screen"), take, cut, share, settle])?;
         Ok(First {
             sorting: Arc::new(Sorting::new([take, cut, share, settle])),
-            glance: Each::new(glance),
+            glance: Each::default(),
             screen: Arc::new(screen),
         })
     }
 
+    /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn glance(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
         let has = has.without_probes();
         let make = || Compute::new(card, by(card, own, has), "glance");
@@ -157,7 +149,7 @@ impl Rest {
             plan,
             make,
             show,
-            bounce: [Each::new(bounce), Each::none()],
+            bounce: [Each::new(bounce), Each::default()],
             beside: Each::new([shadows, slow]),
         })
     }

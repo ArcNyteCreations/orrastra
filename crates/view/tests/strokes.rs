@@ -3,7 +3,6 @@
 
 mod stage;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -139,7 +138,7 @@ fn strokes_lie_on_each_shape_and_are_soon_laid() {
     let mut show = |scene: &Scene| {
         parts = stage::made(&desk, scene, &parts).0;
         let results = stage::with_looks(&desk, scene, &parts).2;
-        let all: Arc<HashSet<Name>> = Arc::default();
+        let all = (Arc::default(), true);
         let began = Instant::now();
         subjects = stage::next(&desk, &subjects, &parts, scene, &results, std::slice::from_ref(&all));
         let took = began.elapsed().as_millis();
@@ -238,7 +237,7 @@ fn strokes_go_with_their_face() {
     let mut show = |scene: &Scene| {
         parts = stage::made(&desk, scene, &parts).0;
         let results = stage::with_looks(&desk, scene, &parts).2;
-        let all: Arc<HashSet<Name>> = Arc::default();
+        let all = (Arc::default(), true);
         subjects = stage::next(&desk, &subjects, &parts, scene, &results, std::slice::from_ref(&all));
         assert!(subjects.wrong.is_empty(), "{:?}", subjects.wrong);
         (parts.clone(), subjects.get(&all).unwrap().clone())
@@ -359,7 +358,7 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
         scene.set_object(paint, object);
     }
     let (mut parts, mut subjects) = (Parts::default(), Subjects::default());
-    let all: Arc<HashSet<Name>> = Arc::default();
+    let all = (Arc::default(), true);
     let mut show = |scene: &Scene| {
         parts = stage::made(&desk, scene, &parts).0;
         let results = stage::with_looks(&desk, scene, &parts).2;

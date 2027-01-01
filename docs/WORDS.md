@@ -169,6 +169,7 @@ wrong way costs a reader more than no name at all.
 | sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
 | rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
+| rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | ruler, `core::Ruler` | What a person measures between two places. It stays in the scene (`rulers`) | `nodes::Measure`: numbers of a shape, for formulas |
 | fault, `core::Fault` | One thing that Check Shapes found wrong, or the gap between two objects, which is none. A `Report` holds them | An error: something that could not be done |
@@ -327,7 +328,8 @@ wrong way costs a reader more than no name at all.
 | path, bounce, sample | Light followed from the eye; its way from one surface to the next; one path of a pixel, to its end |
 | `core::Rendered` | What a render did on the card in a while, for the performance log |
 | `view::Rendering`, `Subjects` | What the engine gets to render a view; those of all views, so that what did not change stays the same one |
-| `window::ViewPen`, `RenderPen` | Draws the 3D views on the thread that draws; has the engine make those that are rendered |
+| `window::ViewPen`, `RenderPen` | Gives the window's pictures of the 3D views, on the thread that draws; has the engine draw them |
+| `render::Plainly`, `Looks`, `Pane`, `Wanted` | A view without light: what it is of; how it looks; what the card holds for it; what a view shows from now on |
 | `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |

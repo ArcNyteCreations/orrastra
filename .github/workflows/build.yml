@@ -30,11 +30,9 @@ env:
 jobs:
   # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
   # several merges.
-  # It also makes the programs for the card, for all other jobs, Windows too. They take two minutes of a whole processor, and nearly every
-  # job needs them. Most often nobody changed them and they lie in GitHub's cache. Without them a job makes its own.
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.look.outputs.code }}
       shaders: ${{ steps.sum.outputs.shaders }}
@@ -62,21 +60,36 @@ jobs:
         run: |
           echo "shaders=shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
           echo "outside=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
-          # which parts of it we ask for, and how it is built: every line with a value but those about our own crates
-          echo "asked=$(grep -hE '^[A-Za-z0-9_-]+ *= ' Cargo.toml crates/*/Cargo.toml | grep -vE '^(orrastra|name |description |path )' | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          # which parts of it each crate asks for, and how it is built: every line with a value but those about our own crates
+          echo "asked=$(grep -E '^[A-Za-z0-9_.-]+ *= ' Cargo.toml crates/*/Cargo.toml | grep -vE ':(orrastra|name |description |path )' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+  # Makes the programs for the card, for all other jobs, Windows too. They take five minutes of one processor, and nearly every job needs
+  # them. Most often nobody changed them and they lie in GitHub's cache. Without them a job makes its own.
+  shaders:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: shaders
-        if: steps.look.outputs.code == 'true'
         with:
           path: |  # the first is how crates/slang knows the folder
             target/CACHEDIR.TAG
             target/shaders
-          key: ${{ steps.sum.outputs.shaders }}
+          key: ${{ needs.changes.outputs.shaders }}
           restore-keys: shaders-
           enableCrossOsArchive: true
       - name: Make the programs for the card
-        if: steps.look.outputs.code == 'true' && steps.shaders.outputs.cache-hit != 'true'
+        if: steps.shaders.outputs.cache-hit != 'true'
         run: cargo run --locked -p orrastra-slang --example all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: shaders  # for the job "windows", which doesn't wait for this one to begin
+          path: target/shaders
+          if-no-files-found: error
+          overwrite: true  # when the job runs again
 
   # The program that makes the videos, for Windows and Linux. It is built when ci/ffmpeg.sh changes, in about four minutes, and kept.
   # Who needs it gets it with ci/get-ffmpeg.sh when it comes to that, so nobody waits for this job to begin.
@@ -146,17 +159,15 @@ jobs:
             target
           key: deps-windows-app-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
           restore-keys: |
-            deps-windows-app-${{ needs.changes.outputs.outside }}
+            deps-windows-app-${{ needs.changes.outputs.outside }}-
             ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            target/CACHEDIR.TAG
-            target/shaders
-          key: ${{ needs.changes.outputs.shaders }}
-          enableCrossOsArchive: true
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
+      - name: Get the programs for the card
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/get-shaders.sh
       - name: Build
         id: build
         run: cargo build --release --locked ${{ github.event_name == 'pull_request' && '--config ci/quick.toml' || '' }}
@@ -256,7 +267,7 @@ jobs:
   # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the crates that
   # ask most of it are apart from the others; a new crate lands in "others" by itself.
   windows-tests:
-    needs: changes
+    needs: [changes, shaders]
     if: needs.changes.outputs.code == 'true'
     name: windows-tests (${{ matrix.part }})
     runs-on: windows-latest
@@ -279,9 +290,9 @@ jobs:
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
           - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!lrw]*'
-          - part: render window  # the engine in a view, and renders into a file
-            crates: -p orrastra-window --test 'r*'
+            crates: -p orrastra-window --test '[!lrsw]*'
+          - part: render window  # the engine in a view, renders into a file, and the files of tests that begin with s
+            crates: -p orrastra-window --test '[rs]*'
             pack: panels
           - part: programs  # started, used from outside and by an AI, and killed
             crates: -p orrastra -p orrastra-mcp
@@ -327,7 +338,7 @@ jobs:
             target
           key: deps-2-windows-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
           restore-keys: |
-            deps-2-windows-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}
+            deps-2-windows-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-
             ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.pack || matrix.part) || '' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -368,7 +379,7 @@ jobs:
 
   # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
   linux:
-    needs: changes
+    needs: [changes, shaders]
     if: needs.changes.outputs.code == 'true'
     name: linux (${{ matrix.part }})
     runs-on: ubuntu-24.04
@@ -421,7 +432,7 @@ jobs:
             target
           key: deps-2-linux-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
           restore-keys: |
-            deps-2-linux-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}
+            deps-2-linux-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-
             ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.pack || matrix.part) || '' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:

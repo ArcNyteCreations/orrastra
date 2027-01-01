@@ -5,12 +5,16 @@
 //! Every two sides that can meet are followed all along where they do, as if they had no end. Where a third side crosses, that
 //! way is cut in pieces, and a piece is an edge when there is surface on both sides of its middle.
 
+mod rims;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{Finder, HandleKind, Reached, Side, Twin, slopes};
 use crate::gauge::Route;
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
+
+pub use rims::{Rim, RimSide, Rims, face_axes};
 
 type P3 = [f64; 3];
 
@@ -100,6 +104,7 @@ pub struct NetMaker {
 }
 
 /// A solid on one way through the shape.
+#[derive(Clone)]
 struct Lies {
     route: Arc<Route>,
     straight: bool,

@@ -19,12 +19,17 @@ pub fn main() {
             (&["PIECES"], &paths),
             (&[], &paths),
             (&["FORMULAS"], &["shaders/surfaces.slang"]),
-            (&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"]),
+            (
+                &["PIECES"],
+                &["shaders/solid.slang", "shaders/sort.slang", "tests/meet.slang"],
+            ),
             (
                 &[],
                 &[
+                    "shaders/look.slang",
                     "shaders/queues.slang",
                     "shaders/screen.slang",
+                    "shaders/solid.slang",
                     "shaders/sort.slang",
                     "tests/there_and_back.slang",
                 ],
