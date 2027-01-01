@@ -96,7 +96,7 @@ Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does
 it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
 To try the window without a screen: `ci/see-window.sh`.
 
-**All checks on GitHub together take 10 minutes at most.** They run side by side, so when one nears that, split it into two jobs in
+**All checks on GitHub together take 15 minutes at most, waiting for a machine included.** They run side by side, so when one nears 9 minutes, split it into two jobs in
 `.github/workflows/build.yml`. Making a slow test quicker comes first; leaving one out to save time doesn't count.
 
 ## Pull requests
