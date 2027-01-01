@@ -24,8 +24,9 @@ env:
 # side.
 # What outside code builds to is saved once for each set of it, without our own crates, which every run builds anew. Saving
 # everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing when the outside
-# code changes. A pull request takes the nearest there is, and saves only when it brings outside code of its own, also when
-# a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
+# code changes. When we only ask for other parts of the same code (features in a Cargo.toml), main adds what is new and saves again:
+# without that every run built it anew, up to three minutes. A pull request takes the nearest there is, and saves only when it brings
+# outside code of its own, also when a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
 jobs:
   # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
   # several merges.
@@ -37,6 +38,8 @@ jobs:
     outputs:
       code: ${{ steps.look.outputs.code }}
       shaders: ${{ steps.sum.outputs.shaders }}
+      outside: ${{ steps.sum.outputs.outside }}
+      asked: ${{ steps.sum.outputs.asked }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -56,7 +59,11 @@ jobs:
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
       - id: sum
-        run: echo "shaders=shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "shaders=shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
+          echo "outside=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          # which parts of it we ask for, and how it is built: every line with a value but those about our own crates
+          echo "asked=$(grep -hE '^[A-Za-z0-9_-]+ *= ' Cargo.toml crates/*/Cargo.toml | grep -vE '^(orrastra|name |description |path )' | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: shaders
         if: steps.look.outputs.code == 'true'
@@ -131,18 +138,16 @@ jobs:
     timeout-minutes: 30  # main builds all of it when the outside code changes, up to 20 minutes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Sum up the outside code
-        id: outside
-        shell: bash
-        run: echo "sum=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | tr -d '\r' | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: deps-windows-app-${{ steps.outside.outputs.sum }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
+          key: deps-windows-app-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
+          restore-keys: |
+            deps-windows-app-${{ needs.changes.outputs.outside }}
+            ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
@@ -237,7 +242,7 @@ jobs:
           if-no-files-found: ignore
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
         continue-on-error: true
         run: cargo clean --workspace --release
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -314,18 +319,16 @@ jobs:
       GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && 'nopt' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Sum up the outside code
-        id: outside
-        shell: bash
-        run: echo "sum=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | tr -d '\r' | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: deps-2-windows-${{ matrix.pack || matrix.part }}-${{ steps.outside.outputs.sum }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.pack || matrix.part) || '' }}
+          key: deps-2-windows-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
+          restore-keys: |
+            deps-2-windows-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}
+            ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.pack || matrix.part) || '' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
@@ -352,7 +355,7 @@ jobs:
           cargo test --locked --no-fail-fast ${{ matrix.crates }} ${{ matrix.later }}  # so one run says all that Windows does otherwise
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -410,18 +413,16 @@ jobs:
       GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Sum up the outside code
-        id: outside
-        shell: bash
-        run: echo "sum=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | tr -d '\r' | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: deps-2-linux-${{ matrix.pack || matrix.part }}-${{ steps.outside.outputs.sum }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.pack || matrix.part) || '' }}
+          key: deps-2-linux-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
+          restore-keys: |
+            deps-2-linux-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}
+            ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.pack || matrix.part) || '' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
@@ -473,7 +474,7 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

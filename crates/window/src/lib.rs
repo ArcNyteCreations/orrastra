@@ -11,6 +11,7 @@ mod cutting;
 mod dragging;
 mod drawn;
 pub mod drops;
+mod faults;
 mod files;
 mod form;
 mod gizmo;
@@ -26,6 +27,7 @@ mod messages;
 mod mirror;
 mod navigate;
 mod nodes;
+mod numbers;
 mod overlays;
 mod panels;
 mod pen;
@@ -234,6 +236,7 @@ struct Inside {
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
+    faults: faults::Faults,
     cutter: cutting::Cutter,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
@@ -274,6 +277,8 @@ struct Inside {
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
+    /// Those of what is picked, for Statistics.
+    numbers: Worked<numbers::Numbers>,
     /// The objects a field that takes one offers, for a version and a query.
     named: Worked<Named>,
     named_for: (u64, (u64, String)),
@@ -581,6 +586,7 @@ impl Window {
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
+                faults: faults::Faults::default(),
                 cutter: Default::default(),
                 gizmo: gizmo::Gizmo::default(),
                 added: BTreeMap::new(),
@@ -620,6 +626,7 @@ impl Window {
                 units: now.scene.units(),
                 same: Worked::default(),
                 weighed: Worked::default(),
+                numbers: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
                 named_for: (0, (0, String::new())),

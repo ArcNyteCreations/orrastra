@@ -521,12 +521,32 @@ app.add_ruler(start=low, end=app.get_parts()[0])
         desk.run("set_ruler", [("ruler", Value::Text(id)), ("value", value.into())]);
         done(&desk);
         let now = says(&desk, "");
-        assert!(now[i] == new[i], "{was:?} became {now:?}");
+        assert!(
+            now[i] == new[i],
+            "{was:?} became {now:?}: {:?}",
+            desk.notice().map(|n| n.text.clone())
+        );
         // one step, and back again
         desk.run("undo", []);
         done(&desk);
         assert_eq!(desk.now().scene.write(), before);
     }
+    // what only a setting with keys could do is refused, and the words say so
+    let code = r#"
+app.add_sphere()
+app.parts_all(kind="FACE")
+wall = next(p for p in app.get_parts() if p["of"][0]["face"] == "wall")
+app.add_ruler(start=wall, end={"object": app.get_active(), "at": [0, 0, 0]})
+for param in ["radius", "center"]:
+    app.set_key(node=wall["of"][0]["shape"], param=param, frame=3)
+"#;
+    let was = says(&desk, code);
+    show(&desk);
+    let id = orrastra_core::rulers(&desk.now().scene).into_iter().last().unwrap().0;
+    desk.run("set_ruler", [("ruler", Value::Text(id)), ("value", 0.7.into())]);
+    done(&desk);
+    let why = desk.notice().unwrap().text.to_string();
+    assert!(why.contains(" has keys or an expression"), "{was:?}: {why}");
 }
 
 /// Upright around the origin, with round ends.
@@ -673,6 +693,11 @@ side["rest"] = [side["rest"][0], .2, -.1]
 app.add_ruler(start=side, end={"object": a, "at": [.5, .5, .5]}, straight=True)
 for name in ["apply_scale", "apply_rotation", "apply_location", "origin_to_cursor"]:
     stays(name, lambda: (app.select(objects=[a]), getattr(app, name)()))
+app.add_sphere(); ball = app.get_active()
+app.move(by=[7, 0, 1]); app.rotate(by=[20, 0, 30]); app.scale(by=[1.5, 1.5, 1.5])
+app.add_ruler(start=of("wall"))
+for name in ["apply_scale", "apply_rotation"]:
+    stays("ball " + name, lambda: (app.select(objects=[ball]), getattr(app, name)()))
 print("all of them")
 "#;
     desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);

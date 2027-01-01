@@ -277,6 +277,10 @@ pub struct View {
     pub counts: bool,
     /// How long, how big and how far apart the picked points, edges and faces are.
     pub sizes: bool,
+    /// Stripes over the shapes, as of lamps in a mirror, that break where a surface has a kink.
+    pub stripes: bool,
+    /// Faces are blue from the front and red from the back.
+    pub sides: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -473,6 +477,8 @@ impl Default for View {
             names: false,
             counts: false,
             sizes: true,
+            stripes: false,
+            sides: false,
             xray: false,
             clear: 0.5,
             shows: all,
@@ -573,6 +579,8 @@ impl View {
             ("names", self.names),
             ("counts", self.counts),
             ("sizes", self.sizes),
+            ("stripes", self.stripes),
+            ("sides", self.sides),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -604,6 +612,8 @@ impl View {
             names: is("names", false),
             counts: is("counts", false),
             sizes: is("sizes", true),
+            stripes: is("stripes", false),
+            sides: is("sides", false),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),

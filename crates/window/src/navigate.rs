@@ -393,6 +393,11 @@ impl Inside {
                 found = self.bounds(parts, Some(Seen::All), i);
             }
         }
+        self.frame_box(ui, i, view, found);
+    }
+
+    /// Has a view go to where it shows this box. None: to where it began.
+    pub(crate) fn frame_box(&mut self, ui: &Ui, i: usize, view: Rect, found: Option<(V3, V3)>) {
         // The part of the view that nothing lies over.
         let mut free = view;
         if view.w > 420.0 && view.h > 260.0 {

@@ -258,10 +258,9 @@ impl Inside {
                 line.left(GAP);
                 let me = id.and(&*c.setting.id);
                 if strip.of == Of::Drag {
-                    // the mouse has the tool in its hand
-                    ui.framed(r, t::INPUT, if c.moves { t::AMBER } else { t::EDGE }, t::RADIUS);
-                    let color = if c.typed { t::AMBER } else { t::VALUE };
-                    ui.centered(r, &said(&c.setting, &c.value, &units), Face::Mono, t::SMALL, color);
+                    // the mouse has the tool in its hand, so these are no fields: a click puts down what it holds
+                    let color = if c.typed || c.moves { t::AMBER } else { t::VALUE };
+                    ui.label(r, &said(&c.setting, &c.value, &units), Face::Mono, t::SMALL, color);
                 } else if matches!(c.setting.kind, Kind::Text) {
                     let how = TextField {
                         label: &c.setting.name,
