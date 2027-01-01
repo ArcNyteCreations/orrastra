@@ -768,6 +768,16 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("duplicate_steps", nodes(&[LEAN])),
         ("copy_steps", with(nodes(&[LEAN]), &[("objects", "Other Plate".into())])),
         ("delete_steps", nodes(&[LIFT])),
+        (
+            "add_step",
+            args([("type", "cut".into()), ("object", "Plate".into()), ("new", HOOK.into())]),
+        ),
+        ("attach_step", {
+            let top = format!(
+                r#"[{{"object": "Plate", "kind": "face", "of": [{{"shape": "{PLATE_BOX}", "face": "+z"}}], "rest": [0, 0, 0.5], "at": [0, 0, 0.5], "out": [0, 0, 1]}}]"#
+            );
+            args([("node", HOOK.into()), ("on", Value::read(&top).unwrap())])
+        }),
         ("add_paint_layer", args([("new", LOW.into())])),
         ("add_paint_layer", args([("new", HIGH.into())])),
         (
@@ -807,6 +817,7 @@ const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
+const HOOK: &str = "~000000000000000000000e0000";
 const TIED: &str = "~000000000000000000000c0001";
 const LOW: &str = "~000000000000000000000f0000";
 const HIGH: &str = "~00000000000000000000100000";
@@ -2190,8 +2201,8 @@ fn a_cut_is_drawn_in_the_world_and_belongs_to_each_object() {
         };
         let text = step.setting("points").and_then(Value::text).unwrap().to_owned();
         let points = Value::read(&text).unwrap();
-        let all = points.list().unwrap().iter().map(|p| {
-            let [x, y] = p.outline_point().unwrap().0;
+        let all = points.outline().unwrap().swap_remove(0).into_iter().map(|p| {
+            let [x, y] = p.at;
             frame.point(own.point([x, y, 0.0]))
         });
         let deep = step.setting("depth").and_then(Value::number).unwrap();
@@ -2201,8 +2212,8 @@ fn a_cut_is_drawn_in_the_world_and_belongs_to_each_object() {
     for label in ["Cube", "Cube.001"] {
         let (points, out) = engine(&edit, label);
         assert!(far(out, [0.0, 0.0, 0.25]) < 1e-6, "{label}: {out:?}");
-        for (p, was) in points.iter().zip(drawn.list().unwrap()) {
-            let [x, y] = was.outline_point().unwrap().0;
+        for (p, was) in points.iter().zip(&drawn.outline().unwrap()[0]) {
+            let [x, y] = was.at;
             assert!(far(*p, [0.9 + x, y, 0.5]) < 1e-6, "{label}: {p:?}");
         }
     }

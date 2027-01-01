@@ -124,6 +124,7 @@ fn numeric<'a>(low: f64, high: f64, off: Option<&'a str>) -> Numeric<'a> {
         name: None,
         along: &[],
         group: None,
+        rungs: &[],
     }
 }
 

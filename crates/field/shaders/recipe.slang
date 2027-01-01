@@ -48,7 +48,7 @@ public static const bool THERE_ARE_PIECES = false;
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
-    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, FACET = 17;
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, FACET = 18;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
@@ -80,32 +80,60 @@ public float3 own(Step* s, float3 p) { p -= s.at; return float3(dot(p, s.x), dot
 
 // The solids. ---------------------------------------------------------------------------------------------------------------------------
 
-float ended(Step* s, float side, float z)
+float ended(Step* s, float side, float low, float high)
 {
-    float low = -s.c - z, high = z - s.c;
     bool cuts = (s.bits & CUT_ENDS) != 0;
     side = cuts && s.e <= 0.0 ? max(side, low) : both(side, low, s.e, (s.bits & FLAT_LOW) != 0);
     return cuts && s.f <= 0.0 ? max(side, high) : both(side, high, s.f, (s.bits & FLAT_HIGH) != 0);
 }
 
-// `line`: how far it is from the drawn outline, for a solid that has one.
+// How far a place is from an outline that has grown by so much. `n`: the first two numbers of the solid. `line`: how far it is from the drawn
+// one, for a solid that has one.
+float beside(Step* s, uint kind, float2 n, float2 q, float line, float grown)
+{
+    float side;
+    if (kind == BOX)
+    {
+        float2 sides = abs(q) - n - grown;
+        side = both(sides.x, sides.y, s.d, (s.bits & FLAT_CORNER) != 0);
+    }
+    else if (kind == CIRCLE) side = length(q) - n.x - grown;
+    else if (kind == SIDES) side = regular(q, uint(n.y), n.x, s.h, s.d) - grown;
+    else side = line - s.d - grown;
+    return s.g > 0.0 ? max(side, -side - s.g) : side;
+}
+
+// How far a place is from the line of an outline: its first point and how many are `n`.
+float to_line(Recipe* r, Step* s, float2 n, float2 q)
+{
+    return s.h >= 0.0 ? drawn_near(q, r.data + uint(s.h)) : drawn(q, r.data + uint(n.x), uint(n.y));
+}
+
 float pulled(Step* s, uint kind, float3 l, float line)
 {
-    float2 sides = abs(l.xy) - float2(s.a, s.b);
     if ((s.bits & BLOCK) != 0)
     {
+        float2 sides = abs(l.xy) - float2(s.a, s.b);
         float end = abs(l.z) - s.c;
         if (s.d <= 0.0) return both(both(sides.x, sides.y, 0.0, false), end, 0.0, false);
         float cut = max(max(sides.x + sides.y, sides.y + end), sides.x + end) + s.d;
         return max(max(max(sides.x, sides.y), end), cut * ROOT);
     }
-    float side;
-    if (kind == BOX) side = both(sides.x, sides.y, s.d, (s.bits & FLAT_CORNER) != 0);
-    else if (kind == CIRCLE) side = length(l.xy) - s.a;
-    else if (kind == SIDES) side = regular(l.xy, uint(s.b), s.a, s.h, s.d);
-    else side = line - s.d;
-    if (s.g > 0.0) side = max(side, -side - s.g);
-    return ended(s, side, l.z);
+    return ended(s, beside(s, kind, float2(s.a, s.b), l.xy, line, 0.0), -s.c - l.z, l.z - s.c);
+}
+
+// The same where the sides lean: at each height they have moved out by so much. Two numbers of the step lie in `data` then, with those of
+// the lean.
+float leaned(Recipe* r, Step* s, float3 l)
+{
+    float4 n = r.data[uint(s.a)], more = r.data[uint(s.a) + 1];
+    uint kind = uint(more.x);
+    float line = kind == DRAWN ? to_line(r, s, n.xy, l.xy) : 0.0;
+    // the ends lean too: how much higher the bottom and the top lie with each unit along x and y
+    float4 ends = r.data[uint(s.a) + 2];
+    float low = (dot(ends.xy, l.xy) - s.c - l.z) / sqrt(1.0 + dot(ends.xy, ends.xy));
+    float high = (l.z - s.c - dot(ends.zw, l.xy)) / sqrt(1.0 + dot(ends.zw, ends.zw));
+    return ended(s, more.y * beside(s, kind, n.xy, l.xy, line, n.z * (l.z - n.w)), low, high);
 }
 
 float cone(Step* s, float3 l)
@@ -730,7 +758,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
     if (kind == DRAWN || kind == REVOLVED)
     {
         float2 q = kind == DRAWN ? l.xy : float2(length(l.xy), l.z);
-        line = s.h >= 0.0 ? drawn_near(q, r.data + uint(s.h)) : drawn(q, r.data + uint(s.a), uint(s.b));
+        line = to_line(r, s, float2(s.a, s.b), q);
     }
     if (kind <= DRAWN) return pulled(s, kind, l, line);
     switch (kind)
@@ -749,6 +777,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case RIM: return rim(s, l);
         case FACET: return facet(r, s, l);
         case BEVEL: if (ALL && THERE_ARE_PIECES) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
+        case LEANED: if (ALL && THERE_ARE_PIECES) return leaned(r, s, l); else return FAR;
         default: return lattice(s, kind, l);
     }
 }
@@ -757,7 +786,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
 public float steep(Step* s)
 {
     uint kind = kind_of(s);
-    if (kind == BEVEL) return s.b;
+    if (kind == BEVEL || kind == LEANED) return s.b;
     return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind == EDGE || kind == RIM ? 1.41422 : 1.0;
 }
 

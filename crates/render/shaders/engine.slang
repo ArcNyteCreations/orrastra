@@ -45,6 +45,7 @@ public struct Engine
     public uint seed;
     public uint picture;             // light, one image for all of it
     public uint2 inside;             // the clear things among triangles and balls that the eye is in: see inside.slang
+    public Shutter shutter;
 };
 
 public struct Told

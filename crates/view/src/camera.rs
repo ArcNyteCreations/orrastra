@@ -4,7 +4,7 @@
 use anyhow::Result;
 use orrastra_geometry::vector::{cross, less, long};
 use orrastra_nodes::camera::{Shot, fisheye_polynomial};
-use orrastra_render::{Bend, Projection, View};
+use orrastra_render::{Bend, Iris, Projection, View};
 
 /// The measured fisheye of a camera that names none of its own, which is Cycles'.
 const MEASURED: [f64; 5] = [
@@ -67,6 +67,26 @@ pub fn through(shot: &Shot, size: [u32; 2], pixel: f64) -> Result<View> {
             uneven: ["uneven_x", "uneven_y"].map(of),
         },
         falloff: of("natural_dark"),
+        iris: (of("fstop") > 0.0).then(|| {
+            let long = match lens.word("kind") {
+                "orthographic" => 1000.0, // it has no length: as Blender
+                "fisheye_equisolid" => of("fisheye_mm"),
+                _ => lens.focal(f64::from(size[0]) * pixel / f64::from(size[1])),
+            };
+            let (tilt, roll) = (
+                of("tilt").clamp(-89.0, 89.0).to_radians().tan(),
+                of("tilt_roll").to_radians(),
+            );
+            Iris {
+                radius: long / 2000.0 / of("fstop"),
+                tall: of("blur_ratio") * of("squeeze"),
+                focus: of("focus").max(1e-3),
+                lean: [roll.sin() * tilt, roll.cos() * tilt],
+                blades: of("blades") as u32,
+                turn: of("blade_rotation").to_radians(),
+                curved: of("blade_curvature"),
+            }
+        }),
         ..View::plain(shot.eye, [right, cross(back, right), back], half)
     })
 }

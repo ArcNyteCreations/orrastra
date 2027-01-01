@@ -119,6 +119,20 @@ void goes_straight(Subject* s, inout Path p, Spot spot)
     sent(s, p, spot, p.from, far, true);
 }
 
+// What is told of a pixel beside its light.
+void give_out(Engine* e, Given* given, Spot spot, Looks looks_, Chance chance)
+{
+    given.depth = on_picture(e.view, spot.at).z;
+    given.facing = pack_way16(spot.up);
+    given.color = pack_color(looks_.color);
+    given.shine = pack_color(looks_.shine);
+    uint2 shift = uint2(chance.two(0, IN_PIXEL) * 255.0 + 0.5);
+    given.rough_shift = uint(looks_.rough * 255.0) | (shift.x << 16) | (shift.y << 24);
+    given.moved = 0;
+    given.thing = e.subject.shapes.things[spot.met.thing].id;
+    given.material = spot.material;
+}
+
 // What a path does with what it met. After it `p` is the path to the next surface, unless it `ends`. True: `shadow` has to be followed.
 bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
 {
@@ -135,10 +149,10 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     Chance chance = chance_at(e, pixel, sample);
     Asked a = asked(p);
     Given* given = e.pixels.given + place_of(e, p.pixel);
-    bool gives_out = sample == 0 && first;
+    bool gives_out = sample == 0 && first && e.shutter.apart == 0; // else `one_learn` does
     uint turn = turn_at(bounce, passed);
     bool nothing_there = p.thing == NONE;
-    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there });
+    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time });
     if (nothing_there)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
@@ -152,19 +166,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     Sides sides = {};
     if (THERE_IS_GLASS) sides = sides_of(&e.subject, p.inside, first && (p.sample_state & INSIDE) != 0, a.from + a.way * a.near, spot);
     Surface surface = surface_at<THERE_ARE_PROBES>(s, e.subject.materials, spot);
-    if (gives_out)
-    {
-        Looks looks_ = given_of(surface, spot);
-        given.depth = on_picture(e.view, spot.at).z;
-        given.facing = pack_way16(spot.up);
-        given.color = pack_color(looks_.color);
-        given.shine = pack_color(looks_.shine);
-        uint2 shift = uint2(chance.two(0, IN_PIXEL) * 255.0 + 0.5);
-        given.rough_shift = uint(looks_.rough * 255.0) | (shift.x << 16) | (shift.y << 24);
-        given.moved = 0;
-        given.thing = s.things[p.thing].id;
-        given.material = spot.material;
-    }
+    if (gives_out) give_out(e, given, spot, given_of(surface, spot), chance);
     if (THERE_IS_GLASS)
     {
         p.inside = sides.same ? sides.beyond : sides.before;
@@ -177,7 +179,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     }
     uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
 
-    Asks lamp = L.ask(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP));
+    Asks lamp = L.ask(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP), a.time);
     Light given_on = gives(surface, spot, lamp.to, lamp.shares);
     // after the last bounce no path goes on that could run into a lamp
     float3 light = p.through * given_on.light * lamp.light * (bounce + 1 >= e.bounces_most ? 1.0 : lamp.weight(given_on.chance));
@@ -279,7 +281,10 @@ public struct Learns
     public float3* learned;      // two for each pixel, sums over its looks: which way the surface faces, and what it gives back of white light
     public uint2 rows;
     public uint sample;
+    public uint gives;           // 1: nothing is learned, but `Given` is written, as all is at the moment that the picture is of
 };
+
+static const uint GIVES_MOST = 32;   // goes of a ray for `Given`: no work may take for ever
 
 // The first surface that one sample of each pixel meets, for whoever takes out the grain: the ways go as those of the picture's paths do, so
 // edges, a lens and what moves are as soft as there.
@@ -292,19 +297,27 @@ public void one_learn<W : IWalk>(Learns told, uint2 at)
     if (any(at >= e.pixels.size)) return;
     Subject* s = &e.subject;
     Chance chance = chance_at(e, at, told.sample);
-    float share;
-    Asked a = camera_ray(e.view, at, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), chance.two(0, IN_SHUTTER).x, share);
+    float2 inside = chance.two(0, IN_PIXEL);
+    float time = told.gives != 0 ? e.shutter.frame : time_of(e.shutter, &e.view, at, inside, chance.two(0, IN_SHUTTER).x), share;
+    // what is where is told as through the middle of the lens: what is blurred stays one thing there, and is found again in another picture
+    float2 lens = told.gives != 0 ? 0.5 : chance.two(0, IN_LENS);
+    Asked a = camera_ray(view_at(&e.view, time), at, inside, lens, time, share);
     Met met;
     Stand stand;
-    W.meet(s, a, met, stand);
+    bool done = W.meet(s, a, met, stand);
+    for (uint i = 0; i < GIVES_MOST && told.gives != 0 && !done; i++) done = walk(s, a, met, stand, 512, 2 * MARCH_SOLIDS);
     float3 up = 0.0, color = 0.0;
+    Given* given = e.pixels.given + (at.y * e.pixels.size.x + at.x);
+    if (told.gives != 0 && met.thing == NONE) { *given = {}; given.thing = NONE; given.material = NONE; }
     if (met.thing != NONE)
     {
         Spot spot = spot_of(&s.shapes, a, met, 0, 0, pick_of(a, met));
         Looks looks_ = given_of(surface_at<false>(&s.shapes, e.subject.materials, spot), spot);
         up = spot.up;
         color = min(looks_.color + looks_.shine, 1.0);
+        if (told.gives != 0) give_out(e, given, spot, looks_, chance);
     }
+    if (told.gives != 0) return;
     float3* to = told.learned + 2 * (at.y * e.pixels.size.x + at.x);
     to[0] = (told.sample == 0 ? 0.0 : to[0]) + up;
     to[1] = (told.sample == 0 ? 0.0 : to[1]) + color;
@@ -320,7 +333,7 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     if (any(at >= e.pixels.size)) return;
     Subject* s = &e.subject;
     float share;
-    Asked a = camera_ray(e.view, at, 0.5, 0.5, 0.0, share);
+    Asked a = camera_ray(e.view, at, 0.5, 0.5, e.shutter.frame, share);
     Met met;
     Stand stand;
     W.meet(s, a, met, stand);

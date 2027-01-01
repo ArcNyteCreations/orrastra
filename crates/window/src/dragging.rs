@@ -1117,7 +1117,7 @@ fn type_into(ui: &mut Ui, run: &mut Running, units: &Units) {
 fn color_of(way: &str) -> Color {
     match way {
         "add" => t::GOOD,
-        "intersect" => t::CYAN,
+        "intersect" | "mark" => t::CYAN,
         "slice" | "extract" | "make" => t::WARNING,
         _ => t::ERROR,
     }

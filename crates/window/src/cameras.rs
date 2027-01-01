@@ -5,9 +5,9 @@
 use orrastra_core::{Ask, Camera, Viewing};
 use orrastra_nodes::camera::{self, CAMERA, Shot};
 use orrastra_nodes::{Data, Time, Want, places};
-use orrastra_scene::{Matrix, Name, Scene, Value};
+use orrastra_scene::{Matrix, Name, Scene, V3, Value};
 use orrastra_ui::{Face, Rect, Ui, rect, theme as t};
-use orrastra_view::{Projection, View, through};
+use orrastra_view::{Iris, Projection, View, through};
 
 use crate::Inside;
 use crate::navigate::place_object;
@@ -213,6 +213,39 @@ impl Inside {
                 t::TEXT,
             );
         }
+    }
+
+    /// The opening of the lens that a view looks through, if anything is blurred by it.
+    pub(crate) fn lens_of(&self, view: usize) -> Option<Iris> {
+        let (seen, _) = self.seen_through(view)?;
+        let straight = matches!(seen.kind, Projection::Eye { .. } | Projection::Flat { .. });
+        seen.iris.filter(|_| straight)
+    }
+
+    /// The edges of the plane on which the camera of this object is sharp, as far as its picture goes.
+    pub(crate) fn focus_plane(&self, object: &Name) -> Option<Vec<[V3; 2]>> {
+        let scene = &self.now.scene;
+        let shot = self.shot_of(object, self.time())?;
+        let high = 1.0 / aspect(scene, camera_of(scene, object)?);
+        let size = [4096, (high * 4096.0).round().max(1.0) as u32];
+        let seen = through(&shot, size, 1.0).ok()?;
+        let Iris { focus, lean, .. } = seen.iris?;
+        let [right, up, back] = seen.axes;
+        let corner = |x: f64, y: f64| {
+            let ray = seen.ray(size, [x, y].map(|k| k * 4096.0))?;
+            let along = |way: [f64; 3], of: [f64; 3]| (0..3).map(|k| way[k] * of[k]).sum::<f64>();
+            let from = std::array::from_fn(|k| ray.from[k] - seen.at[k]);
+            // where its height over the plane ends
+            let over = |p: V3| focus + lean[0] * along(right, p) + lean[1] * along(up, p) + along(back, p);
+            let falls = over([0.0; 3]) - over(ray.way);
+            let far = (falls > 1e-6).then(|| over(from) / falls)?;
+            Some(std::array::from_fn(|k| ray.from[k] + ray.way[k] * far))
+        };
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, high], [0.0, high]].map(|[x, y]| corner(x, y));
+        let [Some(a), Some(b), Some(c), Some(d)] = corners else {
+            return None;
+        };
+        Some(vec![[a, b], [b, c], [c, d], [d, a]])
     }
 
     /// What this quick view leaves out of the lens.

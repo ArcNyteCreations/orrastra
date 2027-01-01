@@ -222,6 +222,11 @@ impl Inside {
             for ends in lines_of(empty) {
                 line(ui, ends, 1.5, color);
             }
+            if look.overlays && self.now.active.as_ref() == Some(&empty.object) && *empty.display == *"CAMERA" {
+                for ends in self.focus_plane(&empty.object).into_iter().flatten() {
+                    line(ui, ends, 1.0, t::VALUE);
+                }
+            }
         }
         if let Some([x, y]) = self
             .turns_about()

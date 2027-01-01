@@ -17,8 +17,10 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
-    /// Some of them are clear and have an inside. Those programs come with formulas. Only bounces ask what a path is in.
+    /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
+    /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
+    pub moves: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -44,14 +46,15 @@ impl Has {
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
-    if has.glass {
-        return match (card.asks_rays() && !own, has.asks, has.pieces) {
-            (true, Asks::Probes, _) => orrastra_gpu::code!("by_rays_formulas_glass_pieces_probes"),
-            (true, _, true) => orrastra_gpu::code!("by_rays_formulas_glass_pieces"),
-            (true, _, false) => orrastra_gpu::code!("by_rays_formulas_glass"),
-            (false, Asks::Probes, _) => orrastra_gpu::code!("by_own_formulas_glass_pieces_probes"),
-            (false, _, true) => orrastra_gpu::code!("by_own_formulas_glass_pieces"),
-            (false, _, false) => orrastra_gpu::code!("by_own_formulas_glass"),
+    if has.moves || has.glass {
+        let probes = has.asks == Asks::Probes;
+        return match (card.asks_rays() && !own, has.moves || has.pieces, probes) {
+            (true, _, true) => orrastra_gpu::code!("by_rays_formulas_glass_moves_pieces_probes"),
+            (true, true, _) => orrastra_gpu::code!("by_rays_formulas_glass_moves_pieces"),
+            (true, false, _) => orrastra_gpu::code!("by_rays_formulas_glass"),
+            (false, _, true) => orrastra_gpu::code!("by_own_formulas_glass_moves_pieces_probes"),
+            (false, true, _) => orrastra_gpu::code!("by_own_formulas_glass_moves_pieces"),
+            (false, false, _) => orrastra_gpu::code!("by_own_formulas_glass"),
         };
     }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
@@ -71,6 +74,9 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 }
 
 fn slow(has: Has) -> Code {
+    if has.moves {
+        return orrastra_gpu::code!("slow_formulas_glass_moves_pieces");
+    }
     match (has.asks, has.pieces) {
         (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
         (_, false) => orrastra_gpu::code!("slow_formulas"),
@@ -98,11 +104,12 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         let plain = has.asks as usize + 3 * usize::from(has.pieces);
-        let glass = match has.asks {
-            Asks::Probes => 8,
-            _ => 6 + usize::from(has.pieces),
-        };
-        &self.0[if has.glass { glass } else { plain }]
+        &self.0[match has {
+            _ if !has.moves && !has.glass => plain,
+            Has { asks: Asks::Probes, .. } => 8,
+            Has { moves: true, .. } | Has { pieces: true, .. } => 7,
+            _ => 6,
+        }]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -169,7 +176,7 @@ impl Rest {
         let has = |asks, pieces| Has {
             asks,
             pieces,
-            glass: false,
+            ..Default::default()
         };
         let plain = Has::default();
         let mut all = vec![(by(card, own, plain), "bounce_lamps")];

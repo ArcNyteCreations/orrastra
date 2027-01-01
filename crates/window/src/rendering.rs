@@ -272,7 +272,7 @@ impl RenderPen {
             seen.calm = rendering.denoise;
             let asked = Asked {
                 subject: rendering.subject.clone(),
-                view: shown.eye.view(),
+                view: shown.view(),
                 size: *size,
             };
             if !seen.asked.as_ref().is_some_and(|a| a.same(&asked)) {
@@ -357,7 +357,7 @@ impl RenderPen {
                 let wanted = Wanted {
                     plainly: Plainly {
                         subject: subject.clone(),
-                        view: shown.eye.view(),
+                        view: shown.view(),
                         looks,
                     },
                     size: *size,

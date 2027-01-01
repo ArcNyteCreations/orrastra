@@ -62,9 +62,9 @@ void make(uint i : SV_DispatchThreadID)
             if (uint64_t(e.pixels.sums[k]) != 0) e.pixels.sums[k][place] = {};
     }
     Chance chance = chance_at(e, pixel, sample);
-    float time = chance.two(0, IN_SHUTTER).x;
-    float share;
-    Asked a = camera_ray(e.view, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time, share);
+    float2 inside = chance.two(0, IN_PIXEL);
+    float time = time_of(e.shutter, &e.view, pixel, inside, chance.two(0, IN_SHUTTER).x), share;
+    Asked a = camera_ray(view_at(&e.view, time), pixel, inside, chance.two(0, IN_LENS), time, share);
     Path p = {};
     p.pixel = pixel.x | (pixel.y << 16);
     p.sample_state = sample | ASKS;
@@ -73,7 +73,7 @@ void make(uint i : SV_DispatchThreadID)
     p.near = a.near;
     p.far = a.far;
     p.wide = pack_wide(float2(a.wide, a.grows));
-    p.time_wave = uint(time * 65535.0);
+    p.time_wave = uint(time * 65535.0 + 0.5);
     p.through = share;
     p.chance = ONLY_WAY;
     p.thing = NONE;

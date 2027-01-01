@@ -167,7 +167,7 @@ fn an_addon_is_installed_set_up_and_used() {
     fs::write(from.join("main.py"), code).unwrap();
 
     let mut s = home.stage();
-    s.size = [1920.0, 1080.0];
+    s.size = [1920.0, 1200.0];
     let mut camera = Camera::new(&s);
     s.window.look().arrange.push(Arrange::Toggle(Editor::Addons));
     let path = from.to_string_lossy().into_owned();

@@ -135,6 +135,8 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_sizes" => view.sizes,
         "toggle_stripes" => view.stripes,
         "toggle_sides" => view.sides,
+        "toggle_lens_blur" => view.lens_blur,
+        "toggle_peaking" => view.peaking,
         "toggle_denoise" => view.denoise,
         "toggle_xray" => view.xray,
         "toggle_cavity" => view.solid.is("cavity"),
