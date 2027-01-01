@@ -469,6 +469,7 @@ fn a_thin_sheet_stays() {
     let sheet = |thick: f64, up: f64| {
         let none = Bend::default();
         let pulled = Pulled {
+            along: 2,
             at: [0.0, 0.0, up],
             degrees: [0.0; 3],
             off: [0.0; 3],
@@ -521,6 +522,7 @@ fn a_plate_on_a_large_block_stays() {
     let none = Bend::default();
     let slab = |at: P3, half: [f64; 2], tall: f64| {
         let pulled = Pulled {
+            along: 2,
             at,
             degrees: [0.0; 3],
             off: [0.0; 3],
