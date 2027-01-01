@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, State};
-use orrastra_nodes::light::{Light, Shines};
+use orrastra_nodes::light::{Light, Measure, Shines};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, Value, across, dot, minus, unit};
 
@@ -62,6 +62,85 @@ fn a_new_light_lights_what_is_picked_however_large_it_is() {
             desk.close();
         }
     }
+}
+
+/// What a data sheet says of a lamp is what its light does: lumens over all it shines at, candela ahead, nits of its surface.
+#[test]
+fn a_light_typed_from_a_data_sheet_gives_that_light() {
+    let desk = Desk::open(|| {});
+    let time = Time { frame: 0.0, fps: 24.0 };
+    let red = [1.0, 0.0, 0.0];
+    for (kind, settings, scale, expected) in [
+        (
+            "point",
+            vec![("radius", 0.1.into())],
+            1.0,
+            [1.0, 1.0 / (4.0 * PI), 1.0 / (4.0 * PI * PI * 0.01)],
+        ),
+        // a quarter of a ball, with a sharp edge: 120 degrees
+        (
+            "spot",
+            vec![
+                ("radius", 0.1.into()),
+                ("spot_angle", 120.0.into()),
+                ("spot_blend", 0.0.into()),
+            ],
+            1.0,
+            [1.0, 1.0 / PI, 1.0 / (PI * PI * 0.01)],
+        ),
+        (
+            "area",
+            vec![("size", 1.0.into())],
+            2.0,
+            [1.0, 1.0 / PI, 1.0 / (4.0 * PI)],
+        ),
+        (
+            "area",
+            vec![
+                ("size", 2.0.into()),
+                ("shape", "disk".into()),
+                ("normalize", false.into()),
+            ],
+            1.0,
+            [1.0, 1.0 / PI, 1.0 / (PI * PI)],
+        ),
+    ] {
+        desk.run("add_light", [("kind", kind.into()), ("power", 1.0.into())]);
+        let state = now(&desk);
+        let object = state.active.clone().unwrap();
+        let node = state.scene.objects().get(&object).unwrap().node().unwrap().clone();
+        let set = |command: &str, what: &str, id: &Name, name: &str, value: Value| {
+            let all = [
+                (what, Value::Text(id.clone())),
+                ("param", name.into()),
+                ("value", value),
+            ];
+            desk.run(command, all);
+        };
+        set("set_object_param", "object", &object, "scale", [scale; 3].into());
+        for (name, value) in settings {
+            set("set_node_param", "node", &node, name, value);
+        }
+        let measure = || Measure::of(&now(&desk).scene, &node, Some(&object), "power", time).unwrap();
+        let many = |unit: &str| measure().units.iter().find(|u| u.0 == unit).unwrap().1;
+        let [lm, cd, nits] = ["lm", "cd", "nits"].map(many);
+        for (name, is, per) in [("cd", cd, expected[1]), ("nits", nits, expected[2])] {
+            assert!((is / lm / per - 1.0).abs() < 1e-9, "{kind}: {is} {name} for {lm} lm");
+        }
+        // what the engine gives a white card 1 m ahead, in lux. It counts as candela does
+        let (light, _) = light(&now(&desk), 0.0);
+        let falls = match light.shape {
+            Shines::Area { .. } => light.watts() / PI,
+            _ => light.watts() / (4.0 * PI),
+        };
+        assert!((falls * 683.0 / cd - 1.0).abs() < 1e-9, "{kind}: {cd} cd, {falls}");
+        let whole = many("lm");
+        set("set_node_param", "node", &node, "color", red.into());
+        assert!((many("lm") / whole - 0.2126).abs() < 1e-9, "red looks darker");
+        set("set_node_param", "node", &node, "exposure", 3.0.into());
+        assert!((many("lm") / whole - 0.2126).abs() < 1e-9, "stops are on top of it");
+    }
+    desk.close();
 }
 
 /// A scale sizes a sheet and nothing else, and no scale turns one round without it being seen where its arrow goes.

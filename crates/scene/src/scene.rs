@@ -16,7 +16,7 @@ use crate::value::{group, quoted};
 use crate::{Action, Collection, Map, Material, Name, Object, Table, Touched, V3, Value, actions, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
-pub const FORMAT: i64 = 4;
+pub const FORMAT: i64 = 3;
 /// The forms of the old app that open (its docs/SCENE_FORMAT.md). They only added settings, whose defaults keep an older scene
 /// as it was.
 pub const OLD_APP: std::ops::RangeInclusive<i64> = 67..=69;
@@ -40,6 +40,7 @@ pub struct Scene {
     pub(crate) actions: Table<Action>,
     pub(crate) materials: Table<Material>,
     of_group: Pairs, // finds the nodes of a group
+    of_type: Pairs,  // and those of a type
     // each finds objects: from their node, their parent, their label, their material
     of_node: Pairs,
     of_parent: Pairs,
@@ -967,19 +968,17 @@ impl Scene {
         self.nodes.put(id, what);
     }
 
-    /// Writes down which group a node is about to be in and which action it is about to use, in place of those it has.
+    /// Writes down which type and group a node is about to have and which action it is about to use, in place of those it has.
     fn ends_for(&mut self, id: &str, new: Option<&Node>) {
-        let of = |n: &Node| (n.all.text(GROUP).cloned(), n.action().cloned());
-        let (old_group, old_action) = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
-        let (new_group, new_action) = new.map(of).unwrap_or_default();
-        if old_group == new_group && old_action == new_action {
+        let of = |n: &Node| [Some(n.kind.clone()), n.all.text(GROUP).cloned(), n.action().cloned()];
+        let old = self.nodes.get(id).map(|n| of(n)).unwrap_or_default();
+        let new = new.map(of).unwrap_or_default();
+        if old == new {
             return;
         }
         let id = self.nodes.name(id).cloned().unwrap_or_else(|| id.into());
-        for (all, old, new) in [
-            (&mut self.of_group, old_group, new_group),
-            (&mut self.node_acts, old_action, new_action),
-        ] {
+        let all = [&mut self.of_type, &mut self.of_group, &mut self.node_acts];
+        for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new {
                 old.map(|old| all.remove_cow(&(old, id.clone())));
                 new.map(|new| all.insert_cow((new, id.clone()), ()));
@@ -990,6 +989,11 @@ impl Scene {
     /// The nodes that are in a group themselves, not in one inside it.
     pub fn nodes_of(&self, group: &str) -> impl Iterator<Item = &Name> {
         second(&self.of_group, group)
+    }
+
+    /// The nodes of this type.
+    pub fn nodes_typed(&self, kind: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_type, kind)
     }
 
     /// Writes keys down, or takes them away.

@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrastra-scene",
-    "version": 4,
+    "version": 2,
     "app": "orrastra 0.0.1"
   },
   "settings": {
@@ -82,6 +82,43 @@
     "working_space": "Rec709",
     "view": "AgX",
     "exposure": 0.32192809488736235,
+    "lights": [
+      {
+        "name": "key",
+        "kind": "sun",
+        "color": [
+          1.0,
+          0.9531249999999999,
+          0.890625
+        ],
+        "power": 3.2,
+        "position": [
+          0.0,
+          0.0,
+          3.0
+        ],
+        "direction": [
+          -0.45,
+          0.55,
+          -0.7
+        ],
+        "size": 2.0,
+        "spot_angle": 45.0,
+        "spot_blend": 0.15,
+        "size_y": 0.0,
+        "shape": "square",
+        "spread": 180.0,
+        "temperature": 6500.0,
+        "use_temperature": false,
+        "exposure": 0.0,
+        "normalize": true,
+        "cast_shadow": true,
+        "camera": true,
+        "volume": 1.0,
+        "lightgroup": "",
+        "enabled": true
+      }
+    ],
     "world": {
       "kind": "sky",
       "color": [

@@ -8,6 +8,7 @@ use orrastra_core::{
     Ways, command, commands, plain_name,
 };
 use orrastra_field::HandleKind;
+use orrastra_nodes::light::lights;
 use orrastra_tools::TRANSFORM;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
@@ -887,7 +888,7 @@ impl Inside {
             said.extend(active.map(|a| format!("active: {}", self.now.scene.label(a))));
         }
         said.push(counted(self.now.scene.objects().len(), "object"));
-        let lights = self.parts.get().empties.iter().filter(|e| e.light.is_some()).count();
+        let lights = lights(&self.now.scene).count();
         if lights > 0 {
             said.push(counted(lights, "light"));
         }

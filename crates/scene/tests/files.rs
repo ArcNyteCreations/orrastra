@@ -94,7 +94,7 @@ fn as_it_was(text: &str) -> Vec<Said> {
             nodes.set(id, Value::Map(node));
         }
     }
-    let (mut ruling, mut lamps) = (vec![], vec![]);
+    let mut ruling = vec![];
     let mut wires = graph
         .take("links")
         .and_then(|l| Some(l.list()?.to_vec()))
@@ -118,10 +118,6 @@ fn as_it_was(text: &str) -> Vec<Said> {
                         compose.set("references", Value::List(all.into()));
                         top.set("compose", Value::Map(compose));
                     }
-                    ("from", Value::Map(from)) if from.get("light").is_some() => {
-                        nodes.take(object.text("node").unwrap());
-                        lamps.push(from.get("light").unwrap().clone());
-                    }
                     ("from", Value::Map(from)) => {
                         for (node, all) in from.map("nodes").unwrap().iter() {
                             nodes.set(node, all.clone());
@@ -140,17 +136,6 @@ fn as_it_was(text: &str) -> Vec<Said> {
             }
             piles.set(id, Value::Map(pile));
         }
-    }
-    // lamps go back to their list. The one that every scene began with is the sun of the program now
-    if let Some(mut lighting) = top.map("lighting").cloned() {
-        let listed = lighting.take("lights");
-        lamps.extend(listed.iter().flat_map(|l| l.list().unwrap()).cloned());
-        let is_usual = |l: &Value| l.map().is_some_and(|l| l.text("name").is_some_and(|n| &**n == "key"));
-        if lamps.len() == 1 && is_usual(&lamps[0]) {
-            lamps.clear();
-        }
-        lighting.set("lights", Value::List(lamps.into()));
-        top.set("lighting", Value::Map(lighting));
     }
     if !ruling.is_empty() {
         let keys = Value::Map(ruling.into_iter().collect());
@@ -626,150 +611,6 @@ fn scenes_of_every_format_open() {
             assert_eq!((table.density(), of(leg).density()), (750.0, 7850.0));
             assert_eq!(table.layers().count(), 1);
         }
-        if format > 3 {
-            let lamp = scene.objects().get(scene.called("Lamp").next().unwrap()).unwrap();
-            let light = scene.nodes().get(lamp.node().unwrap()).unwrap();
-            assert_eq!(light.setting("power"), Some(&40.0.into()));
-        }
-    }
-}
-
-/// The lamps of an old scene are lights: they stand and shine as before, each with its numbers, and what hung on one still does.
-#[test]
-fn lamps_of_an_old_scene_become_lights() {
-    let lamps = r#"[
-        {"name": "sun.up", "kind": "sun", "color": [1, 0.5, 0.25], "power": 4, "position": [0, 0, 9], "direction": [0, 1, -1],
-         "size": 0.5, "volume": 0.5},
-        {"name": "window", "kind": "area", "power": 200, "position": [1, 2, 3], "direction": [-1, 0, 0], "size": 2, "size_y": 0,
-         "shape": "ellipse", "spread": 60, "normalize": false, "roll": 90},
-        {"name": "door", "kind": "area", "power": 50, "size": 2, "size_y": 1, "shape": "square", "portal": true},
-        {"name": "torch", "kind": "spot", "power": 30, "size": 0.01, "spot_angle": 200, "use_temperature": true,
-         "temperature": 300, "enabled": false},
-        {"name": "of tomorrow", "kind": "glowworm"}]"#;
-    let text = format!(
-        r#"{{"format": {{"name": "orrun-scene", "version": 69}}, "lighting": {{"lights": {lamps}, "backdrop": null}},
-            "graph": {{"nodes": {{"cart": {{"type": "field_box"}}, "sail": {{"type": "field_box"}}}}, "links": [],
-                "objects": {{"cart": {{"node": "cart"}}, "sail": {{"node": "sail"}}}},
-                "props": {{"light:window": {{"parent": "cart", "sets": "lamps", "show_render": false}},
-                    "sail": {{"parent": "light:window", "parent_inverse": [1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}},
-                    "cart": {{"parent": "light:sun.up"}}}}}}}}"#
-    );
-    let scene = Scene::read(&text).unwrap();
-    let object = |name: &str| {
-        let id = scene.called(name).next().unwrap_or_else(|| panic!("{name}"));
-        (id, scene.objects().get(id).unwrap())
-    };
-    let says = |name: &str| {
-        let node = scene.nodes().get(object(name).1.node().unwrap()).unwrap();
-        let all = [
-            "kind",
-            "power",
-            "strength",
-            "angle",
-            "radius",
-            "size",
-            "size_y",
-            "shape",
-            "spot_angle",
-            "temperature",
-        ];
-        let said = all
-            .iter()
-            .filter_map(|s| Some(format!("{s} {}", node.setting(s)?.write_short())));
-        said.collect::<Vec<_>>().join(", ")
-    };
-    assert_eq!(
-        says("sun.up"),
-        r#"kind "sun", strength 4.0, angle 0.5, temperature 6500.0"#
-    );
-    assert_eq!(
-        says("window"),
-        r#"kind "area", power 200.0, size 2.0, size_y 2.0, shape "ellipse", temperature 6500.0"#
-    );
-    assert_eq!(
-        says("torch"),
-        r#"kind "spot", power 30.0, radius 0.01, spot_angle 180.0, temperature 800.0"#
-    );
-    let shows = |name: &str| ["view", "render"].map(|s| object(name).1.is(s));
-    assert_eq!(shows("window"), [true, false]);
-    assert_eq!(
-        [shows("torch"), shows("door")],
-        [[false; 2]; 2],
-        "off, and one that only lets the sky in"
-    );
-    assert_eq!(object("window").1.collections().collect::<Vec<_>>(), ["lamps"]);
-
-    let mut places = Places::new(&scene, moment());
-    let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-9);
-    let sun = places.world(object("sun.up").0).unwrap();
-    let way = [0.0, 0.5f64.sqrt(), -0.5f64.sqrt()];
-    assert!(
-        close(sun.turn.map(|row| -row[2]), way) && close(sun.at, [0.0, 0.0, 9.0]),
-        "{sun:?}"
-    );
-    // the old app held the sail by the window without its roll: 5 m along the edge that lay level
-    let [window, sail] = ["window", "sail"].map(|name| places.world(object(name).0).unwrap());
-    let level = [0, 1, 2].map(|i| (sail.at[i] - window.at[i]) / 5.0);
-    assert!(close(level, window.turn.map(|row| -row[1])), "{window:?} {sail:?}");
-
-    let Value::Map(lighting) = scene.top("lighting").unwrap() else {
-        panic!()
-    };
-    let left = lighting.get("lights").unwrap().write_short();
-    assert_eq!(
-        left, r#"[{"name": "of tomorrow", "kind": "glowworm"}]"#,
-        "nobody knows it, so it is kept"
-    );
-    let light = |name: &str| object(name).1.all().map("from").unwrap().map("light").unwrap().clone();
-    assert_eq!(
-        light("sun.up").get("volume"),
-        Some(&0.5.into()),
-        "kept for when it has a setting"
-    );
-}
-
-/// What the old app kept of a lamp outside its entry comes along: keys on its constraints, and cameras that look at it. Its first
-/// sun is left out only if nobody did anything with it.
-#[test]
-fn what_an_old_scene_says_of_a_lamp_elsewhere_still_counts() {
-    let read = |lamp: &str, props: &str| {
-        let text = format!(
-            r#"{{"format": {{"name": "orrun-scene", "version": 69}},
-                "anim": {{"channels": {{"constraint:light:w.1/a.influence": [[0, 0.0, "linear"], [10, 1.0, "linear"]]}},
-                    "layers": []}},
-                "lighting": {{"lights": [{lamp}]}},
-                "graph": {{"links": [], "objects": {{"cart": {{"node": "cart"}}, "sail": {{"node": "sail"}}}},
-                    "nodes": {{"cart": {{"type": "field_box", "params": {{"center": [10, 0, 0]}}}}, "sail": {{"type": "field_box"}},
-                        "eye": {{"type": "camera", "params": {{"follow": "light:w.1"}}}}}},
-                    "props": {{{props}}}}}}}"#
-        );
-        Scene::read(&text).unwrap()
-    };
-    let lamp = r#"{"name": "w.1", "kind": "area", "position": [0, 0, 0]}"#;
-    let rule = r#""light:w.1": {"constraints": [{"id": "a", "type": "copy_location", "target": "cart"}]}"#;
-    let scene = read(lamp, rule);
-    let id = scene.called("w.1").next().unwrap();
-    let at = |frame| {
-        let mut moment = moment();
-        moment.time.frame = frame;
-        Places::new(&scene, moment).world(id).unwrap().at[0]
-    };
-    assert_eq!([0.0, 5.0, 10.0].map(at), [0.0, 5.0, 10.0]);
-    assert!(scene.top("anim").is_none(), "nothing is left where nobody reads it");
-    let eye = scene.nodes().get("eye").unwrap();
-    assert_eq!(eye.setting("follow"), Some(&Value::Text(id.clone())));
-
-    let usual = r#"{"name": "key", "kind": "sun", "color": [1, 0.9531249999999999, 0.890625], "power": 3.2,
-        "position": [0, 0, 3], "direction": [-0.45, 0.55, -0.7], "size": 2, "spot_angle": 45, "spot_blend": 0.15, "size_y": 0,
-        "shape": "square", "spread": 180, "temperature": 6500, "use_temperature": false, "exposure": 0, "normalize": true,
-        "cast_shadow": true, "camera": true, "volume": 1, "lightgroup": "", "enabled": true}"#;
-    let suns = |props: &str| read(usual, props).called("key").count();
-    assert_eq!([suns(""), suns(r#""light:key": {}"#)], [0, 0]);
-    for touched in [
-        r#""light:key": {"show_render": false}"#,
-        r#""sail": {"parent": "light:key"}"#,
-    ] {
-        assert_eq!(suns(touched), 1, "{touched}");
     }
 }
 

@@ -57,7 +57,7 @@ fn with_colors(mut top: Map) -> Map {
     top
 }
 
-pub(super) fn entries(map: Option<&Map>) -> Vec<(Name, Map)> {
+fn entries(map: Option<&Map>) -> Vec<(Name, Map)> {
     let one = |(n, v): (&Name, &Value)| match v {
         Value::Map(m) => Some((n.clone(), m.clone())),
         _ => None,
@@ -372,7 +372,7 @@ impl<'a> Old<'a> {
         let mut objects = vec![];
         for (name, record) in std::mem::take(&mut self.objects) {
             let props = self.props.remove(&name).unwrap_or_default();
-            let mut object = with_props(&name, record, &props);
+            let mut object = self.object(&name, record, &props);
             if inside.contains(&name) {
                 object.set("view", false.into());
                 object.set("render", false.into());
@@ -504,6 +504,48 @@ impl<'a> Old<'a> {
         if is_alone && !words.contains(&*node) && self.display.as_ref() != Some(&node) {
             gone.insert(node);
         }
+    }
+
+    /// The record and the small settings, which had a place of their own in the file, as one.
+    fn object(&self, name: &str, record: Map, props: &Map) -> Object {
+        let mut object = Object::read(record);
+        if object.label().is_none() {
+            object.set("label", name.into());
+        }
+        for (key, value) in props.iter() {
+            match &**key {
+                // two switches for the same thing
+                "show_viewport" | "show_render" => {
+                    if *value == Value::Bool(false) {
+                        object.set(if &**key == "show_viewport" { "view" } else { "render" }, false.into());
+                    }
+                }
+                "sets" => {
+                    let mut all: Vec<Value> = vec![];
+                    for set in value
+                        .text()
+                        .unwrap_or_default()
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        if !all.contains(&set.into()) {
+                            all.push(set.into());
+                        }
+                    }
+                    object.set(
+                        "collections",
+                        if all.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::List(all.into())
+                        },
+                    );
+                }
+                _ => object.set(key, value.clone()),
+            }
+        }
+        object
     }
 
     /// Gives an object its place and its origin. When `place`, its last node says where it is and goes away.
@@ -732,48 +774,6 @@ impl<'a> Old<'a> {
     }
 }
 
-/// The record and the small settings, which had a place of their own in the file, as one.
-pub(super) fn with_props(name: &str, record: Map, props: &Map) -> Object {
-    let mut object = Object::read(record);
-    if object.label().is_none() {
-        object.set("label", name.into());
-    }
-    for (key, value) in props.iter() {
-        match &**key {
-            // two switches for the same thing
-            "show_viewport" | "show_render" => {
-                if *value == Value::Bool(false) {
-                    object.set(if &**key == "show_viewport" { "view" } else { "render" }, false.into());
-                }
-            }
-            "sets" => {
-                let mut all: Vec<Value> = vec![];
-                for set in value
-                    .text()
-                    .unwrap_or_default()
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    if !all.contains(&set.into()) {
-                        all.push(set.into());
-                    }
-                }
-                object.set(
-                    "collections",
-                    if all.is_empty() {
-                        Value::Null
-                    } else {
-                        Value::List(all.into())
-                    },
-                );
-            }
-            _ => object.set(key, value.clone()),
-        }
-    }
-    object
-}
-
 /// What the old app took from a parent. For a mirrored one that gives only its rotation, it counted the smallest axis as the
 /// mirrored one, and the last one for the size.
 fn old_taken(parent: &Matrix, object: &Object) -> Matrix {
@@ -818,7 +818,7 @@ fn on(keys: &Value, by: f64) -> Value {
 }
 
 /// How the old app turned a lamp: -Z along the way it shines, Y as far up as it can be.
-pub(super) fn facing(way: V3) -> Turn {
+fn facing(way: V3) -> Turn {
     let long = |a: V3| a.iter().map(|x| x * x).sum::<f64>().sqrt();
     let n = long(way);
     let z = if n > 1e-12 {
