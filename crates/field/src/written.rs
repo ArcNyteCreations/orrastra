@@ -442,13 +442,14 @@ impl Written {
             .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 
-    /// Whether it has parts of a smooth surface, or a curve of hundreds of parts: each ray takes long in those.
+    /// Whether each ray takes long in it: it has parts of a smooth surface, a curve of hundreds of parts, or bevels. Bevels with a sculpt
+    /// over them don't count: only the picture engine shows a stroke at once and as it is.
     pub fn is_slow(&self) -> bool {
-        self.steps.iter().any(|step| {
-            let bits = step[0][3].to_bits();
-            let kind = bits & 0xff;
-            kind == Kind::Sheets as u32 || kind == Kind::Curve as u32 && bits & IN_BALLS != 0
-        })
+        let has = |is: &dyn Fn(u32) -> bool| self.steps.iter().any(|step| is(step[0][3].to_bits()));
+        let has_kind = |kind: Kind| has(&|bits| bits & 0xff == kind as u32);
+        has_kind(Kind::Sheets)
+            || has(&|bits| bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
+            || has_kind(Kind::Bevel) && !has_kind(Kind::Tiles)
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.

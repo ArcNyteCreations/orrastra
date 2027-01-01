@@ -2,11 +2,12 @@
 //! From the distances a stroke worked on to the tiles that are kept: only what is another shape than the recipe below, and in the
 //! form that shows no line of it.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_field::{Tile, Tiles};
+use orrastra_field::{Tile, Tiles, long};
 use orrastra_jobs::Job;
 
 use crate::blocks::{Block, Blocks, MANY, Now, border, on};
@@ -36,6 +37,8 @@ pub(crate) struct Settled {
     /// The tiles that are the stroke's own.
     own: Arc<HashSet<Slot>>,
     pub clay: Clay,
+    /// The same before its finer tiles went over to coarser ones beside them.
+    apart: Clay,
     /// Since then these were cut into finer ones.
     parted: Vec<Slot>,
 }
@@ -50,6 +53,7 @@ impl Settled {
             self.ground = to.clone();
             for slot in all {
                 self.clay.split(slot);
+                self.apart.split(slot);
                 self.parted.push(slot);
             }
         }
@@ -147,7 +151,7 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now, last: Option<&Settled>) -> Resul
     let before = &now.ground.clay;
     let (mut clay, mut own) = last.map_or_else(
         || (before.clone(), HashSet::new()),
-        |l| (l.clay.clone(), HashSet::clone(&l.own)),
+        |l| (l.apart.clone(), HashSet::clone(&l.own)),
     );
     let mut new: Vec<(Slot, Made)> = vec![];
     for (slot, made) in slots.iter().zip(made) {
@@ -178,11 +182,29 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now, last: Option<&Settled>) -> Resul
         }
         from += level.len();
     }
+    // a coarse corner can lie in a finer tile, so all are there by now
+    let apart = clay;
+    let mut clay = last.map_or_else(|| before.clone(), |l| l.clay.clone());
+    for slot in slots.iter() {
+        clay.put(*slot, apart.get(*slot).cloned());
+    }
+    let mut from = 0;
+    for level in new.chunk_by(|a, b| a.0.fine == b.0.fine) {
+        let (all, clays) = (new.clone(), [clay.clone(), apart.clone()]);
+        let joined = job.share(level.len(), move |i| Ok(joined(&clays, all[from + i].0)))?;
+        for ((slot, _), tile) in level.iter().zip(joined) {
+            if let Some(tile) = tile {
+                clay.put(*slot, Some(Arc::new(tile)));
+            }
+        }
+        from += level.len();
+    }
     Ok(Settled {
         ground: now.ground.clone(),
         blocks: now.blocks.clone(),
         own,
         clay,
+        apart,
         parted: vec![],
     })
 }
@@ -255,27 +277,40 @@ fn corner(slot: Slot, i: usize) -> I3 {
 /// between less and less, or a line would show where that changes. Empty where no edge is near.
 fn by_edges(slot: Slot, edges: &HashMap<Slot, Vec<I3>>) -> Vec<f64> {
     const BESIDE: f64 = 1.5; // cells
-    const FAR: f64 = 7.0; // a tile, so those beside it know all there are
-    let none = vec![];
-    let [low, high] = [corner(slot, 0), corner(slot, MANY - 1)];
-    let near = |p: &&I3| (0..3).all(|k| ((low[k] - p[k]).max(p[k] - high[k]) as f64) <= FAR);
+    const FAR: i64 = 7; // a tile, so those beside it know all there are
+    const SIDE: usize = Tiles::SIDE;
+    /// The corners looked at along an axis.
+    const WIDE: usize = SIDE + 2 * FAR as usize;
+    const NONE: i64 = 1 << 20;
+    let low = corner(slot, 0);
+    let mut near = vec![NONE; WIDE * WIDE * WIDE];
+    let mut any = false;
     let all = ways().map(|way| slot.beside(way)).chain([slot]);
-    let all: Vec<I3> = all
-        .flat_map(|s| edges.get(&s).unwrap_or(&none))
-        .filter(near)
-        .copied()
-        .collect();
-    if all.is_empty() {
+    for p in all.filter_map(|s| edges.get(&s)).flatten() {
+        let at: I3 = std::array::from_fn(|k| p[k] - low[k] + FAR);
+        if at.iter().all(|x| (0..WIDE as i64).contains(x)) {
+            let [x, y, z] = at.map(|x| x as usize);
+            near[(x * WIDE + y) * WIDE + z] = 0;
+            any = true;
+        }
+    }
+    if !any {
         return vec![];
     }
-    let one = |i: usize| {
-        let p = corner(slot, i);
-        let far = |e: &I3| (0..3).map(|k| (p[k] - e[k]).pow(2)).sum::<i64>();
-        let far = (all.iter().map(far).min().unwrap_or(i64::MAX) as f64).sqrt();
-        // evenly, as what shows of the change grows with how quick it is
-        ((FAR - far) / (FAR - BESIDE)).clamp(0.0, 1.0)
-    };
-    (0..MANY).map(one).collect()
+    // the square of how far the nearest one is, by one axis after the other: each time the first axis goes and comes back as the last
+    for _ in 0..3 {
+        let rest = near.len() / WIDE;
+        let one = |i: usize| {
+            let (i, x) = (i / SIDE, (i % SIDE) as i64 + FAR);
+            let far = |j: usize| near[j * rest + i] + (x - j as i64).pow(2);
+            (0..WIDE).map(far).min().unwrap_or(NONE)
+        };
+        near = (0..rest * SIDE).map(one).collect();
+    }
+    let far = FAR as f64;
+    // evenly, as what shows of the change grows with how quick it is
+    let one = |near: i64| ((far - (near as f64).sqrt()) / (far - BESIDE)).clamp(0.0, 1.0);
+    near.into_iter().map(one).collect()
 }
 
 /// The values and weights of a tile, or none where nothing is left to keep.
@@ -332,4 +367,61 @@ fn agree(clay: &Clay, slot: Slot, new: &HashSet<Slot>, values: &mut [f32], weigh
             (values[i], weights[i]) = (value(v, slot.cell()), weight(w));
         }
     }
+}
+
+/// A tile beside coarser ones, which goes over to what they can hold: an edge is softer there, and would end in a step. None beside
+/// none. The coarser ones have gone over already, the others not.
+fn joined([clay, apart]: &[Clay; 2], slot: Slot) -> Option<Tile> {
+    let coarser = clay.kinds().take_while(|f| *f < slot.fine);
+    let coarser: Vec<i32> = coarser.collect();
+    let beside = ways().filter_map(|way| {
+        let there = { &coarser }
+            .iter()
+            .rev()
+            .find(|f| clay.get(slot.beside(way).around(**f)).is_some())?;
+        Some((way, *there))
+    });
+    let beside: Vec<(I3, i32)> = beside.collect();
+    if beside.is_empty() {
+        return None;
+    }
+    let tile = clay.get(slot)?;
+    let wide = Tiles::CELLS as f64;
+    let one = |i: usize| {
+        let (at, p) = (on(i), slot.corner(i));
+        let own = tile.at(at.map(|x| x as f64));
+        // how far it is from each of them, in cells
+        let far = |way: &I3| {
+            let far = |k: usize| match way[k] {
+                -1 => at[k] as f64,
+                1 => wide - at[k] as f64,
+                _ => 0.0,
+            };
+            long([far(0), far(1), far(2)])
+        };
+        let near = beside.iter().map(|(way, fine)| (far(way), *fine));
+        let (far, fine) = near
+            .min_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal))
+            .unwrap_or((wide, 0));
+        if far >= wide {
+            return own;
+        }
+        let cell = crate::clay::cell(fine);
+        let low = p.map(|x| (x / cell).floor());
+        let mut sum = own.map(|x| x * far / wide);
+        for j in 0..8 {
+            let on: [f64; 3] = std::array::from_fn(|k| (j >> k & 1) as f64);
+            let by: f64 = (0..3).map(|k| 1.0 - (p[k] / cell - low[k] - on[k]).abs()).product();
+            if by > 0.0 {
+                let there = std::array::from_fn(|k| (low[k] + on[k]) * cell);
+                let there = clay.coarser(there, slot.fine).or_else(|| apart.over(there));
+                let there = there.unwrap_or([0.0; 2]);
+                (0..2).for_each(|k| sum[k] += (1.0 - far / wide) * by * there[k]);
+            }
+        }
+        sum
+    };
+    let all = (0..MANY).map(one).map(|[v, w]| (value(v, slot.cell()), weight(w)));
+    let (values, weights) = all.unzip();
+    Some(Tile::new(values, Some(weights)))
 }

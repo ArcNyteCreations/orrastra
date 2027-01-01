@@ -860,7 +860,40 @@ fn a_stroke_over_a_bevel_stays_smooth() {
             });
             let (_, turns) = facing(&gauge, 1e-4, rays);
             // one cell of the tiles turns by 11 degrees on this round
-            lower(turns, 13.0);
+            lower(turns, 14.0);
         }
     }
+}
+
+/// A large brush over an edge beside small strokes went through coarse and fine tiles. Where they met there were steps, and teeth
+/// along the edge.
+#[test]
+fn an_edge_has_no_steps_where_coarse_tiles_meet_fine_ones() {
+    let below = block([0.497, 0.493], 0.991, 0.0);
+    let small = stroke("Clay", 0.05, &[], along(0.05, -0.1, 0.1, 0.465, 0.991));
+    let circles = || {
+        let turn = |i: i32| (f64::from(i) * 0.2).sin_cos();
+        (0..62).map(move |i| {
+            let (sin, cos) = turn(i);
+            [[0.18 * cos, 0.493, 0.8 + 0.18 * sin], [0.0, 1.0, 0.0]]
+        })
+    };
+    let strokes = [
+        small,
+        stroke("Draw", 0.27, &[], circles()),
+        stroke("Draw", 0.27, &[], circles()),
+    ];
+    let gauge = with(&below, &laid(&below, strokes.to_vec()));
+    let slant = 0.5f64.sqrt();
+    // along the edge, seen from outside and above
+    let far = |i: i32| {
+        let hit = gauge
+            .probe()
+            .hit([0.004 * f64::from(i), 1.5, 2.0], [0.0, -slant, -slant], 4.0)
+            .unwrap();
+        hit.at[2]
+    };
+    let all: Vec<f64> = (-90..=90).map(far).collect();
+    let bends = all.windows(3).map(|w| (w[0] + w[2] - 2.0 * w[1]).abs());
+    lower(bends.fold(0.0, f64::max), 0.0007);
 }

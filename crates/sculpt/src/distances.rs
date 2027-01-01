@@ -20,26 +20,16 @@ const STEADY: [f64; 2] = [0.9, 1.1];
 /// So near the surface, in cells, the shape's own numbers are right again.
 const NEAR: f64 = 0.25;
 
-/// What was worked out, for each tile. None where the shape's own numbers are right.
+/// The distances at the corners of a tile. None where the shape's own numbers are right.
+pub(crate) type Measured = Option<Arc<[f32]>>;
+
+/// What was worked out, for each tile.
 #[derive(Default)]
-pub(crate) struct Distances(Mutex<HashMap<Slot, Option<Arc<[f32]>>>>);
+pub(crate) struct Distances(Mutex<HashMap<Slot, Measured>>);
 
 impl Distances {
-    /// The distance at a place, whose number in the shape is `value`, by cells as fine as these.
-    pub fn at(&self, probe: &mut Probe, p: P3, value: f64, fine: i32) -> f64 {
-        let slot = Slot::of(p, fine);
-        let cell = slot.cell();
-        let Some(all) = self.of(probe, slot) else {
-            return value;
-        };
-        let low = slot.low();
-        let on = std::array::from_fn(|k| (p[k] - low[k]) / cell);
-        let far = between(on, |i| f64::from(all[i]));
-        let by = (far.abs() / (NEAR * cell)).min(1.0);
-        value + by * (far - value)
-    }
-
-    fn of(&self, probe: &mut Probe, slot: Slot) -> Option<Arc<[f32]>> {
+    /// At the corners of a tile.
+    pub fn of(&self, probe: &mut Probe, slot: Slot) -> Measured {
         let all = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(known) = all().get(&slot) {
             return known.clone();
@@ -51,7 +41,19 @@ impl Distances {
     }
 }
 
-fn measured(probe: &mut Probe, slot: Slot) -> Option<Arc<[f32]>> {
+/// The distance at a place in a tile, from those at its corners.
+pub(crate) fn at(probe: &mut Probe, p: P3, slot: Slot, all: &[f32]) -> f64 {
+    let (low, near) = (slot.low(), NEAR * slot.cell());
+    let on = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
+    let far = between(on, |i| f64::from(all[i]));
+    if far.abs() >= near {
+        return far;
+    }
+    let value = probe.value(p);
+    value + far.abs() / near * (far - value)
+}
+
+fn measured(probe: &mut Probe, slot: Slot) -> Measured {
     let cell = slot.cell();
     let most = AROUND as f64 * cell;
     // nothing near it
@@ -64,23 +66,26 @@ fn measured(probe: &mut Probe, slot: Slot) -> Option<Arc<[f32]>> {
         let on = on(i);
         std::array::from_fn(|k| low[k] + (on[k] as f64 - AROUND as f64) * cell)
     };
-    let values: Vec<f64> = (0..WIDE.pow(3)).map(|i| probe.value(place(i))).collect();
+    // the tile and a corner around it say whether there is anything to do
+    let near = |i: usize| on(i).iter().all(|x| (AROUND - 1..WIDE + 1 - AROUND).contains(x));
+    let mut values: Vec<f64> = (0..WIDE.pow(3))
+        .map(|i| if near(i) { probe.value(place(i)) } else { 0.0 })
+        .collect();
     // how much the numbers grow away from the surface, by the nearer one on each axis
     let is_steady = |i: usize| {
-        let (v, on) = (values[i], on(i));
+        let v = values[i];
         let grows = |k: usize| {
-            let down = (on[k] > 0).then(|| values[i - STEPS[k]]);
-            let up = (on[k] + 1 < WIDE).then(|| values[i + STEPS[k]]);
-            let all = [down, up].into_iter().flatten();
-            all.map(|x| v.signum() * (v - x) / cell).fold(0.0, f64::max)
+            let all = [values[i - STEPS[k]], values[i + STEPS[k]]];
+            all.map(|x| v.signum() * (v - x) / cell).into_iter().fold(0.0, f64::max)
         };
-        let by = long([grows(0), grows(1), grows(2)]);
-        // on the outside the nearer one can be missing
-        let inside = on.iter().all(|x| (1..WIDE - 1).contains(x));
-        !inside || v.abs() > most || (STEADY[0]..=STEADY[1]).contains(&by)
+        v.abs() > most || (STEADY[0]..=STEADY[1]).contains(&long([grows(0), grows(1), grows(2)]))
     };
-    if (0..values.len()).all(is_steady) {
+    let own = |i: &usize| on(*i).iter().all(|x| (AROUND..WIDE - AROUND).contains(x));
+    if (0..values.len()).filter(own).all(is_steady) {
         return None;
+    }
+    for i in (0..values.len()).filter(|i| !near(*i)) {
+        values[i] = probe.value(place(i));
     }
     let mut found: Vec<(P3, P3)> = vec![];
     for i in 0..values.len() {
@@ -97,9 +102,15 @@ fn measured(probe: &mut Probe, slot: Slot) -> Option<Arc<[f32]>> {
         let at = crate::blocks::on(i).map(|x| x + AROUND);
         let value = values[(0..3).map(|k| at[k] * STEPS[k]).sum::<usize>()];
         let off = |q: &P3| dot(sub(*q, p), sub(*q, p));
-        let nearest = found.iter().min_by(|a, b| off(&a.0).total_cmp(&off(&b.0)));
+        let (mut nearest, mut least) = (None, most * most);
+        for one in &found {
+            let off = off(&one.0);
+            if off < least {
+                (nearest, least) = (Some(one), off);
+            }
+        }
         let sign = if value < 0.0 { -1.0 } else { 1.0 };
-        let Some((q, out)) = nearest.filter(|q| off(&q.0) < most * most) else {
+        let Some((q, out)) = nearest else {
             return (sign * value.abs().max(most)) as f32;
         };
         (sign * nearer(probe, p, *q, *out, cell)) as f32

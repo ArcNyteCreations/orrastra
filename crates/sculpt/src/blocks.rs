@@ -196,7 +196,7 @@ impl Now {
     /// What is there now at a place that has a tile. None where only the shape below is.
     pub fn over(&self, p: P3, base: &mut impl FnMut(P3) -> f64) -> Option<f64> {
         self.worked(p, &|b| &b.now).or_else(|| {
-            let [value, weight] = self.ground.over(p)?;
+            let [value, weight] = self.ground.clay.over(p)?;
             Some(if weight >= 1.0 {
                 value
             } else {

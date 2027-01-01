@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The shape below the strokes, seen as it lies in the world.
 
-use std::ops::Deref;
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind};
 use orrastra_scene::{Turn, lengths, sized};
 use orrastra_strokes::Dab;
 
-use crate::clay::P3;
-use crate::distances::Distances;
+use crate::clay::{P3, Slot, cell};
+use crate::distances::{Distances, Measured, at};
 
 /// The shape that strokes lie on, as the brushes see it: an object that was scaled unevenly is as long along each axis as it is in
 /// the world. So a cube made flat takes a stroke as a plate does that was made flat, and no cell is a thousand times as fine along
@@ -25,6 +26,9 @@ pub struct Below {
 
 /// An object whose axes differ less than this, as a part of the longest, was scaled evenly.
 const EVEN: f64 = 0.01;
+
+/// Farther from the surface than so many cells an edge makes no difference.
+const SOFT: f64 = 3.0;
 
 impl Below {
     /// `world` is what a step in the shape is in the world when the first stroke begins. Later ones go by the same cells.
@@ -60,12 +64,13 @@ impl Below {
         self.distances.is_some()
     }
 
-    /// How far a place is from the surface, by cells as fine as these.
-    pub(crate) fn distance(&self, probe: &mut Probe, p: P3, fine: i32) -> f64 {
-        let value = probe.value(p);
-        match &self.distances {
-            Some(all) => all.at(probe, p, value, fine),
-            None => value,
+    /// To ask much about places near each other.
+    pub(crate) fn look(&self) -> Look<'_> {
+        Look {
+            probe: self.probe(),
+            distances: self.distances.as_ref(),
+            known: HashMap::new(),
+            last: None,
         }
     }
 
@@ -95,5 +100,59 @@ impl Deref for Below {
 
     fn deref(&self) -> &Gauge {
         &self.gauge
+    }
+}
+
+/// A probe that also knows distances where the shape's own numbers aren't any, and keeps those it needed: many threads ask for the
+/// same ones at once.
+pub(crate) struct Look<'a> {
+    probe: Probe<'a>,
+    distances: Option<&'a Distances>,
+    known: HashMap<Slot, Measured>,
+    last: Option<(Slot, Measured)>,
+}
+
+impl<'a> Deref for Look<'a> {
+    type Target = Probe<'a>;
+
+    fn deref(&self) -> &Probe<'a> {
+        &self.probe
+    }
+}
+
+impl DerefMut for Look<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.probe
+    }
+}
+
+impl Look<'_> {
+    /// How far a place is from the surface, by cells as fine as this. What a brush brings here from elsewhere has its edges anywhere
+    /// between the corners, and they would show teeth: `soft` from 0 to 1 makes them as soft as a cell.
+    pub fn distance(&mut self, p: P3, fine: i32, soft: f64) -> f64 {
+        let cell = cell(fine);
+        let value = self.one(p, fine);
+        if soft == 0.0 || value.abs() > SOFT * cell {
+            return value;
+        }
+        let corner = |i: usize| std::array::from_fn(|k| p[k] + ((i >> k & 1) as f64 - 0.5) * soft * cell);
+        (0..8).map(|i| self.one(corner(i), fine)).sum::<f64>() / 8.0
+    }
+
+    fn one(&mut self, p: P3, fine: i32) -> f64 {
+        let Some(distances) = self.distances else {
+            return self.probe.value(p);
+        };
+        let slot = Slot::of(p, fine);
+        if self.last.as_ref().is_none_or(|(last, _)| *last != slot) {
+            let probe = &mut self.probe;
+            let all = self.known.entry(slot).or_insert_with(|| distances.of(probe, slot));
+            self.last = Some((slot, all.clone()));
+        }
+        let all = self.last.as_ref().and_then(|(_, all)| all.as_ref());
+        match all {
+            Some(all) => at(&mut self.probe, p, slot, all),
+            None => self.probe.value(p),
+        }
     }
 }

@@ -6,13 +6,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use orrastra_field::{Probe, add, dot, long, scale, sub};
+use orrastra_field::{add, dot, long, scale, sub};
 use orrastra_jobs::Job;
 use orrastra_scene::{across, unit, way};
 use orrastra_strokes::{Dab, Stroke, has_size};
 
 use crate::Below;
 use crate::apart::Apart;
+use crate::below::Look;
 use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border};
 use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
@@ -498,7 +499,7 @@ impl Sculpting {
         }
         let (now, all, does) = (self.now.clone(), new.clone(), self.rule.does);
         let made = self.job.share(new.len(), move |i| {
-            let mut probe = now.ground.below.probe();
+            let mut probe = now.ground.below.look();
             let made = Block::new(&now, all[i], &mut probe, does);
             probe.check()?;
             Ok(made)
@@ -605,7 +606,7 @@ impl Sculpting {
             let mut site = Site {
                 slot,
                 around: now.around(slot, &|b| &b.now),
-                probe: now.ground.below.probe(),
+                probe: now.ground.below.look(),
                 block: &mut block,
                 own: &own,
                 now: &now,
@@ -674,7 +675,7 @@ impl Sculpting {
         };
         let made = self.job.share(slots.len(), move |i| {
             let (slot, ground) = (of[i], &now.ground);
-            let mut probe = ground.below.probe();
+            let mut probe = ground.below.look();
             let has = ground.clay.get(slot).is_some();
             if !has {
                 // a look at some places says whether the surface went through here, or does now
@@ -714,10 +715,11 @@ impl Sculpting {
 }
 
 /// What is at a place where something else came by a pull.
-fn comes(ground: &Ground, probe: &mut Probe, apart: Option<&Option<Apart>>, [p, from]: [P3; 2], fine: i32) -> f64 {
+fn comes(ground: &Ground, probe: &mut Look, apart: Option<&Option<Apart>>, [p, from]: [P3; 2], fine: i32) -> f64 {
+    let soft = (long(sub(from, p)) / crate::clay::cell(fine)).min(1.0);
     match apart {
-        Some(Some(apart)) => apart.joined(p, from, |p| ground.value(probe, p, fine)),
-        _ => ground.value(probe, from, fine),
+        Some(Some(apart)) => apart.joined(p, from, |p| ground.value(probe, p, fine, 0.0)),
+        _ => ground.value(probe, from, fine, soft),
     }
 }
 
@@ -798,7 +800,7 @@ struct Site<'a> {
     own: &'a Block,
     block: &'a mut Block,
     around: Around,
-    probe: Probe<'a>,
+    probe: Look<'a>,
     all: &'a [Press],
     /// How far each dab goes toward what it is after.
     parts: &'a [f64],
@@ -851,7 +853,12 @@ impl Rule {
     fn weights(&self, all: &[Press], slot: Slot, own: &Block) -> Vec<f64> {
         let ends = !self.build_up && matches!(self.does, Does::Draw | Does::Inflate | Does::Randomize);
         let mut weights = Vec::with_capacity(MANY * all.len());
+        let strongest = all.iter().map(|press| press.dab.strength).fold(0.0, f64::max);
         for (i, laid) in own.laid.iter().enumerate() {
+            if ends && f64::from(*laid) >= strongest {
+                weights.resize(weights.len() + all.len(), 0.0);
+                continue;
+            }
             let p = slot.corner(i);
             weights.extend(all.iter().map(|press| self.reach(press, p)));
             let here = weights.len() - all.len()..;
@@ -990,10 +997,12 @@ impl Rule {
         if matches!(self.does, Does::Draw | Does::Crease) {
             site.block.laid[i] += laid as f32;
         }
-        let mut value = site
-            .now
-            .ground
-            .value(&mut site.probe, add(p, way_so_far), site.slot.fine);
+        let mut value = site.now.ground.value(
+            &mut site.probe,
+            add(p, way_so_far),
+            site.slot.fine,
+            (long(way_so_far) / site.slot.cell()).min(1.0),
+        );
         if matches!(self.does, Does::Blob | Does::Thumb) {
             let most = site.most();
             let press = &{ site.all }[most];
@@ -1067,7 +1076,7 @@ impl Now {
 
 impl Block {
     /// As it is when the stroke begins, or comes here. Says whether something beside it went on into it.
-    fn new(now: &Now, slot: Slot, probe: &mut Probe, does: Does) -> (Block, bool) {
+    fn new(now: &Now, slot: Slot, probe: &mut Look, does: Does) -> (Block, bool) {
         let base: Arc<[f32]> = (0..MANY).map(|i| probe.value(slot.corner(i)) as f32).collect();
         let tile = now.ground.clay.get(slot);
         let part = |w: &u16| (f64::from(*w) / f64::from(orrastra_field::Tile::ALL)) as f32;
@@ -1081,7 +1090,7 @@ impl Block {
         let mut off = vec![];
         if now.ground.below.has_distances() {
             let of = |i: usize| {
-                let more = now.ground.below.distance(probe, slot.corner(i), slot.fine) - f64::from(base[i]);
+                let more = probe.distance(slot.corner(i), slot.fine, 0.0) - f64::from(base[i]);
                 more as f32 * (1.0 - whole.get(i).unwrap_or(&0.0))
             };
             off = (0..MANY).map(of).collect();
@@ -1126,8 +1135,8 @@ impl Block {
                     ([0.0; 3], 0.0)
                 };
                 known.push((i, [was - base, is - base, laid, added, way[0], way[1], way[2]]));
-            } else if now.ground.over(p).is_some() {
-                let by = now.ground.value(probe, p, slot.fine) - base;
+            } else if now.ground.clay.over(p).is_some() {
+                let by = now.ground.value(probe, p, slot.fine, 0.0) - base;
                 known.push((i, [by, by, 0.0, 0.0, 0.0, 0.0, 0.0]));
             }
         }
@@ -1145,14 +1154,18 @@ impl Block {
                 all += near;
             }
             let [was, is, laid, added, way @ ..] = sum.map(|x| x / all);
-            start[i] += was as f32;
             block.laid[i] = laid as f32;
             if does.moves() {
+                // it reads what was there, and only its way goes on
                 let from = add(slot.corner(i), way);
-                block.now[i] = (now.ground.value(probe, from, slot.fine) + added) as f32;
+                block.now[i] = (now
+                    .ground
+                    .value(probe, from, slot.fine, (long(way) / slot.cell()).min(1.0))
+                    + added) as f32;
                 block.moved[i] = way.map(|x| x as f32);
                 block.added[i] = added as f32;
             } else {
+                start[i] += was as f32;
                 block.now[i] += is as f32;
             }
         }

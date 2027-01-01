@@ -7,6 +7,7 @@ use std::sync::Arc;
 use orrastra_field::{Change, Probe, Tile, Tiles, Within};
 
 use crate::Below;
+use crate::below::Look;
 
 pub(crate) type P3 = [f64; 3];
 pub(crate) type I3 = [i64; 3];
@@ -274,6 +275,28 @@ impl Clay {
         })
     }
 
+    /// The value and the weight of the tile there. On the border of a tile and nothing it is the tile's.
+    pub(crate) fn over(&self, p: P3) -> Option<[f64; 2]> {
+        let fines = || self.kinds().rev();
+        fines()
+            .find_map(|fine| self.at(Slot::of(p, fine), p))
+            .or_else(|| fines().find_map(|fine| touching(p, fine).find_map(|slot| self.at(slot, p))))
+    }
+
+    /// The same, only of tiles coarser than this, and the coarsest first: on a border the finer ones go by those.
+    pub(crate) fn coarser(&self, p: P3, fine: i32) -> Option<[f64; 2]> {
+        let coarser = self.kinds().take_while(|f| *f < fine);
+        let mut all = coarser.flat_map(|fine| std::iter::once(Slot::of(p, fine)).chain(touching(p, fine)));
+        all.find_map(|slot| self.at(slot, p))
+    }
+
+    fn at(&self, slot: Slot, p: P3) -> Option<[f64; 2]> {
+        let (tile, low) = (self.get(slot)?, slot.low());
+        Some(tile.at(std::array::from_fn(|k| {
+            ((p[k] - low[k]) / slot.cell()).clamp(0.0, CELLS as f64)
+        })))
+    }
+
     /// Puts eight finer ones in the place of one. The shape stays as it is: they go straight between the same corners.
     pub(crate) fn split(&mut self, slot: Slot) {
         let Some(tile) = self.get(slot).cloned() else { return };
@@ -323,27 +346,12 @@ impl Ground {
     }
 
     /// How far a place is from the surface, for a tile as fine as this.
-    pub fn value(&self, probe: &mut Probe, p: P3, fine: i32) -> f64 {
-        match self.over(p) {
+    pub fn value(&self, look: &mut Look, p: P3, fine: i32, soft: f64) -> f64 {
+        match self.clay.over(p) {
             Some([value, weight]) if weight >= 1.0 => value,
-            Some([value, weight]) => (1.0 - weight) * self.below.distance(probe, p, fine) + value,
-            None => self.below.distance(probe, p, fine),
+            Some([value, weight]) => (1.0 - weight) * look.distance(p, fine, soft) + value,
+            None => look.distance(p, fine, soft),
         }
-    }
-
-    /// The value and the weight of the tile there. On the border of a tile and nothing it is the tile's.
-    pub fn over(&self, p: P3) -> Option<[f64; 2]> {
-        let of = |slot: Slot| {
-            let tile = self.clay.get(slot)?;
-            let low = slot.low();
-            Some(tile.at(std::array::from_fn(|k| {
-                ((p[k] - low[k]) / slot.cell()).clamp(0.0, CELLS as f64)
-            })))
-        };
-        let fines = || self.clay.kinds().rev();
-        fines()
-            .find_map(|fine| of(Slot::of(p, fine)))
-            .or_else(|| fines().find_map(|fine| touching(p, fine).find_map(of)))
     }
 }
 
