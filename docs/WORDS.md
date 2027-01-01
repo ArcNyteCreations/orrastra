@@ -164,6 +164,7 @@ wrong way costs a reader more than no name at all.
 | sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
 | rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
 | among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
+| rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | ruler, `core::Ruler` | What a person measures between two places. It stays in the scene (`rulers`) | `nodes::Measure`: numbers of a shape, for formulas |
 | tip, `core::Tip` | A place a ruler holds on to: its start, end or corner. A part of a shape by its handle, or a place | |

@@ -77,6 +77,8 @@ pub enum Follows {
     Around,
     /// Meters away from the held place, as they look there.
     Away,
+    /// Meters from where the hand began, whichever way it goes, as they look at the held place.
+    Apart,
     /// Three numbers, with the hand wherever it goes or along locked axes.
     Place,
     /// Degrees about three axes, of which one counts: the locked one, or that which points most toward the person.
@@ -207,7 +209,41 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         numbers: drawn(input, follows),
         ..of_objects("move", follows, 0.0)
     };
+    let of_faces = |id, numbers: [(&'static str, Follows, f64, Option<&'static str>); 2], keys, keeps| Tool {
+        id,
+        command: command(id).expect("it is in the list"),
+        numbers: numbers
+            .map(|(input, follows, from, key)| Number {
+                input,
+                follows,
+                from,
+                key,
+            })
+            .into(),
+        keys,
+        keeps,
+        ..of_objects("move", Follows::Place, 0.0)
+    };
+    const SWITCH: &[&str] = &[];
     let all = [
+        of_faces(
+            "extrude",
+            [
+                ("distance", Follows::Out, 0.0, None),
+                ("inset", Follows::Apart, 0.0, Some("I")),
+            ],
+            vec![("T", "together", SWITCH)],
+            vec!["together"],
+        ),
+        of_faces(
+            "inset_faces",
+            [
+                ("width", Follows::Apart, 0.0, None),
+                ("depth", Follows::Out, 0.0, Some("D")),
+            ],
+            vec![("O", "outset", SWITCH), ("T", "together", SWITCH)],
+            vec!["depth", "together"],
+        ),
         pull("pull_face", "distance", Follows::Out),
         pull("pull_part", "by", Follows::Place),
         cut("cut_box", "box", drawn("size", Follows::Across)),

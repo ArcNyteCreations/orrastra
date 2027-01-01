@@ -378,3 +378,76 @@ fn a_drag_pulls_what_is_lit() {
         0.0
     );
 }
+
+/// E pulls the picked face out into a step of its own and goes on from there, I leaves a rim, and given up nothing is left.
+#[test]
+fn faces_are_extruded_and_inset_by_their_keys() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    s.key("Tab");
+    let before = s.now().scene.write();
+    let (top, higher) = (at(&mut s, [0.35, -0.35, 1.0]), at(&mut s, [0.35, -0.35, 1.3]));
+    s.go(top);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    s.click(top);
+    s.until(|n| n.parts.len() == 1);
+    s.key("E");
+    s.go(higher);
+    s.until(|n| n.scene.write() != before);
+    photo(&mut s, &mut camera, "extrude");
+    s.key("Escape");
+    s.until(|n| n.scene.write() == before);
+
+    // in, it stops before nothing is left, and says where
+    s.key("E");
+    s.write("-5");
+    for _ in 0..200 {
+        if s.says("It stops at") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        s.step(vec![]);
+    }
+    assert!(s.says("It stops at 0.999 m"));
+    s.key("Escape");
+    s.until(|n| n.scene.write() == before);
+
+    s.key("E");
+    s.write("0.3");
+    s.key("Return");
+    s.until(|n| n.scene.write() != before);
+    assert!((number(&mut s, "extrude_faces", "distance", 0) - 0.3).abs() < 1e-9);
+    let first = s.now().scene.write();
+
+    // the new face is picked: a rim around it and around the hole, and the depth by its key in the same go
+    s.key("I");
+    let beside = at(&mut s, [0.42, -0.35, 1.3]);
+    s.go(beside);
+    s.until(|n| n.scene.write() != first);
+    photo(&mut s, &mut camera, "inset");
+    s.key("D");
+    s.write("-0.15");
+    s.step(vec![]);
+    s.key("Return");
+    let is_last = |s: &Stage| {
+        let now = s.now();
+        let mut all = now.scene.nodes().iter().filter(|(_, n)| *n.kind == *"extrude_faces");
+        all.any(|(_, n)| n.setting("distance").and_then(|v| v.number()) == Some(-0.15))
+    };
+    s.until(|_| true);
+    for _ in 0..200 {
+        if is_last(&s) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        s.step(vec![]);
+    }
+    assert!(is_last(&s), "the depth is kept");
+    photo(&mut s, &mut camera, "inset-deep");
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.write() == first);
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.write() == before);
+}

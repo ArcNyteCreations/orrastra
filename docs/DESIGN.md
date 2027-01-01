@@ -807,6 +807,12 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **A face seen straight from the front goes with the hand up and down.**
 - **What can't be pulled says so before the drag begins:** the command is tried once on a copy of the scene. A locked setting or one that an expression says is never changed by a pull.
 - **Picked parts are found anew before a pull**, because the shape may have changed since they were picked (`Mark::now`).
+- **Extrude and inset are one step** (`nodes/shapes/extrude.rs`, node `extrude_faces`): the faces by their names, a distance, and the width of the rim, each above or below 0. Out it adds solids, in it takes them away, at 0 it is the shape as it came. So a drag goes through 0 without a new beginning, and given up it leaves no step.
+- **What a face is bounded by is asked of the twin** (`Twin::rims`): the lines around it and around each hole, with a lasting name for each side, its round corners, and whether what is beside it rises or falls. What lies flush and touches is one face. `Shape::rims` keeps the last answers, since a drag asks the same for each picture.
+- **A rim is as wide everywhere** (`Rims::moved`): sides are moved along themselves, short ones go, and all stop before lines would cross.
+- **No skin is left and no gap** where walls would lie right in each other. What is pulled out begins as far under the face as its rounding goes. What is pushed in begins over the face, and where the part ends beside it goes out over that edge, as far and as deep as nothing else is there. Holes in the face go on: a pocket as a pocket, a block from its top, and of pockets with several floors in one those over the new face go down with it.
+- **Faces that go together** have no rim between them, and each grows into the corner between them. At a sharp angle each ends where the other one does.
+- **A face drawn from a round wall is made of many short sides**, each turning less than half a degree, so that no edge shows; a full circle stays one. A sliver of a round wall that only just comes through a side can be left out.
 
 ## Brushes and strokes
 

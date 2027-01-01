@@ -49,6 +49,8 @@ pub(crate) struct Grip {
     is_picked: bool,
     /// Of a round wall, in meters.
     radius: Option<f64>,
+    /// Of a face: it is a plane.
+    pub flat: bool,
 }
 
 impl Found {
@@ -384,6 +386,7 @@ fn grip_of(object: &Name, one: Reached) -> Grip {
     Grip {
         outs: one.out.clone(),
         radius: one.radius,
+        flat: one.flat,
         is_picked: false,
         anchor: anchor_on(object, one),
     }
@@ -645,6 +648,7 @@ impl Inside {
                 outs: vec![],
                 is_picked: true,
                 radius: None,
+                flat: false,
             })),
         };
         let shows = self.shows(i);

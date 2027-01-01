@@ -36,10 +36,8 @@ pub enum FoundKind {
 
 /// What people look for that is not here yet: its name, other words for it, and what it comes with. A tool that is built goes out
 /// of here.
-const LATER: [(&str, &str, &str); 6] = [
+const LATER: [(&str, &str, &str); 4] = [
     ("Edit Mode", "vertex edge face points polygon", EDITING),
-    ("Extrude", "push pull face region", EDITING),
-    ("Inset Faces", "border", EDITING),
     ("Loop Cut", "edge ring subdivide", EDITING),
     ("Knife", "cut face draw", EDITING),
     ("Sculpt Mode", "brush clay smooth grab", "It comes with sculpting"),

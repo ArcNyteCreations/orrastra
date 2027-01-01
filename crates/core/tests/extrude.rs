@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The commands that extrude and inset: lengths are those of the world, nothing is left of nothing, and the new faces are picked.
+
+use std::sync::Arc;
+
+use orrastra_core::{Args, Edit, State, change, command};
+use orrastra_field::{Face, Gauge, Shape, Twin};
+use orrastra_jobs::Urgency;
+use orrastra_nodes::{Anchor, Data};
+use orrastra_scene::{Name, Value};
+
+#[path = "../../nodes/tests/works/mod.rs"]
+mod works;
+
+use works::{Works, want};
+
+fn go(edit: &mut Edit, id: &str, all: &[(&str, Value)]) -> anyhow::Result<()> {
+    let args: Args = all.iter().map(|(n, v)| (Name::from(*n), v.clone())).collect();
+    change(edit, id, &command(id).unwrap().ready(&args))
+}
+
+/// A box of 1 m, sized so, with these of its faces picked.
+fn cube(scale: [f64; 3], sides: &[&str]) -> Edit {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_object", &[("type", "field_box".into())]).unwrap();
+    let object = edit.state.active.clone().unwrap();
+    let step = edit.object(&object).unwrap().node().unwrap().clone();
+    for (id, of, param, value) in [
+        ("set_node_param", ("node", step.clone()), "size", [1.0; 3]),
+        ("set_object_param", ("object", object.clone()), "scale", scale),
+        ("set_object_param", ("object", object.clone()), "location", [0.0; 3]),
+    ] {
+        let all = [
+            (of.0, Value::Text(of.1)),
+            ("param", param.into()),
+            ("value", value.into()),
+        ];
+        go(&mut edit, id, &all).unwrap();
+    }
+    let face = |side: &&str| {
+        let axis = ["x", "y", "z"].iter().position(|a| side.ends_with(a)).unwrap();
+        let sign = if side.starts_with('+') { 1.0 } else { -1.0 };
+        let along = |x: f64| std::array::from_fn(|i| if i == axis { x } else { 0.0 });
+        Anchor {
+            object: Some(object.clone()),
+            handle: orrastra_field::Handle {
+                kind: orrastra_field::HandleKind::Face,
+                of: vec![Face {
+                    by: (&*step).into(),
+                    solid: 0,
+                    side: (*side).into(),
+                    copies: vec![],
+                }],
+            },
+            on: 0,
+            rest: along(0.5 * sign),
+            at: along(0.5 * sign),
+            axes: Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+            out: Some(along(sign)),
+        }
+    };
+    edit.state.parts = sides.iter().map(face).collect();
+    edit
+}
+
+fn shape(edit: &Edit) -> Arc<Shape> {
+    let object = edit.state.scene.objects().iter().next().unwrap().1;
+    let step = object.node().unwrap().clone();
+    let works = Works::new(2, 1 << 30, &[]);
+    let results = works.ask(&edit.state.scene, vec![want(&step)], Urgency::View);
+    match &results.all[&want(&step)].data.as_ref().unwrap()[0] {
+        Data::Field(shape) => shape.clone(),
+        _ => panic!("no shape"),
+    }
+}
+
+fn size(edit: &Edit) -> [[f64; 3]; 2] {
+    Gauge::new(&shape(edit))
+        .size()
+        .map(|p| p.map(|x| (x * 1e5).round() / 1e5))
+}
+
+#[test]
+fn lengths_are_of_the_world_and_the_next_one_goes_on_from_there() {
+    let mut edit = cube([2.0; 3], &["+z"]);
+    go(&mut edit, "extrude", &[("distance", 0.5.into())]).unwrap();
+    assert_eq!(size(&edit), [[-0.5; 3], [0.5, 0.5, 0.75]]);
+    // the new face is picked and is where it says: the next one, and a pull of it
+    for _ in 0..2 {
+        let [part] = &edit.state.parts[..] else {
+            panic!("one is picked")
+        };
+        let twin = Twin::new(&shape(&edit));
+        assert!(twin.rims(&part.handle.of[0], part.rest, part.at).unwrap().is_some());
+        go(
+            &mut edit,
+            "inset_faces",
+            &[("width", 0.2.into()), ("depth", 0.2.into())],
+        )
+        .unwrap();
+    }
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.95]);
+    go(&mut edit, "pull", &[("distance", 0.3.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 1.1]);
+    let steps = edit
+        .state
+        .scene
+        .nodes()
+        .iter()
+        .filter(|(_, n)| *n.kind == *"extrude_faces");
+    assert_eq!(steps.count(), 3, "a pull changes the number of the step that made it");
+    // pushed through the plane it came out of, it is a pocket
+    go(&mut edit, "pull", &[("distance", (-0.7).into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.85]);
+}
+
+#[test]
+fn nothing_is_left_of_nothing_and_what_cannot_be_is_said() {
+    let mut edit = cube([1.0; 3], &["+z"]);
+    let before = edit.state.scene.write();
+    go(&mut edit, "extrude", &[]).unwrap();
+    go(
+        &mut edit,
+        "inset_faces",
+        &[("width", 0.1.into()), ("depth", 0.0.into())],
+    )
+    .unwrap();
+    assert!(edit.state.scene.write() == before);
+    assert_eq!(edit.state.parts.len(), 1, "and it is still picked");
+
+    // stretched: a whole face still goes as far as is said, a rim would not be even
+    let mut edit = cube([1.0, 1.0, 4.0], &["+z"]);
+    go(&mut edit, "extrude", &[("distance", 2.0.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 1.0]);
+    let mut edit = cube([1.0, 1.0, 4.0], &["+z"]);
+    let why = go(&mut edit, "inset_faces", &[("width", 0.1.into())]).unwrap_err();
+    assert!(why.to_string().contains("Apply > Scale"), "{why}");
+}
+
+#[test]
+fn several_faces_go_in_one_step() {
+    let mut edit = cube([1.0; 3], &["+z", "+x", "-y"]);
+    go(&mut edit, "extrude", &[("distance", 0.25.into())]).unwrap();
+    assert_eq!(size(&edit), [[-0.5, -0.75, -0.5], [0.75, 0.5, 0.75]]);
+    assert_eq!(edit.state.parts.len(), 3);
+    go(&mut edit, "extrude", &[("distance", 0.25.into())]).unwrap();
+    assert_eq!(size(&edit), [[-0.5, -1.0, -0.5], [1.0, 0.5, 1.0]]);
+}

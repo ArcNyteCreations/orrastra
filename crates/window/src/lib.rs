@@ -10,6 +10,7 @@ mod cameras;
 mod cutting;
 mod dragging;
 pub mod drops;
+mod extruding;
 mod files;
 mod form;
 mod gizmo;
@@ -231,6 +232,7 @@ struct Inside {
     grab: grab::Grab,
     strips: strip::Strips,
     sooner: sooner::Sooner,
+    face_room: extruding::FaceRoom,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     cutter: cutting::Cutter,
@@ -576,6 +578,7 @@ impl Window {
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
+                face_room: Default::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 cutter: Default::default(),
@@ -1300,6 +1303,11 @@ impl Inside {
         }
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
+            ("extrude" | "inset_faces", _) => self.extrudes(ui, command.id),
+            // Blender has I for both: with faces in the hand it is about them
+            ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
+                self.extrudes(ui, "inset_faces");
+            }
             // with points, edges and faces in the hand its key takes those
             ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),

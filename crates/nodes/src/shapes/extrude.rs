@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Flat faces pulled out of a shape or pushed into it, the whole of each or with a rim left around it. All of it is one step, so it
+//! stays changeable, and it goes along with the faces.
+
+use std::cell::OnceCell;
+use std::sync::Arc;
+
+use anyhow::Result;
+use orrastra_field::{
+    Bend, Contour, Face, Gauge, Operation, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, scale, sub,
+};
+
+use super::cut::{OFF, OVER};
+use super::outline::{corner_limit, inset};
+use super::{P3, shape, straight};
+use crate::{Anchor, Call, Data};
+
+type P2 = [f64; 2];
+
+type Solids = Vec<Arc<Shape>>;
+
+/// What is left at the least of a part that is pushed away as a whole.
+const LEFT: f64 = 1e-3;
+/// Two walls that face nearly this way count as square.
+const SQUARE: f64 = 0.01;
+/// So many places around a face are looked at.
+const LOOKS: usize = 24;
+
+pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
+    let of = call.shape("field")?;
+    let far = call.number("distance");
+    let picked = call.setting("faces").list().unwrap_or_default();
+    let picked = picked.iter().map(Anchor::read).collect::<Result<Vec<_>>>()?;
+    let mut all: Vec<(Arc<Rims>, &Face)> = vec![];
+    for anchor in picked.iter().filter(|_| far != 0.0) {
+        let Some(rims) = of.rims(&anchor.handle.of[0], anchor.rest, anchor.at) else {
+            continue;
+        };
+        // two that lie flush and touch are one face already
+        if !all.iter().any(|(known, _)| is_same(known, &rims)) {
+            all.push((rims, &anchor.handle.of[0]));
+        }
+    }
+    let faces: Vec<&Face> = all.iter().map(|(_, face)| *face).collect();
+    let gauge = OnceCell::new();
+    let bodies = all.iter().flat_map(|(rims, _)| {
+        let one = One {
+            call,
+            of: &of,
+            gauge: &gauge,
+            rims,
+            beside: if call.on("together") { &faces } else { &[] },
+            inset: call.number("inset"),
+        };
+        if far > 0.0 { one.pulled(far) } else { one.pushed(-far) }
+    });
+    let b: Vec<_> = bodies.collect();
+    let how = if far > 0.0 {
+        Operation::Union
+    } else {
+        Operation::Subtract
+    };
+    Ok(vec![Data::Field(match b.is_empty() {
+        true => of,
+        false => joined(call, of, b, how),
+    })])
+}
+
+/// How far these faces of a shape let themselves be taken: the widest rim before its lines cross, when they go together, and how deep a
+/// face can be pushed that is the whole end of a part. None without a flat one.
+pub fn face_room(of: &Arc<Shape>, faces: &[Anchor]) -> Option<(f64, Option<f64>)> {
+    let all: Vec<&Face> = faces.iter().map(|a| &a.handle.of[0]).collect();
+    let each = faces.iter().filter_map(|face| {
+        let rims = of.rims(&face.handle.of[0], face.rest, face.at)?;
+        let size = wide(&rims.all[0]);
+        let (_, share) = rims.moved(&|_, side| if all.contains(&&side.beside) { 0.0 } else { size });
+        Some((share * size, is_all(of, &rims).then(|| deepest(of, &rims))))
+    });
+    each.reduce(|(a, d), (b, e)| (a.min(b), d.into_iter().chain(e).reduce(f64::min)))
+}
+
+fn joined(call: &Call, a: Arc<Shape>, b: Vec<Arc<Shape>>, how: Operation) -> Arc<Shape> {
+    let seam = Seam::SHARP;
+    shape(call, ShapeKind::Joined { a, b, how, seam })
+}
+
+fn is_same(a: &Rims, b: &Rims) -> bool {
+    let of = |r: &Rims| {
+        r.all
+            .first()
+            .map(|rim| r.at.outside([rim.points[0][0], rim.points[0][1], 0.0]))
+    };
+    let (Some(p), Some(q)) = (of(a), of(b)) else {
+        return false;
+    };
+    let size = wide(&a.all[0]);
+    dot(a.at.axes[2], b.at.axes[2]) > 1.0 - 1e-9 && long(sub(p, q)) <= 1e-6 * size
+}
+
+/// How large it is, across.
+fn wide(rim: &Rim) -> f64 {
+    let side = |k: usize| {
+        let all = rim.points.iter().map(|p| p[k]);
+        all.clone().fold(f64::MIN, f64::max) - all.fold(f64::MAX, f64::min)
+    };
+    side(0).max(side(1))
+}
+
+/// One face, with all that lies flush with it.
+struct One<'a> {
+    call: &'a Call<'a>,
+    of: &'a Arc<Shape>,
+    /// Made when the first is asked.
+    gauge: &'a OnceCell<Gauge>,
+    rims: &'a Rims,
+    /// The faces that go together with it.
+    beside: &'a [&'a Face],
+    inset: f64,
+}
+
+impl One<'_> {
+    fn is_shared(&self, side: &RimSide) -> bool {
+        self.beside.contains(&&side.beside)
+    }
+
+    /// Lines moved into the face, each side as far as `by` says.
+    fn moved(&self, by: &dyn Fn(&Rim, &RimSide) -> f64) -> Vec<Option<Rim>> {
+        self.rims.moved(by).0
+    }
+
+    /// As wide a rim as asked for. Between two that go together there is none, and they grow into the corner between them, where the
+    /// edge opens up: outside edges do when they go out.
+    fn main(&self, out: bool, far: f64) -> Vec<Option<Rim>> {
+        self.moved(&|_, side| match self.is_shared(side) {
+            true if side.rises != out => -far * libm::tan(0.5 * side.leans.clamp(-1.0, 1.0).acos()).min(50.0),
+            true => 0.0,
+            false => self.inset,
+        })
+    }
+
+    /// Pulled out of the shape.
+    fn pulled(&self, far: f64) -> Vec<Arc<Shape>> {
+        let main = self.main(true, far);
+        // over what is rounded at the rim it starts as far down as that goes
+        let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * wide(&self.rims.all[0]));
+        let foot = self.foot(&near);
+        let larger = self.inset < 0.0;
+        // what hangs over the rim starts right in the plane, and the rest holds on
+        let mut all = self.bodies(&main, if larger { 0.0 } else { -foot }, far, true);
+        if larger {
+            let own: Vec<_> = self.rims.all.iter().cloned().map(Some).collect();
+            all.extend(self.bodies(&own, -foot, 0.5 * far, true));
+        }
+        all
+    }
+
+    /// Pushed into it.
+    fn pushed(&self, far: f64) -> Vec<Arc<Shape>> {
+        let first = &self.rims.all[0];
+        let size = wide(first);
+        let (_, high) = ends(self.of, self.rims, None);
+        let from = if high < OFF * size { OVER } else { OFF } * size;
+        let mut far = far;
+        // the whole end of a part: something of it stays
+        if self.inset <= 0.0 && is_all(self.of, self.rims) {
+            far = far.min(deepest(self.of, self.rims));
+        }
+        let main = self.main(false, far);
+        // a floor right in the other side would leave a skin there
+        let more = match self.comes_out(&main, far) {
+            true => 0.5 * OFF * size,
+            false => 0.0,
+        };
+        let floor = -far - more;
+        let larger = self.inset < 0.0;
+        let mut all = self.bodies(&main, if larger { 0.0 } else { from }, floor, false);
+        // a wall right in a side of the part would leave one there
+        let open = |rim: &Rim, side: &RimSide| {
+            let own = self.inset <= 0.0 || self.is_shared(side);
+            own && !rim.is_hole && !side.rises && side.leans < SQUARE
+        };
+        let edges: Vec<_> = self
+            .rims
+            .all
+            .iter()
+            .filter(|r| r.sides.iter().any(|s| open(r, s)))
+            .collect();
+        if !edges.is_empty() {
+            let (grows, deep) = self.room(&edges, &open, from, far);
+            if deep > 0.0 {
+                let keeps = |side: &RimSide| if self.is_shared(side) { 0.0 } else { self.inset.max(0.0) };
+                let grown = self.moved(&|rim, side| if open(rim, side) { -grows } else { keeps(side) });
+                let floor = if deep < far { -deep } else { floor };
+                all.extend(self.bodies(&grown, from, floor, false));
+            }
+        } else if larger {
+            let own: Vec<_> = self.rims.all.iter().cloned().map(Some).collect();
+            all.extend(self.bodies(&own, from, 0.5 * floor, false));
+        }
+        all
+    }
+
+    /// The solids of these lines between two heights over the face, with the holes in them taken out.
+    fn bodies(&self, rims: &[Option<Rim>], from: f64, to: f64, out: bool) -> Vec<Arc<Shape>> {
+        let mut all: Vec<(&Rim, Solids, Solids)> = vec![];
+        let deep = (to - from).abs();
+        let mut more = vec![];
+        for (i, (rim, was)) in rims.iter().zip(&self.rims.all).enumerate() {
+            if !was.is_hole {
+                let Some(rim) = rim else { continue };
+                all.push((was, vec![self.solid(rim, from, to)], self.corners(was, out, to)));
+                continue;
+            }
+            let Some(around) = all.iter().rposition(|(around, ..)| around.has(was.points[0])) else {
+                continue;
+            };
+            let (is_closed, body) = (rim.is_none(), &mut all[around].1);
+            let over = 0.1 * deep;
+            let (start, end) = if to > from {
+                (from - over, to + over)
+            } else {
+                (from + over, to - over)
+            };
+            let way = to - from;
+            let rim = rim.as_ref().unwrap_or(was);
+            // with a rim the walls of a hole are its own. Else some lie right in those of the shape, and these count only past their end:
+            // over the top of a block that stands there, or under the floor of a pocket. One that never ends stays out of it
+            let lies_in = |side: &RimSide| self.inset <= 0.0 && side.rises == out;
+            let some = was.sides.iter().any(lies_in);
+            if !some && !is_closed {
+                body.push(self.solid(rim, start, end));
+                continue;
+            }
+            let past = self.ends_at(was, out).filter(|_| !is_closed);
+            let (begins, ends) = match past {
+                Some(past) if (end - past) * way > 0.0 => (past, end),
+                _ => (end + way, end + 2.0 * way),
+            };
+            body.push(self.solid(rim, begins, ends));
+            if !was.sides.iter().all(lies_in) && !is_closed {
+                // a block and a pocket in one: all along it stands back from the walls it shares
+                let back = OFF * wide(was);
+                let less = self.moved(&|rim, side| if rim.is_hole && lies_in(side) { -back } else { 0.0 });
+                if let Some(less) = &less[i] {
+                    more.push((around, self.solid(less, start, end)));
+                }
+            }
+        }
+        more.into_iter().for_each(|(around, solid)| all[around].1.push(solid));
+        let made = all.into_iter().map(|(_, mut body, corners)| {
+            let mut one = body.remove(0);
+            if !corners.is_empty() {
+                one = joined(self.call, one, corners, Operation::Intersect);
+            }
+            match body.is_empty() {
+                true => one,
+                false => joined(self.call, one, body, Operation::Subtract),
+            }
+        });
+        made.collect()
+    }
+
+    /// Where two that go together meet at a sharp angle, each ends where the other one does.
+    fn corners(&self, rim: &Rim, out: bool, to: f64) -> Vec<Arc<Shape>> {
+        let n = rim.points.len();
+        let sharp =
+            |i: &usize| self.is_shared(&rim.sides[*i]) && rim.sides[*i].rises != out && rim.sides[*i].leans < -1e-6;
+        let planes = (0..n).filter(sharp).map(|i| {
+            let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
+            let long_side = libm::hypot(b[0] - a[0], b[1] - a[1]);
+            let side = [(b[1] - a[1]) / long_side, (a[0] - b[0]) / long_side];
+            let (up, along) = (rim.sides[i].leans, (1.0 - rim.sides[i].leans.powi(2)).sqrt());
+            let along = if out { along } else { -along };
+            let faces = self.rims.at.turn([side[0] * along, side[1] * along, up]);
+            let normal = if out { faces } else { scale(faces, -1.0) };
+            let offset = dot(normal, self.rims.at.outside([a[0], a[1], 0.0])) + to.abs();
+            shape(self.call, ShapeKind::HalfSpace { normal, offset })
+        });
+        planes.collect()
+    }
+
+    fn solid(&self, rim: &Rim, from: f64, to: f64) -> Arc<Shape> {
+        let middle = 0.5 * (from + to);
+        let mut at = [0.0, 0.0, middle];
+        let none = Bend::default();
+        let mut made = match rim.circle {
+            Some(([x, y], r)) => {
+                at = [x, y, middle];
+                straight(Contour::Circle, [r; 2], 0.0, none)
+            }
+            None => {
+                let size = rim.corner.min(corner_limit(&rim.points, true));
+                let points = if size > 0.0 {
+                    inset(&rim.points, size)
+                } else {
+                    rim.points.clone()
+                };
+                let mut made = straight(Contour::Drawn(points), [0.0; 2], 0.0, none);
+                made.corner.size = size;
+                made.names = rim.sides.iter().map(|s| s.name.clone()).collect();
+                made.points = made.names.clone();
+                made
+            }
+        };
+        (made.at, made.off, made.tall) = (at, at, 0.5 * (to - from).abs());
+        let solid = shape(self.call, ShapeKind::Pulled(made));
+        shape(self.call, ShapeKind::Placed(self.rims.at, solid))
+    }
+
+    /// Places on lines, in the plane of the face.
+    fn places<'b>(&self, rims: impl Iterator<Item = &'b Rim>) -> Vec<P2> {
+        let middles = rims.flat_map(|rim| {
+            let n = rim.points.len();
+            (0..n).map(move |i| [0, 1].map(|k| 0.5 * (rim.points[i][k] + rim.points[(i + 1) % n][k])))
+        });
+        let all: Vec<P2> = middles.collect();
+        let every = all.len().div_ceil(LOOKS).max(1);
+        all.into_iter().step_by(every).collect()
+    }
+
+    /// Where a line down into the shape goes through its surface, as heights over the face. It starts a little over it.
+    fn down(&self, [x, y]: P2, above: f64) -> Option<Vec<f64>> {
+        let mut probe = self.gauge.get_or_init(|| Gauge::new(self.of)).probe();
+        let start = self.rims.at.outside([x, y, above]);
+        if probe.value(start) <= 0.0 {
+            return None; // something stands there
+        }
+        let [low, high] = self.of.hold();
+        let far = above + long(sub(high, low));
+        let met = probe.crossings(start, scale(self.rims.at.axes[2], -1.0), far, 1e-6 * far);
+        Some(met.into_iter().map(|far| above - far).collect())
+    }
+
+    /// How far down what is pulled out has to begin.
+    fn foot(&self, near: &[Option<Rim>]) -> f64 {
+        let size = wide(&self.rims.all[0]);
+        let above = 1e-3 * size;
+        let (mut sinks, mut thick) = (0.0f64, f64::INFINITY);
+        for p in self.places(near.iter().flatten()) {
+            if let Some([begins, ends, ..]) = self.down(p, above).as_deref()
+                && -begins < size
+                && *ends < -2.0 * above
+            {
+                sinks = sinks.max(-begins);
+                thick = thick.min(-ends);
+            }
+        }
+        // under a wall that leans inward it would stick out
+        let hangs = |side: &RimSide| !side.rises && side.leans < -SQUARE;
+        if self.inset <= 0.0 && self.rims.all.iter().any(|r| !r.is_hole && r.sides.iter().any(hangs)) {
+            return above.min(0.5 * thick);
+        }
+        // a rounding runs out so flat that its last bit isn't seen
+        (1.05 * sinks + (OFF * size).min(OFF * thick)).min((1.0 - OFF) * thick)
+    }
+
+    /// Where a hole in the face ends that goes on into the shape, or a block that stands on it, as a height over the face. None when it
+    /// goes all the way.
+    fn ends_at(&self, hole: &Rim, out: bool) -> Option<f64> {
+        let size = wide(hole);
+        let inner = Rims {
+            at: self.rims.at,
+            all: vec![Rim {
+                is_hole: false,
+                ..hole.clone()
+            }],
+        };
+        let inner = inner.moved(&|_, _| 0.05 * size).0;
+        let mut places = self.places(inner.iter().flatten());
+        // one round wall has one end
+        if hole.circle.is_some() {
+            places = places.into_iter().step_by(LOOKS / 4).collect();
+        }
+        let near = 1e-6 * size;
+        if out {
+            let above = ends(self.of, self.rims, None).1.max(0.0) + size;
+            let tops = places.iter().filter_map(|p| self.down(*p, above)?.first().copied());
+            return tops.filter(|top| *top > near).reduce(f64::min);
+        }
+        let floors = places
+            .iter()
+            .filter_map(|p| Some(self.down(*p, near)?.first().copied()));
+        let floors: Option<Vec<f64>> = floors.collect();
+        floors?.into_iter().reduce(f64::min)
+    }
+
+    /// Whether the floor lies right in the far side of something.
+    fn comes_out(&self, main: &[Option<Rim>], far: f64) -> bool {
+        let size = wide(&self.rims.all[0]);
+        let inner = self.moved(&|_, _| self.inset.max(0.0) + 1e-3 * size);
+        let places = self.places(
+            main.iter()
+                .flatten()
+                .filter(|_| self.inset > 0.0)
+                .chain(inner.iter().flatten()),
+        );
+        let met = places.iter().filter_map(|p| self.down(*p, 1e-3 * size));
+        let is_there = |h: &f64| (h + far).abs() < 1e-4 * size;
+        met.flat_map(|met| met.into_iter().skip(1).step_by(2))
+            .any(|h| is_there(&h))
+    }
+
+    /// How far a pocket can go out over the open edges of the face without touching anything else, and how deep it can there.
+    fn room(&self, edges: &[&Rim], open: &dyn Fn(&Rim, &RimSide) -> bool, from: f64, far: f64) -> (f64, f64) {
+        let sides = edges.iter().flat_map(|rim| {
+            let n = rim.points.len();
+            (0..n).filter(|i| open(rim, &rim.sides[*i])).map(move |i| {
+                let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
+                let long = libm::hypot(b[0] - a[0], b[1] - a[1]);
+                (a, b, [(b[1] - a[1]) / long, (a[0] - b[0]) / long])
+            })
+        });
+        let sides: Vec<_> = sides.collect();
+        let every = sides.len().div_ceil(LOOKS).max(1);
+        let size = wide(&self.rims.all[0]);
+        let mut best = (0.0, 0.0);
+        for share in [OVER, 0.05, OFF, 0.01, 0.004, 0.001, 2e-4] {
+            let grows = share * size;
+            let mut deep = far;
+            for (a, b, out) in sides.iter().step_by(every) {
+                for (on, off) in [(0.02, 1.0), (0.5, 1.0), (0.98, 1.0), (0.3, 0.5), (0.7, 0.5)] {
+                    let p = [0, 1].map(|k| a[k] + on * (b[k] - a[k]) + off * grows * out[k]);
+                    let first = match self.down(p, from) {
+                        None => 0.0,
+                        Some(met) => met.first().map_or(far, |h| -h - 0.01 * grows),
+                    };
+                    deep = deep.min(first);
+                }
+            }
+            if deep > best.1 {
+                best = (grows, deep);
+            }
+            if best.1 >= far {
+                break;
+            }
+        }
+        best
+    }
+}
+
+/// From the lowest to the highest of a shape over the plane of a face. With a way in the plane, along that.
+fn ends(of: &Arc<Shape>, rims: &Rims, along: Option<usize>) -> (f64, f64) {
+    let [low, high] = of.hold();
+    let way: P3 = rims.at.axes[along.unwrap_or(2)];
+    let corners = (0..8).map(|i| {
+        let p: P3 = std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] });
+        dot(sub(p, rims.at.at), way)
+    });
+    corners.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
+}
+
+/// Whether the whole part is under this face.
+fn is_all(of: &Arc<Shape>, rims: &Rims) -> bool {
+    let around = rims.all.iter().filter(|r| !r.is_hole).flat_map(|r| &r.points);
+    (0..2).all(|k| {
+        let (low, high) = ends(of, rims, Some(k));
+        let own = around.clone().map(|p| p[k]);
+        let (a, b) = (own.clone().fold(f64::MAX, f64::min), own.fold(f64::MIN, f64::max));
+        let near = 1e-3 * (high - low);
+        a <= low + near && b >= high - near
+    })
+}
+
+/// How far such a face can go in. Something stays of the part.
+fn deepest(of: &Arc<Shape>, rims: &Rims) -> f64 {
+    let thick = -ends(of, rims, None).0;
+    (thick - LEFT.min(0.01 * thick)).max(0.0)
+}
