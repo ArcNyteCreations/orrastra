@@ -401,3 +401,26 @@ fn a_smooth_surface_comes_to_the_engine() {
         };
     }
 }
+
+/// Two views that leave out as much, each by itself: the second one once stayed without a picture.
+#[test]
+fn each_of_two_views_is_rendered() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    for command in ["shade rendered", "split side by side", "only selected"] {
+        let middle = view(&s).middle();
+        does(&mut s, middle, command);
+    }
+    let began = Instant::now();
+    loop {
+        let picture = s.step(vec![]);
+        let is_lit = |shown: &Shown| shown.rendering.as_ref().is_some_and(|r| r.colors.is_some());
+        let all: Vec<bool> = picture.all_shown().map(is_lit).collect();
+        if all == [true, true] {
+            break;
+        }
+        assert!(began.elapsed() < PATIENCE, "rendered: {all:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
