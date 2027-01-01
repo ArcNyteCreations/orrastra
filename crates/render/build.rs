@@ -7,12 +7,15 @@ pub fn main() {
         println!("cargo::rustc-link-arg=/STACK:67108864");
     }
     let beside = ["shaders", "../field/shaders", "../gpu/shaders"];
-    // what follows rays and asks materials: src/programs.rs says when which is taken
+    // What follows rays and asks materials: src/programs.rs says when which is taken. Only bounces send rays for a material, so the slow
+    // ones come without that. The longest come first, so none of them is left alone at the end.
     let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
     orrastra_slang::compile_all(
         &[
-            (&["FORMULAS"], &paths),
+            (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),
+            (&["FORMULAS", "PROBES"], &paths[..2]),
             (&["FORMULAS", "PIECES"], &paths),
+            (&["FORMULAS"], &paths),
             (&["PIECES"], &paths),
             (&[], &paths),
             (&["FORMULAS"], &["shaders/surfaces.slang"]),

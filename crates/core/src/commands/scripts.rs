@@ -512,7 +512,7 @@ pub(crate) fn takes(input: &Setting) -> String {
         Kind::Switch => "True or False".into(),
         Kind::Switches => "3 times True or False".into(),
         Kind::Choice(all) => all.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(" or "),
-        Kind::Text => String::new(),
+        Kind::Text | Kind::Drawn(_) => String::new(),
     };
     let unit = Some(&input.unit).filter(|u| !u.is_empty()).map(|u| format!(" in {u}"));
     let mut line = format!("  {}: {takes}{}", input.id, unit.unwrap_or_default());

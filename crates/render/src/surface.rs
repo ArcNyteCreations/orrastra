@@ -1785,12 +1785,13 @@ mod tests {
         let mut recipes = crate::recipes::Recipes::new(first.sorting);
         let mut plains = crate::plain::Plains::default();
         let wires = Default::default();
+        let mut pictures = Default::default();
         let there = SubjectThere::new(
             card,
             &mut turns,
             &mut recipes,
             &mut plains,
-            &mut Default::default(),
+            &mut pictures,
             &subject,
             [0.0; 3],
             64,
