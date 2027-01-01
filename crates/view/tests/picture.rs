@@ -13,7 +13,7 @@ use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{HOLD, Parts, Region, Shown, Surfaces, Viewer, reach, small};
+use orrastra_view::{HOLD, Parts, Region, Shown, Subjects, Surfaces, Viewer, reach, small};
 use stage::{PLACES, crowd, in_a_job, made, made_at, meshed, of, pixels, scene, seen, shape, wired};
 
 /// Draws a scene and gives the pixels.
@@ -1505,6 +1505,7 @@ fn things_go_to_the_engine_with_their_materials() {
 /// Nodes say how a material looks: numbers alone stay numbers, one surface needs no mixture, and what can't be drawn is told.
 #[test]
 fn nodes_say_how_a_material_looks() {
+    use orrastra_geometry::{Formula, ValueKind};
     use orrastra_render::{Look, Slot};
     use orrastra_scene::{DISPLACEMENT, Material, SURFACE, matter};
     let desk = Desk::open(|| {});
@@ -1601,4 +1602,23 @@ fn nodes_say_how_a_material_looks() {
     assert_eq!(gold.metallic, 1.0, "a node that is gone is as if nothing was wired");
     assert_eq!(wrong.len(), 1, "{wrong:?}");
     assert!(wrong[0].starts_with("not yet: "), "{wrong:?}");
+
+    // formulas that are made once more are the same for the engine, and others are not
+    let views = [Arc::default()];
+    let first = Subjects::default().next(&parts, &scene, &results, &views).unwrap();
+    let second = first.next(&parts, &scene, &results, &views).unwrap();
+    assert!(Arc::ptr_eq(
+        first.get(&views[0]).unwrap(),
+        second.get(&views[0]).unwrap()
+    ));
+    assert_eq!(second.wrong, wrong);
+    let rough = |k: f64| {
+        let mut other = moved.clone();
+        other.set(
+            Slot::ROUGHNESS,
+            Formula::attribute("x", ValueKind::Number, [0.0; 3]) * k,
+        );
+        other
+    };
+    assert!(rough(2.0) == rough(2.0) && rough(2.0) != rough(3.0));
 }

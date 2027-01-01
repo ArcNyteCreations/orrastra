@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use orrastra_field::{
     Change, Contour, Deform, Gauge, Operation, Profile, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep,
-    add, scale, sub, unit,
+    Tile, Tiles, Within, add, scale, sub, unit,
 };
 
 use dice::{Dice, block, shape};
@@ -324,5 +324,58 @@ fn what_is_scaled_and_turned_again_and_again_and_then_thicker_is_not_cut_off() {
         }
         let value = least_outside(&changed(made, Change::Offset(dice.roll(0.02, 0.2))));
         assert!(value > -1e-4, "shape {i}: {value}");
+    }
+}
+
+/// What a brush leaves: differences to the shape, whole distances, and anything between, in cells of unlike sizes. Rays, picks and
+/// the net go by what is said of a ball.
+#[test]
+fn what_a_brush_left_is_never_nearer_than_said() {
+    let mut dice = Dice(77);
+    let of = shape(ShapeKind::Pulled(block([0.4, 0.3, 0.25])));
+    let plain = Gauge::new(&of);
+    for case in 0..60 {
+        let mut all = vec![];
+        for (cell, from) in [(0.0625, -3), (0.03125, 1)] {
+            let mut tiles = Tiles::new(cell);
+            for _ in 0..=dice.of(40) {
+                // the finer ones all lie on one side, so no place has two
+                let tile = [0, 1, 2].map(|k| i64::from(dice.of(3)) + if k == 0 { from } else { -1 });
+                let mut probe = plain.probe();
+                let whole = dice.of(3) as usize;
+                let weights: Vec<u16> = (0..Tiles::CORNERS)
+                    .map(|_| [0, Tile::ALL, dice.of(65536) as u16][whole])
+                    .collect();
+                let mut new = |i: usize| {
+                    let p = Tiles::corner(tile, i).map(|x| x as f64 * cell);
+                    let (v, w) = (probe.value(p), f64::from(weights[i]) / f64::from(Tile::ALL));
+                    ((v - 0.05 * p[1]) - (1.0 - w) * v) as f32
+                };
+                let corners = (0..Tiles::CORNERS).map(&mut new).collect();
+                tiles.put(tile, Some(Tile::new(corners, Some(weights.clone())).into()));
+            }
+            all.push((Within::Blend, Arc::new(tiles)));
+        }
+        // at a corner of a cell it is what it was made for
+        let (tile, _) = all[0].1.iter().next().unwrap();
+        let shape = changed(of.clone(), Change::Tiles { all, room: 0.2 });
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let inner = Tiles::corner(tile, 2 * 64 + 3 * 8 + 4).map(|x| x as f64 * 0.0625);
+        let meant = plain.probe().value(inner) - 0.05 * inner[1];
+        assert!((probe.value(inner) - meant).abs() < 1e-6, "case {case}");
+        for _ in 0..100 {
+            let (p, d) = (dice.place(1.5), 10f64.powf(dice.roll(-3.0, 0.5)));
+            let [low, high] = probe.look(p, d);
+            for _ in 0..30 {
+                let q = add(p, scale(unit(dice.place(1.0)), d * dice.roll(0.0, 0.999)));
+                let v = probe.value(q);
+                let fits = low - 1e-9 <= v && v <= high + 1e-9;
+                assert!(
+                    fits,
+                    "case {case}: {v} at {q:?} is not in {low}..{high}, {d} around {p:?}"
+                );
+            }
+        }
     }
 }

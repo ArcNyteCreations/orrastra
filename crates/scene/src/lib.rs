@@ -51,7 +51,7 @@ pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_settin
 pub use materials::{DISPLACEMENT, MODELS, Material, SURFACE, material_setting, material_settings};
 pub use matrix::{
     Matrix, Order, Rotation, STILL, Turn, V3, across, after, back, dot, flipped, lengths, minus, neat, onto, plus,
-    sized, stretch_of, stretched, turned, unit, volume, way,
+    sized, standing, stretch_of, stretched, turned, unit, volume, way,
 };
 pub use matter::{MATTER, Matter, matter};
 pub use motion::{curve_shape, held_frame, motion, still_frames};

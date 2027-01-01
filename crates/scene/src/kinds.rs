@@ -60,6 +60,8 @@ pub enum Kind {
     Text,
     /// Another object, by its id. Empty for none.
     Object,
+    /// Points, edges and faces of a shape by their lasting names, as a list.
+    Parts,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -109,6 +111,10 @@ impl Setting {
                     .filter(|l| Some(l.len()) == self.default.list().map(<[_]>::len));
                 let fits = all.is_some_and(|l| l.iter().all(|v| matches!(v, Value::Bool(_))));
                 (!fits).then(|| format!("{} takes a list of on and off", self.name))
+            }
+            Kind::Parts => {
+                let all = value.list().is_some_and(|l| l.iter().all(|v| v.map().is_some()));
+                (!all).then(|| format!("{} takes a list of points, edges and faces", self.name))
             }
             Kind::Text | Kind::Object => value.text().is_none().then(|| format!("{} takes text", self.name)),
         }
@@ -226,6 +232,8 @@ pub fn read_setting(id: &Name, m: &Map) -> Option<Setting> {
         Kind::Switch
     } else if yes("text") {
         Kind::Text
+    } else if yes("parts") {
+        Kind::Parts
     } else {
         let whole = yes("integer");
         let range = Range {

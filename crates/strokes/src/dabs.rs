@@ -2,6 +2,7 @@
 //! From the points of a stroke to its dabs: how big, how strong and turned which way each is, and where its copies lie.
 
 use std::f64::consts::{FRAC_PI_4, TAU};
+use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
 use orrastra_scene::{STILL, Turn, V3, after, back, flipped, minus, plus, unit, way};
@@ -214,12 +215,25 @@ fn chance(seed: u32, dab: u64, what: Chance) -> f64 {
 }
 
 impl Stroke {
-    /// The dabs of all points from this one on, each followed by its copies. They are the same whether asked for at once or
-    /// point by point while the hand goes on, as far as [`crate::Laying::ready`] says.
-    pub fn dabs(&self, from: usize) -> Vec<Dab> {
-        let Some(left) = self.points.get(from..).filter(|left| !left.is_empty()) else {
-            return vec![];
+    /// The dabs of these points, each followed by its copies. They are the same whether asked for at once or point by point
+    /// while the hand goes on, as far as [`crate::Laying::ready`] says. There can be a thousand for each point, so a long
+    /// stroke is asked for a part at a time.
+    pub fn dabs(&self, points: impl RangeBounds<usize>) -> Vec<Dab> {
+        let from = match points.start_bound() {
+            Bound::Included(i) => *i,
+            Bound::Excluded(i) => i + 1,
+            Bound::Unbounded => 0,
         };
+        let to = match points.end_bound() {
+            Bound::Included(i) => i + 1,
+            Bound::Excluded(i) => *i,
+            Bound::Unbounded => usize::MAX,
+        };
+        let to = to.min(self.points.len());
+        if from >= to {
+            return vec![];
+        }
+        let left = &self.points[from..to];
         let brush = &self.brush;
         let number = |id| brush.number(id);
         let rules = Rules::of(brush);

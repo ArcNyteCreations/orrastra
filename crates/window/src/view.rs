@@ -22,6 +22,7 @@ pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
         at: seen_at(view, at),
         steps: ui.input.ctrl,
         fine: ui.input.shift,
+        middle: ui.input.alt,
     }
 }
 
@@ -129,6 +130,9 @@ impl Inside {
                 if asks && menu && !dragged && self.dropper.is_none() {
                     self.menu_under(ui, *area, parts);
                 }
+                if !dragged && self.cuts(ui, *area, &touch, parts) {
+                    return;
+                }
                 if !dragged {
                     self.pick(ui, *area, &touch, parts);
                 }
@@ -152,6 +156,7 @@ impl Inside {
             }
             let lies_in_it = |ui: &mut Ui| {
                 self.camera_frame(ui, i, *area);
+                self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
@@ -167,6 +172,7 @@ impl Inside {
             };
             ui.within(*area, |ui| ui.beneath(floats, lies_in_it));
             let (parts, hidden) = self.drawn_in(i, parts);
+            let rendering = self.rendering(i, &hidden);
             let look = &self.look.views[i];
             let shown = Shown {
                 parts,
@@ -183,7 +189,9 @@ impl Inside {
                 // the grid of the work plane is in its place
                 grid: look.grid && look.overlays && self.now.scene.plane().is_none(),
                 axes: look.axes && look.overlays,
-                xray: look.xray.then_some(look.clear as f32),
+                // light goes its own way there
+                xray: (look.xray && look.shading != Shading::Rendered).then_some(look.clear as f32),
+                rendering,
             };
             let on_screen = ui.px(*area); // a pixel more or less, and all of it would be blurred
             self.drawn
@@ -195,6 +203,7 @@ impl Inside {
         let mut bar = rect(view.x, view.y, view.w, 40.0).shrink(8.0, 0.0);
         bar.left(LEAD - 8.0);
         for (id, icon) in [
+            ("shade_rendered", "shading_rendered"),
             ("shade_color", "shading_texture"),
             ("shade_solid", "shading_solid"),
             ("toggle_grid", "grid"),

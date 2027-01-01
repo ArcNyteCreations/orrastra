@@ -13,6 +13,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
+use crate::cutting::is_cutter;
 use crate::messages::{Help, time};
 use crate::side::{counted, grouped};
 
@@ -33,6 +34,7 @@ fn icon(name: &str) -> &'static str {
         "vertexsel" => "vertexsel",
         "cursor" => "cursor",
         "cut" => "select_subtract",
+        "cutter" => "mod_boolean",
         "join" => "select_extend",
         _ => "info",
     }
@@ -54,6 +56,8 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "shape_points" => look.only == Some(HandleKind::Point),
         "shape_edges" => look.only == Some(HandleKind::Edge),
         "shape_faces" => look.only == Some(HandleKind::Face),
+        "tool_cut" => look.tool.is_some_and(is_cutter),
+        _ if let Some(tool) = id.strip_prefix("tool_").filter(|t| is_cutter(t)) => look.tool == Some(tool),
         "tool_cursor" => look.tool == Some(CURSOR),
         "pivot_median" => pivot(Pivot::Median),
         "pivot_active" => pivot(Pivot::Active),
@@ -61,6 +65,9 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "pivot_individual" => pivot(Pivot::Individual),
         "pivot_bounds" => pivot(Pivot::Bounds),
         "pivot_here" => look.aim == Some(Aim::Pivot) || look.pivot_at.is_some(),
+        "pin_pivot" => look.pivot_pinned,
+        "toggle_only_origins" => look.only_origins,
+        "origin_here" => look.aim == Some(Aim::Origin),
         "work_plane_to_face" => look.aim == Some(Aim::Plane),
         "work_plane_facing" => look.aim == Some(Aim::PlaneFacing),
         "toggle_local" => look.handling.axes == Axes::Local,
@@ -124,6 +131,7 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "four_views" => many() == 4,
         "shade_solid" => view.shading == Shading::Solid,
         "shade_color" => view.shading == Shading::Color,
+        "shade_rendered" => view.shading == Shading::Rendered,
         "ways_blender" => hand.ways == Ways::Blender,
         "ways_maya" => hand.ways == Ways::Maya,
         "ways_max" => hand.ways == Ways::Max,
@@ -144,7 +152,7 @@ pub fn place_of(c: &Command) -> Option<String> {
 }
 
 /// What lies round the mouse, in the places it has in Blender: left, right, below, above, then the corners.
-const PIES: [(Pie, [&str; 8]); 4] = [
+const PIES: [(Pie, [&str; 8]); 5] = [
     (
         Pie::View,
         [
@@ -197,13 +205,33 @@ const PIES: [(Pie, [&str; 8]); 4] = [
             "",
         ],
     ),
+    (
+        Pie::Cut,
+        [
+            "tool_cut_box",
+            "tool_cut_circle",
+            "tool_cut_line",
+            "tool_cut_sides",
+            "",
+            "tool_cut_lasso",
+            "",
+            "",
+        ],
+    ),
 ];
 
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
     &["duplicate", "duplicate_linked", "rename", "delete"],
     &["join", "cut"],
-    &["set_origin", "apply_all", "parent", "clear_parent"],
+    &[
+        "origin_here",
+        "toggle_only_origins",
+        "set_origin",
+        "apply_all",
+        "parent",
+        "clear_parent",
+    ],
     &["hide", "frame_picked", "add_menu"],
 ];
 const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
@@ -690,6 +718,7 @@ impl Inside {
         ui.fill(bar, t::HEADER, t::PANEL_RADIUS);
         let mut left = bar.shrink(6.0, 0.0);
         for (id, icon) in [
+            ("toggle_steps", "collapsemenu"),
             ("toggle_nodes", "nodetree"),
             ("toggle_python", "console"),
             ("toggle_meter", "time"),
@@ -700,7 +729,10 @@ impl Inside {
         left.left(8.0);
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
-        let picking = picking.or_else(|| self.places_says()).or_else(|| self.grab_says());
+        let picking = picking
+            .or_else(|| self.places_says())
+            .or_else(|| self.cut_says())
+            .or_else(|| self.grab_says());
         if let Some([value, keys]) = self.tool_says().or(picking) {
             let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);
             left.left(if value.is_empty() { 0.0 } else { w + 20.0 });
@@ -903,6 +935,9 @@ impl Inside {
                     with(&[("delete", "delete_nodes")])
                 ),
             },
+            () if here == Some(Editor::Steps) => {
+                "Left: pick, drag to change the order   Double-click: name   Right: menu".into()
+            }
             () if matches!(here, Some(Editor::Objects | Editor::Settings)) => {
                 "Left: click to type, drag to change   Ctrl+Wheel: step   Right: menu   Shift: fine".into()
             }

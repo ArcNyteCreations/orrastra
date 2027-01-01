@@ -7,6 +7,7 @@ mod ai;
 mod ai_eyes;
 mod bars;
 mod cameras;
+mod cutting;
 mod dragging;
 pub mod drops;
 mod files;
@@ -27,6 +28,7 @@ mod pen;
 mod picking;
 mod preferences;
 mod recover;
+mod rendering;
 mod renders;
 mod rules;
 mod same;
@@ -37,6 +39,7 @@ mod sight;
 mod simulations;
 mod snapping;
 mod sooner;
+mod steps;
 mod strip;
 mod thumbnail;
 mod time;
@@ -78,6 +81,7 @@ pub use pen::Pen;
 use preferences::{Page, blender_key, stays};
 use same::{Named, Same};
 use side::{Dropper, SettingsSheet};
+use steps::{Made, StepList};
 
 /// All of Orrastra's windows but the windows. The main one is number 0; a panel can have one of its own.
 pub struct Window {
@@ -176,6 +180,8 @@ struct Inside {
     now: Arc<State>,
     parts: Worked<Parts>,
     surfaces: Worked<Surfaces>,
+    /// For the views that are rendered.
+    rendering: rendering::Prepared,
     /// The window that is being described, and the one that shows what lies over a window: search, forms, questions.
     window: u32,
     front: u32,
@@ -198,6 +204,8 @@ struct Inside {
     counted: Worked<usize>,
     nodes: Nodes,
     sheet: SettingsSheet,
+    steps: StepList,
+    made: Made,
     pin: Option<Pin>,
     canvases: Canvases,
     holds: Option<Held>,
@@ -220,6 +228,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
+    cutter: cutting::Cutter,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
     ring: orrastra_tools::Ring,
@@ -543,6 +552,7 @@ impl Window {
                 wanted: Wanted::default(),
                 cameras_wanted: None,
                 surfaces,
+                rendering: Default::default(),
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 counted: Worked::default(),
@@ -555,6 +565,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
+                cutter: Default::default(),
                 gizmo: gizmo::Gizmo::default(),
                 ring: orrastra_tools::Ring {
                     places: [
@@ -584,6 +595,8 @@ impl Window {
                 search: String::new(),
                 found: 0,
                 sheet: SettingsSheet::default(),
+                steps: StepList::default(),
+                made: Made::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
                 weighed: Worked::default(),
@@ -994,8 +1007,9 @@ impl Inside {
                 self.message_is_old();
                 self.forget_snaps();
                 (self.gizmo, self.look.pivot_at) = (gizmo::Gizmo::default(), None);
+                self.look.only_origins = false;
             }
-            if now.picked != self.now.picked {
+            if now.picked != self.now.picked && !self.look.pivot_pinned {
                 self.look.pivot_at = None;
             }
             self.desk.used(std::mem::replace(&mut self.now, now));
@@ -1016,6 +1030,7 @@ impl Inside {
         }
         self.ai_goes_on(ui);
         self.keep_time(ui);
+        self.keep_steps();
         let (scene, engine) = (self.canvases.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, self.time_asked());
         let mut nodes = self.nodes_shown();
@@ -1103,6 +1118,7 @@ impl Inside {
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
                 }
             });
+        self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();
@@ -1256,7 +1272,7 @@ impl Inside {
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),
             ("align_to_view", _) => self.align_to_view(),
-            (id, _) if self.list_does(ui, id) => {}
+            (id, _) if self.list_does(ui, id) || self.steps_do(ui, id) => {}
             ("new_scene" | "open_practice" | "make_town" | "run_trial" | "load_scene", _) => {
                 self.leave_for(ui, Then::Do(command.id));
             }
@@ -1363,6 +1379,12 @@ impl Inside {
         {
             args.0.set("among", names(&among));
         }
+        if command.id == "origin_to_pivot"
+            && let Some(rotate) = orrastra_tools::tool("rotate")
+            && let Some(hold) = self.hold_of(self.now.picked.clone(), &rotate)()
+        {
+            args.0.set("pivot", hold.middle.into());
+        }
         if command.inputs.iter().any(|i| *i.id == *"seen_from") {
             let camera = &self.look.view().camera;
             let (way, at) = if camera.flat {
@@ -1405,10 +1427,11 @@ impl Inside {
             _ => Where::Anywhere,
         };
         self.shape_key(ui, at == Where::View && !drags);
+        self.origins_key(ui, at == Where::View && !drags);
         let chosen = self.chosen.clone();
         for &command in commands() {
-            if command.id == "tool_shape" {
-                continue; // it can be held
+            if ["tool_shape", "toggle_only_origins"].contains(&command.id) {
+                continue; // they can be held
             }
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;

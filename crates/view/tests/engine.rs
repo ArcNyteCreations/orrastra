@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
+use orrastra_nodes::Results;
 use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
-use orrastra_scene::{Object, Wire};
-use orrastra_view::Parts;
+use orrastra_scene::{Name, Object, Wire};
+use orrastra_view::{Parts, Subjects};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
 
@@ -184,4 +185,37 @@ fn the_picture_engine_takes_a_million_copies() {
     // boxes of a meter every two meters, seen from above and a little from the side
     assert!((given.len() / 5..given.len() * 3 / 4).contains(&on));
     assert_eq!(tracer.card().mistakes(), 0);
+}
+
+/// Whatever a picture does not show must not begin it anew, and a shape that nobody touched must not go to the card again.
+#[test]
+fn what_stays_the_same_is_the_same_for_the_engine() {
+    let desk = Desk::open(|| {});
+    let mut scene = scene(shape("box_mesh", "{}"), &PLACES);
+    scene.set_node("bar", shape("field_box", r#"{"size": [2, 0.4, 0.4]}"#));
+    scene.set_object("bar", Object::new("bar", Some("bar")));
+    let everything = Arc::default();
+    let bar = Arc::new([Name::from("bar")].into());
+    let views = [Arc::clone(&everything), Arc::clone(&bar)];
+    let (parts, none) = (made(&desk, &scene, &Parts::default()).0, Results::default());
+    let first = Subjects::default().next(&parts, &scene, &none, &views).unwrap();
+    let all = first.get(&everything).unwrap();
+    assert_eq!(first.get(&bar).unwrap().things.len() + 1, all.things.len());
+
+    let mut brighter = scene.clone();
+    brighter.set_own_setting("exposure", 2.0.into());
+    assert!(brighter.grade() != scene.grade());
+    let parts = made(&desk, &brighter, &parts).0;
+    let second = first.next(&parts, &brighter, &none, &views).unwrap();
+    assert!(Arc::ptr_eq(second.get(&everything).unwrap(), all));
+
+    let mut moved = Object::new("bar", Some("bar"));
+    moved.set("location", [0.0, 0.0, 3.0].into());
+    brighter.set_object("bar", moved);
+    let parts = made(&desk, &brighter, &parts).0;
+    let third = second.next(&parts, &brighter, &none, &views).unwrap();
+    let now = third.get(&everything).unwrap();
+    assert!(!Arc::ptr_eq(now, all), "it does not show the move");
+    assert!(now.forms.iter().zip(&all.forms).all(|(a, b)| Arc::ptr_eq(a, b)));
+    assert!(Arc::ptr_eq(third.get(&bar).unwrap(), first.get(&bar).unwrap()));
 }

@@ -38,6 +38,7 @@ curve_shape 1 277ecfd7b7bee8ef
 curve_to_points 1 c185cd40d89dca3c
 curve_trim 1 8045c1a4e1774a69
 curve_tube 1 24d5aba5e6ebef49
+cut 1 f1f98738e5f109ae
 edge_paths 1 bcbd2a7d7c19f658
 edge_paths_curves 1 33f515d8591a5e9d
 edge_paths_on 1 e3fb6e289aad0bab
@@ -52,7 +53,7 @@ field_curve_deform 2 cfcc075657ba796f
 field_cylinder 2 7f4645378a8687f4
 field_displace 2 094babb475f5b20a
 field_edge_bevel 2 009115bad037c914
-field_filter 9 8077bdf4bcb21722
+field_filter 9 662e6ce411b04362
 field_half_space 2 fe70c84b3c6512a5
 field_inside 2 81e765886c163734
 field_lattice 2 060dff12b5872b8b

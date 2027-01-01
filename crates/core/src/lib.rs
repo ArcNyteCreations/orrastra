@@ -38,6 +38,7 @@ mod scripts;
 mod search;
 mod sessions;
 mod simulations;
+mod steps;
 mod tools;
 mod town;
 mod trial;
@@ -58,7 +59,9 @@ pub use commands::{
     with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
-pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, PickParts, Start, State, Who, change};
+pub use desk::{
+    Ask, Broken, Copied, Desk, Dragged, History, Last, LooseDesk, Notice, PickParts, Start, State, Who, change,
+};
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
@@ -74,7 +77,7 @@ pub use look::{
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
-pub use orrastra_store::{CardMemory, Short, size};
+pub use orrastra_store::{CardMemory, CardShare, CardUse, Short, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
 pub use picks::{Among, Body, Item, Known, Nets, On};
@@ -87,6 +90,7 @@ pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
+pub use steps::{StepRow, Steps};
 pub use tools::{Axes, Base, CURSOR, Handling, Pivot, Pointer, SHAPE, Snapping, Target, Targets, round_to};
 pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};

@@ -101,7 +101,8 @@ pub struct Solid {
     pub outline: Outline,
     /// Half the width and height of a box. The others use the first number, from the middle to a corner.
     pub half: [f32; 2],
-    /// The outline's own corners. A regular shape only takes round ones.
+    /// The outline's own corners. A regular shape only takes round ones. A drawn outline is pushed out by so much all around, which
+    /// rounds its corners.
     pub corner: Edge,
     pub low: f32,
     pub high: f32,
@@ -142,7 +143,7 @@ impl Solid {
             Outline::Box => self.corner.both(sides[0], sides[1]),
             Outline::Circle => (x * x + y * y).sqrt() - self.half[0],
             Outline::Sides(n) => regular(x, y, n.clamp(3, 64), self.half[0], self.corner.size),
-            _ => drawn([x, y], self.points(points).iter().map(|&[x, y, ..]| [x, y])),
+            _ => drawn([x, y], self.points(points).iter().map(|&[x, y, ..]| [x, y])) - self.corner.size,
         };
         if self.wall > 0.0 {
             side = side.abs() - 0.5 * self.wall;
@@ -160,7 +161,7 @@ impl Solid {
 
     pub(crate) fn bounds(&self, points: &[Point]) -> (V3, V3) {
         let around = self.points(points).iter().flat_map(|&[x, y, z, r]| {
-            let more = 0.5 * self.wall;
+            let more = 0.5 * self.wall + self.corner.size;
             match self.outline {
                 Outline::Tube { .. } => [([x, y, z], [r; 3]); 2],
                 _ => [self.low, self.high].map(|z| {

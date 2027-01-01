@@ -113,6 +113,7 @@ fn nodes_give_what_cycles_gives() {
 
     let desk = Desk::open(|| {});
     let subject = Subject {
+        sun: None,
         sky: [0.0; 3],
         ..subject(&desk, &scene).1
     };

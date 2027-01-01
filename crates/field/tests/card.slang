@@ -4,7 +4,7 @@ import field;
 
 struct Ray { float3 from; float3 way; };
 struct Met { float far; float3 normal; uint step; };
-struct Told { Field field; Ray* rays; Met* met; uint many; };
+struct Told { Field field; Ray* rays; Met* met; uint many; float cone; };
 [[vk::push_constant]] Told told;
 
 [shader("compute")] [numthreads(4, 4, 4)]
@@ -29,6 +29,6 @@ void meet(uint3 id: SV_DispatchThreadID)
         side = side * cos(turn) + cross(r.way, side) * sin(turn);
         begin = clear_way(told.field, r.from, normalize(r.way + 0.99 * wide * side), wide);
     }
-    bool met = march_on(told.field, r.from, r.way, begin, 1.0e5, 0.0, 1000, hit);
+    bool met = march_on(told.field, r.from, r.way, begin, 1.0e5, told.cone, 1000, hit);
     told.met[id.x] = { met ? hit.far : -1.0, hit.normal, hit.step };
 }
