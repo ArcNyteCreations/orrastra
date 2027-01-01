@@ -110,6 +110,7 @@ fn glows(color: Formula) -> Material {
     made.mixture = Some(Mixture {
         parts: vec![],
         open: None,
+        bend: None,
         glow: Some(color.sized(3)),
     });
     made
