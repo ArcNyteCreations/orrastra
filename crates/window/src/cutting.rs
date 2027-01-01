@@ -661,6 +661,7 @@ impl Inside {
                     all.extend(key.map(|(key, _)| format!("{key}: {does}")));
                 }
                 all.push("U: up to the face here".into());
+                all.push("V: in a row".into());
                 all.extend(["Digits: exact".into(), "Ctrl: snap".into(), "Escape: leave it".into()]);
                 all.join("   ") + wheel(id)
             }

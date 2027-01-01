@@ -82,7 +82,7 @@ Decided decide(Step* s, uint how, Bounds a, Bounds b)
     if (how == BETWEEN)
         return { true, true, { (1.0 - s.a) * a.low + s.a * b.low - s.b, (1.0 - s.a) * a.high + s.a * b.high - s.b } };
     float wide = 0.5 * max(a.high - a.low, b.high - b.low), x = 0.5 * (a.low + a.high), y = 0.5 * (b.low + b.high);
-    if (THERE_ARE_PIECES && how == NEAREST)
+    if (how == NEAREST)
     {
         // how far each is from 0 at least and at most, on either side of it
         float v = abs(y) < abs(x) ? y : x;

@@ -104,13 +104,13 @@ impl Twin {
         let (routes, sides) = find.of.find(face)?;
         let mut best: Option<(f64, Stand, _, _)> = None;
         for route in routes.into_iter().map(Arc::new) {
-            for side in &sides {
-                let Some(stand) = find.stand(&route, *side, rest, near) else {
+            for side in find.of.leaf(&route).meant(&sides, rest) {
+                let Some(stand) = find.stand(&route, side, rest, near) else {
                     continue;
                 };
                 let far = long(sub(stand.at, near));
                 if best.as_ref().is_none_or(|(least, ..)| far < *least) {
-                    best = Some((far, stand, route.clone(), *side));
+                    best = Some((far, stand, route.clone(), side));
                 }
             }
         }

@@ -3,7 +3,7 @@
 
 mod works;
 
-use orrastra_field::{Gauge, Shape};
+use orrastra_field::{Change, Gauge, Shape, ShapeKind, unit};
 use orrastra_nodes::Data;
 use orrastra_scene::{Map, Node, Scene, Value};
 use std::sync::Arc;
@@ -655,6 +655,14 @@ fn an_outline_is_laid_around_a_round_wall() {
                     holds(&shape, &[(at(along, by, 0.019), is), (at(along, past, 0.019), !is)]);
                 }
                 holds(&shape, &[(at(0.051, by, 0.0), !is), (at(0.0, by, 0.021), !is)]);
+                if mode == "cut" {
+                    // thicker by more than it begins over the wall, and still open. Beside a bend an offset goes a little less far
+                    let (of, change) = (shape.with_mouths(0.008), Change::Offset(0.008));
+                    let thick = Shape::new(ShapeKind::Changed { of, change }, &"thick".into());
+                    let all = [0.0, 0.03]
+                        .map(|along| [(0.0025, true), (0.006, false)].map(|(by, is)| (at(along, by, 0.0), is)));
+                    holds(&thick, &all.concat());
+                }
             }
         }
     }
@@ -679,5 +687,124 @@ fn an_outline_with_many_points_is_quick() {
         let took = began.elapsed();
         assert!(took.as_secs_f64() < 5.0, "{took:?}");
         holds(&made, &[([0.1, 0.0, 0.021], false), ([0.1, 0.0, 0.019], true)]);
+    }
+}
+
+/// An offset or a shell put a lid over each cut, whose start is nearer to the face than they are thick, and the old corner over a bevel.
+#[test]
+fn what_makes_a_part_thicker_leaves_its_cuts_open() {
+    let made = |steps: &[(&str, &str)]| {
+        let mut scene = Scene::new();
+        node(&mut scene, "plate", "field_box", [("size", [0.4, 0.26, 0.08].into())]);
+        let mut last = "plate".to_owned();
+        for (i, (kind, settings)) in steps.iter().enumerate() {
+            let id = format!("{kind}{i}");
+            scene.set_node(&id, Node::new(kind, with(settings), [0.0; 2]));
+            wire(&mut scene, &format!("{last}.field"), &format!("{id}.field"));
+            last = id;
+        }
+        let results = Works::new(2, 1 << 30, &[]).work(&scene, [&*last]);
+        let outcome = &results.all[&want(&last)];
+        assert!(outcome.wrong.is_none(), "{:?}", outcome.wrong);
+        match &outcome.data.as_ref().unwrap()[0] {
+            Data::Field(shape) => shape.clone(),
+            _ => panic!("no shape"),
+        }
+    };
+    // where a line into it meets the surface
+    let meets = |steps: &[(&str, &str)], from: P3, to: P3, at: &[f64]| {
+        let way = std::array::from_fn(|k| to[k] - from[k]);
+        let met = Gauge::new(&made(steps)).probe().crossings(from, unit(way), 2.0, 1e-7);
+        let right = met.len() == at.len() && met.iter().zip(at).all(|(a, b)| (a - b).abs() < 1e-5);
+        assert!(right, "{steps:?}: {met:?} instead of {at:?}");
+    };
+    let (over, under) = ([0.1, 0.0, 0.5], [0.1, 0.0, 0.0]);
+    let cut = |more: &str| format!(r#"{{"center": [0.1, 0, 0.04], "size": [0.06, 0.06], "depth": 0.03{more}}}"#);
+    let (offset, shell) = (
+        ("field_offset", r#"{"amount": 0.01}"#),
+        ("field_shell", r#"{"thickness": 0.01}"#),
+    );
+
+    let pocket = cut("");
+    meets(&[("cut", &pocket), offset], over, under, &[0.48, 0.55]);
+    meets(&[("cut", &pocket), shell], over, under, &[0.485, 0.495, 0.535, 0.545]);
+    let bevel = cut(r#", "bevel": 0.004, "shape": "circle""#);
+    meets(&[("cut", &bevel), offset], over, under, &[0.48, 0.55]);
+    let hole = cut(r#", "until": "through""#);
+    meets(&[("cut", &hole), offset], over, under, &[]);
+    // walls that lean go on as they did, and their middle stays where it was
+    for (taper, wall) in [(30.0f64, 0.03 - 0.01 / 3f64.sqrt()), (-30.0, 0.03 + 0.01 / 3f64.sqrt())] {
+        let leans = cut(&format!(r#", "taper": {taper}"#));
+        let near = wall - 0.01 / 30f64.to_radians().cos();
+        meets(&[("cut", &leans), offset], over, under, &[0.48, 0.55]);
+        meets(
+            &[("cut", &leans), offset],
+            [0.1, 0.0, 0.03],
+            [0.2, 0.0, 0.03],
+            &[near, 0.11],
+        );
+    }
+    // also when what stands between makes the part smaller
+    let small = ("field_transform", r#"{"scale": [0.1, 0.1, 0.1]}"#);
+    meets(
+        &[("cut", &hole), small, offset],
+        [0.01, 0.0, 0.5],
+        [0.01, 0.0, 0.0],
+        &[],
+    );
+
+    // one that runs on under a wall beside it takes nothing of the wall: its floor and the foot of the wall come toward each other
+    let ledge = r#"{"center": [0.1, 0, 0.04], "size": [0.2, 0.3], "depth": 0.04}"#;
+    let under_wall = r#"{"center": [0, 0, 0], "size": [0.08, 0.08], "depth": 0.03}"#;
+    let foot = 0.02 * 0.04 * 2f64.sqrt(); // it begins so much over the ledge
+    meets(
+        &[("cut", ledge), ("cut", under_wall), offset],
+        [-0.02, 0.0, 0.5],
+        [-0.02, 0.0, 0.0],
+        &[0.45, 0.51 - foot, 0.52, 0.55],
+    );
+
+    // under a bridge a pocket is open only as far as that is, however often the part is made thicker
+    let slot = r#"{"center": [0, -0.13, 0], "rotation": [90, 0, 0], "size": [0.2, 0.015], "until": "through"}"#;
+    let pocket = r#"{"center": [0, 0, -0.0075], "size": [0.04, 0.04], "depth": 0.02}"#;
+    let half = ("field_offset", r#"{"amount": 0.005}"#);
+    for thicker in [vec![offset], vec![half, half]] {
+        let steps = [vec![("cut", slot), ("cut", pocket)], thicker].concat();
+        let at = [0.45, 0.4825, 0.4975, 0.55];
+        meets(&steps, [0.0, 0.0, -0.5], [0.0; 3], &at);
+    }
+
+    let face = |more: &str| {
+        let face = r#"{"kind": "face", "of": [{"shape": "plate", "face": "+z"}], "rest": [0.1, 0, 0.04], "at": [0.1, 0, 0.04]}"#;
+        format!(r#"{{"faces": [{face}], "inset": 0.04, {more}}}"#)
+    };
+    meets(
+        &[("extrude_faces", &face(r#""distance": -0.03"#)), offset],
+        over,
+        under,
+        &[0.48, 0.55],
+    );
+    meets(
+        &[("extrude_faces", &face(r#""distance": -0.08"#)), offset],
+        over,
+        under,
+        &[],
+    );
+
+    // the corner is as round as before and by the offset more, all along
+    let edge = r#"{"kind": "edge", "of": [{"shape": "plate", "face": "+x"}, {"shape": "plate", "face": "+z"}],
+        "rest": [0.2, 0, 0.04], "at": [0.2, 0, 0.04]}"#;
+    let bevel = |more: &str| format!(r#"{{"edges": [{edge}], "size": 0.03{more}}}"#);
+    let far = 0.5 * std::f64::consts::SQRT_2;
+    for y in [-0.139, 0.0, 0.1] {
+        let (from, to) = ([0.67, y, 0.51], [0.17, y, 0.01]);
+        let first = |steps: &[(&str, &str)]| {
+            let way = std::array::from_fn(|k| to[k] - from[k]);
+            Gauge::new(&made(steps)).probe().crossings(from, unit(way), 2.0, 1e-7)[0]
+        };
+        let [round, flat] =
+            [bevel(""), bevel(r#", "style": "flat""#)].map(|b| first(&[("field_edge_bevel", &b), offset]));
+        assert!((round - (far - 0.04)).abs() < 1e-5, "{y}: {round}");
+        assert!((flat - (far - 0.01 - 0.03 / 2f64.sqrt())).abs() < 1e-5, "{y}: {flat}");
     }
 }

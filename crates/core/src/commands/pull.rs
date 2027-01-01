@@ -2,7 +2,9 @@
 //! Pushing and pulling faces, edges and points. What a part belongs to decides what changes: a number of the step that made it, or a
 //! point of its outline. So all of it stays changeable, and what hangs on the other sides stays where it is.
 
-use std::collections::HashSet;
+mod cages;
+
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::HandleKind;
@@ -16,7 +18,7 @@ use orrastra_scene::{
 use super::extrude::{EXTRUDE, pulled};
 use super::move_faces::{self, MOVE};
 use super::settings::free;
-use super::{Args, Command, Run, expressions::is_said, places, plain, three};
+use super::{Args, Command, Run, Where, expressions::is_said, places, plain, switch, three};
 use crate::Edit;
 use crate::cutters::{Lines, one_line, read_lines};
 
@@ -31,6 +33,10 @@ const APART: f64 = 1e-3;
 
 pub(super) fn list() -> Vec<Command> {
     let by = three("by", "Move", "m", 10.0);
+    let nodes = Setting {
+        help: "The steps, by their ids; those of the picked objects when left out".into(),
+        ..super::nodes()
+    };
     let distance = Setting {
         id: "distance".into(),
         name: "Distance".into(),
@@ -42,7 +48,7 @@ pub(super) fn list() -> Vec<Command> {
         default: 0.0.into(),
         ..by.clone()
     };
-    vec![Command {
+    let pull = Command {
         words: "extrude push pull face edge corner vertex offset grow shrink fatten size resize depth press",
         inputs: vec![
             Setting {
@@ -61,6 +67,16 @@ pub(super) fn list() -> Vec<Command> {
             },
             places::orientation(&["GLOBAL", "AXES"]),
             places::axes(),
+            switch(
+                "alone",
+                "Alone",
+                "A corner or an edge goes by itself, and all others stay. A box becomes a free shape for that",
+            ),
+            switch(
+                "turn_fold",
+                "Turn Fold",
+                "A face that is not flat any more folds along its other diagonal: in instead of out",
+            ),
         ],
         ..plain(
             "pull",
@@ -69,7 +85,20 @@ pub(super) fn list() -> Vec<Command> {
             "Push or pull the picked points, edges and faces. The solid they belong to follows, and its other sides stay",
             Run::Change(pull),
         )
-    }]
+    };
+    let back = Command {
+        at: Where::View,
+        words: "cage free shape reset restore cube size",
+        inputs: vec![nodes],
+        ..plain(
+            "back_to_box",
+            "Back to a Box",
+            ("Object", 4),
+            "Make a free shape a box again, as large as what is there now. Keys and expressions of its size work again",
+            Run::Change(cages::back_to_box),
+        )
+    };
+    vec![pull, back]
 }
 
 fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
@@ -81,12 +110,28 @@ fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
     let distance = args.0.get("distance").and_then(Value::number).unwrap_or_default();
     let axes = places::axes_of(args).expect("these two are the same for all");
     let by = way(&axes, args.three("by"));
+    let on = |id: &str| args.0.get(id) == Some(&Value::Bool(true));
     let mut done = HashSet::new();
+    let mut cages: BTreeMap<Name, Vec<cages::Held>> = BTreeMap::new();
     for part in &parts {
         let object = part.object.clone().or_else(|| edit.state.active.clone());
         let object = object.ok_or_else(|| anyhow!("Say which object the part is on"))?;
-        draws(edit, part, by)?;
+        match on("alone") {
+            true => cages::frees(edit, part, by)?,
+            false => draws(edit, part, by)?,
+        }
         let Pulled { step, sides, goes } = Pulled::of(edit, part, &object, distance, by)?;
+        if *edit.node(&step)?.kind == *cages::CAGE {
+            let (kind, rest) = (part.handle.kind, part.rest);
+            let all = cages.entry(step).or_default();
+            all.push(cages::Held {
+                kind,
+                sides,
+                rest,
+                goes,
+            });
+            continue;
+        }
         // two corners of one side move it once
         let mut fresh = |s: &&String| done.insert((step.clone(), part.handle.of[part.on].solid, (*s).clone()));
         let sides: Vec<&str> = sides.iter().filter(|s| fresh(s)).map(String::as_str).collect();
@@ -101,6 +146,9 @@ fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
         if let Some(title) = stopped {
             edit.say(format!("{title} can't go any further that way, so it stopped there"));
         }
+    }
+    for (step, held) in cages {
+        cages::pull(edit, &step, &held, on("turn_fold"))?;
     }
     Ok(())
 }
@@ -424,6 +472,9 @@ impl<'a> Solid<'a> {
     fn faces(&self, side: &str) -> Result<V3> {
         if let Some(outer) = side.strip_suffix(INSIDE) {
             return Ok(self.faces(outer)?.map(|x| -x));
+        }
+        if *self.node.kind == *cages::CAGE {
+            return cages::faces(self, side);
         }
         if [EXTRUDE, MOVE].contains(&&*self.node.kind) {
             return Ok(self.out.unwrap_or([0.0, 0.0, 1.0]));

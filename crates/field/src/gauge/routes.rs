@@ -288,8 +288,8 @@ impl Gauge {
         }
     }
 
-    /// All ways to the solid that a name speaks of, and the sides it means there.
-    pub(crate) fn find(&self, face: &Face) -> Result<(Vec<Route>, Vec<u32>), Gone> {
+    /// All ways to the solid that a name speaks of, and the sides it can mean there: see [`Leaf::named`].
+    pub(crate) fn find(&self, face: &Face) -> Result<(Vec<Route>, Vec<Vec<u32>>), Gone> {
         let mut own = (0..).zip(&self.leaves).filter(|(_, by)| **by == face.by);
         let leaf = own
             .nth(face.solid as usize)

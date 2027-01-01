@@ -3,6 +3,7 @@
 //! `finals` in `crates/core`.
 
 mod ahead;
+mod beside;
 mod frames;
 mod pictures;
 mod process;

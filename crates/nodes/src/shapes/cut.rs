@@ -2,13 +2,14 @@
 //! One cut: an outline on a face, how deep, and its edges. All of it is one step, so it stays changeable, and it goes along with
 //! the face it was drawn on.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use anyhow::{Result, bail, ensure};
 use orrastra_field::outline::{in_pieces, moved, straight_line};
 use orrastra_field::{
     Bend, Change, Contour, Deform, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stand,
-    add, cross, dot, goes_round, long, scale, stand, sub, unit,
+    add, cross, dot, goes_round, long, rises, scale, stand, sub, unit,
 };
 
 use super::outline::{Line, corner_limit, cut_corners, drawn, joined};
@@ -59,13 +60,18 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         .map(|now| wall_round(&of, &solid, now, there))
         .transpose()?
         .flatten();
-    let mut reach = reach(call, &of, &solid, over, now.filter(|_| round.is_none()), below)?;
+    // a face that is folded or tilts is no plane below all of the outline
+    let face = on
+        .as_ref()
+        .map(|(anchor, now)| (now, rises(&of, &anchor.handle.of[0], now, over, solid.wide)));
+    let flat = face.filter(|_| round.is_none());
+    let mut reach = reach(call, &of, &solid, over, flat, below, round.as_ref())?;
     if let Some(wall) = &round {
         // toward the middle it can go nearly as far as that
         let deep = [reach.from, reach.floor].map(|z| -z * wall.radius.signum());
         if deep.into_iter().fold(0.0, f64::max) > 0.95 * wall.radius.abs() {
             round = None;
-            reach = self::reach(call, &of, &solid, over, now, below)?;
+            reach = self::reach(call, &of, &solid, over, face, below, None)?;
         } else {
             below = below.map(|[_, ends]| [0.0, ends]);
         }
@@ -159,6 +165,19 @@ struct WallRound {
     far: f64,
 }
 
+impl WallRound {
+    /// As [`over`], for a place on the outline once it is bent.
+    fn over(&self, solid: &Outlined, there: Spot, [x, y]: P2, at: f64) -> [P3; 2] {
+        let ([a, b], [round, axis, _]) = (solid.aside, self.flat);
+        let flat = add(scale(there.axes[0], a + x), scale(there.axes[1], b + y));
+        let (sin, cos) = libm::sincos((self.far + dot(flat, round)) / self.radius);
+        let (x, z) = ((self.radius + at) * sin, (self.radius + at) * cos - self.radius);
+        let [u, _, out] = self.at.axes;
+        let on = self.at.outside([x, dot(flat, axis), z]);
+        [on, add(scale(u, sin), scale(out, cos))]
+    }
+}
+
 fn wall_round(of: &Arc<Shape>, solid: &Outlined, face: &Stand, there: Spot) -> Result<Option<WallRound>> {
     let Some((round, radius)) = goes_round(of, face) else {
         return Ok(None);
@@ -217,16 +236,19 @@ struct Reach {
     floor: f64,
     /// It comes out at the floor, which then lies in the air: nothing that belongs to a floor is there.
     comes_out: bool,
+    /// How much air is past its floor and past where it starts.
+    air: [f64; 2],
 }
 
-/// `below` is what lies under something that is added, see [`under`].
+/// `face` is given with how far it stands out over its plane there, and `below` is what lies under something that is added, see [`under`].
 fn reach(
     call: &Call,
     of: &Arc<Shape>,
     solid: &Outlined,
     there: Spot,
-    face: Option<&Stand>,
+    face: Option<(&Stand, f64)>,
     below: Option<[f64; 2]>,
+    bent: Option<&WallRound>,
 ) -> Result<Reach> {
     let (mode, until, out) = (call.word("mode"), call.word("until"), there.axes[2]);
     let (depth, lift) = (call.number("depth"), call.number("lift"));
@@ -254,9 +276,10 @@ fn reach(
     let wide = solid.far();
     // on a round face it stands in the material until all of its outline does
     let round = || match face {
-        Some(Stand { radius: Some(r), .. }) => r - (r * r - wide * wide).max(0.0).sqrt(),
-        Some(Stand { flat: false, .. }) => ends()[1].max(0.0),
-        _ => 0.0,
+        Some((Stand { radius: Some(r), .. }, _)) => r - (r * r - wide * wide).max(0.0).sqrt(),
+        Some((Stand { flat: false, .. }, _)) => ends()[1].max(0.0),
+        Some((_, rise)) => rise,
+        None => 0.0,
     };
     let past = call.number("past");
     if let "add" | "make" = mode {
@@ -276,6 +299,7 @@ fn reach(
             from,
             floor,
             comes_out: false,
+            air: [0.0; 2],
         });
     }
     let room = if ends()[1] < OFF * wide { OVER } else { OFF };
@@ -300,7 +324,86 @@ fn reach(
         }),
         _ => -depth,
     };
-    Ok(Reach { from, floor, comes_out })
+    let gauge = OnceCell::new();
+    let air = |at: f64, way: f64| match bent {
+        // in a hole it can't be bent past the middle
+        Some(wall) if wall.radius < 0.0 => {
+            let least = air(
+                of,
+                &gauge,
+                &|p| wall.over(solid, there, p, at),
+                &solid.around(call, at),
+                way,
+            );
+            least.min((-0.95 * wall.radius - at).max(0.0))
+        }
+        Some(wall) => air(
+            of,
+            &gauge,
+            &|p| wall.over(solid, there, p, at),
+            &solid.around(call, at),
+            way,
+        ),
+        None => air(of, &gauge, &|p| over(there, p, at), &solid.around(call, at), way),
+    };
+    Ok(Reach {
+        from,
+        floor,
+        comes_out,
+        air: [if comes_out { air(floor, -1.0) } else { 0.0 }, air(from, 1.0)],
+    })
+}
+
+/// A place at this height on a face, and which way is out of it there.
+pub(super) fn over(there: Spot, [x, y]: P2, at: f64) -> [P3; 2] {
+    [there.outside([x, y, at]), there.axes[2]]
+}
+
+/// How much air there is out from an outline, or the other way with `way` -1: 0 where anything stands there already. `over` says where its
+/// places are, and which way is out.
+pub(super) fn air(
+    of: &Arc<Shape>,
+    gauge: &OnceCell<Gauge>,
+    over: &dyn Fn(P2) -> [P3; 2],
+    outline: &[P2],
+    way: f64,
+) -> f64 {
+    const APART: usize = 48; // so many places around it
+    let [low, high] = of.hold();
+    // how far the shape still goes from a place
+    let ahead = |[at, out]: [P3; 2]| -> f64 {
+        let farthest = (0..3).map(|k| (way * out[k] * low[k]).max(way * out[k] * high[k]));
+        farthest.sum::<f64>() - way * dot(out, at)
+    };
+    let n = outline.len();
+    let middle = [0, 1].map(|k| outline.iter().map(|p| p[k]).sum::<f64>() / n as f64);
+    let (each, every) = (APART.div_ceil(n), n.div_ceil(APART));
+    let around = (0..n).step_by(every).flat_map(|i| {
+        let (a, b) = (outline[i], outline[(i + 1) % n]);
+        (0..each).map(move |k| {
+            let part = k as f64 / each as f64;
+            [a[0] + part * (b[0] - a[0]), a[1] + part * (b[1] - a[1])]
+        })
+    });
+    // a hair inside of it: what stands right beside a cut is a wall of it
+    let in_by = |part: f64| move |p: P2| [0, 1].map(|k| middle[k] + part * (p[k] - middle[k]));
+    let inner = around.clone().step_by(4).map(in_by(0.5));
+    let mut probe = None;
+    let mut least = f64::INFINITY;
+    for p in around.map(in_by(0.998)).chain(inner).chain([middle]) {
+        let [start, out] = over(p);
+        let far = ahead([start, out]);
+        if far <= 0.0 {
+            continue;
+        }
+        let probe = probe.get_or_insert_with(|| gauge.get_or_init(|| Gauge::new(of)).probe());
+        if probe.value(start) <= 0.0 {
+            return 0.0;
+        }
+        let met = probe.crossings(start, scale(out, way), far.min(least), 1e-6 * long(sub(high, low)));
+        least = least.min(met.first().copied().unwrap_or(f64::INFINITY));
+    }
+    least
 }
 
 /// Where a cut has to end to be through the first wall everywhere, and in no other. None where nothing is behind it.
@@ -334,7 +437,12 @@ fn pulled(
     reach: Reach,
     more: f64,
 ) -> Option<Arc<Shape>> {
-    let Reach { from, floor, comes_out } = reach;
+    let Reach {
+        from,
+        floor,
+        comes_out,
+        air,
+    } = reach;
     let up = floor > from;
     let more = if comes_out { 0.0 } else { more };
     let rate = rate(call);
@@ -396,6 +504,7 @@ fn pulled(
         tall: 0.5 * deep,
         low,
         high,
+        ends: if up { Ends::Edged } else { Ends::Open(air) },
         ..solid.of.clone()
     };
     let solid = shape(call, ShapeKind::Pulled(of));
@@ -517,6 +626,19 @@ impl Outlined {
     /// From the place of the cut to the farthest of it.
     fn far(&self) -> f64 {
         self.wide + libm::hypot(self.aside[0], self.aside[1])
+    }
+
+    /// Its points from its middle, on the face, and moved as far as the walls lean at this height.
+    fn around(&self, call: &Call, at: f64) -> Vec<P2> {
+        let (sin, cos) = libm::sincos(self.of.turn);
+        let on = |x: f64, y: f64| [x * cos - y * sin, x * sin + y * cos];
+        match rate(call) * at {
+            0.0 => self.points.iter().map(|[x, y]| on(*x, *y)).collect(),
+            out => {
+                let leaned = moved(&straight_line(self.points.iter().copied()), -out);
+                leaned.iter().map(|[x, y, _]| on(*x, *y)).collect()
+            }
+        }
     }
 }
 
