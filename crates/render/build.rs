@@ -10,25 +10,18 @@ fn main() {
     orrastra_slang::compile(
         &[
             "shaders/queues.slang",
-            "shaders/by_rays.slang",
-            "shaders/by_own.slang",
-            "shaders/slow.slang",
-            "shaders/sort.slang",
             "shaders/screen.slang",
-            "tests/meet.slang",
             "tests/there_and_back.slang",
         ],
         &beside,
     );
-    // what asks materials, once more for pictures whose materials have formulas
-    orrastra_slang::compile_with(
-        "FORMULAS",
-        &[
-            "shaders/by_rays.slang",
-            "shaders/by_own.slang",
-            "shaders/slow.slang",
-            "shaders/surfaces.slang",
-        ],
-        &beside,
-    );
+    // what follows rays and asks materials: src/programs.rs says when which is taken
+    let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
+    orrastra_slang::compile(&paths, &beside);
+    orrastra_slang::compile_with(&["FORMULAS"], &paths, &beside);
+    orrastra_slang::compile_with(&["PIECES"], &paths, &beside);
+    orrastra_slang::compile_with(&["FORMULAS", "PIECES"], &paths, &beside);
+    orrastra_slang::compile_with(&["FORMULAS"], &["shaders/surfaces.slang"], &beside);
+    orrastra_slang::compile(&["shaders/sort.slang"], &beside);
+    orrastra_slang::compile_with(&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"], &beside);
 }

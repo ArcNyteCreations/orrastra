@@ -45,6 +45,7 @@ pub struct Scene {
     of_parent: Pairs,
     of_label: Pairs,
     of_material: Pairs,
+    of_paint: Pairs,
     // who uses an action
     acts: Pairs,
     node_acts: Pairs,
@@ -656,6 +657,16 @@ impl Scene {
         second(&self.of_node, node)
     }
 
+    /// The objects whose topmost layer of paint this node is.
+    pub fn painted_by(&self, node: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_paint, node)
+    }
+
+    /// Whether any object has paint.
+    pub fn has_paint(&self) -> bool {
+        self.of_paint.len() > 0
+    }
+
     /// The objects that go along with this one, without theirs.
     pub fn children(&self, object: &str) -> impl Iterator<Item = &Name> {
         second(&self.of_parent, object)
@@ -766,12 +777,12 @@ impl Scene {
     /// The node and what it is made from, nearest first. No more than `most`. Where assets are opened up, those inside instead of
     /// the assets.
     pub fn steps(&self, node: &Name, most: usize) -> Vec<Name> {
-        let mut all = vec![self.giver(node, None).clone()];
+        let mut all = vec![self.giver(node, None).0.clone()];
         let mut at = 0;
         while at < all.len() && all.len() < most {
             let node = all[at].clone();
             for wire in self.wires_in(&node) {
-                let from = self.giver(&wire.from, Some(&wire.out));
+                let (from, _) = self.giver(&wire.from, Some(&wire.out));
                 if all.len() < most && !all.contains(from) {
                     all.push(from.clone());
                 }
@@ -983,8 +994,8 @@ impl Scene {
         self.put_object(id, object);
     }
 
-    /// Changes many objects at once, which is far quicker than one after the other. Not their node, parent, label or
-    /// material, by which they are found. `how` says None for one that stays as it is. Gives about how many bytes keeping both scenes costs; 0
+    /// Changes many objects at once, which is far quicker than one after the other. Not their node, parent, label, material or
+    /// paint, by which they are found. `how` says None for one that stays as it is. Gives about how many bytes keeping both scenes costs; 0
     /// when nothing changed.
     pub fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> usize {
         let mut bytes = 0;
@@ -992,7 +1003,8 @@ impl Scene {
         self.touched.get_or_insert_default().objects.extend_from_slice(ids);
         self.objects.change(ids, |old| {
             let new = how(old).filter(|new| new != old)?;
-            let found_by = |o: &Object| [o.node(), o.parent(), o.label(), o.material()].map(Option::<&Name>::cloned);
+            let found_by =
+                |o: &Object| [o.node(), o.parent(), o.label(), o.material(), o.paint()].map(Option::<&Name>::cloned);
             debug_assert!(found_by(old) == found_by(&new));
             bytes += 128 + 2 * size_of::<Value>() * new.all().len(); // nearly all names and values are shared
             Some(new)
@@ -1026,6 +1038,7 @@ impl Scene {
             object.label().cloned(),
             object.action().cloned(),
             object.material().cloned(),
+            object.paint().cloned(),
         ];
         let all = [
             &mut self.of_node,
@@ -1033,6 +1046,7 @@ impl Scene {
             &mut self.of_label,
             &mut self.acts,
             &mut self.of_material,
+            &mut self.of_paint,
         ];
         for (all, first) in all.into_iter().zip(new) {
             if let Some(key) = first.map(|f| (f, id.clone()))
@@ -1061,6 +1075,7 @@ impl Scene {
                 o.label().cloned(),
                 o.action().cloned(),
                 o.material().cloned(),
+                o.paint().cloned(),
             ]
         };
         let (old, new) = (ends(old), new.map(ends).unwrap_or_default());
@@ -1070,6 +1085,7 @@ impl Scene {
             &mut self.of_label,
             &mut self.acts,
             &mut self.of_material,
+            &mut self.of_paint,
         ];
         for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new

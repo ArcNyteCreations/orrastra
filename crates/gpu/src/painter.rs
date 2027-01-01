@@ -313,7 +313,14 @@ fn paint<T>(
             screen.seen(SEEN);
         }
         if free && !told {
-            lock(&shared.0).free = true;
+            // Its next picture goes first, and brings what is new as well. Drawn in between, the old one would take a refresh of the
+            // screen from it: a flight through a town whose shapes still came showed half as many pictures as it could.
+            let most = {
+                let mut waiting = lock(&shared.0);
+                waiting.free = true;
+                Duration::from_secs_f32(waiting.refresh / 1000.0)
+            };
+            later = later.map(|l| l.max(Instant::now() + most));
             tell(News::Ready);
             told = true;
         }
@@ -580,6 +587,37 @@ mod losing {
             "lost at {at}: Vulkan's checker found mistakes, printed above"
         );
         (calls.count.load(Ordering::Relaxed), lost == 1)
+    }
+
+    /// Shapes still come, so each picture asks to be drawn again at once. While the window goes on with new ones, they go first. Once it
+    /// rests, the old one is drawn again and again, without a wait each time.
+    #[test]
+    fn drawing_the_same_again_takes_no_turn_from_a_window_that_moves() {
+        let (_turn, window, card) = open();
+        let screen = Screen::new(&card, window, false).unwrap();
+        drop(card);
+        let (tell, news) = channel();
+        let (drew, drawn) = channel();
+        let draws = move |_: &Arc<Card>| {
+            let drew = drew.clone();
+            Ok(move |_: &mut Work, _: &Image, picture: &u32| {
+                let _ = drew.send(*picture);
+                Ok(Some(Duration::ZERO))
+            })
+        };
+        let painter = Painter::start(screen, draws, move |n| drop(tell.send(n))).unwrap();
+        painter.refreshes(1.0); // a slow machine has a second to hand in the next
+        for i in 0..10 {
+            while !matches!(news.recv_timeout(Duration::from_secs(20)).unwrap(), News::Ready) {}
+            std::thread::sleep(Duration::from_millis(3)); // as long as the window takes to make one
+            painter.show(i, [64, 64]);
+        }
+        let next = || drawn.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!((0..10).map(|_| next()).collect::<Vec<_>>(), (0..10).collect::<Vec<_>>());
+        next();
+        let began = Instant::now();
+        (0..5).for_each(|_| assert_eq!(next(), 9));
+        assert!(began.elapsed() < Duration::from_secs(3), "each waited for the window");
     }
 
     /// Every picture is shown, once, and right, wherever the card is lost.

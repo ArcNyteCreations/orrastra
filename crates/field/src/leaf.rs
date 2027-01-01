@@ -284,7 +284,8 @@ impl Leaf {
         match self {
             Leaf::Pulled(p) => {
                 let flat = [p.corner, p.low, p.high].iter().any(|b| b.flat && b.size > 0.0);
-                if flat || p.ends == Ends::Cut {
+                // inside of a drawn line, a corner of the box is farther from it than its sides are
+                if flat || p.corner.size < 0.0 || p.ends == Ends::Cut {
                     1.0 / 3f64.sqrt()
                 } else {
                     1.0
@@ -542,7 +543,7 @@ impl Outlined {
 
     fn sides(&self, p: [f64; 2], d: f64) -> Vec<u32> {
         let near = |i: &u32| match &self.outline {
-            Outline::Drawn(points) => off(p, points, *i as usize) <= d + self.wall + self.corner.size,
+            Outline::Drawn(points) => off(p, points, *i as usize) <= d + self.wall + self.corner.size.abs(),
             _ => true,
         };
         let around = (0..self.around()).filter(near).flat_map(|i| {

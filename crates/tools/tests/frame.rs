@@ -76,7 +76,7 @@ fn put_block() -> Arc<Tool> {
             number("high", Follows::Out, 0.0),
             number("many", Follows::Wheel, 1.0),
         ],
-        keys: vec![("C", "ends"), ("M", "both")],
+        keys: vec![("C", "ends", &["flat", "round"]), ("M", "both", &[])],
         keeps: vec!["ends"],
         leaves: false,
     })
@@ -174,7 +174,12 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
     assert_eq!(drag.numbers(1), [0.123]);
     let why = drag.take(Input::Typed(0, Some(4.0)), &other).refused.unwrap();
     assert!(why.contains("at most 1"), "{why}");
-    // the wheel counts whole ones and stops at the end, a key goes through the choices
+    // the wheel counts whole notches, however they come, and stops at the end; a key goes through the choices
+    let before = drag.numbers(2)[0];
+    for by in [0.5, 0.25, 0.25, 2.0] {
+        drag.take(Input::Wheel(by), &other);
+    }
+    assert_eq!(drag.numbers(2)[0], before + 3.0);
     let told = drag.take(Input::Wheel(20.0), &other);
     assert_eq!(given(&told).get("many"), Some(&Value::Int(9)));
     let flat = drag.key("C").unwrap();
@@ -305,7 +310,12 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     let mut args = args.0;
     desk.run("adjust_last", [("inputs", args.take("inputs").unwrap())]);
     assert_eq!(&*id, "adjust_last");
-    let there = |s: &State| s.scene.write().contains("2.5");
+    // the number itself: on its way a drag comes by others that begin with 2.5
+    let scale = |s: &State| {
+        let settings = s.scene.top("settings").and_then(Value::map)?;
+        settings.get("unit_scale").and_then(Value::number)
+    };
+    let there = |s: &State| scale(s) == Some(2.5);
     let now = until(&desk, there);
     assert_eq!(desk.history().done.len(), done + 1, "still one step");
     assert!(!strip.is_current(&now), "it is of what was there before");

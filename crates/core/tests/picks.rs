@@ -234,6 +234,22 @@ fn a_rule_picks_what_is_there_on_a_chance_part() {
                 "{what}"
             );
 
+            // twice as big in the world
+            a.picked = [floor.clone(), end.clone()].concat();
+            let sizes = a.sizes();
+            let around = match t.sides {
+                0 => std::f64::consts::TAU * t.half[0],
+                4 => 4.0 * (t.half[0] + t.half[1]),
+                _ => 6.0 * t.half[0],
+            };
+            assert_eq!([sizes.edges, sizes.faces], [t.many(), 1], "{what}");
+            // a circle is followed by a line of many pieces
+            assert!((sizes.length / (2.0 * around) - 1.0).abs() < 1e-3, "{what}: {sizes:?}");
+            assert!(
+                (sizes.area.unwrap() / (4.0 * t.area()) - 1.0).abs() < 1e-3,
+                "{what}: {sizes:?}"
+            );
+
             let same = |o: &&Tool| near(o.area(), t.area());
             let found = rule(&mut a, &floor, "parts_similar", [("by", "AREA".into())]);
             assert_eq!(found.len(), tools.iter().filter(same).count(), "{what}: areas");
@@ -659,4 +675,92 @@ app.parts_linked(by="FLAT", angle=90)
     desk.run("adjust_last", [("inputs", Value::read(r#"{"percent": 100}"#).unwrap())]);
     until(&|| desk.now().parts.len() == 30);
     assert_eq!(desk.now().version, steps, "picking is no step to undo");
+}
+
+/// A slanted cut right through a cube, and a ball in the hollow of another one. Each loose piece becomes an object, together they fill what
+/// was filled before, and what nothing flat can part stays together.
+#[test]
+fn loose_pieces_become_objects() {
+    let desk = Desk::open(|| {});
+    let code = r#"
+app.add_cube(size=[1, 2, 1])
+app.add_cube(size=[4, 4, 0.05], location=[0, 0, 0.5], rotation=[35, 20, 0])
+app.select(objects="Cube.001,Cube")
+app.cut(objects="Cube.001,Cube")
+app.add_sphere(location=[6, 0, 0], size=[2, 2, 2])
+app.add_sphere(location=[6, 0, 0.2], size=[1.6, 1.6, 1.6])
+app.select(objects="Sphere.001,Sphere")
+app.cut()
+app.add_sphere(location=[6, 0, 0.6])
+app.select(objects="Sphere.001,Sphere")
+app.join()
+app.select_all()
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    done(&desk);
+    shown(&desk);
+    let filled = |spot: [f64; 3]| {
+        let now = desk.now();
+        let mut places = orrastra_nodes::places(&now.scene, desk.time(&now.scene));
+        let results = desk.engine().results("view");
+        now.scene
+            .objects()
+            .iter()
+            .filter(|(id, object)| {
+                let want = orrastra_nodes::Want {
+                    node: object.node().unwrap().clone(),
+                    facts: false,
+                };
+                let data = results.all[&want].data.clone().unwrap();
+                let orrastra_nodes::Data::Field(shape) = &data[0] else {
+                    panic!("no solid")
+                };
+                let own = places.world(id).unwrap().back().unwrap().point(spot);
+                orrastra_field::Gauge::new(shape).probe().value(own) < 0.0
+            })
+            .count()
+    };
+    let mut spots = vec![];
+    for i in 0..14 {
+        for j in 0..14 {
+            for k in 0..14 {
+                spots.push([
+                    f64::from(i) * 0.6 - 0.59,
+                    f64::from(j) * 0.17 - 1.07,
+                    f64::from(k) * 0.17 - 0.03,
+                ]);
+            }
+        }
+    }
+    let before: Vec<_> = spots.iter().map(|p| filled(*p)).collect();
+    let many = before.iter().sum::<usize>();
+    assert!(many > 50, "{many}: {:?}", desk.python().log());
+    // what changed while it was looked through isn't cut by what was found before
+    desk.run("separate_loose", []);
+    desk.run("add_empty", []);
+    done(&desk);
+    let refused = |m: &orrastra_core::Notice| m.text.contains("changed meanwhile");
+    assert!(desk.messages().iter().any(refused), "{:?}", desk.messages());
+    desk.run("undo", []);
+    desk.run("select_all", []);
+    desk.run("separate_loose", []);
+    done(&desk);
+    let labels = |desk: &Desk| {
+        let now = desk.now();
+        let all = now
+            .scene
+            .objects()
+            .iter()
+            .map(|(id, _)| now.scene.label(id).to_string());
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(labels(&desk).len(), 3, "{:?}, {:?}", labels(&desk), desk.messages());
+    assert!(
+        desk.messages().iter().any(|m| m.text.contains("stayed together")),
+        "{:?}",
+        desk.messages()
+    );
+    shown(&desk);
+    let after: Vec<_> = spots.iter().map(|p| filled(*p)).collect();
+    assert_eq!(before, after);
 }

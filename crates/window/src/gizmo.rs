@@ -109,14 +109,20 @@ impl Inside {
         if !(touch.pressed && ui.pressed(Button::Left)) {
             return ui.held(Button::Left);
         }
-        let Some(command) = orrastra_core::command(grip.tool) else {
+        let copies = grip.tool == "move" && ui.input.shift && !self.look.only_origins;
+        let id = match copies {
+            true if self.chosen.is("duplicate_shares") => "duplicate_linked",
+            true => "duplicate",
+            false => grip.tool,
+        };
+        let Some(command) = orrastra_core::command(id) else {
             return true;
         };
         let Ok(objects) = self.not_hidden(command) else {
             return true;
         };
         self.on = objects;
-        self.begin_with(ui, grip.tool, mouse, (grip.lock, grip.by_view));
+        self.begin_with(ui, id, mouse, (grip.lock, grip.by_view));
         true
     }
 

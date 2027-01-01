@@ -1,0 +1,8 @@
+{
+"height": {"label": "Height", "min": 0.0, "max": 10.0, "soft_min": 0.0, "soft_max": 1.0, "step": 0.01, "decimals": 3, "help": "How far one pass at full strength moves the surface, as a part of the radius", "default": 0.3},
+"detail": {"label": "Detail", "min": 2.0, "max": 200.0, "soft_min": 4.0, "soft_max": 40.0, "step": 1.0, "decimals": 0, "help": "How many cells lie from the middle of the brush to its rim. More keeps finer shapes and takes more memory", "default": 10.0},
+"plane_offset": {"label": "Plane Offset", "min": -2.0, "max": 2.0, "soft_min": -0.5, "soft_max": 0.5, "step": 0.01, "decimals": 3, "help": "Moves the plane that the brush levels to out of the surface, as a part of the radius", "default": 0.0},
+"keep_plane": {"label": "Keep Plane", "toggle": true, "help": "The plane stays where it was when the stroke began", "default": false},
+"pinch": {"label": "Pinch", "min": 0.0, "max": 1.0, "soft_min": 0.0, "soft_max": 1.0, "step": 0.01, "decimals": 3, "help": "How strongly a crease draws its sides together", "default": 0.5},
+"auto_smooth": {"label": "Auto-Smooth", "min": 0.0, "max": 1.0, "soft_min": 0.0, "soft_max": 1.0, "step": 0.01, "decimals": 3, "help": "Smooths a little along the stroke, whatever the brush does", "default": 0.0}
+}

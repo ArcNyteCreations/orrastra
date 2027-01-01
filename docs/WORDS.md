@@ -56,12 +56,16 @@ wrong way costs a reader more than no name at all.
 | follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
 | cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
+| band | A cut only along its outline, so wide | |
+| piece | What a cut took out, as an object of its own | |
+| cutter | What was cut with, without its place: outline, size, depth, edges | |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
 | dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
 | layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
+| paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
 | mask | Where a layer of paint shows, 0 to 1. A value like any other | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
@@ -186,6 +190,7 @@ wrong way costs a reader more than no name at all.
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
 | levels, `levels::Levels` | A geometry in many degrees of detail, as a tree of patches | |
 | patch, `levels::Patch` | One branch of that tree: a box, a mesh, and how far it is from the real surface | A part of a shape: that is a face |
+| sheet, `nurbs::Sheet` | A part of a smooth surface that is one formula and only a little bent | A flat piece of cloth or metal |
 | hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |
@@ -278,6 +283,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
+| `sculpt::Clay`, `Sculpting`, `Strokes`, `Below` | What all strokes left on a shape; one stroke while it is laid; the strokes as a node has them; the shape below them, as it lies in the world |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
@@ -285,12 +291,16 @@ wrong way costs a reader more than no name at all.
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
+| `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender |
+| in `render/src/lights`: `Lamps`, `Tree`, `Branch`, `Shine` | All lamps as the card has them; what a path goes down to choose one; one box of it; where the light of what is in a box gets to |
 | `render::Slot`, `Relief` | A number of a look that a formula can give; noise as a relief of the surface, whose finest part becomes roughness |
 | `render::Mixture`, `Part`, `Lobe` | Surfaces that share the light; one of them, with how much; whether a surface is all of a look or only one way it takes light |
 | `render::Object` | What nodes can ask of the object a thing belongs to |
 | `nodes::Shader`, `Part`, `Lobe` | What a wire between shader nodes carries, before the picture engine knows of it |
 | `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
 | in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
+| in `render/shaders`: `ILamps`, `LoneSun`, `AllLamps` | What a path asks of the lamps; the program for a picture with one sun or no lamp; the one for all others |
+| in `render/shaders`: `Asks`, `Sent` | The lamp a path asks, its light divided by the chance of that; the way to a place on one given lamp |
 | in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
 | `field::Written`, step, unit | A shape as rows of numbers that the card reads; one row; a thousandth of its size, the length everything in it is counted in |
 | cell, list, block | A small cube of a shape's space; the steps that matter in it; 64 cells beside each other, worked out together |

@@ -757,9 +757,9 @@ fn edge(edit: &Edit, group: &Map, nodes: &[Name]) -> (Vec<Input>, Vec<Output>) {
             }
         }
     }
-    let shape = |s: &Name| matches!(&**s, "geometry" | "field" | "objects");
+    let whole = |s: &Name| matches!(&**s, "geometry" | "field" | "objects" | "layers");
     for id in nodes {
-        for socket in kind(id).iter().flat_map(|k| &k.inputs).filter(|s| shape(&s.carries)) {
+        for socket in kind(id).iter().flat_map(|k| &k.inputs).filter(|s| whole(&s.carries)) {
             let wired = scene.wires_in(id).any(|w| w.into == socket.id);
             let named = |i: &Input| i.to.iter().any(|t| t.node == *id && t.socket == socket.id);
             if !wired && !inputs.iter().any(named) {
@@ -777,32 +777,41 @@ fn edge(edit: &Edit, group: &Map, nodes: &[Name]) -> (Vec<Input>, Vec<Output>) {
             }
         }
     }
-    let mut first = None; // what an object shows
+    let mut first = [None, None]; // what an object wears, and what one shows
     for id in nodes {
         let shown = scene.objects_of(id).next().and_then(|_| first_output(scene, id));
+        let worn = scene
+            .painted_by(id)
+            .next()
+            .and_then(|_| Some(kind(id)?.paint()?.id.clone()));
         let fed = edit.fed_by(id);
         for socket in kind(id).iter().flat_map(|k| &k.outputs) {
             let from = (id.clone(), socket.id.clone());
             let mut wires = scene.wires_out(id).filter(|w| w.out == socket.id).peekable();
-            let open = wires.peek().is_none() && shape(&socket.carries);
+            let open = wires.peek().is_none() && whole(&socket.carries);
             let leaves = wires.any(|w| !own.contains(&w.to));
             let shows = shown.as_ref() == Some(&socket.id);
+            let wears = worn.as_ref() == Some(&socket.id);
             let feeds = fed.iter().any(|(.., out)| *out == socket.id);
-            if (open || leaves || shows || feeds) && !outputs.iter().any(|o| o.from == from) {
+            if (open || leaves || shows || wears || feeds) && !outputs.iter().any(|o| o.from == from) {
                 outputs.push(Output {
                     name: free(&socket.id, outputs.iter().map(|o| &o.name)),
                     carries: socket.carries.clone(),
                     from: from.clone(),
                 });
             }
-            if shows {
-                first = Some(from);
+            for (at, is_it) in [wears, shows].into_iter().enumerate() {
+                if is_it {
+                    first[at] = Some(from.clone());
+                }
             }
         }
     }
-    // it comes first, for of the asset too an object shows the first output; wires go by its name
-    if let Some(at) = first.and_then(|first| outputs.iter().position(|o| o.from == first)) {
-        outputs[..=at].rotate_right(1);
+    // they come first, for of the asset too an object shows the first output and wears the first that is paint; wires go by its name
+    for first in first.into_iter().flatten() {
+        if let Some(at) = outputs.iter().position(|o| o.from == first) {
+            outputs[..=at].rotate_right(1);
+        }
     }
     (inputs, outputs)
 }
@@ -828,15 +837,19 @@ fn nothing_between(scene: &Scene, nodes: &[Name]) -> Result<()> {
     Ok(())
 }
 
-/// An asset has one shape for objects, so they can't show different nodes in it.
+/// An asset has one shape and one paint for objects, so they can't show different nodes in it.
 fn one_is_shown(scene: &Scene, nodes: &[Name]) -> Result<()> {
-    let shown = nodes.iter().filter_map(|id| scene.objects_of(id).next());
-    let shown: Vec<String> = shown.map(|object| scene.title(object)).collect();
-    if let [one, other, ..] = &shown[..] {
-        bail!(
-            "{one} and {other} show different nodes in this group, and of an asset all objects show the same. Take one of these \
-             nodes out of the group first"
-        );
+    let shown: Vec<&Name> = nodes.iter().filter_map(|id| scene.objects_of(id).next()).collect();
+    let worn: Vec<&Name> = nodes.iter().filter_map(|id| scene.painted_by(id).next()).collect();
+    for (all, show) in [(shown, "show"), (worn, "are painted with")] {
+        if let [one, other, ..] = all[..] {
+            bail!(
+                "{} and {} {show} different nodes in this group, and an asset is the same for all objects. Take one of these \
+                 nodes out of the group first",
+                scene.title(one),
+                scene.title(other)
+            );
+        }
     }
     Ok(())
 }
@@ -1070,8 +1083,19 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
             edit.wires_into(node, |all| all.push(wire));
         }
     }
+    let paint = of_asset.and_then(|k| k.paint()).map(|_| node);
     for inner in &nodes {
         edit.show_instead(inner, node)?;
+        if paint.is_none()
+            && let Some(object) = scene.painted_by(inner).next()
+        {
+            let (object, inner) = (scene.title(object), scene.title(inner));
+            edit.say(format!(
+                "{object} was painted with {inner}, which {} doesn't give, so it is bare now. Undo brings that back",
+                asset.name
+            ));
+        }
+        edit.wear_instead(inner, paint)?;
     }
     let mut gone = vec![];
     let groups: Vec<Name> = scene.groups_within(group).into_iter().cloned().collect();
@@ -1393,6 +1417,12 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
         let of = of.map(|i| &asset.outputs[i]).map(|(node, out)| (renamed(node), out));
         edit.feed(&material, &to, of.as_ref().map(|(node, out)| (&**node, &***out)));
     }
+    let paint = asset
+        .kind
+        .paint()
+        .and_then(|p| asset.kind.outputs.iter().position(|o| o.id == p.id));
+    let paint = paint.map(|at| renamed(&asset.outputs[at].0));
+    edit.wear_instead(&id, paint.as_ref())?;
     if let Some((first, out)) = asset.outputs.first() {
         let first = renamed(first);
         if let Some(object) = scene.objects_of(&id).next()
@@ -1498,6 +1528,13 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
         if let Some(wire) = lost.into_iter().find(|w| !gives(w)) {
             let (from, to) = (scene.title(&wire.from), scene.title(&wire.to));
             said.push(format!("{from} no longer gives {}, which {to} needs", wire.out));
+        }
+        let bare = others.iter().filter(|_| kind.is_some_and(|k| k.paint().is_none()));
+        if let Some(object) = bare.flat_map(|id| scene.painted_by(id)).next() {
+            said.push(format!(
+                "{name} no longer gives paint, which {} wears",
+                scene.title(object)
+            ));
         }
         if old < version - 1 {
             said.push(format!(

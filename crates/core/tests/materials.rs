@@ -281,6 +281,88 @@ fn a_material_follows_its_nodes() {
     assert!(said().contains("lost what nodes gave"), "{}", said());
 }
 
+/// Layers of paint come and go with their objects, and a layer that is deleted leaves those below it.
+#[test]
+fn paint_lies_on_objects() {
+    let bench = Bench::new();
+    let paint = |object: &str| {
+        let now = bench.0.now();
+        now.scene.objects().get(object).and_then(|o| o.paint().cloned())
+    };
+    let nodes = || bench.0.now().scene.nodes().len();
+    let on = |all: &[&str]| ("objects", names(all));
+    bench.run("add_paint_layer", [on(&["a", "b"])]);
+    let first = paint("a").unwrap();
+    assert_eq!((paint("b"), nodes()), (Some(first.clone()), 4), "both have one layer");
+    bench.run("add_paint_layer", [on(&["a"]), ("layer", "filter".into())]);
+    let top = paint("a").unwrap();
+    let below: Vec<Name> = bench.0.now().scene.wires_in(&top).map(|w| w.from.clone()).collect();
+    assert_eq!((below, paint("b")), (vec![first.clone()], Some(first.clone())));
+
+    bench.run("duplicate", [on(&["a"])]);
+    let copy = bench.0.now().active.clone().unwrap();
+    let copied = paint(&copy).unwrap();
+    assert!(copied != top && nodes() == 8, "a copy has paint of its own");
+    bench.run("delete", [on(&[&copy])]);
+    assert_eq!(nodes(), 5, "that goes with it");
+
+    bench.run("show_paint", [on(&["b"]), ("node", (&*top).into())]);
+    bench.run("make_single_user", [on(&["b"])]);
+    let own = paint("b").unwrap();
+    assert!(own != top && paint("a").as_ref() == Some(&top), "one alone is changed");
+    bench.run("show_paint", [on(&["b"]), ("node", (&*first).into())]);
+    bench.run("remove_unused", []);
+
+    bench.run("delete_nodes", [("nodes", names(&[&top]))]);
+    assert_eq!(paint("a"), Some(first.clone()));
+    bench.run("remove_paint", [on(&["a"])]);
+    assert_eq!((paint("a"), nodes()), (None, 4), "b still has it");
+    bench.run("show_paint", [on(&["c"]), ("node", (&*first).into())]);
+    assert_eq!(paint("c"), Some(first));
+    bench.run("show_paint", [on(&["a"]), ("node", "n1".into())]);
+    assert!(paint("a").is_none() && bench.0.notice().unwrap().text.contains("no layer of paint"));
+    bench.run("remove_unused", []);
+    assert_eq!(nodes(), 4);
+}
+
+/// Layers that go into an asset stay on the objects that wear them: with the shape of one in it, alone, opened again and put back.
+#[test]
+fn an_asset_gives_paint() {
+    for with_shape in [false, true] {
+        let bench = Bench::new();
+        let on = |all: &[&str]| ("objects", names(all));
+        bench.run("add_paint_layer", [on(&["a", "b"])]);
+        bench.run("add_paint_layer", [on(&["a", "b"])]);
+        let object = |id: &str| bench.0.now().scene.objects().get(id).unwrap().clone();
+        let worn = || ["a", "b"].map(|id| object(id).paint().cloned().unwrap());
+        let (top, shape) = (worn()[0].clone(), object("a").node().cloned().unwrap());
+        let below = bench.0.now().scene.wires_in(&top).next().unwrap().from.clone();
+        let inside: Vec<&str> = if with_shape {
+            vec![&top, &shape]
+        } else {
+            vec![&below, &top]
+        };
+        bench.run("group_nodes", [("nodes", names(&inside))]);
+        bench.run("create_asset", [("name", "Rust".into())]);
+        let asset = bench.0.now().nodes[0].clone();
+        let is_asset = || {
+            assert_eq!(worn(), [&asset, &asset].map(Clone::clone), "{with_shape}");
+            assert_eq!(object("a").node() == Some(&asset), with_shape);
+        };
+        is_asset();
+        bench.run("edit_asset", []);
+        let [opened, other] = worn();
+        let scene = bench.0.now().scene.clone();
+        assert_eq!(&*scene.nodes().get(&opened).unwrap().kind, "paint_fill");
+        assert!(opened == other && scene.wires_in(&opened).count() == 1);
+        bench.run("finish_asset_edit", []);
+        is_asset();
+        bench.run("remove_paint", [on(&["a"])]);
+        bench.run("show_paint", [on(&["a"]), ("node", (&*asset).into())]);
+        is_asset();
+    }
+}
+
 /// A normal or roughness map read as colors looks wrong in a way nobody finds.
 #[test]
 fn a_picture_named_like_a_normal_map_holds_numbers() {

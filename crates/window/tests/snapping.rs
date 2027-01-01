@@ -3,7 +3,7 @@
 
 mod stage;
 
-use orrastra_core::{Script, State};
+use orrastra_core::{Aim, Script, State};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, Scene, V3, Value, minus};
 use orrastra_ui::{Button, Event, Rect, rect};
@@ -580,6 +580,17 @@ fn rulers_are_drawn_changed_and_taken_out_by_hand() {
         said = rulers(&mut s);
     }
     is(&said[3], "length", off);
+    // a third as far: the plate's corner is the start, so the cube comes nearer. Typed over what stands there
+    over(&mut s, mix(a, b, 0.2)); // until the field is where the ruler is now
+    hand(&mut s, "What the ruler says");
+    s.key("Ctrl+A");
+    s.write("20 cm");
+    photo(&mut s, &mut camera, "measure-type");
+    let stood = frame(&s.now().scene, "Cube.001").at;
+    s.key("Return");
+    s.until(|n| frame(&n.scene, "Cube.001").at != stood);
+    is(&rulers(&mut s)[3], "length", 0.2);
+    s.go(view(&s).middle());
     let objects = s.now().scene.objects().len();
     s.key("Delete");
     s.until(|n| many(n) == 3);
@@ -677,7 +688,7 @@ fn an_origin_goes_where_a_click_says() {
             s.window.desk().run("select_none", []);
             s.until(|n| n.picked.is_empty());
         }
-        s.window.look().aim = Some(orrastra_core::Aim::Origin);
+        s.window.look().aim = Some(Aim::Origin);
         let on = over(&mut s, middle);
         photo(&mut s, &mut camera, "origin-click");
         s.click(on);
@@ -687,6 +698,68 @@ fn an_origin_goes_where_a_click_says() {
         let now = shapes(&s.now());
         assert!(now.iter().zip(&before).all(|(a, b)| a.same(b, 1.0)), "something moved");
     }
+}
+
+/// Two clicks: the top of the small cube, then the top of the plate, and it lies there upside down, also when it was moved between them.
+/// A click beside everything asks again, and what goes along with it is no place to lie on.
+#[test]
+fn a_face_is_laid_on_another_by_two_clicks() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let top = |s: &Stage, label: &str| -> [V3; 3] {
+        let [a, b] = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]].map(|c| corner(s, label, c));
+        let [below, beside] = [[1.0, 1.0, -1.0], [-1.0, 1.0, 1.0]].map(|c| corner(s, label, c));
+        let way = |from| orrastra_scene::unit(minus(a, from)).unwrap();
+        [std::array::from_fn(|i| 0.5 * (a[i] + b[i])), way(below), way(beside)]
+    };
+    let mut camera = Camera::new(&s);
+    let click = |s: &mut Stage, p: V3, then: Option<Aim>| {
+        let on = over(s, p);
+        s.click(on);
+        let began = std::time::Instant::now();
+        s.step(vec![]);
+        for _ in 0..40 {
+            s.step(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        while s.window.look().aim != then {
+            s.step(vec![]);
+            assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.look().aim);
+        }
+    };
+    s.window.look().aim = Some(Aim::Side);
+    click(&mut s, [0.0, 0.0, 2.2], Some(Aim::Side));
+    let [small, plate] = ["Cube.001", "Cube"].map(|label| top(&s, label));
+    click(&mut s, small[0], Some(Aim::OtherSide));
+
+    // onto what hangs on it nothing is laid
+    let desk = s.window.desk().clone();
+    desk.run("parent", [("objects", "Cube".into()), ("to", "Cube.001".into())]);
+    s.until(|_| true);
+    click(&mut s, plate[0], Some(Aim::OtherSide));
+    assert_eq!(top(&s, "Cube.001"), small);
+    assert!(desk.messages().iter().any(|m| m.text.contains("goes along with")));
+    desk.run("undo", []);
+    desk.run("select", [("objects", "Cube.001".into())]);
+    // turned as the plate is, so their edges are in line and stay so
+    desk.run("move", [("by", [0.0, -0.4, 1.0].into())]);
+    desk.run("rotate", [("by", [0.0, -14.0, 25.0].into())]);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "rotate"));
+    photo(&mut s, &mut camera, "face-second");
+    click(&mut s, plate[0], None);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "lay_on"));
+    photo(&mut s, &mut camera, "face-to-face");
+    let now = top(&s, "Cube.001");
+    assert!(far(now[0], plate[0]) < 1e-9, "{now:?} is not at {plate:?}");
+    assert!(
+        far(now[1], plate[1].map(|x| -x)) < 1e-7,
+        "{now:?} doesn't face {plate:?}"
+    );
+    let along = orrastra_scene::dot(now[2], plate[2]).abs();
+    assert!(
+        along < 1e-6 || along > 1.0 - 1e-6,
+        "{now:?} is turned against {plate:?}"
+    );
 }
 
 /// A pinned pivot outlives another selection, and becomes the origin when asked to.
@@ -717,6 +790,61 @@ fn a_pivot_is_pinned_and_made_the_origin() {
     pick(&mut s, "Cube.001");
     s.step(vec![]);
     assert_eq!(s.window.look().pivot_at, None);
+}
+
+/// Shift on an arrow drags a copy, and Shift+R makes the next in the same step.
+#[test]
+fn an_arrow_drags_a_copy_and_it_goes_on() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let was = frame(&s.now().scene, "Cube.001");
+    s.go(view(&s).middle());
+    hand(&mut s, "Move Tool");
+    for _ in 0..20 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let long = 60.0 / (f64::from(view(&s).h) / 2.0) * s.window.look().view().camera.half_at(was.at);
+    let from = at(&mut s, [was.at[0] + long, was.at[1], was.at[2]]);
+    s.hold("Shift");
+    s.drag(from, [from[0] + 60.0, from[1] + 20.0]);
+    s.hold("");
+    s.until(|n| n.scene.objects().len() == 3 && frame(&n.scene, "Cube.002").at[0] > was.at[0] + 0.1);
+    let one = frame(&s.now().scene, "Cube.002").at;
+    assert_eq!((frame(&s.now().scene, "Cube.001"), &one[1..]), (was, &was.at[1..]));
+    s.key("Shift+R");
+    s.until(|n| n.scene.objects().len() == 4);
+    let two = frame(&s.now().scene, "Cube.003").at;
+    assert!(far(minus(two, one), minus(one, was.at)) < 1e-12);
+    s.key("Ctrl+Z");
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.objects().len() == 2);
+}
+
+/// Ctrl+M shows the planes, and a key says over which: about the 3D cursor, with Shift to a copy.
+#[test]
+fn a_key_says_across_what_to_mirror() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let was = frame(&s.now().scene, "Cube.001").at;
+    let command = orrastra_core::command("pivot_cursor").unwrap();
+    let orrastra_core::Run::Window(run) = command.run else {
+        panic!("it is done by the window");
+    };
+    run(s.window.look(), &Default::default());
+    s.go(view(&s).middle());
+    s.key("Ctrl+M");
+    photo(&mut s, &mut camera, "mirror-planes");
+    s.key("Shift+Y");
+    s.until(|n| n.scene.objects().len() == 3);
+    assert_eq!(frame(&s.now().scene, "Cube.002").at, [was[0], -was[1], was[2]]);
+    s.key("Ctrl+M");
+    s.key("X");
+    s.until(|n| frame(&n.scene, "Cube.002").at == [-was[0], -was[1], was[2]]);
+    s.key("Ctrl+M");
+    s.key("Escape");
+    assert!(!s.window.look().mirrors);
 }
 
 /// Presses End, and what floats comes down onto what is under it. The bar then says how, and does it over another way; a script gets
@@ -790,6 +918,58 @@ fn a_dropped_thing_lands_on_what_is_below() {
     s.until(|n| frame(&n.scene, "Cube.001").at[2] < was[2]);
     let floor = corner(&s, "Cube.001", [-1.0; 3])[2];
     assert!(floor.abs() < 1e-14, "{floor:e} over the floor");
+}
+
+/// Does something and waits until it is done.
+fn does<const N: usize>(s: &mut Stage, id: &str, args: [(&str, Value); N]) {
+    let version = s.now().version;
+    s.window.desk().run(id, args);
+    s.until(|n| n.version != version);
+}
+
+/// The real ends of turned things: one stands on the other, and three have the same room between them.
+#[test]
+fn turned_things_stand_in_line_and_spread_out() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let ends = |s: &Stage, label: &str, axis: usize| {
+        let all = (0..8).map(|k| corner(s, label, [0, 1, 2].map(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 }))[axis]);
+        all.fold([f64::MAX, f64::MIN], |[low, high], x| [low.min(x), high.max(x)])
+    };
+    does(&mut s, "rotate", [("by", [20.0, 35.0, 10.0].into())]);
+    s.window
+        .desk()
+        .run("select", [("objects", "Cube.001,Cube".into()), ("how", "new".into())]);
+    let still = frame(&s.now().scene, "Cube");
+    let how = [
+        ("x", false.into()),
+        ("z", true.into()),
+        ("mine", "LOW".into()),
+        ("side", "HIGH".into()),
+    ];
+    does(&mut s, "align_objects", how);
+    let (low, high) = (ends(&s, "Cube.001", 2)[0], ends(&s, "Cube", 2)[1]);
+    assert!((low - high).abs() < 1e-9, "{:e} apart", low - high);
+    assert_eq!(frame(&s.now().scene, "Cube"), still);
+    // the same step along another axis, by the strip
+    let how = Value::Map(
+        [("x".into(), true.into()), ("z".into(), false.into())]
+            .into_iter()
+            .collect(),
+    );
+    does(&mut s, "adjust_last", [("inputs", how)]);
+    let (low, high) = (ends(&s, "Cube.001", 0)[0], ends(&s, "Cube", 0)[1]);
+    assert!((low - high).abs() < 1e-9, "{:e} apart", low - high);
+
+    does(&mut s, "add_cube", []);
+    does(&mut s, "move", [("by", [9.0, 0.0, 0.0].into())]);
+    does(&mut s, "rotate", [("by", [0.0, 0.0, 45.0].into())]);
+    s.window.desk().run("select_all", []);
+    does(&mut s, "spread_objects", []);
+    let mut all = ["Cube", "Cube.001", "Cube.002"].map(|label| ends(&s, label, 0));
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let gaps = [all[1][0] - all[0][1], all[2][0] - all[1][1]];
+    assert!((gaps[0] - gaps[1]).abs() < 1e-9 && gaps[0] > 0.1, "{gaps:?}");
 }
 
 /// Quick hands, a script beside them, and things that are elsewhere at another frame.
@@ -1003,4 +1183,33 @@ fn places_beside_the_work_plane_count_in_it() {
     desk.run("show_node", [("node", (&*mirror).into()), ("object", (&*cube).into())]);
     s.until(|n| made_by(n) == mirror);
     puts(&mut s, &mut camera, there, "snap-mirror", "Edge of Cube at its mirror");
+}
+
+/// Picked with the Shape tool, two faces say how big they are and what lies between them.
+#[test]
+fn what_is_picked_says_how_big_it_is() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let desk = s.window.desk().clone();
+    let code = r#"
+app.select(objects="Cube")
+app.parts_all(kind="FACE")
+app.select_parts(parts=[p for p in app.get_parts() if p["of"][0]["face"][1] == "z"])
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    s.until(|n| n.parts.len() == 2);
+    s.go(view(&s).middle());
+    s.key("Tab");
+    let v = view(&s);
+    s.go([v.x + 40.0, v.middle()[1]]);
+    for _ in 0..200 {
+        s.step(vec![]);
+        if s.says("2 faces: 4.4 m\u{b2}") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "measure-picked");
+    assert!(s.says("2 faces: 4.4 m\u{b2}"));
 }

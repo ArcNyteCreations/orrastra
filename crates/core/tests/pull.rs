@@ -7,7 +7,7 @@ use orrastra_core::{Args, Edit, State, change, command};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Anchor, Data};
-use orrastra_scene::{Matrix, Name, V3, Value, back, flipped, minus, unit, way};
+use orrastra_scene::{Map, Matrix, Name, V3, Value, back, flipped, minus, unit, way};
 
 #[path = "../../nodes/tests/works/mod.rs"]
 mod works;
@@ -423,6 +423,7 @@ fn what_hangs_on_a_side_rides_along() {
         ),
         (r#"{"shape": "circle"}"#, 1),
         (r#"{"shape": "box", "corner": 0.001}"#, 4),
+        (r#"{"mode": "slice", "gap": 0.004, "corner": 0}"#, 4),
         (drawn.as_str(), 3),
     ] {
         bench.sets(settings);
@@ -448,6 +449,37 @@ fn what_hangs_on_a_side_rides_along() {
             bench.edit = Edit::new(was.clone());
         }
     }
+
+    // the floor of one that goes up to a face keeps its distance to that
+    bench.sets(r#"{"mode": "cut", "shape": "box", "until": "face", "past": -0.1}"#);
+    let all = handles(&bench.shape(), 12);
+    let side = |by: &str, side: &str| {
+        let is = |r: &&Reached| *r.handle.of[0].by == *by && r.handle.of[0].side.as_str() == side;
+        all.iter()
+            .find(|r| r.handle.kind == HandleKind::Face && is(r))
+            .cloned()
+            .unwrap()
+    };
+    let below = side(&plate, "-z");
+    let to = Anchor {
+        handle: below.handle.clone(),
+        rest: below.rest,
+        at: below.at,
+        axes: Some(below.axes),
+        ..anchor
+    };
+    let mut up_to = Map::default();
+    up_to.set("up_to", Value::List([to.write()].into()));
+    bench.sets(&Value::Map(up_to).write_short());
+    let floor = handles(&bench.shape(), 12)
+        .into_iter()
+        .find(|r| {
+            r.handle.kind == HandleKind::Face && *r.handle.of[0].by == *cut && r.handle.of[0].side.as_str() == "-z"
+        })
+        .unwrap();
+    assert!((floor.at[2] - below.at[2] - 0.1).abs() < 1e-6);
+    bench.pull(&[&floor], ("distance", (-0.02).into())).unwrap();
+    assert!((bench.setting("past").number().unwrap() + 0.08).abs() < 1e-6);
 }
 
 /// The side and the corner that were held go, whichever way round the outline was written, with names or without, and also where its

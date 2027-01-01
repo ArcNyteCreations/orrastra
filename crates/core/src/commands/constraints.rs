@@ -10,6 +10,7 @@ use orrastra_scene::{
     constraint_kinds, keep, setting_of,
 };
 
+use super::places::put_at;
 use super::{Args, Command, PICKED, Run, maybe, objects, one_of, parents, plain, switch, text};
 use crate::edit::checked;
 use crate::keyed::{channels_of, listed, part_of};
@@ -87,15 +88,31 @@ pub(super) fn list() -> Vec<Command> {
             "Mute Constraint...",
             "off disable eye",
             "Turn a constraint off, or on again",
-            vec![],
+            vec![switch(
+                "stay",
+                "Stay",
+                "When it is turned off, the object stays where the constraint had it: that place becomes its own",
+            )],
             |e, a| {
+                let id = whose(e, a)?;
+                let was = e.frame_of(&id);
+                let mut stays = a.is("stay");
                 change_all(e, a, |all, at| {
                     let muted = all[at].muted();
+                    stays &= !muted;
                     match muted {
                         true => drop(all[at].0.take("mute")),
                         false => all[at].0.set("mute", true.into()),
                     }
-                })
+                })?;
+                if stays {
+                    let near = e.object(&id)?.transform();
+                    let held = put_at(e, &id, &was, near)?;
+                    if held || !e.frame_of(&id).same(&was, 1.0) {
+                        e.say("Something else still moves it, so it could not stay just there".into());
+                    }
+                }
+                Ok(())
             },
         ),
         on_one(

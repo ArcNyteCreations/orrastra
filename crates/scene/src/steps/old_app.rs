@@ -391,6 +391,7 @@ impl<'a> Old<'a> {
                 } else if users.get(&node) == Some(&1) {
                     self.become_empty(&mut object, &node, &words, &mut gone);
                 }
+                self.take_paint(&mut object, &users, &words, &mut gone);
                 done.insert(name.clone(), one);
             }
             objects.push((name, object));
@@ -468,6 +469,41 @@ impl<'a> Old<'a> {
         put("objects", &mut new);
         put("collections", &mut new);
         new.into_iter().collect()
+    }
+
+    /// The old app put paint on a shape with a node. When that is the last thing done to it, it is the paint of the object here.
+    fn take_paint(
+        &self,
+        object: &mut Object,
+        users: &HashMap<Name, usize>,
+        words: &HashSet<String>,
+        gone: &mut HashSet<Name>,
+    ) {
+        let Some(node) = object
+            .node()
+            .filter(|n| self.kind(n) == "field_paint" && !self.is_off(n))
+            .cloned()
+        else {
+            return;
+        };
+        let from = |input: &str| {
+            let mut wires = self
+                .wires_into(&node)
+                .filter(|w| w.get("muted") != Some(&Value::Bool(true)));
+            wires
+                .find(|w| w.text("in").is_some_and(|i| **i == *input))?
+                .text("from")
+                .cloned()
+        };
+        let (Some(shape), Some(layers)) = (from("field"), from("layers")) else {
+            return;
+        };
+        object.set("node", Value::Text(shape));
+        object.set("paint", Value::Text(layers));
+        let is_alone = users.get(&node).is_none_or(|n| *n == 1) && !self.is_wired_on(&node, gone);
+        if is_alone && !words.contains(&*node) && self.display.as_ref() != Some(&node) {
+            gone.insert(node);
+        }
     }
 
     /// The record and the small settings, which had a place of their own in the file, as one.
@@ -630,24 +666,24 @@ impl<'a> Old<'a> {
         }
     }
 
+    /// Whether a wire goes from it to something that stays.
+    fn is_wired_on(&self, node: &Name, gone: &HashSet<Name>) -> bool {
+        let mut out = self.out.get(node).into_iter().flatten();
+        out.any(|i| match &self.wires[*i] {
+            Value::Map(w) => w.text("to").is_none_or(|n| !gone.contains(n)),
+            _ => false,
+        })
+    }
+
     /// The old app's empty was a node without a shape. Here it is an object without a node.
     fn become_empty(&self, object: &mut Object, node: &Name, words: &HashSet<String>, gone: &mut HashSet<Name>) {
         let Some(all) = self.nodes.get(node).filter(|_| self.kind(node) == "empty") else {
             return;
         };
-        let used = self
-            .out
-            .get(node)
-            .into_iter()
-            .flatten()
-            .filter(|i| match &self.wires[**i] {
-                Value::Map(w) => w.text("to").is_none_or(|n| !gone.contains(n)),
-                _ => false,
-            });
         let driven = ["anim", "expr", "curves"]
             .iter()
             .any(|p| all.map(p).is_some_and(|m| !m.is_empty()));
-        if used.count() > 0 || driven || words.contains(&**node) {
+        if self.is_wired_on(node, gone) || driven || words.contains(&**node) {
             return;
         }
         let mut now = object.transform();

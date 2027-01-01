@@ -114,6 +114,17 @@ impl<'a> Unit<'a> {
         }
     }
 
+    /// Whether a letter after this text can go on in a unit of its kind: "12" and "f" can, "12mm" and "f" can't.
+    pub fn takes(&self, text: &str, letter: char) -> bool {
+        let is_letter = |c: &char| c.is_alphabetic();
+        let mut word: Vec<char> = text.chars().rev().take_while(is_letter).collect();
+        word.reverse();
+        word.push(letter);
+        let word: String = word.into_iter().collect();
+        let own = find(self.kept).map(|(kind, _)| FAMILIES[kind].units);
+        own.is_none_or(|all| all.iter().any(|u| u.0.starts_with(&word)))
+    }
+
     /// What a number in this unit is multiplied by and divided by to be as it is kept. None when it is of another kind.
     fn size(&self, unit: &str) -> Option<Size> {
         if unit == self.kept && self.scale == 1.0 {
