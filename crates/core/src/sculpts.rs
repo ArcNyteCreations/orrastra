@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use orrastra_scene::{Name, Setting, Value};
+use orrastra_scene::{Map, Name, Setting, Value};
 use orrastra_strokes::{Brush, brush_settings};
 
+use crate::preferences::{Kept, PreferenceChange, Preferences};
+
 /// Which brush is in the hand, and how each was set.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sculpts {
     name: Name,
     /// Those that were changed.
@@ -23,6 +25,11 @@ const SMOOTH: &str = "Smooth";
 
 /// These are the same for all brushes.
 const SIZE: [&str; 3] = ["unit", "radius", "pixels"];
+
+/// Under this name they are kept, among the tools.
+const KEPT: &str = "sculpt";
+
+const MIRRORS: [&str; 3] = ["mirror_x", "mirror_y", "mirror_z"];
 
 impl Default for Sculpts {
     fn default() -> Sculpts {
@@ -40,6 +47,50 @@ impl Default for Sculpts {
 }
 
 impl Sculpts {
+    /// As they were left. What doesn't fit any more is as it comes.
+    pub fn read(from: &Preferences) -> Sculpts {
+        let (all, mut sculpts) = (from.of_tool(KEPT), Sculpts::default());
+        let put = |brush: &mut Brush, to: &Map| {
+            for (id, value) in to.iter() {
+                let _ = brush.set(id, value.clone());
+            }
+        };
+        sculpts.take(all.text("brush").map_or("", |t| t));
+        if let Some(size) = all.map("size") {
+            put(&mut sculpts.size, size);
+        }
+        for (name, own) in all.map("brushes").into_iter().flat_map(Map::iter) {
+            if let Some(own) = own.map() {
+                let mut brush = sculpts.of(name);
+                put(&mut brush, own);
+                sculpts.own.insert(name.clone(), brush);
+            }
+        }
+        sculpts.mirror = MIRRORS.map(|m| all.get(m) == Some(&Value::Bool(true)));
+        sculpts
+    }
+
+    /// Keeps them for the next start.
+    pub fn keep(&self, into: &Preferences) -> PreferenceChange {
+        let mut all = into.of_tool(KEPT);
+        let own = self.own.iter().map(|(name, brush)| {
+            let all = brush.write();
+            let own = all.iter().filter(|(id, _)| !SIZE.contains(&&***id));
+            (
+                name.clone(),
+                Value::Map(own.map(|(id, v)| (id.clone(), v.clone())).collect()),
+            )
+        });
+        all.set("brushes", Value::Map(own.collect()));
+        let size = SIZE.map(|id| (id.into(), self.size.get(id)));
+        all.set("size", Value::Map(size.into_iter().collect()));
+        all.set("brush", Value::Text(self.name.clone()));
+        for (name, on) in MIRRORS.iter().zip(self.mirror) {
+            all.set(name, on.into());
+        }
+        PreferenceChange::Set(Kept::Tools, KEPT.into(), Some(Value::Map(all)))
+    }
+
     pub fn name(&self) -> &Name {
         &self.name
     }

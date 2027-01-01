@@ -106,7 +106,7 @@ fn read(text: &str) -> Option<Rgb> {
 impl Ui {
     /// A spot of it, to look at only.
     pub fn color_spot(&mut self, r: Rect, rgb: Rgb) {
-        self.framed(r, screen(rgb), t::EDGE, t::RADIUS);
+        self.framed(r, screen(rgb.map(on_screen)), t::EDGE, t::RADIUS);
     }
 
     /// A color. `how` is for each of its three numbers.

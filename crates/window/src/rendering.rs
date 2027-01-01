@@ -573,7 +573,9 @@ impl Inside {
                 if fed && !results.done {
                     return Ok(before.clone()); // they come, and until then the last ones are better than none
                 }
-                let next = old.next(&parts, &scene, &results, &views, &engine.bench(job))?;
+                // while a hand drags, they are often a step behind: with the newest scene its paint would miss what was just wired
+                let scene = if fed { &results.scene } else { &scene };
+                let next = old.next(&parts, scene, &results, &views, &engine.bench(job))?;
                 for wrong in next.wrong.iter().filter(|w| !old.wrong.contains(w)) {
                     desk.tell(wrong, true);
                 }

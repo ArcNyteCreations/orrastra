@@ -3,13 +3,14 @@
 //! pixels of a 4K picture are there in time for a hand that moves something.
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::camera::{Projection, View};
+use crate::matcap::{self, MatCap};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
@@ -44,11 +45,55 @@ pub struct Seen {
     pub step: u32,
 }
 
+/// Edges that stand out are lighter and corners darker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cavity {
+    /// How strong: 1 is usual.
+    pub ridge: f32,
+    pub valley: f32,
+    /// By how the surface turns within a few pixels.
+    pub fine: bool,
+    /// By what lies higher and lower so many meters around.
+    pub reach: Option<f32>,
+}
+
+/// What a plain view is lit by.
+#[derive(Clone, Copy, Debug)]
+pub enum Shine {
+    /// Three soft lights. They go with the eye, or stay where they are in the world, and are turned by so much around what is up there.
+    Studio { turned: f32, stays: bool },
+    /// Every side is as bright as the others.
+    Flat,
+    /// Each side as the ball shows it, or the ball in a mirror.
+    Ball { of: &'static MatCap, flipped: bool },
+}
+
+impl Default for Shine {
+    fn default() -> Shine {
+        Shine::Studio {
+            turned: 0.0,
+            stays: false,
+        }
+    }
+}
+
+impl PartialEq for Shine {
+    fn eq(&self, other: &Shine) -> bool {
+        match (*self, *other) {
+            (Shine::Studio { turned, stays }, Shine::Studio { turned: t, stays: s }) => (turned, stays) == (t, s),
+            (Shine::Flat, Shine::Flat) => true,
+            (Shine::Ball { of, flipped }, Shine::Ball { of: o, flipped: f }) => std::ptr::eq(of, o) && flipped == f,
+            _ => false,
+        }
+    }
+}
+
 /// How a plain view looks, and the lines around things in any view.
 #[derive(Clone, Default)]
 pub struct Looks {
-    /// By [`crate::Thing::id`]: see [`Looks::tint`].
+    /// By [`crate::Thing::id`]: see [`Looks::tint`]. And after them, so many by [`crate::Thing::material`], which show in their place.
     pub tints: Arc<[u32]>,
+    pub tones: usize,
     /// Things that get a line around them also where something else is in front: what is picked, and what a click would pick.
     pub marked: Option<Arc<Subject>>,
     /// The id of the one that a click would pick.
@@ -61,6 +106,8 @@ pub struct Looks {
     /// Lines over the surfaces that show where one has a kink, and the fronts and backs of faces in two colors.
     pub stripes: bool,
     pub sides: bool,
+    pub cavity: Option<Cavity>,
+    pub shine: Shine,
     /// The grid stands behind everything instead of lying on the ground.
     pub side: bool,
     /// From one strong line of the grid to the next, in meters.
@@ -78,7 +125,8 @@ impl Looks {
     pub fn same_but_hover(&self, o: &Looks) -> bool {
         Arc::ptr_eq(&self.tints, &o.tints)
             && (self.clear, self.grid, self.axes, self.side, self.major) == (o.clear, o.grid, o.axes, o.side, o.major)
-            && (self.stripes, self.sides) == (o.stripes, o.sides)
+            && (self.stripes, self.sides, self.tones, self.cavity) == (o.stripes, o.sides, o.tones, o.cavity)
+            && self.shine == o.shine
     }
 }
 
@@ -128,7 +176,18 @@ struct LookOnCard {
     into: u32,
     light: u32,
     light_size: [u32; 2],
-    spare: u32,
+    tones_many: u32,
+    cavity: u32,
+    ridge: f32,
+    valley: f32,
+    reach: f32,
+    lamps_right: [f32; 3],
+    shine: u32,
+    lamps_up: [f32; 3],
+    flip: f32,
+    lamps_back: [f32; 3],
+    ball_side: u32,
+    ball: u64,
 }
 
 /// A subject where a pane can see it.
@@ -149,6 +208,7 @@ pub struct Pane {
     pub(crate) marked: Option<Placed>,
     /// See [`Looks::tints`].
     tints: Option<(Arc<[u32]>, Buffer)>,
+    ball: Option<(&'static MatCap, Buffer)>,
     begins: Buffer,
     color: Image,
     /// The light of all pictures of a view at rest together, each taken a part of a pixel beside the others.
@@ -176,6 +236,7 @@ impl Pane {
             there: None,
             marked: None,
             tints: None,
+            ball: None,
             begins: Buffer::new(card, many(w.div_ceil(SIDE), h.div_ceil(SIDE), 4), Memory::Card)?,
             color: Image::new(card, size, Format::Color)?,
             mean: None,
@@ -213,7 +274,8 @@ impl Pane {
         let behind = self.behind.as_ref().map_or(0, Buffer::bytes);
         let mean = self.mean.as_ref().map_or(0, Image::bytes);
         let tints = self.tints.as_ref().map_or(0, |t| t.1.bytes());
-        self.seen.bytes() + behind + self.begins.bytes() + self.color.bytes() + mean + tints
+        let ball = self.ball.as_ref().map_or(0, |b| b.1.bytes());
+        self.seen.bytes() + behind + self.begins.bytes() + self.color.bytes() + mean + tints + ball
     }
 
     /// What it saw last, row by row. Waits for the card.
@@ -244,13 +306,22 @@ pub(crate) struct Aim<'a> {
 }
 
 /// What a pane gets of a view.
-enum Way {
+enum Way<'a> {
     /// What every pixel sees.
     Seen,
     /// The same of what is marked.
     Behind,
     /// The colors of all that one looks through.
-    Through(LookOnCard),
+    Through(&'a LookOnCard),
+}
+
+fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
+    let mut work = begun_beside(turns, load)?;
+    let fresh = Buffer::of(work.card(), all)?;
+    let kept = Buffer::new(work.card(), fresh.bytes(), Memory::Card)?;
+    work.copy(&fresh, 0, &kept, 0, fresh.bytes());
+    work.send()?;
+    Ok(kept)
 }
 
 fn code(has: Has) -> Code {
@@ -274,6 +345,8 @@ pub(crate) struct Solid {
     /// Made when one looks through something for the first time.
     through: Each<Compute>,
     paint: Compute,
+    /// Made when someone wants it for the first time.
+    cavity: OnceLock<Compute>,
     finish: Compute,
     /// Rays that go on, from one to the other and back.
     left: [Buffer; 2],
@@ -294,6 +367,7 @@ impl Solid {
             follow: Each::new([begin, see, go_on]),
             through: Each::default(),
             paint,
+            cavity: OnceLock::new(),
             finish,
             left: [list()?, list()?],
             empty: Buffer::of(card, &[0u32, 1, 1, 0])?,
@@ -419,7 +493,7 @@ impl Solid {
                 rows: from,
                 again: again.into(),
                 look: match way {
-                    Way::Through(look) => work.put(&[*look])?,
+                    Way::Through(look) => work.put(&[**look])?,
                     _ => 0,
                 },
                 ..told
@@ -501,9 +575,11 @@ impl Solid {
             pane.mean = Some(Image::new(&pane.card, pane.size, Format::Light)?);
         }
         let look = self.look(turns, load, aim, looks, pane)?;
+        let cavity = looks.cavity.filter(|_| looks.clear.is_none());
+        let cavity = cavity.map(|_| self.cavity(&pane.card)).transpose()?;
         if looks.clear.is_some() {
             let there = pane.there.as_ref().context("nothing was seen yet")?;
-            self.follow(turns, load, &there.there, aim, pane, Way::Through(look))?;
+            self.follow(turns, load, &there.there, aim, pane, Way::Through(&look))?;
         }
         let mut work = begun_beside(turns, load)?;
         let told = work.put(&[look])?;
@@ -512,8 +588,19 @@ impl Solid {
         if looks.clear.is_none() {
             work.compute(&self.paint, &[told], [w, h, 1]);
         }
+        if let Some(cavity) = cavity {
+            work.compute(cavity, &[told], [w, h, 1]);
+        }
         self.end(&mut work, look, pane, into)?;
         work.send()
+    }
+
+    fn cavity(&self, card: &Arc<Card>) -> Result<&Compute> {
+        if let Some(made) = self.cavity.get() {
+            return Ok(made);
+        }
+        let made = Compute::new(card, orrastra_gpu::code!("look"), "cavity")?;
+        Ok(self.cavity.get_or_init(|| made))
     }
 
     /// Only the line around what a click would pick is another one than in the last picture.
@@ -583,13 +670,13 @@ impl Solid {
         pane: &mut Pane,
     ) -> Result<LookOnCard> {
         if pane.tints.as_ref().is_none_or(|(of, _)| !Arc::ptr_eq(of, &looks.tints)) {
-            let mut work = begun_beside(turns, load)?;
             let all: &[u32] = if looks.tints.is_empty() { &[0] } else { &looks.tints };
-            let fresh = Buffer::of(work.card(), all)?;
-            let kept = Buffer::new(work.card(), fresh.bytes(), Memory::Card)?;
-            work.copy(&fresh, 0, &kept, 0, fresh.bytes());
-            work.send()?;
-            pane.tints = Some((looks.tints.clone(), kept));
+            pane.tints = Some((looks.tints.clone(), on_card(turns, load, all)?));
+        }
+        if let Shine::Ball { of, .. } = looks.shine
+            && pane.ball.as_ref().is_none_or(|(was, _)| !std::ptr::eq(*was, of))
+        {
+            pane.ball = Some((of, on_card(turns, load, &of.picture())?));
         }
         let view = aim.view;
         let [right, up, back] = view.axes.map(|a| a.map(|x| x as f32));
@@ -599,6 +686,21 @@ impl Solid {
             _ => (false, 1.0, 0.0),
         };
         let size = pane.size.map(|s| s as f32);
+        let lamps = |turned: f32, stays: bool| {
+            let axes = if stays {
+                [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]
+            } else {
+                [right, up, back]
+            };
+            let (sin, cos) = turned.sin_cos();
+            let mixed = |a: f32, b: f32| std::array::from_fn(|k| axes[0][k] * a + axes[2][k] * b);
+            [mixed(cos, -sin), axes[1], mixed(sin, cos)]
+        };
+        let (shine, [lamps_right, lamps_up, lamps_back], flip) = match looks.shine {
+            Shine::Studio { turned, stays } => (0, lamps(turned, stays), 1.0),
+            Shine::Flat => (1, lamps(0.0, false), 1.0),
+            Shine::Ball { flipped, .. } => (2, lamps(0.0, false), if flipped { -1.0 } else { 1.0 }),
+        };
         let mean = pane.mean.as_ref().filter(|_| pane.many > 0);
         Ok(LookOnCard {
             right,
@@ -613,7 +715,8 @@ impl Solid {
                 | u32::from(looks.axes) << 1
                 | u32::from(flat && looks.side) << 2
                 | u32::from(looks.stripes) << 3
-                | u32::from(looks.sides) << 4,
+                | u32::from(looks.sides) << 4
+                | u32::from(looks.tones > 0) << 5,
             ground: view.at.map(|x| -x as f32),
             major: looks.major,
             shift: aim.shift,
@@ -626,7 +729,7 @@ impl Solid {
                 .filter(|_| pane.marked.is_some())
                 .map_or(0, Buffer::address),
             tints: pane.tints.as_ref().map_or(0, |t| t.1.address()),
-            tints_many: looks.tints.len() as u32,
+            tints_many: looks.tints.len().saturating_sub(looks.tones) as u32,
             hover: looks.hover.unwrap_or(u32::MAX),
             clear: looks.clear.unwrap_or(0.0),
             color: pane.color.number(),
@@ -634,7 +737,19 @@ impl Solid {
             into: NONE_MADE,
             light: NONE_MADE,
             light_size: [0; 2],
-            spare: 0,
+            tones_many: looks.tones as u32,
+            cavity: u32::from(looks.cavity.is_some_and(|c| c.fine))
+                | u32::from(looks.cavity.is_some_and(|c| c.reach.is_some())) << 1,
+            ridge: looks.cavity.map_or(0.0, |c| c.ridge),
+            valley: looks.cavity.map_or(0.0, |c| c.valley),
+            reach: looks.cavity.and_then(|c| c.reach).unwrap_or(0.0),
+            lamps_right,
+            shine,
+            lamps_up,
+            flip,
+            lamps_back,
+            ball_side: matcap::SIDE as u32,
+            ball: pane.ball.as_ref().map_or(0, |b| b.1.address()),
         })
     }
 }
