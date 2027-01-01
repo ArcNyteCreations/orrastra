@@ -843,6 +843,12 @@ fn delete(edit: &mut Edit, args: &Args, join: bool) -> Result<()> {
             Some(stays) => edit.show_instead(node, &stays)?,
             None => lost.extend(shown),
         }
+        // and its paint with the layer below
+        let painted: Vec<Name> = edit.state.scene.painted_by(node).cloned().collect();
+        if !painted.is_empty() {
+            let below = before(edit, node, &gone);
+            edit.paint_with(&painted, below.as_ref())?;
+        }
         if join {
             edit.bridge(node)?;
         } else {

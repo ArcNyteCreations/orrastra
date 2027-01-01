@@ -77,11 +77,11 @@ pub(super) fn list() -> Vec<Command> {
                 "make_single_user",
                 "Make Single User",
                 ("Object", 3),
-                "Give what is picked a shape of its own, apart from its linked copies",
+                "Give what is picked a shape and paint of its own, apart from its linked copies",
                 change(|e, a| {
                     let all = a.objects(&e.state)?;
                     let many = single(e, &all)?;
-                    ensure!(many > 0, "Nothing of this shares its shape");
+                    ensure!(many > 0, "Nothing of this shares its shape or its paint");
                     Ok(())
                 }),
             )
@@ -390,6 +390,7 @@ fn is_known(what: &str) -> bool {
     [
         "label",
         "node",
+        "paint",
         "collections",
         "slant",
         "parent_inverse",
@@ -439,6 +440,12 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
         {
             object.set("node", Value::Text(copy_shape(edit, &node, &mut nodes)?));
         }
+        if let Some(paint) = object.paint().cloned()
+            && !linked
+            && edit.state.scene.nodes().get(&paint).is_some()
+        {
+            object.set("paint", Value::Text(copy_shape(edit, &paint, &mut nodes)?));
+        }
         let label = edit.state.scene.free_label(&edit.label(old));
         object.set("label", label.as_str().into());
         // among themselves the copies are parents as the originals are
@@ -464,14 +471,22 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
     Ok(())
 }
 
-/// Gives each of these a shape no object but these uses. How many got one.
+/// Gives each of these a shape and paint no other object uses. How many got one.
 pub(super) fn single(edit: &mut Edit, all: &[Name]) -> Result<usize> {
     let mut many = 0;
     for id in all {
         let mut object = edit.object(id)?;
-        let Some(node) = object.node().cloned() else { continue };
-        if edit.state.scene.objects_of(&node).nth(1).is_some() {
-            object.set("node", Value::Text(copy_shape(edit, &node, &mut HashMap::new())?));
+        let scene = &edit.state.scene;
+        let shape = object.node().filter(|n| scene.objects_of(n).nth(1).is_some());
+        let paint = object.paint().filter(|n| scene.painted_by(n).nth(1).is_some());
+        let shared = [("node", shape.cloned()), ("paint", paint.cloned())];
+        let mut copies = HashMap::new(); // one for both: a node that shape and paint use is copied once
+        for (name, node) in &shared {
+            if let Some(node) = node.as_ref().filter(|n| edit.state.scene.nodes().get(n).is_some()) {
+                object.set(name, Value::Text(copy_shape(edit, node, &mut copies)?));
+            }
+        }
+        if !copies.is_empty() {
             edit.put_object(id, object);
             many += 1;
         }
@@ -530,9 +545,10 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
         }
     }
     for id in all {
-        let node = edit.object(id)?.node().cloned();
+        let object = edit.object(id)?;
         edit.remove_object(id);
-        node.into_iter().for_each(|node| delete_unused(edit, node));
+        let nodes = [object.node(), object.paint()].into_iter().flatten().cloned();
+        nodes.for_each(|node| delete_unused(edit, node));
     }
     edit.pick_what_is_left();
     Ok(())
@@ -545,6 +561,7 @@ pub(super) fn delete_unused(edit: &mut Edit, node: Name) {
         let scene = &edit.state.scene;
         if scene.nodes().get(&node).is_none()
             || scene.objects_of(&node).next().is_some()
+            || scene.painted_by(&node).next().is_some()
             || scene.wires_out(&node).next().is_some()
             || scene.materials_fed_by(&node).next().is_some()
         {

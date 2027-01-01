@@ -11,6 +11,7 @@ mod fall;
 mod making;
 mod materials;
 mod meet;
+mod paint;
 mod parts;
 mod pick;
 mod pool;

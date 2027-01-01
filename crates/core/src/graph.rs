@@ -342,6 +342,16 @@ impl Edit {
         self.put_material(material, material_now);
     }
 
+    /// Gives objects the paint whose topmost layer this node is, or none.
+    pub(crate) fn paint_with(&mut self, objects: &[Name], top: Option<&Name>) -> Result<()> {
+        for id in objects {
+            let mut object = self.object(id)?;
+            object.set("paint", top.cloned().map_or(Value::Null, Value::Text));
+            self.put_object(id, object);
+        }
+        Ok(())
+    }
+
     /// Lets the objects that show one node show another.
     pub(crate) fn show_instead(&mut self, old: &str, new: &str) -> Result<()> {
         let all: Vec<Name> = self.state.scene.objects_of(old).cloned().collect();

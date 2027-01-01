@@ -391,6 +391,7 @@ impl<'a> Old<'a> {
                 } else if users.get(&node) == Some(&1) {
                     self.become_empty(&mut object, &node, &words, &mut gone);
                 }
+                self.take_paint(&mut object, &users, &words, &mut gone);
                 done.insert(name.clone(), one);
             }
             objects.push((name, object));
@@ -468,6 +469,41 @@ impl<'a> Old<'a> {
         put("objects", &mut new);
         put("collections", &mut new);
         new.into_iter().collect()
+    }
+
+    /// The old app put paint on a shape with a node. When that is the last thing done to it, it is the paint of the object here.
+    fn take_paint(
+        &self,
+        object: &mut Object,
+        users: &HashMap<Name, usize>,
+        words: &HashSet<String>,
+        gone: &mut HashSet<Name>,
+    ) {
+        let Some(node) = object
+            .node()
+            .filter(|n| self.kind(n) == "field_paint" && !self.is_off(n))
+            .cloned()
+        else {
+            return;
+        };
+        let from = |input: &str| {
+            let mut wires = self
+                .wires_into(&node)
+                .filter(|w| w.get("muted") != Some(&Value::Bool(true)));
+            wires
+                .find(|w| w.text("in").is_some_and(|i| **i == *input))?
+                .text("from")
+                .cloned()
+        };
+        let (Some(shape), Some(layers)) = (from("field"), from("layers")) else {
+            return;
+        };
+        object.set("node", Value::Text(shape));
+        object.set("paint", Value::Text(layers));
+        let is_alone = users.get(&node).is_none_or(|n| *n == 1) && !self.out.contains_key(&node);
+        if is_alone && !words.contains(&*node) && self.display.as_ref() != Some(&node) {
+            gone.insert(node);
+        }
     }
 
     /// The record and the small settings, which had a place of their own in the file, as one.

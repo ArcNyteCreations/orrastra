@@ -2082,7 +2082,7 @@ mod tests {
     /// is never below 0: so each number goes there twice, once turned round.
     #[test]
     fn formulas_are_worked_out_on_the_card() {
-        use orrastra_geometry::{BitMath, Compare, Dots, Feature, Metric, Picture, VoronoiPart, Wrap};
+        use orrastra_geometry::{BitMath, Compare, Dots, Feature, Metric, Picture, SpotPart, VoronoiPart, Wrap};
         let place = Formula::attribute("sh_own", ValueKind::Vector, [0.0; 3]);
         let [x, y, z] = place.picks();
         let mut all: Vec<(String, Formula)> = vec![];
@@ -2241,6 +2241,23 @@ mod tests {
                     row(name, RowMath::Radial(normalize), &from, ValueKind::Several(4));
                 }
             }
+        }
+        for seed in [0, 7, u32::MAX - 3] {
+            let at = &place * 5.0;
+            row(format!("Grain {seed}"), RowMath::Grain(seed), &[&at], ValueKind::Number);
+            for part in [SpotPart::Middle, SpotPart::Border, SpotPart::Shade] {
+                let from = [&number(0.8), &at];
+                row(
+                    format!("{part:?} {seed}"),
+                    RowMath::Spots(part, seed),
+                    &from,
+                    ValueKind::Number,
+                );
+            }
+            let runs = [0.7, 0.5, 0.6, 0.05].map(number);
+            let wall = [0.6, 0.8].map(number);
+            let from: Vec<&Formula> = runs.iter().chain([&place]).chain(&wall).collect();
+            row(format!("Drips {seed}"), RowMath::Drips(seed), &from, ValueKind::Number);
         }
         row(
             "Heat".into(),

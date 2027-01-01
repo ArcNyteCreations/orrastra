@@ -1005,3 +1005,29 @@ fn an_old_scene_keeps_its_view() {
     assert_eq!(again.unknown_view().as_deref(), Some("Orrastra 7"));
     assert_eq!(again.grade().view.name, "Standard");
 }
+
+/// The old app put paint on a shape by a node at its end. Here the object has it, and what is below stays as it was.
+#[test]
+fn paint_of_the_old_app_goes_to_the_object() {
+    let wires = r#"[{"from": "box", "out": "field", "to": "paint", "in": "field"}, {"from": "fill", "out": "layers", "to": "paint", "in": "layers"},
+        {"from": "paint", "out": "field", "to": "both", "in": "a"}]"#;
+    let scene = |object: &str, wires: &str| {
+        let text = format!(
+            r#"{{"format": {{"name": "orrun-scene", "version": 69}}, "graph": {{"nodes": {{"box": {{"type": "field_box"}},
+            "fill": {{"type": "paint_fill"}}, "paint": {{"type": "field_paint"}}, "both": {{"type": "field_boolean"}}}},
+            "links": {wires}, "objects": {{"A": {{"node": "{object}"}}}}}}}}"#
+        );
+        Scene::read(&text).unwrap()
+    };
+    let alone = format!("{}]", wires.rsplit_once(",\n").unwrap().0);
+    let of = |scene: &Scene| {
+        let (_, object) = scene.objects().iter().next().unwrap();
+        [object.node(), object.paint()].map(|n| n.map(|n| n.to_string()))
+    };
+    let painted = scene("paint", &alone);
+    assert_eq!(of(&painted), [Some("box".into()), Some("fill".into())]);
+    assert!(painted.nodes().get("paint").is_none());
+    let within = scene("both", wires);
+    assert_eq!(of(&within), [Some("both".into()), None]);
+    assert!(within.nodes().get("paint").is_some());
+}

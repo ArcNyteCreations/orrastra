@@ -22,6 +22,7 @@ mod materials;
 mod nodes;
 mod objects;
 mod origins;
+mod paint;
 mod panels;
 mod parents;
 mod parts;
@@ -644,6 +645,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         keys::list(),
         expressions::list(),
         materials::list(),
+        paint::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),
