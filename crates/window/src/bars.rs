@@ -69,6 +69,9 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "pivot_here" => look.aim == Some(Aim::Pivot) || look.pivot_at.is_some(),
         "pin_pivot" => look.pivot_pinned,
         "toggle_only_origins" => look.only_origins,
+        "mirror_across" => look.mirrors,
+        "turn_towards_here" => look.aim == Some(Aim::Towards),
+        "toggle_add_by_click" => look.adds_by_click,
         "origin_here" => look.aim == Some(Aim::Origin),
         "work_plane_to_face" => look.aim == Some(Aim::Plane),
         "work_plane_facing" => look.aim == Some(Aim::PlaneFacing),
@@ -102,6 +105,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "lock_pick" => look.locked_pick,
         "see_through" => look.see_through || look.view().xray,
         "toggle_keys" => look.keys,
+        "toggle_cut_body" => look.cut_body,
         "play" => look.plays,
         _ => return is_on_in_view(look, id),
     })
@@ -117,6 +121,7 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_origins" => view.origins,
         "toggle_names" => view.names,
         "toggle_counts" => view.counts,
+        "toggle_sizes" => view.sizes,
         "toggle_xray" => view.xray,
         "show_shapes" => view.shows.shapes,
         "show_empties" => view.shows.empties,
@@ -214,17 +219,17 @@ const PIES: [(Pie, [&str; 8]); 5] = [
             "tool_cut_circle",
             "tool_cut_line",
             "tool_cut_sides",
-            "",
+            "tool_cut_side",
             "tool_cut_lasso",
-            "",
-            "",
+            "tool_cut_again",
+            "cut_shapes",
         ],
     ),
 ];
 
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
-    &["duplicate", "duplicate_linked", "rename", "delete"],
+    &["duplicate", "duplicate_linked", "mirror_across", "rename", "delete"],
     &["join", "cut"],
     &[
         "origin_here",
@@ -464,6 +469,7 @@ impl Inside {
                 Opens::Report => self.copy_report(ui),
                 Opens::Add => ui.open_at_mouse(add),
                 Opens::Pie(pie) => ui.open_at_mouse(Id::of(pie)),
+                Opens::CutShapes => ui.open_at_mouse(Id::of("cut shapes")),
                 Opens::AddRing => ui.open_at_mouse(ring),
                 Opens::Menus => {}
                 Opens::Favorites if self.chosen.favorites().is_empty() => {
@@ -499,6 +505,7 @@ impl Inside {
             self.menu_with(ui, object, &on, false, false);
         }
         self.own_menu(ui);
+        self.cut_shapes(ui);
         for (pie, ids) in PIES {
             let all = ids.map(command);
             let item = |c: &Option<&'static Command>| Item {
@@ -732,6 +739,7 @@ impl Inside {
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
         let picking = picking
+            .or_else(|| self.mirror_says())
             .or_else(|| self.measures_says())
             .or_else(|| self.places_says())
             .or_else(|| self.cut_says())

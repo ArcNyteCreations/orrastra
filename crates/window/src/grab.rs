@@ -752,9 +752,11 @@ impl Inside {
             .only_word()
             .filter(|_| whole)
             .map(|only| format!("Shape: only {only}"));
+        let sizes = self.sizes_say();
         let value = match (lit, self.look.only) {
             (Some(lit), _) => only.map_or(lit.clone(), |only| format!("{only}. {lit}")),
             (None, _) if gone > 0 => format!("{gone} of what is picked is no longer there"),
+            (None, _) if sizes.is_some() => sizes.unwrap_or_default(),
             (None, _) => self
                 .only_word()
                 .map_or("Shape".into(), |only| format!("Shape: only {only}")),

@@ -120,6 +120,24 @@ fn a_click_that_slips_moves_nothing() {
     assert_eq!(steps(&s), before);
 }
 
+/// Dropped on another object it goes along with that, and stands where it stood; dropped on its own collection it is free again.
+#[test]
+fn an_object_dropped_on_another_goes_along_with_it() {
+    let mut s = bench();
+    let parent = |n: &State, label: &str| object(n, label).parent().map(|p| n.scene.label(p).to_string());
+    s.drag(s.place("Leg A"), s.place("Leg B"));
+    s.until(|n| parent(n, "Leg A").as_deref() == Some("Leg B"));
+    assert_eq!(inside(&s.now(), "Leg A"), ["Garage"]);
+    // the other way round would go in a circle
+    let before = steps(&s);
+    s.drag(s.place("Leg B"), s.place("Leg A"));
+    s.until(|_| true);
+    assert_eq!(steps(&s), before);
+    s.drag(s.place("Leg A"), s.place("Garage"));
+    s.until(|n| parent(n, "Leg A").is_none());
+    assert_eq!(steps(&s), before + 1);
+}
+
 #[test]
 fn rows_are_put_in_order_by_hand() {
     let mut s = bench();

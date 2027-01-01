@@ -181,15 +181,26 @@ pub(super) fn list() -> Vec<Command> {
             |l, _| l.locked_pick = !l.locked_pick,
         ),
     ];
-    let keys = vec![(
-        "toggle_keys",
-        "Pressed Keys",
-        &[][..],
-        "show screencast teaching video mouse buttons",
-        3,
-        "Show the keys and mouse buttons that are pressed in a corner of the view. Never what is typed as text",
-        (|l, _| l.keys = !l.keys) as fn(&mut Look, &Args),
-    )];
+    let keys = vec![
+        (
+            "toggle_cut_body",
+            "Body of a Cut",
+            &[][..],
+            "cutter wireframe walls floor boxcutter preview",
+            3,
+            "While you draw a cut, show its walls and floor as lines. Off, only the outline",
+            (|l, _| l.cut_body = !l.cut_body) as fn(&mut Look, &Args),
+        ),
+        (
+            "toggle_keys",
+            "Pressed Keys",
+            &[],
+            "show screencast teaching video mouse buttons",
+            3,
+            "Show the keys and mouse buttons that are pressed in a corner of the view. Never what is typed as text",
+            |l, _| l.keys = !l.keys,
+        ),
+    ];
     let tools = tools.into_iter().flat_map(|(id, name, icon, keys, help, run)| {
         rows("Tools", vec![(id, name, keys, "active tool", 0, help, run)])
             .map(move |c| Command { icon: Some(icon), ..c })
@@ -269,6 +280,39 @@ fn cuts() -> impl Iterator<Item = Command> {
                 "Draw an outline on a face with the button held down",
             ),
             |l, _| hold(l, "cut_lasso"),
+        ),
+        (
+            (
+                "tool_cut_side",
+                "Cut Off a Side",
+                &[],
+                "line slice bisect knife plane split boxcutter",
+                "Drag a line across a part: all on one side of it goes. A key takes the other side",
+            ),
+            |l, _| hold(l, "cut_side"),
+        ),
+        (
+            (
+                "tool_cut_again",
+                "Cut Like Last Time",
+                &[],
+                "repeat same stamp boxcutter",
+                "One click puts what was cut with last in another place, with its size, depth and edges",
+            ),
+            |l, _| {
+                l.cutter = None;
+                hold(l, "cut_again");
+            },
+        ),
+        (
+            (
+                "cut_shapes",
+                "Shapes to Cut With...",
+                &[],
+                "custom library insert stamp boxcutter kept saved",
+                "The shapes you kept and the last ones you cut with. Choose one, then click where it goes",
+            ),
+            |l, _| l.opens = Some(Opens::CutShapes),
         ),
     ];
     said("Tools", 3, all)
@@ -474,6 +518,16 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             |l, _| l.pivot_pinned = !l.pivot_pinned,
         ),
     ];
+    let mirror: Vec<(Said, Does)> = vec![(
+        (
+            "mirror_across",
+            "Mirror Across...",
+            &["Ctrl+M"],
+            "flip reflect symmetry copy",
+            "Then X, Y or Z mirrors what is picked across that axis of the tools, about their pivot. With Shift it mirrors a copy",
+        ),
+        |l, _| l.mirrors = !l.mirrors,
+    )];
     let origins: Vec<(Said, Does)> = vec![
         (
             (
@@ -501,9 +555,32 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             |l, _| l.aim = (l.aim != Some(Aim::Origin)).then_some(Aim::Origin),
         ),
     ];
+    let towards: Vec<(Said, Does)> = vec![(
+        (
+            "turn_towards_here",
+            "Turn Towards a Place...",
+            &["Shift+T"],
+            "look at aim point camera surface",
+            "Click a place: what is picked turns towards it, about its own origin",
+        ),
+        |l, _| l.aim = (l.aim != Some(Aim::Towards)).then_some(Aim::Towards),
+    )];
+    let adds: Vec<(Said, Does)> = vec![(
+        (
+            "toggle_add_by_click",
+            "Where You Click",
+            &[],
+            "place under mouse cursor new surface face",
+            "What you add then waits for a click, and stands on the face, edge or grid you click",
+        ),
+        |l, _| l.adds_by_click = !l.adds_by_click,
+    )];
     said("Tools", 1, axes)
+        .chain(said("Add", 8, adds))
         .chain(said("Tools", 2, pivots))
+        .chain(said("Object", 0, mirror))
         .chain(said("Object", 3, origins))
+        .chain(said("Object", 6, towards))
 }
 
 /// What the magnet does.

@@ -35,6 +35,11 @@ pub(crate) trait Recipes {
     /// Where each wire into a node comes from, and into which input it goes.
     fn wires_to<'a>(&'a self, node: &str) -> impl Iterator<Item = (&'a Name, &'a Name)>;
 
+    /// Whether the piece of a cut comes into it, which is somewhere in what was cut.
+    fn takes_piece(&self, _node: &str) -> bool {
+        false
+    }
+
     /// The settings of the whole scene.
     fn general(&self) -> Option<&Map>;
 
@@ -115,6 +120,9 @@ pub(crate) trait Recipes {
         if deep == DEEPEST || left.replace(left.get().saturating_sub(1)) == 0 {
             return None;
         }
+        if self.takes_piece(node) {
+            return None;
+        }
         let kind = self.kind(node);
         let round = |frame: &Matrix, low: V3, high: V3| {
             let corners =
@@ -131,7 +139,7 @@ pub(crate) trait Recipes {
             let (low, high) = self.bounds(self.first(node)?, deep + 1, left)?;
             return Some(round(&self.moved(node), low, high));
         }
-        // a cut takes away, so the box of what it cuts is one around it
+        // a cut takes away, so the box of what it cuts is one around it; and what it makes is a piece of its own
         if kind == "cut" && self.word(node, "mode") != "add" {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
@@ -209,7 +217,12 @@ impl Recipes for Scene {
 
     fn wires_to<'a>(&'a self, node: &str) -> impl Iterator<Item = (&'a Name, &'a Name)> {
         self.wires_in(node)
-            .map(|w| (self.giver(&w.from, Some(&w.out)), &w.into))
+            .map(|w| (self.giver(&w.from, Some(&w.out)).0, &w.into))
+    }
+
+    fn takes_piece(&self, node: &str) -> bool {
+        self.wires_in(node)
+            .any(|w| self.is_piece(self.giver(&w.from, Some(&w.out))))
     }
 
     fn general(&self) -> Option<&Map> {
@@ -230,6 +243,13 @@ impl Scene {
 
     /// The same for a scene that has its assets opened up already.
     pub fn bounds_here(&self, node: &Name) -> Option<(V3, V3)> {
-        Recipes::bounds(self, self.giver(node, None), 0, &Cell::new(LOOKS))
+        let (node, out) = self.giver(node, None);
+        (!self.is_piece((node, out)))
+            .then(|| Recipes::bounds(self, node, 0, &Cell::new(LOOKS)))
+            .flatten()
+    }
+
+    fn is_piece(&self, (node, out): (&Name, Option<&Name>)) -> bool {
+        out.is_some_and(|out| **out == *"piece") && self.nodes().get(node).is_some_and(|n| *n.kind == *"cut")
     }
 }

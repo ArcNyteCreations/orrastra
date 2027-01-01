@@ -2,25 +2,29 @@
 //! Rulers in the 3D view: drawing one from place to place, putting an end elsewhere, bending it into an angle, and what each says.
 //! What they say is worked out in a job from what the view shows, so it goes along in a drag.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use anyhow::{Context, Result};
 use orrastra_core::{
-    Ask, Camera, MEASURE, Reading, ReadingKind, Ruler, Standpoint, Stood, Target, Targets, Tip, TipSpot, command,
-    rulers,
+    Ask, Body, Camera, Job, MEASURE, Nets, Reading, ReadingKind, Ruler, Sizes, Standpoint, Stood, Target, Targets, Tip,
+    TipSpot, command, rulers,
 };
 use orrastra_field::{HandleKind, Twin};
+use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, V3, Value, minus, unit};
 use orrastra_tools::Landing;
-use orrastra_ui::{Button, Color, Cursor, Face, Rect, Touch, Ui, rect, theme as t};
+use orrastra_ui::{
+    Button, Color, Cursor, Entry, Face, Id, Rect, TextField, Touch, Typed, Ui, reckon, rect, theme as t,
+};
 use orrastra_view::{Part, Parts};
 
 use crate::Inside;
 use crate::grab::Twins;
 use crate::overlays::{line_on_screen, on_screen};
 use crate::picking::Spot;
-use crate::side::shown_unit;
+use crate::side::{counted, shown_unit};
 use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of, on_nothing};
 
 /// A ruler is meant from this far, in points.
@@ -44,6 +48,46 @@ pub(crate) struct Measuring {
     finds: Option<(Asked, Receiver<Said>)>,
     /// A ruler that has to be worked out before it can stay.
     makes: Option<Receiver<Result<Ruler, String>>>,
+    /// How much there is of what is picked.
+    sizes: Option<(Picked, Sizes)>,
+    sums: Option<(Picked, Receiver<Sizes>)>,
+}
+
+/// Which parts of which shapes.
+#[derive(Clone)]
+struct Picked {
+    picks: Arc<[Anchor]>,
+    parts: Parts,
+}
+
+impl Picked {
+    fn same(&self, o: &Picked) -> bool {
+        Arc::ptr_eq(&self.picks, &o.picks) && Arc::ptr_eq(&self.parts.all, &o.parts.all)
+    }
+
+    fn sizes(&self, nets: &Nets, job: &Arc<Job>) -> Result<Sizes> {
+        let mut bodies: Vec<Body> = vec![];
+        for object in self.picks.iter().filter_map(|p| p.object.as_ref()) {
+            let part = self
+                .parts
+                .places
+                .get(object)
+                .and_then(|i| self.parts.all.get(*i as usize));
+            let Some((part, shape)) = part.and_then(|p| Some((p, p.shape.shape()?))) else {
+                continue;
+            };
+            if bodies.iter().all(|b| b.object != *object) {
+                bodies.push(Body {
+                    object: object.clone(),
+                    label: object.clone(),
+                    known: nets.of(shape, job)?,
+                    place: part.place,
+                    sorts: HashMap::new(),
+                });
+            }
+        }
+        Ok(orrastra_core::Among::new(bodies, &self.picks, &[]).sizes())
+    }
 }
 
 struct Drawing {
@@ -78,6 +122,8 @@ enum Draft {
 struct Asked {
     rulers: Vec<(Name, Ruler)>,
     draft: Option<Draft>,
+    /// One picked part, or two to measure between.
+    picks: Option<Arc<[Anchor]>>,
     parts: Parts,
 }
 
@@ -86,6 +132,7 @@ impl Asked {
         Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
             && self.draft == o.draft
+            && self.picks.as_ref().map(Arc::as_ptr) == o.picks.as_ref().map(Arc::as_ptr)
             && self.rulers == o.rulers
     }
 }
@@ -94,6 +141,7 @@ impl Asked {
 struct Said {
     rulers: Vec<(Name, Vec<Name>, Shown)>,
     draft: Option<Shown>,
+    picks: Option<Shown>,
 }
 
 enum Shown {
@@ -165,6 +213,16 @@ impl Asked {
         }
         // it can't be had yet: then nothing is drawn of it
         let draft = self.draft.as_ref().and_then(|d| d.ruler(&self.parts, twins).ok());
+        let tip = |p: &Anchor| Tip {
+            part: Some(p.clone()),
+            ..p.object.as_ref().map_or(Tip::free(p.at), |id| Tip::on(id, p.at))
+        };
+        let picks = self.picks.as_ref().map(|picks| Ruler {
+            end: picks.get(1).map(tip),
+            ..alone(tip(&picks[0]))
+        });
+        // a flat face has no size of its own that a line could show
+        said.picks = picks.map(|ruler| says(&ruler)).filter(|s| matches!(s, Shown::Reads(_)));
         said.draft = draft.map(|ruler| says(&ruler)).filter(|s| matches!(s, Shown::Reads(_)));
         said
     }
@@ -369,7 +427,7 @@ impl Inside {
                 *ruler
             }
         };
-        if d.moved || d.clicked {
+        if (d.moved || d.clicked) && ruler.end.as_ref() != Some(&ruler.start) {
             self.measuring.draft = Some(Draft::Ruler(Box::new(ruler)));
         }
         let Some((_, since)) = &d.last else {
@@ -462,7 +520,11 @@ impl Inside {
 
     /// Has worked out what all rulers say of what is shown now.
     pub(crate) fn read_rulers(&mut self, parts: &Parts) {
+        self.sum_sizes(parts);
+        let has_sizes = self.look.view().sizes && self.look.view().overlays;
+        let picks = self.now.parts.clone();
         let asked = Asked {
+            picks: (has_sizes && (1..=2).contains(&picks.len())).then_some(picks),
             rulers: rulers(&self.now.scene),
             draft: self.measuring.draft.clone(),
             parts: parts.clone(),
@@ -474,7 +536,7 @@ impl Inside {
                 Err(TryRecvError::Disconnected) => {}
             }
         }
-        if asked.rulers.is_empty() && asked.draft.is_none() {
+        if asked.rulers.is_empty() && asked.draft.is_none() && asked.picks.is_none() {
             self.measuring.said = None;
             return;
         }
@@ -484,6 +546,104 @@ impl Inside {
             let answer = self.work_out(move |_| Ok(of.answer(&twins)));
             self.measuring.finds = Some((asked, answer));
         }
+    }
+
+    /// The number of the picked ruler, to type another one. Before the mouse in the view: a click on it is its own.
+    pub(crate) fn ruler_field(&mut self, ui: &mut Ui, view: Rect) {
+        let m = &self.measuring;
+        let Some(id) = m
+            .picked
+            .clone()
+            .filter(|_| m.drawing.is_none() && self.look.tool == Some(MEASURE))
+        else {
+            return;
+        };
+        let Some((_, said)) = m.said.clone() else { return };
+        let Some((_, _, shown)) = said.rulers.iter().find(|(r, ..)| *r == id) else {
+            return;
+        };
+        let Shown::Reads(reading) = shown else { return };
+        let camera = self.look.view().camera;
+        let text = self.ruler_text(shown);
+        let Some(r) = label_at(ui, view, &camera, shown, &text) else {
+            return;
+        };
+        let number = self.ruler_number(reading.kind, reading.value);
+        let how = TextField {
+            label: "What the ruler says",
+            face: Face::Strong,
+            lines: false,
+            framed: true,
+        };
+        let r = rect(
+            r.middle()[0] - r.w.max(84.0) / 2.0,
+            r.y - 2.0,
+            r.w.max(84.0),
+            HIGH + 4.0,
+        );
+        let field = Id::of(("ruler", &*id));
+        let (Some(Typed::Enter(typed)) | Some(Typed::Done(typed))) = ui.text_field(field, r, &number, how) else {
+            return;
+        };
+        if typed == number {
+            return;
+        }
+        let unit = shown_unit(&self.units, if reading.kind == ReadingKind::Angle { "°" } else { "m" });
+        match reckon(&typed, &unit) {
+            Ok(entry) => {
+                let to = match entry {
+                    Entry::To(x) => x,
+                    Entry::Add(x) => reading.value + x,
+                    Entry::Times(x) => reading.value * x,
+                };
+                self.ask_ruler("set_ruler", [("ruler", Value::Text(id)), ("value", to.into())]);
+            }
+            Err(why) => self.desk.note(&why),
+        }
+    }
+
+    /// Has worked out how much there is of what is picked. Not while it is dragged: each new shape has to be gone through.
+    fn sum_sizes(&mut self, parts: &Parts) {
+        if let Some((of, answer)) = self.measuring.sums.take() {
+            match answer.try_recv() {
+                Ok(sizes) => self.measuring.sizes = Some((of, sizes)),
+                Err(TryRecvError::Empty) => self.measuring.sums = Some((of, answer)),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
+        let picked = Picked {
+            picks: self.now.parts.clone(),
+            parts: parts.clone(),
+        };
+        if self.measuring.sizes.as_ref().is_some_and(|(of, _)| !of.same(&picked)) {
+            self.measuring.sizes = None;
+        }
+        let rests = self.drag.is_none() && self.desk.dragged().is_none();
+        let wanted = self.look.view().sizes && self.look.view().overlays && !picked.picks.is_empty();
+        if wanted && rests && self.measuring.sizes.is_none() && self.measuring.sums.is_none() {
+            let (of, nets) = (picked.clone(), self.desk.nets().clone());
+            let answer = self.work_out(move |job| of.sizes(&nets, job));
+            self.measuring.sums = Some((picked, answer));
+        }
+    }
+
+    /// How much there is of what is picked, in words. None when that is nothing or not known yet.
+    pub(crate) fn sizes_say(&self) -> Option<String> {
+        let (_, sizes) = self.measuring.sizes.as_ref()?;
+        let mut all = vec![];
+        if sizes.edges > 0 {
+            let long = self.ruler_number(ReadingKind::Length, sizes.length);
+            all.push(format!("{}: {long}", counted(sizes.edges, "edge")));
+        }
+        if sizes.faces > 0 {
+            let unit = shown_unit(&self.units, "m");
+            let area = sizes.area.map_or("area not known".into(), |area| {
+                let side = unit.back(1.0);
+                format!("{} {}\u{b2}", short(&format!("{:.4}", area / side / side)), unit.shown)
+            });
+            all.push(format!("{}: {area}", counted(sizes.faces, "face")));
+        }
+        (!all.is_empty()).then(|| all.join("   "))
     }
 
     /// The ruler under the pointer, which place of it a drag moves, and whether that is by what it says.
@@ -553,6 +713,8 @@ impl Inside {
                     continue;
                 }
                 let is_picked = self.measuring.picked.as_ref() == Some(id);
+                let is_field = is_picked && has_tool && i == self.look.at && self.measuring.drawing.is_none();
+                let is_field = is_field && matches!(shown, Shown::Reads(_));
                 let color = match shown {
                     _ if is_picked => t::AMBER,
                     _ if self.measuring.over.as_ref() == Some(id) => t::VALUE,
@@ -560,10 +722,24 @@ impl Inside {
                     Shown::Reads(_) if has_tool => t::TEXT,
                     Shown::Reads(_) => t::TEXT_SOFT,
                 };
-                self.ruler_mark(ui, view, camera, shown, color, is_picked);
+                self.ruler_mark(ui, view, camera, shown, color, [is_picked, is_field]);
+            }
+            if let Some(shown) = said
+                .picks
+                .as_ref()
+                .filter(|_| i == self.look.at && self.look.view().sizes)
+            {
+                let is_edge = matches!(&*self.now.parts, [one] if one.handle.kind == HandleKind::Edge);
+                match shown {
+                    // its line is the edge itself, and would show what the shape hides of it
+                    Shown::Reads(reading) if is_edge && reading.kind == ReadingKind::Length => {
+                        self.ruler_words(ui, view, camera, shown, t::AMBER, [false, false]);
+                    }
+                    _ => self.ruler_mark(ui, view, camera, shown, t::AMBER, [false, false]),
+                }
             }
             if let Some(shown) = said.draft.as_ref().filter(|_| i == self.look.at) {
-                self.ruler_mark(ui, view, camera, shown, t::CYAN, true);
+                self.ruler_mark(ui, view, camera, shown, t::CYAN, [true, false]);
             }
         }
         if let Some(landing) = self.measuring.shown.as_ref().filter(|_| i == self.look.at) {
@@ -571,7 +747,8 @@ impl Inside {
         }
     }
 
-    fn ruler_mark(&self, ui: &mut Ui, view: Rect, camera: &Camera, shown: &Shown, color: Color, more: bool) {
+    /// `how`: with its parts along the axes, and whether a field lies where its words would be.
+    fn ruler_mark(&self, ui: &mut Ui, view: Rect, camera: &Camera, shown: &Shown, color: Color, how: [bool; 2]) {
         let lines = shown.lines();
         // dark below, so that it shows on anything
         for (wide, color) in [(4.0, t::APP.thin(0.6)), (1.75, color)] {
@@ -593,12 +770,26 @@ impl Inside {
             ui.fill(rect(end[0] - 4.0, end[1] - 4.0, 8.0, 8.0), t::APP.thin(0.8), 4.0);
             ui.fill(rect(end[0] - 2.5, end[1] - 2.5, 5.0, 5.0), color, 2.5);
         }
+        self.ruler_words(ui, view, camera, shown, color, how);
+    }
+
+    fn ruler_words(
+        &self,
+        ui: &mut Ui,
+        view: Rect,
+        camera: &Camera,
+        shown: &Shown,
+        color: Color,
+        [more, has_field]: [bool; 2],
+    ) {
         let text = self.ruler_text(shown);
         let Some(r) = label_at(ui, view, camera, shown, &text) else {
             return;
         };
-        ui.framed(r, t::APP.thin(0.88), color.thin(0.6), 4.0);
-        ui.centered(r, &text, Face::Strong, t::SMALL, color);
+        if !has_field {
+            ui.framed(r, t::APP.thin(0.88), color.thin(0.6), 4.0);
+            ui.centered(r, &text, Face::Strong, t::SMALL, color);
+        }
         if let Shown::Reads(reading) = shown
             && more
             && reading.kind == ReadingKind::Length
@@ -626,7 +817,7 @@ impl Inside {
         // 1.2000 m is 1.2 m
         match shown.split_once(' ') {
             Some((number, unit)) if number.contains('.') && !unit.contains(' ') => {
-                format!("{} {unit}", number.trim_end_matches('0').trim_end_matches('.'))
+                format!("{} {unit}", short(number))
             }
             _ => shown,
         }
@@ -669,7 +860,9 @@ impl Inside {
             (Some(d), ..) if d.clicked => "Click: end it there   Enter: the size of the edge itself   Escape: leave it",
             (Some(_), ..) => "Let go: put it there   Escape: leave it",
             (None, Some(_), _) => "Click: pick this ruler   Drag: bend it into an angle",
-            (None, None, Some(_)) => "Drag an end: put it elsewhere   Delete: take it out   Escape: let go of it",
+            (None, None, Some(_)) => {
+                "Click its number: type another one   Drag an end: put it elsewhere   Delete: take it out   Escape: let go of it"
+            }
             _ => "Click two places or drag: measure   Shift+click a face: how thick   Escape: done",
         };
         Some([format!("Measure   {said}   {on}").trim_end().to_owned(), keys.into()])
@@ -774,6 +967,14 @@ fn label_at(ui: &mut Ui, view: Rect, camera: &Camera, shown: &Shown, text: &str)
     };
     let r = rect(x - w / 2.0, y - HIGH / 2.0, w, HIGH);
     (r.right() > view.x && r.x < view.right() && r.bottom() > view.y && r.y < view.bottom()).then_some(r)
+}
+
+/// 1.2000 is 1.2
+fn short(number: &str) -> &str {
+    match number.contains('.') {
+        true => number.trim_end_matches('0').trim_end_matches('.'),
+        false => number,
+    }
 }
 
 fn dashes(ui: &mut Ui, a: [f32; 2], b: [f32; 2], color: Color) {

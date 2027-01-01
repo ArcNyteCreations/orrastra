@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Objects that go straight one way until they rest on something. Where that is follows from the shapes, so a job works it out
-//! ([`Falling`]), and a command of its own then puts the objects there.
+//! ([`Falling`]), and a command of its own then puts the objects there. Objects in line ([`super::lines`]) go the same way.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::Time;
 use orrastra_scene::{Matrix, Name, Rotation, STILL, Scene, Setting, V3, Value, minus, turned};
 
+use super::lines;
 use super::places::{say_held, tops, turn_and_shift};
 use super::{Args, Command, PICKED, Run, Where, maybe, objects, one_of, plain, switch, text, three};
 use crate::desk::Message;
@@ -29,8 +30,15 @@ pub struct Falling {
 /// Whether nobody waits for it any more.
 pub type GivenUp = dyn Fn() -> bool + Send + Sync;
 
-/// Works out by what each of the groups of a [`Falling`] is moved, in the world. None: there is nothing to rest on.
-pub type Drops = dyn Fn(&Desk, &Falling) -> Result<Vec<Option<Matrix>>> + Send + Sync;
+/// Works out by the finished shapes where things land and where they end.
+pub trait FinishedShapes: Send + Sync {
+    /// By what each of the groups is moved, in the world. None: there is nothing to rest on.
+    fn rests(&self, desk: &Desk, falling: &Falling) -> Result<Vec<Option<Matrix>>>;
+
+    /// How far each of the groups reaches along each of these ways, one group after the other: the most that any spot of it has along the
+    /// way, seen from the middle of the world. What has no shape reaches to its origin.
+    fn ends(&self, desk: &Desk, falling: &Falling, ways: &[V3]) -> Result<Vec<f64>>;
+}
 
 const TOWARD: [&str; 4] = ["DOWN", "PLANE", "VIEW", "NEAREST"];
 
@@ -136,9 +144,22 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
-/// The commands that need [`Drops`].
+/// The commands that need [`FinishedShapes`]: the drops, and those that put things in line.
 pub(crate) fn drops(id: &str) -> bool {
-    ["drop_onto_below", "drop_to_floor", "drop_onto_behind", "drop_objects"].contains(&id)
+    let drops = ["drop_onto_below", "drop_to_floor", "drop_onto_behind", "drop_objects"];
+    drops.contains(&id) || lines::has(id)
+}
+
+/// An object and all that hangs on it.
+pub(super) fn family(scene: &Scene, top: &Name) -> Vec<Name> {
+    let mut group = vec![top.clone()];
+    let mut i = 0;
+    while i < group.len() {
+        let children: Vec<Name> = scene.children(&group[i]).cloned().collect();
+        group.extend(children);
+        i += 1;
+    }
+    group
 }
 
 /// The same with the inputs of `drop_objects`.
@@ -172,22 +193,19 @@ pub(crate) fn work_out(
             ..Time::first(scene)
         },
     );
+    if lines::has(id) {
+        let moves = lines::work_out(desk, state, id, &args, time, given_up)?;
+        let moves = moves.into_iter().filter(|(_, by)| *by != [0.0; 3]);
+        let args = moved(moves.map(|(id, by)| (id, by, [0.0; 3])), time);
+        let said = args.is_none().then(|| "They stand like that already".into());
+        return Ok((args, said));
+    }
     let all = tops(scene, args.objects(state)?);
     ensure!(!all.is_empty(), "Nothing is picked");
-    let with_children = |top: &Name| {
-        let mut group = vec![top.clone()];
-        let mut i = 0;
-        while i < group.len() {
-            let children: Vec<Name> = scene.children(&group[i]).cloned().collect();
-            group.extend(children);
-            i += 1;
-        }
-        group
-    };
     let together = args.is("together") && all.len() > 1;
     let groups = match together {
-        true => vec![all.iter().flat_map(with_children).collect()],
-        false => all.iter().map(with_children).collect(),
+        true => vec![all.iter().flat_map(|id| family(scene, id)).collect()],
+        false => all.iter().map(|id| family(scene, id)).collect(),
     };
     let falling = Falling {
         scene: scene.clone(),
@@ -196,13 +214,9 @@ pub(crate) fn work_out(
         args,
         given_up,
     };
-    let rests = desk
-        .shared
-        .drops
-        .get()
-        .ok_or_else(|| anyhow!("Nothing here can work out where things land"))?(desk, &falling)?;
+    let rests = desk.finished()?.rests(desk, &falling)?;
     let mut places = orrastra_nodes::places(scene, time);
-    let (mut ids, mut moves, mut turns) = (vec![], vec![], vec![]);
+    let mut moves = vec![];
     let mut lost = 0;
     for (i, id) in all.iter().enumerate() {
         let Some(rest) = rests.get(if together { 0 } else { i }).copied().flatten() else {
@@ -218,27 +232,34 @@ pub(crate) fn work_out(
         } else {
             minus(rest.point(at), at)
         };
-        ids.push(Value::Text(id.clone()));
-        moves.push(by.into());
-        turns.push(
-            if rest.turn == STILL {
-                [0.0; 3]
-            } else {
-                Rotation::of(&rest.turn)
-            }
-            .into(),
-        );
+        let turn = if rest.turn == STILL {
+            [0.0; 3]
+        } else {
+            Rotation::of(&rest.turn)
+        };
+        moves.push((id.clone(), by, turn));
     }
     let said = match (lost, all.len()) {
-        (0, _) if ids.is_empty() => Some("It rests there already".into()),
+        (0, _) if moves.is_empty() => Some("It rests there already".into()),
         (0, _) => None,
         (_, 1) => Some("There is nothing it could land on".into()),
         (lost, all) if lost == all => Some("There is nothing they could land on".into()),
         (1, _) => Some("One object has nothing to land on, so it stayed".into()),
         (lost, _) => Some(format!("{lost} objects have nothing to land on, so they stayed")),
     };
+    Ok((moved(moves, time), said))
+}
+
+/// The inputs of `put_down` for objects that go so far, and turn by so much before. None when there are none.
+fn moved(all: impl IntoIterator<Item = (Name, V3, V3)>, time: Time) -> Option<Args> {
+    let (mut ids, mut moves, mut turns) = (vec![], vec![], vec![]);
+    for (id, by, turn) in all {
+        ids.push(Value::Text(id));
+        moves.push(by.into());
+        turns.push(turn.into());
+    }
     let list = |all: Vec<Value>| Value::List(all.into());
-    let args = (!ids.is_empty()).then(|| {
+    (!ids.is_empty()).then(|| {
         let found = [
             ("objects", list(ids)),
             ("moves", list(moves)),
@@ -247,8 +268,7 @@ pub(crate) fn work_out(
             ("frame", time.frame.into()),
         ];
         found.map(|(name, value)| (name.into(), value)).into_iter().collect()
-    });
-    Ok((args, said))
+    })
 }
 
 /// A drop whose end is being worked out.
