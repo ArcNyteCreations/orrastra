@@ -8,15 +8,15 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::{
-    Bend, Contour, Ends, Face, Gauge, Operation, Pulled, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, scale,
-    sub,
+    Bend, Contour, Ends, Face, Gauge, Operation, Pulled, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long,
+    outline, scale, sub,
 };
 
 use super::arcs::round;
 use super::beneath::Beneath;
-use super::cut::{OFF, OVER, air};
+use super::cut::{OFF, OVER, air, over};
 use super::move_faces::{Hinge, planes};
-use super::outline::{corner_limit, inset};
+use super::outline::corner_limit;
 use super::{P3, shape, straight};
 use crate::{Anchor, Call, Data};
 
@@ -371,7 +371,7 @@ impl One<'_> {
                 .collect(),
             None => rim.points.clone(),
         };
-        air(self.of, self.gauge, self.rims.at, &around, at, way)
+        air(self.of, self.gauge, &|p| over(self.rims.at, p, at), &around, way)
     }
 
     /// `air` is how much there is over where it starts, if it goes down.
@@ -394,21 +394,22 @@ impl One<'_> {
         if let Some((center, radius)) = rim.circle {
             return cylinder(center, radius, tall);
         }
-        let drawn = |points: Vec<P2>, names: Vec<Arc<str>>| {
-            let mut made = straight(Contour::Drawn(points), [0.0; 2], 0.0, none);
+        let drawn = |line: Vec<outline::LinePoint>, names: Vec<Arc<str>>| {
+            let mut made = straight(Contour::Drawn(line), [0.0; 2], 0.0, none);
             made.names = names.clone();
             made.points = names;
             made
         };
         if rim.corner > 0.0 {
-            let size = rim.corner.min(corner_limit(&rim.points, true));
+            let line = outline::straight_line(rim.points.iter().copied());
+            let size = rim.corner.min(corner_limit(&line, true));
             let names = rim.sides.iter().map(|s| s.name.clone()).collect();
-            let mut made = drawn(inset(&rim.points, size), names);
+            let mut made = drawn(outline::moved(&line, size), names);
             made.corner.size = size;
             return stands(made, [0.0; 2], tall);
         }
         let (points, names, rounds) = round(rim);
-        let mut made = stands(drawn(points, names), [0.0; 2], tall);
+        let mut made = stands(drawn(outline::straight_line(points), names), [0.0; 2], tall);
         for (is_kept, how) in [(false, Operation::Subtract), (true, Operation::Intersect)] {
             let all = rounds.iter().filter(|r| r.is_kept == is_kept);
             let all: Vec<_> = all.map(|r| cylinder(r.center, r.radius, 1.1 * tall)).collect();

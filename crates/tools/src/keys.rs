@@ -26,12 +26,14 @@ pub fn as_in_boxcutter(tool: &Tool) -> Tool {
         ("J", "mode", &["add", "cut"]),
         ("A", "mode", &["make", "cut"]),
         ("Y", "mode", &["extract", "cut"]),
+        ("K", "mode", &["mark", "cut"]),
         ("T", "band", &[]),
         ("Shift+T", "until", &["through", "both", "wall", "depth"]),
         ("Shift+B", "corner_style", ROUND),
         ("Shift+F", "bevel_style", ROUND),
         ("Shift+Q", "floor_style", ROUND),
         ("Shift+I", "band_side", &["inside", "middle", "outside"]),
+        ("Shift+W", "wedge_side", &["+x", "+y", "-x", "-y"]),
     ];
     tool
 }

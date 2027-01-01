@@ -213,33 +213,61 @@ impl Lamp {
     }
 }
 
+/// A lamp at all of its moments, and where its light can get to at any. None when it isn't the same kind of lamp at each.
+fn moving(all: &[Lamp], middle: V, number: u32, kind: u32) -> Option<(Vec<LampOnCard>, Shine)> {
+    let made: Option<Vec<_>> = all.iter().map(|lamp| lamp.on_card(middle, number)).collect();
+    let made = made.filter(|made| made.len() > 1 && made.iter().all(|(lamp, _)| lamp.kind == kind))?;
+    let shine = made.iter().map(|(_, shine)| *shine).reduce(|a, b| a.or_later(&b))?;
+    let mut moments: Vec<_> = made.into_iter().map(|(lamp, _)| lamp).collect();
+    moments[0].moves = moments.len() as u32;
+    Some((moments, shine))
+}
+
 /// All lamps that give light, as the card has them.
 pub(crate) struct Lamps {
     /// Suns come first, the strongest before all.
     pub all: Vec<LampOnCard>,
+    /// Those that move, at each moment: they come after all others and one more.
+    pub moments: Vec<LampOnCard>,
     pub suns: u32,
     pub tree: Vec<Branch>,
 }
 
 impl Lamps {
-    pub fn new(lamps: &[Lamp], middle: V) -> Lamps {
+    /// `moves`: what [`crate::Moves`] says of them.
+    pub fn new(lamps: &[Lamp], moves: &[(u32, Vec<Lamp>)], middle: V) -> Lamps {
         let suns_first = [true, false].into_iter().flat_map(|sun| {
             let numbered = lamps.iter().zip(0..);
             numbered.filter(move |(lamp, _)| lamp.is_sun() == sun)
         });
         let mut made: Vec<_> = suns_first
-            .filter_map(|(lamp, number)| lamp.on_card(middle, number))
+            .filter_map(|(lamp, number)| {
+                let still = lamp.on_card(middle, number)?;
+                let moves = moves.iter().find(|(of, _)| *of == number);
+                let moved = moves.and_then(|(_, all)| moving(all, middle, number, still.0.kind));
+                Some(match moved {
+                    Some((moments, shine)) => (still.0, shine, moments),
+                    None => (still.0, still.1, vec![]),
+                })
+            })
             .collect();
         let strong = |l: &LampOnCard| l.light.iter().sum::<f32>() * l.half_x * (2.0 - l.half_x);
-        let suns = made.iter().filter(|(l, _)| l.kind == SUN).count();
-        made[..suns].sort_by(|(a, _), (b, _)| strong(b).total_cmp(&strong(a)));
-        let (mut all, shines): (Vec<_>, Vec<_>) = made.into_iter().unzip();
+        let suns = made.iter().filter(|(l, ..)| l.kind == SUN).count();
+        made[..suns].sort_by(|(a, ..), (b, ..)| strong(b).total_cmp(&strong(a)));
+        let shines: Vec<_> = made.iter().map(|(_, shine, _)| *shine).collect();
         let tree = Tree::new(&shines, suns);
-        for (lamp, trail) in all.iter_mut().zip(tree.trails) {
+        let (mut all, mut moments) = (vec![], vec![]);
+        for ((mut lamp, _, own), trail) in made.into_iter().zip(tree.trails) {
             lamp.trail = trail;
+            if !own.is_empty() {
+                lamp.moves = (shines.len() + 1 + moments.len()) as u32;
+                moments.extend(own);
+            }
+            all.push(lamp);
         }
         Lamps {
             all,
+            moments,
             suns: suns as u32,
             tree: tree.branches,
         }
@@ -247,7 +275,8 @@ impl Lamps {
 
     /// Whether the program for a lone sun does for all of them.
     pub fn are_plain(&self) -> bool {
-        self.all.is_empty() || self.suns == 1 && self.all.len() == 1 && self.all[0].flags & ALONE == 0
+        self.all.is_empty()
+            || self.suns == 1 && self.all.len() == 1 && self.moments.is_empty() && self.all[0].flags & ALONE == 0
     }
 
     /// What the camera sees: 1 for the strongest sun, 2 for any lamp that is no sun.

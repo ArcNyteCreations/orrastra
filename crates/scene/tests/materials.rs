@@ -272,6 +272,25 @@ fn materials_of_faces_come_along() {
     }
 }
 
+/// What stands for the materials of a model file is used by it, and is still that in a scene that has others by these ids.
+#[test]
+fn materials_of_model_files_come_along() {
+    let scene = |stuff: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {"f": {"type": "file_geometry", "params": {"materials": {"Hull": "m", "Gone": "x"}}}}, "links": [],
+            "objects": {"a": {"node": "f"}}, "materials": {"m": {"made_of": {"stuff": "STUFF"}}, "n": {}}}}"#;
+        Scene::read(&text.replace("STUFF", stuff)).unwrap()
+    };
+    let mut into = scene("oak");
+    assert_eq!(into.unused_materials(), ["n".into()]);
+    let came = into.take_in(&scene("steel").piece(&["a".into()], &["f".into()], &[]));
+    let [(_, _, slots)] = &came.material_slots(came.objects().get("a").unwrap())[..] else {
+        panic!()
+    };
+    let hull = into.materials().get(slots.text("Hull").unwrap()).unwrap();
+    assert_eq!(hull.stuff().unwrap().id, "steel");
+}
+
 /// A scene's default can also lie on another material, and one with the same words can have another below it.
 #[test]
 fn a_default_brings_its_layers() {

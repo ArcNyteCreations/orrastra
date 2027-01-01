@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use orrastra_field::outline::{area, in_pieces, side as line_side, straight_line};
 use orrastra_field::{
     Bend, Bevel, Bevels, Contour, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, add, cross, dot, long,
     scale, sub, unit,
@@ -238,7 +239,11 @@ fn solid<'a>(of: &'a Arc<Shape>, by: &str) -> Option<&'a Pulled> {
 /// A face of a solid, with its outline in X and Y: `+x` to `-z`, or as [`Pulled::side`] reads it.
 fn side(solid: &Pulled, name: &str) -> Option<(P3, P3, [P3; 2])> {
     if let (Contour::Drawn(points), Some(i)) = (&solid.outline, solid.side(name)) {
-        let (a, b) = (*points.get(i)?, points[(i + 1) % points.len()]);
+        points.get(i)?;
+        let ([a, b], bend) = line_side(points, i);
+        if bend != 0.0 {
+            return None;
+        }
         let to = [b[0] - a[0], b[1] - a[1]];
         let out = if area(points) > 0.0 {
             [to[1], -to[0], 0.0]
@@ -261,7 +266,8 @@ fn side(solid: &Pulled, name: &str) -> Option<(P3, P3, [P3; 2])> {
         _ if axis != 2 => return None,
         Contour::Circle | Contour::Sides(_) => ([0.0; 2], [solid.half[0]; 2]),
         Contour::Drawn(points) => {
-            let c = inside(points);
+            let points = in_pieces(points, std::f64::consts::FRAC_PI_8);
+            let c = inside(&points);
             // as far as the outline goes either way
             let far = |k: usize| points.iter().map(|p| (p[k] - c[k]).abs()).fold(0.0, f64::max);
             (c, [far(0), far(1)])
@@ -274,16 +280,10 @@ fn side(solid: &Pulled, name: &str) -> Option<(P3, P3, [P3; 2])> {
     Some((one(axis, up), on, [one(u, half[u]), one(v, half[v])]))
 }
 
-/// Twice what it covers, below 0 when it goes round to the right.
-fn area(points: &[P2]) -> f64 {
-    let next = points.iter().cycle().skip(1);
-    points.iter().zip(next).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum()
-}
-
 /// A point inside an outline: its center of mass if it is, else the middle of the widest stretch beside that.
 fn inside(points: &[P2]) -> P2 {
     let sides = || points.iter().zip(points.iter().cycle().skip(1));
-    let all = area(points);
+    let all = area(&straight_line(points.iter().copied()));
     let mut c = [0.0; 2];
     for (a, b) in sides() {
         let by = if all.abs() > 1e-18 {

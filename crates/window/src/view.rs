@@ -134,7 +134,7 @@ impl Inside {
                 if asks && menu && !dragged && self.dropper.is_none() {
                     self.menu_under(ui, *area, parts);
                 }
-                if !dragged && self.sculpt(ui, *area, &touch, parts) {
+                if !dragged && self.brush(ui, *area, &touch, parts) {
                     return;
                 }
                 if !dragged && self.cuts(ui, *area, &touch, parts) {
@@ -169,7 +169,7 @@ impl Inside {
                 self.mirror_marks(ui, i, *area, c);
                 self.crossing_marks(ui, *area, c, parts);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
-                let row = if i == self.look.at { self.sculpt.row } else { 0.0 };
+                let row = if i == self.look.at { self.brushing.row } else { 0.0 };
                 self.words(
                     ui,
                     i,
@@ -193,8 +193,14 @@ impl Inside {
             };
             ui.within(*area, |ui| ui.beneath(floats, lies_in_it));
             let (parts, hidden) = self.drawn_in(i, parts);
-            let rendering = self.rendering(i, &hidden, &parts);
+            let mut rendering = self.rendering(i, &hidden, &parts);
             let look = &self.look.views[i];
+            let lens = self.lens_of(i);
+            let blurs = lens.filter(|_| look.lens_blur);
+            if let Some(rendering) = &mut rendering {
+                // it goes by what a pixel shows sharp, and would draw that into the blur
+                rendering.denoise &= blurs.is_none();
+            }
             let shown = Shown {
                 parts,
                 hidden,
@@ -216,6 +222,8 @@ impl Inside {
                 axes: look.axes && look.overlays,
                 stripes: look.stripes && look.overlays,
                 sides: look.sides && look.overlays,
+                lens: blurs,
+                peaking: lens.filter(|_| look.peaking && look.overlays),
                 // light goes its own way there
                 xray: (look.xray && look.shading != Shading::Rendered).then_some(look.clear as f32),
                 rendering,

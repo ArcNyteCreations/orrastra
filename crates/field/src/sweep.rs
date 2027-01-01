@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use crate::solid::drawn;
+use crate::outline::drawn;
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 use crate::{Tree, V3};
 
@@ -246,7 +246,7 @@ impl Swept {
             }
             Profile::Drawn(points) => {
                 let by = size.max(1e-12);
-                drawn([u / by, v / by], points.iter().copied()) * size
+                drawn([u / by, v / by], points.iter().map(|&[x, y]| [x, y, 0.0])) * size
             }
         }
     }

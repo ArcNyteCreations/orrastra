@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use crate::outline::{bounds, drawn};
 use crate::vec3::Real;
 use crate::{V3, add, cross, dot, scale, sub, unit};
 
@@ -79,7 +80,7 @@ pub enum Outline {
     Circle,
     /// A regular shape with this many sides (3 to 64), one corner pointing along `y`.
     Sides(u32),
-    /// A drawn one: this many of the recipe's points from `first` on, joined by straight lines, the last to the first.
+    /// A drawn one: this many of the recipe's points from `first` on, the last joined to the first.
     Drawn {
         first: u32,
         many: u32,
@@ -108,7 +109,8 @@ impl Outline {
     }
 }
 
-/// Where a drawn outline or a tube goes, as seen from the solid's place. The last number is a tube's radius there.
+/// Where a drawn outline or a tube goes, as seen from the solid's place. The last number is a tube's radius there, or how
+/// the side of an outline that begins there is bent ([`crate::outline::LinePoint`]).
 pub type Point = [f32; 4];
 
 /// An outline pulled along `out`, from `low` to `high`.
@@ -163,7 +165,7 @@ impl Solid {
             Outline::Box => self.corner.both(sides[0], sides[1]),
             Outline::Circle => (x * x + y * y).sqrt() - self.half[0],
             Outline::Sides(n) => regular(x, y, n.clamp(3, 64), self.half[0], self.corner.size),
-            _ => drawn([x, y], self.points(points).iter().map(|&[x, y, ..]| [x, y])) - self.corner.size,
+            _ => drawn([x, y], self.points(points).iter().map(|&[x, y, _, bend]| [x, y, bend])) - self.corner.size,
         };
         if self.wall > 0.0 {
             side = side.max(-side - self.wall);
@@ -191,6 +193,25 @@ impl Solid {
             let [x, y, out] = [self.place.x, self.place.y, self.place.out].map(|v| v.map(f32::abs));
             let half: V3 = std::array::from_fn(|i| 0.5 * (high[i] - low[i]));
             let reach = add(add(scale(x, half[0]), scale(y, half[1])), scale(out, half[2]));
+            return (sub(middle, reach), add(middle, reach));
+        }
+        if let Outline::Drawn { .. } = self.outline {
+            let line: Vec<_> = self
+                .points(points)
+                .iter()
+                .map(|&[x, y, _, b]| [x, y, b].map(f64::from))
+                .collect();
+            let [low, high] = bounds(&line).map(|p| p.map(|x| x as f32));
+            let half = [0, 1].map(|k| 0.5 * (high[k] - low[k]) + self.corner.size);
+            let tall = 0.5 * (self.high - self.low);
+            let middle = [
+                0.5 * (low[0] + high[0]),
+                0.5 * (low[1] + high[1]),
+                0.5 * (self.low + self.high),
+            ];
+            let middle = self.place.outside(middle);
+            let [x, y, out] = [self.place.x, self.place.y, self.place.out].map(|v| v.map(f32::abs));
+            let reach = add(add(scale(x, half[0]), scale(y, half[1])), scale(out, tall));
             return (sub(middle, reach), add(middle, reach));
         }
         let around = self.points(points).iter().flat_map(|&[x, y, z, r]| {
@@ -236,24 +257,6 @@ pub(crate) fn both<T: Real>(a: T, b: T, r: T, flat: bool) -> T {
         let (x, y) = ((a + r).max(none), (b + r).max(none));
         a.max(b).min(none - r) + (x * x + y * y).sqrt()
     }
-}
-
-/// A closed line through these points.
-pub(crate) fn drawn<T: Real>([x, y]: [T; 2], points: impl DoubleEndedIterator<Item = [T; 2]> + Clone) -> T {
-    let (none, one) = (T::of(0.0), T::of(1.0));
-    let (mut near, mut inside) = (T::of(f64::from(f32::MAX)), false);
-    let mut from = points.clone().next_back().expect("an outline has points");
-    for to in points {
-        let (e, w) = ([from[0] - to[0], from[1] - to[1]], [x - to[0], y - to[1]]);
-        let long = (e[0] * e[0] + e[1] * e[1]).max(T::of(1.0e-24));
-        let on = ((w[0] * e[0] + w[1] * e[1]) / long).max(none).min(one);
-        let (a, b) = (w[0] - e[0] * on, w[1] - e[1] * on);
-        near = near.min(a * a + b * b);
-        // whether a line straight along x crosses this side
-        inside ^= (to[1] > y) != (from[1] > y) && (w[0] * e[1] < w[1] * e[0]) == (e[1] > none);
-        from = to;
-    }
-    near.sqrt() * if inside { none - one } else { one }
 }
 
 fn tube(p: V3, points: &[Point]) -> f32 {

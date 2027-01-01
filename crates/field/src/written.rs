@@ -18,6 +18,7 @@ use crate::gauge::{Box3, Copied, Gauge, Group, Joined, Node, grown};
 use crate::grid::grid;
 use crate::leaf::{Along, Leaf, Outline, Outlined};
 use crate::nurbs::Smooth;
+use crate::outline::{LinePoint, scaled};
 use crate::shape::{Ends, Operation, Pattern, Relief, SeamKind, Spot};
 use crate::sweep::{Profile, Swept};
 use crate::tiles::{Tile, Tiles, Within};
@@ -83,6 +84,8 @@ enum Kind {
     Rim,
     Sheets,
     Bevel,
+    /// One of the first four whose sides lean.
+    Leaned,
     /// A triangle of a cage.
     Facet,
     /// Joins what was put aside with what is in hand.
@@ -436,19 +439,20 @@ impl Written {
         })
     }
 
-    /// Whether it has steps that read many pieces, or bevels: only programs with `PIECES` in recipe.slang know them.
+    /// Whether it has steps that read many pieces, bevels or sides that lean: only programs with `PIECES` in recipe.slang know them.
     pub fn has_pieces(&self) -> bool {
-        let of_pieces = [Kind::Sheets, Kind::Tiles, Kind::Bevel].map(|kind| kind as u32);
+        let of_pieces = [Kind::Sheets, Kind::Tiles, Kind::Bevel, Kind::Leaned].map(|kind| kind as u32);
         self.steps
             .iter()
             .map(|step| step[0][3].to_bits())
             .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 
-    pub fn has_bevels(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| step[0][3].to_bits() & 0xff == Kind::Bevel as u32)
+    /// Whether each ray takes long in it, as in bevels. Those with a sculpt over them don't count: only the picture engine shows a stroke at
+    /// once and as it is.
+    pub fn is_slow(&self) -> bool {
+        let has = |kind: Kind| self.steps.iter().any(|step| step[0][3].to_bits() & 0xff == kind as u32);
+        has(Kind::Bevel) && !has(Kind::Tiles)
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
@@ -1093,6 +1097,7 @@ impl Writer<'_> {
                     low,
                     high,
                     wall,
+                    lean,
                     ..
                 } = pulled;
                 let mut n = [half[0], half[1], *tall, corner.size, low.size, high.size, *wall].map(|x| x * k);
@@ -1113,8 +1118,8 @@ impl Writer<'_> {
                     }
                     outline => {
                         // many sides are a line like any other, drawn inside of their round corners
-                        let points: Vec<[f64; 2]> = match outline {
-                            Outline::Drawn(points) => points.iter().map(|p| p.map(|x| x * k)).collect(),
+                        let points: Vec<LinePoint> = match outline {
+                            Outline::Drawn(points) => scaled(points, k),
                             Outline::Sides(sides) => {
                                 let slice = std::f64::consts::PI / f64::from(*sides);
                                 n[3] = n[3].min(0.999 * n[0] * libm::cos(slice));
@@ -1122,27 +1127,42 @@ impl Writer<'_> {
                                 (0..*sides)
                                     .map(|i| {
                                         let (sin, cos) = libm::sincos(2.0 * slice * f64::from(i));
-                                        [far * sin, far * cos]
+                                        [far * sin, far * cos, 0.0]
                                     })
                                     .collect()
                             }
                             _ => unreachable!("done above"),
                         };
                         let edges = n[3].abs().max(n[4]).max(n[5]);
-                        let (first, many, near) = self.outline(&points, 1.75 * edges + n[6] + joint.deep_in());
+                        // beside a wall that leans the distance along the outline is larger than the one to the wall
+                        let exact = (1.75 * edges + n[6] + joint.deep_in()) / lean.nearer() + pulled.most_moved() * k;
+                        let (first, many, near) = self.outline(&points, exact);
                         cost += if near < 0.0 { points.len() as u32 / 4 } else { 1 };
                         (n[0], n[1], last) = (first, many, near);
                         Kind::Drawn
                     }
                 };
-                let n = [n[0], n[1], n[2], n[3], n[4], n[5], n[6], last];
-                (kind, n.to_vec())
+                let mut n = [n[0], n[1], n[2], n[3], n[4], n[5], n[6], last];
+                if lean.is_upright() {
+                    (kind, n.to_vec())
+                } else {
+                    let level = lean.level * k;
+                    let [[u, v], [s, t]] = lean.ends;
+                    let rows = [
+                        [n[0], n[1], lean.rate, level],
+                        [f64::from(kind as u32), lean.nearer(), 0.0, 0.0],
+                        [u, v, s, t],
+                    ];
+                    (n[0], n[1]) = (self.data(rows.map(|row| row.map(|x| x as f32)).into()), leaf.slope());
+                    cost += 1;
+                    (Kind::Leaned, n.to_vec())
+                }
             }
             Leaf::Cone(size) => (Kind::Cone, size.map(|x| x * k).to_vec()),
             Leaf::Torus(size) => (Kind::Torus, size.map(|x| x * k).to_vec()),
             Leaf::HalfSpace(n, offset) => (Kind::HalfSpace, vec![n[0], n[1], n[2], offset * k]),
             Leaf::Revolved(points) => {
-                let points: Vec<_> = points.iter().map(|p| p.map(|x| x * k)).collect();
+                let points = scaled(points, k);
                 let (first, many, near) = self.outline(&points, joint.deep_in());
                 cost += if near < 0.0 { points.len() as u32 / 4 } else { 1 };
                 (Kind::Revolved, vec![first, many, 0.0, 0.0, 0.0, 0.0, 0.0, near])
@@ -1216,8 +1236,11 @@ impl Writer<'_> {
 
     /// The points of an outline: the first, how many, and where the grid over them begins, -1 when there is none. Nearer than `exact` its
     /// distances have to be right.
-    fn outline(&mut self, points: &[[f64; 2]], exact: f64) -> (f64, f64, f64) {
-        let points: Vec<[f32; 4]> = points.iter().map(|[x, y]| [*x as f32, *y as f32, 0.0, 0.0]).collect();
+    fn outline(&mut self, points: &[LinePoint], exact: f64) -> (f64, f64, f64) {
+        let points: Vec<[f32; 4]> = points
+            .iter()
+            .map(|[x, y, bend]| [*x as f32, *y as f32, 0.0, *bend as f32])
+            .collect();
         // which way the surface faces is read a little beside it
         let near = match exact < 1e4 {
             true => grid(&points, exact.max(0.0) as f32 + 0.1),

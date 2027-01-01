@@ -3,7 +3,7 @@
 
 mod works;
 
-use orrastra_field::{Gauge, Shape, unit};
+use orrastra_field::{Change, Gauge, Shape, ShapeKind, unit};
 use orrastra_nodes::Data;
 use orrastra_scene::{Map, Node, Scene, Value};
 use std::sync::Arc;
@@ -490,6 +490,206 @@ fn a_depth_can_be_a_word() {
     holds(&up_to(0.0), &[([0.1, 0.0, -0.1], false)]);
 }
 
+/// A side that is part of a circle stays one, whatever is done to the corners beside it, and a line inside another is a hole.
+#[test]
+fn a_drawn_outline_has_round_sides_and_holes() {
+    // straight for 4 cm, with half a circle of 1 cm at either end
+    let slot = r#""points": "[[-0.02, -0.01], [0.02, -0.01, 1], [0.02, 0.01], [-0.02, 0.01, 1]]""#;
+    // the same round the other way, its points with names, and a hole of 5 mm in the middle
+    let holed = concat!(
+        r#""points": "[[[-0.02, 0.01, \"a\"], [0.02, 0.01, \"b\", -1], [0.02, -0.01, \"c\"], "#,
+        r#"[-0.02, -0.01, \"d\", -1]], [[-0.005, 0, 1], [0.005, 0, 1]]]""#
+    );
+    let places = (0..400).map(|i| {
+        let (turn, far) = (f64::from(i) * 2.4, 0.0017 * f64::from(i).sqrt());
+        [far * turn.cos(), far * turn.sin()]
+    });
+    for (points, hole) in [(slot, -1.0), (holed, 0.005)] {
+        // no corner of it is sharp, so they change nothing
+        for more in [
+            "",
+            r#", "corner": 0.004"#,
+            r#", "corner": 0.004, "corner_style": "flat""#,
+        ] {
+            let shape = cut(
+                &[],
+                &format!(r#"{{"shape": "drawn", "until": "through", {points}{more}}}"#),
+            );
+            let gauge = Gauge::new(&shape);
+            let mut probe = gauge.probe();
+            for [x, y] in places.clone() {
+                let slot = f64::hypot((x.abs() - 0.02).max(0.0), y) - 0.01;
+                let want = -slot.max(hole - x.hypot(y));
+                let is = probe.value([0.1 + x, y, 0.0]);
+                let off = if want.abs() > 0.01 { 0.0 } else { (is - want).abs() };
+                assert!(
+                    off < 1e-9 && (is < 0.0) == (want < 0.0),
+                    "{points}{more} {x} {y}: {is}, not {want}"
+                );
+            }
+        }
+    }
+
+    // half a disc of 2 cm with its two corners rounded by 3 mm, and then cut flat
+    let half = r#"{"shape": "drawn", "until": "through", "points": "[[-0.02, 0], [0.02, 0, 1]]", "corner": 0.003"#;
+    for (style, at_corner) in [("round", 0.0172), ("flat", 0.0172)] {
+        let shape = cut(&[], &format!(r#"{half}, "corner_style": "{style}"}}"#));
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        for turn in [0.5f64, 1.0, 1.57, 2.2, 2.6] {
+            let on = [0.1 + 0.02 * turn.cos(), 0.02 * turn.sin(), 0.0];
+            assert!(probe.value(on).abs() < 1e-9, "{style} {turn}");
+        }
+        assert!(probe.value([0.1, 0.0, 0.0]).abs() < 1e-9 && probe.value([0.11, 0.0, 0.0]).abs() < 1e-9);
+        assert!(
+            probe.value([0.1195, 0.0005, 0.0]) < -5e-4,
+            "{style}: the corner is still there"
+        );
+        assert!(probe.value([0.1 + at_corner, 0.0015, 0.0]) > 0.0, "{style}");
+    }
+}
+
+/// On the face the outline is as it was drawn. Away from it the walls lean by that angle, and the floor is deeper on one side.
+#[test]
+fn walls_lean_and_a_floor_slopes() {
+    let narrow = cut(&[], r#"{"depth": 0.02, "taper": 30}"#);
+    let at = |x: f64, z: f64| [0.1 + x, 0.0, z];
+    holds(&narrow, &[(at(0.0195, 0.0399), false), (at(0.0205, 0.0399), true)]);
+    holds(&narrow, &[(at(0.0083, 0.0201), false), (at(0.0087, 0.0201), true)]);
+    let wide = cut(&[], r#"{"depth": 0.02, "taper": -30}"#);
+    holds(&wide, &[(at(0.0195, 0.0399), false), (at(0.0205, 0.0399), true)]);
+    holds(&wide, &[(at(0.0312, 0.0201), false), (at(0.0317, 0.0201), true)]);
+    let post = cut(&[], r#"{"mode": "add", "depth": 0.02, "taper": 30}"#);
+    holds(
+        &post,
+        &[
+            (at(0.0195, 0.0401), true),
+            (at(0.0083, 0.0599), true),
+            (at(0.0087, 0.0599), false),
+        ],
+    );
+
+    // a part lifted out has the same gap to what is left everywhere
+    let parts = both(
+        &[],
+        r#"{"mode": "slice", "depth": 0.02, "taper": 30, "wedge": 0.01, "gap": 0.002}"#,
+    );
+    let [rest, piece] = parts.each_ref().map(Gauge::new);
+    for p in [at(0.02 - 0.01 * 30f64.to_radians().tan(), 0.03), at(0.0, 0.015)] {
+        let [a, b] = [&rest, &piece].map(|g| g.probe().value(p));
+        assert!((a - 0.001).abs() < 1e-9 && (b - 0.001).abs() < 1e-9, "{a} {b}");
+    }
+
+    for (side, ahead) in [("+x", [1.0, 0.0]), ("-y", [0.0, -1.0])] {
+        let ramp = cut(
+            &[],
+            &format!(r#"{{"depth": 0.02, "wedge": 0.02, "wedge_side": "{side}"}}"#),
+        );
+        let far = if ahead[0] == 0.0 { 0.0299 } else { 0.0199 };
+        let at = |by: f64, z: f64| [0.1 + by * far * ahead[0], by * far * ahead[1], z];
+        holds(&ramp, &[(at(-1.0, 0.0205), false), (at(-1.0, 0.0195), true)]);
+        holds(&ramp, &[(at(1.0, 0.0005), false), (at(1.0, -0.0005), true)]);
+    }
+}
+
+/// A mark is a line along the outline, half as deep as it is wide. Inside of it and beside it the face stays as it is.
+#[test]
+fn a_mark_is_a_line_and_takes_nothing_out() {
+    for depth in ["0.001", "0.03", "0.2"] {
+        let marked = cut(&[], &format!(r#"{{"mode": "mark", "gap": 0.002, "depth": {depth}}}"#));
+        let at = |x: f64, z: f64| [0.1 + x, 0.0, z];
+        holds(
+            &marked,
+            &[
+                (at(0.02, 0.0392), false),
+                (at(0.02, 0.0388), true),
+                (at(0.0188, 0.0399), true),
+                (at(0.0212, 0.0399), true),
+                (at(0.0, 0.0399), true),
+                (at(0.02, 0.0), true),
+            ],
+        );
+    }
+}
+
+/// Laid around a round wall a cut is as wide on it as it was drawn and as deep everywhere, in a hole as on a bar, however the outline is
+/// turned. By hand its middle lies beside the spot where the plane touches the wall: it goes as far around from there, past the back too.
+#[test]
+fn an_outline_is_laid_around_a_round_wall() {
+    let bar = ("plate", "field_cylinder", with(r#"{"radius": 0.05, "height": 0.4}"#));
+    let hole = r#"{"shape": "circle", "size": [0.08, 0.08], "center": [0, 0, 0.2], "until": "through"}"#;
+    let hole = ("hole", "cut", with(hole));
+    for (before, radius, out) in [(vec![bar.clone()], 0.05, 1.0), (vec![bar, hole], 0.04, -1.0)] {
+        // the hole counts from the top of the bar
+        let (by, rest) = if out > 0.0 { ("plate", 0.0) } else { ("hole", -0.2) };
+        let turned = if out > 0.0 { 90 } else { -90 };
+        // the outline is 10 cm wide round the wall and 4 cm along it, whichever way it was turned
+        for (turn, size) in [(0, "[0.04, 0.1]"), (90, "[0.1, 0.04]")] {
+            for (mode, aside) in [
+                ("cut", 0.0),
+                ("add", 0.0),
+                ("cut", 0.03),
+                ("add", -0.05),
+                ("cut", 0.14),
+                ("add", 0.2),
+            ] {
+                let shape = cut(
+                    &before,
+                    &format!(
+                        r#"{{"mode": "{mode}", "wrap": true, "size": {size}, "turn": {turn}, "depth": 0.005, "center": [{radius}, {aside}, 0],
+                        "rotation": [0, {turned}, 0], "on": [{{"kind": "face", "of": [{{"shape": "{by}", "face": "wall"}}],
+                        "rest": [{radius}, 0, {rest}], "at": [{radius}, 0, 0]}}]}}"#
+                    ),
+                );
+                let at = |along: f64, by: f64, z: f64| {
+                    let (sin, cos) = ((along + aside) / radius).sin_cos();
+                    [(radius + out * by) * cos, (radius + out * by) * sin, z]
+                };
+                let (by, is) = if mode == "cut" {
+                    (-0.0048, false)
+                } else {
+                    (0.0048, true)
+                };
+                let past = if mode == "cut" { -0.0052 } else { 0.0052 };
+                for along in [-0.049, 0.0, 0.03, 0.049] {
+                    holds(&shape, &[(at(along, by, 0.019), is), (at(along, past, 0.019), !is)]);
+                }
+                holds(&shape, &[(at(0.051, by, 0.0), !is), (at(0.0, by, 0.021), !is)]);
+                if mode == "cut" {
+                    // thicker by more than it begins over the wall, and still open. Beside a bend an offset goes a little less far
+                    let (of, change) = (shape.with_mouths(0.008), Change::Offset(0.008));
+                    let thick = Shape::new(ShapeKind::Changed { of, change }, &"thick".into());
+                    let all = [0.0, 0.03]
+                        .map(|along| [(0.0025, true), (0.006, false)].map(|(by, is)| (at(along, by, 0.0), is)));
+                    holds(&thick, &all.concat());
+                }
+            }
+        }
+    }
+}
+
+/// What comes out of a file may have thousands of round sides. It is made in no time, also with round corners and a round floor.
+#[test]
+fn an_outline_with_many_points_is_quick() {
+    let turn = |k: usize| std::f64::consts::TAU * k as f64 / 2000.0;
+    let at = |k: usize| {
+        let (sin, cos) = turn(k).sin_cos();
+        let far = 0.03 * (1.0 + 0.002 * (0.7 * k as f64).sin());
+        format!("[{}, {}, 0.05]", far * cos, far * sin)
+    };
+    let points = (0..2000).map(at).collect::<Vec<_>>().join(", ");
+    for edges in ["", r#", "floor": 0.002"#] {
+        let began = std::time::Instant::now();
+        let made = cut(
+            &[],
+            &format!(r#"{{"shape": "drawn", "depth": 0.02, "points": "[{points}]"{edges}}}"#),
+        );
+        let took = began.elapsed();
+        assert!(took.as_secs_f64() < 5.0, "{took:?}");
+        holds(&made, &[([0.1, 0.0, 0.021], false), ([0.1, 0.0, 0.019], true)]);
+    }
+}
+
 /// An offset or a shell put a lid over each cut, whose start is nearer to the face than they are thick, and the old corner over a bevel.
 #[test]
 fn what_makes_a_part_thicker_leaves_its_cuts_open() {
@@ -532,6 +732,18 @@ fn what_makes_a_part_thicker_leaves_its_cuts_open() {
     meets(&[("cut", &bevel), offset], over, under, &[0.48, 0.55]);
     let hole = cut(r#", "until": "through""#);
     meets(&[("cut", &hole), offset], over, under, &[]);
+    // walls that lean go on as they did, and their middle stays where it was
+    for (taper, wall) in [(30.0f64, 0.03 - 0.01 / 3f64.sqrt()), (-30.0, 0.03 + 0.01 / 3f64.sqrt())] {
+        let leans = cut(&format!(r#", "taper": {taper}"#));
+        let near = wall - 0.01 / 30f64.to_radians().cos();
+        meets(&[("cut", &leans), offset], over, under, &[0.48, 0.55]);
+        meets(
+            &[("cut", &leans), offset],
+            [0.1, 0.0, 0.03],
+            [0.2, 0.0, 0.03],
+            &[near, 0.11],
+        );
+    }
     // also when what stands between makes the part smaller
     let small = ("field_transform", r#"{"scale": [0.1, 0.1, 0.1]}"#);
     meets(

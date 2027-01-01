@@ -290,9 +290,13 @@ pub(super) fn longer(solid: &Arc<Shape>, how: Operation, by: f64) -> Arc<Shape> 
         let air = if how == Operation::Union { high } else { low };
         *air = (*air - by.max(0.0)).max(0.0);
     }
+    // its walls lean from where they did
+    let mut lean = pulled.lean;
+    lean.level -= far;
     let of = Pulled {
         at,
         off,
+        lean,
         tall: pulled.tall + 0.5 * by,
         ends,
         ..pulled.clone()

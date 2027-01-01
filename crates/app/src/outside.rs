@@ -83,6 +83,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         File::SaveScript => ("Save Script As", &["py"]),
         File::SaveOutput => ("Save Output", &["txt"]),
         File::Addon => ("Install Add-on", &["zip"]),
+        File::Drawing => ("Cut with a Drawing", &["svg", "svgz", "dxf"]),
         File::Import => ("Import Preferences", &["json"]),
         File::Export => ("Export Preferences", &["json"]),
     };
@@ -93,6 +94,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             "py" => "Script",
             "txt" => "Text",
             "zip" => "Add-on",
+            "svg" => "Drawing",
             _ if file == File::Model => "Model",
             _ => "Scene",
         };
@@ -118,6 +120,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             | File::Older
             | File::Other
             | File::OpenScript
+            | File::Drawing
             | File::Addon => dialog.pick_file(),
             File::Folder => dialog.pick_folder(),
             File::Save => save(name),
