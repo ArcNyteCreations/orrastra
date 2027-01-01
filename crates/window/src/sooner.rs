@@ -22,6 +22,8 @@ const REST: Duration = Duration::from_millis(100);
 const PAUSE: Duration = Duration::from_millis(300);
 /// How many shapes in the view a drag may change on this way.
 const MOST: usize = 4;
+/// How many objects may go along with what the drag changes.
+const ALONG: usize = 1024;
 /// A picture waits so long for the shape that goes in it. It takes a fraction of that, except where a part has a great many steps.
 pub(crate) const WAITS: Duration = Duration::from_millis(4);
 
@@ -68,6 +70,8 @@ struct Held {
     node: Name,
     /// What the view shows of it, by node.
     shown: Vec<(Name, Ahead)>,
+    /// What goes along with a part of it, and with that.
+    along: HashSet<Name>,
     /// A shape came that takes longer.
     ended: AtomicBool,
     /// The drag makes something else by now: a cut that became a slice has a piece. Then a new way is looked for.
@@ -274,11 +278,9 @@ impl Held {
             }
             (node.clone(), new)
         } else {
-            if new.differs_beside(from).iter().any(|c| !c.is_empty()) || changed.len() > 1 {
-                return Ready::Never;
-            }
+            let others = new.differs_beside(from).iter().any(|c| !c.is_empty());
             let Some(node) = changed.into_iter().next() else {
-                return Ready::NotYet;
+                return if others { Ready::Never } else { Ready::NotYet };
             };
             (node, from.clone())
         };
@@ -293,14 +295,15 @@ impl Held {
         if shown.is_empty() || shown.len() > MOST {
             return Ready::Never;
         }
-        // what goes along with a part of one of them has to be told where that is, which only a command does
-        let followed = |of: &Name| {
-            from.objects_of(of).any(|o| {
-                let follows = |c: &Name| from.objects().get(c).is_some_and(|c| c.followed_part().is_some());
-                from.children(o).any(follows) || from.objects().get(o).is_some_and(|o| o.origin_part().is_some())
-            })
+        let along = from.followers_of(&seen);
+        // a shape that is made of one of these where it stands changes too
+        let reads = |id: &Name| {
+            let node = from.nodes().get(id);
+            let says = |what| node.and_then(|n| n.setting(what)?.text()).filter(|t| !t.is_empty());
+            let one = says("object").and_then(|o| from.objects().full(o));
+            says("collection").is_some() || one.is_some_and(|(o, _)| along.contains(o))
         };
-        if from.followers().next().is_some() && shown.iter().any(followed) {
+        if along.len() > ALONG || !along.is_empty() && from.nodes_of_objects().any(reads) {
             return Ready::Never;
         }
         let ways = shown.into_iter().map(|of| {
@@ -315,13 +318,14 @@ impl Held {
             base,
             node,
             shown,
+            along,
             time,
             ended: AtomicBool::new(false),
             other: AtomicBool::new(false),
         };
         // a card that is moved in the node editor changes no shape
-        match held.change(dragged) {
-            Some(change) if held.is_new || !change.is_empty() => Ready::Yes(Box::new(held)),
+        match held.change(dragged, true) {
+            Some((change, _)) if held.is_new || !change.is_empty() => Ready::Yes(Box::new(held)),
             _ => Ready::Never,
         }
     }
@@ -351,14 +355,16 @@ impl Held {
         nodes[0] == nodes[1] && new.wires_in(id).eq(self.base.wires_in(id))
     }
 
-    /// What is another one in the node with this command.
-    fn change(&self, dragged: &Dragged) -> Option<Map> {
+    /// What is another one in the node with this command, and the scene it leaves. None when it does more than that. To look for it takes
+    /// a moment in a large scene, so that is left out (`looks`) where the first move already said it.
+    fn change(&self, dragged: &Dragged, looks: bool) -> Option<(Map, Scene)> {
         let from = dragged.from.as_ref()?;
         let new = dragged.ask.on(from).ok()?;
-        // what makes a node may do more than that, and then it is not only settings that change
         let same = |new: &Scene| {
             let [objects, rest @ ..] = new.differs_beside(&self.base);
-            let same = |id: &Name| self.stands_still(new, id);
+            let node = |scene: &Scene, id: &Name| scene.objects().get(id).map(|o| o.node().cloned());
+            let goes = |id: &Name| self.along.contains(id) && node(new, id) == node(&self.base, id);
+            let same = |id: &Name| goes(id) || self.stands_still(new, id);
             objects.iter().all(same)
                 && rest.iter().all(|c| c.is_empty())
                 && new
@@ -366,20 +372,20 @@ impl Held {
                     .iter()
                     .all(|n| *n == self.node || self.says_the_same(new, n))
         };
-        if self.is_new && !same(&new) {
+        if looks && !same(&new) {
             return None;
         }
-        let (old, new) = (self.base.nodes().get(&self.node)?, new.nodes().get(&self.node)?);
+        let (old, now) = (self.base.nodes().get(&self.node)?, new.nodes().get(&self.node)?);
         let settings = &self.base.kind(old)?.settings;
         let mut change = Map::default();
         for s in settings.iter() {
             let of = |node: &Node| node.setting(&s.id).unwrap_or(&s.default).clone();
-            let now = of(new);
+            let now = of(now);
             if now != of(old) {
                 change.set(&s.id, now);
             }
         }
-        Some(change)
+        Some((change, new))
     }
 }
 
@@ -404,12 +410,21 @@ impl Short {
         if old.ahead == Some(number) {
             return Some(old.clone());
         }
-        let Some(change) = held.change(&self.dragged) else {
+        // what makes a node or has others go along may do something else with a later move
+        let looks = held.is_new || !held.along.is_empty();
+        let Some((change, scene)) = held.change(&self.dragged, looks) else {
             held.other.store(true, Ordering::Release);
             return None;
         };
-        let made = held.shown.iter().try_fold(old.clone(), |parts, (node, ahead)| {
-            parts.ahead(node, &ahead.shown(&change, bench)?, number, surfaces, bench)
+        let along: Vec<Name> = held.along.iter().cloned().collect();
+        let stand = match along.is_empty() {
+            true => Some(old.clone()),
+            false => old.standing(&scene, held.time, &along),
+        };
+        let made = stand.and_then(|stand| {
+            held.shown.iter().try_fold(stand, |parts, (node, ahead)| {
+                parts.ahead(node, &ahead.shown(&change, bench)?, number, surfaces, bench)
+            })
         });
         held.ended.fetch_or(made.is_none(), Ordering::AcqRel);
         made

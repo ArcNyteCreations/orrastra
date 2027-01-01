@@ -6,7 +6,7 @@ mod stage;
 use std::time::{Duration, Instant};
 
 use orrastra_core::Ask;
-use orrastra_scene::{How, Scene, Value, Wire};
+use orrastra_scene::{How, Name, Scene, Value, Wire};
 use orrastra_window::Picture;
 use stage::{Camera, Stage};
 
@@ -193,4 +193,132 @@ fn a_shape_drawn_as_a_mesh_follows_a_hand_that_does_not_rest() {
     let last = s.step(vec![]);
     assert!((top(&last) - asked[asked.len() - 1].1).abs() < 0.005);
     assert_eq!(s.window.answers().has, asked[asked.len() - 1].0);
+}
+
+/// What goes along with a face of the dragged shape waited for the scene, and the drag with it: 160 ms from the hand to the picture.
+/// Now it is where the face is in each picture, with what goes along with that, and where the scene has it in the end.
+#[test]
+fn what_follows_a_face_goes_with_it_in_the_same_picture() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    let add = |s: &mut Stage, id: &str, at: [f64; 3]| {
+        let many = s.now().scene.objects().len();
+        desk.run(id, []);
+        desk.run("move", [("by", at.into())]);
+        s.until(|n| n.scene.objects().len() == many + 1);
+        s.now().picked[0].clone()
+    };
+    let plate = add(&mut s, "add_cube", [0.0; 3]);
+    let node = {
+        let now = s.now();
+        now.scene.objects().get(&plate).unwrap().node().unwrap().clone()
+    };
+    let sized = |tall: f64| {
+        [
+            ("node", Value::Text(node.clone())),
+            ("param", "size".into()),
+            ("value", [1.0, 1.0, tall].into()),
+        ]
+    };
+    desk.run("set_node_param", sized(1.0));
+    let bolt = add(&mut s, "add_cylinder", [0.2, 0.1, 1.0]);
+    let on_bolt = add(&mut s, "add_empty", [0.2, 0.1, 2.0]);
+    let on_plate = add(&mut s, "add_sphere", [3.0, 0.0, 0.0]);
+    let list = |id: &Name| Value::List([Value::Text(id.clone())].into());
+    let part = |rest: [f64; 3]| {
+        let text = format!(
+            r#"{{"object": "{plate}", "kind": "face", "of": [{{"shape": "{node}", "face": "+z"}}], "rest": {rest:?}, "at": {rest:?}}}"#
+        );
+        Value::List([Value::read(&text).unwrap()].into())
+    };
+    desk.run(
+        "follow_part",
+        [("objects", list(&bolt)), ("parts", part([0.2, 0.1, 0.5]))],
+    );
+    for (child, parent) in [(&on_bolt, &bolt), (&on_plate, &plate)] {
+        let how = [("objects", list(child)), ("to", Value::Text(parent.clone()))];
+        desk.run("parent", how);
+    }
+    s.until(|n| n.scene.objects().get(&on_plate).unwrap().parent().is_some());
+    assert!(s.now().scene.followers().eq([&bolt]), "{:?}", desk.notice());
+    let stand = |s: &mut Stage| {
+        let parts = s.step(vec![]).shown().unwrap().parts.clone();
+        let top = {
+            let part = &parts.all[parts.places[&plate] as usize];
+            let tops = part.shape.bodies.iter().map(|b| b.bounds[1][2]);
+            part.place.point([0.0, 0.0, tops.fold(f64::MIN, f64::max)])[2]
+        };
+        let at = [&bolt, &on_bolt, &on_plate, &plate].map(|id| parts.origin(id).unwrap()[2] - top);
+        (top, at, parts.ahead)
+    };
+    let (low, first, _) = stand(&mut s);
+    s.go([5.0, 5.0]);
+    s.press();
+    let (began, mut sooner, mut tall) = (Instant::now(), 0, 1.0);
+    while sooner < 20 {
+        assert!(
+            began.elapsed().as_secs() < 20,
+            "only {sooner} pictures were ahead of the scene"
+        );
+        tall += 0.01;
+        desk.ask(Ask {
+            id: "set_node_param".into(),
+            args: sized(tall).map(|(n, v)| (n.into(), v)).into_iter().collect(),
+            drag: Some(7),
+        });
+        let (top, at, ahead) = stand(&mut s);
+        for i in 0..2 {
+            assert!(
+                (at[i] - first[i]).abs() < 1e-9,
+                "they came apart: {at:?} over {top}, {first:?} before"
+            );
+        }
+        assert!(
+            (at[2] + top - first[2] - low).abs() < 1e-9,
+            "it goes by the plate, not by its top"
+        );
+        if ahead == Some(desk.asked()) {
+            assert!((top - low - (tall - 1.0) / 2.0).abs() < 1e-9);
+            sooner += 1;
+        }
+    }
+    s.release();
+    s.until(|_| true);
+    let (top, at, ahead) = stand(&mut s);
+    assert!(ahead.is_none() && (top - low - (tall - 1.0) / 2.0).abs() < 1e-9);
+    assert!((at[1] - first[1]).abs() < 1e-9);
+    desk.run("undo", []);
+    s.until(|_| true);
+    let (top, at, _) = stand(&mut s);
+    assert!((top - low).abs() < 1e-9 && (at[0] - first[0]).abs() < 1e-9 && (at[1] - first[1]).abs() < 1e-9);
+
+    // the same for the origin of the plate itself
+    let origin = [
+        ("objects", list(&plate)),
+        ("at", [0.0, 0.0, top].into()),
+        ("parts", part([0.0, 0.0, 0.5])),
+        ("follow", true.into()),
+    ];
+    desk.run("set_origin", origin);
+    s.until(|n| n.scene.followers().count() == 2);
+    s.press();
+    let mut tall = 1.0;
+    let sooner = loop {
+        assert!(tall < 20.0, "no picture was ahead of the scene");
+        tall += 0.01;
+        desk.ask(Ask {
+            id: "set_node_param".into(),
+            args: sized(tall).map(|(n, v)| (n.into(), v)).into_iter().collect(),
+            drag: Some(8),
+        });
+        let (top, at, ahead) = stand(&mut s);
+        assert!(at[3].abs() < 1e-9, "the origin is {} beside the top", at[3]);
+        if ahead == Some(desk.asked()) {
+            break (top, at);
+        }
+    };
+    s.release();
+    s.until(|_| true);
+    let (top, at, _) = stand(&mut s);
+    assert!((top - sooner.0).abs() < 1e-9 && at.iter().zip(sooner.1).all(|(a, b)| (a - b).abs() < 1e-9));
 }

@@ -229,6 +229,9 @@ pub struct Parts {
     pub plain: Arc<Subjects>,
 }
 
+/// [`Parts::from`] of what was made by [`Parts::ahead`].
+const AHEAD: [u64; 2] = [u64::MAX; 2];
+
 /// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
 #[derive(Clone, Default)]
 pub(crate) struct Stood(Vec<(u64, Matrix, V3)>);
@@ -322,7 +325,8 @@ impl Parts {
     ) -> Result<Parts> {
         let began = Instant::now();
         let from = [results.changes, surfaces.number];
-        let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
+        // what was shown ahead of its scene stands where the hand had it
+        let goes_on = old.of.0 == version && old.of.1.fps == time.fps && old.from != AHEAD;
         let nothing_new = old.settled && old.from == from;
         if goes_on && old.of.1 == time && nothing_new {
             return Ok(old.clone());
@@ -660,10 +664,43 @@ impl Parts {
         new?;
         Some(Parts {
             all: all.into(),
-            from: [u64::MAX; 2],
+            from: AHEAD,
             settled: false,
             waits: None,
             ahead: Some(number),
+            ..self.clone()
+        })
+    }
+
+    /// The same with these where a scene has them that the view will only get later. For [`Parts::ahead`]: whoever follows a shape goes in the
+    /// same picture. None when one is not drawn the way it was.
+    pub fn standing(&self, scene: &Scene, time: Time, ids: &[Name]) -> Option<Parts> {
+        let is_seen = |id: &&Name| self.places.contains_key(*id) || self.empty(id).is_some();
+        let ids: Vec<Name> = ids.iter().filter(is_seen).cloned().collect();
+        let (mut all, mut empties) = (self.all.to_vec(), self.empties.to_vec());
+        for (id, stand) in ids.iter().zip(Stand::some(scene, time, &ids, self.renders)) {
+            match stand {
+                Stand::Shape(place, origin) => {
+                    let part = &mut all[*self.places.get(id)? as usize];
+                    if (part.place, part.origin) != (place, origin) {
+                        *part = Arc::new(Part {
+                            place,
+                            back: place.back()?,
+                            origin,
+                            alone: None,
+                            ..Part::clone(part)
+                        });
+                    }
+                }
+                Stand::Empty(empty) => {
+                    let at = empties.binary_search_by(|e| e.object.cmp(id)).ok()?;
+                    empties[at] = empty;
+                }
+            }
+        }
+        Some(Parts {
+            all: all.into(),
+            empties: empties.into(),
             ..self.clone()
         })
     }
