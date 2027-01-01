@@ -311,7 +311,7 @@ pub(crate) fn courses(
         let mut new = new.into_iter();
         left.retain(|i| {
             let (course, new) = (&mut all[*i], new.next().expect("one for each"));
-            let mut is_done = steps >= STEPS || course.tells(new.iter().chain(&course.odd));
+            let is_done = steps >= STEPS || course.tells(new.iter().chain(&course.odd));
             let mut between = new.into_iter().map(|(_, stood)| stood);
             let before = std::mem::take(&mut course.all);
             course.all = before
@@ -319,15 +319,14 @@ pub(crate) fn courses(
                 .flat_map(|s| [Some(s), between.next()])
                 .flatten()
                 .collect();
-            if steps >= 16 {
-                let here = course.all.clone();
+            if steps >= STEPS {
+                // sooner, what begins to move near the end would pass for a jump
                 let size = Course {
                     all: vec![],
                     odd: vec![],
                     ..*course
                 };
                 hold(&mut course.all, frame, |a, b| size.far(&a.place, &b.place));
-                is_done |= here != course.all;
             }
             if is_done && course.all.iter().any(|s| *s != course.all[0]) {
                 done[*i] = Some(course.finely());
@@ -632,6 +631,9 @@ mod tests {
             let (way, _) = course(frame, |t| Matrix::moved([if t < jumps { 0.0 } else { 9.0 }, 0.0, 0.0]));
             assert!(way.is_none(), "{way:?} {stays}");
         }
+        // what begins to move near the end is no jump
+        let (way, _) = course(0.5, |t| Matrix::moved([(t - 0.96).max(0.0) * 9.0, 0.0, 0.0]));
+        assert!(way.unwrap().last().unwrap().place.at[0] > 0.3);
         // one that moves on the way jumps too: each side of it goes on as it went
         let (way, _) = course(0.5, |t| Matrix::moved([if t < 0.6 { t } else { 50.0 + t }, 0.0, 0.0]));
         let way = way.unwrap();
