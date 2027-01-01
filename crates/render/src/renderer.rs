@@ -28,9 +28,11 @@ const SAVES: Duration = Duration::from_secs(10);
 const SHOWS: Duration = Duration::from_millis(16);
 /// What it did is told so often.
 const TELLS: Duration = Duration::from_millis(200);
-/// How long a card is kept waiting for the thread to let go of it. While the large programs are still being made it waits for them, a second
-/// or two, since a driver can't be stopped in that; only one that does not answer takes as long as this.
+/// How long a lost card is kept waiting for the thread to let go of it.
 const LETS_GO: Duration = Duration::from_secs(5);
+/// The same for a card that works. The thread may be making programs, and a driver can't be stopped in that: the software driver took over
+/// 20 s on a busy machine. Left behind in there when the process ends, it crashes it.
+const MAKES: Duration = Duration::from_secs(120);
 
 /// After so long without work the card has fallen asleep. The first picture of a view then has only one of `FEW` pixels each way.
 const ASLEEP: Duration = Duration::from_secs(2);
@@ -305,13 +307,11 @@ impl Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
-        lock(&self.shared).over = true;
+        let mut state = lock(&self.shared);
+        state.over = true;
+        let card = state.card.clone();
         self.shared.1.notify_all();
-        let waited = self
-            .shared
-            .1
-            .wait_timeout_while(lock(&self.shared), LETS_GO, |s| s.holds);
-        let answers = waited.is_ok_and(|(_, w)| !w.timed_out());
+        let answers = lets_go(&self.shared, state, card.as_deref(), |s| s.holds);
         if let Some(thread) = self.thread.take().filter(|_| answers) {
             let _ = thread.join(); // what broke there was told
         }
@@ -321,16 +321,35 @@ impl Drop for Renderer {
 impl Drop for OnCard {
     fn drop(&mut self) {
         let mut state = lock(&self.shared);
+        let mut card = None;
         if state.cards == self.number {
-            (state.card, state.newest, state.bytes) = (None, None, 0);
+            card = state.card.take();
+            (state.newest, state.bytes) = (None, 0);
             for view in state.views.values_mut() {
                 (view.drawn, view.lit) = (None, None);
             }
         }
         self.shared.1.notify_all();
-        let newer = |s: &mut State| s.holds && s.cards == self.number;
-        let _ = self.shared.1.wait_timeout_while(state, LETS_GO, newer);
+        lets_go(&self.shared, state, card.as_deref(), |s| {
+            s.holds && s.cards == self.number
+        });
     }
+}
+
+/// Waits until the thread has let go of its card. Gives whether it did in time.
+fn lets_go(shared: &Shared, state: MutexGuard<State>, card: Option<&Card>, holds: impl Fn(&State) -> bool) -> bool {
+    let began = Instant::now();
+    let mut state = Some(state);
+    while let Some(now) = state.take().filter(|s| holds(s)) {
+        let works = card.is_some_and(|card| !card.is_lost());
+        if began.elapsed() >= if works { MAKES } else { LETS_GO } {
+            return false;
+        }
+        // not longer at once, as the card may be lost meanwhile
+        let waited = shared.1.wait_timeout(now, Duration::from_millis(100));
+        state = Some(waited.unwrap_or_else(PoisonError::into_inner).0);
+    }
+    true
 }
 
 /// What outlives a card: of which order, and how far it was.
