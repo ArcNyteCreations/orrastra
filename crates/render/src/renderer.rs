@@ -693,6 +693,7 @@ impl<'s> Making<'_, 's, '_> {
             return Ok(true);
         }
         if let Some((number, (place, order))) = newer {
+            self.keeps(tracer)?;
             self.place = place;
             self.begins(tracer, number, order, kept)?;
             return Ok(true);
@@ -887,7 +888,6 @@ impl<'s> Making<'_, 's, '_> {
             });
             (self.rest, self.came) = (Some(rest), Instant::now());
         }
-        self.keeps(tracer)?;
         *self.tried = number;
         self.began = Instant::now();
         self.lit = Some(self.began);
