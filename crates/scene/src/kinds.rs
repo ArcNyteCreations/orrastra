@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::{Map, Name, Node, Value};
+use crate::{Map, Name, Node, Scene, Value};
 
 /// A type of node.
 #[derive(Clone, Debug)]
@@ -161,22 +161,30 @@ impl Setting {
     }
 }
 
-impl Node {
-    /// Whether anything reads a setting of it while the others are as they are.
-    pub fn reads(&self, setting: &str) -> bool {
-        if *self.kind != *"light" {
+impl Scene {
+    /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
+    /// itself, all that it may decide on are read.
+    pub fn reads(&self, node: &Node, setting: &str) -> bool {
+        if *node.kind != *"light" {
             return true;
         }
-        let word = |id, usual| self.setting(id).and_then(Value::text).unwrap_or(usual);
-        let of = word("kind", "point");
+        let driven = self.driven(node.all());
+        // whether it is one of these, or may be at another frame
+        let is = |id: &str, usual: &str, which: &[&str]| {
+            let now = node.setting(id).and_then(Value::text).unwrap_or(usual);
+            driven.contains(&id) || which.contains(&now)
+        };
+        let of = |which: &[&str]| is("kind", "point", which);
         match setting {
-            "temperature" => self.setting("use_temperature") == Some(&Value::Bool(true)),
-            "strength" | "angle" => of == "sun",
-            "power" | "normalize" => of != "sun",
-            "radius" => matches!(of, "point" | "spot"),
-            "spot_angle" | "spot_blend" => of == "spot",
-            "shape" | "size" | "spread" => of == "area",
-            "size_y" => of == "area" && matches!(word("shape", "square"), "rectangle" | "ellipse"),
+            "temperature" => {
+                driven.contains(&"use_temperature") || node.setting("use_temperature") == Some(&Value::Bool(true))
+            }
+            "strength" | "angle" => of(&["sun"]),
+            "power" | "normalize" => of(&["point", "spot", "area"]),
+            "radius" => of(&["point", "spot"]),
+            "spot_angle" | "spot_blend" => of(&["spot"]),
+            "shape" | "size" | "spread" => of(&["area"]),
+            "size_y" => of(&["area"]) && is("shape", "square", &["rectangle", "ellipse"]),
             _ => true,
         }
     }

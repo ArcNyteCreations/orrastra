@@ -22,7 +22,7 @@ wrong way costs a reader more than no name at all.
 | object, `scene::Object` | A shape in a place, with an origin; or an empty, without a shape | The node that makes the shape |
 | id, label | What everything inside goes by, and never changes; what people call it. `name` in a function's inputs is an id | A file's name |
 | light, `nodes::light::Light` | An object that shines, and what its node says of it: color, watts and form (`Shines`). On screen always *Light*, as in Blender | `render::Lamp`, one that the picture engine asks |
-| reads, `Node::reads` | Of a setting: it changes something while the others are as they are. One that isn't read doesn't show | |
+| reads, `Scene::reads` | Of a setting: it changes something while the others are as they are. One that isn't read doesn't show | |
 | origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |

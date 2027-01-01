@@ -547,7 +547,7 @@ impl Inside {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
             let all = all
-                .filter(|s| s.is_shown() && node.reads(&s.id) && !is_left_over(s, node.setting(&s.id)))
+                .filter(|s| s.is_shown() && scene.reads(node, &s.id) && !is_left_over(s, node.setting(&s.id)))
                 .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));

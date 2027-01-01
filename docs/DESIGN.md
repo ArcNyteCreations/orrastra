@@ -146,11 +146,13 @@ can show one node, each with its own place and origin.
 
 A light is an object that shows a node of the type `light` (`nodes/light.rs`), as a camera shows its node. So its keys, expressions, undo, parents, copies and scripts are those of everything else. It shines along the -Z of its object.
 
-- **Settings that do nothing don't show:** `Node::reads` says which ones the type of light reads, for the panel, the node card and the strip of the last step. Their values stay, so changing the type and back loses nothing. That is also why a sun has a *Strength* of its own, in watts for each square meter, beside the *Power* in watts.
+- **Settings that do nothing don't show:** `Scene::reads` says which ones the type of light reads, for the panel, the node card and the strip of the last step. Their values stay, so changing the type and back loses nothing. That is also why a sun has a *Strength* of its own, in watts for each square meter, beside the *Power* in watts.
 - **`Light::at`** is the light at a moment, `Light::stands` the same where its object puts it. The object's scale sizes an area light and no other. A larger light is softer, not stronger, unless *Normalize* is off.
 - **A new light** (`core/commands/lights.rs`) stands over the left shoulder of who looks, aimed at what is picked, or else at where they look. Distance, size and power go by how large that is and by the scene's exposure, so a white wall there is white, for a ring as for a hall. *Shift+T* aims it anew.
 - **In the view** it is an `Empty` with its light in it. An area has its real size and a cone its real width.
-- **Not yet:** the picture engine doesn't take these lights, and shows its one daylight. Lamps of older scenes are still read from `lighting` and only listed.
+- **The picture engine gets them** in `Parts::gathered`, from the lights a view or a render shows. A scene that has no light stands in one sun. As soon as it has one of its own, hidden or not, that sun is gone; the even sky stays until the world comes.
+- **Not in assets:** nothing looks for a light or a camera there, so *Make an Asset* refuses a group with one that an object shows.
+- **Not yet:** lamps of older scenes are still read from `lighting` and only listed.
 
 ## Materials of objects
 
