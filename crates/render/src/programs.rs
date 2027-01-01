@@ -69,13 +69,17 @@ struct Each<T>([OnceLock<T>; 6]);
 impl<T> Each<T> {
     /// With that of the plainest pictures.
     fn new(plain: T) -> Each<T> {
-        let all = Each(std::array::from_fn(|_| OnceLock::new()));
+        let all = Each::none();
         let _ = all.of(Has::default()).set(plain);
         all
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[has.asks as usize + 3 * usize::from(has.pieces)]
+    }
+
+    fn none() -> Each<T> {
+        Each([const { OnceLock::new() }; 6])
     }
 
     fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -101,8 +105,9 @@ pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
     pub show: Compute,
-    bounce: Each<Compute>,
-    /// The shadow rays, and the slow ones.
+    /// Without lamps but a sun, and with all.
+    bounce: [Each<Compute>; 2],
+    /// What follows shadow rays, and slow rays.
     beside: Each<[Compute; 2]>,
 }
 
@@ -152,21 +157,25 @@ impl Rest {
             plan,
             make,
             show,
-            bounce: Each::new(bounce),
+            bounce: [Each::new(bounce), Each::none()],
             beside: Each::new([shadows, slow]),
         })
     }
 
-    /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays.
-    pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<[&Compute; 3]> {
+    /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
+    /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
+    pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
         let plainer = has.without_probes();
+        let name = if lamps { "bounce_lamps" } else { "bounce" };
+        let bounces = &self.bounce[usize::from(lamps)];
         let bounce = || {
-            self.bounce
-                .get(has, || Compute::new(card, by(card, own, has), "bounce"))
+            bounces.get(has, || {
+                side_by_side(card, [(by(card, own, has), name)]).map(|[made]| made)
+            })
         };
         let all = [(by(card, own, plainer), "shadows"), (slow(plainer), "slow")];
         let beside = || self.beside.get(plainer, || side_by_side(card, all));
-        if self.bounce.of(has).get().is_none() {
+        if bounces.of(has).get().is_none() {
             // both at once; what went wrong comes again below
             std::thread::scope(|s| {
                 s.spawn(|| drop(bounce()));

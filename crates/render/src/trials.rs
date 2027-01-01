@@ -11,9 +11,10 @@ use orrastra_field::{
 };
 
 use crate::View;
+use crate::lights::{Lamp, LampKind};
 use crate::material::Material;
 use crate::plain::{Plain, Point};
-use crate::subject::{Form, Kind, Rows, Subject, Sun, Thing};
+use crate::subject::{Form, Kind, Rows, Subject, Thing};
 
 fn shape(kind: ShapeKind) -> Arc<Shape> {
     Shape::new(kind, &"trial".into())
@@ -182,14 +183,16 @@ pub fn look(at: [f64; 3], to: [f64; 3], half: f64) -> View {
     View::plain(at, [right, across(back, right), back], half)
 }
 
-pub const NOON: Sun = Sun {
-    to: [0.5, -0.4, 0.8],
+pub const NOON: Lamp = Lamp {
     light: [3.0, 2.9, 2.7],
-    wide: 0.53,
+    kind: LampKind::Sun {
+        to: [0.5, -0.4, 0.8],
+        wide: 0.53,
+    },
 };
 
 /// So many of these shapes in their places, by their number.
-pub fn subject(shapes: &[Arc<Shape>], places: &[(u32, Rows)], sun: Sun) -> Subject {
+pub fn subject(shapes: &[Arc<Shape>], places: &[(u32, Rows)], sun: Lamp) -> Subject {
     let (mut all, mut things) = (vec![], vec![]);
     let shapes: Vec<Vec<_>> = shapes
         .iter()
@@ -217,7 +220,7 @@ pub fn subject(shapes: &[Arc<Shape>], places: &[(u32, Rows)], sun: Sun) -> Subje
         forms: all,
         things,
         materials: (0..shapes.len()).map(|i| Material::plain(color(i))).collect(),
-        sun: Some(sun),
+        lamps: vec![sun],
         sky: [0.4, 0.5, 0.7],
         ..Default::default()
     }
@@ -255,8 +258,11 @@ pub fn low_sun() -> (Subject, View) {
     }
     let floor = block([500.0, 500.0, 5.0]);
     let plate = cut(block([400.0, 300.0, 10.0]), vec![hole(100.0, 10.0)]);
-    let sun = Sun {
-        to: [1.0, 0.2, 0.0009],
+    let sun = Lamp {
+        kind: LampKind::Sun {
+            to: [1.0, 0.2, 0.0009],
+            wide: 0.53,
+        },
         ..NOON
     };
     let view = look([-30.0, -38.0, 1.6], [0.0, 0.0, 0.0], 0.45);
@@ -342,6 +348,43 @@ pub fn mixed() -> Result<(Subject, View)> {
     ]))
 }
 
+/// So many lamps between two corners of a box, of all kinds but suns: up to 4 watts each, most of them dim. Flat ones and spots look down
+/// or aside.
+pub fn lamps(many: u32, low: [f64; 3], high: [f64; 3]) -> Vec<Lamp> {
+    let one = |i: u32| {
+        let some = |k: u32| some(8 * i + k);
+        let at = std::array::from_fn(|k| low[k] + (high[k] - low[k]) * some(k as u32));
+        let (turn, up) = (some(3) * std::f64::consts::TAU, some(4) * std::f64::consts::FRAC_PI_2);
+        let ((sin, cos), (up_sin, up_cos)) = (turn.sin_cos(), up.sin_cos());
+        let kind = match i % 4 {
+            0 => LampKind::Point {
+                at,
+                radius: 0.05 * some(6),
+            },
+            1 => LampKind::Spot {
+                at,
+                radius: 0.02,
+                way: [cos * up_cos, sin * up_cos, -up_sin],
+                wide: 60.0 + 100.0 * some(6),
+                blend: 1.0,
+            },
+            _ => LampKind::Area {
+                at,
+                axes: [[-sin, cos, 0.0], [-cos * up_sin, -sin * up_sin, up_cos]],
+                size: [0.2, 0.1],
+                round: i % 4 == 3,
+                spread: 180.0,
+            },
+        };
+        let strong = 4.0 * some(7).powi(3) as f32;
+        Lamp {
+            light: [strong, 0.5 * strong, if i.is_multiple_of(7) { strong } else { 0.0 }],
+            kind,
+        }
+    };
+    (0..many).map(one).collect()
+}
+
 /// Comes from chance, and is always the same: from 0 to 1.
 pub fn some(i: u32) -> f64 {
     let x = i.wrapping_mul(0x9E37_79B9);
@@ -423,7 +466,7 @@ pub fn closed_room(materials: Vec<Material>, blocks: u32) -> (Subject, View) {
         things.push((1, upright(at, 0.001)));
     }
     let mut subject = subject(&[shell, brick, lamp], &things, NOON);
-    subject.sun = None;
+    subject.lamps = vec![];
     let mut glows = Material::plain([0.0; 3]);
     if let crate::Look::Principled(p) = &mut glows.look {
         p.emission_strength = 4.0;
