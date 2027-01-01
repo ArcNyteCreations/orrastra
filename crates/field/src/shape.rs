@@ -68,8 +68,11 @@ pub enum ShapeKind {
         normal: [f64; 3],
         offset: f64,
     },
-    /// An outline of distances from Z and heights, turned all the way round Z.
-    Revolved(Vec<[f64; 2]>),
+    /// An outline of distances from Z and heights, turned all the way round Z. Of what is cut out, its lowest and its highest end have so
+    /// much air past them, as in [`Ends::Open`]; 0 for all else.
+    Revolved(Vec<[f64; 2]>, [f64; 2]),
+    /// A rod along Z with a thread, or what cuts one. In the middle a ridge begins where X points.
+    Thread(Thread),
     Sweep(Sweep),
     Surface(Surface),
     /// Walls or bars without an end.
@@ -133,6 +136,33 @@ pub struct Seam {
     pub steps: u32,
 }
 
+/// The profile of ISO 68-1, which metric and unified threads share: ridges of 60 degrees, an eighth of the pitch wide at the top and
+/// a quarter at the bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thread {
+    /// To the top of the ridges.
+    pub radius: f64,
+    /// From one ridge to the next. Below 0 it is a left-hand thread.
+    pub pitch: f64,
+    /// Half of how long it is.
+    pub tall: f64,
+    /// As in [`Ends::Open`], of one that is cut into something.
+    pub air: [f64; 2],
+}
+
+impl Thread {
+    /// To the bottom between two ridges: five eighths of a sharp triangle deep.
+    pub fn core(&self) -> f64 {
+        self.radius - 0.625 * 0.75f64.sqrt() * self.pitch.abs()
+    }
+
+    /// How fast the distance to its profile would change beside the slope of the ridges, at most.
+    pub(crate) fn steep(&self) -> f64 {
+        let climbs = self.pitch / (std::f64::consts::TAU * self.core());
+        (1.0 + 0.75 * climbs * climbs).sqrt()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeamKind {
     Sharp,
@@ -146,6 +176,23 @@ pub enum SeamKind {
     Engrave,
     Groove,
     Tongue,
+    /// These three sink what the second shape covers into the first, by as much everywhere, however that is bent: as deep as the size
+    /// with upright walls; or a V and a round, as deep as the size in the middle of a line that is twice as wide.
+    Sunk,
+    SunkV,
+    SunkRound,
+}
+
+impl SeamKind {
+    /// Whether the second shape is only a guide, and the first stays on both sides of it.
+    pub(crate) fn marks(self) -> bool {
+        use SeamKind::*;
+        matches!(self, Engrave | Groove | Tongue) || self.sinks()
+    }
+
+    pub fn sinks(self) -> bool {
+        matches!(self, SeamKind::Sunk | SeamKind::SunkV | SeamKind::SunkRound)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -13,6 +13,8 @@ use works::{Works, node, want, wire};
 type P2 = [f64; 2];
 type P3 = [f64; 3];
 
+const UP: P3 = [0.0, 0.0, 1.0];
+
 /// A plate, 40 x 26 x 8 cm, whatever is done to it before the cut, and the cut on its top.
 fn cut(before: &[(&str, &str, Map)], settings: &str) -> Arc<Shape> {
     let [rest, _] = both(before, settings);
@@ -753,6 +755,36 @@ fn what_makes_a_part_thicker_leaves_its_cuts_open() {
         &[],
     );
 
+    // holes, and lines that follow the surface
+    let put = |more: &str| format!(r#"{{"center": [0.1, 0, 0.04], "size": "own", "diameter": {more}}}"#);
+    let drilled = put("0.06");
+    meets(&[("hardware", &drilled), offset], over, under, &[]);
+    meets(&[("hardware", &drilled), shell], over, under, &[]);
+    let (bore, shoulder) = (put(r#"0.04, "mouth": "counterbore""#), 0.122);
+    meets(&[("hardware", &bore), offset], over, under, &[]);
+    meets(
+        &[("hardware", &bore), offset],
+        [shoulder, 0.0, 0.5],
+        [shoulder, 0.0, 0.0],
+        &[0.494, 0.55],
+    );
+    let line = r#"{"center": [0.1, 0, 0.04], "shape": "line", "points": "[[-0.05, 0], [0.05, 0]]", "band": 0.06, "depth": 0.005, "follow": true}"#;
+    meets(&[("cut", line), offset], over, under, &[0.455, 0.55]);
+    // but not into what hangs over them
+    let room = r#"{"center": [0.2, 0, 0], "rotation": [0, 90, 0], "size": [0.03, 0.2], "depth": 0.15}"#;
+    let inside =
+        r#"{"center": [0.1, 0, -0.015], "size": "own", "diameter": 0.02, "until": "depth", "depth": 0.01, "tip": 0}"#;
+    meets(
+        &[
+            ("cut", room),
+            ("hardware", inside),
+            ("field_offset", r#"{"amount": 0.003}"#),
+        ],
+        over,
+        under,
+        &[0.457, 0.488, 0.522, 0.543],
+    );
+
     // one that runs on under a wall beside it takes nothing of the wall: its floor and the foot of the wall come toward each other
     let ledge = r#"{"center": [0.1, 0, 0.04], "size": [0.2, 0.3], "depth": 0.04}"#;
     let under_wall = r#"{"center": [0, 0, 0], "size": [0.08, 0.08], "depth": 0.03}"#;
@@ -806,5 +838,168 @@ fn what_makes_a_part_thicker_leaves_its_cuts_open() {
             [bevel(""), bevel(r#", "style": "flat""#)].map(|b| first(&[("field_edge_bevel", &b), offset]));
         assert!((round - (far - 0.04)).abs() < 1e-5, "{y}: {round}");
         assert!((flat - (far - 0.01 - 0.03 / 2f64.sqrt())).abs() < 1e-5, "{y}: {flat}");
+    }
+}
+
+/// How deep a line is at a place on the surface, which faces this way.
+fn deep(shape: &Arc<Shape>, at: P3, out: P3) -> f64 {
+    let from = [0, 1, 2].map(|k| at[k] + 0.01 * out[k]);
+    let hit = Gauge::new(shape).probe().hit(from, out.map(|x| -x), 1.0);
+    hit.expect("the part").far - 0.01
+}
+
+#[track_caller]
+fn is_deep(shape: &Arc<Shape>, all: &[(P3, P3, f64)]) {
+    for (at, out, want) in all {
+        let found = deep(shape, *at, *out);
+        assert!((found - want).abs() < 1e-7, "{found}, not {want}, at {at:?}");
+    }
+}
+
+#[test]
+fn a_line_is_cut_from_end_to_end() {
+    let line = |more: &str| {
+        let all = r#""shape": "line", "band": 0.01, "depth": 0.004, "points": "[[-0.05, 0], [0, 0], [0, 0.05]]""#;
+        cut(&[], &format!("{{{all}{more}}}"))
+    };
+    let (on, beside) = ([0.07, 0.0, 0.04], [0.07, 0.0051, 0.04]);
+    let past = [0.0451, 0.0, 0.04]; // just before its round end
+    let round = line("");
+    is_deep(&round, &[(on, UP, 0.004), (beside, UP, 0.0), (past, UP, 0.004)]);
+    // nothing leads from its one end to the other
+    is_deep(
+        &round,
+        &[([0.075, 0.025, 0.04], UP, 0.0), ([0.1, 0.0549, 0.04], UP, 0.004)],
+    );
+    let flat = line(r#", "ends": "flat""#);
+    is_deep(
+        &flat,
+        &[(on, UP, 0.004), (past, UP, 0.0), ([0.0501, 0.0049, 0.04], UP, 0.004)],
+    );
+    // a corner goes round the same way the line does
+    let corner = line(r#", "corner": 0.03"#);
+    is_deep(
+        &corner,
+        &[([0.1, 0.0, 0.04], UP, 0.0), ([0.1 - 0.0088, 0.0088, 0.04], UP, 0.004)],
+    );
+    // as deep as half its width in the middle, and a V gets there evenly
+    let v = line(r#", "profile": "v""#);
+    is_deep(&v, &[(on, UP, 0.005), ([0.07, 0.002, 0.04], UP, 0.003)]);
+    let round = line(r#", "profile": "round""#);
+    is_deep(&round, &[(on, UP, 0.005), ([0.07, 0.003, 0.04], UP, 0.004)]);
+    // one that ends on itself has nothing cut off there
+    let t = r#"{"shape": "line", "band": 0.01, "depth": 0.004, "ends": "flat", "points":
+        "[[-0.05, 0], [0.05, 0], [0.05, 0.03], [0, 0.03], [0, 0]]"}"#;
+    is_deep(
+        &cut(&[], t),
+        &[([0.1, 0.004, 0.04], UP, 0.004), ([0.1, -0.004, 0.04], UP, 0.004)],
+    );
+    // and a slot goes through
+    holds(
+        &line(r#", "until": "through""#),
+        &[([0.07, 0.0, -0.039], false), ([0.07, 0.006, 0.0], true)],
+    );
+}
+
+/// Over an edge and around a curve a line stays as deep, and lines that cross are no deeper there.
+#[test]
+fn a_line_follows_the_surface() {
+    let over = r#""shape": "line", "band": 0.01, "depth": 0.004, "follow": true, "points": "[[-0.05, 0], [0.2, 0]]""#;
+    let side = [1.0, 0.0, 0.0];
+    let down = [0.0, 0.0, -1.0];
+    let half = cut(&[], &format!("{{{over}}}"));
+    is_deep(&half, &[([0.1, 0.0, 0.04], UP, 0.004), ([0.2, 0.0, 0.02], side, 0.004)]);
+    is_deep(&half, &[([0.2, 0.0, -0.01], side, 0.0), ([0.1, 0.0, -0.04], down, 0.0)]);
+    let whole = cut(&[], &format!("{{{over}, \"around\": true}}"));
+    for (x, out) in [(0.2, side), (-0.2, [-1.0, 0.0, 0.0])] {
+        is_deep(&whole, &[([x, 0.0, 0.0], out, 0.004), ([x, 0.006, 0.0], out, 0.0)]);
+    }
+    is_deep(
+        &whole,
+        &[([-0.15, 0.0, -0.04], down, 0.004), ([-0.15, 0.0, 0.04], UP, 0.004)],
+    );
+
+    // a ball, where only the way out of it says what deep is
+    let ball = [("plate", "field_sphere", with(r#"{"radius": 0.2}"#))];
+    let line = cut(
+        &ball,
+        &format!("{{{over}, \"on\": [], \"center\": [0, 0, 0.2], \"around\": true}}"),
+    );
+    for turn in [0.3f64, 1.2, 2.0, 4.0, 5.5] {
+        let out = [turn.cos(), 0.0, turn.sin()];
+        is_deep(&line, &[(out.map(|x| 0.2 * x), out, 0.004)]);
+    }
+
+    let first = with(
+        r#"{"shape": "line", "band": 0.008, "depth": 0.006, "follow": true, "center": [0.1, 0, 0.04],
+        "points": "[[0, -0.1], [0, 0.1]]"}"#,
+    );
+    let hole = with(r#"{"shape": "circle", "size": [0.02, 0.02], "until": "through", "center": [-0.1, 0, 0.04]}"#);
+    for before in [
+        vec![("first", "cut", first.clone())],
+        vec![("first", "cut", first), ("hole", "cut", hole)],
+    ] {
+        let both = cut(&before, &format!("{{{over}}}"));
+        // the deeper one where they cross, and each alone beside that
+        is_deep(&both, &[([0.1, 0.0, 0.04], UP, 0.006), ([0.1, 0.02, 0.04], UP, 0.006)]);
+        is_deep(
+            &both,
+            &[([0.1045, 0.0, 0.04], UP, 0.004), ([0.1039, 0.0049, 0.04], UP, 0.006)],
+        );
+        if before.len() > 1 {
+            holds(&both, &[([-0.1, 0.0, 0.0], false)]);
+        }
+    }
+}
+
+/// It climbs over what stands in its way, and goes down a ledge when it goes to the wall.
+#[test]
+fn a_line_goes_over_steps() {
+    let up = with(r#"{"on": [], "mode": "add", "size": [0.06, 0.1], "depth": 0.05, "center": [0.1, 0, 0.04]}"#);
+    let ledge = with(r#"{"on": [], "size": [0.1, 0.3], "depth": 0.06, "center": [-0.15, 0, 0.04]}"#);
+    let before = [("up", "cut", up), ("ledge", "cut", ledge)];
+    for (until, below) in [("depth", 0.0), ("wall", 0.003), ("through", 0.003)] {
+        let line = r#""shape": "line", "on": [], "center": [0, 0, 0.04], "band": 0.01, "depth": 0.003, "follow": true"#;
+        let made = cut(
+            &before,
+            &format!(r#"{{{line}, "until": "{until}", "points": "[[-0.3, 0], [0.3, 0]]"}}"#),
+        );
+        is_deep(&made, &[([0.0, 0.0, 0.04], UP, 0.003), ([0.1, 0.0, 0.09], UP, 0.003)]);
+        is_deep(&made, &[([0.07, 0.0, 0.065], [-1.0, 0.0, 0.0], 0.003)]);
+        is_deep(&made, &[([-0.15, 0.0, -0.02], UP, below)]);
+    }
+}
+
+/// A flat end takes nothing from a line that is near it, not from its own either.
+#[test]
+fn a_flat_end_leaves_the_lines_beside_it() {
+    for gap in [0.001, 0.003, 0.006, 0.011] {
+        let x = 0.01 + gap;
+        let hook = format!("[[{x}, 0], [{x}, 0.05], [-0.05, 0.05], [-0.05, 0], [0, 0]]");
+        for points in [
+            format!("[[[-0.05, 0], [0, 0]], [[{x}, -0.05], [{x}, 0.05]]]"),
+            hook.replace(&format!("[{x}, 0]"), &format!("[{x}, -0.05]")),
+        ] {
+            let made = cut(
+                &[],
+                &format!(r#"{{"shape": "line", "band": 0.01, "depth": 0.004, "ends": "flat", "points": "{points}"}}"#),
+            );
+            let at = |x: f64, deep: f64| ([0.1 + x, 0.0, 0.04], UP, deep);
+            is_deep(
+                &made,
+                &[
+                    at(-0.001, 0.004),
+                    at(x - 0.0049, 0.004),
+                    at(x, 0.004),
+                    at(x + 0.0049, 0.004),
+                ],
+            );
+            if gap > 0.005 {
+                is_deep(&made, &[at(0.5 * gap, 0.0), at(0.0005, 0.0)]);
+            }
+            // the flat end reaches its corners
+            let corner = ([0.0995, 0.0045, 0.04], UP, 0.004);
+            is_deep(&made, &[corner]);
+        }
     }
 }

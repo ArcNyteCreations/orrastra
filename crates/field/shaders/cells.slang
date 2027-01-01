@@ -96,8 +96,10 @@ Decided decide(Step* s, uint how, Bounds a, Bounds b)
     {
         float deep = 2.0 * (m + r), off = max(max(b.low, -b.high), 0.0);
         bool idle = seam == TONGUE ? a.high <= -m || off >= r + min(a.high, deep) : a.low >= m || off >= r - max(a.low, -deep);
+        if (seam >= SUNK) idle = a.low >= m || b.low >= -max(a.low, -deep);
         if (idle) return { true, false, a };
         float v = marked(seam, r, x, y);
+        if (seam == SUNK_ROUND) wide *= 1.41422;
         return { true, true, { v - wide, v + wide } };
     }
     bool flips = how != UNION;

@@ -296,6 +296,97 @@ fn cuts() -> impl Iterator<Item = Command> {
         ),
         (
             (
+                "details_pie",
+                "Lines and Hardware...",
+                &["Shift+K"],
+                "panel line slot groove seam detail pie",
+                "Panel lines, slots, holes, screws and rivets. Hold the key, flick the mouse and let go; then draw on a face",
+            ),
+            |l, _| l.opens = Some(Opens::Pie(Pie::Details)),
+        ),
+        (
+            (
+                "tool_cut_path",
+                "Panel Line",
+                &[],
+                "groove seam gap shut line path engrave boxcutter decalmachine",
+                "Click along a surface: a thin line is cut, as deep everywhere, over edges and around curves. Click the last point \
+                 again to end it, or the first to close it",
+            ),
+            |l, _| hold(l, "cut_path"),
+        ),
+        (
+            (
+                "tool_cut_slot",
+                "Slot",
+                &[],
+                "oblong obround groove keyway long hole vent",
+                "Click where it begins and where it ends, then how wide it is and how deep. A bends it into an arc",
+            ),
+            |l, _| hold(l, "cut_slot"),
+        ),
+        (
+            (
+                "tool_cut_hole",
+                "Hole",
+                &[],
+                "drill bore counterbore countersink tap metric inch",
+                "Click on a face: a drilled hole for a screw. Hold the button and turn the wheel for another size",
+            ),
+            |l, _| hold(l, "cut_hole"),
+        ),
+        (
+            (
+                "tool_cut_screw",
+                "Screw",
+                &[],
+                "bolt nut fastener cap hex countersunk metric inch kitops",
+                "Click on a face: a screw with its hole. Hold the button and turn the wheel for another size, H for another head",
+            ),
+            |l, _| hold(l, "cut_screw"),
+        ),
+        (
+            (
+                "tool_cut_rivet",
+                "Rivet",
+                &[],
+                "fastener aircraft plate kitops",
+                "Click on a face: a rivet with its hole. Hold the button and turn the wheel for another size",
+            ),
+            |l, _| hold(l, "cut_rivet"),
+        ),
+        (
+            (
+                "tool_cut_vent",
+                "Vent",
+                &[],
+                "louvre grille slots air plug kitops",
+                "Drag a box on a face: a sunk field with slots. The wheel says how many, S leans them into louvres",
+            ),
+            |l, _| hold(l, "cut_vent"),
+        ),
+        (
+            (
+                "tool_cut_panel",
+                "Panel",
+                &[],
+                "plate cover hatch plug kitops",
+                "Drag a box on a face: a plate with a screw in each corner",
+            ),
+            |l, _| hold(l, "cut_panel"),
+        ),
+        (
+            (
+                "tool_cut_handle",
+                "Handle",
+                &[],
+                "grip bar pull plug kitops",
+                "Drag on a face as wide as the handle is to be",
+            ),
+            |l, _| hold(l, "cut_handle"),
+        ),
+        (
+            (
                 "tool_cut_again",
                 "Cut Like Last Time",
                 &[],
