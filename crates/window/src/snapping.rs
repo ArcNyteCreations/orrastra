@@ -118,6 +118,7 @@ enum Placed {
     Plane,
     Origin,
     Towards,
+    Follow,
     Side,
     OtherSide,
     New(&'static str),
@@ -370,6 +371,7 @@ impl Inside {
             (_, Some(Aim::Plane)) => Some(Placed::Plane),
             (_, Some(Aim::Origin)) => Some(Placed::Origin),
             (_, Some(Aim::Towards)) => Some(Placed::Towards),
+            (_, Some(Aim::Follow)) => Some(Placed::Follow),
             (_, Some(Aim::Side)) => Some(Placed::Side),
             (_, Some(Aim::OtherSide)) => Some(Placed::OtherSide),
             (_, Some(Aim::New(id))) => Some(Placed::New(id)),
@@ -456,7 +458,7 @@ impl Inside {
             }
         }
         // what stands there after that would be under the pointer itself
-        let waits = matches!(what, Placed::OtherSide | Placed::New(_));
+        let waits = matches!(what, Placed::OtherSide | Placed::New(_) | Placed::Follow);
         if fresh && !waits || !holds {
             self.put(&placing, landing, &spot);
         }
@@ -493,6 +495,14 @@ impl Inside {
                     let part = parts.all.get(*parts.places.get(l.object.as_ref()?)? as usize)?;
                     Some((l, part.place))
                 });
+                // with nothing picked it is the one that moves, and that tools take afterwards
+                if let Some((mine, _)) = &self.snaps.side
+                    && placing.since.is_some()
+                    && self.now.picked.is_empty()
+                {
+                    let object = Value::List([Value::Text(mine.object.clone().unwrap_or_default())].into());
+                    self.desk.run("select", [("objects", object)]);
+                }
                 if self.snaps.side.is_none() && placing.since.is_some() {
                     self.desk
                         .note("Click a face or an edge: that side is laid on the next one you click");
@@ -500,6 +510,7 @@ impl Inside {
                 return;
             }
             Placed::OtherSide => return self.lay_on(placing, landing),
+            Placed::Follow => return self.follow(landing),
             Placed::Towards => {
                 let Some(landing) = landing else {
                     return self.desk.note("There is nothing here to turn towards");
@@ -559,11 +570,31 @@ impl Inside {
         if let Some(turn) = turn {
             args.0.set("rotation", Rotation::of(&turn).into());
         }
+        // what the origin can follow, when the person wants that
+        if let Some(part) = landing.tip.as_ref().and_then(|tip| tip.part.as_ref()) {
+            args.0.set("parts", Value::List([part.write()].into()));
+        }
         self.desk.ask(Ask {
             id: "set_origin".into(),
             args,
             drag: Some(placing.drag),
         });
+    }
+
+    /// What is picked goes along with what was clicked from now on.
+    fn follow(&mut self, landing: Option<Landing>) {
+        let part = landing.and_then(|l| Some(l.tip?.part?.write()));
+        let Some(part) = part else {
+            return self
+                .desk
+                .note("Click a face, an edge, a point or a hole of a solid: what is picked goes along with it");
+        };
+        if self.now.picked.is_empty() {
+            return self
+                .desk
+                .note("Pick what is to go along first, then click what it follows");
+        }
+        self.desk.run("follow_part", [("parts", Value::List([part].into()))]);
     }
 
     /// Lays the side that was clicked first on this one.
@@ -673,7 +704,9 @@ impl Inside {
         }
         if let Some(landing) = &self.snaps.shown {
             let turn = match self.look.aim {
-                Some(Aim::Plane | Aim::Origin | Aim::New(_) | Aim::Side | Aim::OtherSide) => axes_of(landing),
+                Some(Aim::Plane | Aim::Origin | Aim::Follow | Aim::New(_) | Aim::Side | Aim::OtherSide) => {
+                    axes_of(landing)
+                }
                 Some(Aim::PlaneFacing) => Some(flipped(&camera.axes())),
                 _ => None,
             };
@@ -692,6 +725,7 @@ impl Inside {
             Some(Aim::Plane | Aim::PlaneFacing) => "Work plane",
             Some(Aim::Origin) => "Origin",
             Some(Aim::Towards) => "Turn towards",
+            Some(Aim::Follow) => "Follow",
             Some(Aim::Side) => "Face to face: the side that moves",
             Some(Aim::OtherSide) => "Face to face: the side it is laid on",
             Some(Aim::New(id)) => orrastra_core::command(id).map_or(id, |c| c.name),
@@ -700,6 +734,7 @@ impl Inside {
         };
         let on = self.snaps.shown.as_ref().map(name_of).unwrap_or_default();
         let keys = match self.look.aim {
+            Some(Aim::Follow) => "Click: it goes along with that   Escape: leave it",
             Some(_) => "Click: put it there   Escape: leave it",
             None => "Click or drag: put it there   Escape: done",
         };

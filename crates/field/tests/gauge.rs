@@ -328,6 +328,31 @@ fn what_is_scaled_and_turned_again_and_again_and_then_thicker_is_not_cut_off() {
     }
 }
 
+/// Rays go by how steep a value can be. One that is steeper than its shape says lets them through walls.
+#[test]
+fn a_bevel_is_as_steep_as_it_says() {
+    let mut seen = [0; 2];
+    for i in 0..30_000 {
+        let mut dice = Dice(5_000_000 + i);
+        let shape = dice.recipe(0);
+        let ShapeKind::Bevel(bevel) = &shape.kind else { continue };
+        seen[usize::from(bevel.ends.is_some_and(|e| e[0].corner != e[1].corner))] += 1;
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        for _ in 0..200 {
+            let p = dice.place(1.5);
+            let away = [1e-5, 1e-2, 0.3][i as usize % 3];
+            let q = add(p, scale(unit(dice.place(1.0)), away));
+            let ([least, most], v) = (probe.look(p, away), probe.value(q));
+            assert!(
+                least <= v + 1e-9 && v <= most + 1e-9,
+                "{v} is not in {least} to {most}: {shape:?}"
+            );
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 100), "{seen:?}");
+}
+
 /// What a brush leaves: differences to the shape, whole distances, and anything between, in cells of unlike sizes. Rays, picks and
 /// the net go by what is said of a ball.
 #[test]

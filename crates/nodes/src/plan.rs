@@ -266,6 +266,13 @@ impl Plan {
         self.turn_to(time);
     }
 
+    /// The same for a scene that was just made from this one, when it is known which nodes may be others.
+    pub fn go_on(&mut self, scene: Scene, changed: Vec<Name>) {
+        let before = self.within.scene().clone();
+        let changed = Arc::make_mut(&mut self.within.opened).go_on(scene, changed);
+        self.differs(&before, changed);
+    }
+
     /// The same for a scene that another plan opened, and where it differs. Says whether anything found here counts no more.
     pub fn follow(&mut self, opened: Arc<Opened>, changed: Vec<Name>) -> bool {
         let before = std::mem::replace(&mut self.within.opened, opened);

@@ -187,6 +187,11 @@ impl Edit {
         self.places().leads(id).unwrap_or(Matrix::NONE)
     }
 
+    /// The same for this child: a part of the parent's shape, when it goes along with one.
+    pub(crate) fn leads_child(&self, child: &Object) -> Matrix {
+        self.places().leads_child(child).unwrap_or(Matrix::NONE)
+    }
+
     /// What stands before an object's own place.
     pub(crate) fn held(&self, id: &str) -> Matrix {
         self.places().held(id)

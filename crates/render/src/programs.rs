@@ -15,7 +15,7 @@ pub(crate) const QUEUES: Code = orrastra_gpu::code!("queues");
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Has {
     pub asks: Asks,
-    /// Some of its shapes are of many pieces (`PIECES` in recipe.slang).
+    /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
 }
 
