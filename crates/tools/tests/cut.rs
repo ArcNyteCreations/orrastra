@@ -460,6 +460,12 @@ fn every_key_does_one_thing() {
         "cut_path",
         "cut_slot",
         "cut_again",
+        "cut_hole",
+        "cut_screw",
+        "cut_rivet",
+        "cut_vent",
+        "cut_panel",
+        "cut_handle",
     ] {
         let ours = tool(id).unwrap();
         for tool in [ours.clone(), as_in_boxcutter(&ours).into()] {
@@ -472,4 +478,30 @@ fn every_key_does_one_thing() {
             assert_eq!(keys.len(), all, "{id}: {keys:?}");
         }
     }
+}
+
+#[test]
+fn a_screw_is_one_click_and_the_wheel_changes_its_size() {
+    let mut screw = begin("cut_screw", &"n".into(), &"o".into(), 1, &Map::default());
+    assert!(screw.drag.is_last());
+    let asked = |hand: &Hand, name: &str| {
+        let args = &hand.asked.as_ref().unwrap().args.0;
+        args.get(name).and_then(Value::text).unwrap_or_default().to_owned()
+    };
+    screw.does(Input::Wheel(1.0));
+    assert_eq!([asked(&screw, "what"), asked(&screw, "size")], ["screw", "M8"]);
+    screw.does(Input::Wheel(-100.0));
+    assert_eq!(asked(&screw, "size"), "M1.6");
+    screw.key("H");
+    assert_eq!(asked(&screw, "head"), "hex");
+    let told = screw.does(Input::Next);
+    let Some(End::Kept(kept)) = told.end else {
+        panic!("one click is all")
+    };
+    // the next one is like it, and a hole is not
+    assert_eq!(kept.text("size").map(|s| &**s), Some("M1.6"));
+    assert_ne!(
+        tool("cut_screw").unwrap().kept_as(),
+        tool("cut_hole").unwrap().kept_as()
+    );
 }

@@ -879,3 +879,79 @@ fn lines_and_slots_are_drawn() {
                 .all(|p| p.at.iter().all(|x| (x.abs() - 0.4).abs() < 1e-6))
     );
 }
+
+/// One click puts a screw in with its hole, the wheel changes its size while the button is held, and a face gets a row of them.
+#[test]
+fn screws_are_dropped_on_a_face() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_screw");
+    let on = at(&mut s, [0.2, 0.1, 1.0]);
+    s.go(on);
+    s.until(|_| true);
+    s.click(on);
+    s.until(|n| n.scene.nodes().len() == 2 && n.nodes.len() == 1);
+    let now = s.now();
+    let screw = now.scene.nodes().get(&now.nodes[0]).unwrap();
+    assert_eq!(&*screw.kind, "hardware");
+    assert_eq!(screw.setting("what").and_then(Value::text), Some("screw"));
+    let on = screw.setting("on").and_then(Value::list).unwrap();
+    assert_eq!(on.len(), 1, "it hangs on the face");
+    s.key("Escape");
+
+    let (object, of) = (
+        &now.picked[0],
+        now.scene
+            .nodes()
+            .iter()
+            .find(|(_, n)| *n.kind != *"hardware")
+            .unwrap()
+            .0,
+    );
+    let face = format!(
+        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{of}", "face": "+x"}}], "rest": [0.5, 0, 0]}}]"#
+    );
+    s.window
+        .desk()
+        .run("select_parts", [("parts", Value::read(&face).unwrap())]);
+    s.until(|n| n.parts.len() == 1);
+    let big = [
+        ("inset", 0.12.into()),
+        ("spacing", 0.25.into()),
+        ("size", "own".into()),
+        ("diameter", 0.05.into()),
+        ("head", "hex".into()),
+        ("by_chance", true.into()),
+    ];
+    s.window.desk().run("hardware_along_edges", big);
+    s.until(|n| n.scene.nodes().len() == 3);
+    photo(&mut s, &mut camera, "screws-along-edges");
+    let now = s.now();
+    let row = now.scene.nodes().get(&now.nodes[0]).unwrap();
+    let places = Value::read(row.setting("places").and_then(Value::text).unwrap()).unwrap();
+    let places: Vec<[f64; 2]> = places.list().unwrap().iter().filter_map(Value::numbers).collect();
+    // 76 cm from corner to corner: three parts on each side
+    assert_eq!(places.len(), 12);
+    let corners = places
+        .iter()
+        .filter(|p| p.iter().all(|x| (x.abs() - 0.38).abs() < 1e-6));
+    assert_eq!(corners.count(), 4);
+}
+
+/// A vent is as large as the box that is drawn, from corner to corner.
+#[test]
+fn a_vent_fills_the_box_that_is_drawn() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_vent");
+    let [from, to] = [[-0.3, -0.3, 1.0], [0.1, 0.1, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2 && n.nodes.len() == 1);
+    photo(&mut s, &mut camera, "vent");
+    let now = s.now();
+    let vent = now.scene.nodes().get(&now.nodes[0]).unwrap();
+    let center: [f64; 3] = vent.setting("center").and_then(Value::numbers).unwrap();
+    let span: [f64; 2] = vent.setting("span").and_then(Value::numbers).unwrap();
+    assert!(span.iter().all(|x| (x - 0.4).abs() < 0.02), "{span:?}");
+    assert!(center[..2].iter().all(|x| (x + 0.1).abs() < 0.01), "{center:?}");
+}

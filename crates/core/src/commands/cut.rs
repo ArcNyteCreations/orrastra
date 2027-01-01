@@ -556,25 +556,13 @@ fn settings(
     mode: &str,
     on: Option<&Anchor>,
 ) -> Result<Map> {
-    let world = edit.world(object);
-    let size = even_size(edit, object)?;
-    // its own axes, each of length 1
-    let own: Turn = world.turn.map(|row| row.map(|x| x / size));
-    let back = flipped(&own);
-    let at = minus(outline.at, world.at);
-    let at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
-    let mut turn = after(&back, &outline.turn);
-    // in a mirrored object the outline is mirrored: seen in the world it is as it was drawn
-    let mirrored = volume(&world.turn) < 0.0;
-    let side = if mirrored { -1.0 } else { 1.0 };
-    turn.iter_mut().for_each(|row| row[0] *= side);
+    let Stands { mut all, size, side } = stands(edit, object, outline.at, &outline.turn, on)?;
     let real = |x: f64| Value::from(x / size);
     let point = |p: &OutlinePoint| OutlinePoint {
         at: [side * p.at[0] / size, p.at[1] / size],
         id: p.id.clone(),
         bend: side * p.bend,
     };
-    let mut all = Map::default();
     for setting in &kind(CUT).expect("it is in the list").settings {
         let Some(value) = args.0.get(&setting.id) else { continue };
         let value = match &*setting.id {
@@ -604,6 +592,31 @@ fn settings(
         };
         all.set(&setting.id, value);
     }
+    Ok(all)
+}
+
+/// A place of the world as an object has it.
+pub(super) struct Stands {
+    /// The settings that say so: `center`, `rotation` and `on`.
+    pub all: Map,
+    /// How many meters of the world one of the object is.
+    pub size: f64,
+    /// -1 in a mirrored object: what is drawn along X has to be mirrored there, to be seen in the world as it was drawn.
+    pub side: f64,
+}
+
+pub(super) fn stands(edit: &Edit, object: &Name, at: V3, turn: &Turn, on: Option<&Anchor>) -> Result<Stands> {
+    let world = edit.world(object);
+    let size = even_size(edit, object)?;
+    // its own axes, each of length 1
+    let own: Turn = world.turn.map(|row| row.map(|x| x / size));
+    let back = flipped(&own);
+    let at = minus(at, world.at);
+    let at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
+    let mut turn = after(&back, turn);
+    let side = if volume(&world.turn) < 0.0 { -1.0 } else { 1.0 };
+    turn.iter_mut().for_each(|row| row[0] *= side);
+    let mut all = Map::default();
     all.set("center", at.into());
     all.set("rotation", Rotation::of(&turn).into());
     if let Some(on) = on {
@@ -611,7 +624,7 @@ fn settings(
         on.object = None;
         all.set("on", Value::List([on.write()].into()));
     }
-    Ok(all)
+    Ok(Stands { all, size, side })
 }
 
 /// Whether the outline comes to this shape at all, by the boxes around both. When that is not known without working the shape out, it

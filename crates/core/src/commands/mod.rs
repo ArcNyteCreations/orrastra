@@ -20,6 +20,7 @@ mod files;
 mod fit;
 mod frames;
 mod groups;
+mod hardware;
 mod help;
 mod hiding;
 mod history;
@@ -703,6 +704,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         tied::list(),
         cut::list(),
         face_lines::list(),
+        hardware::list(),
         pull::list(),
         extrude::list(),
         patterns::list(),

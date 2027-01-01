@@ -55,7 +55,7 @@ pub(super) fn list() -> Vec<Command> {
 
 /// The lines for each face: of those that are picked the whole way round, else along the picked edges.
 #[expect(clippy::type_complexity)]
-fn along(among: &Among, inset: f64) -> Result<Vec<(Item, Vec<Vec<LinePoint>>, [[f64; 3]; 4])>> {
+pub(super) fn along(among: &Among, inset: f64) -> Result<Vec<(Item, Vec<Vec<LinePoint>>, [[f64; 3]; 4])>> {
     let of_kind = |kind| among.picked.iter().copied().filter(move |i: &Item| i.kind == kind);
     let faces: Vec<Item> = of_kind(HandleKind::Face).collect();
     if !faces.is_empty() {

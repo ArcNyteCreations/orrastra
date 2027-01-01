@@ -72,6 +72,43 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
             _ => false,
         };
     }
+    if ["hardware", "put_hardware", "hardware_along_edges"].contains(&of) {
+        let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
+        let (hole, screw) = (is("what", "hole"), is("what", "screw"));
+        let (vent, panel, handle) = (is("what", "vent"), is("what", "panel"), is("what", "handle"));
+        let blind = is("until", "depth");
+        if vent || panel || handle {
+            let screws = panel && is("held", "screws");
+            return match &*setting.id {
+                "what" | "span" | "high" | "scale" => true,
+                "corner" => !handle,
+                "slots" | "slot" | "slant" | "until" => vent,
+                "depth" => vent && blind,
+                "held" => panel,
+                "size" => panel && !is("held", "nothing"),
+                "diameter" => panel && !is("held", "nothing") && is("size", "own"),
+                "head" => screws,
+                "sunk" => screws && !is("head", "countersunk"),
+                "mouth" => panel && is("held", "holes"),
+                "bar" => handle,
+                _ => false,
+            };
+        }
+        return match &*setting.id {
+            "center" | "location" | "rotation" | "centered" | "on" | "places" => false,
+            "span" | "high" | "corner" | "slots" | "slot" | "slant" | "held" | "bar" => false,
+            "diameter" => is("size", "own"),
+            "head" => !hole,
+            "sunk" => screw && !is("head", "countersunk"),
+            "mouth" => hole,
+            "fit" => !is("what", "rivet"),
+            "depth" => blind,
+            "tip" => blind && !is("what", "rivet"),
+            "length" | "nut" => screw && (*setting.id == *"length" || !blind),
+            "turn" | "by_chance" => screw,
+            _ => true,
+        };
+    }
     if !["cut", "draw_cut"].contains(&of) {
         return true;
     }

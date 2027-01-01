@@ -679,6 +679,7 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
                 ("new", HOLE.into()),
             ]),
         ),
+        ("put_hardware", args([("location", [0.0, 0.0, 50.0].into())])),
         (
             "pattern",
             args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),

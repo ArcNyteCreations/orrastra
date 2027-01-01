@@ -932,7 +932,7 @@ impl Inside {
 
     /// The wheel is for the tool when it has a number for it. False when it moves the view.
     pub(crate) fn wheel_for_the_tool(&mut self, ui: &mut Ui, by: f32) -> bool {
-        let has = |run: &Running| run.drag.by_wheel().is_some();
+        let has = |run: &Running| run.drag.by_wheel().is_some() || run.drag.chosen_by_wheel().is_some();
         if ui.input.ctrl || !self.drag.as_ref().is_some_and(has) {
             return false;
         }

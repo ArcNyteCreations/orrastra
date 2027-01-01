@@ -243,7 +243,16 @@ const PIES: [(Pie, [&str; 8]); 6] = [
     ),
     (
         Pie::Details,
-        ["tool_cut_path", "tool_cut_slot", "line_inside_face", "", "", "", "", ""],
+        [
+            "tool_cut_path",
+            "tool_cut_slot",
+            "line_inside_face",
+            "hardware_along_edges",
+            "tool_cut_hole",
+            "tool_cut_screw",
+            "tool_cut_rivet",
+            "tool_cut_vent",
+        ],
     ),
 ];
 

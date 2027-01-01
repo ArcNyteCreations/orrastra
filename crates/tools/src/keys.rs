@@ -17,6 +17,9 @@ const NUMBERS: [(&str, &str); 6] = [
 /// A tool that cuts, with the keys of BoxCutter's manual for what both can do.
 pub fn as_in_boxcutter(tool: &Tool) -> Tool {
     let mut tool = tool.clone();
+    if tool.command.id != "draw_cut" {
+        return tool; // it has nothing like screws
+    }
     for number in &mut tool.numbers {
         let theirs = NUMBERS.iter().find(|(ours, _)| Some(*ours) == number.key);
         number.key = theirs.map(|(_, key)| *key).or(number.key);

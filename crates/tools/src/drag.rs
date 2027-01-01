@@ -509,6 +509,12 @@ impl Drag {
         (0..self.moved.len()).find(wheels)
     }
 
+    /// The setting whose choices the wheel goes through.
+    pub fn chosen_by_wheel(&self) -> Option<&'static Setting> {
+        let (_, input, _) = self.tool.keys.iter().find(|(key, ..)| *key == "Wheel")?;
+        self.tool.command.inputs.iter().find(|s| *s.id == **input)
+    }
+
     /// How far around what is held others go along, in meters. None when they stay.
     pub fn reach(&self) -> Option<f64> {
         let i = self.by_wheel()?;
@@ -517,7 +523,8 @@ impl Drag {
 
     /// Whether it is an outline without depth: that changes nothing.
     fn is_empty(&self) -> bool {
-        let depth = (0..self.moved.len()).find(|i| self.follows_of(*i) == Some(Follows::In));
+        let depth = (0..self.moved.len())
+            .find(|i| self.tool.numbers[*i].input == "depth" && self.follows_of(*i) == Some(Follows::In));
         depth.is_some_and(|i| self.numbers(i)[0] == 0.0 && self.counts(i))
     }
 
@@ -653,14 +660,22 @@ impl Drag {
                 (self.start, self.snap, self.base) = (self.last.at, None, None);
             }
             Input::Wheel(by) => {
-                let Some(i) = self.by_wheel() else {
-                    return Told::default();
-                };
-                let step = self.setting(i).and_then(range).map_or(1.0, |r| r.step);
                 // a finger on a pad gives a little of a notch at a time
                 self.wheeled += by;
                 let whole = self.wheeled.trunc();
                 self.wheeled -= whole;
+                if let Some(setting) = self.chosen_by_wheel()
+                    && let Kind::Choice(all) = &setting.kind
+                {
+                    let now = self.value(setting);
+                    let at = all.iter().position(|c| Some(&**c) == now.text()).unwrap_or(0);
+                    let to = (at as f64 + whole).clamp(0.0, all.len() as f64 - 1.0) as usize;
+                    return self.take(Input::Set(setting.id.clone(), (&*all[to]).into()), camera);
+                }
+                let Some(i) = self.by_wheel() else {
+                    return Told::default();
+                };
+                let step = self.setting(i).and_then(range).map_or(1.0, |r| r.step);
                 let was = self.numbers(i)[0];
                 let to = match self.tool.numbers[i].follows {
                     Follows::Reach => three_digits(was * 1.1_f64.powf(whole)),
@@ -913,7 +928,7 @@ impl Drag {
     }
 
     fn is_box(&self) -> bool {
-        self.tool.always.contains(&("shape", "box"))
+        self.tool.always.contains(&("shape", "box")) || self.tool.numbers.iter().any(|n| n.input == "span")
     }
 
     /// The same, in round steps when it goes so.

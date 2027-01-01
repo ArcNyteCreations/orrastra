@@ -57,7 +57,7 @@ pub struct Tool {
 impl Tool {
     /// What its settings are remembered under: those of its command, but a thin line is nothing like the other cuts.
     pub fn kept_as(&self) -> &'static str {
-        match self.always.contains(&("shape", "line")) {
+        match self.always.contains(&("shape", "line")) || self.command.id == "put_hardware" {
             true => self.id,
             false => self.command.id,
         }
@@ -272,6 +272,76 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             leaves: false,
         }
     };
+    // one click each: nothing of them follows the hand, unless its key is pressed
+    let hardware = |id: &'static str, what, keys: &[(&'static str, &'static str, &'static [&'static str])]| Tool {
+        id,
+        command: command("put_hardware").expect("it is in the list"),
+        numbers: [("depth", "D"), ("length", "L"), ("diameter", "A"), ("turn", "R")]
+            .map(|(input, key)| Number {
+                input,
+                follows: match input {
+                    "turn" => Follows::Around(2),
+                    "diameter" => Follows::Away,
+                    _ => Follows::In,
+                },
+                from: match input {
+                    "depth" => 0.02,
+                    "diameter" => 0.006,
+                    _ => 0.0,
+                },
+                key: Some(key),
+            })
+            .into_iter()
+            .filter(|n| what != "hole" || !["length", "turn"].contains(&n.input))
+            .collect(),
+        always: vec![("what", what)],
+        first: vec![],
+        keys: [
+            ("Wheel", "size", ROUND),
+            ("T", "until", &["through", "depth", "wall"][..]),
+            ("F", "fit", &["close", "normal", "loose", "tapped"]),
+        ]
+        .into_iter()
+        .chain(keys.iter().copied())
+        .filter(|(key, ..)| what != "rivet" || *key != "F")
+        .collect(),
+        keeps: vec![
+            "size",
+            "diameter",
+            "head",
+            "sunk",
+            "mouth",
+            "fit",
+            "until",
+            "depth",
+            "tip",
+            "length",
+            "nut",
+            "by_chance",
+        ],
+        leaves: false,
+    };
+    type Keys = Vec<(&'static str, &'static str, &'static [&'static str])>;
+    type Numbers = [(&'static str, Follows, f64, Option<&'static str>)];
+    // drawn as a box
+    let plate = |id: &'static str, what, numbers: &Numbers, keys: Keys| {
+        let number = |&(input, follows, from, key): &(&'static str, Follows, f64, Option<&'static str>)| Number {
+            input,
+            follows,
+            from,
+            key,
+        };
+        let others: Vec<&str> = numbers.iter().map(|n| n.0).chain(keys.iter().map(|k| k.1)).collect();
+        Tool {
+            numbers: [number(&("span", Follows::Across, 0.0, None))]
+                .into_iter()
+                .chain(numbers.iter().map(number))
+                .collect(),
+            keys,
+            keeps: others,
+            ..hardware(id, what, &[])
+        }
+    };
     let drawn = |input, follows| {
         let (from, key) = (0.0, None);
         vec![Number {
@@ -344,6 +414,58 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         cut("cut_path", "line", drawn("points", Follows::Drawn { free: false })),
         cut("cut_slot", "line", drawn("points", Follows::Drawn { free: false })),
         cut("cut_again", "", vec![]),
+        hardware(
+            "cut_hole",
+            "hole",
+            &[("B", "mouth", &["plain", "counterbore", "countersink"])],
+        ),
+        hardware(
+            "cut_screw",
+            "screw",
+            &[
+                ("H", "head", &["socket", "hex", "countersunk", "round"]),
+                ("S", "sunk", SWITCH),
+                ("N", "nut", SWITCH),
+                ("C", "by_chance", SWITCH),
+            ],
+        ),
+        hardware("cut_rivet", "rivet", &[("H", "head", &["round", "countersunk"])]),
+        plate(
+            "cut_vent",
+            "vent",
+            &[
+                ("slots", Follows::Wheel, 5.0, None),
+                ("slant", Follows::Around(2), 0.0, Some("S")),
+                ("slot", Follows::Away, 0.0, Some("W")),
+                ("high", Follows::In, 0.0, Some("V")),
+                ("depth", Follows::In, 0.02, Some("D")),
+                ("corner", Follows::Away, 0.002, Some("Q")),
+            ],
+            vec![("T", "until", &["through", "depth", "wall"])],
+        ),
+        plate(
+            "cut_panel",
+            "panel",
+            &[
+                ("high", Follows::Out, 0.0, Some("V")),
+                ("corner", Follows::Away, 0.002, Some("Q")),
+            ],
+            vec![
+                ("Wheel", "size", ROUND),
+                ("H", "head", &["socket", "hex", "countersunk", "round"]),
+                ("B", "held", &["screws", "holes", "nothing"]),
+                ("S", "sunk", SWITCH),
+            ],
+        ),
+        plate(
+            "cut_handle",
+            "handle",
+            &[
+                ("high", Follows::Out, 0.0, Some("V")),
+                ("bar", Follows::Away, 0.0, Some("B")),
+            ],
+            vec![],
+        ),
         with_near("move", Follows::Place, 0.0),
         with_near("rotate", Follows::Turn, 0.0),
         with_near("scale", Follows::Times, 1.0),
