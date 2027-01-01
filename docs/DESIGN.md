@@ -227,6 +227,13 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **At another frame of the same scene only what can change is worked out** (`view::Parts::of`): the objects in `Scene::movers`, by their keys, expressions, parents, constraints and the nodes that carry them, shared out over the
   workers. A new way for an object to change with time goes in there, also a setting driven by the values of nodes once there is one, or it stands still while playing; a test compares played frames with frames jumped to. Of the shapes only those are waited for that are not the same at the frame, by `nodes::Outcome::frames`: a movement that is over (`scene::still_frames`) is not worked out again.
 - **Constraints** (`scene::Constraint`) come after the parent, from first to last, in `scene/places.rs`. Each has an id that keys go by, and a target by id. What they do to a place is worked out from places alone, so jumping to a frame gives the same as playing to it; *Lag* and *Spring* look back over the frames before.
+- **Pulling along what is near** (O-097): `move`, `rotate` and `scale` have *Pull Nearby Along* (O while the tool runs), *Reach* (the
+  wheel) and *Falloff*. `commands/nearby.rs` says who goes along and how much of it each gets: by how far its origin is from the nearest picked one, as
+  it stood before. What hangs together goes as one, by its topmost that is near; what holds the picked ones, what is hidden and what can't be picked
+  stays. Where all origins stand is kept for the scene a drag began with, so each picture of it only compares distances. The
+  reach is remembered, that it was on is not: far more could move than one sees.
+- **A number that something else has a say in looks like it** (O-122): its field has an edge of a color of its own with an expression, with keys, and where a constraint puts another number in its stead. The last is found by trying (`Places::overruled`): when a little more and a little less of a number both change nothing, and do without
+  the constraint, that one rules it. So an offset, a limit not reached yet and half an influence are free. What changes such a number (`Edit::put_object`) says which constraint is in the way.
 - **A circle is refused in words** by the tool that would close it: whether by parents, targets or a parent that comes later. A file that holds one still opens, and those in it don't follow each other.
 - **A parent can change over time**: a list on the object says from which frame which parent counts, each with its own `kept`, so nothing jumps.
 - **Nodes that move things** (`field_move`, `geometry_move`) move the shape. What goes along with the object goes along with that too, and waits where *Hold Frames* holds the shape, as in the old app, also when the node is inside an asset: where one is on the way, places are asked of the opened scene (`scene/motion.rs`). `hold_frames` wants what comes in at another frame (`Sort::Held`), which is then in the key.
@@ -692,7 +699,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 
 ## Taking out grain
 
-`crates/denoise`, piece 21 of [STAGE3.md](STAGE3.md). So far it cleans finished renders, one picture at a time; the moving view and frames beside each other come later.
+`crates/denoise`, piece 21 of [STAGE3.md](STAGE3.md). It cleans finished renders; the moving view comes later.
 
 - **The network is Open Image Denoise 2.5's, the programs are ours** (`denoise.slang`, `network.rs`). So it runs on any card the engine runs on, also without one, needs nothing installed and shares the card's memory with the engine: no picture goes through main memory on its way in. A test holds it to what Intel's own program answers.
 - **What it gets** is one record a pixel, `Grainy` in `render/shaders/grainy.slang`, which `Tracer::grainy` makes of the sums: light, which way the surface faces, how much light it gives back, and how far the mean of every second sample is from the mean of all. The sums stay as they are.
@@ -701,6 +708,12 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **Tiles leave no seams.** They share twice as much as the network looks around itself, and one brightness is measured for the whole picture, so tiles give the same as one piece, to the bit. How large they are goes by the memory that is free.
 - **In a final** (*Denoise*) it comes after the last sample, in short works, and waits for a moving hand as the paths do. When it can't be done it is tried once more; after that the picture keeps its grain and the render says why. An EXR also has the picture as it was and what the network was told (*Denoising Data*), under the names Blender gives them; with that, depth and ids are never touched.
   A region is cleaned as if nothing was around it, so at its edge it can differ a little from the whole picture.
+- **In an animation each picture also goes by the two before it and the two after** (*Steady Over Frames*; `output/src/beside.rs`, `denoise/src/steady.rs`). What a network guesses is a little different in every frame, and that flickers. So all are cleaned by themselves first, each with other grain, and then a picture becomes the mean of itself and what those beside it show at the same places.
+  A picture is never made from what this gave for another one, or it would matter which frames were made again.
+- **How things moved is not guessed from the pictures** (`render::Finder`, `moved.slang`). Depth and number of the thing say which place a pixel shows; where that thing stands in the other frame, and that frame's camera, say where to look. Only light is taken from there, divided by the surface's color and given ours, so a pattern stays sharp.
+- **Nothing is taken where it would be wrong:** the place is covered or outside the picture there, the thing is new or its form is another one (so nothing for what bends), a mirror moved, another camera is in use, or frames are missing between. Neither where the light differs by more than the grain that was left explains (`Cleaned::loose`), or a wandering shadow would leave a trail. Where light comes or goes evenly, one frame before and one after are right together though each alone is not.
+- **A frame whose grain can't be taken out** would flash. It takes all its light from those beside it where they have the place, and keeps its grain elsewhere; the render still says why.
+- **However an animation is made, its files are the same to the bit.** When a frame is made again, those around it that it needs are rendered too, but not written. That goes by the frames that were asked for: one frame asked for alone is a still. Pictures wait two frames long in main memory, about 550 bytes a pixel in all (4.5 GB at 4K), and are saved with the sums. PCs that share an animation take 16 frames in a row, so only those at the ends of a row are rendered twice.
 
 ## The views and the engine
 
@@ -832,6 +845,9 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **A dragged number is seen before the scene has it** (`window/sooner.rs`). The desk keeps what is dragged now (`core::Dragged`): the newest command and the state the drag began with. A job runs the command on a copy of that state. When it changes one node,
   and all from there to the view is quick, the job makes an `Ahead` for each shape the view shows of it, at most four. From then on each move goes straight to the view (`Parts::ahead`), and the scene, the results and the journal follow. When the hand rests for 0.1 s or lets go, the view
   goes back to what the results say, as soon as they are there; the shape is the same, so nothing jumps. The long way stays for all else: a node on show in the editor, playing, shapes that are drawn as a mesh, moved objects.
+- **What only tells about a shape waits for the hand**: weight, statistics, checks, slow marks and the fine surface ask `hand_works`
+  (`window/sooner.rs`). With the mouse they wait until the button is let go, with a key (E, I, R hold no button) until the hand rests for
+  0.3 s.
 - **Whatever else changes the scene ends the drag** (`Dragged::from` is None then), so an `Ahead` never outlives the scene it was made of.
 - *Handling* (axes, pivot, snapping) counts for all tools and is kept with the look.
 - **One part finds what can be landed on** (`tools::Search`, `window/snapping.rs`), for every tool, the 3D cursor, the work plane and the pivot. A shape is asked through its `Twin`, so middles and centers are worked out and not measured on a mesh;
@@ -919,7 +935,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Offset and tilt are one step as well** (`nodes/shapes/move_faces.rs`, node `move_faces`): a distance, two angles about the face's own axes, and the line that stays. What lies over the new plane is cut off, what lies under it is filled in, both only as far as the walls beside the face carry on, and the new planes of faces that go too. So slanted walls stay slanted and holes stay open. All of it goes by one plane, which gives the new face its name.
 - **With faces picked, keys for objects mean the faces:** *G* pulls, *R* tilts, *Alt+S* moves them out or in, *I* insets, *Delete* takes away what made them.
 - **Remove and heal needs no patching** (`core/commands/remove_parts.rs`): the name of a face says which node made it, that step goes, and the shape without it is whole. Of several pieces that one step cuts out or joins on, only the one goes. A face of the first solid itself says that no step made it.
-- **A face drawn from a round wall is made of many short sides**, each turning less than half a degree, so that no edge shows; a full circle stays one. A sliver of a round wall that only just comes through a side can be left out.
+- **A round piece of a face's outline is a cylinder again in what is made of it** (`nodes/shapes/arcs.rs`), so it stays truly round and quick: with a hundred cuts on a face, half of them over its border, it was 54 seconds for one picture of a drag, all in short sides. Where a cylinder would reach into another piece of the line, and where a round wall isn't a circle there, many short sides stay, each turning so little that no edge shows. A sliver of a round wall that only just comes through a side can be left out.
 
 ## Patterns
 

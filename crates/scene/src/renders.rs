@@ -237,6 +237,16 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
         (
             "Render Quality",
             switch(
+                "denoise_steady",
+                "Steady Over Frames",
+                "Keeps what Denoise leaves from flickering in an animation: each frame also goes by the two before it and the two after, \
+                 where they show the same place in the same light. Each frame has other grain then, as with Animate Seed",
+                false,
+            ),
+        ),
+        (
+            "Render Quality",
+            switch(
                 "denoising_data",
                 "Denoising Data",
                 "An EXR without its grain also keeps the picture as it was, and the colors and sides of surfaces, so its grain can be taken \

@@ -1,30 +1,82 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The lines around a face, moved into it or away from it, as far as they can go before they cross.
 
+use std::cell::OnceCell;
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use crate::handles::{Rim, RimSide, Rims};
+use crate::shape::Spot;
 
 type P2 = [f64; 2];
 
 /// A side that turns less than this from the one before goes on with it.
 const STRAIGHT: f64 = 1e-3;
-/// How often the farthest width is halved.
-const HALVES: usize = 26;
+/// So exactly the farthest width is looked for.
+const NEAR: f64 = 1e-6;
 
 impl Rims {
+    pub fn new(at: Spot, all: Vec<Rim>) -> Rims {
+        // nothing is known yet
+        let stops = Arc::new(Mutex::new([0.0, f64::INFINITY]));
+        Rims {
+            at,
+            all,
+            stops,
+            moves: Arc::default(),
+            told: Arc::default(),
+        }
+    }
+
+    /// Something about these lines and the shape they are of, worked out only the first time: while one is dragged out of the face, it is
+    /// asked for each picture.
+    pub fn once(&self, what: [u64; 3], work: impl FnOnce() -> Option<f64>) -> Option<f64> {
+        const KEPT: usize = 10_000;
+        let known = || self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(told) = known().get(&what) {
+            return *told;
+        }
+        let told = work();
+        let mut all = known();
+        if all.len() >= KEPT {
+            all.clear();
+        }
+        all.insert(what, told);
+        told
+    }
+
     /// Each side moved by what `by` says, above 0 into the face. Where lines would cross, all of them stop before that: the number is the
     /// share of the way they went. Corners are kept, so it is as wide everywhere. None for a hole that is closed then.
-    pub fn moved(&self, by: &dyn Fn(&Rim, &RimSide) -> f64) -> (Vec<Option<Rim>>, f64) {
+    pub fn moved(&self, by: &dyn Fn(&Rim, &RimSide) -> f64) -> (Arc<Vec<Option<Rim>>>, f64) {
         let by: Vec<Vec<f64>> = self
             .all
             .iter()
             .map(|rim| rim.sides.iter().map(|side| by(rim, side)).collect())
             .collect();
+        const KEPT: usize = 4;
+        let known = || self.moves.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, made)) = known().iter().find(|(asked, _)| *asked == by) {
+            return made.clone();
+        }
+        let (lines, share) = self.moves_by(&by);
+        let made = (Arc::new(lines), share);
+        let mut all = known();
+        if all.len() >= KEPT {
+            all.remove(0);
+        }
+        all.push((by, made.clone()));
+        made
+    }
+
+    fn moves_by(&self, by: &[Vec<f64>]) -> (Vec<Option<Rim>>, f64) {
+        let near = OnceCell::new();
         let try_it = |share: f64| -> Option<Vec<Option<Rim>>> {
-            let each = self.all.iter().zip(&by).enumerate();
+            let each = self.all.iter().zip(by).enumerate();
             each.map(|(i, (rim, by))| {
                 let moved = rim.moved(by, share);
                 match &moved {
-                    Some(made) if self.has_room(i, made, by, share) => Some(moved),
+                    Some(made) if self.has_room(i, made, by, share, &near) => Some(moved),
                     None if rim.is_hole && by.iter().all(|by| *by <= 0.0) => Some(None),
                     _ => None,
                 }
@@ -34,22 +86,30 @@ impl Rims {
         if let Some(all) = try_it(1.0) {
             return (all, 1.0);
         }
+        let wide = by.iter().flatten().copied().fold(0.0, f64::max).max(1e-300);
+        // Most often they cross where they did the last time, and that is soon seen. What comes of it must not hang on what was
+        // asked before, so the way there is the same.
+        let known = *self.stops.lock().unwrap_or_else(PoisonError::into_inner);
+        let [fits, crosses] = known.map(|x| x / wide);
+        let holds = crosses < 1.0 && try_it(fits).is_some() && try_it(crosses).is_none();
         let (mut low, mut high) = (0.0, 1.0);
-        for _ in 0..HALVES {
+        while high - low > NEAR * high && high > 1e-9 {
             let half = 0.5 * (low + high);
-            if try_it(half).is_some() {
-                low = half
-            } else {
-                high = half
-            }
+            let goes = match holds {
+                true if half <= fits => true,
+                true if half >= crosses => false,
+                _ => try_it(half).is_some(),
+            };
+            if goes { low = half } else { high = half }
         }
+        *self.stops.lock().unwrap_or_else(PoisonError::into_inner) = [low * wide, high * wide];
         let share = 0.999 * low;
         let all = try_it(share).unwrap_or_else(|| self.all.iter().cloned().map(Some).collect());
         (all, share)
     }
 
     /// Whether what was moved in is still as far from every line as it was moved.
-    fn has_room(&self, which: usize, made: &Rim, by: &[f64], share: f64) -> bool {
+    fn has_room(&self, which: usize, made: &Rim, by: &[f64], share: f64, near: &OnceCell<Near>) -> bool {
         let of = &self.all[which];
         // those that are moved apart from the rest are somebody else's care
         let wide = by.iter().copied().fold(0.0, f64::max);
@@ -72,19 +132,108 @@ impl Rims {
         }
         // one that grows somewhere else may leave the face there
         let grows = by.iter().any(|by| *by < 0.0);
+        let near = near.get_or_init(|| Near::of(&self.all));
         let n = made.points.len();
         (0..n).all(|i| {
             let (a, b) = (made.points[i], made.points[(i + 1) % n]);
-            [0.0, 0.25, 0.5, 0.75].iter().all(|s| {
+            // a round hole can stand in the middle of a side
+            let meets = |(c, r): &(P2, f64)| far(*c, a) >= *r && from_line(*c, a, b) < r + need;
+            if near.circles.iter().any(meets) {
+                return false;
+            }
+            // the bits of a round line are so short that each of its points stands for one
+            let some = if far(a, b) > near.cell {
+                &[0.0, 0.25, 0.5, 0.75][..]
+            } else {
+                &[0.0]
+            };
+            some.iter().all(|s| {
                 let q = [0, 1].map(|k| a[k] + s * (b[k] - a[k]));
-                let inside = grows || self.all.iter().filter(|rim| rim.has(q)).count() % 2 == 1;
-                inside
-                    && self
-                        .all
-                        .iter()
-                        .all(|rim| rim.is_off(q, need, |k| !std::ptr::eq(rim, of) || by[k] == wide))
+                (grows || near.is_in(q)) && near.is_off(q, need, |rim, k| rim != which || by[k] == wide)
             })
         })
+    }
+}
+
+/// All lines around a face, each found from the places near it: a round line has hundreds of bits.
+struct Near {
+    /// Which line of which rim, and its ends.
+    lines: Vec<(usize, usize, P2, P2)>,
+    circles: Vec<(P2, f64)>,
+    low: P2,
+    cell: f64,
+    many: [usize; 2],
+    /// By cell.
+    cells: Vec<Vec<u32>>,
+    /// Those that are as high as each row of cells.
+    rows: Vec<Vec<u32>>,
+}
+
+impl Near {
+    fn of(all: &[Rim]) -> Near {
+        let straight = all.iter().enumerate().filter(|(_, rim)| rim.circle.is_none());
+        let lines = straight.flat_map(|(i, rim)| rim.lines().enumerate().map(move |(k, (a, b))| (i, k, a, b)));
+        let lines: Vec<_> = lines.collect();
+        let most = |of: fn(f64, f64) -> f64, from| {
+            lines.iter().fold([from; 2], |most: P2, (_, _, a, _)| {
+                [of(most[0], a[0]), of(most[1], a[1])]
+            })
+        };
+        let (low, high) = (most(f64::min, f64::MAX), most(f64::max, f64::MIN));
+        let size = [0, 1].map(|k| (high[k] - low[k]).max(0.0));
+        let cell = (size[0].max(size[1]) / (lines.len() as f64).sqrt().ceil().max(1.0)).max(1e-300);
+        let many = size.map(|s| (s / cell) as usize + 1);
+        let mut near = Near {
+            circles: all.iter().filter_map(|rim| rim.circle).collect(),
+            low,
+            cell,
+            many,
+            cells: vec![vec![]; many[0] * many[1]],
+            rows: vec![vec![]; many[1]],
+            lines,
+        };
+        for i in 0..near.lines.len() {
+            let (_, _, a, b) = near.lines[i];
+            let [x, y] = [0, 1].map(|k| near.cells_between(k, a[k].min(b[k]), a[k].max(b[k])));
+            for row in y {
+                near.rows[row].push(i as u32);
+                for column in x.clone() {
+                    near.cells[row * many[0] + column].push(i as u32);
+                }
+            }
+        }
+        near
+    }
+
+    /// The columns or rows of cells between two places.
+    fn cells_between(&self, axis: usize, low: f64, high: f64) -> std::ops::RangeInclusive<usize> {
+        let at = |x: f64| (((x - self.low[axis]) / self.cell).max(0.0) as usize).min(self.many[axis] - 1);
+        at(low)..=at(high)
+    }
+
+    /// Whether a place is in the face, and in none of its holes.
+    fn is_in(&self, p: P2) -> bool {
+        let round = self.circles.iter().filter(|(c, r)| far(*c, p) < *r).count();
+        let crossed = self
+            .cells_between(1, p[1], p[1])
+            .flat_map(|row| &self.rows[row])
+            .filter(|i| {
+                let (_, _, a, b) = self.lines[**i as usize];
+                crosses(p, a, b)
+            });
+        (round + crossed.count()) % 2 == 1
+    }
+
+    /// Whether a place is this far from all lines that count.
+    fn is_off(&self, q: P2, need: f64, counts: impl Fn(usize, usize) -> bool) -> bool {
+        let [x, y] = [0, 1].map(|k| self.cells_between(k, q[k] - need, q[k] + need));
+        self.circles.iter().all(|(c, r)| (far(*c, q) - r).abs() >= need)
+            && y.flat_map(|row| {
+                x.clone()
+                    .flat_map(move |column| &self.cells[row * self.many[0] + column])
+            })
+            .map(|i| self.lines[*i as usize])
+            .all(|(rim, k, a, b)| !counts(rim, k) || from_line(q, a, b) >= need)
     }
 }
 
@@ -99,21 +248,7 @@ impl Rim {
         if let Some((c, r)) = self.circle {
             return far(c, p) < r;
         }
-        let crosses = |(a, b): &(P2, P2)| {
-            (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
-        };
-        self.lines().filter(crosses).count() % 2 == 1
-    }
-
-    /// Whether a place is this far from all those of its sides that count.
-    fn is_off(&self, q: P2, need: f64, counts: impl Fn(usize) -> bool) -> bool {
-        if let Some((c, r)) = self.circle {
-            return (far(c, q) - r).abs() >= need;
-        }
-        self.lines()
-            .enumerate()
-            .filter(|(k, _)| counts(*k))
-            .all(|(_, (a, b))| from_line(q, a, b) >= need)
+        self.lines().filter(|(a, b)| crosses(p, *a, *b)).count() % 2 == 1
     }
 
     /// `by` has the way of each side into the face. None when nothing is left.
@@ -134,16 +269,10 @@ impl Rim {
             true => (self.corner - first).max(0.0),
             false => self.corner,
         };
-        let mut line = Line {
-            at: self.points.clone(),
-            ways: self.lines().map(|(a, b)| way(a, b)).collect(),
-            by: by.iter().map(|by| side * by).collect(),
-            which: (0..by.len()).collect(),
-        };
-        line.go()?;
+        let line = Line::new(self, by.iter().map(|by| side * by).collect()).go()?;
         Some(Rim {
-            sides: line.which.iter().map(|i| self.sides[*i].clone()).collect(),
-            points: line.at,
+            sides: line.iter().map(|(i, _)| self.sides[*i].clone()).collect(),
+            points: line.iter().map(|(_, p)| *p).collect(),
             corner,
             is_hole: self.is_hole,
             circle: None,
@@ -151,51 +280,113 @@ impl Rim {
     }
 }
 
-/// A closed line on its way in. Each side keeps its direction.
+/// A closed line on its way in. Each side keeps its direction, and its corners go straight until a side beside them is gone.
 struct Line {
+    /// Where each corner was when it last turned, when that was, and how it goes since.
     at: Vec<P2>,
+    since: Vec<f64>,
+    speeds: Vec<P2>,
     ways: Vec<P2>,
     by: Vec<f64>,
-    which: Vec<usize>,
+    /// Those that are left beside each.
+    before: Vec<usize>,
+    after: Vec<usize>,
+    /// Goes up with each change of the side that begins there.
+    turns: Vec<u32>,
+    left: usize,
+}
+
+/// A side gets as short as nothing. Of several the soonest counts most, then the first.
+#[derive(PartialEq)]
+struct Gone {
+    when: f64,
+    side: usize,
+    turns: u32,
+}
+
+impl Eq for Gone {}
+
+impl PartialOrd for Gone {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Gone {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.when.total_cmp(&self.when).then(other.side.cmp(&self.side))
+    }
 }
 
 impl Line {
-    /// All the way. A side that gets as short as nothing is left out from there on. None when the whole line does.
-    fn go(&mut self) -> Option<()> {
-        let mut left = 1.0;
-        loop {
-            let n = self.at.len();
-            if n < 3 {
+    fn new(rim: &Rim, by: Vec<f64>) -> Line {
+        let n = by.len();
+        Line {
+            at: rim.points.clone(),
+            since: vec![0.0; n],
+            speeds: vec![[0.0; 2]; n],
+            ways: rim.lines().map(|(a, b)| way(a, b)).collect(),
+            by,
+            before: (0..n).map(|i| (i + n - 1) % n).collect(),
+            after: (0..n).map(|i| (i + 1) % n).collect(),
+            turns: vec![0; n],
+            left: n,
+        }
+    }
+
+    /// All the way: its corners, each with the side that begins there. A side that gets as short as nothing is left out from there on.
+    /// None when the whole line does.
+    fn go(mut self) -> Option<Vec<(usize, P2)>> {
+        for i in 0..self.at.len() {
+            self.speeds[i] = self.speed(i)?;
+        }
+        let mut soon: BinaryHeap<Gone> = (0..self.at.len()).filter_map(|i| self.ends(i, 0.0)).collect();
+        while let Some(Gone { when, side, turns }) = soon.pop() {
+            if turns != self.turns[side] {
+                continue;
+            }
+            self.left -= 1;
+            if self.left < 3 {
                 return None;
             }
-            let speeds: Vec<P2> = (0..n).map(|i| self.speed(i)).collect::<Option<_>>()?;
-            let ends = (0..n).filter_map(|i| {
-                let k = (i + 1) % n;
-                let on = |v: [P2; 2]| (0..2).map(|j| (v[1][j] - v[0][j]) * self.ways[i][j]).sum::<f64>();
-                let grows = on([speeds[i], speeds[k]]);
-                (grows < 0.0).then(|| ((on([self.at[i], self.at[k]]) / -grows).max(0.0), i))
-            });
-            let next = ends.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(at, _)| *at < left);
-            let go = next.map_or(left, |(at, _)| at);
-            for (p, v) in self.at.iter_mut().zip(&speeds) {
-                *p = [0, 1].map(|k| p[k] + go * v[k]);
-            }
-            let Some((_, gone)) = next else { return Some(()) };
-            left -= go;
             // the next side begins where this one did
-            let k = (gone + 1) % n;
-            self.at[k] = self.at[gone];
-            self.at.remove(gone);
-            self.ways.remove(gone);
-            self.by.remove(gone);
-            self.which.remove(gone);
+            let (before, after) = (self.before[side], self.after[side]);
+            (self.at[after], self.since[after]) = (self.place(side, when), when);
+            (self.after[before], self.before[after]) = (after, before);
+            self.turns[side] += 1;
+            self.speeds[after] = self.speed(after)?;
+            for side in [before, after] {
+                self.turns[side] += 1;
+                soon.extend(self.ends(side, when));
+            }
         }
+        let first =
+            (0..self.at.len()).find(|i| self.after[self.before[*i]] == *i && self.before[self.after[*i]] == *i)?;
+        let all = std::iter::successors(Some(first), |i| Some(self.after[*i]).filter(|i| *i != first));
+        Some(all.map(|i| (i, self.place(i, 1.0))).collect())
+    }
+
+    fn place(&self, i: usize, when: f64) -> P2 {
+        [0, 1].map(|k| self.at[i][k] + (when - self.since[i]) * self.speeds[i][k])
+    }
+
+    /// When a side will be gone, if that is before the end of the way.
+    fn ends(&self, i: usize, now: f64) -> Option<Gone> {
+        let k = self.after[i];
+        let on = |a: P2, b: P2| (0..2).map(|j| (b[j] - a[j]) * self.ways[i][j]).sum::<f64>();
+        let grows = on(self.speeds[i], self.speeds[k]);
+        let long = on(self.place(i, now), self.place(k, now));
+        let when = now + (long / -grows).max(0.0);
+        (grows < 0.0 && when < 1.0).then(|| Gone {
+            when,
+            side: i,
+            turns: self.turns[i],
+        })
     }
 
     /// How a corner goes, so that both its sides go as far as they should. None between two that come towards each other.
     fn speed(&self, i: usize) -> Option<P2> {
-        let n = self.at.len();
-        let before = (i + n - 1) % n;
+        let before = self.before[i];
         let [a, b] = [before, i].map(|i| [-self.ways[i][1], self.ways[i][0]]);
         let (x, y) = (self.by[before], self.by[i]);
         let (turn, along) = (a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
@@ -204,6 +395,11 @@ impl Line {
         }
         Some([(x * b[1] - y * a[1]) / turn, (y * a[0] - x * b[0]) / turn])
     }
+}
+
+/// Whether a line goes by on the right of a place, at its height.
+fn crosses(p: P2, a: P2, b: P2) -> bool {
+    (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
 }
 
 fn way(a: P2, b: P2) -> P2 {

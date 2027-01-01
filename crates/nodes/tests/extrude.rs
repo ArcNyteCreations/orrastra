@@ -171,6 +171,32 @@ fn what_is_in_the_face_stays() {
 }
 
 #[test]
+fn a_pipe_stays_open_and_a_pin_in_a_hole_stays() {
+    let bore = (
+        "bore",
+        "cut",
+        r#"{"shape": "circle", "size": [0.04, 0.04], "depth": 0.03, "center": [0.1, -0.05, 0.06]}"#,
+    );
+    let pipe = made(
+        &[BLOCK, bore],
+        &[("plate", "+z", [0.0, 0.05, 0.04])],
+        r#"{"distance": 0.01}"#,
+    );
+    meets(&pipe, [0.1, -0.05, 1.0], DOWN, &[0.97, 1.04]);
+    meets(&pipe, [0.075, -0.05, 1.0], DOWN, &[0.94, 1.04]);
+    meets(&pipe, [0.0, 0.05, 1.0], DOWN, &[0.95, 1.04]);
+    let pin = (
+        "pin",
+        "cut",
+        r#"{"mode": "add", "shape": "circle", "size": [0.02, 0.02], "depth": 0.025, "center": [-0.1, 0, 0.01]}"#,
+    );
+    let pinned = made(&[HOLE, pin], &[TOP], r#"{"distance": -0.01}"#);
+    meets(&pinned, [-0.1, 0.0, 1.0], DOWN, &[0.965, 1.04]);
+    meets(&pinned, [-0.08, 0.0, 1.0], DOWN, &[0.99, 1.04]);
+    meets(&pinned, [0.0, 0.0, 1.0], DOWN, &[0.97, 1.04]);
+}
+
+#[test]
 fn faces_side_by_side_go_together_or_each_on_its_own() {
     let side = ("plate", "+x", [0.2, 0.0, 0.0]);
     let both = made(&[], &[TOP, side], r#"{"distance": 0.05}"#);
@@ -346,5 +372,36 @@ fn what_stands_beside_it_stays() {
             }
         }
         assert!(looked > 2000, "{looked}");
+    }
+}
+
+#[test]
+fn round_cuts_over_the_border_stay_round() {
+    let centers = [[0.2, 0.05], [0.2, -0.06], [-0.2, 0.0], [0.05, 0.13], [-0.08, -0.13]];
+    let texts = centers.map(|[x, y]| {
+        format!(r#"{{"shape": "circle", "size": [0.06, 0.06], "depth": 0.02, "center": [{x}, {y}, 0.04]}}"#)
+    });
+    let names = ["a", "b", "c", "d", "e"];
+    let steps: Vec<_> = names
+        .iter()
+        .zip(&texts)
+        .map(|(name, text)| (*name, "cut", &**text))
+        .collect();
+    let face = ("plate", "+z", [0.0, 0.0, 0.04]);
+    let out = Gauge::new(&made(&steps, &[face], r#"{"distance": 0.03}"#));
+    let pocket = Gauge::new(&made(&steps, &[face], r#"{"distance": -0.015, "inset": 0.01}"#));
+    let (mut out, mut pocket) = (out.probe(), pocket.probe());
+    let mut dice = Dice(7);
+    for _ in 0..4000 {
+        let [x, y]: [f64; 2] = [dice.roll(-0.2, 0.2), dice.roll(-0.13, 0.13)];
+        // how far it is to the outline of the face
+        let sides = (0.2f64 - x.abs()).min(0.13 - y.abs());
+        let round = centers.iter().map(|c| (x - c[0]).hypot(y - c[1]) - 0.03);
+        let far = round.fold(sides, f64::min);
+        for (probe, z, goes, rim) in [(&mut out, 0.06, true, 0.0), (&mut pocket, 0.03, false, 0.01)] {
+            if (far - rim).abs() > 2e-5 && (goes || far > 2e-5) {
+                assert_eq!(probe.value([x, y, z]) < 0.0, (far > rim) == goes, "{far} at {x} {y}");
+            }
+        }
     }
 }

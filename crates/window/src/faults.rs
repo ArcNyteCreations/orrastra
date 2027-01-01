@@ -6,7 +6,7 @@ use std::sync::Arc;
 use orrastra_core::{Camera, Fault, FaultKind, PickParts, Report, command};
 use orrastra_scene::{V3, Value, minus};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Face, Id, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Face, Id, Rect, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
 
 use crate::Inside;
@@ -157,7 +157,7 @@ impl Inside {
         }
         let waits = is_new || !asked;
         // not at each step of a drag
-        let asks = again || waits && !ui.held(Button::Left);
+        let asks = again || waits && !self.hand_works(ui);
         if limits != known {
             self.faults.limits = Some((limits, asks || !waits));
         }

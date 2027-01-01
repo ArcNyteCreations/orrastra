@@ -7,7 +7,7 @@ use crate::draw::{Rect, rect};
 use crate::reckon::{dusted, plain, roll, trimmed};
 use crate::theme as t;
 use crate::ui::{Button, Cursor, Event, Id, Ui};
-use crate::{Entry, Face, TextField, Typed, Unit, reckon, reckon_all};
+use crate::{Color, Entry, Face, TextField, Typed, Unit, reckon, reckon_all};
 
 /// What a number may be, and how it is shown. All in the unit it is kept in.
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +26,8 @@ pub struct Numeric<'a> {
     pub mixed: bool,
     /// Why it can't be changed.
     pub off: Option<&'a str>,
+    /// The color of its edge when something else has a say in it.
+    pub edge: Option<Color>,
     /// What is typed after a = may be kept, and give the number at every moment.
     pub says: Option<Says<'a>>,
     /// Its name on screen can be dragged like the number itself. With it go the others of `along`.
@@ -855,6 +857,7 @@ impl Ui {
             () if goes || waits => t::AMBER,
             () if how.says.is_some_and(|s| s.wrong.is_some()) => t::ERROR,
             () if how.is_driven() => t::DRIVEN,
+            () if how.edge.is_some() => how.edge.unwrap_or(t::EDGE),
             () if (hover || focus) && how.off.is_none() => t::BUTTON_EDGE,
             () => t::EDGE,
         };
