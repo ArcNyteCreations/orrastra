@@ -23,6 +23,8 @@ scenes, made by a script.
 | `answers/tables/*.jsonl` | Expressions, Point Code, key curves and random numbers, one case a line |
 | `answers/cameras.jsonl` | The ten `camera_*` node types with other settings and wires, the paths of shakes and rigs, which pixel a point lands on for each lens, and what the camera commands made, one case a line |
 | `cameras.py` | Wrote it, run by the old app's own Python |
+| `answers/paint.jsonl` | The masks, rules, textures and layers of paint with other settings, at 24 places of a surface, one case a line |
+| `paint.py` | Wrote it, run by the old app's own Python |
 | `answers/commands.jsonl` | All 749 commands with their inputs |
 | `coming.tsv` | Every old node type and command: which stage of the plan brings it, or `dropped`, and its group. Change a line when the plan changes; a test fails when one is missing |
 | `answers/pictures/NAME.png` | The final render of a scene at frame 0: 320 x 180, 256 samples a pixel, seed 0, not denoised |
@@ -81,6 +83,19 @@ switched on, also in renders) and `outputs` (Effect Output nodes, always drawn).
 - In `places`, `c14` takes only the turn of a parent that is purely mirrored. Which axis the old app picks there hangs on rounding: don't compare it.
 - `record` false: the scene has no object record for it, but it is drawn. `props`: its settings as saved. In `places` the names of
   the objects say what each one is; the `stored_only` boxes have deltas, locks and rotation modes, which the old app kept but never used.
+
+## Paint
+
+The first line of `answers/paint.jsonl` has the places, which way the surface faces there, what the old app measures of it, and `under`: the look below the paint. Its
+normal is the way the surface faces, its tangent the first of the old app's frame, square to that and to z (to x where it faces z).
+
+- A case has `nodes`, `wires` and what is `read`. A mask is one number a place. A texture has what it gives to each of four channels. Layers have only the channels
+  they changed.
+- **Not the same on purpose:** how bright a color is goes by Rec.709, as our colors do, not by ACEScg (`paint.py` was run so). A fill that sets Specular
+  doesn't set Metallic too, which was there for records older than nodes. Light below 0 is 0 in both, though the old reference let it through.
+- **More than there:** a folder that is blended as one layer, all of Blender's blend modes, an opacity for each channel.
+- **Not in it:** `tex_image` (its test has numbers worked out by hand), Blur, Sharpen and Warp of a layer, which look at what lies beside a place, and the types that take whole records or
+  names of faces.
 
 ## Cameras: where ours is another
 

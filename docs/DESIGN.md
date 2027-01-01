@@ -790,6 +790,20 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **In a file** a stroke is a map: `made` (the version of the code that makes its dabs, which it keeps; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
 - `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
 
+## Paint
+
+`crates/nodes/src/paint`. The nodes are there; that an object carries paint, and strokes as a layer, come next (docs/STAGE4.md, piece 20).
+
+- **A layer is a node, and a stack is a row of them.** A layer paints some channels (color, roughness, metal and so on) and leaves the others. What a stack does is asked with the look below it, `Layers::over`, and is that look's formulas with more around them. So nothing is baked: a layer far below can be changed at any time, and no layer loses what is under it.
+- **A mask is one number, 0 to 1,** which each mask node puts together with the one before it. Rules such as edge wear are masks made of what was measured of the surface and of chance.
+- **A texture knows what it is for** (`nodes::Texture`): marks of a tool are a height for roughness, a bend for the normal, a direction for the brushing. A picture is a color for the color and plain numbers for the rest. As a mask it counts by how bright it is.
+- **Everything is measured on the ground** (`paint/ground.rs`): the object's own axes with real lengths. Paint moves and turns with its object, and 2 cm stay 2 cm when that is made larger or when a layer is copied to an object of another size.
+- **Folders:** *Pass Through* lays its layers on what is below and shows the outcome in part. Any other blend puts the folder together by itself first and blends it as one layer, by the W3C's *Compositing and Blending*, so holes in it stay holes.
+- **Blend modes** are those of the Mix node, one code for both, and Detail, which adds what is above the middle and takes away what is below. Ways along the surface have no sign, so they are turned to the nearer side first.
+- **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is read as the attributes `sh_curvature`, `sh_cavity`, `sh_open` and `sh_thick`. Nothing measures them yet; without them a surface counts as flat, open and thick, and rules that need them show nothing.
+- **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. The picture engine doesn't have it yet, and says so.
+- Blur and Sharpen need the paint around a place, which formulas can't read. They say so.
+
 ## Measuring the window
 
 Three clocks, because a window whose thread always answers can still stand still:

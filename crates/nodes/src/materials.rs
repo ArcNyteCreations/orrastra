@@ -324,19 +324,19 @@ pub(crate) const CODES: &[NodeCode] = &[
     }),
 ];
 
-fn number(name: &str, usual: f32) -> Formula {
+pub(crate) fn number(name: &str, usual: f32) -> Formula {
     Formula::attribute(name, ValueKind::Number, [usual; 3])
 }
 
-fn attribute(name: &str, usual: [f32; 3]) -> Formula {
+pub(crate) fn attribute(name: &str, usual: [f32; 3]) -> Formula {
     Formula::attribute(name, ValueKind::Vector, usual)
 }
 
-fn vector(of: [Formula; 3]) -> Formula {
+pub(crate) fn vector(of: [Formula; 3]) -> Formula {
     Formula::join(of).named(ValueKind::Vector)
 }
 
-fn normal() -> Formula {
+pub(crate) fn normal() -> Formula {
     attribute("N", [0.0, 0.0, 1.0])
 }
 
@@ -346,7 +346,7 @@ fn view() -> Formula {
 }
 
 /// The place in the object's own space.
-fn own() -> Formula {
+pub(crate) fn own() -> Formula {
     Formula::attribute_or("obj_own", &Formula::place())
 }
 
@@ -391,14 +391,14 @@ fn reflected(cos: &Formula, ior: &Formula) -> Formula {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Space {
+pub(crate) enum Space {
     World,
     Object,
     Camera,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Of {
+pub(crate) enum Of {
     Place,
     Way,
     Normal,
@@ -415,7 +415,7 @@ fn to_object() -> [Formula; 3] {
     rows(["obj_x", "obj_y", "obj_z"], AXES)
 }
 
-fn from_object() -> [Formula; 3] {
+pub(crate) fn from_object() -> [Formula; 3] {
     rows(["obj_back_x", "obj_back_y", "obj_back_z"], AXES)
 }
 
@@ -434,7 +434,7 @@ fn by_columns(rows: &[Formula; 3], v: &Formula) -> Formula {
 }
 
 /// From the world to a space.
-fn into(v: &Formula, of: Of, to: Space) -> Formula {
+pub(crate) fn into(v: &Formula, of: Of, to: Space) -> Formula {
     match (to, of) {
         (Space::World, _) => v.clone(),
         (Space::Object, Of::Normal) => by_columns(&from_object(), v).unit(),
@@ -451,7 +451,7 @@ fn eye() -> Formula {
 }
 
 /// From a space to the world.
-fn out_of(v: &Formula, of: Of, from: Space) -> Formula {
+pub(crate) fn out_of(v: &Formula, of: Of, from: Space) -> Formula {
     match (from, of) {
         (Space::World, _) => v.clone(),
         (Space::Object, Of::Normal) => by_columns(&to_object(), v).unit(),

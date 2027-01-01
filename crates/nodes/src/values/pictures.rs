@@ -18,7 +18,7 @@ pub(super) const CODES: &[NodeCode] = &[
 ];
 
 /// A type that reads a file.
-pub(super) const fn file(of: &'static str, reads: &'static [Reads], work: super::Work) -> NodeCode {
+pub(crate) const fn file(of: &'static str, reads: &'static [Reads], work: super::Work) -> NodeCode {
     NodeCode {
         sort: Sort::Rows,
         ..super::quick_reads(of, reads, work)
@@ -35,7 +35,7 @@ pub(super) fn chosen(call: &Call, id: &str) -> Result<Option<PathBuf>> {
 }
 
 /// Where the typed file is. None while no name is given.
-fn typed(call: &Call, id: &str) -> Result<Option<PathBuf>> {
+pub(crate) fn typed(call: &Call, id: &str) -> Result<Option<PathBuf>> {
     match call.word(id).trim() {
         "" => Ok(None),
         _ => call.file(id).map(Some),
@@ -47,7 +47,7 @@ const MOST_DOTS: u64 = 8192 * 8192;
 const MOST_PROFILE: u64 = 16 << 20;
 
 /// `screen`: its colors are as a screen gets them.
-fn read(bench: &Bench, path: &Path, screen: bool) -> Result<Picture> {
+pub(crate) fn read(bench: &Bench, path: &Path, screen: bool) -> Result<Picture> {
     let said = path.display();
     let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     if ending == "hdr" {
@@ -80,7 +80,7 @@ fn read(bench: &Bench, path: &Path, screen: bool) -> Result<Picture> {
         Dots::Reals(numbers(&made, screen))
     } else {
         Dots::Bytes {
-            all: made.into_rgba8().pixels().map(|dot| dot.0).collect(),
+            all: made.into_rgba8().pixels().map(|dot| dot.0).collect::<Vec<_>>().into(),
             screen,
         }
     };

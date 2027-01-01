@@ -206,7 +206,12 @@ fn nodes_answer_as_the_old_app() {
     ];
     seen.extend(others.map(String::from));
     here.iter()
-        .filter(|of| !of.starts_with("camera_")) // cameras.rs beside this looks at them
+        // cameras.rs and paint.rs beside this look at them
+        .filter(|of| {
+            !["camera_", "mask_", "paint_", "tex_"]
+                .iter()
+                .any(|start| of.starts_with(start))
+        })
         .for_each(|of| assert!(seen.contains(*of), "no case for {of}"));
 }
 
@@ -294,6 +299,10 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         }
         Some("attribute_transfer") if ends("mat.matrix", "it.index") => {
             return Ok(Some("a wire that can't be used, where it isn't used"));
+        }
+        // the old box is that of the bricks it kept paint in
+        Some("field_paint") if wires.contains("it.layers") && text(case, "name") != Some("muted") => {
+            return Ok(Some("a shape with paint on it"));
         }
         _ => {}
     }
