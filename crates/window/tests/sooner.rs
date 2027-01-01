@@ -3,6 +3,7 @@
 
 mod stage;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use orrastra_core::Ask;
@@ -50,6 +51,12 @@ fn hole(camera: &mut Camera, picture: &Picture, s: &Stage) -> Vec<u8> {
     rows.flat_map(|row| all[row].to_vec()).collect()
 }
 
+/// For a test that looks at whole pictures. Without a card the processor draws them, and two at once leave nothing for the hand of the other.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Moves the hand until the view is ahead of the scene and has the newest move in it.
 fn ahead(s: &mut Stage, from: [f32; 2], to: f32) -> Picture {
     let began = Instant::now();
@@ -73,12 +80,13 @@ fn ahead(s: &mut Stage, from: [f32; 2], to: f32) -> Picture {
             }
             std::thread::sleep(Duration::from_millis(3));
         }
-        assert!(began.elapsed().as_secs() < 10, "the view never was ahead");
+        assert!(began.elapsed().as_secs() < 30, "the view never was ahead");
     }
 }
 
 #[test]
 fn a_dragged_number_is_seen_sooner_and_as_it_will_be() {
+    let _alone = alone();
     let mut s = plate();
     let mut camera = Camera::new(&s);
     let first = s.step(vec![]);
@@ -397,6 +405,7 @@ fn a_step_that_becomes_another_goes_sooner_too() {
 /// Tilting makes a step that the `Viewer` draws as a mesh. While the hand went on that never came, so nothing new was seen for seconds.
 #[test]
 fn a_face_tilts_with_the_hand() {
+    let _alone = alone();
     let mut s = Stage::new();
     let mut camera = Camera::new(&s);
     let desk = s.window.desk().clone();
