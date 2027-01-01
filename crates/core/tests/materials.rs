@@ -409,6 +409,47 @@ fn layers_are_moved_and_copied() {
     );
 }
 
+/// Two objects share a layer, and each has one of its own over it. A layer that is moved on one never leaves the other bare, and both ways
+/// to the same order end the same.
+#[test]
+fn a_shared_layer_is_moved_and_stays() {
+    for (own, first) in [(false, true), (false, false), (true, true), (true, false)] {
+        let bench = Bench::new();
+        let add = |on: &[&str], name: &str| {
+            bench.run("select_nodes", [("nodes", names(&[]))]);
+            bench.run("add_paint_layer", [("objects", names(on))]);
+            bench.run("rename_nodes", [("label", name.into())]);
+            bench.0.now().nodes.last().cloned().unwrap()
+        };
+        let ground = add(&["a", "b"], "Ground");
+        let rust = add(&["a"], "Rust");
+        if own {
+            add(&["b"], "Dust");
+        }
+        let (moved, place, at) = if first {
+            (&ground, "over", &rust)
+        } else {
+            (&rust, "under", &ground)
+        };
+        bench.run(
+            "move_layers",
+            [
+                ("nodes", names(&[moved])),
+                ("where", place.into()),
+                ("at", Value::Text(at.clone())),
+            ],
+        );
+        let scene = bench.0.now().scene.clone();
+        let told = ["a", "b"].map(|object| {
+            let top = scene.objects().get(object).unwrap().paint().unwrap();
+            let all = scene.steps(top, usize::MAX);
+            all.iter().map(|id| scene.title(id)).collect::<Vec<_>>().join(" ")
+        });
+        let b = if own { "Dust Ground Rust" } else { "Ground Rust" };
+        assert_eq!(told, ["Ground Rust", b], "{place}");
+    }
+}
+
 /// Layers that go into an asset stay on the objects that wear them: with the shape of one in it, alone, opened again and put back.
 #[test]
 fn an_asset_gives_paint() {

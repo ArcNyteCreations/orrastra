@@ -328,16 +328,82 @@ pub fn layers_stay(scene: &Scene, all: &[Name], at: &Name, place: &str) -> Optio
     way(scene, all, at, place).err().map(|e| e.to_string())
 }
 
+/// Who has a layer or a mask: an object that wears it, or the one over it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Has {
+    Object(Name),
+    Wire(Name, Name),
+}
+
+/// Whose paint a node is in: the objects, and what nothing else has.
+fn owners(scene: &Scene, id: &Name) -> HashSet<Name> {
+    let (mut next, mut seen, mut all) = (vec![id.clone()], HashSet::new(), HashSet::new());
+    while let Some(id) = next.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        all.extend(scene.painted_by(&id).cloned());
+        let before = next.len();
+        next.extend(scene.wires_out(&id).map(|w| w.to.clone()));
+        if next.len() == before {
+            all.insert(id);
+        }
+    }
+    all
+}
+
+/// Who has these beside the paint they move in, with the layer each has.
+fn others(scene: &Scene, all: &[Name], at: &Name) -> Vec<(Has, Name)> {
+    let here = owners(scene, at);
+    let mut found = vec![];
+    for id in all {
+        let here_too = !owners(scene, id).is_disjoint(&here);
+        let worn = scene.painted_by(id).filter(|object| !here.contains(*object));
+        found.extend(worn.map(|object| (Has::Object(object.clone()), id.clone())));
+        let above = scene.wires_out(id).filter(|w| here_too && !all.contains(&w.to));
+        let above = above.filter(|w| owners(scene, &w.to).is_disjoint(&here));
+        found.extend(above.map(|w| (Has::Wire(w.to.clone(), w.into.clone()), id.clone())));
+    }
+    found
+}
+
+/// A layer that moved stays with the others that had it, unless they would lose something of theirs by that.
+fn leave(edit: &mut Edit, has: Has, id: &Name) -> Result<()> {
+    let scene = edit.state.scene.clone();
+    let now = match &has {
+        Has::Object(object) => edit.object(object)?.paint().cloned(),
+        Has::Wire(to, input) => into(&scene, to, input).map(|w| w.from),
+    };
+    if now.is_some_and(|now| !scene.steps(id, usize::MAX).contains(&now)) {
+        return Ok(());
+    }
+    match has {
+        Has::Object(object) => edit.paint_with(&[object], Some(id)),
+        Has::Wire(to, input) => {
+            let out = linked(&scene, id)?.out;
+            edit.wires_into(&to, |all| {
+                all.retain(|w| w.into != input);
+                all.push(Wire::new(id, &out, &to, &input));
+            });
+            Ok(())
+        }
+    }
+}
+
 fn go(edit: &mut Edit, args: &Args) -> Result<()> {
     let all = meant(edit, args)?;
     let at = Name::from(args.text("at"));
     let way = way(&edit.state.scene, &all, &at, args.text("where"))?;
+    let others = others(&edit.state.scene, &all, &at);
     for id in &all {
         lift(edit, id)?;
     }
     match way {
         Goes::Over => lay_over(edit, &all, &at)?,
         Goes::Into(input) => lay_into(edit, &all, &at, &input)?,
+    }
+    for (has, id) in others {
+        leave(edit, has, &id)?;
     }
     beside(edit, &all, &at)
 }
@@ -468,6 +534,20 @@ pub(super) fn put_new(edit: &mut Edit, new: &Name, top: Option<&Name>, on: &[Nam
     let picked = edit.state.nodes.last().and_then(|id| layer_of(&scene, id));
     let picked = picked.filter(|id| id != top && scene.steps(top, usize::MAX).contains(id));
     if let Some(at) = picked {
+        let more = owners(&scene, &at);
+        let mut more = more
+            .iter()
+            .filter(|id| scene.objects().get(id).is_some() && !on.contains(id));
+        if let Some(one) = more.next() {
+            let more = more.count();
+            let more = if more == 0 {
+                String::new()
+            } else {
+                format!(" and {more} more")
+            };
+            let (title, one) = (scene.title(&at), edit.label(one));
+            edit.say_done(format!("{title} is shared, so this goes on {one}{more} too"));
+        }
         return lay_over(edit, std::slice::from_ref(new), &at);
     }
     let out = linked(&scene, top)?.out;
