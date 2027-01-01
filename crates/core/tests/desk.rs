@@ -2556,7 +2556,8 @@ fn what_steps_used_is_picked_again() {
     desk.run("select", [("objects", "Cube.002".into())]);
     desk.run("move", by());
     desk.run("select_none", []);
-    let steps = desk.now().version;
+    // what is waited for below was so before too
+    let steps = until(&desk, |s| s.picked.is_empty()).version;
     desk.run("select_used", []);
     until(&desk, |s| *s.picked == [id(s, "Cube.002")]);
     desk.run("select_used", []);
