@@ -17,6 +17,7 @@ mod events;
 mod family;
 mod finals;
 mod folders;
+mod follow;
 mod graph;
 mod home;
 mod journal;

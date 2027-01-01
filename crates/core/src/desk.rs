@@ -1743,8 +1743,11 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
     let Run::Change(run) = command.run else {
         bail!("{} changes nothing in the scene", command.name)
     };
+    let scene = &edit.state.scene;
+    let before = scene.followers().next().is_some().then(|| scene.clone());
     run(edit, args)?;
     crate::rulers::leave(edit);
+    crate::follow::keep_up(edit, before.as_ref());
     edit.failed.take().map_or(Ok(()), |why| Err(anyhow!(why)))
 }
 

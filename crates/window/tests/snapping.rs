@@ -733,10 +733,14 @@ fn a_face_is_laid_on_another_by_two_clicks() {
             assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.look().aim);
         }
     };
+    // with nothing picked the first click says what moves, and the tools take that too
+    s.window.desk().run("select_none", []);
     s.window.look().aim = Some(Aim::Side);
     click(&mut s, [0.0, 0.0, 2.2], Some(Aim::Side));
     let [small, plate] = ["Cube.001", "Cube"].map(|label| top(&s, label));
     click(&mut s, small[0], Some(Aim::OtherSide));
+    let id = s.now().scene.called("Cube.001").next().unwrap().clone();
+    s.until(|n| n.picked.len() == 1 && n.picked.contains(&id));
 
     // onto what hangs on it nothing is laid
     let desk = s.window.desk().clone();
@@ -781,6 +785,67 @@ fn a_face_is_laid_on_another_by_two_clicks() {
     s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "lay_on"));
     let now = top(&s, "Cube.001");
     assert!(far(now[0], plate[0]) < 1e-9, "{now:?} is not at {plate:?}");
+}
+
+/// One click on a face: what is picked goes along with it when the shape is changed, and undo takes that back. The origin does so
+/// when the strip is told to.
+#[test]
+fn what_is_picked_follows_the_face_that_is_clicked() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let middle = |s: &Stage| -> V3 {
+        let [a, b] = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]].map(|c| corner(s, "Cube", c));
+        std::array::from_fn(|i| 0.5 * (a[i] + b[i]))
+    };
+    let taller = |s: &mut Stage, tall: f64| {
+        let now = s.now();
+        let id = now.scene.called("Cube").next().unwrap();
+        let node = now.scene.objects().get(id).unwrap().node().unwrap().clone();
+        let how = [
+            ("node", Value::Text(node)),
+            ("param", "size".into()),
+            ("value", [1.0, 1.0, tall].into()),
+        ];
+        does(s, "set_node_param", how);
+    };
+    let (top, was) = (middle(&s), frame(&s.now().scene, "Cube.001"));
+    s.window.look().aim = Some(Aim::Follow);
+    let on = over(&mut s, top);
+    photo(&mut s, &mut camera, "follow-click");
+    s.click(on);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "follow_part"));
+    assert!(s.window.look().aim.is_none());
+    assert!(frame(&s.now().scene, "Cube.001").same(&was, 1.0));
+    photo(&mut s, &mut camera, "follow-done");
+    taller(&mut s, 2.0);
+    let went = minus(middle(&s), top);
+    let now = minus(frame(&s.now().scene, "Cube.001").at, was.at);
+    assert!(
+        far(went, [0.0; 3]) > 0.1 && far(now, went) < 1e-9,
+        "{now:?}, not {went:?}"
+    );
+    does(&mut s, "undo", []);
+    assert!(frame(&s.now().scene, "Cube.001").same(&was, 1.0));
+
+    // the origin of the cube itself, by the strip
+    s.window
+        .desk()
+        .run("select", [("objects", "Cube".into()), ("how", "new".into())]);
+    s.until(|n| n.picked.len() == 1);
+    s.window.look().aim = Some(Aim::Origin);
+    let on = over(&mut s, top);
+    s.click(on);
+    s.until(|n| far(frame(&n.scene, "Cube").at, top) < 1e-9);
+    photo(&mut s, &mut camera, "follow-origin");
+    hand(&mut s, "Follow"); // its tick box
+    s.until(|n| n.scene.followers().count() == 2);
+    taller(&mut s, 3.0);
+    // 2 m more on both sides of its middle, at a scale of 0.4
+    let now = frame(&s.now().scene, "Cube");
+    let up = now.way([0.0, 0.0, 1.0]);
+    let to = std::array::from_fn(|i| top[i] + up[i]);
+    assert!(far(now.at, to) < 1e-9, "{:?} is not {to:?}", now.at);
 }
 
 /// What is added by a click stands on the face under the pointer, also when the button stays down for a while.
@@ -1016,6 +1081,12 @@ fn turned_things_stand_in_line_and_spread_out() {
     }
     assert!(s.says("Along which axis"));
     assert_eq!(s.now().version, version);
+    // a choice shows before the mouse moves
+    let low = s.find("LOW").expect("the sides").1;
+    s.go(low.middle());
+    s.press();
+    s.step(vec![Event::Release(Button::Left)]);
+    assert_eq!(s.window.ui_of(0).asks.again, Some(0.0));
     let z = s.find("Z").expect("it asks again").1;
     s.click(z.middle());
     s.key("Return");
