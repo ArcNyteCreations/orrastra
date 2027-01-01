@@ -42,6 +42,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     masks::GRADIENT,
     masks::HEIGHT,
     masks::NOISE,
+    masks::PAINTED,
     masks::REGION,
     masks::TEXTURE,
     masks::THICKNESS,

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail, ensure};
 
+use crate::coat::Coat;
 use crate::evaluator::Evaluator;
 use crate::look::Look;
 use crate::row_math::RowMath;
@@ -539,19 +540,49 @@ impl Formula {
 
     /// The same, where what is put in may hang on how many numbers are asked for.
     pub fn filled_by(all: &[Formula], given: impl Fn(&Arc<str>, usize) -> Option<Formula>) -> Vec<Formula> {
+        Formula::remade(all, |f, _| match &f.term.step {
+            Step::Attribute(name, _) => given(name, f.size()),
+            _ => None,
+        })
+    }
+
+    /// The coats in them that stand for something still to be laid.
+    pub fn awaited(all: &[Formula]) -> Vec<Arc<Coat>> {
+        let mut found: Vec<Arc<Coat>> = vec![];
+        for f in steps(all) {
+            if let Step::Row(RowMath::Coat(coat, _), _) = &f.term.step
+                && coat.held().awaits().is_some()
+                && !found.iter().any(|one| Arc::ptr_eq(one, coat.held()))
+            {
+                found.push(coat.held().clone());
+            }
+        }
+        found
+    }
+
+    /// These with what was laid in the place of each awaited coat.
+    pub fn laid(all: &[Formula], laid: &[(Arc<Coat>, Arc<Coat>)]) -> Vec<Formula> {
+        Formula::remade(all, |f, from| {
+            let Step::Row(RowMath::Coat(coat, channel), _) = &f.term.step else {
+                return None;
+            };
+            let (_, now) = laid.iter().find(|(before, _)| Arc::ptr_eq(before, coat.held()))?;
+            let step = Step::Row(RowMath::coat(now.clone(), *channel), from.to_vec());
+            Some(Formula::new(step, f.size(), f.kind))
+        })
+    }
+
+    /// These with others in place of some steps. `other` is given each one and what it reads now.
+    fn remade(all: &[Formula], other: impl Fn(&Formula, &[Formula]) -> Option<Formula>) -> Vec<Formula> {
         let mut new: HashMap<*const Term, Formula> = HashMap::new();
         let mut looks = HashMap::new();
         for f in steps(all) {
             let parts = f.term.step.parts();
             let now: Vec<Formula> = parts.iter().map(|p| new[&Arc::as_ptr(&p.term)].named(p.kind)).collect();
-            let filled = match &f.term.step {
-                Step::Attribute(name, _) => given(name, f.size()),
-                _ => None,
-            };
-            let made = match &f.term.step {
-                _ if let Some(filled) = filled => filled,
-                _ if now.iter().zip(&parts).all(|(a, b)| Arc::ptr_eq(&a.term, &b.term)) => f.clone(),
-                step => Formula::new(step.with(now, &mut looks), f.size(), f.kind),
+            let made = match other(&f, &now) {
+                Some(other) => other,
+                None if now.iter().zip(&parts).all(|(a, b)| Arc::ptr_eq(&a.term, &b.term)) => f.clone(),
+                None => Formula::new(f.term.step.with(now, &mut looks), f.size(), f.kind),
             };
             new.insert(Arc::as_ptr(&f.term), made);
         }

@@ -95,7 +95,7 @@ public void work(Step s, uint* more, float* constants, Picture* pictures)
     case TILES: made = tiles_of(pictures, more, s.kind >> 3, float2(x[0], x[1]), s.kind & 3, (s.kind & 4) != 0); break;
     case GRAIN: made.x = grain({ x[0], x[1], x[2] }, more[0]); break;
     case SPOTS: made.x = spots({ x[1], x[2], x[3] }, x[0], more[0], s.kind); break;
-    case DRIPS: made.x = drips({ x[4], x[5], x[6] }, { x[7], x[8] }, { x[0], x[1], x[2], x[3] }, more[0]); break;
+    case DRIPS: made.x = drips({ x[4], x[5], x[6] }, { x[7], x[8] }, { x[0], x[1], x[2], x[3] }, s.kind != 0, more[0]); break;
     case COAT: made = coat_at((uint*)pictures[more[0]].dots, s.kind, { x[0], x[1], x[2] }, { x[3], x[4], x[5] }); break;
     default: break;
     }

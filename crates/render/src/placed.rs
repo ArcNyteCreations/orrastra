@@ -350,7 +350,15 @@ impl SubjectThere {
             _held: held,
             _recipes: there,
             _trees: trees,
-            _pictures: pictures.buffers().cloned().collect(),
+            // of this subject alone: what is held here stays on the card
+            _pictures: packed
+                .iter()
+                .chain(packed.iter().flat_map(|m| &m.parts))
+                .flat_map(|m| &m.beside)
+                .map(|one| &pictures.known[&one.key()].dots)
+                .chain(subject.skies.iter().flat_map(|sky| &pictures.skies[&place_of(sky)].all))
+                .cloned()
+                .collect(),
             _box: one_box,
         })
     }
@@ -517,7 +525,13 @@ fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer, firs
 pub(crate) struct Pictures {
     /// By where each is kept.
     known: HashMap<usize, PictureThere>,
+    /// By [`place_of`].
     skies: HashMap<usize, LightPictureThere>,
+}
+
+/// Where a sky's picture is kept.
+fn place_of(sky: &Arc<LightPicture>) -> usize {
+    Arc::as_ptr(sky).addr()
 }
 
 struct LightPictureThere {
@@ -542,7 +556,8 @@ impl Pictures {
         self.known = known;
         // of a coat that only changed somewhat just that is sent
         let mut gone: Vec<PictureThere> = gone.into_values().collect();
-        gone.retain(|old| wanted.values().any(|one| old.can_become(one)));
+        let is_used = |old: &PictureThere| Arc::strong_count(&old.dots) > 1;
+        gone.retain(|old| is_used(old) || wanted.values().any(|one| old.can_become(one)));
         for (at, one) in wanted {
             if let Entry::Vacant(new) = self.known.entry(at) {
                 let old = gone.iter().position(|old| old.can_become(one));
@@ -552,6 +567,9 @@ impl Pictures {
                 });
             }
         }
+        // what is picked comes alone, and the others of its scene are still shown
+        let others = gone.into_iter().filter(is_used);
+        self.known.extend(others.map(|old| (old.of.key(), old)));
         Ok(())
     }
 
@@ -561,11 +579,13 @@ impl Pictures {
         turns: &mut Turns,
         wanted: &[Arc<LightPicture>],
     ) -> Result<Vec<(Arc<LightPicture>, u64)>> {
-        let key = |sky: &Arc<LightPicture>| Arc::as_ptr(sky).addr();
-        self.skies.retain(|at, _| wanted.iter().any(|sky| key(sky) == *at));
+        // as in `ready`, what is still shown elsewhere stays
+        let is_used = |old: &LightPictureThere| Arc::strong_count(&old.all[2]) > 1;
+        self.skies
+            .retain(|at, old| is_used(old) || wanted.iter().any(|sky| place_of(sky) == *at));
         let mut all = vec![];
         for sky in wanted {
-            if let Entry::Vacant(new) = self.skies.entry(key(sky)) {
+            if let Entry::Vacant(new) = self.skies.entry(place_of(sky)) {
                 let mut send = |what: &[u8]| Ok::<_, anyhow::Error>(Arc::new(sent(card, turns, what)?));
                 let dots = send(bytemuck::cast_slice(sky.dots()))?;
                 let chances = send(bytemuck::cast_slice(sky.chances()))?;
@@ -583,7 +603,7 @@ impl Pictures {
                     _of: sky.clone(),
                 });
             }
-            all.push((sky.clone(), self.skies[&key(sky)].all[2].address()));
+            all.push((sky.clone(), self.skies[&place_of(sky)].all[2].address()));
         }
         Ok(all)
     }
