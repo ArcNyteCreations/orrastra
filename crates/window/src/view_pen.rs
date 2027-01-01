@@ -21,7 +21,8 @@ pub struct ViewPen {
     desk: LooseDesk,
     viewer: Viewer,
     views: Vec<Kept>,
-    /// Since when the window has asked for nothing new: no view moves, nobody types, nothing plays.
+    /// Since when nobody moves the mouse or types, and nothing plays. Not since when the window is the same: while something is worked out
+    /// it tells how long that takes, four times a second.
     quiet: Instant,
     /// The view whose edges were made smoother last.
     softer: Option<usize>,
@@ -52,6 +53,8 @@ struct Last {
     fewer: u32,
     /// It is new for its shapes, not for where one looks from: a hand may be dragging a number.
     changed: bool,
+    /// The same shapes came with finer meshes, and that picture is not there yet. Until then it stays as it is.
+    finer: bool,
     /// It was drawn while it moved, with plainer shapes.
     plain: bool,
     /// How many parts of the whole picture are drawn, and of how many. A long one comes in parts, so keys needn't wait for it.
@@ -61,7 +64,7 @@ struct Last {
 }
 
 impl Last {
-    /// How long until it gets its finer shapes, in a window that has asked for nothing new since then.
+    /// How long until it gets its finer shapes, when the hand does nothing since then.
     fn finer_in(&self, quiet: Instant) -> Duration {
         let hand = RESTS.saturating_sub(quiet.elapsed());
         let still = self.since.elapsed();
@@ -122,11 +125,9 @@ impl ViewPen {
         })
     }
 
-    /// Draws what is new, and gives the pictures of all. `again`: the window is the same as the last time.
-    pub fn draw(&mut self, work: &mut Work, views: &[(Shown, [u32; 2])], again: bool) -> Result<Vec<&Image>> {
-        if !again {
-            self.quiet = Instant::now();
-        }
+    /// Draws what is new, and gives the pictures of all.
+    pub fn draw(&mut self, work: &mut Work, views: &[(Shown, [u32; 2])], quiet: Instant) -> Result<Vec<&Image>> {
+        self.quiet = quiet;
         let new = || Kept {
             last: None,
             fewer: 1,
@@ -167,6 +168,21 @@ impl ViewPen {
                         kept.guess = 0.0;
                     }
                 }
+            }
+        }
+        for (kept, (shown, size)) in self.views.iter_mut().zip(views) {
+            let Some(last) = kept.last.as_mut().filter(|l| l.size == *size) else {
+                continue;
+            };
+            let old = Shown {
+                parts: shown.parts.clone(),
+                ..last.shown.clone()
+            };
+            let is_other = !Arc::ptr_eq(&shown.parts.all, &last.shown.parts.all);
+            if is_other && old.same_but_hover(shown) && shown.parts.is_finer(&last.shown.parts) {
+                last.shown = shown.clone();
+                (last.parts, last.soft) = (None, None);
+                last.finer |= last.fewer == 1 && !last.plain;
             }
         }
         let is_new = |(kept, (shown, size)): (&Kept, &(Shown, [u32; 2]))| {
@@ -211,6 +227,7 @@ impl ViewPen {
                 since: Instant::now(),
                 fewer: kept.fewer,
                 changed: before.is_some(),
+                finer: false,
                 plain: false,
                 parts: None,
                 soft: None,
@@ -229,7 +246,8 @@ impl ViewPen {
                 self.viewer.forget(i); // it gets its finer shapes
             }
             // a strip of one view at a time
-            if last.fewer > 1 && last.whole_in(self.quiet).is_zero() && self.viewer.is_whole(i) && !part_drawn {
+            let wants = last.fewer > 1 && last.whole_in(self.quiet).is_zero() && self.viewer.is_whole(i);
+            if (wants || last.finer) && !part_drawn {
                 let (part, parts) = last.parts.unwrap_or((0, strips(kept.whole)));
                 let name = "part of the view";
                 self.viewer.draw_part(work, i, shown, *size, [part, parts], name)?;
@@ -238,8 +256,12 @@ impl ViewPen {
                 let waits = part == 0 && self.viewer.waits();
                 last.parts = (!waits).then_some((part + 1, parts));
                 if part + 1 == parts && !waits {
-                    (last.fewer, last.plain, kept.wrong) = (1, false, 1.0);
+                    (last.fewer, last.plain, last.finer, kept.wrong) = (1, false, false, 1.0);
                 }
+            }
+            if last.finer {
+                kept.last = Some(last);
+                continue;
             }
             let size = size.map(|s| s.div_ceil(last.fewer));
             let names = &VIEWS[i.min(VIEWS.len() - 1)];
@@ -330,7 +352,9 @@ impl ViewPen {
         // Not sooner, also when it is only unsure: each would take the turn of the next picture of a view that moves.
         let rough = self.views.iter().filter_map(|k| {
             let last = k.last.as_ref()?;
-            if last.fewer > 1 {
+            if last.finer {
+                Some(Duration::ZERO)
+            } else if last.fewer > 1 {
                 Some(last.whole_in(self.quiet))
             } else if k.unsure > 0 {
                 Some(RESTS.saturating_sub(last.since.elapsed()))

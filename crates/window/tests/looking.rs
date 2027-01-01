@@ -522,7 +522,7 @@ fn a_heavy_view_does_not_flicker_while_the_hand_goes_on() {
         s.window.desk().run("set_node_param", args);
         let began = Instant::now();
         while began.elapsed() < Duration::from_millis(700) {
-            // the window has something new each time, as when the mouse moves
+            s.mouse[0] += 1.0;
             seen.push(detail(&camera.take(&mut s)));
         }
     }
@@ -531,6 +531,56 @@ fn a_heavy_view_does_not_flicker_while_the_hand_goes_on() {
     let picture = s.step(vec![]);
     let rests = detail(&camera.whole(&picture, size));
     assert!(rests > *seen.iter().max().unwrap() / 2, "{rests}, {seen:?}");
+
+    // the window draws itself anew while something is worked out, which is no hand
+    let began = Instant::now();
+    s.window.look().view_mut().camera.distance = 120.0;
+    while {
+        camera.take(&mut s);
+        camera.again.is_some()
+    } {
+        assert!(began.elapsed() < Duration::from_secs(60), "it never comes to rest");
+    }
+}
+
+/// A shape of which only a finer mesh came was taken for another one: a part with bevels went rough again with each.
+#[test]
+fn a_finer_mesh_is_no_other_shape() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("rough.orrastra");
+    let text = r#"{"graph": {"nodes": {
+        "box": {"type": "field_box"},
+        "rough": {"type": "field_displace", "params": {"amplitude": 0.02, "scale": 0.2}}},
+        "links": [{"from": "box", "out": "field", "to": "rough", "in": "field"}],
+        "objects": {"rough": {"node": "rough"}}}}"#;
+    std::fs::write(&file, text).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&file).unwrap();
+    s.until(|n| n.scene.objects().len() == 1);
+    let mut all = vec![s.step(vec![]).shown().unwrap().parts.clone()];
+    let args = [
+        ("node", "rough".into()),
+        ("param", "amplitude".into()),
+        ("value", 0.03.into()),
+    ];
+    s.window.desk().run("set_node_param", args);
+    let (began, mut quiet) = (Instant::now(), 0);
+    while quiet < 20 {
+        assert!(began.elapsed() < Duration::from_secs(60), "the meshes never came");
+        std::thread::sleep(Duration::from_millis(2));
+        let parts = s.step(vec![]).shown().unwrap().parts.clone();
+        let is_new = !std::sync::Arc::ptr_eq(&parts.all, &all.last().unwrap().all);
+        let works = s.window.desk().behind() || !s.window.desk().jobs().now().is_empty();
+        quiet = if is_new || works { 0 } else { quiet + 1 };
+        if is_new {
+            all.push(parts);
+        }
+    }
+    let finer: Vec<bool> = all.windows(2).map(|two| two[1].is_finer(&two[0])).collect();
+    assert!(
+        finer.len() > 1 && !finer[0] && finer[1..].iter().all(|f| *f),
+        "{finer:?}"
+    );
 }
 
 /// Smooth edges take the card's time while nothing moves in the view, and letters came three times later when one typed then.

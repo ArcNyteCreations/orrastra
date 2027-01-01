@@ -119,6 +119,8 @@ pub struct Picture {
     /// What the frame shows at the places after the view's.
     thumbnails: Vec<Arc<thumbnail::Thumbnail>>,
     wanted: Option<Arc<thumbnail::Wanted>>,
+    /// Since when nobody moves the mouse or types, and nothing plays.
+    quiet: std::time::Instant,
 }
 
 impl Picture {
@@ -253,6 +255,8 @@ struct Inside {
     view_area: Rect,
     /// What each part of the last picture took to make, for the performance log.
     took: Vec<(&'static str, std::time::Duration)>,
+    /// See [`Picture::quiet`].
+    quiet: std::time::Instant,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
     /// The last number among the settings.
@@ -619,6 +623,7 @@ impl Window {
                 drawn: vec![],
                 number_area: Rect::default(),
                 took: vec![],
+                quiet: std::time::Instant::now(),
                 report: None,
                 form: None,
                 sent: None,
@@ -975,6 +980,10 @@ impl Window {
         let (ui, inside) = self.parts(window);
         inside.took.clear();
         ui.theme = theme;
+        let moves = input.mouse != ui.input.mouse || input.down != ui.input.down || input.push != [0.0; 6];
+        if moves || !input.events.is_empty() || inside.look.plays {
+            inside.quiet = began;
+        }
         ui.begin(input);
         if window == 0 {
             inside.number_area = Rect::default();
@@ -985,6 +994,7 @@ impl Window {
             inside.desk.prefer([Preferences::keep_swatch(color, on)]);
         }
         let (thumbnails, wanted) = inside.recover.thumbnails(!views.is_empty());
+        let quiet = inside.quiet;
         let (frame, access) = ui.end(&inside.title(window));
         self.forget_windows();
         let frame = Arc::new(frame);
@@ -993,6 +1003,7 @@ impl Window {
             views,
             thumbnails,
             wanted,
+            quiet,
         };
         self.inside.took.push(("a picture", began.elapsed()));
         (picture, access)

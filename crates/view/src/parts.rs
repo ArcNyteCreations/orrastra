@@ -666,6 +666,17 @@ impl Parts {
         results.version == version && outcome.is_some_and(|o| o.wrong.is_some() || !o.old && o.data.is_some())
     }
 
+    /// Whether this is the same as another, but for finer meshes.
+    pub fn is_finer(&self, than: &Parts) -> bool {
+        let same = |(new, old): (&Arc<Part>, &Arc<Part>)| {
+            Arc::ptr_eq(new, old)
+                || new.shape.from.same(&old.shape.from)
+                    && !old.shape.waits()
+                    && (&new.object, new.place, new.color) == (&old.object, old.place, old.color)
+        };
+        (self.of, self.all.len()) == (than.of, than.all.len()) && self.all.iter().zip(&*than.all).all(same)
+    }
+
     /// Whether everything in it is as its scene says.
     pub fn is_settled(&self) -> bool {
         self.settled
