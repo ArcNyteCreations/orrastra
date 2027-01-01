@@ -659,7 +659,12 @@ impl Inside {
             Some(outline) => outline == Outline::Lasso,
             None => self.picking.by_ctrl && self.hand.boxes.is_none(),
         };
-        if went && self.look.outline.is_none() && self.hand.boxes.is_none() && self.pulls() {
+        if went
+            && self.look.outline.is_none()
+            && self.hand.boxes.is_none()
+            && let Some(held) = self.grab.under_hand.take_if(|f| f.grip.is_some())
+            && self.pulls(ui, &held, Some(start))
+        {
             self.picking.start = None;
             return;
         }

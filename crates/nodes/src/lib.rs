@@ -47,6 +47,7 @@ pub use materials::{FILLING, Lobe, Part, Shader, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
 pub use runs::{Bake, Frames as RunFrames, Runs};
+pub use shapes::outline::drawn_names;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
 pub use world::{BAKED, Run, Step, Wish};

@@ -314,6 +314,7 @@ fn what_is_scaled_and_turned_again_and_again_and_then_thicker_is_not_cut_off() {
         let mut made = shape(ShapeKind::Cone {
             at: [0.0; 3],
             degrees: [0.0; 3],
+            off: [0.0; 3],
             size: [0.4, 0.2, 0.5],
         });
         for _ in 0..3 {

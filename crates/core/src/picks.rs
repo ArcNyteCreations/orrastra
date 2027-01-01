@@ -311,6 +311,7 @@ impl Among {
             rest: one.rest,
             at: one.at,
             axes: Some(one.axes),
+            out: (one.out.len() == 1).then(|| one.out[0]),
         }
     }
 

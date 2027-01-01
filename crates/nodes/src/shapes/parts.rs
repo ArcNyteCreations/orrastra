@@ -686,6 +686,7 @@ impl Build<'_> {
                 hole.push(self.shape(ShapeKind::Cone {
                     at: [0.0, 0.0, 0.5 * (over - deep)],
                     degrees: ZERO,
+                    off: ZERO,
                     size: [top - deep + SUNK, top + SUNK + over, 0.5 * (deep + over)],
                 }));
             } else if is_panel && bolt.sink > 0.0 {
@@ -735,6 +736,7 @@ impl Build<'_> {
                 let cone = ShapeKind::Cone {
                     at: [0.0, 0.0, -SUNK - 0.5 * deep],
                     degrees: ZERO,
+                    off: ZERO,
                     size: [radius, 0.0005 * size.sunk[0], 0.5 * deep],
                 };
                 (
