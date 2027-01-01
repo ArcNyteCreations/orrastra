@@ -43,6 +43,7 @@ mod sculpts;
 mod search;
 mod sessions;
 mod simulations;
+mod solid;
 mod steps;
 mod tools;
 mod town;
@@ -61,8 +62,8 @@ pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of, beveled_by, chance,
-    command, commands, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over, kept_planes,
-    layers_stay, link, names_things, read_hidden, saved, sculpted_by, unused, with_ids, with_labels,
+    command, commands, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over, is_off,
+    kept_planes, layers_stay, link, names_things, read_hidden, saved, sculpted_by, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use cutters::{cutter_of, cutter_says, way_of};
@@ -99,6 +100,7 @@ pub use sculpts::Sculpts;
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
+pub use solid::{MATCAPS, SolidLook, solid_settings};
 pub use steps::{StepRow, Steps};
 pub use tools::{
     Axes, Base, CURSOR, Handling, MEASURE, Pivot, Pointer, SCULPT, SHAPE, Snapping, Target, Targets, round_to,

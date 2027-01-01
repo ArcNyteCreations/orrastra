@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Ask, Command, Editor, SHAPE, StepRow, Steps, command, layers_stay};
+use orrastra_core::{Ask, Command, Editor, SHAPE, StepRow, Steps, command, is_off, layers_stay};
 use orrastra_field::Kinds;
 use orrastra_scene::{Kind, Name, Node, Scene, Units, Value};
 use orrastra_ui::accesskit::{Action, Role, Toggled};
@@ -397,7 +397,7 @@ impl Inside {
         let told = self.told.get();
         let wrong = told.wrong.get(&row.id);
         let on = self.nodes_picked.contains(&row.id);
-        let is_muted = node.muted();
+        let is_muted = is_off(node);
         let label: Name = scene.title(&row.id).into();
 
         let mut inner = r;
@@ -598,17 +598,17 @@ impl Inside {
     /// Switches the layers beside this one off, or those on again that this did.
     fn only_layer(&mut self, row: &StepRow, rows: &[StepRow]) {
         let scene = self.now.scene.clone();
-        let is_off = |id: &Name| scene.nodes().get(id).is_some_and(|n| n.muted());
+        let is_out = |id: &Name| scene.nodes().get(id).is_some_and(|n| is_off(n));
         let mut turns: Vec<Name> = match self.steps.alone.take() {
-            Some((id, others)) if id == row.id => others.into_iter().filter(is_off).collect(),
+            Some((id, others)) if id == row.id => others.into_iter().filter(is_out).collect(),
             _ => {
                 let beside = rows.iter().filter(|r| r.into == row.into && r.id != row.id);
-                let on: Vec<Name> = beside.filter(|r| !is_off(&r.id)).map(|r| r.id.clone()).collect();
+                let on: Vec<Name> = beside.filter(|r| !is_out(&r.id)).map(|r| r.id.clone()).collect();
                 self.steps.alone = Some((row.id.clone(), on.clone()));
                 on
             }
         };
-        if is_off(&row.id) {
+        if is_out(&row.id) {
             self.do_steps("mute_nodes", std::slice::from_ref(&row.id), None);
         }
         turns.retain(|id| scene.nodes().get(id).is_some());
@@ -853,5 +853,16 @@ fn about_step(scene: &Scene, node: &Node, units: &Units) -> String {
             None => value.number().map(one),
         }
     });
-    [how, size].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    let named = kind.settings.iter().filter(|s| *s.id != *"from").filter_map(|s| {
+        let value = value(s);
+        let id = &Name::from(value.text().filter(|t| !t.is_empty())?);
+        match s.kind {
+            Kind::Object => Some(scene.label(id).to_string()),
+            Kind::Collection => Some(scene.collections().get(id)?.label().unwrap_or(id).to_string()),
+            _ => None,
+        }
+    });
+    let named: Vec<String> = named.collect();
+    let named = (!named.is_empty()).then(|| named.join(", "));
+    [named, how, size].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }

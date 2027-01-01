@@ -590,9 +590,9 @@ Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The n
 
 *A person can* press a key, pick an outline from the ring, draw it on a face and see the real cut from the first pixel; set the depth, switch between cut, add, slice, intersect and mark, change every setting in the strip, and keep it with a click.
 
-**Built:** the cut as one step that rides on its face, its command and its tools, with box, circle, equal sides, clicked points, freehand and one side of a line; cut, add, keep inside, slice with a gap, extract and make, with the piece as an object; bands; to a depth, both ways, through, to the first wall and up to a face; bevels at the mouth, the floor and the corners; several objects at once; begun beside the part; the last cut again with one click, own shapes; the body of the cut in the view. How it works: DESIGN.md, *The cutter*. **Left,** for the third pull request:
+**Built:** the cut as one step that rides on its face, its command and its tools, with box, circle, equal sides, clicked points, freehand and one side of a line; cut, add, keep inside, slice with a gap, extract and make, with the piece as an object; bands; to a depth, both ways, through, to the first wall and up to a face; bevels at the mouth, the floor and the corners; several objects at once; other objects and collections as cutters that stay objects, with swapping; begun beside the part; the last cut again with one click, own shapes; the body of the cut in the view. How it works: DESIGN.md, *The cutter*. **Left,** for the third pull request:
 
-- other objects as cutters, and objects that stay tied; taper and wedge; mark; a cut done on letting go; the second line of a band in the view
+- taper and wedge; mark; a cut done on letting go; the second line of a band in the view
 - arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
 
 Outlines: box, circle, any number of sides, clicked points with arcs, freehand, own shapes and what lies in a file. Several objects at once, through or up to a face, on curved faces, from the view. A cut that leaves nothing or that comes loose is said. The keys of BoxCutter come as a set to choose, beside our own.
@@ -717,7 +717,7 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 *Passes if* test 4 holds in the app; a stroke next to a sharp edge leaves the edge sharp, and one over it leaves no crease; undo of 100 strokes gives back the same bits; the file opens as the same shape on another card without playing a stroke; a scene killed in the middle of a stroke comes back without that stroke at worst; the strokes of the old test scenes give the old shape within a named difference.
 
-**Built:** what a sculpt is kept in, the crate `sculpt` with 31 brushes (all of the old app's but *Project* and *Mask*, which come with 19), the step *Sculpt* of a part, which also plays the old app's strokes, the finished tiles in the file, and sculpting by hand in the 3D view: the ring, size and strength by the mouse, mirrors (DESIGN.md, *Sculpting*). **Left:** the finished tiles in the session's folder; brushes that are set stay so until the app closes; the brushes of tools, moving and turning a part, filters and taking a sculpt off.
+**Built:** what a sculpt is kept in, the crate `sculpt` with 36 brushes (claw, sword, mace, fist and branch among them, shaping only, and all of the old app's but *Project* and *Mask*, which come with 19), the step *Sculpt* of a part, which also plays the old app's strokes, the finished tiles in the file and in the session, and sculpting by hand in the 3D view: the ring, size and strength by the mouse, mirrors, and taking a sculpt off as an object (DESIGN.md, *Sculpting*). **Left:** the pressure and the eraser of a pen; moving and turning a part, which needs the masks of 19; sharpening, evening and rounding a whole shape (rounding edges, smoothing, blurring, growing and bumps are steps already).
 
 ### 19. Masks, groups, sculpt layers
 

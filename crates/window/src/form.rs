@@ -141,6 +141,7 @@ impl Inside {
         self.search_box(ui, whole);
         self.form_box(ui, whole);
         self.strip_box(ui, whole);
+        self.solid_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
         self.files_box(ui, whole);
@@ -313,7 +314,7 @@ impl Inside {
                 over = Some(false);
             }
             // the button that stands out
-            if over.is_none() && !ui.is_typing() && ui.key("Return") {
+            if over.is_none() && !ui.is_typing() && !ui.menu_open() && ui.key("Return") {
                 over = Some(true);
             }
         });

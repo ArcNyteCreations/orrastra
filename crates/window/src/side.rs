@@ -546,8 +546,9 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
+            let goes = |s: &Setting| is_in_layers(node, &s.id) || is_left_over(s, node.setting(&s.id));
             let all = all
-                .filter(|s| s.is_shown() && scene.reads(node, &s.id) && !is_left_over(s, node.setting(&s.id)))
+                .filter(|s| s.is_shown() && scene.reads(node, &s.id) && !goes(s))
                 .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
@@ -1724,6 +1725,32 @@ impl Inside {
                 }
             }
             Kind::Object => self.object_field(ui, id, row, of, s, now, label, differs(0)),
+            Kind::Collection => {
+                let scene = self.now.scene.clone();
+                let sets = scene.collections().in_order();
+                let mut items = vec![Item {
+                    text: "None",
+                    ..Item::default()
+                }];
+                items.extend(sets.iter().map(|(id, c)| Item {
+                    text: c.label().unwrap_or(id),
+                    ..Item::default()
+                }));
+                let none = now.text().is_none_or(|t| t.is_empty());
+                let at = sets
+                    .iter()
+                    .position(|(id, _)| Some(&***id) == now.text())
+                    .map(|i| i + 1);
+                let at = at.or(none.then_some(0)).filter(|_| !differs(0)).unwrap_or(items.len());
+                if let Some(i) = ui.choice(id, row, label, &items, at) {
+                    let id = i.checked_sub(1).map(|i| sets[i].0.clone()).unwrap_or_default();
+                    self.set(of, mine, Value::Text(id), "set", None, all);
+                }
+                if at == items.len() {
+                    let text = if differs(0) { "differs" } else { "It is gone" };
+                    ui.label(row.shrink(8.0, 0.0), text, Face::Plain, t::BODY, t::TEXT_OFF);
+                }
+            }
             Kind::Parts => {
                 let none = row.cut_right(24.0);
                 let any = now.list().is_some_and(|l| !l.is_empty());
@@ -1805,6 +1832,10 @@ impl Inside {
                     .join(", ")
             }
             Value::Text(object) if matches!(s.kind, Kind::Object) => self.now.scene.label(object).to_string(),
+            Value::Text(id) if matches!(s.kind, Kind::Collection) => {
+                let one = self.now.scene.collections().get(id);
+                one.and_then(|c| c.label()).unwrap_or(id).to_string()
+            }
             Value::Text(text) => text.to_string(),
             Value::Bool(on) => if *on { "On" } else { "Off" }.into(),
             Value::Null => String::new(),
@@ -1818,7 +1849,7 @@ impl Inside {
         let value = match (&s.kind, text.to_lowercase().as_str()) {
             (Kind::Switch, "on" | "true" | "1") => true.into(),
             (Kind::Switch, "off" | "false" | "0") => false.into(),
-            (Kind::Object | Kind::Text | Kind::Drawn(_), _) => text.into(),
+            (Kind::Object | Kind::Collection | Kind::Text | Kind::Drawn(_), _) => text.into(),
             _ => Value::read(text).unwrap_or_else(|_| text.into()),
         };
         // the name of an object is looked up where the scene is changed
@@ -1928,13 +1959,17 @@ impl Inside {
             return true;
         };
         let scene = self.now.scene.clone();
-        let objects = scene.objects();
-        if let Some((id, record)) = objects.name(&dropper.object).zip(objects.get(&dropper.object)) {
+        let (objects, nodes) = (scene.objects(), scene.nodes());
+        let to = || Value::Text(object.clone());
+        if let Some((id, node)) = nodes.name(&dropper.object).zip(nodes.get(&dropper.object)) {
+            let ids = std::slice::from_ref(&dropper.setting);
+            self.set(Of::Node(id, node, None), ids, to(), "set", None, true);
+        } else if let Some((id, record)) = objects.name(&dropper.object).zip(objects.get(&dropper.object)) {
             let ids = std::slice::from_ref(&dropper.setting);
             self.set(
                 Of::Object(id, record),
                 ids,
-                Value::Text(object.clone()),
+                to(),
                 "set",
                 None,
                 constraint_of(&dropper.setting).is_none(), // that is this object's alone
@@ -2346,6 +2381,12 @@ fn range(s: &Setting) -> Option<&Range> {
         Kind::Number(r) | Kind::Numbers(r) | Kind::Color(r) => Some(r),
         _ => None,
     }
+}
+
+/// The name of a layer and whether it is on are said in its row of the list: these settings are the old app's.
+fn is_in_layers(node: &Node, setting: &str) -> bool {
+    let is_layer = node.kind.starts_with("paint_");
+    is_layer && setting == "name" || (is_layer || node.kind.starts_with("mask_")) && setting == "enabled"
 }
 
 /// How a unit of a setting is shown in a scene with these units.

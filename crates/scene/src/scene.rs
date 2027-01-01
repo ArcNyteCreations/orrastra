@@ -67,6 +67,9 @@ pub enum User {
     Part(Name),
 }
 
+/// The type of node that gives the shape of other objects.
+pub const OF_OBJECTS: &str = "object_shape";
+
 type Pairs = Shared<(Name, Name), (), 64>;
 
 fn second<'a>(all: &'a Pairs, first: &str) -> impl Iterator<Item = &'a Name> {
@@ -639,6 +642,11 @@ impl Scene {
         second(&self.node_acts, action)
     }
 
+    /// The nodes that read other objects by their ids.
+    pub fn nodes_of_objects(&self) -> impl Iterator<Item = &Name> {
+        self.nodes_typed(OF_OBJECTS)
+    }
+
     /// Which settings of a node or an object change by themselves: with keys, or by an expression. `all` is what the file says
     /// about it.
     pub fn driven<'a>(&'a self, all: &'a Map) -> Vec<&'a str> {
@@ -704,6 +712,22 @@ impl Scene {
             Some(now)
         });
         up.take(self.collections.len())
+    }
+
+    /// The objects in a collection and in those inside it, hidden ones too. Goes through all objects.
+    pub fn members(&self, collection: &str) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+        let is_in = |id: &str| self.collection_line(id).any(|(id, _)| **id == *collection);
+        let all: BTreeSet<&str> = match collection {
+            "" => BTreeSet::new(),
+            _ => self
+                .collections
+                .iter()
+                .map(|(id, _)| &**id)
+                .filter(|id| is_in(id))
+                .collect(),
+        };
+        let objects = (!all.is_empty()).then(|| self.objects.iter()).into_iter().flatten();
+        objects.filter(move |(_, object)| object.collections().any(|c| all.contains(c)))
     }
 
     /// Whether an object is seen in the "view" or a "render", or "selectable": its own switches, and one of its collections at

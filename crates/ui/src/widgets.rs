@@ -122,7 +122,7 @@ impl Ui {
     pub fn choice(&mut self, id: Id, r: Rect, label: &str, all: &[Item], now: usize) -> Option<usize> {
         let touch = self.press(id, r);
         if touch.clicked {
-            self.open(id, r);
+            self.open_list(id, r);
         }
         let wheel = if touch.hover && self.input.ctrl {
             self.wheel_over(r)[1]
@@ -172,7 +172,7 @@ impl Ui {
         let some: Vec<usize> = (0..all.len()).filter(fits).collect();
         let shown: Vec<Item> = some.iter().map(|i| all[*i].clone()).collect();
         let chosen = self.lines(id, &shown, true).map(|i| some[i]);
-        if let Some(popup) = &mut self.popup {
+        if let Some(popup) = self.popup.as_mut().filter(|p| p.id == id) {
             for line in [&mut popup.over, &mut popup.lit] {
                 *line = line.and_then(|i| some.get(i).copied());
             }
@@ -324,7 +324,8 @@ impl Ui {
                 });
             });
         });
-        if let Some(popup) = &mut self.popup {
+        // typing Escape closed it, and what it was opened from is none
+        if let Some(popup) = self.popup.as_mut().filter(|p| p.id == id) {
             (popup.row, popup.lit) = (row, lit_line);
             (popup.over, popup.is_menu) = (under, true);
             popup.by_hold = by_hold.filter(|b| !self.released[*b as usize]);

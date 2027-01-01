@@ -571,7 +571,9 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
         let (kind, old) = (edit.state.scene.kind(&node), node.clone());
         count.each(&tasks, |task| set_node(kind, &mut node, task, args.is("override")));
         guess_colors(edit, &old, &mut node);
+        super::tied::by_name(edit, &old, &mut node)?;
         edit.put_node(&id, node);
+        super::tied::ends(edit, &id)?;
     }
     count.say(edit)?;
     if without > 0 && edit.said.is_none() {
@@ -700,6 +702,15 @@ pub(super) fn alike_nodes(edit: &Edit, args: &Args) -> Result<(Vec<Name>, usize)
         let steps = WhichStep::all(scene, scene.objects().get(o)?.node()?);
         steps.into_iter().find(|s| s.1 == node).map(|s| s.0)
     });
+    if which.is_none() {
+        // a layer of paint: only the same one is the same step, or the color of one would go to another
+        let wears = |o: &&Name| {
+            let paint = scene.objects().get(o).and_then(|o| o.paint());
+            paint.is_some_and(|top| scene.steps(top, usize::MAX).contains(&node))
+        };
+        let without = objects.iter().filter(|o| !wears(o)).count();
+        return Ok((vec![node], without));
+    }
     let mut seen = HashSet::from([node.clone()]);
     let mut all = vec![node];
     let mut without = 0;

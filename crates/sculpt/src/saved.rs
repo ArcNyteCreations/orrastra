@@ -21,6 +21,9 @@ use crate::Below;
 use crate::clay::{Clay, PAGE, Page, QUANTUM, Slot};
 use crate::kept::Strokes;
 
+/// The code that works out shapes, as a sum: what two builds with the same one write down is the same.
+const BUILD: &str = env!("SHAPES_BUILD");
+
 /// Raised when what stands in a page changes. Those of another form are not read, and the strokes are played.
 const FORM: i64 = 1;
 /// Every so many corners along each side the shape below is written down too, to see whether it is still the same there.
@@ -74,7 +77,7 @@ pub(crate) fn write(below: &Below, strokes: &Strokes, clay: &Clay) -> Result<Val
     all.set("strokes", (strokes.many() as i64).into());
     all.set("of", strokes.sum(strokes.many()).as_str().into());
     all.set("shape", shape_sum(&below.shape).as_str().into());
-    all.set("build", orrastra_field::BUILD.into());
+    all.set("build", BUILD.into());
     let mut probe = below.probe();
     let mut texts = Map::default();
     for ((fine, page), mut tiles) in pages {
@@ -146,7 +149,7 @@ pub(crate) fn read(
         return Ok(None);
     };
     let known = all.text("shape").is_some_and(|sum| **sum == *shape_sum(&below.shape));
-    if !known && all.text("build").is_some_and(|build| **build == *orrastra_field::BUILD) {
+    if !known && all.text("build").is_some_and(|build| **build == *BUILD) {
         return Ok(None);
     }
     let texts = all.map("pages").into_iter().flat_map(Map::iter);

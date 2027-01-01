@@ -50,6 +50,7 @@ mod settings;
 pub(crate) mod simulations;
 mod step_list;
 mod steps;
+mod tied;
 mod tools;
 mod towards;
 mod view;
@@ -59,7 +60,7 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
-pub use layers::layers_stay;
+pub use layers::{is_off, layers_stay};
 pub(crate) use parents::hold;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
@@ -74,6 +75,7 @@ pub use select::{count_pattern, saved};
 pub(crate) use step_list::moved;
 pub(crate) use steps::is_shape;
 pub use steps::{Adding, adding};
+pub(crate) use tied::rides_itself;
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, PoisonError, RwLock};
@@ -688,6 +690,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         nodes::list(),
         step_list::list(),
         steps::list(),
+        tied::list(),
         cut::list(),
         pull::list(),
         extrude::list(),

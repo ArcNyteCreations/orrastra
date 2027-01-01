@@ -88,6 +88,9 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     vec![
         ("add_cube", args([])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
+        ("sculpt_take_off", args([])),
+        ("delete", args([])),
+        ("select", args([("objects", "Cube".into())])),
         ("create_camera", args([("name", "Eye".into())])),
         ("aim_camera", args([("eye", [0.0, -9.0, 2.0].into())])),
         ("focus_camera", args([("on", "Cube".into())])),
@@ -416,6 +419,21 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("remove_rulers", args([])),
         ("unlock_all", args([])),
+        ("add_cube", args([("new", TIED.into())])),
+        ("select", objects("Torus")),
+        ("cut_with", args([("objects", format!("{TIED},Torus").as_str().into())])),
+        ("select", objects("Torus")),
+        ("swap_cutter", args([])),
+        ("swap_cutter", args([])),
+        ("untie", args([])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("join_with", args([("cutters", "solid".into())])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("keep_inside", args([("cutters", "hidden".into())])),
+        ("untie", args([])),
+        ("select", objects(&format!("{TIED},Torus"))),
+        ("slice_with", args([])),
+        ("delete", objects(&format!("{TIED},Torus Piece"))),
         ("select", objects("Cone,Torus")),
         ("join", args([])),
         ("separate_joined", args([])),
@@ -714,6 +732,7 @@ const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
 const LIFT: &str = "~000000000000000000000c0000";
 const LEAN: &str = "~000000000000000000000d0000";
+const TIED: &str = "~000000000000000000000c0001";
 const LOW: &str = "~000000000000000000000f0000";
 const HIGH: &str = "~00000000000000000000100000";
 const RULER: &str = "~000000000000000000000e0000";
@@ -2706,10 +2725,11 @@ fn every_tool_can_be_found_on_screen() {
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt tool, whose
-            // brushes search finds by their names.
+            // brushes search finds by their names. What set_solid sets is in the box of Solid Options.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
+                    "set_solid",
                     "select_parts",
                     "set_unloaded",
                     "put_down",

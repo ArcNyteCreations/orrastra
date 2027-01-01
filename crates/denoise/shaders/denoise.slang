@@ -6,16 +6,7 @@
 // A grid of numbers holds one row after the other, each pixel with all its channels side by side, two halves in 32 bits. Channels come in
 // blocks of 16.
 import table;
-import paths;
 import grainy;
-
-float2 halves(uint two) { return spirv_asm { OpExtInst $$float2 result glsl450 UnpackHalf2x16 $two }; }
-// What is too much for a half stays a number.
-uint two_halves(float2 v)
-{
-    v = clamp(v, -65504.0, 65504.0);
-    return spirv_asm { OpExtInst $$uint result glsl450 PackHalf2x16 $v };
-}
 
 // Of light to numbers that are spread as the eye sees them.
 float curve(float y)
@@ -114,21 +105,21 @@ void enter(uint2 group : SV_DispatchThreadID)
     {
         Grainy s = p.grainy[at.y * p.size.x + at.x];
         float scale = *p.scale, light = bright(s.light);
-        float3 curved = curve(max(s.light * scale, 0.0)) / CURVE_MOST;
+        float3 curved = curve(clamp(s.light * scale, 0.0, 65504.0)) / CURVE_MOST;
         for (uint i = 0; i < 3; i++)
         {
             numbers[i] = curved[i];
-            numbers[3 + i] = float((s.color >> (8 * i)) & 255) / 255.0;
-            numbers[6 + i] = s.facing == NO_WAY ? 0.5 : unpack_way16(s.facing)[i] * 0.5 + 0.5;
+            numbers[3 + i] = unpack_half(s.guides[(3 + i) / 2])[(3 + i) % 2];
+            numbers[6 + i] = unpack_half(s.guides[i / 2])[i % 2] * 0.5 + 0.5;
         }
         numbers[GRAIN] = min(abs(curve(max((light + s.off) * scale, 0.0)) - curve(light * scale)), 1000.0);
     }
     at -= p.from;
     uint* to = p.known + (at.y * p.tile.x + at.x) * 8;
-    for (uint i = 0; i < 8; i++) to[i] = two_halves(float2(numbers[2 * i], numbers[2 * i + 1]));
+    for (uint i = 0; i < 8; i++) to[i] = pack_half(float2(numbers[2 * i], numbers[2 * i + 1]));
 }
 
-// Grain as strong as the first can't be grainy, and all light comes from the plain mean there. From the second on all comes from the network.
+// Grain as strong as the first can't be seen, and all light comes from the plain mean there. From the second on all comes from the network.
 static const float SEEN_FROM = 0.001, SEEN_ALL = 0.004;
 // The strength at one pixel is a guess from two numbers. So many pixels each way tell it together.
 static const int AROUND = 3;
@@ -145,14 +136,14 @@ void leave(uint2 group : SV_DispatchThreadID)
         for (int x = -AROUND; x <= AROUND; x++)
         {
             uint2 by = uint2(clamp(int2(at) + int2(x, y), int2(p.from), last)) - p.from;
-            grain += halves(p.known[(by.y * p.tile.x + by.x) * 8 + GRAIN / 2]).y;
+            grain += unpack_half(p.known[(by.y * p.tile.x + by.x) * 8 + GRAIN / 2]).y;
         }
     // the mean of how far chance is off, times this, is its usual measure, the standard deviation
     grain *= 1.2533 / float((2 * AROUND + 1) * (2 * AROUND + 1));
     float part = saturate((grain - SEEN_FROM) / (SEEN_ALL - SEEN_FROM));
     uint2 by = at - p.from;
     uint* of = p.made + (by.y * p.tile.x + by.x) * 8;
-    float3 clean = uncurve(max(float3(halves(of[0]), halves(of[1]).x), 0.0) * CURVE_MOST) / *p.scale;
+    float3 clean = uncurve(max(float3(unpack_half(of[0]), unpack_half(of[1]).x), 0.0) * CURVE_MOST) / *p.scale;
     uint place = at.y * p.size.x + at.x;
     float3 plain = p.grainy[place].light;
     float3 light = part == 0.0 ? plain : lerp(plain, clean, part);
@@ -199,7 +190,7 @@ float4 read(Convolves c, uint block, int2 at, uint four)
     }
     else block -= c.one_blocks;
     uint place = ((from.y * wide + from.x) * blocks + block) * 8 + 2 * four;
-    return float4(halves(grid[place]), halves(grid[place + 1]));
+    return float4(unpack_half(grid[place]), unpack_half(grid[place + 1]));
 }
 
 [shader("compute")] [numthreads(SIDE, SIDE, 1)]
@@ -232,10 +223,10 @@ void convolve(uint3 group : SV_GroupID, uint2 own : SV_GroupThreadID, uint numbe
             {
                 float x = near[pixel * 4 + i / 4][i % 4];
                 uint4 low = weights[0], high = weights[1];
-                sum[0] += x * float4(halves(low.x), halves(low.y));
-                sum[1] += x * float4(halves(low.z), halves(low.w));
-                sum[2] += x * float4(halves(high.x), halves(high.y));
-                sum[3] += x * float4(halves(high.z), halves(high.w));
+                sum[0] += x * float4(unpack_half(low.x), unpack_half(low.y));
+                sum[1] += x * float4(unpack_half(low.z), unpack_half(low.w));
+                sum[2] += x * float4(unpack_half(high.x), unpack_half(high.y));
+                sum[3] += x * float4(unpack_half(high.z), unpack_half(high.w));
                 weights = weights + 2;
             }
         }
@@ -260,7 +251,7 @@ void convolve(uint3 group : SV_GroupID, uint2 own : SV_GroupThreadID, uint numbe
     uint* to = c.into + ((at.y * size.x + at.x) * c.into_blocks + into_block) * 8;
     for (uint k = 0; k < 4; k++)
     {
-        to[2 * k] = two_halves(sum[k].xy);
-        to[2 * k + 1] = two_halves(sum[k].zw);
+        to[2 * k] = pack_half(sum[k].xy);
+        to[2 * k + 1] = pack_half(sum[k].zw);
     }
 }

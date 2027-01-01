@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Name, Node, Setting, Value, Wire, setting_of};
 
-use super::{Args, Command, NODES_PICKED, Run, Where, maybe, new, nodes, number, plain, switch, text, three};
+use super::{Args, Command, NODES_PICKED, Run, Where, is_off, maybe, new, nodes, number, plain, switch, text, three};
 use crate::Edit;
 use crate::canvas::{CARD_WIDTH, SPREAD};
 use crate::graph::{self, Item, item};
@@ -340,7 +340,7 @@ pub(super) fn list() -> Vec<Command> {
             keys: &["X", "Delete"],
             words: "remove erase",
             at: Where::Nodes,
-            inputs: vec![nodes()],
+            inputs: vec![nodes(), new()],
             refuses: NODES_PICKED,
             long: true,
             ..plain(
@@ -756,7 +756,7 @@ fn swap(edit: &mut Edit, id: &str, to: &str) -> Result<()> {
 fn mute(edit: &mut Edit, args: &Args) -> Result<()> {
     let nodes = graph::nodes_of(&edit.state.scene, &args.nodes(&edit.state)?);
     let all: Vec<Node> = nodes.iter().map(|n| edit.node(n)).collect::<Result<_>>()?;
-    let on = !all.iter().all(Node::muted);
+    let on = !all.iter().all(is_off);
     let mut refused = None;
     for (id, mut node) in nodes.iter().zip(all) {
         if on && let Some(kind) = edit.state.scene.kind(&node) {
@@ -772,6 +772,9 @@ fn mute(edit: &mut Edit, args: &Args) -> Result<()> {
                 refused = Some(format!("{} can't be muted: it {why}", edit.state.scene.title(id)));
                 continue;
             }
+        }
+        if !on && is_off(&node) && !node.muted() {
+            node.set("enabled", true.into());
         }
         let mut flags = node.all().map("flags").cloned().unwrap_or_default();
         flags.put("bypass", if on { true.into() } else { Value::Null });

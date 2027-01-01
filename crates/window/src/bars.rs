@@ -134,6 +134,11 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_stripes" => view.stripes,
         "toggle_sides" => view.sides,
         "toggle_xray" => view.xray,
+        "toggle_cavity" => view.solid.is("cavity"),
+        "flip_matcap" => view.solid.is("flip"),
+        "color_by_random" | "color_by_material" => {
+            view.shading == Shading::Color && view.solid.has("color_by", id.trim_start_matches("color_by_"))
+        }
         "show_shapes" => view.shows.shapes,
         "show_empties" => view.shows.empties,
         "pick_shapes" => view.picks.shapes,
@@ -241,7 +246,7 @@ const PIES: [(Pie, [&str; 8]); 5] = [
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
     &["duplicate", "duplicate_linked", "mirror_across", "rename", "delete"],
-    &["join", "cut"],
+    &["join", "cut", "join_with", "cut_with", "slice_with"],
     &[
         "origin_here",
         "toggle_only_origins",
@@ -483,6 +488,7 @@ impl Inside {
                 Opens::Pie(pie) => ui.open_at_mouse(Id::of(pie)),
                 Opens::CutShapes => ui.open_at_mouse(Id::of("cut shapes")),
                 Opens::AddRing => ui.open_at_mouse(ring),
+                Opens::Solid => ui.open_at_mouse(Id::of("solid options")),
                 Opens::Menus => {}
                 Opens::Favorites if self.chosen.favorites().is_empty() => {
                     let how = "Right-click any tool or line of a menu to put it into your Quick Favorites";
