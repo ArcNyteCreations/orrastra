@@ -159,6 +159,11 @@ impl Dice {
         let ratio = if flat { 0.5 + c } else { 1.0 };
         let size = 0.3 * b;
         let outside = self.of(2) == 0;
+        let over = if outside && self.of(3) == 0 {
+            self.roll(0.0, size)
+        } else {
+            0.0
+        };
         if self.of(3) == 0 {
             let side = unit(cross(one, self.place(1.0)));
             let other = cross(one, side);
@@ -184,6 +189,7 @@ impl Dice {
                 ratio,
                 stops: (0..12).map(|i| BevelStop { at: around(i), size }).collect(),
                 ends: None,
+                over,
             };
         }
         let other = unit(self.place(1.0));
@@ -227,6 +233,7 @@ impl Dice {
             ratio,
             stops: stops.into(),
             ends: Some(ends),
+            over,
         }
     }
 

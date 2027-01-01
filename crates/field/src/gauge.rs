@@ -929,7 +929,7 @@ fn common(a: Box3, b: Box3) -> Box3 {
 }
 
 /// How long the longest vector gets that has length 1 before (the largest singular value), rounded up.
-fn longest(m: [P3; 3]) -> f64 {
+pub(crate) fn longest(m: [P3; 3]) -> f64 {
     let s: [P3; 3] = std::array::from_fn(|i| std::array::from_fn(|k| dot(m[i], m[k])));
     let q = (s[0][0] + s[1][1] + s[2][2]) / 3.0;
     let off = s[0][1] * s[0][1] + s[0][2] * s[0][2] + s[1][2] * s[1][2];
