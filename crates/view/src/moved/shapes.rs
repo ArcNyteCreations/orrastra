@@ -438,12 +438,15 @@ impl Moving {
                 }
                 (far, last) = (next, (far, left));
             }
-            // the steps are right about the side it is on
-            if far * value < 0.0 {
+            // the steps are right about the side it is on, and a straight way down can miss what is bent
+            if far * value < 0.0 || !is_there {
+                if go == 0 {
+                    best = self.around(p, value, probe).unwrap_or(best);
+                }
                 break;
             }
             // past an edge the way of a side leads nowhere, and the one to the edge was right
-            if go > 0 && !(is_there && far.abs() < best.0.abs()) {
+            if go > 0 && far.abs() >= best.0.abs() {
                 break;
             }
             best = (far, up);
@@ -459,6 +462,22 @@ impl Moving {
         }
         let (far, up) = best;
         (far, up, owner.material)
+    }
+
+    /// The way down for a place where the slope turns on the way: a little at a time. None where that doesn't end at the surface.
+    fn around(&self, p: P3, value: f64, probe: &mut Probe) -> Option<(f64, P3)> {
+        let (mut at, mut left) = (p, value);
+        for _ in 0..16 {
+            let (up, much) = slope(at, 0.25 * self.cell, probe);
+            at = plus(at, up, -left / much);
+            left = probe.value(at);
+            if left.abs() < 0.01 * self.cell * much {
+                let way = less(p, at);
+                let far = long(way).copysign(value);
+                return (far != 0.0).then(|| (far, way.map(|x| x / far)));
+            }
+        }
+        None
     }
 
     /// As `seen` for many places close together, of which so many lie in the same tile that it is worked out as a whole.
