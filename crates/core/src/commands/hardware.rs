@@ -69,7 +69,7 @@ pub(super) fn list() -> Vec<Command> {
         ..number(id, name, help, usual)
     };
     let edges = Command {
-        words: "bolt screw rivet row spacing border flange ring panel kitops array",
+        words: "bolt screw rivet spacing border flange ring panel kitops",
         inputs: [
             meters("inset", "Inside by", "How far they lie from the edges", 0.015),
             meters(

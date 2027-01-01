@@ -63,6 +63,7 @@ wrong way costs a reader more than no name at all.
 | pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
 | piece | What a cut took out, as an object of its own | |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
+| hardware, `hardware` | Holes, screws, rivets, vents, panels and handles by standard sizes: one step on a face | The graphics card and other parts of a computer |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |

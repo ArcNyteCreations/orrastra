@@ -67,6 +67,8 @@ pub enum ShapeKind {
     },
     /// An outline of distances from Z and heights, turned all the way round Z.
     Revolved(Vec<[f64; 2]>),
+    /// A rod along Z with a thread, or what cuts one. In the middle a ridge begins where X points.
+    Thread(Thread),
     Sweep(Sweep),
     Surface(Surface),
     /// Walls or bars without an end.
@@ -128,6 +130,31 @@ pub struct Seam {
     pub size: f64,
     /// Of columns and stairs.
     pub steps: u32,
+}
+
+/// The profile of ISO 68-1, which metric and unified threads share: ridges of 60 degrees, an eighth of the pitch wide at the top and
+/// a quarter at the bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thread {
+    /// To the top of the ridges.
+    pub radius: f64,
+    /// From one ridge to the next. Below 0 it is a left-hand thread.
+    pub pitch: f64,
+    /// Half of how long it is.
+    pub tall: f64,
+}
+
+impl Thread {
+    /// To the bottom between two ridges: five eighths of a sharp triangle deep.
+    pub fn core(&self) -> f64 {
+        self.radius - 0.625 * 0.75f64.sqrt() * self.pitch.abs()
+    }
+
+    /// How fast the distance to its profile would change beside the slope of the ridges, at most.
+    pub(crate) fn steep(&self) -> f64 {
+        let climbs = self.pitch / (std::f64::consts::TAU * self.core());
+        (1.0 + 0.75 * climbs * climbs).sqrt()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

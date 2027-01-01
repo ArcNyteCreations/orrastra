@@ -200,3 +200,52 @@ fn vents_panels_and_handles_fit_the_box_they_are_drawn_in() {
         ],
     );
 }
+
+/// ISO 68-1 for M10 x 1.5: ridges to 5 mm, their bottom at 5 - 0.5413 * 1.5 mm, half as thick as the pitch in the middle between the two. The
+/// screw is 0.0315 mm thinner (ISO 965-1, 6g), so it touches the nut nowhere.
+#[test]
+fn a_screw_fits_its_nut_by_the_standard() {
+    let (pitch, core) = (1.5, 5.0 - 0.541266 * 1.5);
+    let slack = 0.5 * 0.0315;
+    for (settings, hand) in [("", 1.0), (r#", "left": true"#, -1.0)] {
+        let with = |more: &str| {
+            put(&format!(
+                r#"{{"what": "screw", "size": "M10", "head": "hex", "nut": true, "thread": "real"{settings}{more}}}"#
+            ))
+        };
+        let screw = with("");
+        let gauge = Gauge::new(&screw);
+        // a ridge has its middle where the height is a whole number of turns
+        let at = |r: f64, turns: f64, angle: f64| {
+            let height = pitch * (turns + hand * angle / std::f64::consts::TAU);
+            let p = [r * angle.cos(), r * angle.sin(), height];
+            gauge.probe().value([p[0] * 1e-3, p[1] * 1e-3, 0.01 + p[2] * 1e-3]) * 1e3
+        };
+        for angle in [0.0, 1.0, 2.5, -2.0] {
+            // in the air between plate and screw
+            let top = at(5.0 - slack - 0.005, -5.0, angle);
+            assert!(
+                top < 0.0 && at(5.0 - slack + 0.005, -5.0, angle) > 0.0,
+                "{angle}: {top}"
+            );
+            assert!(at(core - slack - 0.005, -5.5, angle) < 0.0);
+            assert!(at(core - slack + 0.005, -5.5, angle) > 0.0);
+            // in the nut, 23 to 28 mm below the face, there is air between the two all along the flanks
+            let r = 4.6;
+            let on_flank = 1.0 / 16.0 + (5.0 - 0.5 * slack - r) / (3f64.sqrt() * pitch);
+            for turns in [-16.0 - on_flank, -16.0 + on_flank] {
+                let v = at(r, turns, angle);
+                assert!(v > 0.0 && v < slack, "{v} at {angle}");
+            }
+        }
+    }
+    // a tapped hole has the same thread, and a smooth one that is as wide as the drill
+    let tapped = put(r#"{"size": "M10", "fit": "tapped", "thread": "real"}"#);
+    let met = |height: f64| {
+        let from = [0.0, 0.0, 0.01 + height * 1e-3];
+        let all = Gauge::new(&tapped).probe().crossings(from, [1.0, 0.0, 0.0], 0.09, 1e-9);
+        all[0] * 1e3
+    };
+    assert!((met(-7.5) - 5.0).abs() < 2e-3, "{}", met(-7.5));
+    assert!((met(-8.25) - 4.25).abs() < 2e-3, "{}", met(-8.25));
+}

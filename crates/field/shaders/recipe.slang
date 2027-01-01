@@ -48,7 +48,7 @@ public static const bool THERE_ARE_PIECES = false;
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
-    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17;
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, THREAD = 18;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
@@ -142,6 +142,15 @@ float cone(Step* s, float3 l)
     float2 ca = float2(q.x - min(q.x, q.y < 0.0 ? s.a : s.b), abs(q.y) - s.c);
     float2 cb = q - k1 + k2 * saturate(dot(k1 - q, k2) / dot(k2, k2));
     return (cb.x < 0.0 && ca.y < 0.0 ? -1.0 : 1.0) * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+
+// Ridges around a rod: a and b are its radii outside and between them, c from one ridge to the next, d half its height.
+float thread(Step* s, float3 l)
+{
+    float out = length(l.xy), turns = l.z / s.c - (out > 0.0 ? atan2(l.y, l.x) : 0.0) / 6.28318530718;
+    float beside = abs(s.c) * (abs(turns - round(turns)) - 0.0625), over = out - s.a;
+    float ridge = max(over, 0.5 * over + 0.86602540378 * beside);
+    return max(min(ridge, out - s.b) * s.e, abs(l.z) - s.d);
 }
 
 float lattice(Step* s, uint kind, float3 l)
@@ -733,6 +742,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case HALF_SPACE: return dot(l, float3(s.a, s.b, s.c)) - s.d;
         case REVOLVED: return line;
         case TUBE: return tube(s, l);
+        case THREAD: return thread(s, l);
         case SWEEP: if (ALL) return sweep(r, s, l); else return FAR;
         case SHEETS:
             if (!ALL || !THERE_ARE_PIECES) return FAR;

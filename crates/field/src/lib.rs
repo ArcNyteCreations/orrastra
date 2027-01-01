@@ -41,7 +41,7 @@ pub use hang::{Ground, Stand, Stands, goes_round, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind,
-    Shape, ShapeKind, Spot, turned,
+    Shape, ShapeKind, Spot, Thread, turned,
 };
 pub use solid::{Edge, Outline, Place, Point, Solid};
 pub use sweep::{Profile, Stop, Sweep};

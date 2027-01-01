@@ -317,6 +317,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             "tip",
             "length",
             "nut",
+            "thread",
             "by_chance",
         ],
         leaves: false,
@@ -417,7 +418,10 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         hardware(
             "cut_hole",
             "hole",
-            &[("B", "mouth", &["plain", "counterbore", "countersink"])],
+            &[
+                ("B", "mouth", &["plain", "counterbore", "countersink"]),
+                ("E", "thread", &["smooth", "real"]),
+            ],
         ),
         hardware(
             "cut_screw",
@@ -426,6 +430,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 ("H", "head", &["socket", "hex", "countersunk", "round"]),
                 ("S", "sunk", SWITCH),
                 ("N", "nut", SWITCH),
+                ("E", "thread", &["smooth", "real"]),
                 ("C", "by_chance", SWITCH),
             ],
         ),

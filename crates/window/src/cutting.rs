@@ -659,12 +659,13 @@ impl Inside {
                 "Let go: how deep   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
             }
             _ if PUTS.contains(&id) => {
-                const SAYS: [(&str, &str); 12] = [
+                const SAYS: [(&str, &str); 13] = [
                     ("size", "size"),
                     ("head", "head"),
                     ("mouth", "room for a head"),
                     ("sunk", "sunk in"),
                     ("nut", "nut"),
+                    ("thread", "thread"),
                     ("until", "through"),
                     ("depth", "depth"),
                     ("length", "length"),

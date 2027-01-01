@@ -104,6 +104,8 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
             "fit" => !is("what", "rivet"),
             "depth" => blind,
             "tip" => blind && !is("what", "rivet"),
+            "thread" => screw || hole && is("fit", "tapped"),
+            "pitch" | "left" => is("thread", "real") && (screw || hole && is("fit", "tapped")),
             "length" | "nut" => screw && (*setting.id == *"length" || !blind),
             "turn" | "by_chance" => screw,
             _ => true,

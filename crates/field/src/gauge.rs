@@ -498,6 +498,7 @@ impl Gauge {
                 leaf(self, Leaf::Sweep(made), whole, grows)
             }
             ShapeKind::Surface(surface) => leaf(self, Leaf::Surface(Smooth::new(surface)), whole, 1.0),
+            ShapeKind::Thread(thread) => leaf(self, Leaf::Thread(*thread), whole, 1.0),
             ShapeKind::Lattice {
                 pattern,
                 cell,

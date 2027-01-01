@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use orrastra_field::{
-    Bend, Change, Contour, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, dot, long, scale, sub,
+    Bend, Change, Contour, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, Thread, dot, long, scale, sub,
 };
 use orrastra_scene::Value;
 
@@ -35,7 +35,14 @@ pub(super) struct Here {
 
 pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
-    let size = size_of(call.word("size"), call.number("diameter")).context("The diameter has to be above 0")?;
+    let mut size = size_of(call.word("size"), call.number("diameter")).context("The diameter has to be above 0")?;
+    if call.number("pitch") > 0.0 {
+        size.pitch = call.number("pitch");
+        ensure!(
+            size.pitch < 0.5 * size.d,
+            "The pitch has to be less than half of the diameter"
+        );
+    }
     let on = match call.on("stays") {
         true => None,
         false => face(call, &of, "on")?,
@@ -242,7 +249,11 @@ pub(super) fn made(call: &Call, size: &Size, here: Here) -> Result<Made> {
         line[0][1] = bottom;
     }
     line.dedup();
-    let hole = vec![turned(call, &line)];
+    let mut hole = vec![turned(call, &line)];
+    if what != "rivet" && call.word("fit") == "tapped" && call.word("thread") == "real" {
+        let top = if least > 0.0 { -least } else { over };
+        hole.push(thread(call, size, size.d, [bottom, top]));
+    }
     let stands = match what {
         "screw" => screw(call, size, mouth, bottom, here),
         "rivet" => rivet(call, size, mouth, here),
@@ -264,6 +275,19 @@ fn turned(call: &Call, line: &[[f64; 2]]) -> Arc<Shape> {
         all.push(line[0]);
     }
     shape(call, ShapeKind::Revolved(all))
+}
+
+/// A rod with the thread of this size. All of them go round one axis as one thread does, so a screw fits its nut wherever that is.
+fn thread(call: &Call, size: &Size, across: f64, [low, high]: [f64; 2]) -> Arc<Shape> {
+    let pitch = if call.on("left") { -size.pitch } else { size.pitch };
+    let middle = 0.5 * (low + high);
+    let of = Thread {
+        radius: 0.5 * across,
+        pitch,
+        tall: 0.5 * (high - low),
+    };
+    let spot = Spot::new([0.0, 0.0, middle], [0.0, 0.0, 360.0 * (middle / pitch).fract()], 1.0);
+    shape(call, ShapeKind::Placed(spot, shape(call, ShapeKind::Thread(of))))
 }
 
 /// A prism of six sides, this far across them, standing on `low`.
@@ -337,7 +361,17 @@ fn screw(call: &Call, size: &Size, mouth: Mouth, bottom: f64, here: Here) -> Vec
     };
     let end = end.min(seat - size.pitch);
     let tip = (0.7 * size.pitch).min(0.5 * r);
-    let mut line = vec![[0.0, end], [r - tip, end], [r, end + tip]];
+    let real = call.word("thread") == "real";
+    // a thread stands around a core, which is all there is below the head then
+    let whole = r;
+    let r = match real {
+        true => 0.5 * size.d - 0.7 * size.pitch,
+        false => r,
+    };
+    let mut line = match real {
+        true => vec![[0.0, end], [r, end]],
+        false => vec![[0.0, end], [r - tip, end], [r, end + tip]],
+    };
     let mut drive = None;
     let mut all = vec![];
     match call.word("head") {
@@ -384,18 +418,39 @@ fn screw(call: &Call, size: &Size, mouth: Mouth, bottom: f64, here: Here) -> Vec
     if let Some(head) = all.pop() {
         body = joined(call, body, head, Operation::Union);
     }
+    if real {
+        let top = seat
+            - if call.word("head") == "countersunk" {
+                0.1 * size.d
+            } else {
+                0.0
+            };
+        let rod = turned(
+            call,
+            &[
+                [0.0, end],
+                [whole - tip, end],
+                [whole, end + tip],
+                [whole, top],
+                [0.0, top],
+            ],
+        );
+        let ridges = thread(call, size, size.d - size.slack, [end - size.pitch, top + size.pitch]);
+        let rod = joined(call, rod, ridges, Operation::Intersect);
+        body = joined(call, body, rod, Operation::Union);
+    }
     if let Some((across, top, deep)) = drive {
         let socket = six(call, across, [top - deep, top + OVER * across]);
         body = joined(call, body, socket, Operation::Subtract);
     }
     if nut {
         let low = here.floor - size.nut;
-        body = joined(
-            call,
-            body,
-            hex(call, size.hex[0], [low, here.floor + holds], true),
-            Operation::Union,
-        );
+        let mut nut = hex(call, size.hex[0], [low, here.floor + holds], true);
+        if real {
+            let inside = thread(call, size, size.d, [low - size.pitch, here.floor + size.pitch]);
+            nut = joined(call, nut, inside, Operation::Subtract);
+        }
+        body = joined(call, body, nut, Operation::Union);
     }
     vec![body]
 }

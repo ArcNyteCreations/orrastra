@@ -662,7 +662,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *A person can* draw a panel line along edges or freely, cut slots, vents and real holes for real screws, and drop in bolts, rivets and small parts that ride on the face.
 
-**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. How it works: DESIGN.md, *The cutter*. **Left:** holes and hardware; vents; threads; shading only; a line where two shapes cross; round bevels on lines that follow the surface.
+**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. Holes, screws, rivets, vents, panels and handles in metric and inch sizes, dropped, drawn as a box, or along edges; threads as real ridges when asked for. How it works: DESIGN.md, *The cutter*. **Left:** parts of one's own as hardware; greebles; a material of its own for a screw; shading only; a line where two shapes cross; round bevels on lines that follow the surface.
 
 The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shading only, and be made real by a switch.
 

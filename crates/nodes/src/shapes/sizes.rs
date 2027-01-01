@@ -21,6 +21,8 @@ pub(super) struct Size {
     pub bore: f64,
     /// Of the cone of a countersunk head, in degrees.
     pub cone: f64,
+    /// How much thinner than its name says the thread of a screw is, so that it turns in a nut: class 6g of ISO 965-1.
+    pub slack: f64,
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -47,6 +49,7 @@ const fn size(
         nut,
         bore,
         cone,
+        slack: 0.0,
     }
 }
 
@@ -83,6 +86,12 @@ const INCH: [Size; 10] = [
 ];
 
 impl Size {
+    /// `unit`: how many millimeters one of its numbers is.
+    fn with_slack(self, unit: f64) -> Size {
+        let slack = (0.015 + 0.011 * self.pitch * unit) / unit;
+        Size { slack, ..self }
+    }
+
     /// The same, this many times as large. What it is in numbers doesn't say the cone.
     fn times(self, by: f64) -> Size {
         let all = |x: f64| x * by;
@@ -98,6 +107,7 @@ impl Size {
             nut: all(self.nut),
             bore: all(self.bore),
             cone: self.cone,
+            slack: all(self.slack),
         }
     }
 }
@@ -107,8 +117,13 @@ pub(super) fn size_of(name: &str, across: f64) -> Option<Size> {
     if name == "own" {
         let off = |s: &Size| libm::log(s.d * 1e-3 / across).abs();
         let near = METRIC.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
-        return near.filter(|_| across > 0.0).map(|s| s.times(across / s.d));
+        return near
+            .filter(|_| across > 0.0)
+            .map(|s| s.with_slack(1.0).times(across / s.d));
     }
-    let of = |all: &[Size], unit| all.iter().find(|s| s.name == name).map(|s| s.times(unit));
+    let of = |all: &[Size], unit: f64| {
+        let found = all.iter().find(|s| s.name == name);
+        found.map(|s| s.with_slack(unit * 1e3).times(unit))
+    };
     of(&METRIC, 1e-3).or_else(|| of(&INCH, 0.0254))
 }

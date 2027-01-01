@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use orrastra_field::{
-    Bend, Change, Deform, Gauge, Operation, Pattern, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, add, scale, sub,
-    unit,
+    Bend, Change, Deform, Gauge, Operation, Pattern, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Thread, add,
+    scale, sub, unit,
 };
 
 use super::*;
@@ -358,6 +358,28 @@ fn leaning_shapes() -> Vec<Arc<Shape>> {
     (0..40).map(one).collect()
 }
 
+/// Threads of both hands, alone and cut into a block.
+fn threaded_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(77);
+    let one = |i: usize| {
+        let pitch = dice.roll(0.06, 0.2) * if i.is_multiple_of(3) { -1.0 } else { 1.0 };
+        let (radius, tall) = (dice.roll(0.3, 0.5), dice.roll(0.3, 0.8));
+        let rod = shape(ShapeKind::Thread(Thread { radius, pitch, tall }));
+        let rod = rod.placed(dice.place(0.2), dice.place(90.0), 1.0);
+        let (a, b, seam) = (trials::block([0.8, 0.7, 0.4]), vec![rod.clone()], Seam::SHARP);
+        match i % 2 {
+            0 => rod,
+            _ => shape(ShapeKind::Joined {
+                a,
+                b,
+                how: Operation::Subtract,
+                seam,
+            }),
+        }
+    };
+    (0..16).map(one).collect()
+}
+
 /// Lines sunk into chance shapes, which follow every bend and edge of them, and a second one across the first.
 fn sunk_shapes() -> Vec<Arc<Shape>> {
     let mut dice = Dice(34);
@@ -392,8 +414,9 @@ fn sunk_shapes() -> Vec<Arc<Shape>> {
 fn chance_shapes_are_met_where_they_are() {
     let mut bench = Bench::new();
     let (mut bad, mut seen) = (vec![], HashSet::new());
-    for seed in 0..5 {
+    for seed in 0..6 {
         let (recipes, rays) = match seed {
+            5 => (threaded_shapes(), 300),
             4 => (sunk_shapes(), 200),
             3 => (leaning_shapes(), 300),
             _ => ((0..100).map(|i| chance_shape(1000 * seed + i)).collect(), 40),
