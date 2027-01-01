@@ -12,7 +12,6 @@ macro_rules! shared {
     };
 }
 
-#[cfg(test)]
 pub(crate) use shared;
 
 /// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.

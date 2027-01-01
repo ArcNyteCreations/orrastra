@@ -12,6 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_color::Colors;
 use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
+use crate::calm::{self, Calm, Grainy};
 use crate::camera::View;
 use crate::pace::Pace;
 use crate::paths::{
@@ -1101,6 +1102,40 @@ impl Tracer {
         work.send()
     }
 
+    /// Takes the grain out of a picture with so many samples of each pixel, as it was last shown. `subject` and `view` are those it was begun
+    /// with. `again`: the last one that `calm` had is this one, when it had fewer.
+    pub fn calm(
+        &mut self,
+        calm: &mut Calm,
+        (subject, view): (&Arc<Subject>, &View),
+        samples: f32,
+        again: bool,
+    ) -> Result<()> {
+        let (programs, grainy) = grainy(&self.rest, &self.pixels, &self.subject)?;
+        calm.clean(
+            programs,
+            &mut self.turns,
+            &mut self.load,
+            &grainy,
+            (subject, view),
+            (samples, again),
+        )
+    }
+
+    /// The cleaned picture as it looks on a screen, as [`Tracer::to_screen`]. At rest the plain mean of more and more samples takes its
+    /// place: `samples` are those of each pixel that it was last shown with.
+    pub fn calm_to_screen(&mut self, calm: &mut Calm, samples: f32, into: &Image, colors: &Colors) -> Result<()> {
+        if Calm::is_plain(samples) {
+            return self.to_screen(into, colors);
+        }
+        let (programs, grainy) = grainy(&self.rest, &self.pixels, &self.subject)?;
+        calm.mix(programs, &mut self.turns, &mut self.load, &grainy, samples)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+        work.part("screen");
+        self.to_screen.draw(&mut work, colors, calm.picture(), into)?;
+        work.send()
+    }
+
     /// The pixels of the picture as it was last shown, from this one on, so many, row by row. Waits for the card.
     pub fn read(&mut self, at: [u32; 2], size: [u32; 2]) -> Result<Vec<Pixel>> {
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
@@ -1314,6 +1349,22 @@ impl Done {
         self.bad += more(old.bad, new.bad);
         self.capped += more(old.capped, new.capped);
     }
+}
+
+fn grainy<'a>(
+    rest: &'a Option<Arc<Rest>>,
+    pixels: &'a Option<PixelsThere>,
+    subject: &Option<SubjectThere>,
+) -> Result<(&'a calm::Programs, Grainy<'a>)> {
+    let rest = rest.as_ref().context("the programs are not there yet")?;
+    let pixels = pixels.as_ref().context("no picture was begun")?;
+    let grainy = Grainy {
+        size: pixels.size,
+        middle: subject.as_ref().context("no picture was begun")?.middle,
+        given: &pixels.given,
+        picture: &pixels.picture,
+    };
+    Ok((&rest.calm, grainy))
 }
 
 fn told(engine: &Option<Buffer>) -> Result<Told> {

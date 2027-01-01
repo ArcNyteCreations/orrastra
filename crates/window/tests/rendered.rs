@@ -176,6 +176,9 @@ fn a_rendered_view_is_what_a_render_is() {
             }
             assert!(began.elapsed() < PATIENCE, "the view has another lens than {name}");
         };
+        // without its grain the blur would have the sharp patterns in it
+        let clean = picture.shown().unwrap().rendering.as_ref().unwrap().denoise;
+        assert_eq!(clean, name == "sharp");
         let wants = render(&card, &mut tracer, picture.shown().unwrap(), size, 16);
         let wants = blocks(&wants, size[0] as usize, inside);
         // the render took its time from the view

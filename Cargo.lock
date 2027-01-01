@@ -2791,6 +2791,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "blake3",
+ "exr",
  "fancy-regex",
  "getrandom 0.4.4",
  "icu_normalizer",

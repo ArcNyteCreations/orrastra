@@ -10,6 +10,7 @@
 //!
 //! The programs are in `shaders`: `bounce.slang` is what happens at a surface, `rays.slang` and `walk.slang` find it.
 
+mod calm;
 mod camera;
 pub mod judge;
 mod lights;
@@ -34,6 +35,7 @@ mod tracer;
 mod tree;
 pub mod trials;
 
+pub use calm::Calm;
 pub use camera::{Bend, Iris, Part, Projection, Ray, View};
 pub use lights::{Lamp, LampKind};
 pub use matcap::{MATCAPS, MatCap};

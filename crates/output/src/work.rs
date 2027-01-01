@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use orrastra_core::{
-    Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, long, now_in_words,
-    scripts_of_render, size,
+    Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, is_whole, long,
+    now_in_words, scripts_of_render, size,
 };
 use orrastra_denoise::{Cleaned, Denoiser, Grainy};
 use orrastra_gpu::Card;
@@ -24,7 +24,7 @@ use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Meshes, Ready};
 use crate::beside::{AROUND, Beside, Steadier, parts, step};
-use crate::pictures::{How, Picture, is_other, is_whole};
+use crate::pictures::{How, Picture, is_other};
 use crate::sums::{Kept, Pace, SumsFiles};
 use crate::video::Video;
 use crate::words::About;
@@ -93,6 +93,8 @@ struct Work<'a> {
     took: (Duration, u32),
     /// How many pictures there were when this process began, and how many it handed to the writer.
     there: usize,
+    /// Listed as made, but gone or damaged when this process began.
+    gone: Vec<i64>,
     handed: usize,
     /// So many frames before and after each are looked at to keep it steady. 0: each is by itself.
     around: usize,
@@ -153,7 +155,8 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
     desk.log_performance(None);
     let mut now = finals.progress(id).unwrap_or_default();
     (now.stage, now.does) = (Stage::Renders, "Opening the scene".into());
-    let made = finals.made(id);
+    // what a person or a crash took away or broke since is made again. The list stays: a drive may be away for just this start
+    let (made, gone): (Vec<i64>, Vec<i64>) = finals.made(id).into_iter().partition(|f| is_whole(&one.file(*f)));
     now.skipped = 0;
     now.done = made.len();
     let _ = finals.say(id, &now);
@@ -182,6 +185,7 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
             looked: Instant::now(),
             took: (Duration::ZERO, 0),
             there: made.len(),
+            gone,
             handed: 0,
             around: if steadies(&scene, &one) { AROUND } else { 0 },
             row: Row::default(),
@@ -211,7 +215,10 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
     if let Err(e) = did {
         (now.stage, now.why) = (Stage::Failed, format!("{e:#}"));
     }
-    (now.does, now.part) = (String::new(), 0.0);
+    now.does = String::new();
+    if !matches!(now.stage, Stage::Paused | Stage::Stopped) {
+        now.part = 0.0; // else it says how far the picture is that it goes on with
+    }
     finals.log(
         id,
         &format!("Ends: {}, after {}. {}", now.stage.word(), long(now.spent), now.why),
@@ -398,8 +405,10 @@ impl Work<'_> {
                     && (i.saturating_sub(around)..=i + around).any(|j| is_mine(j) && near(i, j));
                 if wanted {
                     let frame = frames[i];
-                    self.now.frame = Some(frame);
-                    (self.now.part, self.now.samples) = (0.0, 0.0);
+                    if self.now.frame != Some(frame) {
+                        self.now.part = 0.0;
+                    }
+                    (self.now.frame, self.now.samples) = (Some(frame), 0.0);
                     let next = coming.take().filter(|c| c.frame == frame);
                     let next = next.unwrap_or_else(|| self.comes(frame, &mut turn, &meshes));
                     let ready = match self.worked_out(&next)? {
@@ -433,6 +442,9 @@ impl Work<'_> {
                             }
                         }
                     };
+                    if did.is_ok() {
+                        self.now.part = 0.0; // it counts as a whole one now
+                    }
                     match did {
                         Ok((_, made)) if around == 0 => self.writes(frame, made)?,
                         Ok((ready, made)) => self.waits(i, &ready, made),
@@ -850,7 +862,8 @@ impl Work<'_> {
                                 return Ok(Err(ends));
                             }
                         };
-                        self.took = (self.took.0 + working + began.elapsed(), self.took.1 + 1);
+                        // with what it had before going on, or the others would seem quick
+                        self.took = (self.took.0 + time + began.elapsed(), self.took.1 + 1);
                         return Ok(Ok(Made {
                             frame,
                             of,
@@ -1235,7 +1248,9 @@ impl Work<'_> {
             &self.one.id,
             &format!("Wrote {} to go on from after a crash", size(self.now.kept)),
         );
-        self.now.done = self.finals.made(&self.one.id).len();
+        let made = self.finals.made(&self.one.id).into_iter();
+        let there = |f: &i64| !self.gone.contains(f) || is_whole(&self.one.file(*f));
+        self.now.done = made.filter(there).count();
         for dark in self.writer.dark() {
             self.note(format!("Frame {dark} is all black"));
         }

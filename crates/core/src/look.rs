@@ -292,6 +292,8 @@ pub struct View {
     pub lens_blur: bool,
     /// Through a camera, what is sharp is marked.
     pub peaking: bool,
+    /// In Rendered, the grain is taken out while something moves, until a view at rest has samples enough to do without.
+    pub denoise: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -491,6 +493,7 @@ impl Default for View {
             counts: false,
             sizes: true,
             stripes: false,
+            denoise: true,
             sides: false,
             lens_blur: true,
             peaking: false,
@@ -598,6 +601,7 @@ impl View {
             ("sides", self.sides),
             ("lens_blur", self.lens_blur),
             ("peaking", self.peaking),
+            ("denoise", self.denoise),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -637,6 +641,7 @@ impl View {
             sides: is("sides", false),
             lens_blur: is("lens_blur", true),
             peaking: is("peaking", false),
+            denoise: is("denoise", true),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),
