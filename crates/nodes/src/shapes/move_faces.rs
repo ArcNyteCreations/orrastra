@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Flat faces moved out or in or tilted, with the faces beside them carried on until they meet. All of it is one step, and it goes along
+//! with the faces.
+
+use std::cell::OnceCell;
+use std::sync::Arc;
+
+use anyhow::Result;
+use orrastra_field::{Face, Gauge, Operation, Rim, RimSide, Rims, Shape, ShapeKind, dot};
+
+use super::cut::{OFF, OVER};
+use super::extrude::{One, SQUARE, deepest, ends, is_all, is_same, joined, wide};
+use super::{P3, shape};
+use crate::{Anchor, Call, Data};
+
+/// Farther than this, in degrees, nothing tilts.
+const STEEPEST: f64 = 80.0;
+
+/// A face, and where its plane goes.
+struct Moved {
+    face: Face,
+    rims: Arc<Rims>,
+    /// How high over the face the new plane is, at its middle and for each meter along X and Y.
+    plane: P3,
+}
+
+/// Where a face turns about.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hinge {
+    Middle,
+    Low,
+    High,
+}
+
+pub(super) fn moved(call: &Call) -> Result<Vec<Data>> {
+    let of = call.shape("field")?;
+    let picked = call.setting("faces").list().unwrap_or_default();
+    // one that a script or a later build wrote in another way costs only itself
+    let picked: Vec<_> = picked.iter().filter_map(|p| Anchor::read(p).ok()).collect();
+    let tilt = ["tilt_x", "tilt_y"].map(|id| call.number(id));
+    let hinge = match call.word("hinge") {
+        "low" => Hinge::Low,
+        "high" => Hinge::High,
+        _ => Hinge::Middle,
+    };
+    let all = planes(&of, &picked, call.number("distance"), tilt, hinge);
+    if all.is_empty() {
+        return Ok(vec![Data::Field(of)]);
+    }
+    let gauge = OnceCell::new();
+    let (mut cuts, mut fills) = (vec![], vec![]);
+    for face in &all {
+        let one = Tilted {
+            call,
+            of: &of,
+            gauge: &gauge,
+            face,
+            all: &all,
+        };
+        let (cut, fill) = one.made();
+        cuts.extend(cut);
+        fills.extend(fill);
+    }
+    let mut made = of;
+    for (solids, how) in [(cuts, Operation::Subtract), (fills, Operation::Union)] {
+        if !solids.is_empty() {
+            made = joined(call, made, solids, how);
+        }
+    }
+    Ok(vec![Data::Field(made)])
+}
+
+/// Whether these faces can go at all, each with the reason when not.
+pub fn can_move(of: &Arc<Shape>, face: &Anchor) -> Result<(), &'static str> {
+    let Some(rims) = of.rims(&face.handle.of[0], face.rest, face.at) else {
+        return Err("The outline of this face can't be read, so it can't be moved");
+    };
+    match carries(&rims) {
+        true => Ok(()),
+        false => Err(
+            "A wall beside this face is slanted and round, or slanted in a corner that goes in, and can't be carried on yet",
+        ),
+    }
+}
+
+/// The faces that go, each once, with their planes.
+fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f64; 2], hinge: Hinge) -> Vec<Moved> {
+    let mut all: Vec<Moved> = vec![];
+    if distance == 0.0 && tilt == [0.0; 2] {
+        return all;
+    }
+    let [about_x, about_y] = tilt.map(|t| libm::tan(t.clamp(-STEEPEST, STEEPEST).to_radians()));
+    for face in picked {
+        let Some(rims) = of.rims(&face.handle.of[0], face.rest, face.at) else {
+            continue;
+        };
+        if !carries(&rims) || all.iter().any(|known| is_same(&known.rims, &rims)) {
+            continue;
+        }
+        // about X the side of +Y goes up, about Y that of -X
+        let slope = [-about_y, about_x];
+        let at = [0, 1].map(|k| {
+            let own = rims.all.iter().flat_map(|r| &r.points).map(|p| p[k]);
+            let (low, high) = (own.clone().fold(f64::MAX, f64::min), own.fold(f64::MIN, f64::max));
+            match hinge {
+                Hinge::Middle => 0.5 * (low + high),
+                Hinge::Low => low,
+                Hinge::High => high,
+            }
+        });
+        let mut plane = [distance - slope[0] * at[0] - slope[1] * at[1], slope[0], slope[1]];
+        // the whole end of a part: something of it stays
+        if is_all(of, &rims) {
+            let most = highest(&plane, rims.all.iter(), 1.0);
+            plane[0] += (-deepest(of, &rims) - most).max(0.0);
+        }
+        all.push(Moved {
+            face: face.handle.of[0].clone(),
+            rims,
+            plane,
+        });
+    }
+    all
+}
+
+/// The highest place of a plane over these lines, or with -1 the lowest.
+fn highest<'a>(plane: &P3, rims: impl Iterator<Item = &'a Rim>, way: f64) -> f64 {
+    let all = rims.flat_map(|r| &r.points);
+    let over = all.map(|p| way * (plane[0] + plane[1] * p[0] + plane[2] * p[1]));
+    way * over.fold(f64::MIN, f64::max)
+}
+
+/// How much the wall beside a face takes it in as it goes up. Below 0 the face gets larger.
+fn narrows(side: &RimSide) -> f64 {
+    let up = if side.rises { -side.leans } else { side.leans };
+    up / (1.0 - up * up).max(1e-12).sqrt()
+}
+
+fn is_square(side: &RimSide) -> bool {
+    narrows(side).abs() < SQUARE
+}
+
+/// Whether the walls beside a face can go on: all are square to it, or flat and nothing of the face lies past them.
+fn carries(rims: &Rims) -> bool {
+    rims.all.iter().all(|rim| {
+        let n = rim.points.len();
+        let size = wide(rim);
+        (0..n).all(|i| {
+            let side = &rim.sides[i];
+            if side.leans.abs() < 1e-9 {
+                return true;
+            }
+            let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
+            let to = [b[0] - a[0], b[1] - a[1]];
+            let long = libm::hypot(to[0], to[1]);
+            let past = |p: &[f64; 2]| (p[0] - a[0]) * to[1] - (p[1] - a[1]) * to[0] > 1e-6 * size * long;
+            !rim.is_hole && rim.circle.is_none() && !side.beside.side.contains("wall") && !rim.points.iter().any(past)
+        })
+    })
+}
+
+struct Tilted<'a> {
+    call: &'a Call<'a>,
+    of: &'a Arc<Shape>,
+    gauge: &'a OnceCell<Gauge>,
+    face: &'a Moved,
+    all: &'a [Moved],
+}
+
+type Solids = Vec<Arc<Shape>>;
+
+impl Tilted<'_> {
+    /// What goes away and what comes on.
+    fn made(&self) -> (Solids, Solids) {
+        let Moved { rims, plane, .. } = self.face;
+        let size = wide(&rims.all[0]);
+        let none = 1e-9 * size;
+        let (high, low) = (self.reaches(1.0, size), self.reaches(-1.0, size));
+        // the face is called by the first of these two in every case
+        let air = self.under(plane, rims, -1.0, 0.0);
+        let solid = self.under(plane, rims, 1.0, 0.0);
+        let (mut cuts, mut fills) = (vec![], vec![]);
+        if low < -none {
+            let over = if ends(self.of, rims, None).1 < OFF * size {
+                OVER
+            } else {
+                OFF
+            } * size;
+            let grows = |side: &RimSide| self.grows(side, low, size);
+            let bodies = self.one(&grows).pushed(-low + over);
+            let air = self.both(Operation::Subtract, air.clone(), vec![solid.clone()]);
+            let mut ends = vec![air];
+            ends.extend(self.walls(false, OFF * size));
+            cuts.extend(bodies.into_iter().map(|one| self.cut(&ends, one)));
+        }
+        if high > none {
+            let grows = |side: &RimSide| self.grows(side, high, size);
+            let bodies = self.one(&grows).pulled(high + OFF * size);
+            let thin = self.both(Operation::Intersect, air, vec![solid.clone()]);
+            let solid = self.both(Operation::Union, thin, vec![solid]);
+            let mut ends = vec![solid];
+            ends.extend(self.walls(true, 0.0));
+            fills.extend(bodies.into_iter().map(|one| self.cut(&ends, one)));
+        }
+        (cuts, fills)
+    }
+
+    fn one<'b>(&'b self, grows: &'b dyn Fn(&RimSide) -> f64) -> One<'b> {
+        One {
+            call: self.call,
+            of: self.of,
+            gauge: self.gauge,
+            rims: &self.face.rims,
+            beside: &[],
+            inset: 0.0,
+            grows: Some(grows),
+        }
+    }
+
+    fn both(&self, how: Operation, a: Arc<Shape>, b: Solids) -> Arc<Shape> {
+        joined(self.call, a, b, how)
+    }
+
+    /// What of a solid lies within all of these.
+    fn cut(&self, ends: &[Arc<Shape>], one: Arc<Shape>) -> Arc<Shape> {
+        let mut rest = ends[1..].to_vec();
+        rest.push(one);
+        self.both(Operation::Intersect, ends[0].clone(), rest)
+    }
+
+    /// Of the faces that go, the one beside this side.
+    fn beside(&self, side: &RimSide) -> Option<&Moved> {
+        let mut others = self.all.iter().filter(|other| !std::ptr::eq(*other, self.face));
+        others.find(|other| other.face == side.beside)
+    }
+
+    /// How far a side has to go out for a plane that is so high over the face, or so far under it.
+    fn grows(&self, side: &RimSide, high: f64, size: f64) -> f64 {
+        if high > 0.0 && self.beside(side).is_some() {
+            return size;
+        }
+        match is_square(side) {
+            true => 0.0,
+            false => (-high * narrows(side)).max(0.0) + if high > 0.0 { 0.0 } else { OFF * size },
+        }
+    }
+
+    /// The highest place of the new plane over all that comes on, or with -1 the lowest over all that goes.
+    fn reaches(&self, way: f64, size: f64) -> f64 {
+        let Moved { rims, plane, .. } = self.face;
+        let mut far = highest(plane, rims.all.iter(), way);
+        // where the walls beside it lean out it gets larger, and the plane may go on up there
+        for _ in 0..6 {
+            if far * way <= 0.0 {
+                break;
+            }
+            let by = |_: &Rim, side: &RimSide| -self.grows(side, far, size);
+            let grown = rims.moved(&by).0;
+            let now = highest(plane, grown.iter().flatten(), way);
+            if (now - far) * way <= 1e-9 * size {
+                break;
+            }
+            far = now;
+        }
+        far
+    }
+
+    /// All on one side of a plane over a face.
+    fn under(&self, [at, x, y]: &P3, rims: &Rims, way: f64, past: f64) -> Arc<Shape> {
+        let long = (1.0 + x * x + y * y).sqrt();
+        let normal = [-x, -y, 1.0].map(|n| way * n / long);
+        let solid = shape(
+            self.call,
+            ShapeKind::HalfSpace {
+                normal,
+                offset: way * at / long + past,
+            },
+        );
+        shape(self.call, ShapeKind::Placed(rims.at, solid))
+    }
+
+    /// Where what is made ends: in the walls beside it, and in the new planes of those that go too.
+    fn walls(&self, comes: bool, past: f64) -> Solids {
+        let rims = &self.face.rims;
+        let mut all: Vec<Arc<Shape>> = vec![];
+        let mut known: Vec<&RimSide> = vec![];
+        for rim in rims.all.iter().filter(|r| !r.is_hole) {
+            let n = rim.points.len();
+            for (i, side) in rim.sides.iter().enumerate() {
+                if let Some(other) = self.beside(side).filter(|_| comes) {
+                    all.push(self.under(&other.plane, &other.rims, 1.0, 0.0));
+                    continue;
+                }
+                if side.leans.abs() < 1e-9 || known.contains(&side) {
+                    continue;
+                }
+                known.push(side);
+                let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
+                let long = libm::hypot(b[0] - a[0], b[1] - a[1]);
+                let up = if side.rises { -side.leans } else { side.leans };
+                let flat = (1.0 - up * up).sqrt();
+                let normal = [flat * (b[1] - a[1]) / long, flat * (a[0] - b[0]) / long, up];
+                // the wall of something that stands there is never cut
+                let past = if side.rises { 0.0 } else { past };
+                let solid = shape(
+                    self.call,
+                    ShapeKind::HalfSpace {
+                        normal,
+                        offset: dot(normal, [a[0], a[1], 0.0]) + past,
+                    },
+                );
+                all.push(shape(self.call, ShapeKind::Placed(rims.at, solid)));
+            }
+        }
+        all
+    }
+}

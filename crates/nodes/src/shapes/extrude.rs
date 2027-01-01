@@ -22,7 +22,7 @@ type Solids = Vec<Arc<Shape>>;
 /// What is left at the least of a part that is pushed away as a whole.
 const LEFT: f64 = 1e-3;
 /// Two walls that face nearly this way count as square.
-const SQUARE: f64 = 0.01;
+pub(super) const SQUARE: f64 = 0.01;
 /// So many places around a face are looked at.
 const LOOKS: usize = 24;
 
@@ -52,6 +52,7 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
             rims,
             beside: if call.on("together") { &faces } else { &[] },
             inset: call.number("inset"),
+            grows: None,
         };
         if far > 0.0 { one.pulled(far) } else { one.pushed(-far) }
     });
@@ -80,12 +81,12 @@ pub fn face_room(of: &Arc<Shape>, faces: &[Anchor]) -> Option<(f64, Option<f64>)
     each.reduce(|(a, d), (b, e)| (a.min(b), d.into_iter().chain(e).reduce(f64::min)))
 }
 
-fn joined(call: &Call, a: Arc<Shape>, b: Vec<Arc<Shape>>, how: Operation) -> Arc<Shape> {
+pub(super) fn joined(call: &Call, a: Arc<Shape>, b: Vec<Arc<Shape>>, how: Operation) -> Arc<Shape> {
     let seam = Seam::SHARP;
     shape(call, ShapeKind::Joined { a, b, how, seam })
 }
 
-fn is_same(a: &Rims, b: &Rims) -> bool {
+pub(super) fn is_same(a: &Rims, b: &Rims) -> bool {
     let of = |r: &Rims| {
         r.all
             .first()
@@ -99,7 +100,7 @@ fn is_same(a: &Rims, b: &Rims) -> bool {
 }
 
 /// How large it is, across.
-fn wide(rim: &Rim) -> f64 {
+pub(super) fn wide(rim: &Rim) -> f64 {
     let side = |k: usize| {
         let all = rim.points.iter().map(|p| p[k]);
         all.clone().fold(f64::MIN, f64::max) - all.fold(f64::MAX, f64::min)
@@ -108,15 +109,17 @@ fn wide(rim: &Rim) -> f64 {
 }
 
 /// One face, with all that lies flush with it.
-struct One<'a> {
-    call: &'a Call<'a>,
-    of: &'a Arc<Shape>,
+pub(super) struct One<'a> {
+    pub call: &'a Call<'a>,
+    pub of: &'a Arc<Shape>,
     /// Made when the first is asked.
-    gauge: &'a OnceCell<Gauge>,
-    rims: &'a Rims,
+    pub gauge: &'a OnceCell<Gauge>,
+    pub rims: &'a Rims,
     /// The faces that go together with it.
-    beside: &'a [&'a Face],
-    inset: f64,
+    pub beside: &'a [&'a Face],
+    pub inset: f64,
+    /// How far each side goes out, when what is made is cut to its shape later.
+    pub grows: Option<&'a dyn Fn(&RimSide) -> f64>,
 }
 
 impl One<'_> {
@@ -135,12 +138,12 @@ impl One<'_> {
         self.moved(&|_, side| match self.is_shared(side) {
             true if side.rises != out => -far * libm::tan(0.5 * side.leans.clamp(-1.0, 1.0).acos()).min(50.0),
             true => 0.0,
-            false => self.inset,
+            false => self.grows.map_or(self.inset, |grows| -grows(side)),
         })
     }
 
     /// Pulled out of the shape.
-    fn pulled(&self, far: f64) -> Vec<Arc<Shape>> {
+    pub fn pulled(&self, far: f64) -> Vec<Arc<Shape>> {
         let main = self.main(true, far);
         // over what is rounded at the rim it starts as far down as that goes
         let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * wide(&self.rims.all[0]));
@@ -156,14 +159,14 @@ impl One<'_> {
     }
 
     /// Pushed into it.
-    fn pushed(&self, far: f64) -> Vec<Arc<Shape>> {
+    pub fn pushed(&self, far: f64) -> Vec<Arc<Shape>> {
         let first = &self.rims.all[0];
         let size = wide(first);
         let (_, high) = ends(self.of, self.rims, None);
         let from = if high < OFF * size { OVER } else { OFF } * size;
         let mut far = far;
         // the whole end of a part: something of it stays
-        if self.inset <= 0.0 && is_all(self.of, self.rims) {
+        if self.grows.is_none() && self.inset <= 0.0 && is_all(self.of, self.rims) {
             far = far.min(deepest(self.of, self.rims));
         }
         let main = self.main(false, far);
@@ -189,7 +192,11 @@ impl One<'_> {
         if !edges.is_empty() {
             let (grows, deep) = self.room(&edges, &open, from, far);
             if deep > 0.0 {
-                let keeps = |side: &RimSide| if self.is_shared(side) { 0.0 } else { self.inset.max(0.0) };
+                let keeps = |side: &RimSide| match self.grows {
+                    Some(grows) => -grows(side),
+                    None if self.is_shared(side) => 0.0,
+                    None => self.inset.max(0.0),
+                };
                 let grown = self.moved(&|rim, side| if open(rim, side) { -grows } else { keeps(side) });
                 let floor = if deep < far { -deep } else { floor };
                 all.extend(self.bodies(&grown, from, floor, false));
@@ -440,7 +447,7 @@ impl One<'_> {
 }
 
 /// From the lowest to the highest of a shape over the plane of a face. With a way in the plane, along that.
-fn ends(of: &Arc<Shape>, rims: &Rims, along: Option<usize>) -> (f64, f64) {
+pub(super) fn ends(of: &Arc<Shape>, rims: &Rims, along: Option<usize>) -> (f64, f64) {
     let [low, high] = of.hold();
     let way: P3 = rims.at.axes[along.unwrap_or(2)];
     let corners = (0..8).map(|i| {
@@ -451,7 +458,7 @@ fn ends(of: &Arc<Shape>, rims: &Rims, along: Option<usize>) -> (f64, f64) {
 }
 
 /// Whether the whole part is under this face.
-fn is_all(of: &Arc<Shape>, rims: &Rims) -> bool {
+pub(super) fn is_all(of: &Arc<Shape>, rims: &Rims) -> bool {
     let around = rims.all.iter().filter(|r| !r.is_hole).flat_map(|r| &r.points);
     (0..2).all(|k| {
         let (low, high) = ends(of, rims, Some(k));
@@ -463,7 +470,7 @@ fn is_all(of: &Arc<Shape>, rims: &Rims) -> bool {
 }
 
 /// How far such a face can go in. Something stays of the part.
-fn deepest(of: &Arc<Shape>, rims: &Rims) -> f64 {
+pub(super) fn deepest(of: &Arc<Shape>, rims: &Rims) -> f64 {
     let thick = -ends(of, rims, None).0;
     (thick - LEFT.min(0.01 * thick)).max(0.0)
 }
