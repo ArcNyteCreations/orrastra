@@ -5,8 +5,8 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{
-    Kind, Map, Matrix, Name, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after, flipped, kind, lengths,
-    minus, neat, turned, volume,
+    Kind, Map, Matrix, Name, Node, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after, flipped, kind,
+    lengths, minus, neat, turned, volume,
 };
 
 use super::nodes::STEP;
@@ -248,6 +248,11 @@ fn keep(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         Some(node) => {
             let step = state.scene.nodes().get(&node).filter(|n| *n.kind == *CUT);
             let step = step.ok_or_else(|| anyhow!("{} is no cut", state.scene.title(&node)))?;
+            ensure!(
+                !takes_a_side(&state.scene, &node, step),
+                "{} took off a whole side, as large as that part needs. Elsewhere the same would take away whatever it meets, so it can't be kept",
+                state.scene.title(&node)
+            );
             let shown = shown(&state.scene, node.clone());
             let scale = shown.map_or(1.0, |id| lengths(&Edit::new(state.clone()).world(&id).turn)[0]);
             let all = &kind(CUT).expect("it is in the list").settings;
@@ -268,6 +273,24 @@ fn keep(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         false,
     );
     Ok(())
+}
+
+/// Whether its outline is all there is on one side of a line: far larger than what it cuts. Nothing in the scene says so.
+fn takes_a_side(scene: &Scene, node: &Name, step: &Node) -> bool {
+    let word = |name| step.setting(name).and_then(Value::text).unwrap_or_default();
+    let cuts = scene.wires_in(node).find(|w| *w.into == *"field");
+    let around = cuts.and_then(|w| scene.bounds(&w.from));
+    let (("drawn", "through"), Some((low, high))) = ((word("shape"), word("until")), around) else {
+        return false;
+    };
+    let points = Value::read(word("points")).ok();
+    let points = points.as_ref().and_then(Value::list).unwrap_or_default();
+    let ends = points.iter().filter_map(|p| match p.list()? {
+        [x, y, ..] => Some([x.number()?, y.number()?]),
+        _ => None,
+    });
+    let far = ends.map(|[x, y]| x.hypot(y)).fold(0.0, f64::max);
+    far > 1.5 * minus(high, low).iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
 fn piece_of_cut(edit: &mut Edit, args: &Args) -> Result<()> {

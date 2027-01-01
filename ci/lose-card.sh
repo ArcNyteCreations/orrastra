@@ -18,9 +18,20 @@ start() {
     ORRASTRA_LOSE_CARD="$1" "$program" "${@:2}" 2> "$work/said" & app=$!
     window=$(timeout 30 xdotool search --sync --onlyvisible --name 'Orrastra' | head -1)
     xdotool windowactivate --sync "$window" windowsize --sync "$window" 900 600
-    sleep 0.5
-    xdotool key F3; sleep 0.3; xdotool type cube; sleep 0.3; xdotool key Return; sleep 0.3
-    xdotool mousemove 5 5
+    # The star in the title says that the cube is in the scene. Without one after 10 seconds it is typed again, as the keys may have come
+    # before the window was ready for them. (44 starts, up to 24 side by side, never lost one; only GitHub's machines failed here.)
+    for _ in 1 2 3 4; do
+        sleep 0.5
+        xdotool key Escape; xdotool key F3; sleep 0.3; xdotool type cube; sleep 0.3; xdotool key Return
+        xdotool mousemove 5 5
+        for _ in $(seq 40); do
+            case "$(xdotool getwindowname "$window")" in \**) return ;; esac
+            sleep 0.25
+        done
+        echo "no cube in the scene yet, so it is typed again"
+    done
+    echo "the cube never came into the scene"
+    exit 1
 }
 
 # The window's pixels, as a sum. But for the bar at the bottom: it says what is held of memory, and that never rests.
@@ -38,8 +49,8 @@ cube() {
 
 # Waits for it. A busy machine shows the cube seconds after it is in the scene, and in the title. A picture from before that is no measure.
 comes() {
-    for _ in $(seq 60); do if cube; then return; fi; sleep 0.25; done
-    echo "the cube never came"
+    for _ in $(seq 240); do if cube; then return; fi; sleep 0.25; done
+    echo "the cube is in the scene, but not on the screen after a minute"
     exit 1
 }
 
