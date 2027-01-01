@@ -355,8 +355,7 @@ impl Gauge {
 
     /// Whether a part of it is a bevel: its numbers say how far the surface is only on the surface.
     pub fn has_bevels(&self) -> bool {
-        let is_one = |leaf: &Leaf| matches!(leaf, Leaf::Edge(_) | Leaf::Rim { .. } | Leaf::Bevel(_));
-        let is_bevel = |node: &Node| matches!(node, Node::Leaf(_, leaf) if is_one(leaf));
+        let is_bevel = |node: &Node| matches!(node, Node::Leaf(_, leaf) if leaf.is_bevel());
         self.nodes.iter().any(is_bevel)
     }
 

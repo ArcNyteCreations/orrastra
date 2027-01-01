@@ -2,6 +2,7 @@
 //! Strokes laid on shapes, and what is there afterwards, felt with rays.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use orrastra_field::{
     Bend, Bevel, BevelEnd, BevelStop, Contour, Corner, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape,
@@ -839,9 +840,8 @@ fn a_large_brush_that_swells_goes_over_what_is_small() {
     }
 }
 
-/// Away from its surface a bevel says only about how far off one is. What a stroke moved there was splinters.
-#[test]
-fn a_stroke_over_a_bevel_stays_smooth() {
+/// A cube of 1 m with one round edge, along X.
+fn beveled() -> Arc<Shape> {
     let wall = Wall::plane;
     let stop = |x: f64| BevelStop {
         at: [x, 0.5, 1.0],
@@ -864,7 +864,7 @@ fn a_stroke_over_a_bevel_stays_smooth() {
         stops: [-0.5, 0.5].map(stop).into(),
         ends: Some([-0.5, 0.5].map(end)),
     })));
-    let below = shape(ShapeKind::Joined {
+    shape(ShapeKind::Joined {
         a: block([0.5, 0.5], 1.0, 0.0),
         b: vec![round],
         how: Operation::Subtract,
@@ -873,7 +873,13 @@ fn a_stroke_over_a_bevel_stays_smooth() {
             size: 0.0,
             steps: 1,
         },
-    });
+    })
+}
+
+/// Away from its surface a bevel says only about how far off one is. What a stroke moved there was splinters.
+#[test]
+fn a_stroke_over_a_bevel_stays_smooth() {
+    let below = beveled();
     // along the bevel, then across it
     let out = [0.0, 0.5f64.sqrt(), 0.5f64.sqrt()];
     let along = (0..=12).map(|i| [[-0.24 + 0.04 * f64::from(i), 0.48, 0.98], out]);
@@ -925,4 +931,30 @@ fn an_edge_has_no_steps_where_coarse_tiles_meet_fine_ones() {
     let all: Vec<f64> = (-90..=90).map(far).collect();
     let bends = all.windows(3).map(|w| (w[0] + w[2] - 2.0 * w[1]).abs());
     lower(bends.fold(0.0, f64::max), 0.0007);
+}
+
+/// A large stroke over bevels showed half a second after the press. What takes longest is asked while the pointer hovers.
+#[test]
+fn a_stroke_where_the_pointer_was_begins_at_once() {
+    let out = [0.0, 0.5f64.sqrt(), 0.5f64.sqrt()];
+    let first = stroke("Draw", 0.15, &[], std::iter::once([[0.0, 0.48, 0.98], out]));
+    let begins = |ahead: bool| {
+        let (below, first) = (Arc::new(Below::new(&beveled(), &STILL)), first.clone());
+        work(move |job| {
+            let new = || Sculpting::new(job, &below, &Clay::on(&below), &first).unwrap();
+            if ahead {
+                new().look_ahead(&first).unwrap();
+            }
+            let began = Instant::now();
+            let mut sculpting = new();
+            sculpting.lay(&first, 0..1).unwrap();
+            (sculpting.clay().unwrap(), began.elapsed())
+        })
+    };
+    // other tests run beside this one, so the quickest of three counts
+    let best = |ahead: bool| (0..3).map(|_| begins(ahead)).min_by_key(|(_, took)| *took).unwrap();
+    let [(cold, long), (warm, short)] = [false, true].map(best);
+    println!("{long:?}, and {short:?} where the pointer was");
+    assert!(cold == warm, "another shape");
+    assert!(3 * short < 2 * long, "{short:?} of {long:?}");
 }

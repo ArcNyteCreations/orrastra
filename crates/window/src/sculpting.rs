@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use orrastra_core::{Args, Ask, Camera, Desk, Job, SCULPT, Sculpts, chance, sculpted_by};
+use orrastra_core::{Args, Ask, Camera, Desk, Job, SCULPT, Sculpts, Urgency, chance, sculpted_by};
 use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind};
-use orrastra_scene::{Kind, Map, Matrix, Name, Setting, V3, Value, dot, minus, new_id, unit};
+use orrastra_scene::{Kind, Map, Matrix, Name, Setting, Turn, V3, Value, dot, minus, new_id, unit};
 use orrastra_sculpt::{Below, Clay, Sculpting, Strokes, pulls, sculpt_settings};
 use orrastra_strokes::{
     Brush, Eye, Laying, Sample, Stroke, Surface, Symmetry, Touch as Place, brush_settings, has_size,
@@ -36,10 +36,14 @@ const PORTION: usize = 2;
 const IN_SIGHT: usize = 8;
 /// Out of a surface is asked around a place as large as this part of the brush.
 const AROUND: f64 = 0.15;
+/// The next place under the brush is got ready once it is this part of its radius away from the last one.
+const AWAY: f64 = 0.25;
 /// A straight stroke this near to an even angle is at that angle, in radians.
 const NEARLY: f32 = 0.03;
 
 type Ready = Mutex<Option<(Arc<Shape>, Arc<Gauge>)>>;
+/// The shape that no stroke lies on yet, and what its object does to it. Strokes know the same one again.
+type Fresh = Mutex<Option<(Arc<Shape>, Turn, Arc<Below>)>>;
 
 #[derive(Default)]
 pub(crate) struct Sculpt {
@@ -48,6 +52,9 @@ pub(crate) struct Sculpt {
     finds: Option<(Asked, Receiver<Option<Under>>)>,
     /// The shape that was asked last, got ready.
     ready: Arc<Ready>,
+    fresh: Arc<Fresh>,
+    /// The place that is ready for a stroke, or soon is.
+    ahead: Option<Ahead>,
     /// A press that isn't a stroke yet: nobody knows what it is on, or the last stroke isn't done.
     press: Option<Press>,
     stroke: Option<Arc<Drawn>>,
@@ -101,6 +108,14 @@ struct Under {
     pixel: f64,
 }
 
+/// Where a stroke can begin without waiting.
+struct Ahead {
+    on: Arc<Shape>,
+    brush: Brush,
+    place: Matrix,
+    at: V3,
+}
+
 struct Press {
     asked: Asked,
     answer: Option<Receiver<Option<Under>>>,
@@ -138,6 +153,7 @@ struct Drawn {
     begins: Stroke,
     place: [Matrix; 2],
     sight: Sight,
+    fresh: Arc<Fresh>,
     told: Mutex<Told>,
     laid: Mutex<Option<Laid>>,
     busy: AtomicBool,
@@ -323,13 +339,7 @@ impl Drawn {
             None => laid.insert(self.begin(job)?),
         };
         let surface = now.surface.clone();
-        let mut seen = Seen {
-            probe: surface.probe(),
-            place: self.place,
-            sight: self.sight,
-            wide: wide(&self.begins.brush),
-            hold: pulls(&self.begins.brush).then_some(&mut now.hold),
-        };
+        let mut seen = self.seen(&surface, &mut now.hold);
         // the surface is the one from before the stroke, so it makes no difference how the samples come
         let mut changed = false;
         while now.laying.is_some() && began.elapsed() < MOMENT {
@@ -412,7 +422,7 @@ impl Drawn {
     fn begin(&self, job: &Arc<Job>) -> Result<Laid> {
         let strokes = Strokes::read(&self.strokes)?;
         let (below, before) = if strokes.is_empty() {
-            let below = Arc::new(Below::new(&self.on, &self.begins.world));
+            let below = self.fresh();
             let none = Clay::on(&below);
             (below, none)
         } else {
@@ -436,6 +446,44 @@ impl Drawn {
             points: 0,
             showing: Duration::ZERO,
         })
+    }
+
+    fn fresh(&self) -> Arc<Below> {
+        let world = self.begins.world;
+        let mut fresh = lock(&self.fresh);
+        match &*fresh {
+            Some((of, seen, below)) if Arc::ptr_eq(of, &self.on) && *seen == world => below.clone(),
+            _ => {
+                let below = Arc::new(Below::new(&self.on, &world));
+                *fresh = Some((self.on.clone(), world, below.clone()));
+                below
+            }
+        }
+    }
+
+    /// Gets ready what the first dab will need, should the hand press here.
+    fn look_ahead(&self, job: &Arc<Job>) -> Result<()> {
+        let now = self.begin(job)?;
+        let (Some(mut laying), Some(sample)) = (now.laying, lock(&self.told).samples.pop_front()) else {
+            return Ok(());
+        };
+        let mut hold = now.hold;
+        laying.hand(sample, &mut self.seen(&now.surface, &mut hold));
+        let stroke = laying.stroke();
+        if stroke.points.is_empty() {
+            return Ok(());
+        }
+        Sculpting::new(job, &now.below, &now.before, stroke)?.look_ahead(stroke)
+    }
+
+    fn seen<'a>(&self, surface: &'a Gauge, hold: &'a mut Option<Place>) -> Seen<'a> {
+        Seen {
+            probe: surface.probe(),
+            place: self.place,
+            sight: self.sight,
+            wide: wide(&self.begins.brush),
+            hold: pulls(&self.begins.brush).then_some(hold),
+        }
     }
 
     /// Gives the scene the stroke so far, and the node what it left: so nothing is played again.
@@ -514,6 +562,7 @@ impl Inside {
             }
         }
         let known = self.sculpt.under.as_ref().filter(|(of, _)| of.same(&asked));
+        let known_now = known.is_some();
         if touch.pressed && ui.held(Button::Left) && self.sculpt.press.is_none() {
             let (at, time, pen) = (mouse, ui.input.time, ui.input.pen);
             let line = lines && (self.last_end().is_some() || self.sculpt.stroke.is_some());
@@ -529,7 +578,10 @@ impl Inside {
             });
         } else if touch.hover && known.is_none() && self.sculpt.finds.is_none() {
             let answer = self.finds(&asked);
-            self.sculpt.finds = Some((asked, answer));
+            self.sculpt.finds = Some((asked.clone(), answer));
+        }
+        if touch.hover && known_now && self.sculpt.press.is_none() && self.sculpt.stroke.is_none() {
+            self.look_ahead(&asked, smooths, ui.input.time);
         }
         self.begin_stroke(ui, view, parts);
         if touch.hover || drawing {
@@ -660,12 +712,7 @@ impl Inside {
         if self.sculpt.stroke.is_some() || self.desk.behind() || self.desk.now().version != self.now.version {
             return;
         }
-        let scene = &self.now.scene;
-        let Some(node) = scene.objects().get(&object).and_then(|o| o.node()).cloned() else {
-            return;
-        };
-        let goes_on = sculpted_by(scene, &object, &part.place.turn);
-        let Some(on) = below(&part, &node, goes_on.is_some()) else {
+        let Some(ground) = self.ground(&object, &part) else {
             return; // the view is a little behind
         };
         let mut press = self.sculpt.press.take().expect("just seen");
@@ -675,8 +722,32 @@ impl Inside {
             let time = ui.input.time;
             press.samples = ends.map(|at| sample(Passed { at, time, pen: None })).into();
         }
+        ui.drag += 1;
+        let drawn = self.drawn(object, &part, ground, press, ui.input.time, (1 << 62) + ui.drag);
+        self.sculpt.stroke = Some(Arc::new(drawn));
+        self.stroke_job();
+    }
+
+    /// What a stroke on this object lies on: its sculpt, where it has one, and the shape below that.
+    fn ground(&self, object: &Name, part: &Part) -> Option<(Option<Name>, Arc<Shape>)> {
+        let scene = &self.now.scene;
+        let node = scene.objects().get(object)?.node()?;
+        let goes_on = sculpted_by(scene, object, &part.place.turn);
+        let on = below(part, node, goes_on.is_some())?;
+        Some((goes_on, on))
+    }
+
+    fn drawn(
+        &self,
+        object: Name,
+        part: &Part,
+        (goes_on, on): (Option<Name>, Arc<Shape>),
+        press: Press,
+        until: f64,
+        drag: u64,
+    ) -> Drawn {
         let setting = |id: &str| {
-            let node = scene.nodes().get(goes_on.as_ref()?)?;
+            let node = self.now.scene.nodes().get(goes_on.as_ref()?)?;
             node.setting(id).cloned()
         };
         let sculpts = &self.look.sculpts;
@@ -689,8 +760,6 @@ impl Inside {
             }
         }
         let [right, _, toward] = sight.camera.axes();
-        ui.drag += 1;
-        let drag = (1 << 62) + ui.drag;
         let seed = (chance() >> 96) as u32;
         let begins = Stroke {
             invert: press.invert && !press.smooths,
@@ -707,7 +776,7 @@ impl Inside {
             world: part.place.turn,
             ..Stroke::new(brush)
         };
-        let drawn = Drawn {
+        Drawn {
             drag,
             object,
             node: goes_on.clone().unwrap_or_else(|| new_id(chance())),
@@ -719,9 +788,10 @@ impl Inside {
             begins,
             place: [part.place, part.back],
             sight,
+            fresh: self.sculpt.fresh.clone(),
             told: Mutex::new(Told {
                 samples: press.samples,
-                until: ui.input.time,
+                until,
                 ended: press.ended,
                 dropped: false,
             }),
@@ -730,9 +800,62 @@ impl Inside {
             asked: AtomicBool::new(false),
             more: AtomicBool::new(true),
             done: AtomicBool::new(false),
+        }
+    }
+
+    /// Gets the place under the brush ready while nobody presses yet, so that a stroke shows at once.
+    fn look_ahead(&mut self, asked: &Asked, smooths: bool, time: f64) {
+        let Some((_, Some(under))) = &self.sculpt.under else {
+            return;
         };
-        self.sculpt.stroke = Some(Arc::new(drawn));
-        self.stroke_job();
+        let object = under.object.clone();
+        if self.now.active.as_ref() != Some(&object) || !self.is_picked.contains(&object) {
+            return;
+        }
+        let Some(part) = part_of(&asked.parts, &object).cloned() else {
+            return;
+        };
+        if !has_size(&part.place.turn) || self.desk.behind() {
+            return;
+        }
+        let Some(ground) = self.ground(&object, &part) else {
+            return;
+        };
+        let brush = self.look.sculpts.brush(smooths);
+        let radius = wide(&brush).map_or_else(|meters| meters, |points| points * under.pixel);
+        let shape = part.shape.shape().expect("it has a ground");
+        let is_ready = |ahead: &Ahead| {
+            let off = minus(under.at, ahead.at);
+            Arc::ptr_eq(&ahead.on, shape)
+                && ahead.brush == brush
+                && ahead.place == part.place
+                && dot(off, off).sqrt() < AWAY * radius
+        };
+        if self.sculpt.ahead.as_ref().is_some_and(is_ready) {
+            return;
+        }
+        let (at, on, place) = (under.at, shape.clone(), part.place);
+        self.sculpt.ahead = Some(Ahead { on, brush, place, at });
+        let press = Press {
+            answer: None,
+            under: None,
+            asked: asked.clone(),
+            samples: [sample(Passed {
+                at: asked.at,
+                time,
+                pen: None,
+            })]
+            .into(),
+            ended: false,
+            invert: false,
+            line: false,
+            smooths,
+        };
+        let drawn = self.drawn(object, &part, ground, press, time, 0);
+        // one for another place stops the last one, which keeps what it has found
+        let work = move |job: &Arc<Job>| drawn.look_ahead(job);
+        let name = "Getting ready to sculpt";
+        self.desk.jobs().start(name, name, Urgency::Ahead, work, |_| {});
     }
 
     /// Tells the stroke where the hand went since the last picture.
