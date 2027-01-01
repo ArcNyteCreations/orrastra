@@ -2,6 +2,7 @@
 //! Nodes that make shapes. Most only add their step and work nothing out.
 
 mod arcs;
+mod beneath;
 mod between;
 pub(crate) mod cage;
 mod curves;
@@ -11,6 +12,8 @@ mod edges;
 pub(crate) mod extrude;
 mod filter;
 mod flat;
+pub(crate) mod hanging;
+mod hardware;
 mod hull;
 mod interior;
 mod meshes;
@@ -18,7 +21,9 @@ pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
 pub(crate) mod pattern;
+mod plates;
 pub(crate) mod sculpt;
+mod sizes;
 mod text;
 pub(crate) mod to_mesh;
 
@@ -84,15 +89,19 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 5,
+        version: 7,
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 4,
+        version: 3,
+        ..quick("hardware", hardware::hardware)
+    },
+    NodeCode {
+        version: 5,
         ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("move_faces", move_faces::moved)
     },
     NodeCode {
@@ -123,6 +132,16 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..rows("text_shape", text::shape)
     },
     quick("cage", cage::cage),
+    NodeCode {
+        version: 2,
+        reads: &[Reads::Id, Reads::TimeUnless0("wind"), Reads::Places(hanging::HELD)],
+        ..long("hanging_cable", hanging::cable)
+    },
+    NodeCode {
+        version: 1,
+        reads: &[Reads::Id, Reads::Not("shader")],
+        ..quick("field_look", look)
+    },
     quick("field_array", array),
     quick("field_boolean", boolean),
     quick("field_box", |call| {
@@ -173,7 +192,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         change(call, Change::Relief { relief, depth, scale })
     }),
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("field_edge_bevel", edges::bevels)
     },
     NodeCode {
@@ -674,6 +693,18 @@ fn material(call: &Call) -> Result<Vec<Data>> {
         name: call.word("material").into(),
         thickness,
         grain: call.numbers("grain"),
+        bar: None,
+    };
+    change(call, Change::Material(material.into()))
+}
+
+/// Says that it is made of what is wired into the shader of this step. The view finds that by the step's own id.
+fn look(call: &Call) -> Result<Vec<Data>> {
+    let material = Material {
+        by: call.id().clone(),
+        name: call.id().to_string(),
+        thickness: None,
+        grain: ZERO,
         bar: None,
     };
     change(call, Change::Material(material.into()))

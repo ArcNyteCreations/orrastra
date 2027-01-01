@@ -597,7 +597,7 @@ fn shown() -> Vec<Command> {
             "shading",
             0,
             "Every object in the same gray",
-            |l, _| l.view_mut().shading = Shading::Solid,
+            |l, _| l.view_mut().shade(Shading::Solid),
         ),
         (
             "shade_color",
@@ -606,7 +606,7 @@ fn shown() -> Vec<Command> {
             "shading random",
             0,
             "Each object in a color of its own, or in that of its material",
-            |l, _| l.view_mut().shading = Shading::Color,
+            |l, _| l.view_mut().shade(Shading::Color),
         ),
         (
             "shade_rendered",
@@ -615,7 +615,7 @@ fn shown() -> Vec<Command> {
             "shading render cycles path tracing light materials",
             0,
             "With its real light and materials, as a render shows it",
-            |l, _| l.view_mut().shading = Shading::Rendered,
+            |l, _| l.view_mut().shade(Shading::Rendered),
         ),
         (
             "toggle_denoise",

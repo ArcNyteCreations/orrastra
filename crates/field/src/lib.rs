@@ -33,7 +33,7 @@ use anyhow::{Result, ensure};
 
 pub use apart::changed;
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
-pub use cage::{Cage, CageFace, CagePoint};
+pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, off_line};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
@@ -44,7 +44,7 @@ pub use hang::{Ground, Stand, Stands, goes_round, rises, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind,
-    Shape, ShapeKind, Spot, turned,
+    Shape, ShapeKind, Spot, Thread, turned,
 };
 pub use solid::{Edge, Outline, Place, Point, Solid};
 pub use sweep::{Profile, Stop, Sweep};

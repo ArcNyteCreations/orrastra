@@ -29,13 +29,15 @@ pub struct Shape {
     hold: OnceLock<[[f64; 3]; 2]>,
     /// The lines around faces that were asked for, see [`Shape::rims`].
     rims: Mutex<Vec<Asked>>,
+    /// The bevels that it was asked for, see [`Shape::bevels`].
+    pub(crate) bevels: Mutex<Vec<Arc<crate::handles::AskedBevels>>>,
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
     tiled: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
-type Asked = (Face, [[f64; 3]; 2], Option<Arc<Rims>>);
+type Asked = (Face, Box<[Face]>, [[f64; 3]; 2], Option<Arc<Rims>>);
 
 #[derive(Debug)]
 pub enum ShapeKind {
@@ -68,8 +70,11 @@ pub enum ShapeKind {
         normal: [f64; 3],
         offset: f64,
     },
-    /// An outline of distances from Z and heights, turned all the way round Z.
-    Revolved(Vec<[f64; 2]>),
+    /// An outline of distances from Z and heights, turned all the way round Z. Of what is cut out, its lowest and its highest end have so
+    /// much air past them, as in [`Ends::Open`]; 0 for all else.
+    Revolved(Vec<[f64; 2]>, [f64; 2]),
+    /// A rod along Z with a thread, or what cuts one. In the middle a ridge begins where X points.
+    Thread(Thread),
     Sweep(Sweep),
     Surface(Surface),
     /// Walls or bars without an end.
@@ -133,6 +138,33 @@ pub struct Seam {
     pub steps: u32,
 }
 
+/// The profile of ISO 68-1, which metric and unified threads share: ridges of 60 degrees, an eighth of the pitch wide at the top and
+/// a quarter at the bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thread {
+    /// To the top of the ridges.
+    pub radius: f64,
+    /// From one ridge to the next. Below 0 it is a left-hand thread.
+    pub pitch: f64,
+    /// Half of how long it is.
+    pub tall: f64,
+    /// As in [`Ends::Open`], of one that is cut into something.
+    pub air: [f64; 2],
+}
+
+impl Thread {
+    /// To the bottom between two ridges: five eighths of a sharp triangle deep.
+    pub fn core(&self) -> f64 {
+        self.radius - 0.625 * 0.75f64.sqrt() * self.pitch.abs()
+    }
+
+    /// How fast the distance to its profile would change beside the slope of the ridges, at most.
+    pub(crate) fn steep(&self) -> f64 {
+        let climbs = self.pitch / (std::f64::consts::TAU * self.core());
+        (1.0 + 0.75 * climbs * climbs).sqrt()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeamKind {
     Sharp,
@@ -146,6 +178,23 @@ pub enum SeamKind {
     Engrave,
     Groove,
     Tongue,
+    /// These three sink what the second shape covers into the first, by as much everywhere, however that is bent: as deep as the size
+    /// with upright walls; or a V and a round, as deep as the size in the middle of a line that is twice as wide.
+    Sunk,
+    SunkV,
+    SunkRound,
+}
+
+impl SeamKind {
+    /// Whether the second shape is only a guide, and the first stays on both sides of it.
+    pub(crate) fn marks(self) -> bool {
+        use SeamKind::*;
+        matches!(self, Engrave | Groove | Tongue) || self.sinks()
+    }
+
+    pub fn sinks(self) -> bool {
+        matches!(self, SeamKind::Sunk | SeamKind::SunkV | SeamKind::SunkRound)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -551,7 +600,8 @@ impl Shape {
             partly,
             whole: OnceLock::new(),
             hold: OnceLock::new(),
-            rims: Mutex::new(vec![]),
+            rims: Mutex::default(),
+            bevels: Mutex::default(),
             holds: 0,
             tiled: false,
         };
@@ -575,21 +625,24 @@ impl Shape {
 
     /// What a flat face is bounded by, see [`Twin::rims`]. None when it is gone, or isn't flat. While something is dragged that was made
     /// out of the face, the same is asked for each picture, so the last ones are kept.
-    pub fn rims(self: &Arc<Shape>, face: &Face, rest: [f64; 3], near: [f64; 3]) -> Option<Arc<Rims>> {
+    pub fn rims(self: &Arc<Shape>, face: &Face, rest: [f64; 3], near: [f64; 3], with: &[Face]) -> Option<Arc<Rims>> {
         const KEPT: usize = 32;
         let known = || self.rims.lock().unwrap_or_else(PoisonError::into_inner);
         let asked = [rest, near];
-        if let Some((.., made)) = known().iter().find(|(f, at, _)| f == face && *at == asked) {
+        if let Some((.., made)) = known()
+            .iter()
+            .find(|(f, w, at, _)| f == face && **w == *with && *at == asked)
+        {
             return made.clone();
         }
-        let made = Twin::new(self).rims(face, rest, near).ok().flatten();
+        let made = Twin::new(self).rims(face, rest, near, with).ok().flatten();
         // all of it is covered by something now
         let made = made.filter(|rims| !rims.all.is_empty()).map(Arc::new);
         let mut all = known();
         if all.len() == KEPT {
             all.remove(0);
         }
-        all.push((face.clone(), asked, made.clone()));
+        all.push((face.clone(), with.into(), asked, made.clone()));
         made
     }
 
@@ -616,14 +669,30 @@ impl Shape {
 
     /// Where the cages in it go through themselves, by lines. Those in copies and bent ones are left out.
     pub fn crossings(&self) -> Vec<[[f64; 3]; 2]> {
+        let all = self.cages().into_iter();
+        all.flat_map(|(cage, spot)| {
+            let lines = cage.crossings.iter();
+            lines.map(move |ends| ends.map(|p| spot.outside(p)))
+        })
+        .collect()
+    }
+
+    /// The edges of these that can't be seen on the surface, as the faces beside them lie in one plane, and the way out of it.
+    pub fn partings(&self) -> Vec<([[f64; 3]; 2], [f64; 3])> {
+        let all = self.cages().into_iter();
+        all.flat_map(|(cage, spot)| {
+            let lines = cage.partings();
+            lines.map(move |(ends, out)| (ends.map(|p| spot.outside(p)), spot.turn(out)))
+        })
+        .collect()
+    }
+
+    fn cages(&self) -> Vec<(&Cage, Spot)> {
         let mut all = vec![];
         let mut left = vec![(self, Spot::new([0.0; 3], [0.0; 3], 1.0))];
         while let Some((shape, spot)) = left.pop() {
             match &shape.kind {
-                ShapeKind::Cage(cage) => {
-                    let lines = cage.crossings.iter();
-                    all.extend(lines.map(|ends| ends.map(|p| spot.outside(p))));
-                }
+                ShapeKind::Cage(cage) => all.push((&**cage, spot)),
                 ShapeKind::Placed(at, of) => left.push((of, spot.then(at))),
                 ShapeKind::Joined { .. }
                 | ShapeKind::Changed {

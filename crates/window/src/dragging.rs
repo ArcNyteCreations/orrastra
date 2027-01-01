@@ -15,6 +15,7 @@ use orrastra_view::Parts;
 
 use crate::Inside;
 use crate::left::Left;
+use crate::looping::loop_says;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
@@ -265,7 +266,7 @@ impl Inside {
             let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
                 return self.desk.tell("Nothing is picked", true);
             };
-            (hold, objects, self.chosen.of_tool(tool.command.id))
+            (hold, objects, self.chosen.of_tool(tool.kept_as()))
         };
         let here = self.view_is_here();
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
@@ -295,7 +296,7 @@ impl Inside {
 
     /// A tool as it is when it begins, with the pointer here.
     pub(crate) fn starts(&mut self, ui: &mut Ui, tool: Arc<Tool>, hold: Hold, start: Pointer) -> Running {
-        let kept = self.chosen.of_tool(tool.command.id);
+        let kept = self.chosen.of_tool(tool.kept_as());
         self.starts_with(ui, tool, hold, start, &kept)
     }
 
@@ -459,6 +460,10 @@ impl Inside {
         if let Some((view, mouse)) = mouse.filter(|(view, m)| !run.inside && view.has(*m)) {
             self.told(&mut run, Input::Here(pointer(ui, view, mouse)), &camera);
             run.inside = true;
+        }
+        if run.drag.tool().command.id == "loop_cut" && ui.pressed(Button::Right) {
+            self.told(&mut run, Input::Set("slide".into(), 0.0.into()), &camera);
+            return self.end(ui, run, Input::Keep); // in the middle
         }
         if ui.key("Escape") || ui.pressed(Button::Right) || ui.away && view.is_some() {
             return self.end(ui, run, Input::GiveUp);
@@ -637,8 +642,10 @@ impl Inside {
             });
             let Some((number, _)) = nonsense.filter(|_| !run.pressed) else {
                 if ends && run.drag.draws_points() {
-                    self.told(&mut run, Input::Keep, &camera); // closes it
-                    self.drag = Some(run);
+                    // closes it, and a line is done then
+                    if !self.told(&mut run, Input::Keep, &camera) {
+                        self.drag = Some(run);
+                    }
                     return ui.again(0.0);
                 }
                 if ends || run.drag.is_last() {
@@ -740,7 +747,7 @@ impl Inside {
             Some(End::Kept(kept)) if !kept.is_empty() => {
                 let tool = run.drag.tool();
                 let id = tool.command.id;
-                let kept = PreferenceChange::Set(Kept::Tools, id.into(), Some(Value::Map(kept.clone())));
+                let kept = PreferenceChange::Set(Kept::Tools, tool.kept_as().into(), Some(Value::Map(kept.clone())));
                 // what took off a side is far larger than the part, and nothing to cut with again
                 let cutter = run.drag.asked().filter(|_| id == "draw_cut" && tool.id != "cut_side");
                 let cutter = cutter.map(|asked| self.chosen.cut_with(cutter_of(asked, 1.0)));
@@ -960,7 +967,11 @@ impl Inside {
 
     /// The wheel is for the tool when it has a number for it. False when it moves the view.
     pub(crate) fn wheel_for_the_tool(&mut self, ui: &mut Ui, by: f32) -> bool {
-        let has = |run: &Running| run.drag.by_wheel().is_some();
+        if let Some(loops) = self.loops.as_mut().filter(|_| self.drag.is_none() && !ui.input.ctrl) {
+            loops.wheel(f64::from(by));
+            return true;
+        }
+        let has = |run: &Running| run.drag.by_wheel().is_some() || run.drag.chosen_by_wheel().is_some();
         if ui.input.ctrl || !self.drag.as_ref().is_some_and(has) {
             return false;
         }
@@ -1011,6 +1022,8 @@ impl Inside {
         } else if let Some(keys) = self.extrude_says(&run.drag, run.pressed, !run.typing.is_empty()) {
             keys
         } else if let Some(keys) = self.repeat_says(&run.drag, !run.typing.is_empty()) {
+            keys
+        } else if let Some(keys) = loop_says(&run.drag, !run.typing.is_empty()) {
             keys
         } else if let Some(chooses) = run.chooses {
             match chooses {

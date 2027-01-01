@@ -88,6 +88,9 @@ enum Kind {
     Leaned,
     /// A triangle of a cage.
     Facet,
+    Thread,
+    /// A round wire along a part of a circle.
+    Arc,
     /// Joins what was put aside with what is in hand.
     Join = 32,
     Shell,
@@ -164,7 +167,8 @@ impl Joint {
             SeamKind::Round => m.max(r),
             SeamKind::Chamfer => m.max(1.7072 * r),
             SeamKind::Smooth | SeamKind::Columns | SeamKind::Stairs | SeamKind::Pipe => m + r,
-            SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue => 2.0 * (m + r),
+            kind if kind.marks() => 2.0 * (m + r),
+            _ => unreachable!("all others are above"),
         }
     }
 
@@ -1167,6 +1171,10 @@ impl Writer<'_> {
                 cost += if near < 0.0 { points.len() as u32 / 4 } else { 1 };
                 (Kind::Revolved, vec![first, many, 0.0, 0.0, 0.0, 0.0, 0.0, near])
             }
+            Leaf::Thread(t) => {
+                let of = [t.radius, t.core(), t.pitch, t.tall].map(|x| x * k);
+                (Kind::Thread, [of.to_vec(), vec![1.0 / t.steep()]].concat())
+            }
             Leaf::Sweep(swept) => return self.sweep(swept, f, joint),
             Leaf::Surface(smooth) => return self.smooth(smooth, f, joint),
             Leaf::Cage(cage) => return self.cage(cage, f, joint),
@@ -1413,7 +1421,25 @@ impl Writer<'_> {
                     ends[1],
                     grows,
                 ];
-                let (at, joint) = (f.turned(leg.from.at, [x, y, z]), own(i));
+                let joint = own(i);
+                if let Some(bend) = &leg.bend {
+                    let numbers = [
+                        bend.round / k,
+                        bend.end[0] * k,
+                        bend.end[1] * k,
+                        numbers[1],
+                        numbers[2],
+                        grows,
+                        ends[0] + 2.0 * ends[1],
+                    ];
+                    let at = f.turned(bend.middle, [x, z, y]);
+                    self.push(
+                        step(Kind::Arc as u32 | joint.bits(), &at, &numbers, joint.size, joint.deep),
+                        1,
+                    )?;
+                    continue;
+                }
+                let at = f.turned(leg.from.at, [x, y, z]);
                 self.push(
                     step(Kind::Tube as u32 | joint.bits(), &at, &numbers, joint.size, joint.deep),
                     1,

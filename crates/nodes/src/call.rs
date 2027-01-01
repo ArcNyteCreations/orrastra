@@ -49,6 +49,8 @@ pub enum Reads {
     Camera,
     /// The solids of the objects that its settings `object` and `collection` name, as they stand from the one that `from` names.
     Objects,
+    /// Where the origins of the objects stand that these settings name, as seen from the one that `from` names. What they look like doesn't count.
+    Places(&'static [&'static str]),
     /// How long the pass of the simulation it is in is, or one frame.
     Step,
     /// The same, and all simulations that feel each other as they were a pass before. That makes the one it is in one of them. It
@@ -109,7 +111,7 @@ pub struct Call<'a> {
     pub(crate) files: &'a [(&'static str, String)],
     pub(crate) camera: Option<&'a Seen>,
     /// Where the objects stand that it reads. What they are made of comes in behind its own inputs, one input each.
-    pub(crate) placed: &'a [Placing],
+    pub(crate) placed: &'a [Option<Placing>],
     /// The scene, when the name of a file comes in by a wire: it says which may be opened.
     pub(crate) names: Option<&'a Scene>,
     pub(crate) upstream: Option<Upstream<'a>>,
@@ -228,9 +230,14 @@ impl Call<'_> {
     pub fn placed(&self) -> impl Iterator<Item = (&Placing, &Arc<Shape>)> {
         let own = self.kind.inputs.len();
         self.inputs.iter().filter_map(move |(into, data)| match data {
-            Data::Field(shape) => Some((self.placed.get(into.checked_sub(own)?)?, shape)),
+            Data::Field(shape) => Some((self.placed.get(into.checked_sub(own)?)?.as_ref()?, shape)),
             _ => None,
         })
+    }
+
+    /// Where the objects stand that it reads the places of, in the order its code names the settings. None where there is no such object.
+    pub fn places(&self) -> impl Iterator<Item = Option<[f64; 3]>> {
+        self.placed.iter().map(|place| place.map(|place| place.at))
     }
 
     /// The graph before it, for a type that has it worked out itself.

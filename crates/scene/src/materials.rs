@@ -260,7 +260,7 @@ fn last(path: &str) -> &str {
 }
 
 /// The type of node that gives faces a look.
-const MATERIAL_OUTPUT: &str = "look_output";
+const MATERIAL_OUTPUTS: [&str; 2] = ["look_output", "field_look"];
 
 /// Whether a setting of this type of node has materials by their names in a file.
 pub(crate) fn is_slots(kind: Option<&NodeKind>, setting: &str) -> bool {
@@ -347,14 +347,17 @@ impl Scene {
     /// What the faces of a geometry say that a Material Output gave its look: the node and the output that are wired into its shader. An
     /// empty one where nothing is, and none where this is no such node.
     pub fn output_shader(&self, node: &str) -> Option<Option<(&Name, &Name)>> {
-        let (id, _) = (self.nodes().full(node)).filter(|(_, node)| *node.kind == *MATERIAL_OUTPUT)?;
+        let (id, _) = (self.nodes().full(node)).filter(|(_, node)| MATERIAL_OUTPUTS.contains(&&*node.kind))?;
         let mut wires = self.wires_in(id).filter(|w| *w.into == *"shader" && !w.muted());
         Some(wires.next().map(|w| (&w.from, &w.out)))
     }
 
     /// The nodes that are wired into the shader of a Material Output.
     pub fn output_shaders(&self) -> impl Iterator<Item = &Name> {
-        let all = self.nodes().iter().filter(|(_, node)| *node.kind == *MATERIAL_OUTPUT);
+        let all = self
+            .nodes()
+            .iter()
+            .filter(|(_, node)| MATERIAL_OUTPUTS.contains(&&*node.kind));
         all.filter_map(|(id, _)| Some(self.output_shader(id)??.0))
     }
 

@@ -14,7 +14,7 @@ use orrastra_gpu::Card;
 use orrastra_nodes::Time;
 use orrastra_render::{Lamp, LampKind, Limits, Quality, Subject, Tracer, trials};
 use orrastra_scene::{DISPLACEMENT, Map, Material, Node, Object, SURFACE, Scene, Value, Wire, matter};
-use orrastra_view::{Parts, Subjects};
+use orrastra_view::{Parts, Subjects, Tells};
 use stage::made;
 
 fn at<'a>(map: &'a Map, name: &str) -> &'a Value {
@@ -446,7 +446,7 @@ fn copies_lack_nothing_that_they_have() {
     assert!(subject.things.len() > 1);
 
     // and made once more it is the same for the engine, or a view would begin its picture anew
-    let (results, views) = (desk.engine().results("picture"), [(Arc::default(), true)]);
+    let (results, views) = (desk.engine().results("picture"), [(Arc::default(), Tells::Lit)]);
     let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
     let second = stage::next(&desk, &first, &parts, &scene, &results, &views);
     let [first, second] = [first, second].map(|s| s.get(&views[0]).unwrap().clone());

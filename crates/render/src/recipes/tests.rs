@@ -6,8 +6,8 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use orrastra_field::{
-    Bend, Change, Deform, Gauge, Operation, Pattern, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, add, scale, sub,
-    unit,
+    Bend, Change, Deform, Gauge, Operation, Pattern, Profile, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stop,
+    Sweep, Thread, add, scale, sub, unit,
 };
 
 use super::*;
@@ -368,13 +368,113 @@ fn leaning_shapes() -> Vec<Arc<Shape>> {
     (0..40).map(one).collect()
 }
 
+/// Threads of both hands, alone and cut into a block.
+fn threaded_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(77);
+    let one = |i: usize| {
+        let pitch = dice.roll(0.06, 0.2) * if i.is_multiple_of(3) { -1.0 } else { 1.0 };
+        let (radius, tall) = (dice.roll(0.3, 0.5), dice.roll(0.3, 0.8));
+        let rod = shape(ShapeKind::Thread(Thread {
+            radius,
+            pitch,
+            tall,
+            air: [0.0; 2],
+        }));
+        let rod = rod.placed(dice.place(0.2), dice.place(90.0), 1.0);
+        let (a, b, seam) = (trials::block([0.8, 0.7, 0.4]), vec![rod.clone()], Seam::SHARP);
+        match i % 2 {
+            0 => rod,
+            _ => shape(ShapeKind::Joined {
+                a,
+                b,
+                how: Operation::Subtract,
+                seam,
+            }),
+        }
+    };
+    (0..16).map(one).collect()
+}
+
+/// Lines sunk into chance shapes, which follow every bend and edge of them, and a second one across the first.
+fn sunk_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(34);
+    let kinds = [SeamKind::Sunk, SeamKind::SunkV, SeamKind::SunkRound];
+    let one = |i: usize| {
+        let sink = |a, dice: &mut Dice| {
+            let size = dice.roll(0.02, 0.1);
+            let mut line = dice::block([size, 9.0, 9.0]);
+            line.at[0] = dice.roll(-0.3, 0.3);
+            let (kind, steps) = (kinds[i % 3], 0);
+            let line = shape(ShapeKind::Pulled(line)).placed([0.0; 3], dice.place(90.0), 1.0);
+            let (b, how) = (vec![line], Operation::Subtract);
+            shape(ShapeKind::Joined {
+                a,
+                b,
+                how,
+                seam: Seam { kind, size, steps },
+            })
+        };
+        let of = match i % 2 {
+            0 => trials::block([1.0, 0.9, 0.5]),
+            _ => chance_shape(5000 + i as u64),
+        };
+        let once = sink(of, &mut dice);
+        sink(once, &mut dice)
+    };
+    (0..60).map(one).collect()
+}
+
+/// Wires of parts of circles, from nearly straight to half a one, alone and in a seam with a block.
+fn bent_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(61);
+    let one = |i: usize| {
+        let r = dice.roll(0.03, 0.15);
+        let ends = [0, 1, 2].map(|_| dice.place(0.9));
+        let middles = ends.windows(2).map(|two| {
+            let (half, chord) = (scale(add(two[0], two[1]), 0.5), scale(sub(two[1], two[0]), 0.5));
+            let way = dice.place(1.0);
+            let on = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let out = unit(sub(way, scale(chord, on(way, chord) / on(chord, chord))));
+            let high = if i.is_multiple_of(3) { 1.0 } else { dice.roll(1e-5, 1.0) };
+            add(half, scale(out, high * on(chord, chord).sqrt()))
+        });
+        let middles = middles.collect();
+        let wire = shape(ShapeKind::Sweep(Sweep {
+            stops: ends
+                .map(|at| Stop {
+                    at,
+                    size: if i.is_multiple_of(4) { dice.roll(0.5, 1.5) } else { 1.0 },
+                    tilt: 0.0,
+                })
+                .to_vec(),
+            middles,
+            profile: Profile::Round(r),
+            flat: i.is_multiple_of(2),
+            closed: false,
+        }));
+        match i % 5 {
+            0 => shape(ShapeKind::Joined {
+                a: trials::block([0.8, 0.7, 0.4]),
+                b: vec![wire],
+                how: Operation::Subtract,
+                seam: Seam::SHARP,
+            }),
+            _ => wire,
+        }
+    };
+    (0..40).map(one).collect()
+}
+
 /// However a shape is put together, the card meets the surface where the gauge does.
 #[test]
 fn chance_shapes_are_met_where_they_are() {
     let mut bench = Bench::new();
     let (mut bad, mut seen) = (vec![], HashSet::new());
-    for seed in 0..4 {
+    for seed in 0..7 {
         let (recipes, rays) = match seed {
+            6 => (bent_shapes(), 200),
+            5 => (threaded_shapes(), 300),
+            4 => (sunk_shapes(), 200),
             3 => (leaning_shapes(), 300),
             _ => ((0..100).map(|i| chance_shape(1000 * seed + i)).collect(), 40),
         };
@@ -403,12 +503,10 @@ fn chance_shapes_are_met_where_they_are() {
             thickness,
         })
     };
-    let around = shape(ShapeKind::Revolved(vec![
-        [0.41, -0.39],
-        [1.5, 0.1],
-        [0.4, 0.2],
-        [0.3, 0.56],
-    ]));
+    let around = shape(ShapeKind::Revolved(
+        vec![[0.41, -0.39], [1.5, 0.1], [0.4, 0.2], [0.3, 0.56]],
+        [0.0; 2],
+    ));
     let seam = Seam {
         kind: SeamKind::Groove,
         size: 0.14,

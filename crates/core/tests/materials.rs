@@ -78,6 +78,33 @@ fn an_energy_surface_from_the_add_menu() {
     }
 }
 
+/// Between two that are picked it hangs from one to the other and keeps its length when one moves. With none picked it hangs by itself.
+#[test]
+fn a_cable_from_the_add_menu() {
+    let bench = Bench::new();
+    bench.run("move", [("objects", names(&["b"])), ("by", [3.0, 0.0, 4.0].into())]);
+    for (picked, held) in [(&["a", "b"][..], ["a", "b"]), (&[], ["", ""])] {
+        bench.run("select_none", []);
+        if !picked.is_empty() {
+            bench.run("select", [("objects", names(picked))]);
+        }
+        bench.run("hang_cable", [("kind", "chain".into())]);
+        let now = bench.0.now();
+        let object = now.active.clone().unwrap();
+        let node = now.scene.objects().get(&object).unwrap().node().unwrap().clone();
+        let node = now.scene.nodes().get(&node).unwrap();
+        let word = |id: &str| node.setting(id).and_then(Value::text).map_or("", |t| t).to_owned();
+        assert_eq!([word("start_on"), word("end_on")], held);
+        assert_eq!((word("from").as_str(), word("kind").as_str()), (&*object, "chain"));
+        assert_eq!(bench.material(&object).1.stuff().unwrap().id, "steel");
+        if !picked.is_empty() {
+            assert_eq!(node.setting("end"), Some(&[3.0, 0.0, 4.0].into()));
+            let long = node.setting("length").unwrap().number().unwrap();
+            assert!(long > 5.0 && long < 5.5, "{long}");
+        }
+    }
+}
+
 #[test]
 fn a_material_goes_through_its_life() {
     let bench = Bench::new();
@@ -897,4 +924,46 @@ fn a_model_with_odd_numbers_comes_in() {
             .wires_in(of("look_normal_map").0)
             .any(|wire| wire.from == *turns)
     );
+}
+
+/// Posts copied together with their cable hold the copy of it, and a post that is deleted leaves the end where it stood.
+#[test]
+fn a_cable_goes_along_with_copies_and_outlives_its_post() {
+    let bench = Bench::new();
+    bench.run("move", [("objects", names(&["b"])), ("by", [3.0, 0.0, 4.0].into())]);
+    bench.run("select", [("objects", names(&["a", "b"]))]);
+    bench.run("hang_cable", [("kind", "cable".into())]);
+    let active = || bench.0.now().active.clone().unwrap();
+    let of = |object: &Name, setting: &str| {
+        let now = bench.0.now();
+        let node = now.scene.objects().get(object).unwrap().node().unwrap().clone();
+        now.scene.nodes().get(&node).unwrap().setting(setting).unwrap().clone()
+    };
+    let cable = active();
+    bench.run("duplicate", [("objects", names(&["a", "b", &cable]))]);
+    let now = bench.0.now();
+    let is_new = |id: &&Name| !["a", "b", "c", "e", &*cable].contains(&&***id);
+    let copies: Vec<Name> = now
+        .scene
+        .objects()
+        .iter()
+        .map(|(id, _)| id)
+        .filter(is_new)
+        .cloned()
+        .collect();
+    let copy = copies
+        .iter()
+        .find(|id| {
+            let node = now.scene.objects().get(id).unwrap().node().unwrap();
+            *now.scene.nodes().get(node).unwrap().kind == *"hanging_cable"
+        })
+        .unwrap();
+    for setting in ["start_on", "end_on", "from"] {
+        let named = Name::from(of(copy, setting).text().unwrap());
+        assert!(copies.contains(&named), "{setting}: {named}");
+    }
+    bench.run("move", [("objects", names(&["b"])), ("by", [0.0, 2.0, 0.0].into())]);
+    bench.run("delete", [("objects", names(&["b"]))]);
+    assert_eq!(of(&cable, "end"), [3.0, 2.0, 4.0].into());
+    assert_eq!(of(&cable, "start_on").text().map(ToString::to_string), Some("a".into()));
 }

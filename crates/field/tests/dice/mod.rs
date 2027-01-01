@@ -104,7 +104,7 @@ impl Dice {
                 normal: unit(at),
                 offset: a,
             },
-            3 => ShapeKind::Revolved(line),
+            3 => ShapeKind::Revolved(line, [0.0; 2]),
             4 => ShapeKind::Lattice {
                 pattern: [Pattern::Gyroid, Pattern::SchwarzP, Pattern::Cubic][(1000.0 * b) as usize % 3],
                 cell: 1.0 + a,
@@ -231,6 +231,7 @@ impl Dice {
             return Bevel {
                 edge: 0,
                 asked: 0.0,
+                held: true,
                 outside,
                 walls: [Wall::plane(at, one), wall],
                 flat,
@@ -275,6 +276,7 @@ impl Dice {
         Bevel {
             edge: 0,
             asked: 0.0,
+            held: true,
             outside,
             walls: [Wall::plane(at, one), Wall::plane(at, other)],
             flat,
@@ -302,6 +304,7 @@ impl Dice {
         }
         let (a, b) = (0.3 * a, 0.3 * b);
         Sweep {
+            middles: vec![],
             stops,
             profile: match self.of(3) {
                 0 => Profile::Round(a),

@@ -63,10 +63,10 @@ pub use check::{Checked, Fault, FaultKind, Limits, Report, check};
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
-    Adding, Args, BEVEL, Command, EXAMPLES, Repeats, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of,
-    beveled_by, chance, command, commands, copies_now, count_pattern, custom_values, help, hidden_as_written,
-    hidden_parts, is_left_over, is_off, kept_planes, layers_stay, link, names_things, nearby, painted_by, read_hidden,
-    repeats, saved, sculpted_by, unused, with_ids, with_labels,
+    Adding, Args, BEVEL, Command, EXAMPLES, LoopLines, MOST_CUTS, Repeats, Run, STEPS, Unseen, Where, WhichStep,
+    adding, bevel_of, beveled_by, chance, command, commands, copies_now, count_pattern, custom_values, help,
+    hidden_as_written, hidden_parts, is_left_over, is_off, kept_planes, layers_stay, link, loop_lines, names_things,
+    nearby, painted_by, read_hidden, repeats, saved, sculpted_by, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use cutters::{cutter_of, cutter_says, way_of};
@@ -83,8 +83,8 @@ pub use folders::Folders;
 pub use home::{Home, Recent};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
-    Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Pie, Seen, Shading, Task,
-    Through, View, Ways,
+    Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie, Seen, Shading, Task,
+    Through, View, Ways, shown_mask,
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
