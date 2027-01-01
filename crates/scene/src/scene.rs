@@ -46,6 +46,7 @@ pub struct Scene {
     of_label: Pairs,
     of_material: Pairs,
     of_paint: Pairs,
+    follows: Pairs, // under an empty name, those that go along with a part of a shape
     // who uses an action
     acts: Pairs,
     node_acts: Pairs,
@@ -685,6 +686,12 @@ impl Scene {
         second(&self.of_parent, object)
     }
 
+    /// The objects that go along with a face, an edge, a point or a hole of their parent, and those whose origin does with one of
+    /// their own shape.
+    pub fn followers(&self) -> impl Iterator<Item = &Name> {
+        second(&self.follows, "")
+    }
+
     /// The objects people call this.
     pub fn called(&self, label: &str) -> impl Iterator<Item = &Name> {
         second(&self.of_label, label)
@@ -844,6 +851,16 @@ impl Scene {
             all.insert(node.clone());
         });
         all
+    }
+
+    /// The same by what was noted since [`Scene::take_touched`]: at least what differs from any version since then, found without
+    /// looking through the scene.
+    pub fn touched_nodes(&self) -> Vec<Name> {
+        let Some(touched) = &self.touched else { return vec![] };
+        let wired = touched.wires.iter().map(|(node, _)| node);
+        let acting = touched.actions.iter().flat_map(|action| self.nodes_acting(action));
+        let all: BTreeSet<&Name> = touched.nodes.iter().chain(wired).chain(acting).collect();
+        all.into_iter().cloned().collect()
     }
 
     /// The same for objects, collections, the scene's own settings by the names of the file, with the parts of its graph beside the
@@ -1052,6 +1069,7 @@ impl Scene {
             object.action().cloned(),
             object.material().cloned(),
             object.paint().cloned(),
+            object.follows_part().then(Name::default),
         ];
         let all = [
             &mut self.of_node,
@@ -1060,6 +1078,7 @@ impl Scene {
             &mut self.acts,
             &mut self.of_material,
             &mut self.of_paint,
+            &mut self.follows,
         ];
         for (all, first) in all.into_iter().zip(new) {
             if let Some(key) = first.map(|f| (f, id.clone()))
@@ -1089,6 +1108,7 @@ impl Scene {
                 o.action().cloned(),
                 o.material().cloned(),
                 o.paint().cloned(),
+                o.follows_part().then(Name::default),
             ]
         };
         let (old, new) = (ends(old), new.map(ends).unwrap_or_default());
@@ -1099,6 +1119,7 @@ impl Scene {
             &mut self.acts,
             &mut self.of_material,
             &mut self.of_paint,
+            &mut self.follows,
         ];
         for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new

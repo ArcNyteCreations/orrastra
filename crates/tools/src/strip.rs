@@ -163,7 +163,7 @@ impl Strip {
             controls: kind
                 .settings
                 .iter()
-                .filter(|s| found.reads(&s.id) && !is_left_over(s, found.setting(&s.id)))
+                .filter(|s| state.scene.reads(found, &s.id) && !is_left_over(s, found.setting(&s.id)))
                 .filter(|s| counts(&kind.id, s, |id| Some(value(kind.setting(id)?))))
                 .map(|s| Control::plain(s, value(s)))
                 .collect(),

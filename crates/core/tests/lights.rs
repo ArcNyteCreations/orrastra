@@ -152,3 +152,44 @@ fn settings_of_a_light_count_as_they_say() {
     assert!(r > g && g > b, "a warm one is red: {r} {g} {b}");
     desk.close();
 }
+
+/// What is hidden in the panel must do nothing, at no frame.
+#[test]
+fn only_what_acts_at_no_frame_is_left_out() {
+    let desk = Desk::open(|| {});
+    desk.run("add_sun_light", []);
+    let object = now(&desk).active.clone().unwrap();
+    let node = now(&desk).scene.objects().get(&object).unwrap().node().unwrap().clone();
+    let reads = |state: &State, setting: &str| state.scene.reads(state.scene.nodes().get(&node).unwrap(), setting);
+    let state = now(&desk);
+    assert!(reads(&state, "strength") && !reads(&state, "power") && !reads(&state, "temperature"));
+    desk.run(
+        "set_expression",
+        [
+            ("node", Value::Text(node.clone())),
+            ("param", "use_temperature".into()),
+            ("text", "F > 10".into()),
+        ],
+    );
+    let state = now(&desk);
+    assert!(reads(&state, "temperature"), "{:?}", desk.notice());
+    desk.close();
+}
+
+/// Nothing looks for a light inside an asset: its object would go dark without a word.
+#[test]
+fn a_light_stays_out_of_assets() {
+    let desk = Desk::open(|| {});
+    desk.run("add_light", []);
+    let node = Value::Text(now(&desk).active.clone().unwrap());
+    desk.run("group_nodes", [("nodes", node)]);
+    desk.run("create_asset", [("name", "Lamp".into())]);
+    let state = now(&desk);
+    light(&state, 0.0);
+    assert!(
+        desk.notice().is_some_and(|n| format!("{n:?}").contains("Take it out")),
+        "{:?}",
+        desk.notice()
+    );
+    desk.close();
+}

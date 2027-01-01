@@ -116,6 +116,12 @@ can show one node, each with its own place and origin.
 - **Origins alone** (`core/commands/origins.rs`): `move_origin` and `rotate_origin` are tools of their own. With *Only Origins* (`Look::only_origins`, *D*) the keys and arrows of Move and Rotate begin them. That is of the window, not of the scene, so no scene opens with it on.
   They land on the held shapes too (`Among::Shapes`), since those stand still. Under uneven sizes no turn of the origin gives the wanted axes at once, so `seen_from` goes there in steps, to 1e-13.
 - **An origin on what is picked** is worked out in a job through the `Twin`, as `set_origins` then needs it. In a hole it is the middle of the wall that is left (`Twin::axis`), not of the drill. A click in the view (`Aim::Origin`) asks for `set_origin` with what was landed on.
+- **Following a part** (`core/follow.rs`, `nodes/follow.rs`). An object can go along with a face, an edge, a point or a hole of a solid in place of the whole object (*Follow a Face, Edge or Hole*, `follow_part`), and an origin with a part of its own shape (*Follow* in the strip after
+  a click with Set Origin). In the file the object has `parent_type: "PART"` with `parent_part`, or `origin_part`. Both are an anchor, and beside it `frame`, where the part was last, in the shape's space; `center`, when the middle of a hole counts and not its wall; `moves`, when the shape has keys; and `lost` or
+  `covered`. So whoever asks for places reads them, and no shape has to be worked out for it. Only with `moves` is the part found anew at each frame (`Moment::part`).
+- After every command `follow::keep_up` looks at those whose shape is another one now (`Scene::followers`), within the same step to undo. A part is found in only those steps that its name speaks of (`field::Ground`), so a cut elsewhere costs nothing. **When the part is gone, what followed it stays where it was and says so; when it comes back, it is
+  followed again.** When something else was cut away at that place, the thing goes on with the face and the panel says it. Steps that are not quick, such as sculpting, are left out: the shape before them counts. What makes another shape of the same thing (Apply, Join, Own Copy, copies) says so in `Edit::carried`, so nothing jumps.
+- Not yet: parts of meshes; an origin follows what commands change, not a shape with keys; while a shape is dragged that something follows, the view shows it the long way, as the scene has it.
 - **A copy after a copy** (`core/commands/copies.rs`): `repeat_copy` reads the step from where the copies stand to what they were copied from
   (`State::copies`), so it holds after a move, turn or size made in between. *Repeat Last* (*Shift+R*) runs it as long as the moved copies are picked.
   `count` fills a row, a ring (`turn`, `about`) or a stair; `fill` and *Between* share the way instead of repeating it. All of one run is one step to undo.
@@ -146,11 +152,13 @@ can show one node, each with its own place and origin.
 
 A light is an object that shows a node of the type `light` (`nodes/light.rs`), as a camera shows its node. So its keys, expressions, undo, parents, copies and scripts are those of everything else. It shines along the -Z of its object.
 
-- **Settings that do nothing don't show:** `Node::reads` says which ones the type of light reads, for the panel, the node card and the strip of the last step. Their values stay, so changing the type and back loses nothing. That is also why a sun has a *Strength* of its own, in watts for each square meter, beside the *Power* in watts.
+- **Settings that do nothing don't show:** `Scene::reads` says which ones the type of light reads, for the panel, the node card and the strip of the last step. Their values stay, so changing the type and back loses nothing. That is also why a sun has a *Strength* of its own, in watts for each square meter, beside the *Power* in watts.
 - **`Light::at`** is the light at a moment, `Light::stands` the same where its object puts it. The object's scale sizes an area light and no other. A larger light is softer, not stronger, unless *Normalize* is off.
 - **A new light** (`core/commands/lights.rs`) stands over the left shoulder of who looks, aimed at what is picked, or else at where they look. Distance, size and power go by how large that is and by the scene's exposure, so a white wall there is white, for a ring as for a hall. *Shift+T* aims it anew.
 - **In the view** it is an `Empty` with its light in it. An area has its real size and a cone its real width.
-- **Not yet:** the picture engine doesn't take these lights, and shows its one daylight. Lamps of older scenes are still read from `lighting` and only listed.
+- **The picture engine gets them** in `Parts::gathered`, from the lights a view or a render shows. A scene that has no light stands in one sun. As soon as it has one of its own, hidden or not, that sun is gone; the even sky stays until the world comes.
+- **Not in assets:** nothing looks for a light or a camera there, so *Make an Asset* refuses a group with one that an object shows.
+- **Not yet:** lamps of older scenes are still read from `lighting` and only listed.
 
 ## Materials of objects
 

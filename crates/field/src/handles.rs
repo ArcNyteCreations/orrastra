@@ -851,6 +851,21 @@ impl<'a> Finder<'a> {
         })
     }
 
+    /// The middle of a hole beside a place on its wall, and how far that place is off the wall. None for a wall that is no hole's.
+    pub(crate) fn middle(&self, route: &Arc<Route>, side: u32, at: P3) -> Option<(f64, P3)> {
+        let back = self.of.back(route, at);
+        let ([low, high], _) = self.of.leaf(route).axis(side, back.at)?;
+        let [low, high] = [self.forth(route, low, Some(at))?, self.forth(route, high, Some(at))?];
+        let along = sub(high, low);
+        let middle = add(low, scale(along, dot(sub(at, low), along) / dot(along, along)));
+        let wall = Side {
+            route: route.clone(),
+            side,
+        };
+        let (off, out) = self.slope(&wall, at);
+        (dot(out, sub(middle, at)) > 0.0).then_some((off.abs(), middle))
+    }
+
     /// The value of a side as if it had no end.
     fn value(&self, s: &Side, p: P3) -> f64 {
         self.asked.set(self.asked.get() + 1);
