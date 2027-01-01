@@ -8,6 +8,7 @@ use orrastra_field::{Face, HandleKind, add, dot, face_axes, scale};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Kind, Map, Name, Range, Setting, V3, Value, back, flipped, kind, lengths, neat, way};
 
+use super::move_faces::MOVE;
 use super::nodes::STEP;
 use super::steps::put_on;
 use super::{Args, Command, Run, Where, find_object, maybe, new, plain, switch, text};
@@ -104,6 +105,30 @@ fn number(args: &Args, id: &str) -> f64 {
 }
 
 fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64) -> Result<()> {
+    let on = picked(edit, args)?;
+    // nothing for nothing: a drag that is given up, or comes back to where it began, leaves no step
+    if distance == 0.0 {
+        return Ok(());
+    }
+    let together = args.is("together");
+    one_step(edit, on, EXTRUDE, |edit, object, faces| {
+        let even = "a rim would not be as wide everywhere";
+        let size = size(edit, object, faces, (inset != 0.0).then_some(even))?;
+        let (distance, inset) = (neat(distance / size), neat(inset / size));
+        let settings = vec![
+            ("distance", distance.into()),
+            ("inset", inset.into()),
+            ("together", together.into()),
+        ];
+        // the new faces are picked, so the next one goes on from there
+        let side = if distance > 0.0 { "+z" } else { "-z" };
+        let end = |(i, face)| end(i, face, side, distance, [0.0; 2]);
+        Ok((settings, (0..).zip(faces).filter_map(end).collect()))
+    })
+}
+
+/// The faces that are given or picked, by their objects.
+pub(super) fn picked(edit: &Edit, args: &Args) -> Result<BTreeMap<Name, Vec<Anchor>>> {
     let mut on: BTreeMap<Name, Vec<Anchor>> = BTreeMap::new();
     let given = args.0.get("parts").filter(|p| **p != Value::Null);
     let parts: Vec<Anchor> = match given {
@@ -124,10 +149,19 @@ fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64) -> Result<()> 
         !on.is_empty(),
         "Pick a flat face first: with the Shape tool (Tab) faces light up, and a click picks one"
     );
-    // nothing for nothing: a drag that is given up, or comes back to where it began, leaves no step
-    if distance == 0.0 {
-        return Ok(());
-    }
+    Ok(on)
+}
+
+/// The settings of a step, and the faces that it makes, which still have to be told the step and the object.
+pub(super) type Made = (Vec<(&'static str, Value)>, Vec<Anchor>);
+
+/// One new step for each object, about these of its faces.
+pub(super) fn one_step(
+    edit: &mut Edit,
+    on: BTreeMap<Name, Vec<Anchor>>,
+    kind: &str,
+    made: impl Fn(&Edit, &Name, &[Anchor]) -> Result<Made>,
+) -> Result<()> {
     let (mut done, mut nodes, mut parts): (Vec<Name>, Vec<Name>, Vec<Anchor>) = (vec![], vec![], vec![]);
     for (object, faces) in on {
         let shape = edit.object(&object)?.node().cloned();
@@ -139,26 +173,19 @@ fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64) -> Result<()> 
             ));
             continue;
         }
-        let size = size(edit, &object, &faces, inset)?;
-        let (distance, inset) = (neat(distance / size), neat(inset / size));
+        let (settings, ends) = made(edit, &object, &faces)?;
         let [x, y] = edit.place(&shape);
-        let node = edit.add_node(EXTRUDE, [x + STEP, y])?;
-        let written = faces.iter().map(Anchor::write).collect();
-        let all: [(&str, Value); 4] = [
-            ("faces", Value::List(written)),
-            ("distance", distance.into()),
-            ("inset", inset.into()),
-            ("together", args.is("together").into()),
-        ];
+        let node = edit.add_node(kind, [x + STEP, y])?;
         let mut one = edit.node(&node)?;
-        all.into_iter().for_each(|(name, value)| one.set(name, value));
+        one.set("faces", Value::List(faces.iter().map(Anchor::write).collect()));
+        settings.into_iter().for_each(|(name, value)| one.set(name, value));
         edit.put_node(&node, one);
         put_on(edit, &object, &node, &node)?;
-        // the new faces are picked, so the next one goes on from there
-        let ends = (0..)
-            .zip(&faces)
-            .filter_map(|(i, face)| end(&object, &node, i, face, distance));
-        parts.extend(ends);
+        parts.extend(ends.into_iter().map(|mut end| {
+            end.object = Some(object.clone());
+            end.handle.of[0].by = (&*node).into();
+            end
+        }));
         done.push(shape);
         nodes.push(node);
     }
@@ -167,17 +194,17 @@ fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64) -> Result<()> 
     Ok(())
 }
 
-/// What a face becomes that is pulled out of the face `of`.
-fn end(object: &Name, node: &Name, solid: u32, of: &Anchor, distance: f64) -> Option<Anchor> {
-    let out = of.out?;
-    let axes = face_axes(of.axes?, out)?;
-    let side = if distance > 0.0 { "+z" } else { "-z" };
+/// What the face `of` becomes, so far out of its place and with such a slope along its own X and Y.
+pub(super) fn end(solid: u32, of: &Anchor, side: &str, distance: f64, slope: [f64; 2]) -> Option<Anchor> {
+    let axes = face_axes(of.axes?, of.out?)?;
+    let long = (1.0 + slope[0] * slope[0] + slope[1] * slope[1]).sqrt();
+    let way = [-slope[0], -slope[1], 1.0].map(|x| x / long);
     Some(Anchor {
-        object: Some(object.clone()),
+        object: None,
         handle: orrastra_field::Handle {
             kind: HandleKind::Face,
             of: vec![Face {
-                by: (&**node).into(),
+                by: "".into(),
                 solid,
                 side: side.into(),
                 copies: vec![],
@@ -187,18 +214,21 @@ fn end(object: &Name, node: &Name, solid: u32, of: &Anchor, distance: f64) -> Op
         rest: [0.0, 0.0, distance],
         at: add(of.at, scale(axes[2], distance)),
         axes: Some(axes),
-        out: Some(out),
+        out: Some(std::array::from_fn(|k| (0..3).map(|i| axes[i][k] * way[i]).sum())),
     })
 }
 
-/// How many meters of the world one of the shape is, out of these faces and along them.
-fn size(edit: &Edit, object: &Name, faces: &[Anchor], inset: f64) -> Result<f64> {
+/// How many meters of the world one of the shape is, out of these faces. And along them too, when it is said what would come of it
+/// otherwise.
+pub(super) fn size(edit: &Edit, object: &Name, faces: &[Anchor], along: Option<&str>) -> Result<f64> {
     let label = edit.label(object);
     for face in faces {
-        let side = &face.handle.of[face.on].side;
+        let of = &face.handle.of[face.on];
+        // the one side of a plane is called so too
+        let flat = edit.node(&Name::from(&*of.by)).is_ok_and(|node| *node.kind == *MOVE);
         ensure!(
-            !side.contains("wall"),
-            "A round face of {label} can't be extruded. Pull it instead: that changes its radius"
+            flat || !of.side.contains("wall"),
+            "A round face of {label} can't go as a whole. Pull it instead: that changes its radius"
         );
     }
     let turn = edit.world(object).turn;
@@ -219,8 +249,9 @@ fn size(edit: &Edit, object: &Name, faces: &[Anchor], inset: f64) -> Result<f64>
             .iter()
             .all(|(a, b)| across(*a, *b) < 1e-6 * size * size);
     ensure!(
-        even || inset == 0.0 && faces.iter().all(|f| same(out_of(f))),
-        "{label} is scaled unevenly, so a rim would not be as wide everywhere. Use Apply > Scale first"
+        even || along.is_none() && faces.iter().all(|f| same(out_of(f))),
+        "{label} is scaled unevenly, so {}. Use Apply > Scale first",
+        along.unwrap_or("these faces would not go equally far")
     );
     Ok(size)
 }

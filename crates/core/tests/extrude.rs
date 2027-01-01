@@ -7,7 +7,7 @@ use orrastra_core::{Args, Edit, State, change, command};
 use orrastra_field::{Face, Gauge, Shape, Twin};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Anchor, Data};
-use orrastra_scene::{Name, Value};
+use orrastra_scene::{Name, Node, Value, Wire};
 
 #[path = "../../nodes/tests/works/mod.rs"]
 mod works;
@@ -185,4 +185,125 @@ fn it_stays_when_the_part_goes_into_an_asset() {
             assert_eq!(size(&edit), has, "{only:?}, finished, as it was: {back}");
         }
     }
+}
+
+/// Offset and tilt: lengths and angles are of the world, also in a mirror, and the face that came of it can go on.
+#[test]
+fn faces_move_and_tilt_as_they_are() {
+    let here = |edit: &Edit| {
+        let [part] = &edit.state.parts[..] else {
+            panic!("one is picked")
+        };
+        let twin = Twin::new(&shape(edit));
+        let rims = twin.rims(&part.handle.of[0], part.rest, part.at).unwrap();
+        let out = rims.expect("it is where it says").at.axes[2];
+        let off: f64 = (0..3).map(|i| (out[i] - part.out.unwrap()[i]).abs()).sum();
+        assert!(off < 1e-9, "{out:?}, not {:?}", part.out);
+    };
+    let mut edit = cube([2.0; 3], &["+z"]);
+    go(&mut edit, "offset_faces", &[("distance", 0.5.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.75]);
+    here(&edit);
+    go(&mut edit, "pull", &[("distance", 0.1.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.8], "a pull changes the number of the step");
+    go(&mut edit, "pull", &[("distance", (-0.1).into())]).unwrap();
+    here(&edit);
+    go(&mut edit, "extrude", &[("distance", 0.1.into())]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 0.8]);
+
+    for (scale, high) in [([2.0; 3], -1.0), ([2.0, -2.0, 2.0], 1.0)] {
+        for hinge in ["middle", "low"] {
+            let mut edit = cube(scale, &["+z"]);
+            let all = [("tilt_x", 20.0.into()), ("hinge", hinge.into())];
+            go(&mut edit, "tilt_faces", &all).unwrap();
+            here(&edit);
+            // about X the side of +Y goes up in the world, and that is -Y of a part that is mirrored along it
+            let solid = Gauge::new(&shape(&edit));
+            let (tan, mut probe) = (20f64.to_radians().tan(), solid.probe());
+            let low = if hinge == "low" { 0.5 } else { 0.0 };
+            for y in [-0.45, 0.1, 0.45] {
+                let top = probe.crossings([0.1, y, 3.0], [0.0, 0.0, -1.0], 9.0, 1e-9)[0];
+                let up = -high * tan * (y + low);
+                assert!(
+                    (3.0 - top - 0.5 - up).abs() < 1e-6,
+                    "{scale:?} {hinge} {y}: {}",
+                    2.5 - top
+                );
+            }
+        }
+    }
+    // held beside its middle, tilted, and on from there
+    let mut edit = cube([1.0; 3], &["+z"]);
+    let mut parts = edit.state.parts.to_vec();
+    (parts[0].rest, parts[0].at) = ([0.35, -0.35, 0.5], [0.35, -0.35, 0.5]);
+    edit.state.parts = parts.into();
+    go(&mut edit, "tilt_faces", &[("tilt_y", 12.0.into())]).unwrap();
+    here(&edit);
+    go(&mut edit, "offset_faces", &[("distance", 0.2.into())]).unwrap();
+    here(&edit);
+
+    let mut edit = cube([1.0, 1.0, 4.0], &["+z"]);
+    let why = go(&mut edit, "tilt_faces", &[("tilt_x", 9.0.into())]).unwrap_err();
+    assert!(why.to_string().contains("Apply > Scale"), "{why}");
+}
+
+/// What made a face goes, and what is around it closes. A face that no step made says so, and nothing changes.
+#[test]
+fn a_face_that_goes_takes_its_step_along() {
+    let part = |edit: &Edit, kind: &str, side: &str| {
+        let nodes = edit.state.scene.nodes().iter();
+        let by = nodes.filter(|(_, n)| *n.kind == *kind).map(|(id, _)| id.clone()).next();
+        let face = format!(
+            r#"[{{"kind": "face", "of": [{{"shape": "{}", "face": "{side}"}}], "rest": [0, 0, 0], "at": [0, 0, 0]}}]"#,
+            by.unwrap()
+        );
+        ("parts", Value::read(&face).unwrap())
+    };
+    let mut edit = cube([1.0; 3], &["+z"]);
+    let plain = size(&edit);
+    let own = part(&edit, "field_box", "+z");
+    let before = edit.state.scene.write();
+    let why = go(&mut edit, "remove_parts", &[own]).unwrap_err();
+    assert!(why.to_string().contains("no step made it"), "{why}");
+    assert!(edit.state.scene.write() == before);
+
+    go(&mut edit, "extrude", &[("distance", 0.5.into())]).unwrap();
+    go(&mut edit, "offset_faces", &[("distance", 0.25.into())]).unwrap();
+    // the face that is picked now is of the last step: that one goes first, then the block under it
+    go(&mut edit, "remove_parts", &[]).unwrap();
+    assert_eq!(size(&edit)[1], [0.5, 0.5, 1.0]);
+    assert!(edit.state.parts.is_empty());
+    let block = part(&edit, "extrude_faces", "+z");
+    go(&mut edit, "remove_parts", &[block]).unwrap();
+    assert_eq!(size(&edit), plain);
+    assert_eq!(edit.state.scene.nodes().iter().count(), 1);
+
+    // of two bars that are cut out by one step each goes alone, and with the last one the step
+    let object = edit.state.active.clone().unwrap();
+    let block = edit.object(&object).unwrap().node().unwrap().clone();
+    let node = |kind: &str, settings: &str| {
+        let settings = Value::read(settings).unwrap().map().unwrap().clone();
+        Node::new(kind, settings, [0.0; 2])
+    };
+    let scene = edit.scene();
+    scene.set_node("out", node("field_boolean", r#"{"mode": "subtract"}"#));
+    scene.add_wire(Wire::new(&block, "field", "out", "a"));
+    for (id, at) in [("bar", 0.5), ("rod", -0.5)] {
+        let bar = format!(r#"{{"size": [0.2, 3, 0.2], "center": [{at}, 0, 0.5]}}"#);
+        scene.set_node(id, node("field_box", &bar));
+        scene.add_wire(Wire::new(id, "field", "out", "b"));
+    }
+    let mut shown = edit.object(&object).unwrap();
+    shown.set("node", "out".into());
+    edit.put_object(&object, shown);
+    let wall = |by: &str| {
+        let face = format!(r#"[{{"kind": "face", "of": [{{"shape": "{by}", "face": "+x"}}], "at": [0, 0, 0]}}]"#);
+        ("parts", Value::read(&face).unwrap())
+    };
+    go(&mut edit, "remove_parts", &[wall("rod")]).unwrap();
+    let ids = |edit: &Edit| ["bar", "rod", "out"].map(|id| edit.state.scene.nodes().get(id).is_some());
+    assert_eq!(ids(&edit), [true, false, true]);
+    go(&mut edit, "remove_parts", &[wall("bar")]).unwrap();
+    assert_eq!(ids(&edit), [false; 3]);
+    assert_eq!(size(&edit), plain);
 }

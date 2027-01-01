@@ -8,6 +8,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Color, Face, Id, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
+use crate::side::shown_unit;
 use crate::strip::turned;
 
 const WIDE: f32 = 340.0;
@@ -118,7 +119,14 @@ impl Inside {
                     new.extend(balls(ui, id, row, &now).map(|name| (setting, name.into())));
                     continue;
                 }
-                let turn = turned(ui, id.and(&*setting.id), row, setting, Some(&now), &units);
+                let turn = turned(
+                    ui,
+                    id.and(&*setting.id),
+                    row,
+                    setting,
+                    Some(&now),
+                    shown_unit(&units, &setting.unit),
+                );
                 new.extend(turn.map(|turn| (setting, turn.value)));
             }
         });

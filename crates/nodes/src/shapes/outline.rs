@@ -8,13 +8,15 @@ use anyhow::{Context, Result, ensure};
 use orrastra_field::{Bend, Contour, Ends, Pulled, ShapeKind, Spot};
 use orrastra_scene::Value;
 
-use super::{P3, ZERO, all, list, made, middle, shape, straight};
+use super::{P3, ZERO, all, axis, list, made, middle, shape, straight};
 use crate::{Call, Data};
 
 type P2 = [f64; 2];
 
 pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
-    let [w, h, thick] = call.numbers("size");
+    let along = axis(call, "along");
+    let size: P3 = call.numbers("size");
+    let [w, h, thick] = [1, 2, 3].map(|i| size[(along + i) % 3]);
     let [mut corner, mut cap, wall, turn] = ["corner", "cap", "wall", "turn"].map(|id| call.number(id));
     let (every, tall) = (call.number("corner_radius"), thick / 2.0);
     let (copies, mirror) = (call.word("copies") != "none", call.word("mirror") != "none");
@@ -46,6 +48,7 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
             at: middle(call),
             degrees: call.numbers("rotation"),
             off: call.numbers("off"),
+            along,
             ..solid
         })
     };
@@ -61,6 +64,15 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
             here(match (call.word("shape"), points) {
                 ("box", _) => straight(Contour::Box, half, tall, bend(half[0].min(half[1]).min(tall))),
                 (_, None) => straight(Contour::Circle, [half[0]; 2], tall, bend(half[0].min(tall))),
+                // what was a box is round at every edge, as the box was
+                (_, Some(points)) if every > 0.0 && names.iter().any(|n| n.starts_with(['+', '-'])) => {
+                    let size = every.min(tall).min(corner_limit(&points, true));
+                    Pulled {
+                        names,
+                        points: ids,
+                        ..straight(Contour::Drawn(inset(&points, size)), half, tall, bend(size))
+                    }
+                }
                 (_, Some(points)) => Pulled {
                     corner: Bend::default(),
                     names,
@@ -71,6 +83,10 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
         );
     }
 
+    ensure!(
+        along == 2 || !copies && !mirror,
+        "With copies or a mirror an outline can only go along Z"
+    );
     let (mut flat, mut flat_cap) = (call.word("corner_style") == "flat", call.word("cap_style") == "flat");
     if corner <= 0.0 && every > 0.0 {
         (corner, flat) = (every, false);
@@ -120,12 +136,14 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
             wall,
             names,
             points: ids,
+            along,
             ..straight(outline, [w / 2.0; 2], tall, Bend::default())
         }
     };
     let whole = Spot::new(call.numbers("center"), call.numbers("rotation"), 1.0);
     let made = places(call, turn).into_iter().map(|(at, turn, mirrored)| {
-        let own = Spot::new(at, [0.0, 0.0, turn], 1.0);
+        let degrees = std::array::from_fn(|k| if k == along { turn } else { 0.0 });
+        let own = Spot::new(at, degrees, 1.0);
         let spot = Spot {
             at: whole.outside(own.at),
             size: 1.0,

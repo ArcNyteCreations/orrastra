@@ -695,7 +695,7 @@ fn what_is_applied_stays_where_it_is() {
     }
 }
 
-/// The hall is made of 5,032 nodes. Changing the box a crate starts with is work for that crate and for nothing else.
+/// The hall is made of 5,032 nodes beside its lights. Changing the box a crate starts with is work for that crate and for nothing else.
 #[test]
 fn a_change_is_work_for_what_hangs_on_it() {
     let desk = Desk::open(|| {});

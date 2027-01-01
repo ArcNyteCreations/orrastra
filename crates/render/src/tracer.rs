@@ -48,6 +48,14 @@ const SPENT_FIRST: f32 = (1 << 22) as f32;
 /// What bounces and slow rays get of a work's time when there is enough of both.
 const SHARES: [f32; 2] = [0.7, 0.3];
 
+/// What a path of each may cost in one work, about: `bounce.slang` and `slow.slang` say when it has to wait.
+const ONE_GO: [f32; 2] = [1024.0, 256.0];
+/// A work gets at least this part of what the card was seen to get through in the same time. How many it does in a millisecond says little when
+/// it waited for one long ray: then it was nearly idle. And a card that slept is that much slower.
+const SURELY: f32 = 1.0 / 16.0;
+/// A work that took so many times as long as it should: the best that was seen no longer holds.
+const TOO_LONG: f32 = 2.5;
+
 /// Pixels in one work of the first look. It can't stop on its way, so all of them together may cost the most a ray can.
 const GLANCES: u32 = 1 << 18;
 
@@ -419,6 +427,8 @@ pub struct Tracer {
     pace: [Pace; 2],
     /// What the card gets through in a millisecond, as far as is known: `spent` in shaders/forms.slang.
     speed: Option<f32>,
+    /// The most of that in this subject.
+    best: f32,
     load: Load,
     saving: Option<Saving>,
     saved: Option<Saved>,
@@ -482,6 +492,7 @@ impl Tracer {
                 Pace::new(limits.work * SHARES[1], 256, limits.paths),
             ],
             speed: None,
+            best: 0.0,
             load: Load::default(),
             saving: None,
             saved: None,
@@ -538,6 +549,9 @@ impl Tracer {
         self.speed = None;
         for pace in &mut self.pace {
             if known { pace.rested() } else { pace.again() }
+        }
+        if !known {
+            self.best = 0.0;
         }
         self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size)?);
         if self.pool.is_none() {
@@ -820,7 +834,16 @@ impl Tracer {
                 self.pace[0].took(sent.most[0], counts.many[1], bounces);
                 self.pace[1].took(sent.most[1], counts.many[2], slow);
                 if let Some(time) = time.filter(|t| *t > 0.05) {
-                    self.speed = Some(every / time);
+                    let speed = every / time;
+                    self.speed = Some(speed);
+                    self.best = if time > TOO_LONG * self.limits.work {
+                        0.5 * self.best
+                    } else {
+                        self.best.max(speed)
+                    };
+                    for (pace, one) in self.pace.iter_mut().zip(ONE_GO) {
+                        pace.surely(SURELY * self.best / one);
+                    }
                 }
                 self.done.add(&self.counted, &counts);
                 let c = &counts;
@@ -851,7 +874,9 @@ impl Tracer {
         [told.most, told.most_slow] = most;
         // much more than was expected: a part of the picture that costs far more than the last. The rest of it waits.
         // Never more than a fast card gets through in time, whatever was measured, and little as long as nothing was.
-        let much = |speed: f32| (speed * self.limits.work * 1.25).clamp(1e5, SPENT_MOST * self.limits.work);
+        let much = |speed: f32| {
+            (speed.max(SURELY * self.best) * self.limits.work * 1.25).clamp(1e5, SPENT_MOST * self.limits.work)
+        };
         told.spent_most = match self.limits.fixed {
             Some(_) => u32::MAX,
             None => self.speed.map_or(SPENT_FIRST, much) as u32,
