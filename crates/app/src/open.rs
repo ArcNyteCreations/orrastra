@@ -17,7 +17,7 @@ use winit::window::{CursorIcon, Window, WindowAttributes};
 
 use crate::hands::Hands;
 use crate::outside::Clipboard;
-use crate::play::Player;
+use crate::play::{Player, With};
 use crate::screen::Eyedropper;
 use crate::{What, lost, outside, registry, screen};
 
@@ -270,7 +270,7 @@ impl Open {
         let main = self.number == 0;
         if main {
             if std::mem::take(&mut all.inside.look().trial) {
-                all.player = Some(Player::new(None));
+                all.player = Some(Player::new(With::Hall));
             }
             if let Some(player) = all.player.as_mut().filter(|_| all.clocks.started()) {
                 if let Some(ended) = player.play(&mut all.inside, &mut self.hands, &mut all.clocks) {

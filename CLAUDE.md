@@ -52,7 +52,6 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `assets` | Fonts and icons, with their licences |
 | `crates/slang` | For build scripts: turns `.slang` files into programs for the card |
 | `crates/field` | Shapes as a recipe of solids and cuts, worked out in Rust and on the card. Knows no window |
-| `crates/cutting` | The cutting test of stage 1, a program of its own. Goes when the real cutter comes |
 | `docs/DESIGN.md` | How the parts fit together |
 | `docs/ADDONS.md` | For people who write scripts and add-ons |
 | `docs/WORDS.md` | What the names in the code mean, and the rules for a new name |

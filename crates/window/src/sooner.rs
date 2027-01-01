@@ -43,6 +43,8 @@ struct Way {
     asked: u64,
     time: Time,
     ready: Arc<OnceLock<Ready>>,
+    /// The one this drag had before.
+    before: Option<Arc<OnceLock<Ready>>>,
 }
 
 enum Ready {
@@ -147,11 +149,17 @@ impl Inside {
         };
         if begins {
             let ready = Arc::new(OnceLock::new());
+            let before = self.sooner.way.as_ref().filter(|way| way.drag == dragged.number);
+            let before = before.and_then(|way| match way.ready.get() {
+                Some(Ready::Yes(_)) => Some(way.ready.clone()),
+                _ => way.before.clone(),
+            });
             let old = self.sooner.way.replace(Way {
                 drag: dragged.number,
                 asked: dragged.asked,
                 time,
                 ready: ready.clone(),
+                before: before.clone(),
             });
             self.desk.used(old.map(|way| way.ready));
             let (engine, parts, dragged, waker) = (
@@ -161,8 +169,16 @@ impl Inside {
                 self.desk.clone(),
             );
             let work = move |_: &Arc<_>| {
-                let made = Held::begin(&engine, &dragged, &from, &parts, time);
-                waker.used((from, parts));
+                let held = before.as_ref().and_then(|ready| ready.get());
+                let held = held.and_then(|ready| {
+                    if let Ready::Yes(held) = ready {
+                        Some(&**held)
+                    } else {
+                        None
+                    }
+                });
+                let made = Held::begin(&engine, &dragged, &from, (&parts, held), time);
+                waker.used((from, parts, before));
                 Ok(made)
             };
             let done = move |made: anyhow::Result<Ready>| {
@@ -191,10 +207,22 @@ impl Inside {
 }
 
 impl Held {
-    fn begin(engine: &Engine, dragged: &Dragged, from: &State, parts: &Parts, time: Time) -> Ready {
+    fn begin(
+        engine: &Engine,
+        dragged: &Dragged,
+        from: &State,
+        (parts, before): (&Parts, Option<&Held>),
+        time: Time,
+    ) -> Ready {
         let Ok(new) = dragged.ask.on(from) else {
             return Ready::Never;
         };
+        // a slice that is a cut again has no piece, and the view may still show it
+        let gone = before.map(|held| held.base.differs_beside(&new));
+        let is_gone = |id: &Name| new.objects().get(id).is_none() && parts.places.contains_key(id);
+        if gone.is_some_and(|[objects, ..]| objects.iter().any(is_gone)) {
+            return Ready::NotYet;
+        }
         let from = &from.scene;
         let changed = new.differs(from);
         let makes: Vec<_> = changed

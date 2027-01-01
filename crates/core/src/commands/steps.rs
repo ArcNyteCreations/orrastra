@@ -179,6 +179,9 @@ pub(super) fn put_on(edit: &mut Edit, object: &Name, first: &Name, last: &Name) 
             users.len()
         ));
     }
+    if first == last {
+        super::step_list::under_those_kept_last(edit, first)?;
+    }
     Ok(())
 }
 

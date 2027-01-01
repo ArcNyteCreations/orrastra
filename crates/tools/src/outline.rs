@@ -121,6 +121,32 @@ impl Drawing {
     }
 }
 
+/// An outline whose sides are so far out, or in below 0. None when nothing is left of it. Only to look at: where it would cross
+/// itself it does.
+pub(crate) fn beside(points: &[P2], by: f64) -> Option<Vec<P2>> {
+    let turns = area(points).signum();
+    let way = |a: P2, b: P2| {
+        let long = far(a, b).max(1e-12);
+        [(b[1] - a[1]) / long * turns, (a[0] - b[0]) / long * turns] // out of it
+    };
+    let many = points.len();
+    let moved = |i: usize| {
+        let p = points[i];
+        let (a, b) = (way(points[(i + many - 1) % many], p), way(p, points[(i + 1) % many]));
+        // a very sharp corner goes no farther than four times as much
+        let share = by / (1.0 + a[0] * b[0] + a[1] * b[1]).max(0.125);
+        [p[0] + share * (a[0] + b[0]), p[1] + share * (a[1] + b[1])]
+    };
+    let all: Vec<P2> = (0..many).map(moved).collect();
+    // turned inside out, every side points the other way
+    let same = (0..many).any(|i| {
+        let k = (i + 1) % many;
+        let (a, b) = (way(points[i], points[k]), way(all[i], all[k]));
+        a[0] * b[0] + a[1] * b[1] > 0.0
+    });
+    (same && area(&all) * turns > 0.0).then_some(all)
+}
+
 /// Twice what it covers.
 fn area(points: &[P2]) -> f64 {
     let next = points.iter().cycle().skip(1);

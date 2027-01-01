@@ -13,7 +13,7 @@ use orrastra_scene::{
     turned, way,
 };
 
-use crate::outline::Drawing;
+use crate::outline::{Drawing, beside};
 use crate::snap::Landing;
 use crate::strip::{Control, Of, Strip};
 use crate::vectors::{across, along, column, dot, long};
@@ -245,6 +245,8 @@ pub enum Input {
     Typed(usize, Option<f64>),
     /// Another setting.
     Set(Name, Value),
+    /// All the way through, this once: the next use begins as this one did.
+    Through,
     /// What the pointer is near now, that it can land on.
     Snap(Option<Landing>),
     /// It stands where it was when the hand began, for as long as something is chosen on it: [`Input::Base`], [`Input::About`], or
@@ -695,6 +697,10 @@ impl Drag {
                 moved.ball = moved.ball.is_none().then_some(STILL);
                 (moved.lock, moved.typed, moved.before) = (Lock::Free, [None; 3], [0.0; 3]);
             }
+            Input::Through => {
+                self.hold.through = true;
+                self.set.set(UNTIL, THROUGH.into());
+            }
             Input::Flip => match &mut self.drawing.side {
                 Some(side) => *side = -*side,
                 None => return refused("There is no line to turn round"),
@@ -892,6 +898,9 @@ impl Drag {
             .iter()
             .find(|s| *s.id == **input)
             .filter(counts)?;
+        if let Some(i) = self.number_of(setting) {
+            return Some(Input::Hand(i));
+        }
         let now = self.value(setting);
         let next = match &setting.kind {
             Kind::Switch => Value::Bool(now != Value::Bool(true)),
@@ -1698,13 +1707,25 @@ impl Drag {
             way: way.clone(),
             far,
         };
-        let points: Vec<V3> = points.into_iter().map(place).collect();
+        // a band has two lines
+        let band = if open { 0.0 } else { number("band") };
+        let [one, other] = match &*text("band_side") {
+            _ if band <= 0.0 => [Some(points), None],
+            "middle" => [0.5 * band, -0.5 * band].map(|by| beside(&points, by)),
+            side => {
+                let other = beside(&points, if side == "outside" { band } else { -band });
+                [Some(points), other]
+            }
+        };
+        let in_world = |points: Option<Vec<[f64; 2]>>| points.unwrap_or_default().into_iter().map(place);
+        let (points, second): (Vec<V3>, Vec<V3>) = (in_world(one).collect(), in_world(other).collect());
         let around = |points: &[V3], far: bool| -> Vec<Guide> {
             let next = points.iter().cycle().skip(1);
             let lines = points.iter().zip(next).map(|(a, b)| line([*a, *b], far));
             lines.take(points.len() - usize::from(open).min(points.len())).collect()
         };
         let mut all = around(&points, false);
+        all.extend(around(&second, false));
         // drawn it has a floor. Above 0 it lies in the part
         let depth = number("depth")
             * if ["add", "make"].contains(&&*text("mode")) {
@@ -1725,6 +1746,8 @@ impl Drag {
             all.extend(around(&above, true));
         }
         all.extend(around(&below, true));
+        let under: Vec<V3> = second.iter().map(|p| along(*p, out, -floor)).collect();
+        all.extend(around(&under, true));
         let every = points.len().div_ceil(WALLS).max(1);
         all.extend(
             points

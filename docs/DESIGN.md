@@ -861,6 +861,12 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What the last cut was set to is kept on this PC** (`Kept::Tools`), once a cut is kept. Bevels and corners wait for their key.
 - **A drawn outline with round corners** is the line pushed outward by the corner's size. A gap and a band move a drawn outline by the distance to its line too, out or in (a corner below 0), so what is thinner than the gap goes and nothing crosses itself. The card does so too (`solid_as_drawn` in `field.slang`), and the grid of its sides reaches so much farther. *Keep inside*, also the piece of a cut, is a solid of its own kind (`Join::Keep`): what lies outside it goes.
 
+- **When nothing is left, or the part falls into more pieces, that is said** (`window/left.rs`): a cut by hand that was kept is looked at a moment later, beside all other work, with the cells that *Separate Loose Pieces* goes by. Bits too thin for these don't count.
+- **Keep Last** is a setting of the cut. What makes a new last step (`put_on`, `tie_to`, `combine`) moves it under such cuts as if by hand in the step list, so a step that hangs on one of them stays after it.
+- **Done on letting go** is a preference (`cut_at_once`): the cut is kept when its outline is, as deep as the last one.
+- **The keys of BoxCutter** are a preference (`cut_keys`), a second set over the same tools (`tools/keys.rs`). Not in it, each for a reason: `1` `2` `3` are digits of a number here, `G` `S` and its dots are the handles of a cut that is kept, `V` repeats and mirrors come
+  with the patterns, `K` marks come with the marking of edges, `C` and its wheel are the outlines under *Cut With*, `Shift+V` and `Tab` are not needed as the view turns while it is cut, and every cut stays live without `L` or `Shift`.
+
 ### Other objects as cutters
 
 - **They stay objects.** The node `object_shape` gives the shape of another object, or of all solids in a collection, and goes into an ordinary Boolean (`cut_with`, `join_with`, `keep_inside`, `slice_with` in `core/commands/tied.rs`). So the seams, the modes and the step list of a Boolean are there without more code. `cut` and `join`, which use the others up, stay beside them.
@@ -971,7 +977,7 @@ that takes the card longer than a refresh is followed as soon as the card is don
 picture is drawn again and again; after each new one that waits up to a refresh, so a window that moves has the next turn.
 
 `core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; the window plays it through the way real input comes
-in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). A part lasts until its scene is open, and when it doesn't open the trial stops, says why and ends with code 1. Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,032 nodes panning at 60 pictures a second.
+in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). `orrastra --trial --cuts` plays 57 cases of cutting on the practice panel (*File > Practice Panel*) instead: with 0 to 50 cuts on it, seen whole, close and flat, and says for each whether the picture keeps up with the hand: within 25 ms usually, and 33 ms in 99 of 100. A part lasts until its scene is open, and when it doesn't open the trial stops, says why and ends with code 1. Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,032 nodes panning at 60 pictures a second.
 
 ## The performance log
 

@@ -298,7 +298,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 0 | Tests | shared files, not this repo | | 4, 7, 17 for some |
 | 1 | Handles, and the frame of a tool | new `tools`; `field/handles`; `core/tools.rs`, `window/dragging.rs`, `window/picking.rs`; the strip and the ring in `window` | 0: 1a, 3 | 3, 4 |
 | 2 | Snapping, planes, cursor | `tools/snap`, `tools/plane`, `tools/gizmo` | 1 | |
-| 3 | The cutter | `tools/cut`; `crates/cutting` goes | 1, 2 | 3 |
+| 3 | The cutter | `tools/cut` | 1, 2 | 3 |
 | 4 | Bevels and seams | the seams in `field` and `field.slang`; `tools/bevel` | 0: 2; 1 | 3 |
 | 5 | Pulling points, edges, faces | `tools/pull` | 1, 2 | 3 |
 | 6 | The step list | steps in `scene` and `core`; `window/panels/steps.rs` | 1 | 5 for the panels' place |
@@ -361,7 +361,7 @@ Lists that many pieces add to (commands, node types, `LATER` in `core/src/search
 | A tool of the view sends a command for objects | Tools of shapes live in `tools` and send commands through the same rule | 1 |
 | A box in the view takes what is behind too | A switch, front only or through | 9 |
 | A seam acts wherever two surfaces are near | Where they meet, and held back where a wall is too thin. Acting by nearness stays as a choice for soft joins, and is what `Smooth` always does. A step of a scene saved before keeps it, so the scene looks as it did, and its strip offers the new way | 4 |
-| `crates/cutting`, a program of its own | Gone; its cases stay in the speed trial | 3 |
+| `crates/cutting`, a program of its own | Gone; its cases are `orrastra --trial --cuts` | 3 |
 | The list `LATER` of the search says "not here yet" | One line fewer for each tool | each |
 | Every node of a chain is a job of its own; old results are cleared all at once; the view goes through all objects twice a move | A thread goes on with the node it made ready; cleared in small portions or at rest; unchanged objects keep their parts | before 1b |
 | A scene holds the assets it uses | They can also be files of the library, linked or copied | 24 |
@@ -590,14 +590,14 @@ Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The n
 
 *A person can* press a key, pick an outline from the ring, draw it on a face and see the real cut from the first pixel; set the depth, switch between cut, add, slice, intersect and mark, change every setting in the strip, and keep it with a click.
 
-**Built:** the cut as one step that rides on its face, its command and its tools, with box, circle, equal sides, clicked points, freehand and one side of a line; cut, add, keep inside, slice with a gap, extract and make, with the piece as an object; bands; to a depth, both ways, through, to the first wall and up to a face; bevels at the mouth, the floor and the corners; several objects at once; other objects and collections as cutters that stay objects, with swapping; begun beside the part; the last cut again with one click, own shapes; the body of the cut in the view. How it works: DESIGN.md, *The cutter*. **Left,** for the third pull request:
+**Built:** the cut as one step that rides on its face, its command and its tools, with box, circle, equal sides, clicked points, freehand and one side of a line; cut, add, keep inside, slice with a gap, extract and make, with the piece as an object; bands; to a depth, both ways, through, to the first wall and up to a face; bevels at the mouth, the floor and the corners; several objects at once; other objects and collections as cutters that stay objects, with swapping; begun beside the part; the last cut again with one click, own shapes, and any cut that is there as the next cutter; the body of the cut in the view, with both lines of a band; done on letting go, for who prefers it; cuts that stay last; a cut that leaves nothing or parts the object is said. How it works: DESIGN.md, *The cutter*. **Left,** for the third pull request:
 
-- taper and wedge; mark; a cut done on letting go; the second line of a band in the view
-- arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
+- taper and wedge; mark
+- arcs, the outline of a face to cut with, outlines wrapped onto a curved face, what lies in a file, and holes in an outline
 
 Outlines: box, circle, any number of sides, clicked points with arcs, freehand, own shapes and what lies in a file. Several objects at once, through or up to a face, on curved faces, from the view. A cut that leaves nothing or that comes loose is said. The keys of BoxCutter come as a set to choose, beside our own.
 
-*Passes if* every key of the old app's cutter and of BoxCutter's public manual has its control in the strip or a written reason; a cut drawn, changed ten times and given up leaves the file byte for byte as it was; the trial of 114 cases, now through the app, stays within 25 ms at 3840 x 2160; 50 cuts drawn by a script's hand give the same scene as 50 commands.
+*Passes if* every key of the old app's cutter and of BoxCutter's public manual has its control in the strip or a written reason; a cut drawn, changed ten times and given up leaves the file byte for byte as it was; the trial of cuts, now through the app, stays within 25 ms at 3840 x 2160; 50 cuts drawn by a script's hand give the same scene as 50 commands.
 
 ### 4. Bevels and seams
 

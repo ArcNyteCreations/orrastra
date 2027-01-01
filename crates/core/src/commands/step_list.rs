@@ -209,6 +209,30 @@ pub(crate) fn moved(scene: &Scene, steps: &Steps, nodes: &[Name], after: &str) -
     Ok((at, order))
 }
 
+/// The last step of a shape, which is new, goes under those that are to stay last, but for one it hangs on.
+pub(super) fn under_those_kept_last(edit: &mut Edit, new: &Name) -> Result<()> {
+    let scene = edit.state.scene.clone();
+    let stays = |id: &Name| {
+        let node = scene.nodes().get(id);
+        node.is_some_and(|n| n.setting("keep_last") == Some(&true.into()))
+    };
+    if stays(new) || !scene.wires_in(new).any(|w| stays(&w.from)) {
+        return Ok(());
+    }
+    let steps = Steps::of(&scene, new);
+    let Some(chain) = steps.chains.iter().find(|c| c.steps.last() == Some(new)) else {
+        return Ok(());
+    };
+    let many = chain.steps.len() - 1;
+    let kept = chain.steps[..many].iter().rev().take_while(|id| stays(id)).count();
+    for after in &chain.steps[(many - kept).saturating_sub(1)..many - 1] {
+        if let Ok((at, order)) = moved(&scene, &steps, std::slice::from_ref(new), after) {
+            return move_to(edit, &steps, at, std::slice::from_ref(new), &order);
+        }
+    }
+    Ok(())
+}
+
 /// The output that goes on along the chain.
 fn given_by(scene: &Scene, chain: &[Name], id: &Name) -> Option<Name> {
     given_at(scene, chain, chain.iter().position(|s| s == id)?)

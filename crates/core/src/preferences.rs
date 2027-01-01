@@ -187,6 +187,31 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
             ),
         },
         Preference {
+            part: "Editing",
+            words: "cutter boxcutter quick execute depth release",
+            setting: switch(
+                "cut_at_once",
+                "Cut on Letting Go",
+                "A cut is done when its outline is, as deep as the last one. Off: the depth goes with the mouse until a click",
+                false,
+            ),
+        },
+        Preference {
+            part: "Editing",
+            words: "cutter boxcutter hotkeys shortcuts keymap preset",
+            setting: Setting {
+                kind: Kind::Choice(vec!["Orrastra".into(), "BoxCutter".into()]),
+                default: "Orrastra".into(),
+                ..switch(
+                    "cut_keys",
+                    "Keys While Cutting",
+                    "Which keys do what while a cut is drawn. BoxCutter: X slices, J joins, A makes, Y extracts, B is for the corners, \
+                     Q for the far edge, and Space cuts all the way through. The bar below says them",
+                    true,
+                )
+            },
+        },
+        Preference {
             part: "Files",
             words: "backup older versions kept save",
             setting: count(
