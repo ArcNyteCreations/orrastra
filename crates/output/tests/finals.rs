@@ -51,7 +51,7 @@ fn main() -> ExitCode {
         }
     }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 11] = [
+    let all: [Test; 12] = [
         ("cuts_and_takes", cameras),
         ("a_region_and_more_around", region),
         ("large_geometry_and_a_time_limit", large),
