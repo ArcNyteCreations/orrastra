@@ -55,6 +55,7 @@ pub(crate) const CODES: &[&[NodeCode]] = &[
 ];
 
 pub(crate) use texts::typed;
+pub(crate) use writing::filled;
 
 type Work = fn(&Call) -> Result<Vec<Data>>;
 

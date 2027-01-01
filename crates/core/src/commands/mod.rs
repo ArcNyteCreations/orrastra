@@ -63,6 +63,7 @@ mod tied;
 mod tools;
 mod towards;
 mod view;
+mod windows;
 
 pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
 pub use custom::custom_values;
@@ -700,6 +701,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         expressions::list(),
         materials::list(),
         cables::list(),
+        windows::list(),
         paint::list(),
         layers::list(),
         collections::list(),

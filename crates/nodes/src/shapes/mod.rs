@@ -15,7 +15,7 @@ pub(crate) mod hanging;
 mod hardware;
 mod hull;
 mod interior;
-mod meshes;
+pub(crate) mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
@@ -23,7 +23,7 @@ pub(crate) mod pattern;
 mod plates;
 pub(crate) mod sculpt;
 mod sizes;
-mod text;
+pub(crate) mod text;
 pub(crate) mod to_mesh;
 
 use std::collections::HashSet;

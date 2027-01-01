@@ -21,10 +21,10 @@ const FINE: f64 = (1u64 << 32) as f64;
 
 /// Each part as its outline, against the clock, and its holes, with it.
 #[derive(Clone)]
-pub(super) struct Area(Vec<Vec<Vec<Point>>>);
+pub(crate) struct Area(Vec<Vec<Vec<Point>>>);
 
 /// The points of an area and what is between them.
-pub(super) struct Filled {
+pub(crate) struct Filled {
     pub place: Vec<P2>,
     pub triangles: Vec<[usize; 3]>,
 }
@@ -97,6 +97,12 @@ impl Area {
         Area(self.0.iter().map(part).collect())
     }
 
+    /// With each of its points somewhere else: moved, turned, mirrored or another size.
+    pub fn put(&self, to: impl Fn(P2) -> P2) -> Area {
+        let line = |line: Vec<P2>| line.into_iter().map(&to).collect();
+        Area::new(&self.outlines().into_iter().map(line).collect::<Vec<_>>())
+    }
+
     /// Bigger on all sides by a distance, or smaller when that is below 0, with round corners of `steps` on a full circle.
     pub fn grown(&self, by: f64, steps: usize) -> Area {
         let far = by * FINE;
@@ -144,10 +150,24 @@ impl Area {
         Area::clean(&lines)
     }
 
+    fn with(&self, how: OverlayRule, other: &Area) -> Area {
+        let mut of = Overlay::from_subj_and_clip_custom(&self.0[..], &other.0[..], every_point(), Solver::default());
+        Area(of.overlay(how, FillRule::NonZero))
+    }
+
     /// What is left of it when another is taken away.
     pub fn without(&self, other: &Area) -> Area {
-        let mut of = Overlay::from_subj_and_clip_custom(&self.0[..], &other.0[..], every_point(), Solver::default());
-        Area(of.overlay(OverlayRule::Difference, FillRule::NonZero))
+        self.with(OverlayRule::Difference, other)
+    }
+
+    /// Only what lies in another too.
+    pub fn within(&self, other: &Area) -> Area {
+        self.with(OverlayRule::Intersect, other)
+    }
+
+    /// Both as one.
+    pub fn and(&self, other: &Area) -> Area {
+        self.with(OverlayRule::Union, other)
     }
 
     /// Filled with triangles, against the clock. Its outlines come first, one after the other, as [`Area::outlines`] has them.

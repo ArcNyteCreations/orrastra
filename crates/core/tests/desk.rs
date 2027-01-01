@@ -485,6 +485,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "hang_cable",
             args([("objects", "Cube, Sphere".into()), ("kind", "chain".into())]),
         ),
+        ("create_window", args([("kind", "monitor".into())])),
         (
             "add_materials",
             args([

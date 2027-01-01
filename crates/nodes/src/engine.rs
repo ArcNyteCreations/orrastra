@@ -735,6 +735,7 @@ pub(crate) fn by_code(
         files,
         camera,
         placed,
+        past,
         names,
         step,
         ..
@@ -753,6 +754,7 @@ pub(crate) fn by_code(
         files,
         camera: camera.as_deref(),
         placed,
+        past,
         names: names.as_deref(),
         upstream,
         step: step.as_ref(),

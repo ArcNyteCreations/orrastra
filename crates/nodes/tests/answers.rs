@@ -197,7 +197,7 @@ fn nodes_answer_as_the_old_app() {
     }));
     // cut.rs, hardware.rs, objects.rs, extrude.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
     // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, crates/core/tests/lights.rs at lights, pull.rs
-    // there at cages, models.rs beside this at model files, cables.rs at what hangs, and engine.rs of the view at energy surfaces
+    // there at cages, models.rs beside this at model files, cables.rs at what hangs, screens.rs at windows, and engine.rs of the view at energy surfaces
     let others = [
         "cage",
         "cut",
@@ -225,7 +225,7 @@ fn nodes_answer_as_the_old_app() {
     here.iter()
         // cameras.rs and paint.rs beside this look at them
         .filter(|of| {
-            !["camera_", "mask_", "paint_", "tex_"]
+            !["camera_", "mask_", "paint_", "tex_", "window"]
                 .iter()
                 .any(|start| of.starts_with(start))
         })
