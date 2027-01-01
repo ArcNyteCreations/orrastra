@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gauge::longest;
-use crate::shape::{Change, Ends, Shape, ShapeKind};
+use crate::shape::{Change, Ends, Shape, ShapeKind, Spot, Thread};
 use crate::vec3::{add, cross, dot, scale};
 
 /// How far the surface is moved, as the steps inside see it.
@@ -83,6 +83,30 @@ fn reaching(kind: &ShapeKind, by: f64) -> Option<ShapeKind> {
             more.lean.level -= up;
             Some(ShapeKind::Pulled(more))
         }
+        ShapeKind::Revolved(points, air) if *air != [0.0; 2] => {
+            let more = air.map(|air| air.min(2.0 * by));
+            let left = [air[0] - more[0], air[1] - more[1]];
+            Some(ShapeKind::Revolved(longer(points, more), left))
+        }
+        // a thread that is longer goes on round as it did
+        ShapeKind::Placed(spot, of) => {
+            let ShapeKind::Thread(thread) = &of.kind else {
+                return None;
+            };
+            if thread.air == [0.0; 2] {
+                return None;
+            }
+            let [low, high] = thread.air.map(|air| air.min(2.0 * by / spot.size));
+            let up = 0.5 * (high - low);
+            let more = Thread {
+                tall: thread.tall + 0.5 * (low + high),
+                air: [thread.air[0] - low, thread.air[1] - high],
+                ..*thread
+            };
+            let goes = Spot::new([0.0, 0.0, up], [0.0, 0.0, 360.0 * (up / thread.pitch).fract()], 1.0);
+            let more = Shape::new(ShapeKind::Thread(more), &of.by);
+            Some(ShapeKind::Placed(spot.then(&goes), more))
+        }
         ShapeKind::Bevel(bevel) if bevel.outside => {
             let mut more = bevel.clone();
             more.over += 2.0 * by;
@@ -90,4 +114,26 @@ fn reaching(kind: &ShapeKind, by: f64) -> Option<ShapeKind> {
         }
         _ => None,
     }
+}
+
+/// What is turned round an axis, longer at its flat ends: the walls there go on the way they come.
+fn longer(points: &[[f64; 2]], [low, high]: [f64; 2]) -> Vec<[f64; 2]> {
+    let n = points.len();
+    let ends = points
+        .iter()
+        .fold([f64::MAX, f64::MIN], |[a, b], p| [a.min(p[1]), b.max(p[1])]);
+    let goes = |i: usize| {
+        let at = points[i];
+        let by = match at[1] {
+            z if z == ends[1] => high,
+            z if z == ends[0] => -low,
+            _ => return at,
+        };
+        let mut wall = [points[(i + 1) % n], points[(i + n - 1) % n]].into_iter();
+        // its place on the axis has none beside it
+        let wall = wall.find(|p| p[1] != at[1] && at[0] != 0.0);
+        let leans = wall.map_or(0.0, |p| (at[0] - p[0]) / (at[1] - p[1]));
+        [at[0] + leans * by, at[1] + by]
+    };
+    (0..n).map(goes).collect()
 }

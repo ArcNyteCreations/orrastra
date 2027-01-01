@@ -63,11 +63,27 @@ impl Gauge {
     /// The ways to all solids whose surface comes within `d` of a place, and perhaps some more.
     pub(crate) fn routes(&self, p: P3, d: f64) -> Vec<Route> {
         let mut all = vec![];
-        self.go(self.root, p, d, &mut vec![], &mut all);
+        let near = |solid: &Leaf, p, d| solid.value(p).abs() <= d;
+        self.go(&near, self.root, p, d, &mut vec![], &mut all);
         all
     }
 
-    fn go(&self, node: usize, p: P3, d: f64, way: &mut Vec<(u32, u32)>, all: &mut Vec<Route>) {
+    /// Whether a bevel has a say within `d` of a place. Perhaps also when none has.
+    pub fn has_bevel_near(&self, p: P3, d: f64) -> bool {
+        let mut all = vec![];
+        self.go(&Leaf::is_bevel_near, self.root, p, d, &mut vec![], &mut all);
+        !all.is_empty()
+    }
+
+    fn go(
+        &self,
+        near: &dyn Fn(&Leaf, P3, f64) -> bool,
+        node: usize,
+        p: P3,
+        d: f64,
+        way: &mut Vec<(u32, u32)>,
+        all: &mut Vec<Route>,
+    ) {
         if all.len() >= MOST {
             return;
         }
@@ -75,15 +91,15 @@ impl Gauge {
             way.push((node as u32, choice));
             // shapes in shapes can be deeper than a thread has room for
             match way.len() % 64 {
-                0 => stacker::maybe_grow(1 << 18, 1 << 22, || self.go(to, p, d, way, all)),
-                _ => self.go(to, p, d, way, all),
+                0 => stacker::maybe_grow(1 << 18, 1 << 22, || self.go(near, to, p, d, way, all)),
+                _ => self.go(near, to, p, d, way, all),
             }
             way.pop();
         };
         match &self.nodes[node] {
             Node::Nothing => {}
             Node::Leaf(leaf, solid) => {
-                if solid.value(p).abs() <= d {
+                if near(solid, p, d) {
                     let (way, leaf) = (way.clone(), *leaf);
                     all.push(Route { way, leaf });
                 }

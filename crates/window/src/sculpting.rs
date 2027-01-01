@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a brush for sculpting does to an object.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use orrastra_core::{Desk, Job, chance, sculpted_by};
 use orrastra_field::{Change, Gauge, Shape, ShapeKind};
-use orrastra_scene::{Name, Value, new_id};
+use orrastra_scene::{Name, Turn, Value, new_id};
 use orrastra_sculpt::{Below, Clay, Sculpting, Strokes};
 use orrastra_strokes::Stroke;
 use orrastra_view::Part;
 
 use crate::Inside;
-use crate::brushing::{Drawn, End, Hand, Lays, MOMENT, Reached};
+use crate::brushing::{Drawn, End, Hand, Lays, MOMENT, Reached, lock};
 
 /// A job takes at most so long for dabs when it is behind.
 const LONGEST: Duration = Duration::from_millis(100);
 /// So many points at once, between two looks at the clock.
 const PORTION: usize = 2;
+
+/// The shape that no stroke lies on yet, and what its object does to it. Strokes know the same one again.
+pub(crate) type Fresh = Mutex<Option<(Arc<Shape>, Turn, Arc<Below>)>>;
 
 /// A stroke that goes into a Sculpt step.
 struct Sculpt {
@@ -29,6 +32,7 @@ struct Sculpt {
     strokes: Value,
     tiles: Value,
     opacity: f64,
+    fresh: Arc<Fresh>,
     laid: Option<Laid>,
 }
 
@@ -114,13 +118,23 @@ impl Lays for Sculpt {
         let at = self.laid.as_ref()?.hand.stroke.points.last()?.at;
         Some(End { node, id, at })
     }
+
+    fn look_ahead(&mut self, drawn: &Drawn, job: &Arc<Job>) -> Result<()> {
+        let mut now = self.begin(&drawn.begins, job)?;
+        now.hand.follow(drawn, &now.surface)?;
+        let stroke = &now.hand.stroke;
+        if stroke.points.is_empty() {
+            return Ok(());
+        }
+        Sculpting::new(job, &now.below, &now.before, stroke)?.look_ahead(stroke)
+    }
 }
 
 impl Sculpt {
     fn begin(&self, begins: &Stroke, job: &Arc<Job>) -> Result<Laid> {
         let strokes = Strokes::read(&self.strokes)?;
         let (below, before) = if strokes.is_empty() {
-            let below = Arc::new(Below::new(&self.on, &begins.world));
+            let below = self.fresh(&begins.world);
             let none = Clay::on(&below);
             (below, none)
         } else {
@@ -142,6 +156,18 @@ impl Sculpt {
             points: 0,
             showing: Duration::ZERO,
         })
+    }
+
+    fn fresh(&self, world: &Turn) -> Arc<Below> {
+        let mut fresh = lock(&self.fresh);
+        match &*fresh {
+            Some((of, seen, below)) if Arc::ptr_eq(of, &self.on) && seen == world => below.clone(),
+            _ => {
+                let below = Arc::new(Below::new(&self.on, world));
+                *fresh = Some((self.on.clone(), *world, below.clone()));
+                below
+            }
+        }
     }
 
     /// Gives the scene the stroke so far, and the node what it left: so nothing is played again.
@@ -182,6 +208,7 @@ impl Inside {
             opacity: setting("opacity").as_ref().and_then(Value::number).unwrap_or(1.0),
             node: goes_on.unwrap_or_else(|| new_id(chance())),
             id: new_id(chance()),
+            fresh: self.brushing.fresh.clone(),
             laid: None,
         })))
     }

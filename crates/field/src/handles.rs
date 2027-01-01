@@ -619,6 +619,30 @@ impl Twin {
         }
     }
 
+    /// As [`Twin::stands`], for what is shown as picked: a face that is cut away or covered at its place, but shows elsewhere, is
+    /// there. An inset's new face is so, when the hand had clicked where its rim came to be.
+    pub fn shows(&self, handle: &Handle, on: usize, rest: P3) -> Standing {
+        let there = self.stands(handle, on, rest);
+        if handle.kind != HandleKind::Face || !matches!(there, Standing::Covered(_)) {
+            return there;
+        }
+        // farther and farther around its place, to all sides alike
+        let long = self.real.long();
+        for ring in 1..=10 {
+            let far = long * 0.04 * f64::from(ring);
+            for i in 0..24 {
+                let z = 1.0 - (f64::from(i) + 0.5) / 12.0;
+                let (sin, cos) = (f64::from(i) * 2.399963).sin_cos();
+                let flat = (1.0 - z * z).sqrt();
+                let beside = add(rest, scale([flat * cos, flat * sin, z], far));
+                if let here @ (Standing::Here(_) | Standing::Several(_)) = self.stands(handle, on, beside) {
+                    return here;
+                }
+            }
+        }
+        there
+    }
+
     /// An edge from one end to the other, or once round, no more than `fine` off. Only the place itself for anything else.
     pub fn line(&self, edge: &Reached, fine: f64) -> Vec<P3> {
         let [a, b] = &edge.sides[..] else { return vec![edge.at] };
@@ -1401,10 +1425,7 @@ fn without_bevels(shape: &Arc<Shape>, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) ->
             // bevels of single edges are solids that their node joins on or cuts off
             let is_bevel = |b: &&Arc<Shape>| b.by == shape.by && is_edge(b);
             // these need no edge, or only mark a line
-            let stays = matches!(
-                seam.kind,
-                SeamKind::Sharp | SeamKind::Smooth | SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue
-            );
+            let stays = matches!(seam.kind, SeamKind::Sharp | SeamKind::Smooth) || seam.kind.marks();
             if same && stays && !b.iter().any(|b| is_bevel(&b)) {
                 return None;
             }

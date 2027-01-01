@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use orrastra_core::{Args, Camera, Target, Targets, cutter_says};
+use orrastra_core::{Args, Camera, Target, Targets, cutter_says, way_of};
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Scene, Turn, Units, V3, Value, flipped, minus, neat, turned, unit};
@@ -22,6 +22,10 @@ use crate::view::pointer;
 
 /// The one that cuts like the last time.
 const AGAIN: &str = "cut_again";
+/// Those that put something in with one click.
+const PUTS: [&str; 3] = ["cut_hole", "cut_screw", "cut_rivet"];
+/// Those that are drawn as a box.
+const PLATES: [&str; 3] = ["cut_vent", "cut_panel", "cut_handle"];
 const FACES: Kinds = Kinds {
     points: false,
     edges: false,
@@ -295,7 +299,7 @@ impl Inside {
             }
         }
         // points are clicked, all else is dragged
-        let clicks = ["cut_line", AGAIN].contains(&id);
+        let clicks = PUTS.contains(&id) || ["cut_line", "cut_path", "cut_slot", AGAIN].contains(&id);
         if press.end.is_some() && !press.went && !clicks {
             self.click_with_cutter(ui, press.asked.spot);
             return true;
@@ -364,7 +368,12 @@ impl Inside {
         let on = under.filter(|s| self.is_picked.contains(&s.object) && !ui.input.shift);
         if let Some(face) = on.and_then(|s| s.face.as_ref()) {
             let by = &face.handle.of[face.on].by;
-            let is_cut = self.now.scene.nodes().get(by).is_some_and(|n| *n.kind == *"cut");
+            let is_cut = self
+                .now
+                .scene
+                .nodes()
+                .get(by)
+                .is_some_and(|n| ["cut", "hardware"].contains(&&*n.kind));
             let nodes = is_cut.then(|| Value::from(&**by)).into_iter().collect();
             self.desk.run("select_nodes", [("nodes", Value::List(nodes))]);
         } else {
@@ -396,7 +405,8 @@ impl Inside {
         let mut given = self.stands_at(id, &start);
         given.set("objects", Value::List(objects.into_iter().map(Value::Text).collect()));
         given.set("new", new); // the same step all the while it is drawn
-        if self.chosen.of_tool(tool.command.id).get("depth").is_none() {
+        let has_its_own = tool.first.iter().any(|(name, _)| *name == "depth");
+        if tool.command.id == "draw_cut" && !has_its_own && self.chosen.of_tool(tool.kept_as()).get("depth").is_none() {
             // the first one ever: it suits the part, a ring as well as a hull
             let deep = 0.05 * start.wide;
             let step = 10f64.powf(deep.log10().floor());
@@ -593,8 +603,13 @@ impl Inside {
         const PICKS: &str = "Click: pick a cut, or another object";
         let how = match id {
             "cut_line" => "Click the corners on a face".to_owned(),
+            "cut_path" => "Click where the line goes".to_owned(),
+            "cut_slot" => "Click where the slot begins".to_owned(),
             "cut_side" => format!("Drag a line across a part: what lies on its left goes   {PICKS}"),
             AGAIN => "Click on a face: a cut like this one".to_owned(),
+            "cut_hole" => "Click on a face: a hole   Hold and wheel: size".to_owned(),
+            "cut_screw" => "Click on a face: a screw with its hole   Hold and wheel: size".to_owned(),
+            "cut_rivet" => "Click on a face: a rivet with its hole   Hold and wheel: size".to_owned(),
             "cut_lasso" => format!("Draw on a face with the button held down   {PICKS}"),
             _ => format!("Drag on a face   {PICKS}"),
         };
@@ -610,6 +625,14 @@ impl Inside {
             _ if !run.typing.is_empty() => {
                 "Enter: keep   Escape: leave it   Tab: next number   =: sums   Backspace: delete".into()
             }
+            Some(Follows::Drawn { free: false }) if id == "cut_slot" => {
+                "Click: where it ends   A: arc   Shift: straight   Ctrl: snap   Escape: leave it".into()
+            }
+            Some(Follows::Drawn { free: false }) if drag.is_line() => {
+                "Click: next point   Last point, Enter: end it   First point: close it   I: width   D: depth   A: arc   Shift: straight   Ctrl: snap   \
+                 Backspace: point back   Escape: leave it"
+                    .into()
+            }
             Some(Follows::Drawn { free: false }) => {
                 "Click: next point   First point, Enter: close it   A: arc   Shift: straight   Ctrl: snap   Backspace: point back   \
                  Escape: leave it"
@@ -624,11 +647,44 @@ impl Inside {
                  Escape: leave it"
                     .into()
             }
+            Some(Follows::Across) if PLATES.contains(&id) => {
+                let keys = match id {
+                    "cut_vent" => "   Wheel: slots   S: slant   W: slot width   V: height   T: through   Q: corners",
+                    "cut_panel" => "   Wheel: screws   H: head   B: held by   V: height   Q: corners",
+                    _ => "   V: height   B: bar",
+                };
+                "Let go: keep   Shift: square   Alt: from the middle   Digits: exact".to_owned() + keys + "   Escape: leave it"
+            }
             Some(Follows::Across) => {
                 "Let go: how deep   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
             }
+            _ if PUTS.contains(&id) => {
+                const SAYS: [(&str, &str); 13] = [
+                    ("size", "size"),
+                    ("head", "head"),
+                    ("mouth", "room for a head"),
+                    ("sunk", "sunk in"),
+                    ("nut", "nut"),
+                    ("thread", "thread"),
+                    ("until", "through"),
+                    ("depth", "depth"),
+                    ("length", "length"),
+                    ("diameter", "diameter"),
+                    ("fit", "fit"),
+                    ("turn", "turn"),
+                    ("by_chance", "turned by chance"),
+                ];
+                let tool = drag.tool();
+                let numbers = tool.numbers.iter().filter_map(|n| Some((n.key?, n.input)));
+                let keys: Vec<(&str, &str)> = numbers.chain(tool.keys.iter().map(|(key, input, _)| (*key, *input))).collect();
+                let says = SAYS.iter().filter_map(|(input, does)| {
+                    let (key, _) = keys.iter().find(|(key, of)| of == input && (*key == "Wheel" || drag.key(key).is_some()))?;
+                    Some(format!("   {key}: {does}"))
+                });
+                "Let go: keep".to_owned() + &says.collect::<String>() + "   Escape: leave it"
+            }
             _ => {
-                const SAYS: [(&str, &str); 11] = [
+                const SAYS: [(&str, &str); 15] = [
                     ("until", "through"),
                     ("gap", "gap"),
                     ("depth", "depth"),
@@ -640,6 +696,10 @@ impl Inside {
                     ("turn", "turn"),
                     ("taper", "taper"),
                     ("wedge", "wedge"),
+                    ("profile", "profile"),
+                    ("ends", "ends"),
+                    ("follow", "follow the surface"),
+                    ("around", "round the whole part"),
                 ];
                 let mut all = vec!["Click: keep".to_owned()];
                 let tool = drag.tool();
@@ -674,11 +734,19 @@ impl Inside {
             if value.is_empty() || value == usual {
                 String::new()
             } else {
-                let (first, rest) = value.split_at(1);
-                first.to_uppercase() + rest + "   "
+                capital(value) + "   "
             }
         };
-        let how = word("mode") + &word("until");
+        let number = |input: &str| {
+            let number = drag.asked().and_then(|a| a.get(input)?.number());
+            number.unwrap_or_default()
+        };
+        let text = |input: &str| drag.asked().and_then(|a| a.text(input)).map_or("", |t| t);
+        // pulled out of the face a cut puts something on
+        let how = match way_of(text("mode"), text("until"), number("depth")) {
+            way if way == text("mode") => word("mode"),
+            way => capital(way) + "   ",
+        } + &word("until");
         [format!("{}   {how}{numbers}", name(id)).trim_end().to_owned(), keys]
     }
 }
@@ -706,4 +774,9 @@ fn wheel(id: &str) -> &'static str {
 
 fn name(id: &str) -> &'static str {
     orrastra_core::command(&format!("tool_{id}")).map_or("Cut", |c| c.name)
+}
+
+fn capital(word: &str) -> String {
+    let (first, rest) = word.split_at(word.len().min(1));
+    first.to_uppercase() + rest
 }

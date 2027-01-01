@@ -480,6 +480,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             ]),
         ),
         ("object_from_nodes", args([("nodes", "Cube".into())])),
+        ("add_energy_surface", args([("objects", "Cube".into())])),
         (
             "add_materials",
             args([
@@ -716,6 +717,7 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
                 ("new", HOLE.into()),
             ]),
         ),
+        ("put_hardware", args([("location", [0.0, 0.0, 50.0].into())])),
         (
             "pattern",
             args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),

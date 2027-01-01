@@ -139,6 +139,7 @@ pub fn cutter_says(cutter: &Map, unit: impl Fn(f64) -> String) -> String {
         "circle" => format!("Circle {}", unit(size[0])),
         "ngon" => format!("{sides} Sides {}", unit(size[0])),
         "drawn" => "Drawn".into(),
+        "line" => "Line".into(),
         _ => format!("Box {} x {}", unit(size[0]), unit(size[1])),
     };
     let depth = || unit(cutter.get("depth").and_then(Value::number).unwrap_or(0.02));

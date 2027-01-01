@@ -358,6 +358,7 @@ public struct Surface
     public float* tables;
     public float3 n;
     public float3 open, glow;
+    public float3 bend;          // added to the way of what goes straight on
     public float3 color, shining; public float rough;   // for `given_of`
     public float3 sheen; public Facets sheen_frame; public float2 sheen_bend;
     public float3 coat; public Facets coat_facets; public float coat_ior;
@@ -464,13 +465,14 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     Axes axes = axes_of(thing);
     Here here = here_of(s, thing, axes, spot, all);
     bool hidden = (m.flags & HIDDEN_BACK) != 0 && spot.inside && spot.seen;
-    float3 much = 1.0, more_glow = 0.0, more_open = 0.0;
+    float3 much = 1.0, more_glow = 0.0, more_open = 0.0, bend = 0.0;
     for (uint round = 0; round < 2; round++)
     {
         work_out<SENDS>(m, here, false);
         if (!THERE_ARE_FORMULAS || (m.flags & MIXED) == 0) break;
         more_glow = three(m, MIXED_GLOW, 0.0, MOST_LIGHT);
         more_open = three(m, MIXED_OPEN, 0.0, MOST_LIGHT);
+        bend = three(m, MIXED_BEND, -1.0e3, 1.0e3);
         uint part = part_of(m, spot.pick, much);
         if (m.parts() == 0) break;
         m = all.all + m.first + part;
@@ -480,6 +482,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     Surface o = {};
     o.as_they_are = (m.flags & BUMPS_AS_THEY_ARE) != 0;
     o.tables = t;
+    o.bend = bend;
     float3 up = spot.up, eye = spot.eye;
 
     // which way it faces with its bumps
@@ -837,7 +840,13 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     }
     if (part == PARTS) return none;
     float p = m.parts[part];
-    if (part == OPEN_PART) return { -spot.eye, m.open / p, ONLY_WAY, true, 0 };
+    if (part == OPEN_PART)
+    {
+        // a way that turns is a new one, as through glass. It never comes back to the side it came from
+        float3 on = normalize(m.bend - spot.eye);
+        if (any(m.bend != 0.0) && dot(spot.up, on) < 0.0) return { on, m.open / p, ONLY_WAY, false, WAS_GLOSSY | WAS_SHARP | WAS_THROUGH };
+        return { -spot.eye, m.open / p, ONLY_WAY, true, 0 };
+    }
     bool behind = part == GLASS_PART || part == PANE_PART || part == FLAT_BEHIND_PART;
     bool sharp = false;
     float3 to;
