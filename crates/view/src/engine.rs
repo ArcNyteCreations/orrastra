@@ -35,6 +35,7 @@ impl Eye {
                 half: self.half,
                 before: self.before,
             };
+            view.clip[0] = -self.before; // what is behind the eye is seen too
         }
         view
     }

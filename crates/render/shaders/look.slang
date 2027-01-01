@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// From what each pixel sees to a plain view: the colors, then the lines around what is picked, and edges without steps.
+import table;
+import paths;
+import studio;
+
+struct Told { Look* look; };
+[[vk::push_constant]] Told told;
+
+[shader("compute")] [numthreads(8, 8, 1)]
+void paint(uint2 at : SV_DispatchThreadID)
+{
+    Look* v = told.look;
+    if (any(at >= uint2(v.size))) return;
+    Seen s = v.seen[at.y * uint(v.size.x) + at.x];
+    float4 color = { backdrop(v, float2(at) + 0.5), NOTHING };
+    if (s.id != NONE) color = colored(v, s.id, s.step, unpack_way16(s.facing), ray(v, float2(at) + 0.5 + v.shift).way);
+    pictures[v.color][at] = color;
+}
+
+// What of the things in `behind` is not what one sees here: 0 where there is none.
+float marked(Look* v, int2 at)
+{
+    uint i = at.y * uint(v.size.x) + at.x;
+    Seen s = v.behind[i];
+    if (s.id == NONE) return 0.0;
+    if (s.id == v.hover) return 0.75;
+    float m = mark(tint(v, s.id) >> 24), there = v.seen[i].id == NONE ? NOTHING : mark(tint(v, v.seen[i].id) >> 24);
+    return abs(m - there) >= 0.1 ? m : 0.0;
+}
+
+// What the engine has there. While the view moves its picture has fewer pixels.
+float3 light(Look* v, int2 at)
+{
+    Texture2D<float4> from = images[v.light];
+    if (all(v.light_size == uint2(v.size))) return from[at].rgb;
+    float2 there = (float2(at) + 0.5) / v.size * float2(v.light_size) - 0.5;
+    int2 low = int2(floor(there)), last = int2(v.light_size) - 1;
+    float2 part = there - float2(low);
+    int2 a = clamp(low, 0, last), b = clamp(low + 1, 0, last);
+    return lerp(lerp(from[a].rgb, from[int2(b.x, a.y)].rgb, part.x), lerp(from[int2(a.x, b.y)].rgb, from[b].rgb, part.x), part.y);
+}
+
+// Puts a line around what is picked, a white one twice as thick around the active object, a thin blue one around what a click would pick, and a
+// faint one where what is picked is behind something. Softens the steps along edges, or adds the picture to the others of a view at rest,
+// which leaves no steps.
+[shader("compute")] [numthreads(8, 8, 1)]
+void finish(uint2 id : SV_DispatchThreadID)
+{
+    Look* v = told.look;
+    int2 size = int2(v.size), at = int2(id), last = size - 1;
+    if (any(at >= size)) return;
+    Texture2D<float4> from = images[v.color];
+    float4 here = from[at];
+    static const int2 WAY[4] = { int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1) };
+    float4 near[4];
+    float least = 1.0e9, most = 0.0, picked = 0.0, hover = 0.0, active = 0.0, covered = 0.0;
+    int wide = v.size.y > 1500.0 ? 2 : 1;
+    bool marks = v.behind != nullptr;
+    for (int i = 0; i < 4; i++)
+    {
+        near[i] = from[clamp(at + WAY[i], int2(0), last)];
+        float l = dot(near[i].rgb, float3(0.3, 0.6, 0.1));
+        least = min(least, l);
+        most = max(most, l);
+        for (int k = 0; k < 4; k++)
+        {
+            int2 side = k % 2 == 0 ? WAY[i] : WAY[i] + WAY[(i + 1) % 4];
+            int2 there = clamp(at + side * (k < 2 ? wide : 2 * wide), int2(0), last);
+            float a = from[there].a, much = k == 0 ? 1.0 : 0.5;
+            if (a < 0.4) active += k == 3 ? 0.5 : 1.0;
+            else if (k < 2 && a < 0.6) picked += much;
+            if (!marks || k > 1) continue;
+            float m = marked(v, there);
+            if (m > 0.6) hover += much;
+            else if (m > 0.0) covered += much;
+        }
+    }
+    float3 color = here.rgb;
+    if (v.light != NONE_MADE)
+    {
+        color = light(v, at);
+        if (abs(here.a - NOTHING) < 0.01) color = ground(v, float2(at) + 0.5, color);
+    }
+    else if (most - least > 0.06 && (v.mean == NONE_MADE || v.share == 1.0))
+    {
+        // along the edge, not across it
+        float across = abs(dot(near[0].rgb - near[2].rgb, float3(0.33))), up = abs(dot(near[1].rgb - near[3].rgb, float3(0.33)));
+        float3 side = across > up ? near[0].rgb + near[2].rgb : near[1].rgb + near[3].rgb;
+        color = lerp(color, 0.5 * side, 0.4);
+    }
+    float around = 0.0;
+    float3 amber = float3(0xff, 0xb2, 0x3e) / 255.0;
+    if (here.a > 0.6)
+    {
+        if (active > 0.0) color = lerp(color, 1.0, saturate(active));
+        else if (picked > 0.0) color = lerp(color, amber, saturate(picked));
+        else if (marks && marked(v, at) > 0.0) {}
+        else if (covered > 0.0) color = lerp(color, amber, 0.45 * saturate(covered));
+        else around = saturate(hover);
+    }
+    if (v.mean != NONE_MADE)
+    {
+        // what is in a new image can be anything, also what is no number
+        float4 mean = v.share == 1.0 ? float4(0.0) : images[v.mean][at];
+        mean = float4(lerp(mean.rgb, color * color, v.share), lerp(mean.a, around, v.hover_share));
+        pictures[v.mean][at] = mean;
+        color = sqrt(mean.rgb);
+        around = mean.a;
+    }
+    pictures[v.into][at] = float4(lerp(color, float3(0.45, 0.75, 1.0), around), 1.0);
+}

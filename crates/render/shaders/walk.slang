@@ -22,7 +22,7 @@ public interface IWalk
     public static bool meet(Subject* s, Asked a, out Met met, out Stand stand);
 }
 
-uint page_of(Shapes* s, uint thing)
+public uint page_of(Shapes* s, uint thing)
 {
     uint page = 0;
     while (page + 1 < s.pages_many && s.pages[page + 1].first_thing <= thing) page++;

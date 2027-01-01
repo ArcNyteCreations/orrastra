@@ -8,6 +8,7 @@ fn main() {
     let beside = ["shaders", "../field/shaders", "../gpu/shaders"];
     orrastra_slang::compile(
         &[
+            "shaders/look.slang",
             "shaders/queues.slang",
             "shaders/by_rays.slang",
             "shaders/by_own.slang",

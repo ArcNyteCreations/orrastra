@@ -33,6 +33,7 @@ const DOTS: u32 = 3;
 
 /// Everything of a subject the programs look at. Lengths on the card are counted from `middle`.
 pub(crate) struct SubjectThere {
+    card: Arc<Card>,
     pub told: SubjectOnCard,
     pub middle: [f64; 3],
     pub bytes: u64,
@@ -48,6 +49,10 @@ pub(crate) struct SubjectThere {
 }
 
 impl SubjectThere {
+    pub fn card(&self) -> &Arc<Card> {
+        &self.card
+    }
+
     /// Whether it is good for lines this thick.
     pub fn holds(&self, wires: &Wires) -> bool {
         self.wires.is_none_or(|w| w.holds(wires))
@@ -270,6 +275,7 @@ impl SubjectThere {
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
 
         Ok(SubjectThere {
+            card: card.clone(),
             told: SubjectOnCard {
                 shapes: ShapesOnCard {
                     forms: forms_at,

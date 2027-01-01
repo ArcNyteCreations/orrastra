@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What the picture engine gets for a plain view.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use orrastra_render::{Looks, Plainly, Subject};
+use orrastra_scene::Name;
+
+use crate::viewer::Shown;
+
+/// Of every object, when a view doesn't show each in its own color.
+const GRAY: [f32; 3] = [0.62, 0.62, 0.63];
+
+impl Shown {
+    /// The same for the engine, with what its subject has of [`Shown::parts`].
+    pub fn plainly(&self, subject: &Arc<Subject>) -> Plainly {
+        Plainly {
+            subject: subject.clone(),
+            view: self.eye.view(),
+            looks: self.looks(subject),
+        }
+    }
+
+    /// The colors of its objects, and what gets a line around it.
+    pub fn looks(&self, subject: &Subject) -> Looks {
+        let picked: HashSet<&Name> = self.picked.iter().collect();
+        let all = self.parts.all.iter();
+        let tints = all.map(|part| {
+            let color = if self.colors { part.color } else { GRAY };
+            let is_active = self.active.as_ref() == Some(&part.object);
+            Looks::tint(color, picked.contains(&part.object), is_active)
+        });
+        let number = |name: &Name| self.parts.places.get(name).copied();
+        let hover = self.hover.as_ref().and_then(number);
+        // what one looks through shows by its color that it is picked
+        let picked = self.picked.iter().filter(|_| self.xray.is_none());
+        let marked: HashSet<u32> = picked.filter_map(number).chain(hover).collect();
+        let things = subject.things.iter().filter(|t| marked.contains(&t.id));
+        let marked = (!marked.is_empty()).then(|| {
+            Arc::new(Subject {
+                things: things.copied().collect(),
+                ..subject.clone()
+            })
+        });
+        Looks {
+            tints: tints.collect(),
+            marked,
+            hover,
+            clear: self.xray,
+            grid: self.grid,
+            axes: self.axes,
+            side: self.eye.side,
+            major: (self.eye.grid() * 10.0) as f32,
+        }
+    }
+}

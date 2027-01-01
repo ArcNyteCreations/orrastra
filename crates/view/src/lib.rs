@@ -16,6 +16,7 @@ mod pick;
 mod pool;
 mod ray;
 mod small;
+mod solid;
 mod surfaces;
 mod viewer;
 

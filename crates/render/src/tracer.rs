@@ -22,7 +22,7 @@ use crate::plain::{Plains, Wires};
 use crate::programs::{First, Rest};
 use crate::recipes::Recipes;
 use crate::screen::ToScreen;
-use crate::solid::{Aim, Seen, Solid};
+use crate::solid::{Aim, Looks, Pane, Seen, Solid, shift};
 use crate::subject::Subject;
 
 /// Where the groups of each step lie in [`Counts`], for the card to read.
@@ -67,6 +67,15 @@ impl Default for Quality {
             time: None,
         }
     }
+}
+
+/// A plain view.
+#[derive(Clone)]
+pub struct Plainly {
+    /// The same one as before means that nothing in it changed.
+    pub subject: Arc<Subject>,
+    pub view: View,
+    pub looks: Looks,
 }
 
 /// How the work is cut up. None of it changes a bit of the picture; the tests see to that.
@@ -379,8 +388,10 @@ pub struct Tracer {
     recipes: Recipes,
     plain: Plains,
     subject: Option<SubjectThere>,
-    /// For [`Tracer::see`], made when that is asked for first.
+    /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
+    /// See [`Looks::marked`].
+    marked: Option<(Arc<Subject>, SubjectThere)>,
     pixels: Option<PixelsThere>,
     engine: Option<Buffer>,
     /// How many pictures were begun here.
@@ -438,6 +449,7 @@ impl Tracer {
             pool: Pool::new(card, &mut turns, limits.paths)?,
             subject: None,
             solid: None,
+            marked: None,
             pixels: None,
             engine: None,
             picture: 0,
@@ -599,30 +611,89 @@ impl Tracer {
         Ok((known, wires))
     }
 
-    /// Works out what every pixel sees first, `shift` of a pixel beside its middle, and waits for the card. With `same` the subject is still
-    /// the one of before.
-    pub fn see(&mut self, subject: &Subject, same: bool, view: &View, size: [u32; 2], shift: [f32; 2]) -> Result<()> {
-        let (_, wires) = self.placed(subject, same, view, size)?;
+    /// Draws a plain view into an image: by what each pixel sees first and the light of a studio. With `same` the subject is still the one of
+    /// before. `number`: the picture stands for itself, or is the one with this number, from 0 on, of those whose mean is shown.
+    pub fn plain(
+        &mut self,
+        pane: &mut Pane,
+        plainly: &Plainly,
+        same: bool,
+        number: Option<u32>,
+        into: &Image,
+    ) -> Result<()> {
+        let Plainly { subject, view, looks } = plainly;
+        self.see(pane, subject, same, view, number)?;
+        self.see_marked(pane, view, looks, number)?;
+        let aim = self.aim(view, pane.size(), number);
+        let (solid, there) = (self.solid.as_mut().expect("made before"), self.subject.as_ref());
+        let there = there.expect("made before");
+        solid.paint(&mut self.turns, &mut self.load, there, &aim, looks, pane, number, into)
+    }
+
+    /// The last picture of [`Tracer::plain`] once more, where only what a click would pick is another thing.
+    pub fn hover(&mut self, pane: &mut Pane, view: &View, looks: &Looks, into: &Image) -> Result<()> {
+        let number = pane.many().checked_sub(1);
+        self.see_marked(pane, view, looks, number)?;
+        let aim = self.aim(view, pane.size(), number);
+        let solid = self.solid.as_mut().context("nothing was seen yet")?;
+        solid.hover(&mut self.turns, &mut self.load, &aim, looks, pane, into)
+    }
+
+    /// Works out what every pixel sees first, and waits for the card.
+    pub fn see(&mut self, pane: &Pane, subject: &Subject, same: bool, view: &View, number: Option<u32>) -> Result<()> {
+        self.placed(subject, same, view, pane.size())?;
         if self.solid.is_none() {
             self.solid = Some(Solid::new(&self.card)?);
         }
-        let (solid, there) = (self.solid.as_mut(), self.subject.as_ref());
+        let aim = self.aim(view, pane.size(), number);
+        let (solid, there) = (self.solid.as_ref(), self.subject.as_ref());
         let (solid, there) = (solid.expect("just made"), there.expect("just made"));
-        let aim = Aim {
-            view,
-            size,
-            shift,
-            wires,
-            own_walk: self.limits.own_walk || !self.card.asks_rays(),
-            work: self.limits.work,
-        };
-        solid.see(&self.card, &mut self.turns, &mut self.load, there, &aim)
+        solid.see(&mut self.turns, &mut self.load, there, &aim, pane)
     }
 
-    /// What [`Tracer::see`] found, row by row. Waits for the card.
-    pub fn seen(&mut self) -> Result<Vec<Seen>> {
-        let solid = self.solid.as_ref().context("nothing was seen yet")?;
-        solid.read(&self.card, &mut self.turns, &mut self.load)
+    fn see_marked(&mut self, pane: &mut Pane, view: &View, looks: &Looks, number: Option<u32>) -> Result<()> {
+        let aim = self.aim(view, pane.size(), number);
+        let Some(marked) = &looks.marked else {
+            self.marked = None;
+            let solid = self.solid.as_ref().context("nothing was seen yet")?;
+            return solid.see_behind(&mut self.turns, &mut self.load, None, &aim, pane);
+        };
+        let holds = |(of, there): &(Arc<Subject>, SubjectThere)| {
+            Arc::ptr_eq(of, marked) && view.counts_from(there.middle) && there.holds(&aim.wires)
+        };
+        if !self.marked.as_ref().is_some_and(holds) {
+            let there = SubjectThere::new(
+                &self.card,
+                &mut self.turns,
+                &mut self.recipes,
+                &mut self.plain,
+                marked,
+                view.middle(),
+                self.limits.page,
+                Wires::roomy(view, pane.size()),
+            )?;
+            self.marked = Some((marked.clone(), there));
+        }
+        let (solid, there) = (
+            self.solid.as_ref().context("nothing was seen yet")?,
+            self.marked.as_ref(),
+        );
+        solid.see_behind(&mut self.turns, &mut self.load, there.map(|m| &m.1), &aim, pane)
+    }
+
+    fn aim<'a>(&self, view: &'a View, size: [u32; 2], number: Option<u32>) -> Aim<'a> {
+        Aim {
+            view,
+            shift: shift(number.unwrap_or(0)),
+            wires: Wires::of(view, size),
+            own_walk: self.limits.own_walk || !self.card.asks_rays(),
+            work: self.limits.work,
+        }
+    }
+
+    /// What the pixels of a pane see, row by row. Waits for the card.
+    pub fn seen(&mut self, pane: &Pane) -> Result<Vec<Seen>> {
+        pane.read(&self.card, &mut self.turns, &mut self.load)
     }
 
     /// In strips, as nobody knows yet how long this takes.

@@ -11,16 +11,16 @@ use bytemuck::Zeroable;
 use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::Card;
 use orrastra_render::trials::{self, look, upright};
-use orrastra_render::{Given, Limits, Part, Projection, Seen, Subject, Sun, Tracer, View};
+use orrastra_render::{Given, Limits, Pane, Part, Projection, Seen, Subject, Sun, Tracer, View};
 
 use exact::Exact;
 
 const NOTHING: u32 = u32::MAX;
 
 /// As deep as [`Exact`] asks for it: along the way the camera looks.
-fn given(view: &View, size: [u32; 2], shift: [f32; 2], seen: &[Seen]) -> Vec<Given> {
+fn given(view: &View, size: [u32; 2], seen: &[Seen]) -> Vec<Given> {
     let deep = |(i, seen): (usize, &Seen)| {
-        let place = middle([i as u32 % size[0], i as u32 / size[0]], shift);
+        let place = middle([i as u32 % size[0], i as u32 / size[0]]);
         let ray = view.ray(size, place).unwrap();
         let ahead = -(0..3).map(|k| ray.way[k] * view.axes[2][k]).sum::<f64>();
         let before = match view.kind {
@@ -40,8 +40,8 @@ fn given(view: &View, size: [u32; 2], shift: [f32; 2], seen: &[Seen]) -> Vec<Giv
     seen.iter().enumerate().map(deep).collect()
 }
 
-fn middle(pixel: [u32; 2], shift: [f32; 2]) -> [f64; 2] {
-    std::array::from_fn(|k| f64::from(pixel[k]) + 0.5 + f64::from(shift[k]))
+fn middle(pixel: [u32; 2]) -> [f64; 2] {
+    std::array::from_fn(|k| f64::from(pixel[k]) + 0.5)
 }
 
 /// Every pixel sees what is there, by both walks, also where one go is not enough for a ray.
@@ -58,12 +58,11 @@ fn every_pixel_sees_what_is_there() {
         )
         .unwrap()
     });
-    let (size, shift) = ([150, 100], [0.3, -0.2]);
-    let flat = |(subject, mut view): (Subject, View)| {
-        view.kind = Projection::Flat {
-            half: 6.0,
-            before: 500.0,
-        };
+    let size = [150, 100];
+    let pane = Pane::new(&card, size).unwrap();
+    let flat = |half: f64, (subject, mut view): (Subject, View)| {
+        view.kind = Projection::Flat { half, before: 500.0 };
+        view.clip[0] = -500.0;
         (subject, view)
     };
     for (name, (subject, view)) in [
@@ -72,19 +71,19 @@ fn every_pixel_sees_what_is_there() {
         ("slots", trials::slots(500)),
         ("leaves", trials::leaves(500)),
         ("yard", trials::yard()),
-        ("yard, flat", flat(trials::yard())),
-        ("slots, flat", flat(trials::slots(500))),
+        ("yard, flat", flat(6.0, trials::yard())),
+        ("slots, flat", flat(1.0, trials::slots(500))),
     ] {
         let seen = tracers.each_mut().map(|tracer| {
-            tracer.see(&subject, false, &view, size, shift).unwrap();
-            tracer.seen().unwrap()
+            tracer.see(&pane, &subject, false, &view, None).unwrap();
+            tracer.seen(&pane).unwrap()
         });
         let things = seen[0].iter().filter(|s| s.id != NOTHING).count();
         println!("{name}: {things} pixels see a thing");
         assert!(things > 300, "{name}: {things}");
         for seen in seen {
-            let given = given(&view, size, shift, &seen);
-            let wrong = Exact::of(&subject).wrong(&view, size, &given, |pixel| middle(pixel, shift));
+            let given = given(&view, size, &seen);
+            let wrong = Exact::of(&subject).wrong(&view, size, &given, middle);
             assert!(
                 wrong.is_empty(),
                 "{name}: {} pixels: {:?}",
@@ -121,13 +120,15 @@ fn blocks_of_pixels_pass_nothing() {
     let whole = [200, 140];
     for eye in [[5.0, -30.0, 25.0], [-14.0, -14.0, 2.0]] {
         let mut view = look(eye, [0.0; 3], 0.5);
-        tracer.see(&subject, false, &view, whole, [0.0; 2]).unwrap();
-        let all = tracer.seen().unwrap();
+        let pane = Pane::new(&card, whole).unwrap();
+        tracer.see(&pane, &subject, false, &view, None).unwrap();
+        let all = tracer.seen(&pane).unwrap();
         for begin in [[5, 11], [9, 3]] {
             view.part = Some(Part { whole, begin });
             let size = [180, 120];
-            tracer.see(&subject, true, &view, size, [0.0; 2]).unwrap();
-            let part = tracer.seen().unwrap();
+            let pane = Pane::new(&card, size).unwrap();
+            tracer.see(&pane, &subject, true, &view, None).unwrap();
+            let part = tracer.seen(&pane).unwrap();
             let other = part.iter().enumerate().filter(|(i, seen)| {
                 let [x, y] = [*i as i32 % 180 + begin[0], *i as i32 / 180 + begin[1]];
                 let there = all[(y * 200 + x) as usize];

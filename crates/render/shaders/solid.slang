@@ -8,16 +8,17 @@ import paths;
 import shapes;
 import subject;
 import forms;
+import plain;
 import walk;
 import rays;
 import camera;
+import studio;
+import table;
 
 static const uint SIDE = 16;                 // pixels of a block each way
 static const uint BOXES = 48;                // a block looks at so many at most
 static const uint STEPS = 64;                // shapes of more are not looked into for a block: only their box counts
 static const uint LEFTS_MOST = 1 << 18;           // rays there is a place for in `left`
-
-struct Seen { float far; uint facing, id, step; };
 
 // A ray that goes on, and how far it is.
 struct Left { uint pixel; Stand stand; Met met; };
@@ -30,6 +31,7 @@ struct Told
     Lefts* from; Lefts* to;
     uint2 size; float2 shift;
     uint rows, own_walk;
+    Look* look;
 };
 [[vk::push_constant]] Told told;
 
@@ -41,13 +43,20 @@ Asked ray_of(uint2 at)
     return a;
 }
 
+uint step_of(Met met)
+{
+    Shapes* s = &told.subject.shapes;
+    uint kind = s.forms[s.things[met.thing].form].kind;
+    return kind != RECIPE && kind != TRIANGLES ? WIRE : met.step;
+}
+
 uint2 blocks() { return (told.size + SIDE - 1) / SIDE; }
 
 void keep(uint2 at, Asked a, Met met)
 {
     Seen s = { met.far, 0, NONE, 0 };
     if (met.thing != NONE)
-        s = { met.far, pack_way16(touched(&told.subject.shapes, a, met).up), told.subject.shapes.things[met.thing].id, met.step };
+        s = { met.far, pack_way16(touched(&told.subject.shapes, a, met).up), told.subject.shapes.things[met.thing].id, step_of(met) };
     told.seen[at.y * told.size.x + at.x] = s;
 }
 
@@ -136,4 +145,66 @@ void blocks_begin(uint2 block : SV_DispatchThreadID)
         n++;
     }
     told.begins[block.y * blocks().x + block.x] = n < s.nodes_many ? 0.0 : far * 0.9999;
+}
+
+static const uint LAYERS = 24;               // of things one looks through, the nearest ones
+static const uint FACES = 8;                 // of one geometry
+
+// For a view one looks through: all things along the ray, each in its own thin color over what is behind it.
+[shader("compute")] [numthreads(8, 8, 1)]
+void through(uint2 at : SV_DispatchThreadID)
+{
+    outside_only = true;
+    at.y += told.rows;
+    if (any(at >= told.size)) return;
+    Look* v = told.look;
+    Shapes* s = &told.subject.shapes;
+    Asked a = ray_of(at);
+    float fars[LAYERS] = {};
+    float4 colors[LAYERS] = {};
+    uint many = 0;
+    float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
+    for (uint n = 0; n < s.nodes_many;)
+    {
+        Node* node = s.nodes + n;
+        float3 one = (node.low - a.from) * over, two = (node.high - a.from) * over, near = min(one, two), past = max(one, two);
+        float enter = max(max(near.x, max(near.y, near.z)), a.near), leave = min(min(past.x, min(past.y, past.z)), a.far);
+        bool outside = enter > leave + 1.0e-6 * abs(leave) || (many == LAYERS && enter > fars[LAYERS - 1]);
+        if (!outside && node.thing == NONE) { n++; continue; }
+        n = node.past;
+        if (outside) continue;
+        bool is_marched = s.forms[s.things[node.thing].form].kind == RECIPE;
+        Asked b = a;
+        for (uint side = 0; side < (is_marched ? 1 : FACES); side++)
+        {
+            Met met = nothing(a.far);
+            if (is_marched)
+            {
+                float reached = 0.0;
+                Marched m = { PAUSED, 0.0, 0 };
+                for (uint i = 0; i < 64 && m.how == PAUSED; i++) m = meet_thing(s, node.thing, b, a.far, reached, MARCH_LOOKS, 8 * MARCH_SOLIDS);
+                if (m.how == MET) met = { m.far, 0, node.thing, 0, m.step };
+            }
+            else
+            {
+                uint from = 0;
+                for (uint i = 0; i < 64; i++) if (meet_plain(told.subject, page_of(s, node.thing), node.thing, b, met, from, PLAIN_BOXES)) break;
+            }
+            if (met.thing == NONE) break;
+            Touched t = touched(s, b, met);
+            float4 color = colored(v, s.things[met.thing].id, step_of(met), t.up, a.way);
+            color = thin(v, color, step_of(met) == WIRE ? 0.0 : abs(dot(t.up, a.way)));
+            // the nearest first, and the farthest falls out
+            if (many == LAYERS && met.far >= fars[LAYERS - 1]) break;
+            uint to = many < LAYERS ? many++ : LAYERS - 1;
+            for (; to > 0 && fars[to - 1] > met.far; to--) { fars[to] = fars[to - 1]; colors[to] = colors[to - 1]; }
+            fars[to] = met.far;
+            colors[to] = color;
+            b.near = met.far + max(t.off, 1.0e-6 * met.far);
+        }
+    }
+    float4 all_ = { backdrop(v, float2(at) + 0.5), 1.0 };
+    for (uint i = many; i > 0; i--) all_ = colors[i - 1] + all_ * (1.0 - colors[i - 1].a);
+    pictures[v.color][at] = all_;
+    told.seen[at.y * told.size.x + at.x] = { a.far, 0, NONE, 0 };
 }
