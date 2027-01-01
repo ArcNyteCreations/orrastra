@@ -7,10 +7,15 @@ type I3 = [i64; 3];
 
 /// Distances kept in tiles, only where the surface is near: what a filter or a brush worked out, which no formula describes.
 /// Between its corners a tile goes straight from one to the next. A copy shares all tiles, and a changed copy those that stayed.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Tiles {
     /// From one corner to the next.
     pub cell: f64,
+    /// The cells lie in a space that is so many times as long along each axis as the shape's: what is thin there can have cells as
+    /// fine across it as it needs, and no more along it.
+    pub stretch: P3,
+    /// What a value is multiplied with to be one of the shape's.
+    pub times: f64,
     pages: HashMap<I3, Arc<Page>>,
     /// The first and last tile there was, along each axis.
     around: Option<[I3; 2]>,
@@ -218,7 +223,8 @@ impl PartialEq for Tiles {
         let same = |a: &Arc<Page>, b: &Arc<Page>| {
             Arc::ptr_eq(a, b) || a.sum == b.sum && a.many == b.many && a.tiles == b.tiles
         };
-        self.cell == other.cell
+        [self.cell, self.times] == [other.cell, other.times]
+            && self.stretch == other.stretch
             && self.pages.len() == other.pages.len()
             && self
                 .pages
@@ -237,10 +243,11 @@ impl std::fmt::Debug for Tiles {
             .map(|(at, page)| at.iter().fold(page.sum, |sum, x| mix(sum, *x as u64)));
         let sum = sums.fold(0u64, u64::wrapping_add);
         let (cell, many, ends) = (self.cell, self.many(), &self.ends);
-        write!(
-            f,
-            "Tiles {{ cell: {cell}, {many} tiles of sum {sum:x}, ends: {ends:?} }}"
-        )
+        write!(f, "Tiles {{ cell: {cell}, {many} tiles of sum {sum:x}, ends: {ends:?}")?;
+        if self.stretch != [1.0; 3] || self.times != 1.0 {
+            write!(f, ", stretch: {:?}, times: {}", self.stretch, self.times)?;
+        }
+        write!(f, " }}")
     }
 }
 
@@ -259,7 +266,11 @@ impl Tiles {
     pub fn new(cell: f64) -> Tiles {
         Tiles {
             cell,
-            ..Tiles::default()
+            stretch: [1.0; 3],
+            times: 1.0,
+            pages: HashMap::new(),
+            around: None,
+            ends: None,
         }
     }
 
@@ -269,6 +280,22 @@ impl Tiles {
 
     pub fn many(&self) -> usize {
         self.pages.values().map(|p| p.many).sum()
+    }
+
+    /// How many of its tiles are not the very same as another's.
+    pub fn apart(&self, other: &Tiles) -> usize {
+        let of = |(at, page): (&I3, &Arc<Page>)| match other.pages.get(at) {
+            Some(old) if Arc::ptr_eq(old, page) => 0,
+            Some(old) => {
+                let same = |(new, old): &(&Option<Arc<Tile>>, &Option<Arc<Tile>>)| match (new, old) {
+                    (Some(new), Some(old)) => Arc::ptr_eq(new, old),
+                    _ => false,
+                };
+                page.many - page.tiles.iter().zip(&old.tiles).filter(same).count()
+            }
+            None => page.many,
+        };
+        self.pages.iter().map(of).sum()
     }
 
     pub fn get(&self, tile: I3) -> Option<&Arc<Tile>> {
@@ -359,19 +386,38 @@ impl Tiles {
     }
 
     pub(crate) fn bounds(&self) -> [P3; 2] {
-        let size = self.cell * Tiles::CELLS as f64;
+        let size = self.stretch.map(|s| self.cell * Tiles::CELLS as f64 / s);
         match self.around {
             None => [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
-            Some([low, high]) => [low.map(|x| x as f64 * size), high.map(|x| (x + 1) as f64 * size)],
+            Some([low, high]) => [
+                std::array::from_fn(|k| low[k] as f64 * size[k]),
+                std::array::from_fn(|k| (high[k] + 1) as f64 * size[k]),
+            ],
         }
     }
 
     /// What the tiles that a ball touches can't go beyond there, and whether part of it is outside of them all.
     fn around(&self, p: P3, d: f64) -> (Option<Span>, bool) {
-        let on = p.map(|x| x / self.cell);
-        let far = d / self.cell;
+        let (all, gap) = self.held(p, d);
+        let times = self.times;
+        let whole = |span: Span| Span {
+            low: span.low * times,
+            high: span.high * times,
+            steep: span.steep * times,
+            ..span
+        };
+        (all.map(whole), gap)
+    }
+
+    /// The same as their numbers are.
+    fn held(&self, p: P3, d: f64) -> (Option<Span>, bool) {
+        let on: P3 = std::array::from_fn(|k| p[k] * self.stretch[k] / self.cell);
+        let by = self.stretch.map(|s| d * s / self.cell);
+        // in cells, whichever way
+        let far = by.into_iter().fold(0.0, f64::max);
         let size = Tiles::CELLS as f64;
-        let [low, high] = [-far, far].map(|by| on.map(|x| ((x + by) / size).floor() as i64));
+        let [low, high] =
+            [-1.0, 1.0].map(|to| -> I3 { std::array::from_fn(|k| ((on[k] + to * by[k]) / size).floor() as i64) });
         let many = |low: I3, high: I3| (0..3).map(|k| high[k] as f64 - low[k] as f64 + 1.0).product::<f64>();
         let (mut all, mut gap) = (None::<Span>, false);
         let mut take = |span: Span| all = Some(all.map_or(span, |all| all.with(span)));

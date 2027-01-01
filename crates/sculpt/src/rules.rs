@@ -111,7 +111,7 @@ pub(crate) struct Rule {
 const FINES: [i32; 2] = [-10, 17];
 
 impl Rule {
-    pub fn of(stroke: &Stroke) -> Result<Rule> {
+    pub fn of(stroke: &Stroke, world: &Turn) -> Result<Rule> {
         let brush = &stroke.brush;
         let of = |id: &str| match brush.get(id) {
             Value::Null => {
@@ -128,7 +128,7 @@ impl Rule {
         let number = |id: &str| of(id).number().unwrap_or_default();
         let radius = stroke.points.first().map_or(1.0, |p| p.radius);
         // the brush is round in the world: in the shape it is as small as the object was made large
-        let small = radius / lengths(&stroke.world).into_iter().fold(0.0, f64::max);
+        let small = radius / lengths(world).into_iter().fold(0.0, f64::max);
         let fine = (number("detail") / small).log2().ceil();
         Ok(Rule {
             does: Does::read(brush.get("does").text().unwrap_or_default())?,
@@ -192,6 +192,10 @@ pub(crate) struct Press {
     pub plane: Plane,
     /// The box it stays in.
     pub reach: [V3; 2],
+    /// Its middle goes from the first of these to the second.
+    pub goes: [V3; 2],
+    /// It has no end up and down.
+    through: bool,
 }
 
 impl Press {
@@ -199,22 +203,55 @@ impl Press {
         let back = back(&dab.frame).expect("a stroke lies on something with a size");
         // the tip can be square, and as thick as it is wide
         let far: V3 = std::array::from_fn(|k| dab.radius * back[k].iter().map(|x| x.abs()).sum::<f64>());
-        let near = |k: usize| if step[k].abs() < far[k] { step[k] } else { 0.0 };
-        let reach = through.unwrap_or([
+        let short = (0..3).all(|k| step[k].abs() < far[k]);
+        let near = |k: usize| if short { step[k] } else { 0.0 };
+        let own: [V3; 2] = [
             std::array::from_fn(|k| dab.at[k] - far[k] - near(k).max(0.0)),
             std::array::from_fn(|k| dab.at[k] + far[k] - near(k).min(0.0)),
-        ]);
+        ];
+        // the surface can have come a little out of where it was, and a ground has no end
+        const MORE: f64 = 4.0;
+        const MOST: f64 = 1000.0;
+        let reach = through.map_or(own, |[low, high]| {
+            [
+                std::array::from_fn(|k| (low[k] - MORE * far[k]).clamp(dab.at[k] - MOST * far[k], own[0][k])),
+                std::array::from_fn(|k| (high[k] + MORE * far[k]).clamp(own[1][k], dab.at[k] + MOST * far[k])),
+            ]
+        });
+
         Press {
             plane: Plane {
                 at: dab.at,
                 out: orrastra_field::unit(way(&flipped(&dab.frame), [0.0, 0.0, 1.0])),
             },
+            goes: [std::array::from_fn(|k| dab.at[k] - near(k)), dab.at],
+            through: through.is_some(),
             slope: flipped(&back),
             back,
             step,
             reach,
             dab,
         }
+    }
+
+    /// Whether it may reach into a box around this middle, with these half sides.
+    pub fn comes_to(&self, middle: V3, half: V3) -> bool {
+        let mut at = way(&self.dab.frame, minus(middle, self.goes[0]));
+        let mut goes = way(&self.dab.frame, minus(self.goes[1], self.goes[0]));
+        let mut wide: V3 = std::array::from_fn(|r| (0..3).map(|k| (self.dab.frame[r][k] * half[k]).abs()).sum());
+        if self.through {
+            (at[2], goes[2], wide[2]) = (0.0, 0.0, 0.0);
+        }
+        let whole = dot(goes, goes);
+        let on = if whole > 0.0 {
+            (dot(at, goes) / whole).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let off: V3 = std::array::from_fn(|k| at[k] - on * goes[k]);
+        // a tip can be square
+        let far = 2f64.sqrt() * self.dab.radius + dot(wide, wide).sqrt();
+        dot(off, off) <= far * far
     }
 
     /// How much of the brush reaches a place on its way here from the last dab. That way is short, but going by the dabs alone

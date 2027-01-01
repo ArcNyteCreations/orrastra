@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use orrastra_field::{Change, Gauge, Probe, Tile, Tiles, Within};
+use orrastra_field::{Change, Probe, Tile, Tiles, Within};
+
+use crate::Below;
 
 pub(crate) type P3 = [f64; 3];
 pub(crate) type I3 = [i64; 3];
@@ -69,6 +71,10 @@ impl Slot {
         })
     }
 
+    pub fn page(self) -> Page {
+        (self.fine, self.at.map(|x| x.div_euclid(PAGE)))
+    }
+
     pub fn meets(self, [low, high]: [P3; 2]) -> bool {
         let (from, size) = (self.low(), self.size());
         (0..3).all(|k| from[k] < high[k] && low[k] < from[k] + size)
@@ -88,8 +94,11 @@ pub(crate) const PAGE: i64 = 8;
 pub(crate) type Page = (i32, I3);
 
 /// What all strokes left. A copy costs nothing, and shares what stays the same.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Clay {
+    /// See [`Below`].
+    stretch: P3,
+    times: f64,
     /// By how fine they are, the coarsest first. No place has tiles of two kinds.
     levels: BTreeMap<i32, Arc<Tiles>>,
     /// Where brushes were, also where they met nothing.
@@ -97,8 +106,27 @@ pub struct Clay {
 }
 
 impl Clay {
+    /// Nothing yet.
+    pub fn on(below: &Below) -> Clay {
+        Clay {
+            stretch: below.stretch,
+            times: below.times(),
+            levels: BTreeMap::new(),
+            reached: Arc::default(),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.levels.is_empty()
+    }
+
+    /// How many of its tiles another one doesn't share.
+    pub(crate) fn apart(&self, other: Option<&Clay>) -> usize {
+        let of = |(fine, tiles): (&i32, &Arc<Tiles>)| {
+            let other = other.and_then(|other| other.levels.get(fine));
+            other.map_or(tiles.many(), |other| tiles.apart(other))
+        };
+        self.levels.iter().map(of).sum()
     }
 
     /// How many tiles there are of each size of cell, in meters. The coarsest first.
@@ -111,7 +139,10 @@ impl Clay {
         if by >= 1.0 {
             return self.clone();
         }
-        let mut faded = Clay::default();
+        let mut faded = Clay {
+            levels: BTreeMap::new(),
+            ..self.clone()
+        };
         for (slot, tile) in self.tiles() {
             let values = tile.corners().iter().map(|v| (f64::from(*v) * by) as f32).collect();
             let less = |all: &[u16]| all.iter().map(|w| (f64::from(*w) * by).round() as u16).collect();
@@ -121,13 +152,14 @@ impl Clay {
     }
 
     /// What it does to the shape it was made on.
-    pub fn change(&self, gauge: &Gauge) -> Change {
-        let [low, high] = gauge.whole();
+    pub fn change(&self, below: &Below) -> Change {
+        let [low, high] = below.whole();
         let mut room = 0f64;
         for (slot, _) in self.tiles() {
             let (from, size) = (slot.low(), slot.size());
             for k in 0..3 {
-                room = room.max(low[k] - from[k]).max(from[k] + size - high[k]);
+                let more = (low[k] - from[k]).max(from[k] + size - high[k]);
+                room = room.max(more / self.stretch[k]);
             }
         }
         Change::Tiles {
@@ -154,6 +186,14 @@ impl Clay {
         }
     }
 
+    /// Whether there are some in these boxes, one for each kind.
+    pub(crate) fn any(&self, boxes: &impl Fn(i32) -> [I3; 2]) -> bool {
+        self.levels.iter().any(|(fine, tiles)| {
+            let [low, high] = boxes(*fine);
+            tiles.any(low, high)
+        })
+    }
+
     pub(crate) fn kinds(&self) -> impl DoubleEndedIterator<Item = i32> {
         self.levels.keys().copied()
     }
@@ -163,7 +203,12 @@ impl Clay {
     }
 
     pub(crate) fn put(&mut self, slot: Slot, tile: Option<Arc<Tile>>) {
-        let new = || Arc::new(Tiles::new(slot.cell()));
+        let (stretch, times) = (self.stretch, self.times);
+        let new = || {
+            let mut tiles = Tiles::new(slot.cell());
+            (tiles.stretch, tiles.times) = (stretch, times);
+            Arc::new(tiles)
+        };
         let tiles = self.levels.entry(slot.fine).or_insert_with(new);
         if tile.is_some() || tiles.get(slot.at).is_some() {
             Arc::make_mut(tiles).put(slot.at, tile);
@@ -214,11 +259,22 @@ pub(crate) fn weight(w: f64) -> u16 {
 
 /// A shape and what lies on it.
 pub(crate) struct Ground {
-    pub gauge: Arc<Gauge>,
+    pub below: Arc<Below>,
     pub clay: Clay,
 }
 
 impl Ground {
+    /// The box that the shape is in.
+    pub fn whole(&self) -> [P3; 2] {
+        self.clay.tiles().fold(self.below.whole(), |[low, high], (slot, _)| {
+            let (from, size) = (slot.low(), slot.size());
+            [
+                std::array::from_fn(|k| low[k].min(from[k])),
+                std::array::from_fn(|k| high[k].max(from[k] + size)),
+            ]
+        })
+    }
+
     /// How far a place is from the surface.
     pub fn value(&self, probe: &mut Probe, p: P3) -> f64 {
         match self.over(p) {

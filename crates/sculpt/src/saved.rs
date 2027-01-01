@@ -17,6 +17,7 @@ use orrastra_jobs::Job;
 use orrastra_scene::{Map, Name, Value, base64, from_base64};
 use orrastra_store::Sum;
 
+use crate::Below;
 use crate::clay::{Clay, PAGE, Page, QUANTUM, Slot};
 use crate::kept::Strokes;
 
@@ -61,7 +62,7 @@ fn shape_sum(on: &Arc<Shape>) -> String {
     Sum::of(format!("{on:?}").as_bytes()).to_string()
 }
 
-pub(crate) fn write(on: &Arc<Shape>, gauge: &Gauge, strokes: &Strokes, clay: &Clay) -> Result<Value> {
+pub(crate) fn write(below: &Below, strokes: &Strokes, clay: &Clay) -> Result<Value> {
     let mut pages: BTreeMap<Page, Vec<(Slot, &Arc<Tile>)>> =
         clay.reached().iter().map(|page| (*page, vec![])).collect();
     for (slot, tile) in clay.tiles() {
@@ -72,8 +73,8 @@ pub(crate) fn write(on: &Arc<Shape>, gauge: &Gauge, strokes: &Strokes, clay: &Cl
     all.set("form", FORM.into());
     all.set("strokes", (strokes.many() as i64).into());
     all.set("of", strokes.sum(strokes.many()).as_str().into());
-    all.set("shape", shape_sum(on).as_str().into());
-    let mut probe = gauge.probe();
+    all.set("shape", shape_sum(&below.shape).as_str().into());
+    let mut probe = below.probe();
     let mut texts = Map::default();
     for ((fine, page), mut tiles) in pages {
         tiles.sort_unstable_by_key(|(slot, _)| *slot);
@@ -137,27 +138,26 @@ pub(crate) fn are_of(tiles: &Value, strokes: &Strokes) -> Option<usize> {
 pub(crate) fn read(
     job: &Arc<Job>,
     value: &Value,
-    on: &Arc<Shape>,
-    gauge: &Arc<Gauge>,
+    below: &Arc<Below>,
     strokes: &Strokes,
 ) -> Result<Option<(Clay, usize)>> {
     let (Some(all), Some(many)) = (value.map(), are_of(value, strokes)) else {
         return Ok(None);
     };
-    let known = all.text("shape").is_some_and(|sum| **sum == *shape_sum(on));
+    let known = all.text("shape").is_some_and(|sum| **sum == *shape_sum(&below.shape));
     let texts = all.map("pages").into_iter().flat_map(Map::iter);
     let texts: Arc<[(Name, Value)]> = texts.map(|(name, text)| (name.clone(), text.clone())).collect();
     if all.get("many").and_then(Value::number) != Some(texts.len() as f64) {
         return Ok(None);
     }
-    let gauge = gauge.clone();
+    let seen = below.clone();
     let pages = job.share(texts.len(), move |i| {
         let (name, text) = &texts[i];
         // what is damaged or was left behind is made again from the strokes
-        let page = text.text().map(|text| page(name, text, (!known).then_some(&*gauge)));
+        let page = text.text().map(|text| page(name, text, (!known).then_some(&**seen)));
         Ok(page.and_then(Result::ok).flatten())
     })?;
-    let (mut clay, mut reached) = (Clay::default(), BTreeSet::new());
+    let (mut clay, mut reached) = (Clay::on(below), BTreeSet::new());
     for page in pages {
         let Some((page, tiles)) = page else { return Ok(None) };
         reached.insert(page);

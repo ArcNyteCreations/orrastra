@@ -23,11 +23,11 @@ pub(super) fn layer(call: &Call) -> Result<Vec<Data>> {
     if strokes.is_empty() || opacity == 0.0 {
         return Ok(vec![Data::Field(below)]);
     }
-    let (gauge, clay) = orrastra_sculpt::clay(&call.bench.job, call.node, &below, &strokes, call.setting("tiles"))?;
+    let (seen, clay) = orrastra_sculpt::clay(&call.bench.job, call.node, &below, &strokes, call.setting("tiles"))?;
     if clay.is_empty() {
         return Ok(vec![Data::Field(below)]);
     }
-    let change = clay.faded(opacity).change(&gauge);
+    let change = clay.faded(opacity).change(&seen);
     Ok(vec![Data::Field(changed(call, below, change))])
 }
 

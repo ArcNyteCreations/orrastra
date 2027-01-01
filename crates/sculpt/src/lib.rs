@@ -4,6 +4,7 @@
 //!
 //! [`Sculpting`] is one stroke while it is laid, [`play`] a whole one. The same stroke on the same shape leaves the same.
 
+mod below;
 mod blocks;
 mod clay;
 mod kept;
@@ -13,6 +14,7 @@ mod saved;
 mod sculpting;
 mod settle;
 
+pub use below::Below;
 pub use clay::Clay;
 pub use kept::{Strokes, clay, finished, keep};
 pub use rules::{brushes, sculpt_settings};

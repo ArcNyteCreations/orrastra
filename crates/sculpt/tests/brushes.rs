@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use orrastra_field::{Bend, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_scene::Value;
-use orrastra_sculpt::{Clay, Sculpting, brushes, play};
+use orrastra_scene::{STILL, Turn, Value, sized};
+use orrastra_sculpt::{Below, Clay, Sculpting, brushes, play};
 use orrastra_store::Budget;
 use orrastra_strokes::{Point, Stroke};
 
@@ -56,7 +56,12 @@ fn block(half: [f64; 2], tall: f64, round: f64) -> Arc<Shape> {
 
 /// The shape with what strokes left on it.
 fn with(below: &Arc<Shape>, clay: &Clay) -> Gauge {
-    let change = clay.change(&Gauge::new(below));
+    with_world(below, clay, &STILL)
+}
+
+fn with_world(below: &Arc<Shape>, clay: &Clay, world: &Turn) -> Gauge {
+    let seen = Below::new(below, world);
+    let change = clay.change(&seen);
     Gauge::new(&shape(ShapeKind::Changed {
         of: below.clone(),
         change,
@@ -107,10 +112,10 @@ fn high(gauge: &Gauge, x: f64, y: f64) -> f64 {
 
 /// Lays strokes one after the other.
 fn laid(below: &Arc<Shape>, strokes: Vec<Stroke>) -> Clay {
-    let gauge = Arc::new(Gauge::new(below));
+    let seen = Arc::new(Below::new(below, &strokes[0].world));
     work(move |job| {
-        let lay = |clay, stroke: &Stroke| play(job, &gauge, &clay, stroke).unwrap();
-        strokes.iter().fold(Clay::default(), lay)
+        let lay = |clay, stroke: &Stroke| play(job, &seen, &clay, stroke).unwrap();
+        strokes.iter().fold(Clay::on(&seen), lay)
     })
 }
 
@@ -222,16 +227,16 @@ fn grab_takes_what_is_under_it_along() {
 #[test]
 fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
     let below = block([0.5, 0.5], 1.0, 0.0);
-    let gauge = Arc::new(Gauge::new(&below));
+    let seen = Arc::new(Below::new(&below, &STILL));
     for brush in brushes() {
         let name = brush.get("name").text().unwrap().to_owned();
         let first = stroke("Draw", 0.08, &[], along(0.08, -0.2, 0.2, 0.45, 1.0));
         let then = stroke(&name, 0.06, &[], along(0.06, -0.1, 0.1, 0.47, 1.0));
-        let gauge = gauge.clone();
+        let seen = seen.clone();
         let same = work(move |job| {
-            let clay = play(job, &gauge, &Clay::default(), &first).unwrap();
-            let whole = play(job, &gauge, &clay, &then).unwrap();
-            let mut hand = Sculpting::new(job, &gauge, &clay, &then).unwrap();
+            let clay = play(job, &seen, &Clay::on(&seen), &first).unwrap();
+            let whole = play(job, &seen, &clay, &then).unwrap();
+            let mut hand = Sculpting::new(job, &seen, &clay, &then).unwrap();
             for from in (0..then.points.len()).step_by(3) {
                 hand.lay(&then, from..then.points.len().min(from + 3)).unwrap();
                 hand.clay().unwrap();
@@ -252,7 +257,7 @@ fn each_brush_does_what_it_is_called() {
     let mut groove = bank(0.1);
     groove.invert = true;
     let before = laid(&below, vec![bank(0.0), groove]);
-    let gauge = Arc::new(Gauge::new(&below));
+    let seen = Arc::new(Below::new(&below, &STILL));
     // how high the bank, the middle and the groove are, in millimeters, and how far the bank's side at half its height is from it
     let look = |clay: &Clay| {
         let now = with(&below, clay);
@@ -264,8 +269,8 @@ fn each_brush_does_what_it_is_called() {
     let after = |name: &str, settings: &[(&str, Value)], invert: bool| {
         let mut over = stroke(name, 0.1, settings, along(0.1, -0.2, 0.2, 0.05, 1.0));
         over.invert = invert;
-        let (gauge, before) = (gauge.clone(), before.clone());
-        look(&work(move |job| play(job, &gauge, &before, &over).unwrap()))
+        let (seen, before) = (seen.clone(), before.clone());
+        look(&work(move |job| play(job, &seen, &before, &over).unwrap()))
     };
     let lower = |a: f64, b: f64| assert!(a < b, "{a} is not below {b}");
     let same = |a: f64, b: f64, by: f64| assert!((a - b).abs() < by, "{a}, not {b}");
@@ -459,4 +464,52 @@ fn a_pull_near_an_edge_shows_no_line() {
     let turned = |(a, b): (&P3, &P3)| (0..3).map(|k| a[k] * b[k]).sum::<f64>().min(1.0).acos().to_degrees();
     let most = looks(&ball).iter().zip(&looks(&cut)).map(turned).fold(0.0, f64::max);
     assert!(most < 1.5, "it is turned by {most:.2} degrees");
+}
+
+/// A cube that was made flat takes a stroke as a plate does that was made that flat.
+#[test]
+fn an_object_scaled_flat_is_sculpted_like_one_made_flat() {
+    let (cube, plate) = (block([0.5, 0.5], 1.0, 0.0), block([0.5, 0.5], 0.05, 0.0));
+    let flat = sized([1.0, 1.0, 0.05]);
+    for name in ["Draw", "Clay", "Clay Strips", "Smooth", "Crease"] {
+        let bump = |high: f64| stroke("Draw", 0.06, &[no_pen()], along(0.06, -0.1, 0.1, 0.02, high));
+        let over = |high: f64| stroke(name, 0.1, &[no_pen()], along(0.1, -0.2, 0.2, 0.0, high));
+        let by_size = with(&plate, &laid(&plate, vec![bump(0.05), over(0.05)]));
+        let strokes = [bump(1.0), over(1.0)].map(|stroke| Stroke { world: flat, ..stroke });
+        let by_scale = with_world(&cube, &laid(&cube, strokes.to_vec()), &flat);
+        for y in (0..50).map(|i| 0.002 * f64::from(i)) {
+            let [a, b] = [high(&by_size, 0.0, y), 0.05 * high(&by_scale, 0.0, y)];
+            assert!((a - b).abs() < 8e-4, "{name} at {y}: {a} by its size, {b} by its scale");
+        }
+    }
+}
+
+/// None of these looks at every place there is, which would take minutes.
+#[test]
+fn a_brush_that_reaches_far_is_done_soon() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let through = [no_pen(), ("reach", "through".into())];
+    let both = with(
+        &below,
+        &laid(
+            &below,
+            vec![stroke("Draw", 0.05, &through, along(0.05, -0.2, 0.2, 0.0, 1.0))],
+        ),
+    );
+    let down = both.probe().hit([0.0, 0.0, -2.0], [0.0, 0.0, 1.0], 2.0).unwrap().at[2];
+    assert!(
+        high(&both, 0.0, 0.0) > 1.005 && down > -0.995,
+        "it went up on both sides: {down}"
+    );
+    let far = [[0.0, 0.0, 1.0], [2.0, 2.0, 3.0]].map(|at| [at, [0.0, 0.0, 1.0]]);
+    let pulled = with(
+        &below,
+        &laid(&below, vec![stroke("Grab", 0.1, &[no_pen()], far.into_iter())]),
+    );
+    assert!(high(&pulled, 0.1, 0.1) > 1.05);
+    // one of a thousand times as long as wide
+    let mut thin = stroke("Draw", 0.005, &[no_pen()], along(0.1, -0.1, 0.1, 0.0, 1.0));
+    thin.world = sized([1000.0, 0.01, 0.01]);
+    let many: usize = laid(&below, vec![thin]).sizes().map(|(_, many)| many).sum();
+    assert!(many < 5_000, "{many} tiles");
 }

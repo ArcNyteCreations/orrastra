@@ -5,14 +5,14 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use orrastra_field::{Gauge, Shape};
+use orrastra_field::Shape;
 use orrastra_jobs::Job;
-use orrastra_scene::{Name, Value};
+use orrastra_scene::{Name, STILL, Value};
 use orrastra_store::Sum;
 use orrastra_strokes::Stroke;
 
 use crate::clay::Clay;
-use crate::{old, play, saved};
+use crate::{Below, old, play, saved};
 
 /// The strokes on a shape, as a node has them: a map of one text each, in the order they were laid. The old app had one text.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -76,14 +76,17 @@ impl Strokes {
 /// So many states are kept, of all sculpts together: those of the last strokes, which share all tiles that a stroke left alone.
 /// The last one of each sculpt stays besides.
 const KEPT: usize = 48;
+/// And so many tiles, each counted where it came: some 500 MB. A single stroke of a fine brush can leave thousands.
+const TILES: usize = 160_000;
 
 struct Kept {
     /// The node it is of.
     node: Name,
-    on: Arc<Shape>,
-    gauge: Arc<Gauge>,
+    below: Arc<Below>,
     strokes: Strokes,
     clay: Clay,
+    /// So many of its tiles are not in the state before.
+    new: usize,
     /// As it was last written into a file.
     saved: Option<Value>,
 }
@@ -97,27 +100,32 @@ fn all() -> std::sync::MutexGuard<'static, VecDeque<Kept>> {
 /// Lets go of the oldest states, but not of the last one of a sculpt that is still there.
 fn let_go(all: &mut VecDeque<Kept>, is_there: impl Fn(&Name) -> bool) {
     let mut i = 0;
-    while all.len() > KEPT && i < all.len() {
+    let mut tiles: usize = all.iter().map(|kept| kept.new).sum();
+    while (all.len() > KEPT || tiles > TILES) && i < all.len() {
         let node = &all[i].node;
         let last = !all.iter().skip(i + 1).any(|later| later.node == *node);
         if last && is_there(node) {
             i += 1;
         } else {
-            all.remove(i);
+            tiles -= all.remove(i).map_or(0, |kept| kept.new);
         }
     }
 }
 
 /// Says what these strokes of a node left on this shape, for who laid the last of them by hand.
-pub fn keep(node: &Name, on: &Arc<Shape>, gauge: &Arc<Gauge>, strokes: &Strokes, clay: &Clay) {
+pub fn keep(node: &Name, below: &Arc<Below>, strokes: &Strokes, clay: &Clay) {
     let mut all = all();
-    all.retain(|kept| !(kept.node == *node && Arc::ptr_eq(&kept.on, on) && kept.strokes == *strokes));
+    all.retain(|kept| {
+        !(kept.node == *node && Arc::ptr_eq(&kept.below.shape, &below.shape) && kept.strokes == *strokes)
+    });
+    let before = all.iter().rev().find(|kept| kept.node == *node);
+    let new = clay.apart(before.map(|kept| &kept.clay));
     all.push_back(Kept {
         node: node.clone(),
-        on: on.clone(),
-        gauge: gauge.clone(),
+        below: below.clone(),
         strokes: strokes.clone(),
         clay: clay.clone(),
+        new,
         saved: None,
     });
     let_go(&mut all, |_| true);
@@ -142,26 +150,28 @@ fn one_finished(node: &Name, strokes: &Strokes) -> Option<Value> {
     if strokes.is_empty() {
         return None;
     }
-    let (on, gauge, clay) = {
+    let (below, clay) = {
         let all = all();
         let fits = || all.iter().rev().filter(|kept| kept.strokes == *strokes);
         // Nodes with the same strokes on the same shape are worked out once, as one of them. When there are several shapes, this
         // one's isn't known.
         let only = || {
             let kept = fits().next()?;
-            fits().all(|other| Arc::ptr_eq(&other.on, &kept.on)).then_some(kept)
+            fits()
+                .all(|other| Arc::ptr_eq(&other.below.shape, &kept.below.shape))
+                .then_some(kept)
         };
         let kept = fits().find(|kept| kept.node == *node).or_else(only)?;
         if kept.saved.is_some() {
             return kept.saved.clone();
         }
-        (kept.on.clone(), kept.gauge.clone(), kept.clay.clone())
+        (kept.below.clone(), kept.clay.clone())
     };
-    let saved = saved::write(&on, &gauge, strokes, &clay).ok()?;
+    let saved = saved::write(&below, strokes, &clay).ok()?;
     let mut all = all();
     let same = all
         .iter_mut()
-        .filter(|kept| Arc::ptr_eq(&kept.on, &on) && kept.strokes == *strokes);
+        .filter(|kept| Arc::ptr_eq(&kept.below.shape, &below.shape) && kept.strokes == *strokes);
     same.for_each(|kept| kept.saved = Some(saved.clone()));
     Some(saved)
 }
@@ -174,49 +184,53 @@ pub fn clay(
     on: &Arc<Shape>,
     strokes: &Strokes,
     tiles: &Value,
-) -> Result<(Arc<Gauge>, Clay)> {
+) -> Result<(Arc<Below>, Clay)> {
     let best = {
         let all = all();
-        let here = all.iter().filter(|kept| Arc::ptr_eq(&kept.on, on));
-        let fits = here.filter(|kept| strokes.begin_with(&kept.strokes));
+        let here = all.iter().filter(|kept| Arc::ptr_eq(&kept.below.shape, on));
+        // how the first stroke sees the shape isn't known before there is one
+        let fits = here.filter(|kept| !kept.strokes.is_empty() && strokes.begin_with(&kept.strokes));
         fits.max_by_key(|kept| kept.strokes.each.len())
-            .map(|kept| (kept.gauge.clone(), kept.clay.clone(), kept.strokes.each.len()))
+            .map(|kept| (kept.below.clone(), kept.clay.clone(), kept.strokes.each.len()))
     };
-    let (gauge, mut clay, played) = match best {
+    let (below, mut clay, played) = match best {
         Some(best) => best,
         None => {
-            let gauge = Arc::new(Gauge::new(on));
-            if let Some((clay, many)) = saved::read(job, tiles, on, &gauge, strokes)? {
-                keep(node, on, &gauge, &strokes.first(many), &clay);
-                (gauge, clay, many)
+            let first = strokes.each.first().filter(|_| strokes.old.is_empty());
+            let world = first.map_or(Ok(STILL), |first| Ok::<_, anyhow::Error>(stroke(first)?.world))?;
+            let below = Arc::new(Below::new(on, &world));
+            if let Some((clay, many)) = saved::read(job, tiles, &below, strokes)? {
+                keep(node, &below, &strokes.first(many), &clay);
+                (below, clay, many)
             } else {
-                let mut clay = Clay::default();
+                let mut clay = Clay::on(&below);
                 if !strokes.old.is_empty() {
-                    for stroke in old::strokes(&strokes.old, &gauge)? {
-                        clay = play(job, &gauge, &clay, &stroke)?;
+                    for stroke in old::strokes(&strokes.old, &below)? {
+                        clay = play(job, &below, &clay, &stroke)?;
                     }
                 }
-                (gauge, clay, 0)
+                (below, clay, 0)
             }
         }
     };
     let many = strokes.each.len();
-    for (i, (id, text)) in strokes.each.iter().enumerate().skip(played) {
-        let stroke = Value::read(text).ok();
-        let stroke = stroke
-            .as_ref()
-            .and_then(Value::map)
-            .with_context(|| format!("The stroke {id} is damaged"))?;
-        let stroke = Stroke::read(stroke).with_context(|| format!("The stroke {id} is damaged"))?;
-        clay = play(job, &gauge, &clay, &stroke)?;
+    for (i, one) in strokes.each.iter().enumerate().skip(played) {
+        clay = play(job, &below, &clay, &stroke(one)?)?;
         job.is_at((i + 1 - played) as f32 / (many - played) as f32)?;
         // a long sculpt that is stopped goes on from here
         if (i + 1) % 32 == 0 && i + 1 < many {
-            keep(node, on, &gauge, &strokes.first(i + 1), &clay);
+            keep(node, &below, &strokes.first(i + 1), &clay);
         }
     }
     if played < many || many == 0 {
-        keep(node, on, &gauge, strokes, &clay);
+        keep(node, &below, strokes, &clay);
     }
-    Ok((gauge, clay))
+    Ok((below, clay))
+}
+
+fn stroke((id, text): &(Name, Name)) -> Result<Stroke> {
+    let all = Value::read(text).ok();
+    let all = all.as_ref().and_then(Value::map);
+    let all = all.with_context(|| format!("The stroke {id} is damaged"))?;
+    Stroke::read(all).with_context(|| format!("The stroke {id} is damaged"))
 }

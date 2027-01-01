@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The tiles a stroke works on, with the distances at their corners as they were and as they are now.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use orrastra_field::Tiles;
 
-use crate::clay::{Ground, I3, P3, Slot, touching};
+use crate::clay::{Ground, I3, P3, PAGE, Page, Slot, touching};
 
 const SIDE: usize = Tiles::SIDE;
 const CELLS: i64 = Tiles::CELLS as i64;
@@ -49,6 +49,8 @@ pub(crate) type Blocks = HashMap<Slot, Arc<Block>>;
 pub(crate) struct Now {
     pub ground: Arc<Ground>,
     pub blocks: Arc<Blocks>,
+    /// The pages they are in.
+    pages: Arc<BTreeSet<Page>>,
     /// How fine the blocks are, the finest first.
     fines: Arc<[i32]>,
 }
@@ -61,6 +63,7 @@ impl Now {
         Now {
             ground: ground.clone(),
             blocks: blocks.clone(),
+            pages: Arc::new(blocks.keys().map(|slot| slot.page()).collect()),
             fines: fines.into(),
         }
     }
@@ -71,6 +74,24 @@ impl Now {
         for (slot, block) in new {
             blocks.insert(slot, Arc::new(block));
         }
+    }
+
+    /// Whether strokes left something in or beside this box of tiles.
+    pub fn any(&self, fine: i32, [low, high]: [I3; 2]) -> bool {
+        let [low, high] = [low.map(|x| x - 1), high.map(|x| x + 1)];
+        let of = |other: i32| {
+            let by = (other - fine).unsigned_abs();
+            if other >= fine {
+                [low.map(|x| x << by), high.map(|x| ((x + 1) << by) - 1)]
+            } else {
+                [low.map(|x| x >> by), high.map(|x| x >> by)]
+            }
+        };
+        let in_page = |(fine, page): &Page| {
+            let [low, high] = of(*fine).map(|at| at.map(|x| x.div_euclid(PAGE)));
+            (0..3).all(|k| low[k] <= page[k] && page[k] <= high[k])
+        };
+        self.pages.iter().any(in_page) || self.ground.clay.any(&of)
     }
 
     /// The value at a corner that several tiles of a kind may share, from the first of them that is being worked on.

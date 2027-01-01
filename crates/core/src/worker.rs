@@ -137,7 +137,7 @@ impl Request {
         let path = |path: &Path| Value::from(&*path.to_string_lossy());
         let home = self.scene.home().map(path);
         let all = [
-            ("scene", Value::from(&*self.scene.write())),
+            ("scene", Value::from(&*orrastra_nodes::with_tiles(&self.scene).write())),
             ("home", home.unwrap_or(Value::Null)),
             ("fps", self.fps.into()),
             ("end", self.end.as_ref().into()),
