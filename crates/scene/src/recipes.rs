@@ -152,6 +152,21 @@ pub(crate) trait Recipes {
         {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
+        // and so does what is cut out again and again
+        if kind == "pattern" {
+            let taken = |from: Option<&str>| match from.map(|from| (from, self.kind(from))) {
+                Some((from, "cut")) => self.word(from, "mode") != "add",
+                Some((from, "extrude_faces")) => self.number(from, "distance") <= 0.0,
+                Some((from, "field_boolean")) => self.word(from, "mode") == "subtract",
+                _ => false,
+            };
+            let steps = self.setting(node, "steps").and_then(Value::list).unwrap_or_default();
+            let mut steps = steps.iter().map(|one| one.map()?.text("step").map(|id| &**id));
+            return match steps.all(taken) {
+                true => self.bounds(self.first(node)?, deep + 1, left),
+                false => None,
+            };
+        }
         // it rounds edges, and leaves the faces where they are
         if kind == "field_edge_bevel" {
             return self.bounds(self.first(node)?, deep + 1, left);

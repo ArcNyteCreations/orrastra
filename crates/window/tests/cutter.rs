@@ -5,7 +5,7 @@ mod stage;
 
 use std::time::{Duration, Instant};
 
-use orrastra_core::Look;
+use orrastra_core::{Look, Preferences};
 use orrastra_scene::{Node, V3, Value};
 use orrastra_ui::{Event, Rect, rect};
 use stage::{Camera, Stage};
@@ -284,6 +284,14 @@ fn the_other_ways_to_cut() {
         assert_eq!(a, b, "{name}");
     }
     photo(&mut s, &mut camera, "cut-again");
+    // and like any other that is there
+    s.key("Escape");
+    s.window.desk().run("cut_like", []);
+    s.until(|_| true);
+    s.step(vec![]);
+    assert_eq!(s.window.look().tool, Some("cut_again"));
+    let like = s.window.desk().preferences().last_cutters()[0].clone();
+    assert_eq!(like.get("band"), all[1].setting("band"));
 
     // it can be kept, and is in the menu of shapes
     s.window.desk().run("keep_cut_shape", [("name", "Ring hole".into())]);
@@ -471,6 +479,113 @@ fn a_cut_across_the_view_goes_through() {
 }
 
 /// A cutter that stays an object is a box of lines: it is picked by those, and what it cuts follows the hand.
+/// Who prefers it has the cut when they let go, as deep as the last one.
+#[test]
+fn a_cut_is_done_on_letting_go() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let prefer = |s: &mut Stage, on: bool| s.window.desk().prefer([Preferences::set("cut_at_once", on.into())]);
+    let ends = |s: &mut Stage, x: f64| [[x, -0.35, 1.0], [x + 0.3, -0.05, 1.0]].map(|p| at(s, p));
+    run(&mut s, "tool_cut_box");
+    let [from, to] = ends(&mut s, -0.4);
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.write("150mm");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    let kept = cuts(&s)[0].setting("depth").cloned();
+
+    prefer(&mut s, true);
+    run(&mut s, "tool_cut_box");
+    let [from, to] = ends(&mut s, 0.1);
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.go([to[0], to[1] + 90.0]);
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "cut-at-once");
+    let all = cuts(&s);
+    assert!(all.iter().all(|c| c.setting("depth") == kept.as_ref()), "{all:?}");
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 2);
+}
+
+/// X slices though it locks a side in our own keys, and Space goes all the way through, but only this once.
+#[test]
+fn a_hand_that_knows_boxcutter_cuts_as_there() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    s.window
+        .desk()
+        .prefer([Preferences::set("cut_keys", "BoxCutter".into())]);
+    let ends = |s: &mut Stage, x: f64| [[x, -0.35, 1.0], [x + 0.3, -0.05, 1.0]].map(|p| at(s, p));
+    run(&mut s, "tool_cut_box");
+    let [from, to] = ends(&mut s, -0.4);
+    s.go(from);
+    s.until(|_| true);
+    s.press();
+    s.go(to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.key("Space");
+    s.release();
+    let through = |n: &orrastra_core::State| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("until").and_then(Value::text) == Some("through"))
+    };
+    s.until(through);
+    assert!(!s.says("Click: keep"));
+
+    run(&mut s, "tool_cut_box");
+    let [from, to] = ends(&mut s, 0.1);
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.key("X");
+    s.until(|n| n.scene.objects().len() == 2);
+    photo(&mut s, &mut camera, "keys-of-boxcutter");
+    s.key("Return");
+    s.until(|_| true);
+    let all = cuts(&s);
+    let word = |of: &str| {
+        all.iter()
+            .map(|c| c.setting(of).and_then(Value::text))
+            .collect::<Vec<_>>()
+    };
+    let many = |of: &str, is: &str| word(of).iter().filter(|w| **w == Some(is)).count();
+    assert_eq!([many("until", "through"), many("mode", "slice")], [1, 1], "{all:?}");
+}
+
+/// From where the person looks it may not show, so they are told.
+#[test]
+fn a_cut_that_parts_a_cube_or_eats_it_is_said() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    for (half, says) in [
+        (0.1, "Cube is in 2 pieces now"),
+        (0.8, "Next to nothing is left of Cube"),
+    ] {
+        run(&mut s, "tool_cut_box");
+        // from beside the cube to its other side, on the plane of its top
+        let [on, from, to] = [[0.0, 0.0, 1.0], [-half, 0.8, 1.0], [half, -0.8, 1.0]].map(|p| at(&mut s, p));
+        s.go(on);
+        s.until(|_| true);
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == 2);
+        s.write("2");
+        s.key("Return");
+        s.until(|n| n.nodes.len() == 1);
+        let began = Instant::now();
+        while !s.window.desk().notice().is_some_and(|n| n.text.starts_with(says)) {
+            assert!(began.elapsed().as_secs() < 30, "{:?}", s.window.desk().messages());
+            std::thread::sleep(Duration::from_millis(5));
+            s.step(vec![]);
+        }
+        photo(&mut s, &mut camera, &format!("what-a-cut-left-{half}"));
+        s.key("Ctrl+Z");
+        s.until(|n| n.scene.nodes().len() == 1);
+    }
+}
+
 #[test]
 fn another_object_cuts_and_is_moved_by_its_box() {
     let mut s = cube();

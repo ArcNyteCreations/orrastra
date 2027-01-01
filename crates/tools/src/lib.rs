@@ -7,6 +7,7 @@ mod bevel;
 mod drag;
 mod gizmo;
 mod held;
+mod keys;
 mod outline;
 mod pick;
 pub mod plane;
@@ -22,6 +23,7 @@ use orrastra_core::{Command, command};
 pub use drag::{Around, Drag, End, Guide, Hold, Input, Lock, Speaks, Told};
 pub use gizmo::{Grip, Shown, TRANSFORM, grip_at, grips};
 pub use held::{Held, Let};
+pub use keys::as_in_boxcutter;
 pub use pick::PART_KEYS;
 pub use ring::Ring;
 pub use snap::{Found, Landing, Plane, Search, eye_in};
@@ -39,7 +41,8 @@ pub struct Tool {
     pub numbers: Vec<Number>,
     /// Settings that are always the same with this tool.
     pub always: Vec<(&'static str, &'static str)>,
-    /// Keys that change a setting while the tool runs, which one, and the choices they go through. A switch has none.
+    /// Keys that change a setting while the tool runs, which one, and the choices they go through. A switch has none, nor has a
+    /// number that has a second key here.
     pub keys: Vec<(&'static str, &'static str, &'static [&'static str])>,
     /// Settings that are remembered for the next time. Never the size of an outline, a mirror or a pattern: these would come as a
     /// surprise. A number with a key of its own waits for that key.
@@ -151,6 +154,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 number("floor", Follows::Away, 0.0, Some("F")),
                 number("turn", Follows::Around(2), 0.0, Some("R")),
                 number("band", Follows::Away, 0.0, Some("I")),
+                number("lift", Follows::Out, 0.0, Some("O")),
             ]);
         }
         numbers.extend([

@@ -218,7 +218,7 @@ impl Inside {
             ],
             false => [
                 &["rename_nodes", "mute_nodes"],
-                &["duplicate_steps", "copy_steps"],
+                &["duplicate_steps", "copy_steps", "pattern", "bring_back_copies"],
                 &["comment_nodes"],
                 &["delete_steps"],
             ],

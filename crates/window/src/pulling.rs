@@ -81,9 +81,18 @@ impl Held {
             [a, b] => unit(cross(a, b)),
             _ => None,
         };
+        // what a cut or a block made in a face goes along that face: what is out of it changes nothing of the cut
+        let on = |own| move |(_, is): &(&V3, &bool)| **is == own;
+        let sides = || outs.iter().zip(&grip.own);
+        let can_go = |z: &V3| sides().filter(on(true)).all(|(own, _)| dot(*own, *z).abs() < 0.9);
+        let lies_on = sides().filter(on(false)).map(|(z, _)| *z);
+        let lies_on = lies_on.filter(|z| much(z) > SEEN && can_go(z));
+        let lies_on = lies_on.max_by(|a, b| much(a).total_cmp(&much(b)));
         // an edge goes where both of its sides go, unless that is seen from beside
         let across = across.filter(|a| much(a) > SEEN);
-        let flat = across.or_else(|| outs.iter().copied().max_by(|a, b| much(a).total_cmp(&much(b))));
+        let flat = lies_on
+            .or(across)
+            .or_else(|| outs.iter().copied().max_by(|a, b| much(a).total_cmp(&much(b))));
         let plane = flat.and_then(|z| {
             own.iter().find_map(|along| {
                 let lies = unit(*along).is_some_and(|a| dot(a, z).abs() < 0.9);

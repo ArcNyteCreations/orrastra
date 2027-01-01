@@ -1,29 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The cases of the cutting trial (`orrastra-cutting --measure`) as the view draws them, in the middle of the hand's move and at rest. The
+//! The cases of the cutting trial of stage 1 (`cutting/cases.json`, in millimeters) as the view draws them, in the middle of the hand's move and at rest. The
 //! pictures in `cutting` are what stage 2 drew, the bar for whatever draws the view after it. They are never made again.
 
 mod stage;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use orrastra_core::{Camera, Desk};
-use orrastra_cutting::measure::cases;
-use orrastra_cutting::tool::Tool;
+use orrastra_core::{Camera, Desk, Urgency};
 use orrastra_field::{
-    Bend, Contour, Ends, Join, Operation, Outline, Pulled, Recipe, Seam, SeamKind, Shape, ShapeKind, Solid, Spot,
+    Bend, Contour, Ends, Join, Operation, Outline, Place, Pulled, Recipe, Seam, SeamKind, Shape, ShapeKind, Solid,
+    Spot, Step,
 };
 use orrastra_gpu::{Card, Format, Image, Turns};
-use orrastra_nodes::Results;
+use orrastra_nodes::{Data, Results, Time};
 use orrastra_render::judge::{Limits, Picture, flip, write_png};
 use orrastra_render::{Limits as Works, Pane, Tracer};
-use orrastra_scene::Scene;
-use orrastra_view::Shown;
-use stage::{parts, seen};
+use orrastra_scene::{Map, Scene, Value};
+use orrastra_view::{Parts, Shown};
+use stage::{meshed, of, seen, wired};
 
 const SIZE: [u32; 2] = [640, 360];
-/// Pictures into the move. By then the hand is well away from where it began.
-const MIDDLE: usize = 12;
 
 const M: f64 = 0.001;
 
@@ -117,17 +116,117 @@ fn shape(recipe: &Recipe) -> Arc<Shape> {
     made
 }
 
-/// The view's camera, where the trial's is.
-fn camera(tool: &Tool) -> Camera {
-    let c = &tool.camera;
-    Camera {
-        target: c.target.map(|x| f64::from(x) * M),
-        distance: f64::from(c.far) * M,
-        turn: f64::from(c.yaw),
-        tilt: f64::from(c.pitch),
-        spread: 0.27,
-        ..Camera::FIRST
+fn numbers<const N: usize>(all: &Map, name: &str) -> [f64; N] {
+    all.get(name).and_then(Value::numbers).unwrap()
+}
+
+/// A step of the trial, as it was written down. Under 3 sides it is a box, or with one a circle.
+fn step(all: &Map) -> Step {
+    let number = |name: &str| all.get(name).and_then(Value::number).unwrap() as f32;
+    let place = |name: &str| numbers::<3>(all, name).map(|x| x as f32);
+    let edge = |name: &str| {
+        let [size, flat] = numbers::<2>(all, name);
+        orrastra_field::Edge {
+            size: size as f32,
+            flat: flat == 1.0,
+        }
+    };
+    let [low, high] = numbers::<2>(all, "ends").map(|x| x as f32);
+    let solid = Solid {
+        place: Place {
+            at: place("at"),
+            x: place("x"),
+            y: place("y"),
+            out: place("out"),
+        },
+        outline: match number("sides") as u32 {
+            0 => Outline::Box,
+            1 => Outline::Circle,
+            many => Outline::Sides(many),
+        },
+        half: numbers::<2>(all, "half").map(|x| x as f32),
+        corner: edge("corner"),
+        low,
+        high,
+        low_edge: edge("low"),
+        high_edge: edge("high"),
+        wall: number("wall"),
+        copies: number("copies") as u32,
+        spacing: number("spacing"),
+        block: false,
+    };
+    Step {
+        solid,
+        join: if **all.text("join").unwrap() == *"add" {
+            Join::Add
+        } else {
+            Join::Cut
+        },
+        seam: edge("seam"),
     }
+}
+
+/// What each case is called, where it is looked at from, and its part with the hand in the middle of a move.
+fn cases() -> Vec<(String, Camera, Recipe)> {
+    let text = std::fs::read_to_string(kept().join("cases.json")).unwrap();
+    let all = Value::read(&text).unwrap();
+    let all = all.map().unwrap();
+    let list = |name: &str| all.get(name).and_then(Value::list).unwrap();
+    let steps = |name: &str| -> Vec<Step> { list(name).iter().map(|s| step(s.map().unwrap())).collect() };
+    let parts = [("cuts", steps("cuts")), ("stacked", steps("stacked"))];
+    let case = |case: &Value| {
+        let case = case.map().unwrap();
+        let number = |name: &str| case.get(name).and_then(Value::number).unwrap();
+        let part = parts.iter().find(|p| **case.text("on").unwrap() == *p.0).unwrap();
+        let mut steps = part.1[..number("first") as usize].to_vec();
+        for (at, other) in case.map("steps").unwrap().iter() {
+            let (at, other) = (at.parse::<usize>().unwrap(), step(other.map().unwrap()));
+            if at == steps.len() {
+                steps.push(other)
+            } else {
+                steps[at] = other
+            }
+        }
+        let camera = Camera {
+            target: numbers::<3>(case, "target").map(|x| x * M),
+            distance: number("far") * M,
+            turn: number("turn"),
+            tilt: number("tilt"),
+            spread: 0.27,
+            ..Camera::FIRST
+        };
+        let recipe = Recipe {
+            steps,
+            ..Recipe::default()
+        };
+        (case.text("name").unwrap().to_string(), camera, recipe)
+    };
+    list("cases").iter().map(case).collect()
+}
+
+/// What an object shows whose node made this shape.
+fn parts(desk: &Desk, shape: Arc<Shape>) -> Parts {
+    let scene: Scene = wired(&[("part", "field_box", "{}")], &[]);
+    let time = Time::first(&scene);
+    let engine = desk.engine();
+    engine.want("view", 1, &scene, time, Urgency::View, move |s| Parts::wants(s, time));
+    let results = loop {
+        let results = engine.results("view");
+        if results.done && results.version == 1 {
+            break results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let mut all = HashMap::clone(&results.all);
+    all.values_mut()
+        .for_each(|o| o.data = Some([Data::Field(shape.clone())].into()));
+    let results = Arc::new(Results {
+        all: Arc::new(all),
+        ..Results::clone(&results)
+    });
+    meshed(desk, true, |surfaces| {
+        of(desk, &scene, 1, time, &results, surfaces, &Parts::default())
+    })
 }
 
 /// As it is drawn while a hand moves, and once it rests.
@@ -148,14 +247,12 @@ fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture;
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut tracer = Tracer::new(&card, Works::default()).unwrap();
     let mut all = vec![];
-    let cases = cases(SIZE.map(|s| s as f32)).unwrap().into_iter().enumerate();
-    for (_, mut case) in cases.filter(|(i, _)| wanted(*i)) {
-        (0..=MIDDLE).for_each(|i| (case.step)(&mut case.tool, i));
-        let parts = parts(&desk, shape(&case.tool.recipe()));
+    let cases = cases().into_iter().enumerate().filter(|(i, _)| wanted(*i));
+    for (_, (name, camera, recipe)) in cases {
+        let parts = parts(&desk, shape(&recipe));
         let shape = &parts.all[0].shape;
         assert!(!shape.partly && shape.bodies.iter().all(|b| b.levels().is_none()));
-        let name = case.name.trim().replace(", ", "-").replace(' ', "-");
-        let both = drawn(&desk, &mut turns, &mut tracer, &seen(&parts, &camera(&case.tool)));
+        let both = drawn(&desk, &mut turns, &mut tracer, &seen(&parts, &camera));
         for (bytes, file) in both.iter().zip(files(folder, &name)) {
             let shown: Vec<[u8; 3]> = bytes.chunks(4).map(|p| [p[0], p[1], p[2]]).collect();
             write_png(&file, SIZE.map(|s| s as usize), &shown).unwrap();

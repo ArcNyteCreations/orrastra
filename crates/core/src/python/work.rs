@@ -285,7 +285,7 @@ impl Work {
         let args = command.fill(args)?;
         let file = matches!(
             command.id,
-            "save" | "save_scene" | "load_scene" | "new_scene" | "open_practice"
+            "save" | "save_scene" | "load_scene" | "new_scene" | "open_practice" | "open_panel"
         );
         ensure!(
             !(file && self.event),
@@ -345,6 +345,7 @@ impl Work {
             }
             "new_scene" => self.go_to(Scene::new(), None)?,
             "open_practice" => self.go_to(crate::hall(), None)?,
+            "open_panel" => self.go_to(crate::panel(args.number("cuts") as usize, args.is("crowded")), None)?,
             "simulate" | "stop_simulating" | "bake_simulation" => {
                 ensure!(
                     !self.opened,

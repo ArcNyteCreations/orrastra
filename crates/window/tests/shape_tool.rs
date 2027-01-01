@@ -828,3 +828,45 @@ fn the_shape_tool_says_what_stops_it() {
     assert!(said(&s).contains("can't go any further"), "{}", said(&s));
     s.release();
 }
+
+/// The corner of a pocket goes along the face the pocket is in, also when the pocket's own wall is seen better than that face: it went
+/// up and down then, and nothing changed.
+#[test]
+fn the_corner_of_a_pocket_goes_along_its_face() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    desk.run("add_cube", []);
+    desk.run("move", [("by", [0.0, 0.0, 0.7].into())]);
+    desk.run("scale", [("by", [0.5, 0.5, 1.0].into())]);
+    desk.run("select", [("objects", "Cube".into()), ("how", "more".into())]);
+    desk.run("cut", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    close(&mut s);
+    s.key("Tab");
+    let [_, _, back] = s.window.look().view().camera.axes();
+    assert!(back[1].abs() > back[2], "the wall is seen better: {back:?}");
+    let before = s.now().scene.clone();
+    let corner = at(&mut s, [0.25, -0.25, 1.0]);
+    s.go(corner);
+    lit(&mut s, "Point on Cube");
+    let to = at(&mut s, [0.35, -0.4, 1.0]);
+    drags(&mut s, corner, to);
+    s.release();
+    s.until(|n| n.scene.write() != before.write());
+    let now = s.now();
+    let changed = now
+        .scene
+        .nodes()
+        .iter()
+        .find(|(id, n)| before.nodes().get(id) != Some(n))
+        .unwrap()
+        .1;
+    let size = changed.setting("size").and_then(|v| v.list()).unwrap();
+    let size = [0, 1].map(|i| size[i].number().unwrap());
+    assert!(
+        (size[0] - 0.6).abs() < 0.01 && (size[1] - 0.65).abs() < 0.01,
+        "{size:?}"
+    );
+}
