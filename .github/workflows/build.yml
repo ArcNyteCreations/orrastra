@@ -333,6 +333,14 @@ jobs:
           enableCrossOsArchive: true
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
+      - name: FOR NOW, are the programs the same when Windows makes them
+        if: matrix.part == 'render view'
+        shell: bash
+        run: |
+          ls target/shaders | wc -l
+          CARGO_TARGET_DIR=/d/other cargo run --locked -p orrastra-slang --example all > /dev/null
+          ls /d/other/shaders | wc -l
+          diff -r target/shaders /d/other/shaders && echo "ALL THE SAME" || echo "::warning::THEY DIFFER"
       - name: Build
         id: build
         run: cargo test --locked --no-run ${{ matrix.crates }}
