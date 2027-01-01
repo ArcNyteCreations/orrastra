@@ -524,7 +524,7 @@ impl Drag {
                 if (was.at, was.steps, was.fine, was.middle) == (to.at, to.steps, to.fine, to.middle) {
                     return Told::default();
                 }
-                let turns = |d: &Drag| matches!(d.follows(), Some(Follows::Around | Follows::Turn));
+                let turns = |d: &Drag| matches!(d.follows(), Some(Follows::Around(_) | Follows::Turn));
                 let turned = |d: &Drag| turns(d) && d.come(to.at)[0].abs() > 90.0;
                 // finer from here on; and for turning never more than half a turn from where it is counted
                 if to.fine != self.last.fine || turned(self) {
@@ -998,7 +998,7 @@ impl Drag {
     fn lands(&self) -> bool {
         let snapping = &self.hold.snapping;
         match self.follows() {
-            Some(Follows::Turn | Follows::Around) => snapping.turns,
+            Some(Follows::Turn | Follows::Around(_)) => snapping.turns,
             Some(Follows::Times) => snapping.sizes,
             Some(Follows::Wheel) | None => false,
             Some(_) => snapping.moves,
@@ -1047,7 +1047,7 @@ impl Drag {
                 all.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(self.hold.middle)
             }
             Some(Follows::Turn) => self.turned_base(to, self.axis(self.at, self.turns_about(self.at))),
-            Some(Follows::Around) => self.turned_base(to, self.hold.axis(2)),
+            Some(Follows::Around(i)) => self.turned_base(to, self.hold.axis(i)),
             Some(Follows::Times) => {
                 let goes = |i: usize| match self.moved[self.at].lock {
                     Lock::Free => true,
@@ -1129,7 +1129,7 @@ impl Drag {
                 by.map(|x| x + 0.0)
             }
             Follows::Turn => turned(self.axis(self.at, self.turns_about(self.at)))?,
-            Follows::Around => turned(hold.axis(2))?,
+            Follows::Around(i) => turned(hold.axis(i))?,
             Follows::Times => {
                 let [was, now] = [base, to].map(|p| {
                     let off = minus(p, hold.middle);
@@ -1265,7 +1265,7 @@ impl Drag {
                     Lock::Plane(i) => camera.moved_across(from, self.axis(self.at, i), self.start, to),
                 }
             }
-            Some(Follows::Around) => turned(self.hold.axis(2)),
+            Some(Follows::Around(i)) => turned(self.hold.axis(i)),
             Some(Follows::Turn) => turned(self.axis(self.at, self.turns_about(self.at))),
             Some(Follows::Times) => {
                 // how much farther from the middle than at first; across the middle it mirrors
@@ -1306,8 +1306,8 @@ impl Drag {
     /// From one round step to the next. Lengths go by how much is seen, as the grid does.
     fn step(&self, fine: bool) -> f64 {
         match (self.follows(), fine) {
-            (Some(Follows::Around | Follows::Turn), false) => self.hold.snapping.angle,
-            (Some(Follows::Around | Follows::Turn), true) => self.hold.snapping.angle / 5.0,
+            (Some(Follows::Around(_) | Follows::Turn), false) => self.hold.snapping.angle,
+            (Some(Follows::Around(_) | Follows::Turn), true) => self.hold.snapping.angle / 5.0,
             (follows, fine) => {
                 let step = match follows {
                     Some(Follows::Times) => 0.1,
@@ -1398,7 +1398,7 @@ impl Drag {
         let step = match follows {
             _ if is_landed => 0.0,
             _ if by_hand && self.steps() => self.step(self.last.fine && follows != Follows::Across),
-            Follows::Around | Follows::Turn | Follows::Times => 1e-4,
+            Follows::Around(_) | Follows::Turn | Follows::Times => 1e-4,
             Follows::Place => self.seen.least_step(self.held_at()),
             _ => self.seen.least_step(self.hold.middle),
         };

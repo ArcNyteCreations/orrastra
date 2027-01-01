@@ -63,7 +63,7 @@ pub(super) fn list() -> Vec<Command> {
             &["Shift+D"],
             "duplicate",
             "Duplicate",
-            "copy clone array pattern radial",
+            "copy copies clone array pattern radial row repeat",
             "Copy what is picked, shapes too. Count makes a row, Turn a ring or a stair",
             |e, a| duplicate(e, a, false),
         ),
@@ -71,12 +71,12 @@ pub(super) fn list() -> Vec<Command> {
             &["Alt+D"],
             "duplicate_linked",
             "Duplicate Linked",
-            "copy instance clone share array pattern radial",
+            "copy copies instance clone share array pattern radial row repeat",
             "Copy what is picked, with the same shape: a change to one shape shows in all",
             |e, a| duplicate(e, a, true),
         ),
         Command {
-            words: "again array multiply divide pattern step",
+            words: "again array multiply divide pattern step copies row",
             inputs: vec![
                 count("How many more copies"),
                 one_of(

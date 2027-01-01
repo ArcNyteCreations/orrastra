@@ -173,7 +173,7 @@ built on them, and 1 merges before 2.
 
 **Reviews.** Second review by Fable for 1, 2, 3, 5, 6, 7, 9, 14, 20, 21, and for the sandbox, the pipe and the paths of 13.
 
-**Tests.** All checks on GitHub stay under 10 minutes together. Node answers are data run by one test for each family, so a hundred node types are one quick test. A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long runs (a
+**Tests.** All checks on GitHub stay under 15 minutes together. Node answers are data run by one test for each family, so a hundred node types are one quick test. A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long runs (a
 scene bigger than a real PC's memory, a hundred kills) are a program run by hand at milestones; the short form of each runs on every pull request.
 
 ### 2. Results

@@ -1736,7 +1736,8 @@ pub fn change(edit: &mut Edit, id: &str, args: &Args) -> Result<()> {
 
 /// The same with inputs that are complete.
 fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
-    if command.makes() {
+    // most that only delete never need one
+    if command.makes() && !args.text("new").is_empty() {
         edit.begin(args.text("new"))?;
     }
     edit.frame = args.frame();

@@ -25,6 +25,22 @@ pub fn block(half: [f64; 3]) -> Arc<Shape> {
     pulled(Contour::Box, half, Bend::default())
 }
 
+/// A ball, as a block whose edges are all round.
+pub fn round(radius: f64) -> Arc<Shape> {
+    let bend = Bend {
+        size: radius,
+        flat: false,
+    };
+    let ShapeKind::Pulled(of) = &pulled(Contour::Box, [radius; 3], bend).kind else {
+        unreachable!("it was made just now")
+    };
+    shape(ShapeKind::Pulled(Pulled {
+        low: bend,
+        high: bend,
+        ..of.clone()
+    }))
+}
+
 /// A cut that goes all the way through what is `half` high.
 pub fn hole(radius: f64, half: f64) -> Arc<Shape> {
     pulled(Contour::Circle, [radius, radius, 2.0 * half], Bend::default())
@@ -46,6 +62,7 @@ fn pulled(outline: Contour, [a, b, tall]: [f64; 3], corner: Bend) -> Arc<Shape> 
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }))
 }
 

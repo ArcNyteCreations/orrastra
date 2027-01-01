@@ -37,6 +37,7 @@ const RECIPE: u32 = 0;
 const TRIANGLES: u32 = 1;
 const LINES: u32 = 2;
 const DOTS: u32 = 3;
+const BALLS: u32 = 4;
 
 /// Everything of a subject the programs look at. Lengths on the card are counted from `middle`.
 pub(crate) struct SubjectThere {
@@ -99,6 +100,7 @@ impl SubjectThere {
                 Kind::Triangles(_) => (TRIANGLES, plain),
                 Kind::Lines(_) => (LINES, plain),
                 Kind::Dots(_) => (DOTS, plain),
+                Kind::Balls(_) => (BALLS, plain),
             };
             FormOnCard {
                 low: form.low,

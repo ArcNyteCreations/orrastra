@@ -42,7 +42,7 @@ pub(super) fn list() -> Vec<Command> {
             keys: &["X", "Delete"],
             at: Where::View,
             words: "remove erase",
-            inputs: vec![objects()],
+            inputs: vec![objects(), new()],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -59,7 +59,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "remove erase children",
-            inputs: vec![objects()],
+            inputs: vec![objects(), new()],
             refuses: PICKED,
             long: true,
             ..plain(
@@ -81,7 +81,7 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Ctrl+Num -"],
             at: Where::View,
-            words: "boolean subtract difference",
+            words: "boolean subtract difference hole carve",
             icon: Some("cut"),
             inputs: vec![objects(), new()],
             refuses: TWO,
@@ -97,7 +97,7 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Ctrl+J"],
             at: Where::View,
-            words: "boolean union merge",
+            words: "boolean union merge combine",
             icon: Some("join"),
             inputs: vec![objects(), new()],
             refuses: TWO,
@@ -224,14 +224,14 @@ pub(super) fn list() -> Vec<Command> {
             "Cube",
             "cube",
             "field_box",
-            "shape mesh primitive object create box block",
+            "shape mesh primitive object create box block brick slab wall floor plane",
         ),
         (
             "add_cylinder",
             "Cylinder",
             "cylinder",
             "field_cylinder",
-            "shape mesh primitive object create pipe rod",
+            "shape mesh primitive object create pipe tube rod",
         ),
         (
             "add_sphere",
@@ -339,7 +339,7 @@ pub(super) fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name
 }
 
 /// A node with what it hangs on faces of these steps on the same faces of their copies. None when it hangs on none of them.
-fn hung_on(scene: &Scene, id: &Name, copies: &HashMap<Name, Name>) -> Option<Node> {
+pub(super) fn hung_on(scene: &Scene, id: &Name, copies: &HashMap<Name, Name>) -> Option<Node> {
     let mut node = Node::clone(scene.nodes().get(id)?);
     let settings = scene.kind(&node).into_iter().flat_map(|k| &k.settings);
     // the old app wrote its bevels down as text
@@ -422,6 +422,7 @@ fn among(object: &mut Object, copies: &HashMap<Name, Name>) {
 
 /// Copies these, once each. Which copy is whose. They stand where the originals do, and nothing is picked yet.
 pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<HashMap<Name, Name>> {
+    let was = edit.state.scene.clone();
     let copies: HashMap<Name, Name> = all.iter().map(|o| Ok((o.clone(), edit.id()?))).collect::<Result<_>>()?;
     let mut nodes = HashMap::new();
     for old in all {
@@ -460,6 +461,8 @@ pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<Ha
     for old in all {
         crate::follow::own_copy(edit, &copies[old], &nodes);
     }
+    super::tied::among(edit, &copies, &nodes)?;
+    super::tied::stays_open(edit, &was)?; // a part may lie in the collection it is cut with, but not two that share it
     // a layer on several of them was copied with the first, before the steps of the others
     for new in nodes.values() {
         if let Some(node) = hung_on(&edit.state.scene, new, &nodes) {
@@ -549,6 +552,7 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
         }
     }
     say_who_followed(edit, &gone);
+    super::tied::let_go(edit, |id| gone.contains(id))?;
     for id in all {
         let object = edit.object(id)?;
         edit.remove_object(id);

@@ -200,6 +200,77 @@ fn a_thing_stays_on_its_face_and_in_its_hole() {
 }
 
 /// The tools that make another shape of the same thing: nothing that hangs on it jumps, and it goes on hanging there.
+/// A bolt of 0.2 m across stands in the top of a plate and cuts it. It goes along with the top, and with what it made itself it can't.
+#[test]
+fn a_bolt_cuts_the_plate_it_stands_on() {
+    let p = &mut plate();
+    let e = &mut p.edit;
+    go(e, "add_object", [("type", "field_cylinder".into())]);
+    let bolt = e.state.active.clone().unwrap();
+    let round = node(e, &bolt);
+    sets(e, &round, "radius", 0.1.into());
+    sets(e, &round, "center", [0.0; 3].into());
+    let at = frame_at(&e.state.scene, &bolt, 0.0).at;
+    go(e, "move", [("by", minus([4.5, -0.5, 0.5], at).into())]);
+    let top = face(&p.plate, &p.solid, "+z", [-0.5, -0.5, 0.5]);
+    go(e, "follow_part", [("objects", list(&[&bolt])), ("parts", top.clone())]);
+    go(e, "select", [("objects", list(&[&bolt, &p.plate]))]);
+    go(e, "cut_with", []);
+    stands(e, &bolt, [4.5, -0.5, 0.5]);
+    // it goes along once each time, and comes to rest
+    for (high, top) in [(2.0, 1.0), (3.0, 1.5), (1.0, 0.5)] {
+        sets(e, &p.solid, "size", [2.0, 2.0, high].into());
+        stands(e, &bolt, [4.5, -0.5, top]);
+        go(e, "rename", [("objects", list(&[&p.plate])), ("label", "Plate".into())]);
+        stands(e, &bolt, [4.5, -0.5, top]);
+        assert!(!says(e, &bolt, "parent_part", "lost"));
+    }
+    // the wall of its own hole, straight and as a thing it goes along with
+    let own = face(&p.plate, &round, "wall", [0.1, 0.0, 0.0]);
+    let why = tries(
+        &mut Edit::new(e.state.clone()),
+        "follow_part",
+        [("objects", list(&[&bolt])), ("parts", own.clone())],
+    );
+    assert!(why.unwrap_err().contains("circle"));
+    go(e, "add_empty", []);
+    let holder = e.state.active.clone().unwrap();
+    go(e, "parent", [("objects", list(&[&bolt])), ("to", (&*holder).into())]);
+    let why = tries(
+        &mut Edit::new(e.state.clone()),
+        "follow_part",
+        [("objects", list(&[&holder])), ("parts", own.clone())],
+    );
+    assert!(why.unwrap_err().contains("circle"));
+    // one that has nothing to do with the bolt may
+    go(
+        e,
+        "follow_part",
+        [("objects", list(&[&p.bolt])), ("parts", own.clone())],
+    );
+    // and one that comes to hold the bolt later stays where it is
+    go(e, "clear_parent", [("objects", list(&[&bolt]))]);
+    go(e, "parent", [("objects", list(&[&bolt])), ("to", (&*p.bolt).into())]);
+    let (one, other) = (
+        frame_at(&e.state.scene, &p.bolt, 0.0).at,
+        frame_at(&e.state.scene, &bolt, 0.0).at,
+    );
+    for high in [2.0, 1.0, 3.0] {
+        sets(e, &p.solid, "size", [2.0, 2.0, high].into());
+        stands(e, &p.bolt, one);
+        stands(e, &bolt, other);
+    }
+    go(
+        e,
+        "move",
+        [("objects", list(&[&p.bolt])), ("by", [0.1, 0.0, 0.0].into())],
+    );
+    for high in [2.0, 1.0] {
+        sets(e, &p.solid, "size", [2.0, 2.0, high].into());
+        stands(e, &p.bolt, [one[0] + 0.1, one[1], one[2]]);
+    }
+}
+
 #[test]
 fn copies_joined_and_applied_shapes_keep_what_hangs_on_them() {
     let p = &mut plate();

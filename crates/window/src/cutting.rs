@@ -469,7 +469,10 @@ impl Inside {
         items.push(Item {
             text: keep.name,
             help: keep.help,
-            off: all.is_empty().then_some("Nothing was cut yet"),
+            off: all
+                .is_empty()
+                .then_some("Nothing was cut yet")
+                .or_else(|| (keep.refuses)(&self.now)),
             line: !all.is_empty(),
             ..Item::default()
         });
