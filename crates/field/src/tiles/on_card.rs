@@ -64,7 +64,7 @@ impl Tiles {
                     (whole.low * by) as f32,
                     (whole.high * by) as f32,
                     whole.weight_steep as f32,
-                    0.0,
+                    whole.weight_high as f32,
                 ],
             ],
         };

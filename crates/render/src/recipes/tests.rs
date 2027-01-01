@@ -690,7 +690,7 @@ fn a_shape_is_the_same_each_time() {
 /// one with a crease where the tiles stop on their way.
 #[test]
 fn tiles_are_met() {
-    use orrastra_field::{Change, Tiles, Within};
+    use orrastra_field::{Change, Tile, Tiles, Within};
     use orrastra_field::{add, cross, long};
     let stretched = |cell: f64, stretch: P3, times: f64, value: &dyn Fn(P3) -> f64| {
         let mut tiles = Tiles::new(cell);
@@ -722,7 +722,14 @@ fn tiles_are_met() {
             change,
         })
     };
+    // all of one strength, as where a second stroke lies well inside of the first
+    let mut blended = Tiles::new(1.0 / 32.0);
+    for (at, tile) in filled(blended.cell, &|p| long(p) - 1.1).iter() {
+        let weights = vec![Tile::ALL; Tiles::CORNERS];
+        blended.put(at, Some(Tile::new(tile.corners().into(), Some(weights)).into()));
+    }
     let shapes = [
+        with(Within::Blend, blended),
         with(Within::Instead, filled(1.0 / 128.0, &waves)),
         with(Within::Cut, cut),
         // as of a thing that was scaled unevenly

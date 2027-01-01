@@ -518,7 +518,7 @@ impl Sheet {
         }
     }
 
-    /// How far a place is from it. And how much it faces that where it is nearest, below 0 from behind: 1 is straight. The same as `sheet` in
+    /// How far a place is from it. And how much it faces that where it is nearest, below 0 from behind: 1 is straight. The same as `to_smooth` in
     /// shaders/recipe.slang.
     fn nearest(&self, p: P3) -> (f64, f64) {
         const GOES: usize = 24;
@@ -604,6 +604,18 @@ impl Sheet {
         let all = || self.points.iter().map(|[x, y, z, w]| [x / w, y / w, z / w]);
         let middle = scale(all().fold([0.0; 3], add), 1.0 / self.points.len() as f64);
         (middle, all().map(|p| long(sub(p, middle))).fold(0.0, f64::max))
+    }
+
+    /// The way across it, and how far it is at most from the plane through `middle` that faces that way.
+    pub fn slab(&self, middle: P3) -> (P3, f64) {
+        let [i, j] = self.order.map(|order| order - 1);
+        let up = cross(sub(self.at(i, j), self.at(0, 0)), sub(self.at(0, j), self.at(i, 0)));
+        let up = match long(up) {
+            much if much > 1e-300 => scale(up, 1.0 / much),
+            _ => [0.0, 0.0, 1.0],
+        };
+        let all = self.points.iter().map(|[x, y, z, w]| [x / w, y / w, z / w]);
+        (up, all.map(|p| dot(sub(p, middle), up).abs()).fold(0.0, f64::max))
     }
 
     fn halves(&self, k: usize) -> [Sheet; 2] {

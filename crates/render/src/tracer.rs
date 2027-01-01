@@ -690,7 +690,7 @@ impl Tracer {
         [told.most, told.most_slow] = most;
         // much more than was expected: a part of the picture that costs far more than the last. The rest of it waits.
         // Never more than a fast card gets through in time, whatever was measured, and little as long as nothing was.
-        let much = |speed: f32| (speed * self.limits.work * 2.0).clamp(1e5, SPENT_MOST * self.limits.work);
+        let much = |speed: f32| (speed * self.limits.work * 1.25).clamp(1e5, SPENT_MOST * self.limits.work);
         told.spent_most = match self.limits.fixed {
             Some(_) => u32::MAX,
             None => self.speed.map_or(SPENT_FIRST, much) as u32,
