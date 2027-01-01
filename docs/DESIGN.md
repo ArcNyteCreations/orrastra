@@ -113,6 +113,20 @@ can show one node, each with its own place and origin.
 - **Origins alone** (`core/commands/origins.rs`): `move_origin` and `rotate_origin` are tools of their own. With *Only Origins* (`Look::only_origins`, *D*) the keys and arrows of Move and Rotate begin them. That is of the window, not of the scene, so no scene opens with it on.
   They land on the held shapes too (`Among::Shapes`), since those stand still. Under uneven sizes no turn of the origin gives the wanted axes at once, so `seen_from` goes there in steps, to 1e-13.
 - **An origin on what is picked** is worked out in a job through the `Twin`, as `set_origins` then needs it. In a hole it is the middle of the wall that is left (`Twin::axis`), not of the drill. A click in the view (`Aim::Origin`) asks for `set_origin` with what was landed on.
+- **A copy after a copy** (`core/commands/copies.rs`): `repeat_copy` reads the step from where the copies stand to what they were copied from
+  (`State::copies`), so it holds after a move, turn or size made in between. *Repeat Last* (*Shift+R*) runs it as long as the moved copies are picked.
+  `count` fills a row, a ring (`turn`, `about`) or a stair; `fill` and *Between* share the way instead of repeating it. All of one run is one step to undo.
+- **Mirror** changes the place, never the shape: a straight object gets one size below 0 and no rotation (`put_at`). *Ctrl+M* shows the planes
+  (`window/mirror.rs`) and waits for X, Y or Z.
+- **In line and spread out** (`core/commands/lines.rs`) need the real ends of shapes, so they are worked out beside the scene like a drop and end
+  in the same `put_down`. The view knows the ends (`FinishedShapes`, `window/drops.rs`). What hangs on an object counts as part of it.
+- **Changes with a choice of whom:** *Only Places* (`only_places`) leaves turn and size of each object as they are, *Leave Children*
+  (`only_parents`) works the children's `kept` out anew, so they stand still.
+- **Parting** (`core/commands/separate.rs`). *What Was Joined* goes down to the last join; each part gets its own copy of the steps above it.
+  *Loose Pieces* are found on a mesh of 200 cells (`nodes/loose.rs`), and of 800 where that shows thin things, but only to lay boxes between
+  them: each new object is the exact shape in its own space, no two spaces share a spot, and the largest piece keeps all that is in none. So
+  nothing is lost or made coarser, also what the mesh misses. What is too thin for 800 cells, and pieces that no flat cut parts, such as
+  links of a chain, stay together, and it says so.
 - **Center of mass and median** (`nodes/center.rs`) need the finished shape, so a job measures it and then asks for `set_origins`, the one step to undo. A shape is measured on a mesh of 160 cells along its longest side: on a cone the center is right to 0.2 mm in a meter. Every part weighs the same until materials come. A shape that doesn't close, has no points or goes on without end says so.
 - **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, else as a step: Transform for a turn with an even scale, Stretch (`field_stretch`, a type of our own) for one that is uneven, mirrored or leaning (`slant`). The points of geometry can't lean yet, and it says so; with several objects it does all or none. On a shape that others show too it refuses unless
   *Own Copy* is on. Cut, Join and Geometry to Origin change a shared shape for all who show it, and say how many.

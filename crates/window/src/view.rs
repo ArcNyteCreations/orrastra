@@ -159,6 +159,7 @@ impl Inside {
                 self.camera_frame(ui, i, *area);
                 self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
+                self.mirror_marks(ui, i, *area, c);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 self.ruler_marks(ui, i, *area, c);
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);

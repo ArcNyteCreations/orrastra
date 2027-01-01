@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::{Anchor, Engine};
-use orrastra_scene::{Map, Matrix, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
+use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
-use crate::commands::drops::{self, Drops, Falling, Landed, Underway};
+use crate::commands::drops::{self, FinishedShapes, Landed, Underway};
 use crate::commands::{
     Args, Command, HIDE_OTHERS, Run, command, hidden_as_written, own_commands, pick_by, pick_these, read_hidden,
     switched, these, unknown,
@@ -79,6 +79,15 @@ pub struct State {
     pub repeat: Option<Name>,
     /// The objects that the last undo or redo changed.
     pub undone: Arc<[Name]>,
+    /// The copies that were made last.
+    pub copies: Option<Arc<Copies>>,
+}
+
+/// Copies, each with what it was copied from, for as long as they are what is picked.
+#[derive(Debug)]
+pub struct Copies {
+    pub pairs: Vec<(Name, Name)>,
+    pub linked: bool,
 }
 
 /// A command that was done, and with what.
@@ -595,7 +604,7 @@ pub(crate) struct Shared {
     rights: Rights,
     events: Events,
     /// Works out where things land. Set by who knows how things look.
-    pub drops: OnceLock<Box<Drops>>,
+    pub drops: OnceLock<Box<dyn FinishedShapes>>,
     folders: Option<Folders>,
     safe: AtomicBool,
     over: AtomicBool,
@@ -1043,9 +1052,14 @@ impl Desk {
         self.tell_scene(Message::TakeBackCalls(calls, answer));
     }
 
-    /// What works out where dropped objects land.
-    pub fn drops(&self, drops: impl Fn(&Desk, &Falling) -> Result<Vec<Option<Matrix>>> + Send + Sync + 'static) {
-        let _ = self.shared.drops.set(Box::new(drops)); // the first one does
+    /// Who knows the finished shapes.
+    pub fn knows(&self, shapes: impl FinishedShapes + 'static) {
+        let _ = self.shared.drops.set(Box::new(shapes)); // the first one does
+    }
+
+    pub(crate) fn finished(&self) -> Result<&dyn FinishedShapes> {
+        let shapes = self.shared.drops.get().map(|l| &**l);
+        shapes.ok_or_else(|| anyhow!("Nothing here can work out where things land and end"))
     }
 
     pub(crate) fn tell_scene(&self, what: Message) {
@@ -2295,7 +2309,7 @@ impl Now {
             old.give_up();
         }
         if is_new {
-            desk.note("The drop was taken back before it landed");
+            desk.note("The last step was taken back before it was done");
         }
         is_new
     }
@@ -2312,7 +2326,7 @@ impl Now {
         let (moves, said) = found?;
         ensure!(
             self.state.version == over,
-            "Nothing was dropped, because the scene changed meanwhile. Try again"
+            "Nothing was moved, because the scene changed meanwhile. Try again"
         );
         let before = self.undo.back().filter(|_| adjusts).map(|step| step.before.clone());
         let before = before.unwrap_or_else(|| self.state.clone());
@@ -2727,7 +2741,7 @@ impl Now {
         let going = self.falling.as_ref();
         ensure!(
             going.is_none_or(|of| of.adjusts),
-            "Something is still falling. Change this once it has landed"
+            "Something is still on its way. Change this once it is there"
         );
         // what was changed a moment ago counts too, though it has not landed yet
         let is_newest = |of: &&Underway| of.over == self.state.version && of.command.id == last.command.id;
@@ -2775,6 +2789,22 @@ impl Now {
                 step.did.clone().ok_or_else(several)?
             }
         };
+        let goes_on = [
+            "duplicate",
+            "duplicate_linked",
+            "repeat_copy",
+            "move",
+            "rotate",
+            "scale",
+        ];
+        if step.is_none()
+            && goes_on.contains(&last.command.id)
+            && crate::commands::copies::goes_on(&self.state, desk.time(&self.state.scene))
+        {
+            let command = crate::command("repeat_copy").expect("it is in the list");
+            let args = command.inputs(&self.state, &command.ready(&Args::default().at(desk.frame())))?;
+            return self.run(desk, command, args);
+        }
         let mut args = last.args.clone();
         for input in ["objects", "nodes", "collections", "new", "frame"] {
             args.0.take(input);
