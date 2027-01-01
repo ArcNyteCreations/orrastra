@@ -1791,6 +1791,8 @@ struct Going {
     stepped: bool,
     /// What could be redone when it began: there again when the drag comes to nothing.
     redo: VecDeque<Step>,
+    /// It could not be done where the hand was last, and that was said.
+    refused: bool,
     /// Something else changed the scene since. What the drag says then no longer counts.
     over: bool,
 }
@@ -2199,6 +2201,7 @@ impl Now {
                     before: self.state.clone(),
                     stepped: false,
                     redo: VecDeque::new(),
+                    refused: false,
                     over: false,
                 })
             }
@@ -2218,7 +2221,11 @@ impl Now {
         let args = command.inputs(&before, &command.ready(&args))?;
         let name = named(command, &args, &before);
         let mut edit = Edit::new(State::clone(&before));
-        run_change(&mut edit, command, &args)?;
+        // where the hand is now it may do nothing at all, and a little further on it does again
+        let refused = run_change(&mut edit, command, &args).err();
+        if refused.is_some() {
+            edit = Edit::new(State::clone(&before));
+        }
         if stepped {
             self.undo.pop_back();
         } else if let Some(said) = &edit.said {
@@ -2238,6 +2245,10 @@ impl Now {
             self.redo = std::mem::take(&mut going.redo); // back where it began: as if nothing had been
         }
         going.stepped = changed;
+        if let Some(why) = refused.as_ref().filter(|_| !going.refused) {
+            desk.note(&format!("{why:#}"));
+        }
+        going.refused = refused.is_some();
         self.drag = Some(going);
         Ok(())
     }

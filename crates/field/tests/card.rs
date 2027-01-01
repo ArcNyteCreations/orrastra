@@ -94,6 +94,10 @@ impl Dice {
                 0.0
             };
             let edge = if wall > 0.0 { 0.45 * wall } else { short };
+            let mut corner = self.edge(short);
+            if matches!(outline, Outline::Drawn { .. }) && self.one_in(2) {
+                corner.size *= -0.5; // its sides lie inside of the line
+            }
             let copies = if !first && self.one_in(5) {
                 self.roll(2.0, 6.0) as u32
             } else {
@@ -104,7 +108,7 @@ impl Dice {
                     place: Place::on(at, out, [1.0, 0.0, 0.0]),
                     outline,
                     half,
-                    corner: self.edge(short),
+                    corner,
                     low: -deep,
                     high: if first { 40.0 } else { 4.0 },
                     low_edge: self.edge(edge),

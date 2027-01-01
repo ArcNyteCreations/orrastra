@@ -102,22 +102,31 @@ impl Dice {
                 flat: self.of(2) == 0,
                 outside: self.of(2) == 0,
             },
-            _ => ShapeKind::Pulled(Pulled {
-                at,
-                degrees,
-                off: [0.0; 3],
-                outline: match self.of(4) {
+            _ => {
+                let outline = match self.of(4) {
                     0 => Contour::Circle,
                     1 => Contour::Sides(3 + self.of(5)),
                     2 => Contour::Drawn(line),
                     _ => Contour::Box,
-                },
-                corner: self.bend(0.1),
-                low: self.bend(0.1),
-                high: self.bend(0.1),
-                wall: self.roll(-0.1, 0.1).max(0.0),
-                ..block([a, b, c])
-            }),
+                };
+                let (size, flat) = (self.roll(-0.1, 0.1), self.of(2) == 0);
+                // below 0 the sides lie inside of a drawn line
+                let inside = matches!(outline, Contour::Drawn(_)) && !flat;
+                ShapeKind::Pulled(Pulled {
+                    at,
+                    degrees,
+                    off: [0.0; 3],
+                    outline,
+                    corner: Bend {
+                        size: if inside { size } else { size.max(0.0) },
+                        flat,
+                    },
+                    low: self.bend(0.1),
+                    high: self.bend(0.1),
+                    wall: self.roll(-0.1, 0.1).max(0.0),
+                    ..block([a, b, c])
+                })
+            }
         })
     }
 
