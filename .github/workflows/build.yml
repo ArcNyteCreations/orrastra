@@ -62,8 +62,8 @@ jobs:
         run: |
           echo "shaders=shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
           echo "outside=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
-          # which parts of it we ask for, and how it is built: every line with a value but those about our own crates
-          echo "asked=$(grep -hE '^[A-Za-z0-9_-]+ *= ' Cargo.toml crates/*/Cargo.toml | grep -vE '^(orrastra|name |description |path )' | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          # which parts of it each crate asks for, and how it is built: every line with a value but those about our own crates
+          echo "asked=$(grep -E '^[A-Za-z0-9_.-]+ *= ' Cargo.toml crates/*/Cargo.toml | grep -vE ':(orrastra|name |description |path )' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: shaders
         if: steps.look.outputs.code == 'true'
@@ -279,9 +279,9 @@ jobs:
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
           - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!lrw]*'
-          - part: render window  # the engine in a view, and renders into a file
-            crates: -p orrastra-window --test 'r*'
+            crates: -p orrastra-window --test '[!lrsw]*'
+          - part: render window  # the engine in a view, renders into a file, and the files of tests that begin with s
+            crates: -p orrastra-window --test '[rs]*'
             pack: panels
           - part: programs  # started, used from outside and by an AI, and killed
             crates: -p orrastra -p orrastra-mcp
