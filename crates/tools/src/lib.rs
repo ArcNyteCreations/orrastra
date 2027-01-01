@@ -254,7 +254,32 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         ..of_objects("move", Follows::Place, 0.0)
     };
     const SWITCH: &[&str] = &[];
+    let pattern = Tool {
+        // the wheel has its count
+        numbers: vec![
+            Number {
+                input: "by",
+                follows: Follows::Place,
+                from: 0.0,
+                key: None,
+            },
+            Number {
+                input: "count",
+                follows: Follows::Wheel,
+                from: 3.0,
+                key: None,
+            },
+        ],
+        keys: vec![
+            ("V", "layout", &["row", "ring"]),
+            ("T", "fit", &["spacing", "length", "fill"]),
+            ("C", "centered", SWITCH),
+            ("R", "turns", SWITCH),
+        ],
+        ..of_objects("pattern", Follows::Place, 0.0)
+    };
     let all = [
+        pattern,
         of_faces(
             "extrude",
             &[

@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
+use orrastra_field::{Gauge, Recipe, Shape, Spot, Step, Written, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
@@ -647,8 +647,12 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
-                    if made.waits() || made.wrong || made.bodies.is_empty() {
+                    let mut made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
+                    if made.waits() {
+                        // the engine draws it by its steps, and only the other way to draw it still waits for a mesh
+                        made = made.by_steps(&part.shape)?;
+                    }
+                    if made.wrong || made.bodies.is_empty() {
                         return None;
                     }
                     new.insert(Arc::new(made)).clone()
@@ -1023,6 +1027,22 @@ impl Bodies {
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
         let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
         surfaces.chain(self.later.then(|| self.from.clone()))
+    }
+
+    /// The same without the meshes that are not there yet, with those of the shape before in their place. None when the engine needs
+    /// a mesh of some of it.
+    fn by_steps(self, before: &Bodies) -> Option<Bodies> {
+        let gauge = Gauge::new(self.shape()?);
+        let (steps, others) = Written::all(&gauge);
+        if !others.is_empty() || steps.iter().any(|(s, _)| s.has_pieces()) || before.bodies.is_empty() {
+            return None;
+        }
+        let bounds = gauge.size();
+        let old = before.bodies.iter().map(|b| Placed { bounds, ..b.clone() });
+        Some(Bodies {
+            bodies: old.collect(),
+            ..self
+        })
     }
 
     /// Some of it is not ready yet.

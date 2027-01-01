@@ -259,6 +259,8 @@ const ON_OBJECT: &[&[&str]] = &[
     ],
     &["hide", "frame_picked", "add_menu"],
 ];
+/// And first of all with faces of copies picked.
+const ON_COPIES: &[&str] = &["leave_out_copies", "change_copies"];
 const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
 
 fn parts_of(ids: &[&[&str]]) -> Vec<Vec<&'static Command>> {
@@ -507,6 +509,10 @@ impl Inside {
             true => parts_of(ON_NOTHING),
             false => parts_of(ON_OBJECT),
         };
+        let copies = command(ON_COPIES[0]).filter(|c| (c.refuses)(&self.now).is_none());
+        if copies.is_some() {
+            on.insert(0, parts_of(&[ON_COPIES]).remove(0));
+        }
         if !self.now.picked.is_empty() {
             let objects = self.now.scene.objects();
             let picked = self.now.picked.iter().filter_map(|id| objects.get(id));
