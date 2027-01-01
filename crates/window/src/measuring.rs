@@ -595,6 +595,12 @@ impl Inside {
             return;
         }
         let unit = shown_unit(&self.units, if reading.kind == ReadingKind::Angle { "°" } else { "m" });
+        // a number alone is in the unit that stood there
+        let unit = if number.ends_with(" mm") {
+            Unit { shown: "mm", ..unit }
+        } else {
+            unit
+        };
         match reckon(&typed, &unit) {
             Ok(entry) => {
                 let to = match entry {

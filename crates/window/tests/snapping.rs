@@ -555,6 +555,15 @@ app.select(objects=[])
     s.step(vec![Event::Key(undo)]);
     rests(&mut s, &woken);
     assert_eq!(says(&s), "0.25 m");
+    // a number alone is in the unit that stands there
+    for (typed, is) in [("6 mm", "6 mm"), ("7", "7 mm"), ("0.3 m", "0.3 m"), ("0.2", "0.2 m")] {
+        hand(&mut s, "What the ruler says");
+        s.key("Ctrl+A");
+        s.write(typed);
+        s.key("Return");
+        rests(&mut s, &woken);
+        assert_eq!(says(&s), is, "{typed}");
+    }
 }
 
 /// With the Measure tool, by hand: from corner to corner, an edge alone, through a plate, then bent, put elsewhere and taken out.
