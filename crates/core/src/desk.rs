@@ -1824,6 +1824,8 @@ struct Going {
     redo: VecDeque<Step>,
     /// It could not be done where the hand was last, and that was said.
     refused: bool,
+    /// What it told the person last, and whether it still has that to say. Once is enough for a drag.
+    said: Option<(String, bool)>,
     /// Something else changed the scene since. What the drag says then no longer counts.
     over: bool,
 }
@@ -2233,6 +2235,7 @@ impl Now {
                     stepped: false,
                     redo: VecDeque::new(),
                     refused: false,
+                    said: None,
                     over: false,
                 })
             }
@@ -2259,9 +2262,19 @@ impl Now {
         }
         if stepped {
             self.undo.pop_back();
-        } else if let Some(said) = &edit.said {
-            said.tell(desk); // once is enough for a drag
         }
+        let was = self.drag.as_mut().and_then(|d| d.said.take());
+        let said = match (&edit.said, was) {
+            // a key can have it do something else on the way
+            (Some(now), was) => {
+                let is_old = was.as_ref().is_some_and(|(what, still)| *still || *what == now.what);
+                if !is_old {
+                    now.tell(desk);
+                }
+                Some((now.what.clone(), true))
+            }
+            (None, was) => was.map(|(what, _)| (what, false)),
+        };
         desk.used(std::mem::replace(&mut self.state, before));
         let changed = edit.changed;
         let mut going = self.drag.take().expect("it goes on");
@@ -2280,6 +2293,7 @@ impl Now {
             desk.note(&format!("{why:#}"));
         }
         going.refused = refused.is_some();
+        going.said = said;
         self.drag = Some(going);
         Ok(())
     }

@@ -36,7 +36,7 @@ pub struct Edit {
 
 /// What a command has to say.
 pub(crate) struct Said {
-    what: String,
+    pub what: String,
     done: bool,
 }
 

@@ -113,6 +113,12 @@ const OTHERS: [(Color, Color, Color); 26] = [
 ];
 
 impl Theme {
+    /// What lies behind everything in a window: its red, green and blue.
+    pub fn ground(self) -> [u8; 3] {
+        let [r, g, b, _] = self.of(APP).split().0.to_le_bytes();
+        [r, g, b]
+    }
+
     pub(crate) fn color(self, quads: &[Quad]) -> Vec<Quad> {
         const PICTURE: u32 = 3;
         let mut quads = quads.to_vec();
@@ -125,6 +131,9 @@ impl Theme {
     }
 
     fn of(self, color: Color) -> Color {
+        if self == Theme::Dark {
+            return color;
+        }
         let (name, alpha) = color.split();
         let Some((_, light, contrast)) = OTHERS.iter().find(|o| o.0.split().0 == name) else {
             return color;

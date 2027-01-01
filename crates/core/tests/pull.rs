@@ -998,3 +998,81 @@ fn what_gives_no_corner_says_why() {
         assert_eq!(bench.edit.state.scene.write(), before);
     }
 }
+
+/// A bevel and a pocket on a box stay as they are when it becomes a free shape, and a bevel is as round as was typed on an edge that is
+/// slanted since.
+#[test]
+fn bevels_and_cuts_on_a_free_shape_measure_what_was_typed() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let base = bench.step();
+    let all = handles(&bench.shape(), 5);
+    let named = |sides: &[&str]| -> Reached {
+        let is = |r: &&Reached| {
+            r.handle.of.len() == sides.len() && r.handle.of.iter().all(|f| sides.contains(&f.side.as_str()))
+        };
+        all.iter().find(is).unwrap().clone()
+    };
+    let place = bench.place();
+    let anchor = |r: &Reached| Anchor {
+        object: Some(bench.object.clone()),
+        handle: r.handle.clone(),
+        on: r.on,
+        rest: r.rest,
+        at: r.at,
+        axes: Some(r.axes),
+        out: None,
+    };
+    let (edge, top, far, held) = (
+        named(&["+x", "+z"]),
+        anchor(&named(&["+z"])),
+        anchor(&named(&["-x", "-z"])),
+        named(&["+x", "+y", "+z"]),
+    );
+    const ROUND: f64 = 0.03;
+    let edges = Value::List(vec![anchor(&edge).write(), far.write()].into());
+    let cut = [
+        ("objects", Value::List([Value::Text(bench.object.clone())].into())),
+        ("location", place.point([-0.2, -0.1, 0.2]).into()),
+        ("rotation", orrastra_scene::Rotation::of(&place.turn).into()),
+        ("on", Value::List([top.write()].into())),
+        ("size", [0.2, 0.1].into()),
+        ("depth", 0.05.into()),
+        ("bevel", 0.0.into()),
+    ];
+    go(&mut bench.edit, "draw_cut", cut);
+    go(&mut bench.edit, "bevel", [("parts", edges), ("size", ROUND.into())]);
+    let was = bench.shape();
+    bench.give(&held, [1e-13; 3], false);
+    assert_eq!(&*bench.edit.node(&base).unwrap().kind, "cage");
+    let (a, b) = (Gauge::new(&was), Gauge::new(&bench.shape()));
+    let (mut a, mut b) = (a.probe(), b.probe());
+    for i in 0..1000 {
+        let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 80.0 - 0.63);
+        let (x, y) = (a.value(p), b.value(p));
+        assert!((x - y).abs() < 1e-9, "at {p:?}: {x} is {y}");
+    }
+
+    // the corner goes up and out: the walls at the beveled edge are planes through its moved end now
+    bench.give(&held, place.way([0.1, 0.0, 0.1]), false);
+    let gauge = Gauge::new(&bench.shape());
+    let mut probe = gauge.probe();
+    let (one, two) = ([0.5, -0.35, 0.2], [0.6, 0.35, 0.3]);
+    // each face folds from its unmoved neighbors, so beside the edge lie the pieces to the next corner of the near end
+    let normal = |p: V3, out: V3| {
+        let n = unit(cross(minus(two, one), minus(p, one))).unwrap();
+        if dot(n, out) < 0.0 { n.map(|x| -x) } else { n }
+    };
+    let (n, m) = (
+        normal([-0.5, -0.35, 0.2], [0.0, 0.0, 1.0]),
+        normal([0.5, -0.35, -0.2], [1.0, 0.0, 0.0]),
+    );
+    let out = unit(std::array::from_fn(|i| n[i] + m[i])).unwrap();
+    // it gets narrower only near the corner that was pulled, where five planes meet
+    for part in [0.1, 0.5, 0.75] {
+        let skin: V3 = std::array::from_fn(|i| {
+            let on = one[i] + part * (two[i] - one[i]);
+            on - ROUND * (n[i] + m[i]) / (1.0 + dot(n, m)) + ROUND * out[i]
+        });
+        assert!(probe.value(skin).abs() < 1e-6, "{part}: {}", probe.value(skin));
+    }
+}

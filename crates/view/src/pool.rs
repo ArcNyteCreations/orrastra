@@ -357,7 +357,7 @@ impl Pool {
         mut wanted: Vec<Wanted>,
         now: u64,
         most: u64,
-        sort: &orrastra_gpu::Compute,
+        sort: &[orrastra_gpu::Compute; 2], // for recipes without a bevel, and with one
     ) -> Result<(bool, bool)> {
         wanted.sort_by(|a, b| b.first().total_cmp(&a.first()));
         let (mut data, mut copies) = (0, vec![]);
@@ -417,7 +417,7 @@ impl Pool {
                     };
                     if body.sorts() {
                         looks += many;
-                        sorts.push(field);
+                        sorts.push((usize::from(body.bevel), field));
                         all.resize(long as usize, 0);
                     } else {
                         // every step matters everywhere, after "nothing here yet"; without seams the value grows as the distance
@@ -454,9 +454,9 @@ impl Pool {
         let came = !new.is_empty();
         let new = new.into_iter().map(|(body, there, field)| (body, (there, field)));
         self.recipes.extend(new);
-        for field in sorts {
+        for (which, field) in sorts {
             let told = crate::viewer::Told::of(field);
-            work.compute(sort, &told, field.count.map(|c| c.div_ceil(4)));
+            work.compute(&sort[which], &told, field.count.map(|c| c.div_ceil(4)));
         }
         if self.choice.is_multiple_of(64) {
             let old = |used: u64| used + 256 < self.choice;

@@ -58,6 +58,7 @@ pub struct Bodies {
     pub(crate) drawn: OnceLock<Drawn>,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
+    crossings: OnceLock<Vec<[V3; 2]>>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
     later: bool,
     /// See [`Surfaces::number`].
@@ -996,6 +997,12 @@ impl Bodies {
         }
     }
 
+    /// Where its free shapes go through themselves, by lines, in its own space in meters.
+    pub fn crossings(&self) -> impl Iterator<Item = [V3; 2]> {
+        let all = || self.shape().map(|shape| shape.crossings()).unwrap_or_default();
+        self.crossings.get_or_init(all).iter().copied()
+    }
+
     /// What [`Surfaces`] has to get ready for it.
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
         let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
@@ -1030,6 +1037,7 @@ impl Bodies {
             from: from.clone(),
             drawn: OnceLock::new(),
             surfaces: vec![],
+            crossings: OnceLock::new(),
             later: false,
             number: surfaces.number,
         }
@@ -1144,6 +1152,7 @@ impl Bodies {
             bodies: placed,
             partly,
             surfaces: meshes,
+            crossings: OnceLock::new(),
             ..Bodies::new(from, surfaces)
         })
     }

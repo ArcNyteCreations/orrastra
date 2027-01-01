@@ -2,6 +2,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use crate::bevel::Bevel;
 use crate::cage::Cage;
 use crate::deform::Deform;
 use crate::gauge::{Face, Gauge};
@@ -96,6 +97,8 @@ pub enum ShapeKind {
         flat: bool,
         outside: bool,
     },
+    /// What a bevel along an edge takes off, or fills in.
+    Bevel(Box<Bevel>),
     /// Between two shapes: `amount` 0 is `a`, 1 is `b`. `grown` moves the surface out.
     Between {
         a: Arc<Shape>,
@@ -525,6 +528,28 @@ impl Shape {
     pub fn placed(self: &Arc<Shape>, at: [f64; 3], degrees: [f64; 3], size: f64) -> Arc<Shape> {
         let spot = Spot::new(at, degrees, size);
         Shape::new(ShapeKind::Placed(spot, self.clone()), &self.by)
+    }
+
+    /// Where the cages in it go through themselves, by lines. Those in copies and bent ones are left out.
+    pub fn crossings(&self) -> Vec<[[f64; 3]; 2]> {
+        let mut all = vec![];
+        let mut left = vec![(self, Spot::new([0.0; 3], [0.0; 3], 1.0))];
+        while let Some((shape, spot)) = left.pop() {
+            match &shape.kind {
+                ShapeKind::Cage(cage) => {
+                    let lines = cage.crossings.iter();
+                    all.extend(lines.map(|ends| ends.map(|p| spot.outside(p))));
+                }
+                ShapeKind::Placed(at, of) => left.push((of, spot.then(at))),
+                ShapeKind::Joined { .. }
+                | ShapeKind::Changed {
+                    change: Change::Material(_) | Change::Inside(_),
+                    ..
+                } => left.extend(shape.from().into_iter().map(|of| (&**of, spot))),
+                _ => {}
+            }
+        }
+        all
     }
 
     /// The shapes it is made from.

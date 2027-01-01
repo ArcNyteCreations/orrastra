@@ -3,6 +3,7 @@
 //! here and the same for all: typed numbers, locks, round and fine steps, the arrows, cancel, one undo step, what is remembered
 //! for the next time, the strip and the ring. Knows no window and no card: a test or a script has the same hand.
 
+mod bevel;
 mod drag;
 mod gizmo;
 mod held;
@@ -207,6 +208,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         id,
         command: command("pull").expect("it is in the list"),
         numbers: drawn(input, follows),
+        keys: vec![(ALONE, "alone", &[]), ("F", "turn_fold", &[])],
         ..of_objects("move", follows, 0.0)
     };
     let of_faces = |id, numbers: &[(&'static str, Follows, f64, Option<&'static str>)], keys, keeps| Tool {
@@ -271,9 +273,13 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         of_objects("rotate_origin", Follows::Turn, 0.0),
         copies("duplicate"),
         copies("duplicate_linked"),
+        bevel::tool(),
     ];
     all.map(Arc::new).into()
 });
+
+/// While a corner or an edge is pulled: it goes alone. Tapped it stays so, held it does until it is let go of.
+pub const ALONE: &str = "G";
 
 /// The tool of this id: for most, the command it gives. None when a hand can't use it.
 pub fn tool(id: &str) -> Option<Arc<Tool>> {

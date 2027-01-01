@@ -166,6 +166,7 @@ impl Inside {
                 self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.mirror_marks(ui, i, *area, c);
+                self.crossing_marks(ui, *area, c, parts);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 let row = if i == self.look.at { self.sculpt.row } else { 0.0 };
                 self.words(

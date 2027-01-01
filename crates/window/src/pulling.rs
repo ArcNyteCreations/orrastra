@@ -8,12 +8,16 @@ use orrastra_field::{HandleKind, face_axes};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Turn, V3, Value, flipped, unit, way};
 use orrastra_tools::{Drag, Follows, Hold, Speaks, Tool, tool};
-use orrastra_ui::Ui;
-use orrastra_view::Part;
+use orrastra_ui::{Color, Rect, Ui, theme as t};
+use orrastra_view::{Part, Parts};
 
 use crate::Inside;
 use crate::grab::{Found, Grip, part_of};
+use crate::overlays::line_on_screen;
 use crate::view::pointer;
+
+/// Where a shape goes through itself.
+const CROSSING: Color = Color::hex(0xff2a2a);
 
 /// Of more parts only the held one is tried before the drag, so that the window doesn't wait.
 const TRIED: usize = 20;
@@ -129,6 +133,14 @@ impl Inside {
         let Some(tool) = tool(id) else { return false };
         let mut given = Map::default();
         given.set("parts", Value::List(all.iter().map(Anchor::write).collect()));
+        // the points of a free shape always do
+        let is_free = |p: &Anchor| {
+            let step = self.now.scene.nodes().get(&*p.handle.of[p.on].by);
+            step.is_some_and(|n| *n.kind == *"cage")
+        };
+        if all.iter().any(is_free) {
+            given.set("alone", true.into());
+        }
         let hold = Hold {
             given,
             snapping: self.look.handling.snapping,
@@ -204,6 +216,22 @@ impl Inside {
         }
     }
 
+    /// Where a free shape goes through itself: on what is picked, and on what the hand has.
+    pub(crate) fn crossing_marks(&self, ui: &mut Ui, view: Rect, camera: &Camera, parts: &Parts) {
+        let held = self.drag.as_ref().map(|run| &run.held);
+        for part in parts.all.iter() {
+            if !self.is_picked.contains(&part.object) && !held.is_some_and(|held| held.contains(&part.object)) {
+                continue;
+            }
+            for ends in part.shape.crossings() {
+                if let Some([a, b]) = line_on_screen(camera, view, ends.map(|p| part.place.point(p))) {
+                    ui.line(a, b, 4.0, t::APP.thin(0.5)); // so that it shows on anything
+                    ui.line(a, b, 2.0, CROSSING);
+                }
+            }
+        }
+    }
+
     /// What the bar below says while something is pulled.
     pub(crate) fn pull_says(&self, drag: &Drag, pressed: bool, typed: bool) -> Option<String> {
         (drag.tool().command.id == "pull").then(|| {
@@ -215,11 +243,17 @@ impl Inside {
                 Some(Follows::Place) => "   X Y Z: one axis   Shift+X: all but X",
                 _ => "",
             };
+            let alone = drag.setting_now("alone") == Some(true.into());
+            let folds = match (alone, drag.follows()) {
+                (true, _) => "   F: turn the fold",
+                (false, Some(Follows::Place)) => "   G: this alone",
+                _ => "",
+            };
             let snap = match self.look.handling.snapping.on {
                 true => "Ctrl: don't snap",
                 false => "Ctrl: snap, steps",
             };
-            format!("{keep}: keep   Escape: back{axes}   Digits: exact   {snap}   Shift: fine   Arrows: nudge")
+            format!("{keep}: keep   Escape: back{folds}{axes}   Digits: exact   {snap}   Shift: fine   Arrows: nudge")
         })
     }
 }

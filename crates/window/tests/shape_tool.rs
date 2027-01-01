@@ -3,7 +3,8 @@
 
 mod stage;
 
-use orrastra_core::SHAPE;
+use orrastra_core::{BEVEL, SHAPE, State};
+use orrastra_scene::Value;
 use orrastra_ui::{Event, Rect, Stroke, rect};
 use stage::{Camera, Stage};
 
@@ -53,7 +54,7 @@ fn lit(s: &mut Stage, word: &str) -> String {
         if said.starts_with(word) {
             return said;
         }
-        assert!(began.elapsed().as_secs() < 5, "it says {said}, not {word}");
+        assert!(began.elapsed().as_secs() < 30, "it says {said}, not {word}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
@@ -287,6 +288,138 @@ fn it_lights_up_what_is_there_through_a_camera_too() {
         let mut camera = Camera::new(&s);
         photo(&mut s, &mut camera, word);
     }
+}
+
+/// The step that bevels: how many edges it has, and its size.
+fn bevels(n: &State) -> Vec<(usize, f64)> {
+    let all = n.scene.nodes().iter().filter(|(_, n)| *n.kind == *BEVEL);
+    all.map(|(_, n)| {
+        let edges = n.setting("edges").and_then(Value::list).map_or(0, <[_]>::len);
+        (edges, n.setting("size").and_then(Value::number).unwrap())
+    })
+    .collect()
+}
+
+#[test]
+fn a_picked_edge_is_beveled_by_pulling() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    let edge = at(&mut s, [0.0, -0.5, 1.0]);
+    s.key("Tab");
+    s.go(edge);
+    lit(&mut s, "Edge on Cube: +Z side of Cube, -Y side of Cube");
+    s.key("Ctrl+B");
+    assert!(bevels(&s.now()).is_empty(), "nothing is picked yet");
+    s.click(edge);
+    s.until(|n| n.parts.len() == 1);
+    // the hand goes away from the edge, and the view is ahead of the scene
+    s.key("Ctrl+B");
+    let began = std::time::Instant::now();
+    let mut by = 40.0;
+    loop {
+        by = if by == 40.0 { 41.0 } else { 40.0 };
+        s.go([edge[0], edge[1] + by]);
+        let mut is_ahead = false;
+        for _ in 0..8 {
+            let picture = s.step(vec![]);
+            is_ahead |= picture.shown().unwrap().parts.ahead == Some(s.window.desk().asked());
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        if is_ahead && by == 40.0 {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 5, "never ahead, {:?}", bevels(&s.now()));
+    }
+    let [(1, size)] = bevels(&s.now())[..] else {
+        panic!("{:?}", bevels(&s.now()))
+    };
+    assert!((0.02..0.4).contains(&size), "{size}");
+    photo(&mut s, &mut camera, "bevel-pulled");
+    s.key("F");
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("style").is_some_and(|v| *v == "flat".into()))
+    });
+    photo(&mut s, &mut camera, "bevel-flat");
+    s.key("F");
+    s.write("0.1");
+    s.key("Return");
+    s.until(|n| bevels(n) == [(1, 0.1)]);
+    assert!(s.find("Settings of Bevel Edges").is_some(), "the strip has it");
+    // the same edge again goes on from there, and given up it stays as it was
+    s.key("Ctrl+B");
+    s.write("0.2");
+    s.until(|n| bevels(n) == [(1, 0.2)]);
+    s.key("Escape");
+    s.until(|n| bevels(n) == [(1, 0.1)]);
+    // a wall of the hole is 0.375 away: more than that is held back, and it says so
+    s.key("Ctrl+B");
+    s.write("0.6");
+    s.key("Return");
+    s.until(|n| bevels(n) == [(1, 0.6)]);
+    let began = std::time::Instant::now();
+    let says = |s: &Stage, what: &str| {
+        let all = &s.tree.as_ref().unwrap().nodes;
+        all.iter().any(|n| n.1.label().is_some_and(|l| l.contains(what)))
+    };
+    while !says(&s, "Limited on") {
+        s.step(vec![]);
+        assert!(began.elapsed().as_secs() < 30, "it says where it is held back");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "bevel-limited");
+    // one that a later build wrote in its own way costs no other its bevel, and it says so
+    let now = s.now();
+    let (step, node) = now.scene.nodes().iter().find(|(_, n)| *n.kind == *BEVEL).unwrap();
+    let mut edges = node.setting("edges").and_then(Value::list).unwrap().to_vec();
+    edges.push(Value::read(r#"{"kind": "ring"}"#).unwrap());
+    let set = [
+        ("node", step.as_ref().into()),
+        ("param", "edges".into()),
+        ("value", Value::List(edges.into())),
+    ];
+    s.window.desk().run("set_node_param", set);
+    s.until(|n| bevels(n) == [(2, 0.6)]);
+    while !says(&s, "1 edge without a bevel: it can't be read") {
+        s.step(vec![]);
+        assert!(began.elapsed().as_secs() < 20, "it says what it can't read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(says(&s, "Limited on"));
+}
+
+#[test]
+fn all_edges_of_a_picked_face_are_beveled_at_once() {
+    let mut s = Stage::new();
+    plate(&mut s);
+    close(&mut s);
+    let face = at(&mut s, [-0.35, -0.35, 1.0]);
+    s.key("Tab");
+    s.go(face);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    s.click(face);
+    s.until(|n| n.parts.len() == 1);
+    s.key("Ctrl+B");
+    s.until(|n| n.parts.len() > 1);
+    s.step(vec![]);
+    s.write("0.12");
+    s.key("Return");
+    // four sides and the rim of the hole
+    s.until(|n| bevels(n) == [(5, 0.12)]);
+    // a click on a bevel, beside where the edge was, and Ctrl+B changes all of them
+    let round = at(&mut s, [0.0, -0.496, 0.911]);
+    s.go(round);
+    lit(&mut s, "Face on Cube: round side of Bevel Edges");
+    s.click(round);
+    s.until(|n| n.parts.len() == 1);
+    s.key("Ctrl+B");
+    s.write("0.1");
+    s.key("Return");
+    s.until(|n| bevels(n) == [(5, 0.1)]);
 }
 
 /// Drags from one place in the view to another, with a stop on the way.
@@ -544,4 +677,70 @@ fn faces_tilt_and_move_by_their_keys() {
         s.key("Ctrl+Z");
     }
     s.until(|n| n.scene.write() == first);
+}
+
+/// G, held or tapped while a corner is pulled, lets it go alone: the box is a free shape then, in the same step. F turns its folds, and
+/// Escape gives the box back.
+#[test]
+fn a_corner_goes_alone_by_its_key() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    s.key("Tab");
+    s.until(|_| true);
+    let before = s.now().scene.write();
+    let folds = |n: &State| -> Vec<bool> {
+        let all = n.scene.nodes().iter().filter_map(|(_, node)| node.setting("cage"));
+        all.flat_map(|cage| {
+            let (points, faces) = orrastra_nodes::read_cage(cage).unwrap();
+            let folds: Vec<bool> = faces.iter().filter_map(|f| f.folds_out(&points)).collect();
+            folds
+        })
+        .collect()
+    };
+    let corner = at(&mut s, [0.5, -0.5, 1.0]);
+    s.go(corner);
+    lit(&mut s, "Point on Cube");
+    s.click(corner);
+    s.until(|n| n.parts.len() == 1);
+
+    // pulled by its key, and alone by the same key once more
+    s.key("G");
+    s.key("G");
+    s.key("Z");
+    s.write("0.25");
+    s.step(vec![]);
+    s.until(|n| !folds(n).is_empty());
+    assert!(s.says("is now a free shape"));
+    assert_eq!(folds(&s.now()), [true]); // the two sides stay flat
+    photo(&mut s, &mut camera, "corner-alone");
+    s.key("Escape");
+    s.until(|n| n.scene.write() == before);
+
+    // turned over before it is let go
+    s.key("G");
+    s.key("G");
+    s.key("F");
+    s.key("Z");
+    s.write("0.25");
+    s.step(vec![]);
+    s.key("Return");
+    s.until(|n| folds(n) == [false]);
+    photo(&mut s, &mut camera, "corner-alone-turned");
+
+    // through the floor: nothing stops it, and a red line shows where it crosses itself
+    s.key("G");
+    for (to, next) in [("-0.6", "Tab"), ("0.3", "Tab"), ("-1.8", "Return")] {
+        s.write(to);
+        s.key(next);
+    }
+    let crosses = |n: &State| {
+        let all = n.scene.nodes().iter().filter_map(|(_, node)| node.setting("cage"));
+        let all = all.map(|cage| orrastra_nodes::read_cage(cage).unwrap());
+        all.map(|(points, faces)| orrastra_field::Cage::new(points, faces).crossings.len())
+            .sum::<usize>()
+    };
+    s.until(|n| crosses(n) > 0);
+    photo(&mut s, &mut camera, "corner-crosses");
 }

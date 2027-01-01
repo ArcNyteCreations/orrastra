@@ -603,7 +603,11 @@ Outlines: box, circle, any number of sides, clicked points with arcs, freehand, 
 
 *A person can* bevel any edge, loop or corner they can point at, round or flat, see it grow, and never lose a wall to it.
 
-It begins with the throwaway program whose questions stand in *Seams*. The processor's half is answered there: sizes along edges are quick and right, and nothing has to catch up. The reader on the card and corners of many leaning faces are still open, and their answer goes into this file before the app gets any of it.
+**Built: bevels on picked edges.** How they work: [DESIGN.md](DESIGN.md), *Shapes* and *Picking and tools*. They need no table of sizes that the card reads: each edge is a solid with its sizes in it, so nothing was changed in how a seam is worked out. A shape without them is drawn by a program that doesn't know them.
+
+*Not as designed:* a bevel on a picked edge is held back by the walls its step finds, not by those of later cuts. Along its edge a size changes by at most 1 mm in 4, so a round gets smaller before the place that holds it back. Edges between walls that bend, as in a twisted shape, get none and say so. Where five or more walls meet, a bevel ends squarely. The wall of an outside edge that an earlier step beveled leaves a sliver at the foot of an inside edge beveled in a later one; both in one pick fit.
+
+*Left of it:* the seam of a cut going by the edge (*Seams*: today's rule stays until a way is found that is as quick at thin walls); a small bevel on everything; all bevels changed at once; a profile, a size typed for places along the edge, an angle; the stretch that is held back marked in the view.
 
 *Passes if* test 2 holds in the app, with these limits where the trial missed it: flat bevels in pockets shallower than they are may differ from the old look, in the new kind of step only; no ray through at the shortened steps near a seam, on 1,000 chance slivers; in crowded parts no more middles of walls go than in the trial (10 of 9,600), and none between faces square to each other. A wall between two beveled cuts stands at every thickness, whichever was made first, in the drag too; a bevel keeps its size to the end of its edge; sizes measured on the shape are those typed, within 0.001 mm, or the strip says what they were held to; cuts with equal sizes give the same shape in whichever order they were made, within 0.05 mm, and with unlike ones only the edge between them follows the later cut; old scenes look as they did.
 
@@ -632,6 +636,8 @@ The first two rows of the ladder and all tools on faces of solids: push, inset, 
 Flat cages. The first thing merged into it is one corner with the key for giving, the fold and the red crossing, because the owner's first tries need them.
 
 *Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut, the weight and the export, and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
+
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Left:** loop cut, knife, bridge, fill, merge, extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
 
 ### 8. Origins, copies, order among objects
 

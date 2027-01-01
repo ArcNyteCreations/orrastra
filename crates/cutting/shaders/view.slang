@@ -33,7 +33,7 @@ struct Told
 [shader("compute")] [numthreads(4, 4, 4)]
 void sort(uint3 id: SV_DispatchThreadID)
 {
-    if (all(id < told.view.field.count)) sort_cell(told.view.field, id);
+    if (all(id < told.view.field.count)) sort_cell<0>(told.view.field, id);
 }
 
 static const float3 LAMP = normalize(float3(-0.45, -0.55, 0.85));
@@ -95,7 +95,7 @@ Found look(View* view, float2 at)
     Hit hit;
     uint2 tile = uint2(at) / TILE;
     float begin = told.clear[tile.y * ((view.width + TILE - 1) / TILE) + tile.x];
-    if (!march_on(view.field, view.eye, way_of(view, at), begin, 1.0e5, view.cone, 400, hit)) return f;
+    if (!march_on<0>(view.field, view.eye, way_of(view, at), begin, 1.0e5, view.cone, 400, hit)) return f;
     f.far = hit.far;
     f.normal = hit.normal;
     f.step = hit.step;
@@ -107,13 +107,13 @@ void look_round(View* view, float2 at, uint k, inout Found f)
 {
     float3 n = f.normal, p = at_of(view, at, f);
     Hit other;
-    f.lamp = dot(n, LAMP) > 0.0 && !march(view.field, p, LAMP, 1.0e4, 4.0 * view.cone, 80, other) ? 1.0 : 0.0;
+    f.lamp = dot(n, LAMP) > 0.0 && !march<0>(view.field, p, LAMP, 1.0e4, 4.0 * view.cone, 80, other) ? 1.0 : 0.0;
     // how open the spot is: the first ray looks straight out of the surface, later ones all round
     float2 u = spread(k + 7);
     float3 side = normalize(cross(n, abs(n.x) < 0.8 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0)));
     float r = k == 0 ? 0.0 : sqrt(u.x), turn = 6.2831853 * u.y;
     float3 out_ = normalize(n * sqrt(1.0 - r * r) + side * (r * cos(turn)) + cross(n, side) * (r * sin(turn)));
-    f.open = march(view.field, p, out_, ROOM, 4.0 * view.cone, 80, other) ? other.far / ROOM : 1.0;
+    f.open = march<0>(view.field, p, out_, ROOM, 4.0 * view.cone, 80, other) ? other.far / ROOM : 1.0;
 }
 
 // The light that comes back from there.
@@ -134,7 +134,7 @@ void clear_tile(uint2 id)
     uint many = (view.width + TILE - 1) / TILE;
     if (id.x >= many || id.y * TILE >= view.height) return;
     float3 way = way_of(view, (float2(id) + 0.5) * TILE);
-    told.clear[id.y * many + id.x] = clear_way(view.field, view.eye, way, 0.7072 * TILE * view.cone * 1.01);
+    told.clear[id.y * many + id.x] = clear_way<0>(view.field, view.eye, way, 0.7072 * TILE * view.cone * 1.01);
 }
 
 // Whether a pixel starts again in this picture.

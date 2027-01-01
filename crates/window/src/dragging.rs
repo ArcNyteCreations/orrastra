@@ -8,7 +8,7 @@ use std::sync::mpsc::Receiver;
 
 use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command, cutter_of};
 use orrastra_scene::{Map, Name, Units, Value, flipped};
-use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, Tool, tool};
+use orrastra_tools::{ALONE, Around, Drag, End, Follows, Guide, Held, Hold, Input, Let, Lock, Tool, tool};
 use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
 use orrastra_view::Parts;
 
@@ -63,6 +63,8 @@ pub(crate) struct Running {
     pub stands: Option<Parts>,
     /// The hand doesn't move it: it hasn't gone far enough yet, or the number is typed.
     still: bool,
+    /// The key that lets a part go alone is down.
+    lent: Option<Held>,
     /// The face the cut is to go up to, while it is being found.
     pub up_to: Option<Receiver<Option<(Name, Value)>>>,
 }
@@ -230,17 +232,24 @@ impl Inside {
             id = of_origins;
         }
         let Some(tool) = tool(id) else { return };
-        let objects: Arc<[Name]> = self.in_reach().into();
-        let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
-            self.desk.tell("Nothing is picked", true);
-            return;
+        let (hold, objects, kept) = if tool.command.id == "bevel" {
+            match self.hold_of_edges(&self.parts.get()) {
+                Ok((hold, objects, looks)) => (hold, objects.into(), looks),
+                Err(why) => return self.desk.tell(&why, true),
+            }
+        } else {
+            let objects: Arc<[Name]> = self.in_reach().into();
+            let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
+                return self.desk.tell("Nothing is picked", true);
+            };
+            (hold, objects, self.chosen.of_tool(tool.command.id))
         };
         let here = self.view_is_here();
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
         let camera = self.look.view().camera;
         let tool_leaves = tool.leaves;
-        let mut run = self.starts(ui, tool, hold, start);
+        let mut run = self.starts_with(ui, tool, hold, start, &kept);
         run.shift = tool_leaves && pressed.is_some() && ui.input.shift;
         run.inside = from.is_some();
         run.pressed = pressed.is_some();
@@ -266,6 +275,7 @@ impl Inside {
         self.starts_with(ui, tool, hold, start, &kept)
     }
 
+    /// The same, set as in `kept`.
     pub(crate) fn starts_with(
         &mut self,
         ui: &mut Ui,
@@ -295,6 +305,7 @@ impl Inside {
             stands: None,
             shift: false,
             still: false,
+            lent: None,
             up_to: None,
         }
     }
@@ -487,8 +498,26 @@ impl Inside {
                         let drag = run.drag.clone();
                         Box::new(Begun { drag, typing, letter })
                     });
+                    if key == ALONE && matches!(&input, Input::Set(_, on) if *on == Value::Bool(true)) {
+                        run.lent = Some(Held::down(ui.input.time));
+                    }
                     self.told(&mut run, input, &camera);
                 }
+            }
+        }
+        if let Some(mut lent) = run.lent.take() {
+            // a hand that lets go of all at once wants what it sees
+            let over = run.pressed && !ui.held(Button::Left);
+            if ui.down(ALONE) {
+                if ui.moved() != [0.0; 2] {
+                    lent.used();
+                }
+                run.lent = Some(lent);
+            } else if !over
+                && lent.let_go(ui.input.time) == Let::Lent
+                && let Some(input) = run.drag.key(ALONE)
+            {
+                self.told(&mut run, input, &camera);
             }
         }
         type_into(ui, &mut run, &self.units);
@@ -704,7 +733,8 @@ impl Inside {
     }
 
     fn end(&mut self, ui: &mut Ui, mut run: Running, how: Input) {
-        self.told(&mut run, how, &self.look.view().camera);
+        let camera = self.look.view().camera;
+        self.told(&mut run, how, &camera);
         self.forget_snaps();
         ui.again(0.0);
     }
@@ -918,6 +948,11 @@ impl Inside {
                 Chooses::Base => "Click the place that is to land   B: leave it   Escape: back".into(),
                 Chooses::Pivot => "Click what to turn about   V: leave it   Escape: back".into(),
             }
+        } else if run.drag.tool().command.id == "bevel" && run.typing.is_empty() {
+            format!(
+                "{keep}: keep   Escape: back   Digits: exact   Shift: fine   Ctrl: steps   Arrows: nudge   F: round or flat   C: Clamp \
+                 Overlap"
+            )
         } else if run.typing.is_empty() {
             format!(
                 "{keep}: keep   Escape: back   X Y Z: one axis   Shift+X: all but X   Digits: exact   {snap}   \

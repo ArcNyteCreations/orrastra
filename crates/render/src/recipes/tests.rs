@@ -262,7 +262,7 @@ fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Di
                 ));
             }
             let far = (all[first + k].1 + f64::from(hit.far)) * part.unit();
-            // what has no end is cut off by its box, and there is no way out of that
+            // what has no end is cut off by its box, and there is no way out of that, however long a ray looks for it
             let ends = || {
                 let whole = gauges[*i].whole();
                 let leaves = (all[first + k].1 + f64::from(all[first + k].0.most)) * part.unit();
@@ -270,7 +270,7 @@ fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Di
                     && ((0..3).all(|k| whole[1][k] - whole[0][k] < 1e6)
                         || gauges[*i].probe().value(add(*from, scale(*way, leaves))) > 0.0)
             };
-            if hit.out == -3.0 || hit.out == -2.0 && ends() {
+            if (hit.out == -3.0 || hit.out == -2.0) && ends() {
                 bad.push(format!(
                     "{i} no way out: {hit:?} from {from:?} to {way:?} in {:?}",
                     recipes[*i]

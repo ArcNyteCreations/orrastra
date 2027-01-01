@@ -3,6 +3,7 @@
 // src/written.rs makes the list of steps and says how it works; the answers are those of src/gauge.rs, and render/tests/shapes.rs holds
 // the two together. Which steps matter where, cells.slang finds out.
 module recipe;
+import bevel;
 import solids;
 
 public struct Step
@@ -36,8 +37,9 @@ public struct Recipe
     public uint blocks_left, lists_left;    // while its cells are made: so much room it has left for them, in blocks and in numbers
 };
 
-// Whether any shape has steps that read many pieces, one after the other. Even where no ray meets one, that code keeps numbers of every ray
-// waiting (on an RTX 4080 a hall without any was drawn 22 % slower), so programs come with and without it.
+// Whether any shape has steps that read many pieces, one after the other, or bevels. Even where no ray meets one, that code keeps numbers of
+// every ray waiting (on an RTX 4080 a hall without pieces was drawn 22 % slower, on an RTX 4090 one without bevels 6 %), so programs come with
+// and without it.
 #ifdef PIECES
 public static const bool THERE_ARE_PIECES = true;
 #else
@@ -46,7 +48,7 @@ public static const bool THERE_ARE_PIECES = false;
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
-    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, FACET = 17;
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, FACET = 17;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
@@ -610,13 +612,16 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
         case FACET: return facet(r, s, l);
+        case BEVEL: if (ALL && THERE_ARE_PIECES) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
         default: return lattice(s, kind, l);
     }
 }
 
 // How fast the value of a solid grows with the distance, at most.
-public float steep(uint kind)
+public float steep(Step* s)
 {
+    uint kind = kind_of(s);
+    if (kind == BEVEL) return s.b;
     return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind == EDGE || kind == RIM ? 1.41422 : 1.0;
 }
 
@@ -1431,7 +1436,7 @@ Value simple(Recipe* r, uint first, uint many, float3 p, out uint owner)
         if (as_ == TURN) { now = opposite(now); continue; }
         Step* s = r.steps + i;
         uint how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
-        Value one = plain(solid<false>(r, s, p), steep(kind_of(s)));
+        Value one = plain(solid<false>(r, s, p), steep(s));
         bool takes = true;
         if (how == BEGINS) now = as_ == OPPOSITE ? opposite(one) : one;
         else if (seam_of(s) != SHARP) now = joined(s, how, now, one, takes);
@@ -1501,7 +1506,7 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
                 two = plain(to_smooth(r, r.lists + first + k, steps, i, p, false, other), 1.0);
                 k += steps - 1;
             }
-            else two = plain(solid<true>(r, s, p), steep(kind));
+            else two = plain(solid<true>(r, s, p), steep(s));
             if (how == BEGINS)
             {
                 if (k + 1 > steps && up < ASIDE) { aside[up] = now; owners[up] = owner; }
@@ -1654,6 +1659,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
     if (c.many == 0) return -way;
     uint64_t picks = 0;
     float3 all_ = 0.0;
+    if (THERE_ARE_PIECES) to_sides = 2.0 * APART;
     near_step = NUMBER;
     kept_many = 0;
     for (uint i = 0; i <= AROUND; i++)
@@ -1666,6 +1672,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks);
         all_ += beside * v;
     }
+    if (THERE_ARE_PIECES) to_sides = 0.0;
     return upward(all_, way);
 }
 
