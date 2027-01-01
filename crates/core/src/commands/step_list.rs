@@ -8,6 +8,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Name, Scene, V3, Wire};
 
 use super::groups::{first_output, put_in};
+use super::patterns::repeated;
 use super::steps::{in_words, put_on};
 use super::{Args, Command, Run, maybe, new, nodes, plain, text};
 use crate::steps::{Steps, each_face, main_wire};
@@ -100,7 +101,7 @@ pub(super) fn list() -> Vec<Command> {
 
 /// The last node of the shape that has these steps, and all steps of it: of the object that is named, else of the active one, else of one
 /// that has them.
-fn home(edit: &Edit, args: &Args) -> Result<(Name, Steps)> {
+pub(super) fn home(edit: &Edit, args: &Args) -> Result<(Name, Steps)> {
     let nodes = args.nodes(&edit.state)?;
     let first = nodes.first().ok_or_else(|| anyhow!("No step is picked"))?;
     let scene = &edit.state.scene;
@@ -207,6 +208,30 @@ pub(crate) fn moved(scene: &Scene, steps: &Steps, nodes: &[Name], after: &str) -
         from = given_at(scene, old, was[id]).map(|out| (id.clone(), out));
     }
     Ok((at, order))
+}
+
+/// The last step of a shape, which is new, goes under those that are to stay last, but for one it hangs on.
+pub(super) fn under_those_kept_last(edit: &mut Edit, new: &Name) -> Result<()> {
+    let scene = edit.state.scene.clone();
+    let stays = |id: &Name| {
+        let node = scene.nodes().get(id);
+        node.is_some_and(|n| n.setting("keep_last") == Some(&true.into()))
+    };
+    if stays(new) || !scene.wires_in(new).any(|w| stays(&w.from)) {
+        return Ok(());
+    }
+    let steps = Steps::of(&scene, new);
+    let Some(chain) = steps.chains.iter().find(|c| c.steps.last() == Some(new)) else {
+        return Ok(());
+    };
+    let many = chain.steps.len() - 1;
+    let kept = chain.steps[..many].iter().rev().take_while(|id| stays(id)).count();
+    for after in &chain.steps[(many - kept).saturating_sub(1)..many - 1] {
+        if let Ok((at, order)) = moved(&scene, &steps, std::slice::from_ref(new), after) {
+            return move_to(edit, &steps, at, std::slice::from_ref(new), &order);
+        }
+    }
+    Ok(())
 }
 
 /// The output that goes on along the chain.
@@ -326,7 +351,20 @@ fn move_to(edit: &mut Edit, steps: &Steps, at: usize, nodes: &[Name], order: &[N
 
 pub(super) fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
     let (last, steps) = home(edit, args)?;
-    let nodes = args.nodes(&edit.state)?;
+    let mut nodes = args.nodes(&edit.state)?;
+    // a pattern goes with the last step that it repeats
+    for row in &steps.rows {
+        let all = edit
+            .state
+            .scene
+            .nodes()
+            .get(&row.id)
+            .map(|n| repeated(n))
+            .unwrap_or_default();
+        if !all.is_empty() && !nodes.contains(&row.id) && all.iter().all(|s| nodes.contains(s)) {
+            nodes.push(row.id.clone());
+        }
+    }
     let mut gone: HashSet<&Name> = nodes.iter().collect();
     // what goes into a step that goes needs no word of its own: it goes along, unless something else uses it
     let mut along: HashSet<&Name> = HashSet::new();
@@ -355,7 +393,8 @@ pub(super) fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
         }
         for (i, on) in steps.hang(&scene, at).iter().enumerate() {
             let step = &chain.steps[i];
-            if !gone.contains(step) && on.iter().any(|on| gone.contains(&chain.steps[*on])) {
+            let repeats = scene.nodes().get(step).is_some_and(|n| !repeated(n).is_empty());
+            if !gone.contains(step) && !repeats && on.iter().any(|on| gone.contains(&chain.steps[*on])) {
                 left.push(step);
             }
         }
@@ -426,7 +465,7 @@ pub(super) fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// These steps of one chain, first to last.
-fn in_order(scene: &Scene, steps: &Steps, nodes: &[Name]) -> Result<Vec<Name>> {
+pub(super) fn in_order(scene: &Scene, steps: &Steps, nodes: &[Name]) -> Result<Vec<Name>> {
     let chain = &steps.chains[chain_of(scene, steps, nodes)?];
     let all = chain.steps.iter().filter(|s| nodes.contains(s));
     let all: Vec<Name> = all.cloned().collect();
@@ -531,6 +570,16 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
     let (last, steps) = home(edit, args)?;
     let nodes = in_order(&edit.state.scene, &steps, &args.nodes(&edit.state)?)?;
     let scene = edit.state.scene.clone();
+    for id in &nodes {
+        let steps = scene.nodes().get(id).map(|n| repeated(n)).unwrap_or_default();
+        if let Some(step) = steps.iter().find(|step| !nodes.contains(step)) {
+            bail!(
+                "{} repeats {}. Pick both to copy them",
+                scene.title(id),
+                scene.title(step)
+            );
+        }
+    }
     let first = scene.title(&nodes[0]);
     let mut seen: HashSet<Name> = [last.clone()].into();
     let to = args.objects(&edit.state)?;

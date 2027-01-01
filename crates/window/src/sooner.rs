@@ -18,8 +18,12 @@ use crate::Inside;
 
 /// A hand that stays still for so long lets the scene catch up, with everything else that hangs on what it drags.
 const REST: Duration = Duration::from_millis(100);
+/// So long without a move, and what waits for the hand comes also in the middle of a drag.
+const PAUSE: Duration = Duration::from_millis(300);
 /// How many shapes in the view a drag may change on this way.
 const MOST: usize = 4;
+/// A picture waits so long for the shape that goes in it. It takes a fraction of that, except where a part has a great many steps.
+pub(crate) const WAITS: Duration = Duration::from_millis(4);
 
 /// What the window knows of the drag that goes on.
 #[derive(Default)]
@@ -43,6 +47,8 @@ struct Way {
     asked: u64,
     time: Time,
     ready: Arc<OnceLock<Ready>>,
+    /// The one this drag had before.
+    before: Option<Arc<OnceLock<Ready>>>,
 }
 
 enum Ready {
@@ -118,6 +124,32 @@ impl Sooner {
 }
 
 impl Inside {
+    /// Whether the hand moved something while the last picture was made, and the next one can have it: that needs nothing but this window.
+    pub(crate) fn hand_is_ahead(&self) -> bool {
+        let Some((way, dragged)) = self.sooner.way.as_ref().zip(self.desk.dragged()) else {
+            return false;
+        };
+        let goes = match way.ready.get() {
+            Some(Ready::Yes(held)) => ![&held.ended, &held.other].iter().any(|is| is.load(Ordering::Acquire)),
+            _ => false,
+        };
+        goes && way.drag == dragged.number && !self.parts.is_asked(dragged.asked)
+    }
+
+    /// Whether the hand changes something just now, by a button or by a key. What only tells about it waits until it rests, or the
+    /// picture would have to wait for that.
+    pub(crate) fn hand_works(&self, ui: &mut Ui) -> bool {
+        if ui.held(Button::Left) || self.is_sculpting(ui) {
+            return true;
+        }
+        let moved = self.sooner.moved.filter(|_| self.drag.is_some());
+        let left = moved.map_or(Duration::ZERO, |(_, at)| PAUSE.saturating_sub(at.elapsed()));
+        if !left.is_zero() {
+            ui.again(left.as_secs_f64());
+        }
+        !left.is_zero()
+    }
+
     /// The short way for the drag that goes on, when it has one. It is made beside the window, so the first moves go the long way.
     pub(crate) fn short_way(&mut self, ui: &mut Ui, time: Time) -> Option<Short> {
         let dragged = self.desk.dragged()?;
@@ -147,11 +179,17 @@ impl Inside {
         };
         if begins {
             let ready = Arc::new(OnceLock::new());
+            let before = self.sooner.way.as_ref().filter(|way| way.drag == dragged.number);
+            let before = before.and_then(|way| match way.ready.get() {
+                Some(Ready::Yes(_)) => Some(way.ready.clone()),
+                _ => way.before.clone(),
+            });
             let old = self.sooner.way.replace(Way {
                 drag: dragged.number,
                 asked: dragged.asked,
                 time,
                 ready: ready.clone(),
+                before: before.clone(),
             });
             self.desk.used(old.map(|way| way.ready));
             let (engine, parts, dragged, waker) = (
@@ -161,8 +199,16 @@ impl Inside {
                 self.desk.clone(),
             );
             let work = move |_: &Arc<_>| {
-                let made = Held::begin(&engine, &dragged, &from, &parts, time);
-                waker.used((from, parts));
+                let held = before.as_ref().and_then(|ready| ready.get());
+                let held = held.and_then(|ready| {
+                    if let Ready::Yes(held) = ready {
+                        Some(&**held)
+                    } else {
+                        None
+                    }
+                });
+                let made = Held::begin(&engine, &dragged, &from, (&parts, held), time);
+                waker.used((from, parts, before));
                 Ok(made)
             };
             let done = move |made: anyhow::Result<Ready>| {
@@ -191,10 +237,22 @@ impl Inside {
 }
 
 impl Held {
-    fn begin(engine: &Engine, dragged: &Dragged, from: &State, parts: &Parts, time: Time) -> Ready {
+    fn begin(
+        engine: &Engine,
+        dragged: &Dragged,
+        from: &State,
+        (parts, before): (&Parts, Option<&Held>),
+        time: Time,
+    ) -> Ready {
         let Ok(new) = dragged.ask.on(from) else {
             return Ready::Never;
         };
+        // a slice that is a cut again has no piece, and the view may still show it
+        let gone = before.map(|held| held.base.differs_beside(&new));
+        let is_gone = |id: &Name| new.objects().get(id).is_none() && parts.places.contains_key(id);
+        if gone.is_some_and(|[objects, ..]| objects.iter().any(is_gone)) {
+            return Ready::NotYet;
+        }
         let from = &from.scene;
         let changed = new.differs(from);
         let makes: Vec<_> = changed

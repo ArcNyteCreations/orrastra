@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::collections::HashMap;
 use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 mod on_card;
 
@@ -18,7 +19,7 @@ pub struct Tiles {
     pub stretch: P3,
     /// What a value is multiplied with to be one of the shape's.
     pub times: f64,
-    pages: HashMap<I3, Arc<Page>>,
+    pages: FxHashMap<I3, Arc<Page>>,
     /// The first and last tile there was, along each axis.
     around: Option<[I3; 2]>,
     /// Where they stop on their way, as a sharp crease.
@@ -109,7 +110,15 @@ fn ends(of: impl Fn(usize) -> f64) -> [f64; 3] {
     [low, high, steep.sqrt() * (1.0 + 1e-9)]
 }
 
+/// What is in a tile that holds nothing: farther than anything is.
+const HOLE: f64 = 1e30;
+
 impl Tile {
+    /// One of [`Within::Laid`] where the shape stays itself.
+    pub fn hole() -> Tile {
+        Tile::new(vec![HOLE as f32; Tiles::CORNERS], None)
+    }
+
     /// The weight at which nothing is left of the shape below.
     pub const ALL: u16 = u16::MAX;
 
@@ -270,7 +279,7 @@ impl Tiles {
             cell,
             stretch: [1.0; 3],
             times: 1.0,
-            pages: HashMap::new(),
+            pages: FxHashMap::default(),
             around: None,
             ends: None,
         }
@@ -485,11 +494,29 @@ pub enum Within {
     /// one after the other have cells of unlike sizes, never two in the same place, and agree where they meet. Where they end
     /// away from the surface the value may jump, but never from one side of it to the other.
     Blend,
+    /// They stand for the shape in all the room there is, for a card that gets through them more quickly: fine ones along the surface, and
+    /// where there are none, those in `ends`, whose cells are as large as a fine tile and which fill a box. In a tile of [`Tile::hole`] the shape stays itself.
+    Laid,
 }
 
 impl Within {
     /// The least and the most of a shape at most `d` away from `p`, with the tiles.
     pub(crate) fn join(self, tiles: &Tiles, p: P3, d: f64, [low, high]: [f64; 2]) -> [f64; 2] {
+        if self == Within::Laid {
+            let (fine, gap) = tiles.around(p, d);
+            let is_hole = |x: f64| x > HOLE / 2.0;
+            let hole = fine.is_some_and(|f| is_hole(f.high));
+            let (coarse, open) = match &tiles.ends {
+                Some(ends) if gap => ends.around(p, d),
+                _ => (None, gap),
+            };
+            let parts = [fine.filter(|f| !is_hole(f.low)), coarse].into_iter().flatten();
+            let parts = parts.map(|s| [s.low, if is_hole(s.high) { s.low } else { s.high }]);
+            return parts
+                .chain((hole || open).then_some([low, high]))
+                .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+                .unwrap_or([low, high]);
+        }
         let (Some(span), gap) = tiles.around(p, d) else {
             return [low, high];
         };
@@ -507,7 +534,7 @@ impl Within {
         let new = match self {
             Within::Add => [low.min(own[0]), high.min(own[1])],
             Within::Cut => [low.max(own[0]), high.max(own[1])],
-            Within::Instead => own,
+            Within::Instead | Within::Laid => own,
             Within::Shift => [low + own[0], high + own[1]],
             Within::Blend => {
                 // nothing is left of a shape that is farther away than any number

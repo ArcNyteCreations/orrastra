@@ -19,6 +19,7 @@ mod linked;
 mod loose;
 mod materials;
 mod measure;
+mod models;
 mod moves;
 mod paint;
 mod plan;
@@ -49,7 +50,7 @@ pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
 pub use light::never_a_shape;
-pub use loose::{Loose, Pieces, Room, loose};
+pub use loose::{Loose, Pieces, Room, how_many_pieces, loose};
 pub use materials::{FILLING, Lines, Lobe, Part, RAYS, Shader, TOGETHER, Unseen, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
@@ -58,6 +59,7 @@ pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use shapes::extrude::face_room;
 pub use shapes::move_faces::can_move;
 pub use shapes::outline::drawn_names;
+pub use shapes::pattern::ROW;
 pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
@@ -142,6 +144,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         materials::CODES,
         materials::MORE[0],
         materials::MORE[1],
+        models::CODES,
         moves::CODES,
         paint::CODES,
         shapes::CODES,

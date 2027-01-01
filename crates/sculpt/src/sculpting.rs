@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One stroke while it is laid: which tiles its dabs reach, and what they do to the distances there.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -70,6 +71,8 @@ pub struct Sculpting {
     parted: HashSet<Slot>,
     /// How far the middle of a tile that isn't there is from the shape below.
     seen: HashMap<Slot, f64>,
+    /// How near the surface is to the sides of such a place by what was there before the stroke.
+    beside: HashMap<Slot, f64>,
     /// The pages its dabs were in.
     reached: BTreeSet<Page>,
     /// The first and the last dab of each copy so far, and the plane of the first.
@@ -94,6 +97,7 @@ impl Sculpting {
         let ground = Arc::new(Ground {
             below: below.clone(),
             clay: clay.clone(),
+            whole: clay.clone(),
         });
         Ok(Sculpting {
             job: job.clone(),
@@ -103,6 +107,7 @@ impl Sculpting {
             rule: Rule::of(stroke, &below.world(&stroke.world))?,
             parted: HashSet::new(),
             seen: HashMap::new(),
+            beside: HashMap::new(),
             reached: BTreeSet::new(),
             copies: HashMap::new(),
             settled: None,
@@ -145,11 +150,35 @@ impl Sculpting {
 
     /// What is there now.
     pub fn clay(&mut self) -> Result<Clay> {
+        self.read()?;
         let settled = settle::settle(&self.job, &self.now, self.settled.as_ref())?;
         let mut clay = settled.clay.clone();
         self.settled = Some(settled);
         clay.reach(&self.reached);
         Ok(clay)
+    }
+
+    /// Reads what brushes moved from where it came.
+    fn read(&mut self) -> Result<()> {
+        let blocks = self.now.blocks.iter().filter(|(_, block)| !block.unread.is_empty());
+        let all: Arc<[(Slot, Arc<Block>)]> = blocks.map(|(slot, block)| (*slot, block.clone())).collect();
+        if all.is_empty() {
+            return Ok(());
+        }
+        let (ground, of) = (self.now.ground.clone(), all.clone());
+        let made = self.job.share(all.len(), move |i| {
+            let (slot, block) = &of[i];
+            let (mut look, mut block) = (ground.below.look(), Block::clone(block));
+            let unread = std::mem::take(&mut block.unread);
+            for (i, _) in unread.iter().enumerate().filter(|(_, is)| **is) {
+                let way = block.moved[i];
+                block.now[i] = ground.moved(&mut look, *slot, slot.corner(i), way.map(f64::from)) as f32;
+            }
+            look.check()?;
+            Ok(block)
+        })?;
+        self.now.put(all.iter().map(|(slot, _)| *slot).zip(made));
+        Ok(())
     }
 
     /// The tiles that a dab may reach, in its own size, and where the surface is or may come. Looks at large boxes first, so that
@@ -367,7 +396,7 @@ impl Sculpting {
 
     /// Finds the tiles that a dab changes in the room of one: that one, or finer ones that lie there already.
     fn cover(&mut self, slot: Slot, press: &Press, found: &mut Vec<Slot>) -> Result<()> {
-        if !slot.meets(press.reach) {
+        if !slot.meets(press.reach) || !press.comes_to(slot.middle(), [0.5 * slot.size(); 3]) {
             return Ok(());
         }
         if self.now.blocks.contains_key(&slot) {
@@ -376,7 +405,8 @@ impl Sculpting {
         }
         let clay = &self.now.ground.clay.clone();
         // what comes in from finer tiles would lose what is small on it
-        let finer = self.parted.contains(&slot) || clay.has_finer(slot, self.comes(press));
+        let comes = self.comes(press);
+        let finer = self.parted.contains(&slot) || clay.has_finer(slot, comes) || self.meets_edge(slot, comes);
         let mut all = clay.kinds().take_while(|f| *f <= slot.fine);
         if let Some(large) = all.find(|f| clay.get(slot.around(*f)).is_some()) {
             if large < slot.fine || finer {
@@ -385,7 +415,8 @@ impl Sculpting {
                 let parted = (large..slot.fine + i32::from(finer)).map(|fine| slot.around(fine));
                 parted.clone().for_each(|slot| clay.split(slot));
                 let below = self.now.ground.below.clone();
-                let ground = Arc::new(Ground { below, clay });
+                let whole = self.now.ground.whole.clone();
+                let ground = Arc::new(Ground { below, clay, whole });
                 if let Some(settled) = &mut self.settled {
                     settled.split(&self.now.ground, &ground, parted);
                 }
@@ -446,6 +477,57 @@ impl Sculpting {
         }
     }
 
+    /// Whether the surface of the shape below can come through a tile on its way. Only one that is raised or dug is known to go one way, and
+    /// leaves out all that lies on the other side.
+    fn passes(&self, slot: Slot, press: &Press, half: f64) -> bool {
+        if !self.rule.reads_last() || self.rule.does != Does::Draw {
+            return true;
+        }
+        let [low, high] = self.comes(press);
+        let way = add(low, high);
+        let steps = (long(way) / slot.size()).ceil().max(1.0);
+        let near = half + 2.0 * slot.cell() + 0.5 * long(way) / steps;
+        let mut probe = self.now.ground.below.probe();
+        (0..=steps as u32).any(|i| {
+            let p = add(slot.middle(), scale(way, f64::from(i) / steps));
+            probe.value(p).abs() <= near
+        })
+    }
+
+    /// Whether a brush that moves things would bring an edge of the shape below into this tile, or too near it. Between coarse corners
+    /// nothing is left of an edge but how soft they are.
+    fn meets_edge(&mut self, slot: Slot, [low, high]: [P3; 2]) -> bool {
+        const MORE: i32 = 2;
+        let left = self.rule.fine + MORE - slot.fine;
+        if !self.rule.does.moves() || left <= 0 {
+            return false;
+        }
+        // so that tiles half as large fit between
+        let beside = if left > 1 { 0.5 * slot.size() } else { 0.0 };
+        let (from, size) = (slot.low(), slot.size());
+        let first = Slot::of(std::array::from_fn(|k| from[k] + low[k] - beside), slot.fine).at;
+        let last = Slot::of(
+            std::array::from_fn(|k| from[k] + 0.999 * size + high[k] + beside),
+            slot.fine,
+        )
+        .at;
+        let below = self.now.ground.below.clone();
+        for x in first[0]..=last[0] {
+            for y in first[1]..=last[1] {
+                for z in first[2]..=last[2] {
+                    let slot = Slot {
+                        fine: slot.fine,
+                        at: [x, y, z],
+                    };
+                    if below.has_edge(slot) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Whether the surface goes, or may come, through a place without a tile.
     fn needs(&mut self, slot: Slot, press: &Press) -> bool {
         let ground = self.now.ground.clone();
@@ -471,22 +553,36 @@ impl Sculpting {
         } else {
             far
         };
-        if far.min(toward) <= half + near && far.max(toward) >= -half - near {
+        if far.min(toward) <= half + near && far.max(toward) >= -half - near && self.passes(slot, press, half) {
             return true;
         }
         // what strokes left beside it may come in, where the shape below knows nothing of it
-        let beside = 1e-3 * slot.cell();
-        let (low, size) = (slot.low(), slot.size());
-        (0..6).any(|side| {
+        let (low, size, aside) = (slot.low(), slot.size(), 1e-3 * slot.cell());
+        let mut places = (0..54).map(|i| {
+            let (side, j) = (i / 9, i % 9);
             let k = side / 2;
-            (0..9).any(|j| {
-                let mut p = low;
-                p[k] += if side % 2 == 0 { -beside } else { size + beside };
-                p[(k + 1) % 3] += size * [0.05, 0.5, 0.95][j / 3];
-                p[(k + 2) % 3] += size * [0.05, 0.5, 0.95][j % 3];
-                let v = self.now.over(p, &mut |p| ground.below.probe().value(p));
-                v.is_some_and(|v| v.abs() <= near + 2.5 * slot.cell())
-            })
+            let mut p = low;
+            p[k] += if side % 2 == 0 { -aside } else { size + aside };
+            p[(k + 1) % 3] += size * [0.05, 0.5, 0.95][j / 3];
+            p[(k + 2) % 3] += size * [0.05, 0.5, 0.95][j % 3];
+            p
+        });
+        let mut probe = ground.below.probe();
+        let near = near + 2.5 * slot.cell();
+        if self.rule.reads_last() {
+            // what is there now may not have been read yet, and the stroke ends within `near` of what was there
+            let all = self.beside.entry(slot).or_insert_with(|| {
+                let left = places.filter_map(|p| {
+                    let [value, weight] = ground.clay.over(p)?;
+                    Some((value + (1.0 - weight) * probe.value(p)).abs())
+                });
+                left.fold(f64::INFINITY, f64::min)
+            });
+            return *all <= near;
+        }
+        places.any(|p| {
+            let now = self.now.over(p, &mut |p| probe.value(p));
+            now.is_some_and(|v| v.abs() <= near)
         })
     }
 
@@ -497,10 +593,10 @@ impl Sculpting {
         if new.is_empty() {
             return Ok(());
         }
-        let (now, all, does) = (self.now.clone(), new.clone(), self.rule.does);
+        let (now, all, rule) = (self.now.clone(), new.clone(), self.rule.clone());
         let made = self.job.share(new.len(), move |i| {
             let mut probe = now.ground.below.look();
-            let made = Block::new(&now, all[i], &mut probe, does);
+            let made = Block::new(&now, all[i], &mut probe, &rule);
             probe.check()?;
             Ok(made)
         })?;
@@ -605,7 +701,7 @@ impl Sculpting {
             let mut block = Block::clone(&own);
             let mut site = Site {
                 slot,
-                around: now.around(slot, &|b| &b.now),
+                around: OnceCell::new(),
                 probe: now.ground.below.look(),
                 block: &mut block,
                 own: &own,
@@ -696,7 +792,7 @@ impl Sculpting {
                     return Ok(None);
                 }
             }
-            let (mut block, _) = Block::new(&now, slot, &mut probe, rule.does);
+            let (mut block, _) = Block::new(&now, slot, &mut probe, &rule);
             for (i, now) in block.now.iter_mut().enumerate() {
                 let p = slot.corner(i);
                 let (from, most) = pulled(&rule, &pulls, p);
@@ -776,7 +872,7 @@ fn turned(rule: &Rule, press: &Press, p: P3) -> P3 {
     if weight == 0.0 {
         return [0.0; 3];
     }
-    let step = press.step_here();
+    let step = press.here;
     let along = [step[0], step[1], 0.0];
     // what is pushed to one side turns about the axis across it, which lies in the surface
     let (axis, angle) = if rule.does == Does::Rotate {
@@ -799,7 +895,7 @@ struct Site<'a> {
     now: &'a Now,
     own: &'a Block,
     block: &'a mut Block,
-    around: Around,
+    around: OnceCell<Around>,
     probe: Look<'a>,
     all: &'a [Press],
     /// How far each dab goes toward what it is after.
@@ -815,12 +911,15 @@ impl Site<'_> {
             return false;
         }
         let p = self.slot.corner(i);
+        let mut weights = std::mem::take(&mut self.weights);
         let (own, cell) = (&self.own.now, self.slot.cell());
-        let slope = self.around.slope(own, i, cell);
-        let bend = || (self.around.middle(own, i) - f64::from(own[i])) / cell;
-        for (press, weight) in self.all.iter().zip(&mut self.weights).filter(|(_, w)| **w > 0.0) {
-            *weight *= press.dab.faces(slope) * rule.left(press, p, bend);
+        // working out which way it faces takes longer than all the rest
+        let slope = (!rule.reads_last()).then(|| self.around().slope(own, i, cell));
+        let bend = || (self.around().middle(own, i) - f64::from(own[i])) / cell;
+        for (press, weight) in self.all.iter().zip(&mut weights).filter(|(_, w)| **w > 0.0) {
+            *weight *= slope.map_or(1.0, |slope| press.dab.faces(slope)) * rule.left(press, p, bend);
         }
+        self.weights = weights;
         self.weights.iter().any(|w| *w > 0.0)
     }
 
@@ -842,8 +941,12 @@ impl Site<'_> {
         }
     }
 
+    fn around(&self) -> &Around {
+        self.around.get_or_init(|| self.now.around(self.slot, &|b| &b.now))
+    }
+
     fn slope(&self, i: usize) -> P3 {
-        self.around.slope(&self.own.now, i, self.slot.cell())
+        self.around().slope(&self.own.now, i, self.slot.cell())
     }
 }
 
@@ -962,6 +1065,13 @@ impl Rule {
         new as f32
     }
 
+    /// Whether no dab looks at what the ones before it made of the values, so that they are read all at once when someone asks for the clay:
+    /// that costs more than all else that a large dab does.
+    fn reads_last(&self) -> bool {
+        let ends = matches!(self.does, Does::Draw | Does::Crease) && !self.build_up;
+        ends && self.all_around && self.auto_smooth == 0.0 && self.cavity == 0.0
+    }
+
     /// Where that comes from which a dab moves here, and what is there.
     fn moves(&self, site: &mut Site, i: usize, laid: f64) -> f32 {
         let p = site.slot.corner(i);
@@ -977,7 +1087,7 @@ impl Rule {
                 Does::Pinch => press.there([x, y, 0.0].map(|x| x * self.sign * share)),
                 Does::Blob => press.there([x, y, 0.0].map(|x| -x * self.pinch * self.sign * share)),
                 Does::Gather => {
-                    let along = unit(press.step_here()).unwrap_or_default();
+                    let along = unit(press.here).unwrap_or_default();
                     press.there(scale(along, self.sign * share * (x * along[0] + y * along[1])))
                 }
                 Does::Nudge | Does::SnakeHook => scale(press.step, -weight * dab.strength),
@@ -997,12 +1107,12 @@ impl Rule {
         if matches!(self.does, Does::Draw | Does::Crease) {
             site.block.laid[i] += laid as f32;
         }
-        let mut value = site.now.ground.value(
-            &mut site.probe,
-            add(p, way_so_far),
-            site.slot.fine,
-            (long(way_so_far) / site.slot.cell()).min(1.0),
-        );
+        if self.reads_last() {
+            site.block.unread.resize(MANY, false);
+            site.block.unread[i] = true;
+            return site.own.now[i];
+        }
+        let mut value = site.now.ground.moved(&mut site.probe, site.slot, p, way_so_far);
         if matches!(self.does, Does::Blob | Does::Thumb) {
             let most = site.most();
             let press = &{ site.all }[most];
@@ -1076,7 +1186,8 @@ impl Now {
 
 impl Block {
     /// As it is when the stroke begins, or comes here. Says whether something beside it went on into it.
-    fn new(now: &Now, slot: Slot, probe: &mut Look, does: Does) -> (Block, bool) {
+    fn new(now: &Now, slot: Slot, probe: &mut Look, rule: &Rule) -> (Block, bool) {
+        let does = rule.does;
         let base: Arc<[f32]> = (0..MANY).map(|i| probe.value(slot.corner(i)) as f32).collect();
         let tile = now.ground.clay.get(slot);
         let part = |w: &u16| (f64::from(*w) / f64::from(orrastra_field::Tile::ALL)) as f32;
@@ -1105,6 +1216,7 @@ impl Block {
             off,
             whole,
             now: start.to_vec(),
+            unread: vec![],
             start,
             base,
             laid: vec![0.0; MANY],
@@ -1143,13 +1255,19 @@ impl Block {
         if known.iter().all(|(_, all)| *all == [0.0; 7]) {
             return (block, false);
         }
-        let places: Vec<P3> = (0..MANY).map(|i| crate::blocks::on(i).map(|x| x as f64)).collect();
+        let places: Vec<[i32; 3]> = (0..MANY).map(|i| crate::blocks::on(i).map(|x| x as i32)).collect();
+        // by the square of how far they are, which is a whole number
+        const FARTHEST: usize = 3 * 7 * 7;
+        let near: [f64; FARTHEST + 1] = std::array::from_fn(|by| 1.0 / (by as f64).max(1e-6).powi(2));
+        if rule.reads_last() {
+            block.unread = vec![true; MANY];
+        }
         let mut start = block.start.to_vec();
         for i in 0..MANY {
             let (mut sum, mut all) = ([0.0; 7], 0.0);
             for (j, values) in &known {
-                let to = sub(places[i], places[*j]);
-                let near = 1.0 / dot(to, to).max(1e-6).powi(2);
+                let by = |k: usize| (places[i][k] - places[*j][k]).pow(2);
+                let near = near[(by(0) + by(1) + by(2)) as usize];
                 (0..7).for_each(|k| sum[k] += near * values[k]);
                 all += near;
             }
@@ -1157,11 +1275,9 @@ impl Block {
             block.laid[i] = laid as f32;
             if does.moves() {
                 // it reads what was there, and only its way goes on
-                let from = add(slot.corner(i), way);
-                block.now[i] = (now
-                    .ground
-                    .value(probe, from, slot.fine, (long(way) / slot.cell()).min(1.0))
-                    + added) as f32;
+                if block.unread.is_empty() {
+                    block.now[i] = (now.ground.moved(probe, slot, slot.corner(i), way) + added) as f32;
+                }
                 block.moved[i] = way.map(|x| x as f32);
                 block.added[i] = added as f32;
             } else {
@@ -1179,6 +1295,10 @@ impl Block {
         start[i] = other.start[j];
         self.start = start.into();
         self.now[i] = other.now[j];
+        if !self.unread.is_empty() || !other.unread.is_empty() {
+            self.unread.resize(MANY, false);
+            self.unread[i] = other.unread.get(j) == Some(&true);
+        }
         self.laid[i] = other.laid[j];
         if !self.moved.is_empty() {
             self.moved[i] = other.moved[j];

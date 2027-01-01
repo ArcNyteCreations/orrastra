@@ -63,6 +63,8 @@ impl Sorting {
 const WORK: u32 = 4 << 20;
 /// So many works go to the card before we ask whether that was all. Cells have three levels, so less can't be enough.
 const AT_ONCE: usize = 4;
+/// Shapes of no more steps than this together are little work, and all of it goes to the card at once.
+const FEW: u32 = 64;
 /// Shapes are made ready together until they may need so many blocks of 64 cells.
 const BLOCKS: u32 = 1 << 16;
 /// Blocks for each step of a shape, and numbers in lists for each block. When a shape has no room left, cells stay larger than they should
@@ -221,6 +223,7 @@ impl Recipes {
     ) -> Result<Vec<RecipeThere>> {
         let cells_most = shapes.iter().map(|s| blocks(s)).sum::<u32>();
         let steps: u32 = shapes.iter().map(|s| s.steps.len() as u32).sum();
+        let little = steps <= FEW;
         let longest = shapes.iter().map(|s| s.steps.len() as u32).max().unwrap_or(0);
         let lists_most = steps + cells_most * LISTED;
         let notes_most = (64 * longest).max((8 * 64 * cells_most).min(1 << 22));
@@ -313,7 +316,12 @@ impl Recipes {
                     work.copy(&scratch.waiting, 0, &scratch.counts, 0, WAITING);
                 }
                 work.part("end");
-                work.send()?;
+                // together they may take as long as one work otherwise does
+                if little {
+                    work.keep()?;
+                } else {
+                    work.send()?;
+                }
             }
             turns.finish()?;
             let counts = scratch.counts.read::<Waiting>()[0];
@@ -335,7 +343,7 @@ impl Recipes {
         work.copy(&scratch.cells, 0, &sorted, 0, cells);
         work.copy(&scratch.lists, 0, &sorted, cells, lists);
         work.copy(&from, 0, &held, 0, from.bytes());
-        work.send()?;
+        work.keep()?;
         // the room of a whole scene is not kept: what follows is one shape at a time
         if scratch.bytes() > KEPT {
             turns.finish()?;

@@ -183,7 +183,11 @@ pub(crate) fn each_face(value: &Value, new: &mut dyn FnMut(&Name) -> Option<Name
     match value {
         Value::Map(all) => {
             let mut changed = all.clone();
-            let names = |key: &str| key == "shape" && all.text("face").is_some();
+            let names = |key: &str| match key {
+                "shape" => all.text("face").is_some(),
+                "step" => all.iter().count() == 1, // one that another step repeats
+                _ => false,
+            };
             for (key, value) in all.iter() {
                 let one = match value {
                     Value::Text(id) if names(key) => new(id).map(Value::Text),

@@ -19,12 +19,13 @@ use orrastra_scene::{Matrix, Name, Scene};
 
 use crate::coats::Coats;
 use crate::columns::{self, Known};
+use crate::laid::{Laid, NotLaid};
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
 use crate::moved::shapes::Became;
 use crate::moved::{self, Moved};
 use crate::parts::{self, Bodies, MM, Parts, Source};
-use crate::surfaces::Surface;
+use crate::surfaces::{Surface, Surfaces};
 use crate::viewer::Eye;
 
 /// What the engine needs to draw a view.
@@ -131,8 +132,8 @@ impl ByRays {
 pub type Left = (Arc<HashSet<Name>>, bool);
 
 impl Subjects {
-    /// Those for views that leave these out. There is none for a plain view of a scene that is too large or takes too
-    /// long. For jobs only, see
+    /// Those for views that leave these out. There is none for a plain view of a scene that is too large, or whose
+    /// smooth surfaces have no tiles yet ([`Surfaces::with_tiles`]). For jobs only, see
     /// [`Parts::subject`].
     pub fn next(
         &self,
@@ -140,12 +141,14 @@ impl Subjects {
         scene: &Scene,
         results: &Results,
         views: &[Left],
+        surfaces: &Surfaces,
         bench: &Bench,
     ) -> Result<Subjects> {
+        let laid = &surfaces.laid;
         let (mut geometries, mut coats) = (Geometries::default(), Coats::default());
         let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for (hidden, lit) in views {
-            if !lit && parts.takes_long(hidden) {
+            if !lit && parts.has_bevels(hidden) {
                 continue;
             }
             let before = (!lit).then(|| (geometries.clone(), coats.clone()));
@@ -155,6 +158,7 @@ impl Subjects {
                 } else {
                     [THINGS, PLAIN_CORNERS]
                 }),
+                laid: (!lit).then(|| laid.clone()),
                 old: self.geometries.clone(),
                 geometries: std::mem::take(&mut geometries),
                 ..Default::default()
@@ -162,7 +166,7 @@ impl Subjects {
             let materials = Materials::new(lit.then_some(results), std::mem::take(&mut coats), &self.coats);
             let (subject, used);
             (subject, used, geometries) = match (parts.gathered(scene, materials, hidden, gathered, bench), before) {
-                (Err(e), Some(before)) if e.is::<TooLarge>() => {
+                (Err(e), Some(before)) if e.is::<TooLarge>() || e.is::<NotLaid>() => {
                     (geometries, coats) = before; // what the others are made of stays known
                     continue;
                 }
@@ -262,7 +266,10 @@ impl Parts {
                         said: None,
                         drawn,
                     };
-                    all.moved_shape(shape, own, &mut of, bench)?
+                    match all.moved_shape(shape, own, &mut of, bench)? {
+                        None => all.laid_shape(shape)?,
+                        moved => moved,
+                    }
                 }
                 Source::Geometry(_) => None,
             };
@@ -319,14 +326,12 @@ impl Parts {
         Ok((subject, materials, all.geometries))
     }
 
-    /// Whether the engine is too slow for what is seen to turn a view of it: a smooth surface took a thousand times as long as the same shape
-    /// by its own steps on an RTX 4080. A plain view of one is `Viewer`'s, with a mesh, until that is cured. So is one of a shape with bevels
-    /// that has no smooth surface, and that by its recipe: the engine takes seven times as long with them. A sculpted one is the engine's.
-    fn takes_long(&self, hidden: &HashSet<Name>) -> bool {
-        let is_slow = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
-        let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
-        seen.into_iter()
-            .any(|part| part.shape.drawn().recipes.iter().any(is_slow))
+    /// Whether a shape with bevels is seen and no sculpt over them. A plain view of it is `Viewer`'s, by its recipe: the engine takes seven
+    /// times as long with them.
+    fn has_bevels(&self, hidden: &HashSet<Name>) -> bool {
+        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
+        let mut seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
+        seen.any(|part| part.shape.drawn().recipes.iter().any(has))
     }
 
     /// The lights of a scene, and for one that has none the sun that everything stands in. Having one that is hidden is having one: whoever
@@ -337,13 +342,11 @@ impl Parts {
         if !lamps.is_empty() || lights(scene).next().is_some() {
             return lamps;
         }
-        vec![Lamp {
-            light: [2.2; 3],
-            kind: LampKind::Sun {
-                to: [0.4, -0.3, 0.85],
-                wide: 3.0,
-            },
-        }]
+        let kind = LampKind::Sun {
+            to: [0.4, -0.3, 0.85],
+            wide: 3.0,
+        };
+        vec![Lamp::new([2.2; 3], kind)]
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
@@ -394,6 +397,9 @@ fn lamp(light: &Light, frame: &Matrix) -> Lamp {
                 spread,
             },
         },
+        shadow: light.shadow,
+        seen: light.seen,
+        shares: light.shares,
     }
 }
 
@@ -439,6 +445,8 @@ const METERS: Rows = [
 /// Each form is there once, however often it is seen.
 #[derive(Default)]
 struct Gathered {
+    /// For a view that doesn't follow light: smooth surfaces are as near as their tiles.
+    laid: Option<Arc<Laid>>,
     forms: Vec<Arc<Form>>,
     things: Vec<Thing>,
     recipes: HashMap<*const Bodies, u32>,
@@ -452,7 +460,7 @@ struct Gathered {
 }
 
 /// Forms of a shape, each with where it stands in the shape's space.
-type Recipes = Vec<(Arc<Form>, Vec<Rows>)>;
+pub(crate) type Recipes = Vec<(Arc<Form>, Vec<Rows>)>;
 
 /// A shape, and what it is once moved. Else it stays as it was, and whether that is because it is too thin.
 type MovedShape = (Arc<Shape>, Result<Arc<Recipes>, bool>);
@@ -472,6 +480,8 @@ struct Geometries {
     moved: Vec<Known>,
     /// Shapes that were moved: by where the shape lies, and how each of its parts moves.
     shapes: HashMap<(usize, Vec<Option<Known>>), MovedShape>,
+    /// Shapes with tiles over their smooth surfaces, by where the shape lies. None: it has no such surface.
+    laid: HashMap<usize, (Arc<Shape>, Option<Arc<Recipes>>)>,
 }
 
 /// What a geometry is made of: its object's material, if that names one, or else what its faces say.
@@ -611,6 +621,23 @@ impl Gathered {
         }
         self.geometries.shapes.insert(key, held);
         Ok(recipes.ok())
+    }
+
+    /// What is drawn of a shape with the tiles of its smooth surfaces. None: it has none, or the view follows light. Fails with [`NotLaid`].
+    fn laid_shape(&mut self, shape: &Arc<Shape>) -> Result<Option<Arc<Recipes>>> {
+        let Some(laid) = &self.laid else { return Ok(None) };
+        let key = Arc::as_ptr(shape).addr();
+        let known = self.geometries.laid.get(&key).or_else(|| self.old.laid.get(&key));
+        let held = match known {
+            Some(held) => held.clone(),
+            None => {
+                let recipes = laid.shape(shape)?.map(|made| Arc::new(Form::all_of(&made)));
+                (shape.clone(), recipes)
+            }
+        };
+        let recipes = held.1.clone();
+        self.geometries.laid.insert(key, held);
+        Ok(recipes)
     }
 
     /// What the faces of it say they are made of, each once.

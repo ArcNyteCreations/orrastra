@@ -41,7 +41,7 @@ void ask(uint i : SV_DispatchThreadID)
     spot.pick = q.pick;
     spot.material = q.material;
     Surface m = surface_at<false>(&s.shapes, s.materials, spot);
-    Light light = gives(m, spot, q.to);
+    Light light = gives(m, spot, q.to, 1.0);
     Way way = goes_on(m, spot, q.u, q.which);
     spot.seen = false;
     asks.answers[i] = { light.light, light.chance, way.to, way.chance, way.share, uint(way.straight), lets_through(&s.shapes, s.materials, spot), glows(m, spot) };

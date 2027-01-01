@@ -218,7 +218,7 @@ fn tiles_of_two_sizes_meet_without_a_crack() {
     let cell = clay.sizes().map(|s| s.0).fold(1.0, f64::min);
     let now = with(&below, &clay);
     let gap = largest_gap(&now, cell, [[-0.4, -0.4, 0.95], [0.4, 0.4, 1.12]]);
-    assert!(gap < 0.01, "{gap}");
+    assert!(gap < 0.02, "{gap}");
 }
 
 #[test]

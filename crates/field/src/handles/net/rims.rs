@@ -2,7 +2,7 @@
 //! What a flat face is bounded by: the lines around it and around each hole in it, for what is made out of the face.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::{Lies, NetPiece, Run, lies};
 use crate::gauge::{Face, Gone};
@@ -21,6 +21,8 @@ const MOST: usize = 20_000;
 const MISSED: f64 = 1000.0;
 /// A round line is drawn with so little turn from piece to piece that no edge shows between what stands on them.
 const TURN: f64 = 0.9 * LEVEL;
+/// One that lies on a circle with so much: who makes something of it knows the circle from a few places.
+pub const ARC: f64 = 0.03;
 
 /// A flat face with all that lies flush with it and touches it, as its solids have it without their bevels.
 #[derive(Clone, Debug)]
@@ -29,7 +31,15 @@ pub struct Rims {
     pub at: Spot,
     /// First each line around it, and behind that the holes in there.
     pub all: Vec<Rim>,
+    /// How far its lines went the last time that they crossed, and how far they didn't. A drag asks the same again and again.
+    pub(crate) stops: Arc<Mutex<[f64; 2]>>,
+    /// The last ways its lines were moved, and what came of it.
+    pub(crate) moves: Arc<Mutex<Vec<Move>>>,
+    pub(crate) told: Arc<Mutex<HashMap<[u64; 3], Option<f64>>>>,
 }
+
+/// How far each side went, and the lines then with the share of the way.
+type Move = (Vec<Vec<f64>>, (Arc<Vec<Option<Rim>>>, f64));
 
 /// One closed line, with its inside on the left. Also of a hole: the inside is the hole then.
 #[derive(Clone, Debug)]
@@ -116,10 +126,7 @@ impl Twin {
             axes,
         };
         let pieces = self.around(&mut find, &first, &at);
-        Ok(chained(pieces, 1e-5 * self.real.long()).map(|loops| Rims {
-            all: self.ordered(&find, loops),
-            at,
-        }))
+        Ok(chained(pieces, 1e-5 * self.real.long()).map(|loops| Rims::new(at, self.ordered(&find, loops))))
     }
 
     /// Every piece of an edge that ends this side, or one that goes on in its plane.
@@ -323,11 +330,15 @@ fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool) -> Option<Piece> {
     let mut line: Vec<P2> = match is_straight(&run.line) {
         true => vec![flat(run.line[0]), flat(run.line[run.line.len() - 1])],
         false => {
-            let mut all = vec![run.line[0]];
-            for w in run.line.windows(2) {
-                finer(find, two, [w[0], w[1]], 8, &mut all);
-            }
-            all.into_iter().map(flat).collect()
+            let with = |turn: f64| -> Vec<P3> {
+                let mut all = vec![run.line[0]];
+                for w in run.line.windows(2) {
+                    finer(find, two, [w[0], w[1]], turn, 8, &mut all);
+                }
+                all
+            };
+            let all = Some(with(ARC)).filter(|all| !run.closed && center_of(all, 0.0).is_some());
+            all.unwrap_or_else(|| with(TURN)).into_iter().map(flat).collect()
         }
     };
     if !is_left {
@@ -348,16 +359,16 @@ fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool) -> Option<Piece> {
     })
 }
 
-/// Puts more places on a round line, until it turns only a little from one to the next.
-fn finer(find: &Finder, two: [&Side; 2], [a, b]: [P3; 2], deep: u32, all: &mut Vec<P3>) {
+/// Puts more places on a round line, until it turns only so much from one to the next.
+fn finer(find: &Finder, two: [&Side; 2], [a, b]: [P3; 2], turn: f64, deep: u32, all: &mut Vec<P3>) {
     let half = scale(add(a, b), 0.5);
     let far = long(sub(b, a));
     let middle = find.meet(&two, half, 0.5 * far).filter(|_| deep > 0);
     match middle {
         // the turn from the first half to the second is four times that
-        Some(m) if 4.0 * long(sub(m, half)) > TURN * 0.5 * far => {
-            finer(find, two, [a, m], deep - 1, all);
-            finer(find, two, [m, b], deep - 1, all);
+        Some(m) if 4.0 * long(sub(m, half)) > turn * 0.5 * far => {
+            finer(find, two, [a, m], turn, deep - 1, all);
+            finer(find, two, [m, b], turn, deep - 1, all);
         }
         _ => all.push(b),
     }
@@ -493,6 +504,8 @@ fn crossing([a, b]: [P2; 2], [c, d]: [P2; 2]) -> Option<P2> {
 
 /// Takes the corners off. Where all outside corners are equally round, and no inside one is, that is said and stays exact.
 fn with_corners(rim: Rim, bends: &[Corner]) -> Rim {
+    // more than between two bits of a round line
+    const EDGE: f64 = 1.1 * ARC;
     let n = rim.points.len();
     let ways = |i: usize| {
         let to = |a: usize, b: usize| {
@@ -506,8 +519,8 @@ fn with_corners(rim: Rim, bends: &[Corner]) -> Rim {
         let ((a, _), (b, _)) = ways(i);
         libm::atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
     };
-    let outside: Vec<usize> = (0..n).filter(|i| turn(*i) > TURN).collect();
-    let others = (0..n).any(|i| bends[i].is_some() && turn(i) <= TURN);
+    let outside: Vec<usize> = (0..n).filter(|i| turn(*i) > EDGE).collect();
+    let others = (0..n).any(|i| bends[i].is_some() && turn(i) <= EDGE);
     if let Some(Bend { size, flat: false }) = outside.first().and_then(|i| bends[*i])
         && !others
         && outside
@@ -518,7 +531,7 @@ fn with_corners(rim: Rim, bends: &[Corner]) -> Rim {
     }
     let (mut points, mut sides) = (vec![], vec![]);
     for i in 0..n {
-        let Some(bend) = bends[i].filter(|_| turn(i).abs() > TURN) else {
+        let Some(bend) = bends[i].filter(|_| turn(i).abs() > EDGE) else {
             points.push(rim.points[i]);
             sides.push(rim.sides[i].clone());
             continue;

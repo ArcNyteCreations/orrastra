@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use orrastra_core::{Camera, Editor, Job, SHAPE, command, hidden_as_written, read_hidden};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
@@ -18,6 +19,7 @@ use crate::Inside;
 use crate::many_marks::{BEHIND, ManyMarks, PIECE, PIECES, seen_and_behind};
 use crate::overlays::{HOVER, line_on_screen, on_screen};
 use crate::picking::Spot;
+use crate::pulling::is_face;
 use crate::side::shown_unit;
 use crate::view::pointer;
 
@@ -27,6 +29,8 @@ const REACH: f64 = 8.0;
 const OBJECTS: usize = 4;
 /// So many picked parts are drawn one by one. Of more, all but the active one are drawn together.
 const MARKS: usize = 200;
+/// Marks that take longer than this stay as they are while the hand changes the shape: working them out at each move holds up the picture.
+const QUICK: Duration = Duration::from_millis(20);
 /// Between the stripes of a face, in points. More where it fills the view.
 const APART: f64 = 9.0;
 const STRIPED: f64 = 5000.0; // looks
@@ -45,6 +49,8 @@ pub(crate) struct Grip {
     pub anchor: Anchor,
     /// Which way its sides face, in the shape's space.
     pub outs: Vec<V3>,
+    /// Which of these belong to the solid that made it. It lies on the others.
+    pub own: Vec<bool>,
     /// It is picked, so it stays where it is: of an edge that was cut apart this half.
     is_picked: bool,
     /// Of a round wall, in meters.
@@ -129,6 +135,8 @@ pub(crate) struct Grab {
     /// What is lit or picked, ready to be drawn.
     marks: Vec<Mark>,
     coming: Vec<(Asked, Receiver<Mark>)>,
+    /// How long the last one took.
+    took: Duration,
     pub many: ManyMarks,
     /// From where the view looked in the last picture, and how big it was.
     seen: Option<(Camera, [f32; 2])>,
@@ -155,6 +163,8 @@ struct Mark {
     behind: Vec<Vec<V3>>,
     /// Out of it, and one that lies in it.
     ways: Option<[V3; 2]>,
+    /// How long that was.
+    took: Duration,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -172,6 +182,7 @@ impl Asked {
 
     /// Works out how it is drawn. `eye` is where it is seen from now.
     fn work_out(self, twins: &Arc<Twins>, eye: Eye, job: &Arc<Job>) -> anyhow::Result<Mark> {
+        let began = Instant::now();
         let grip = self.found.grip.clone();
         let anchor = &grip.as_ref().expect("only parts are asked for").anchor;
         let reached = twins.with(&self.shape, |twin| twin.stands(&anchor.handle, anchor.on, anchor.rest));
@@ -183,6 +194,7 @@ impl Asked {
             lines,
             behind: vec![],
             ways: None,
+            took: began.elapsed(),
         };
         let reached = match reached {
             Standing::Here(reached) => *reached,
@@ -385,6 +397,7 @@ pub(crate) fn found_of(part: &Part, one: Reached) -> Found {
 fn grip_of(object: &Name, one: Reached) -> Grip {
     Grip {
         outs: one.out.clone(),
+        own: one.own(),
         radius: one.radius,
         flat: one.flat,
         is_picked: false,
@@ -706,6 +719,7 @@ impl Inside {
             Ok(mark) => {
                 // in place of what it was before
                 self.grab.marks.retain(|m| !m.of.found.same(&mark.of.found));
+                self.grab.took = mark.took;
                 self.grab.marks.push(mark);
                 false
             }
@@ -718,6 +732,7 @@ impl Inside {
             grip: Some(Arc::new(Grip {
                 anchor: anchor.clone(),
                 outs: vec![],
+                own: vec![],
                 is_picked: true,
                 radius: None,
                 flat: false,
@@ -747,6 +762,7 @@ impl Inside {
         } else if i == self.look.at {
             self.grab.many = ManyMarks::default();
         }
+        let works = self.hand_works(ui);
         for (found, color, wide) in wanted.iter().rev() {
             let Some(part) = part_of(parts, &found.object) else {
                 continue;
@@ -762,7 +778,8 @@ impl Inside {
             };
             let known = self.grab.marks.iter().any(|m| m.of.same(&asked));
             let on_its_way = self.grab.coming.iter().any(|(a, _)| a.found.same(found));
-            let waits = turns && differs && self.grab.marks.iter().any(|m| m.of.found.same(found));
+            let stays = turns && differs && self.grab.marks.iter().any(|m| m.of.found.same(found));
+            let waits = stays || works && self.grab.took > QUICK;
             if waits && !known {
                 ui.again(0.05);
             }
@@ -783,8 +800,14 @@ impl Inside {
         let Some(grip) = &found.grip else {
             return label.to_string();
         };
+        // a plane is called a wall too, as it goes round to no other side
+        let is_flat = |by: &Name| {
+            let step = scene.nodes().get(by);
+            grip.flat && is_face(&grip.anchor) || step.is_some_and(|n| &*n.kind == "move_faces")
+        };
         let sides = grip.anchor.handle.of.iter().map(|face| {
             let side = match face.side.as_str() {
+                "wall" if is_flat(&face.by) => "side".to_owned(),
                 "wall" => "round side".to_owned(),
                 axis if axis.starts_with(['+', '-']) => format!("{} side", axis.to_uppercase()),
                 point if point.starts_with('p') => "corner".into(),

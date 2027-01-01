@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which lamp a path asks: down a tree of all of them (src/lights/tree.rs makes it), at each fork by how much light either side can bring to the
 // place. This sets chances and nothing else. A side is left out only where none of its light can get to; all others keep a share.
+// `Search` goes through the same tree for the lamps that a ray runs into.
 module lamp_tree;
 import cost;
 import paths;
@@ -101,4 +102,47 @@ public float chance_of(Branch* tree, float3 at, float3 up, uint trail)
         next = tree[two + second].next;
     }
     return chance;
+}
+
+// Whether a ray comes through the box of a branch before `far`. A hair too large, since a flat lamp has a box without any depth.
+bool through(Branch* b, float3 at, float3 to, float far)
+{
+    float3 hair = 1.0e-5 * (abs(at) + max(abs(b.low), abs(b.high))) + 1.0e-6;
+    float3 a = (b.low - hair - at) * to, z = (b.high + hair - at) * to, first = min(a, z), last = max(a, z);
+    return max(max(first.x, first.y), max(first.z, 0.0)) <= min(min(last.x, last.y), min(last.z, far));
+}
+
+// All lamps but suns that a ray may run into, one after the other.
+public struct Search
+{
+    uint kept[DEEPEST + 1];
+    uint many;
+
+    // False: there are no more.
+    [mutating] public bool next(Branch* tree, float3 at, float3 way, float far, out uint lamp)
+    {
+        float3 to = 1.0 / select(abs(way) > 1.0e-20, way, 1.0e-20);
+        lamp = 0;
+        bool found = false;
+        // (`kept` is read once more than it should be, as above: then its first is still a branch that exists.)
+        while (many > 0 && !found)
+        {
+            worked++;
+            many -= many > 0 ? 1 : 0;
+            uint now = kept[many];
+            if ((now & SUNS) != 0) continue;
+            if ((now & LAMP) != 0) { lamp = now & WHICH; found = true; continue; }
+            for (uint k = 0; k < 2; k++)
+                if (many <= DEEPEST && through(tree + now + k, at, to, far)) kept[many++] = tree[now + k].next;
+        }
+        return found;
+    }
+};
+
+public Search search_in(Branch* tree)
+{
+    Search s;
+    s.kept[0] = tree[0].next;
+    s.many = 1;
+    return s;
 }

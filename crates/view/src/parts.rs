@@ -625,9 +625,17 @@ impl Parts {
     }
 
     /// The same, with what the picture engine needs for plain views that leave these out. For jobs only, see [`Parts::subject`].
-    pub fn plainly(mut self, scene: &Scene, views: &[Arc<HashSet<Name>>], bench: &Bench) -> Result<Parts> {
+    pub fn plainly(
+        mut self,
+        scene: &Scene,
+        views: &[Arc<HashSet<Name>>],
+        surfaces: &Surfaces,
+        bench: &Bench,
+    ) -> Result<Parts> {
         let views: Vec<_> = views.iter().map(|hidden| (hidden.clone(), false)).collect();
-        let next = self.plain.next(&self, scene, &Results::default(), &views, bench)?;
+        let next = self
+            .plain
+            .next(&self, scene, &Results::default(), &views, surfaces, bench)?;
         if !views.is_empty() {
             let was = self.by_rays;
             self.by_rays = next.by_rays.is_all() && views.iter().all(|view| next.get(view).is_some());

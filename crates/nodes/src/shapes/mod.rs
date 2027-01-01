@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Nodes that make shapes. Most only add their step and work nothing out.
 
+mod arcs;
 mod between;
 mod curves;
 mod cut;
@@ -15,6 +16,7 @@ mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
+pub(crate) mod pattern;
 pub(crate) mod sculpt;
 mod text;
 pub(crate) mod to_mesh;
@@ -81,14 +83,21 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 2,
+        version: 3,
         ..quick("extrude_faces", extrude::extrude)
     },
-    quick("move_faces", move_faces::moved),
+    NodeCode {
+        version: 3,
+        ..quick("move_faces", move_faces::moved)
+    },
+    NodeCode {
+        version: 1,
+        ..quick("pattern", pattern::pattern)
+    },
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),

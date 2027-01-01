@@ -243,6 +243,7 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         "app.pack_scene(path='b.orrastra')",
         "app.collect_files()",
         "app.bring_in(path='a.orrastra')",
+        "app.import_scene(path='a.glb')",
         "app.find_files(folder='/')",
         "app.install_addon(path='x')",
         "app.quit()",
@@ -306,6 +307,7 @@ fn an_ai_gets_at_nothing_but_the_scene() {
     for (path, yes, code) in [
         (&*secret, false, read(&secret)),
         ("../secret.obj", false, read("../secret.obj")),
+        (&*secret, false, format!("app.add_model(path='{secret}')")),
         ("//evil/share/x.obj", false, read("//evil/share/x.obj")),
         (&*secret, false, key(&secret)), // that it only reads at another frame
         // what comes in whole, also in a node made of nodes, and where the way from the scene is another one

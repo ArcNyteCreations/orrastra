@@ -36,6 +36,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/store` | Data in blocks, in memory or on disk |
 | `crates/geometry` | Points, faces and curves as columns, and formulas over them |
 | `crates/levels` | Geometry in levels of detail, for the view |
+| `crates/exchange` | Model files of other programs, read piece by piece. Knows no scene and no nodes |
 | `crates/nodes` | What each type of node does, and the engine that works out what is wanted. A new type: `NodeCode` here, its answers in `tests` |
 | `crates/core` | The one list of tools, undo, Python, what the panels read. Knows no toolkit and no graphics card |
 | `crates/tools` | The frame around every tool: a tool is data around a command (`TOOLS`). Knows no window |
@@ -52,7 +53,6 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `assets` | Fonts and icons, with their licences |
 | `crates/slang` | For build scripts: turns `.slang` files into programs for the card |
 | `crates/field` | Shapes as a recipe of solids and cuts, worked out in Rust and on the card. Knows no window |
-| `crates/cutting` | The cutting test of stage 1, a program of its own. Goes when the real cutter comes |
 | `docs/DESIGN.md` | How the parts fit together |
 | `docs/ADDONS.md` | For people who write scripts and add-ons |
 | `docs/WORDS.md` | What the names in the code mean, and the rules for a new name |

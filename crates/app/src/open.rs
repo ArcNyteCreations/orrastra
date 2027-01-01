@@ -17,7 +17,7 @@ use winit::window::{CursorIcon, Window, WindowAttributes};
 
 use crate::hands::Hands;
 use crate::outside::Clipboard;
-use crate::play::Player;
+use crate::play::{Player, With};
 use crate::screen::Eyedropper;
 use crate::{What, lost, outside, registry, screen};
 
@@ -270,7 +270,7 @@ impl Open {
         let main = self.number == 0;
         if main {
             if std::mem::take(&mut all.inside.look().trial) {
-                all.player = Some(Player::new(None));
+                all.player = Some(Player::new(With::Hall));
             }
             if let Some(player) = all.player.as_mut().filter(|_| all.clocks.started()) {
                 if let Some(ended) = player.play(&mut all.inside, &mut self.hands, &mut all.clocks) {
@@ -374,6 +374,7 @@ impl Open {
             self.hands.rescale(std::mem::replace(&mut self.scale, scale) / scale);
             self.moved(all);
         }
+        let mut again = false;
         loop {
             let mut input = self.hands.input([size.width, size.height], scale, time);
             input.under = self.eyedropper.as_ref().and_then(Eyedropper::look);
@@ -393,7 +394,9 @@ impl Open {
                     clipboard.paste_objects();
                 }
             }
-            if !self.hands.more() {
+            // once more when a tool moved a shape only while the picture was made: it would be seen a refresh of the screen later
+            again = !again && all.inside.hand_is_ahead();
+            if !self.hands.more() && !again {
                 return (picture, tree);
             }
         }

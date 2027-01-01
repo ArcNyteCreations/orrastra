@@ -49,13 +49,13 @@ fn middle(pixel: [u32; 2]) -> [f64; 2] {
     std::array::from_fn(|k| f64::from(pixel[k]) + 0.5)
 }
 
-const DAY: Lamp = Lamp {
-    light: [3.0; 3],
-    kind: LampKind::Sun {
+const DAY: Lamp = Lamp::new(
+    [3.0; 3],
+    LampKind::Sun {
         to: [0.5, -0.4, 0.8],
         wide: 0.5,
     },
-};
+);
 
 /// A block with a hole that is a little wider: four posts are left, with upright edges of nearly no thickness.
 fn knife_edges() -> (Subject, View) {
@@ -280,6 +280,40 @@ fn a_part_keeps_all_its_cuts_while_one_is_dragged() {
             "the plate is there"
         );
     }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Each work that a card is handed alone costs time of its own, on one that saves power more than a plain box does. With 52 of them for a
+/// picture, a dragged box had 40 pictures a second on an RTX 4090, and 60 with 5.
+#[test]
+fn a_dragged_box_is_few_works() {
+    let card = Arc::new(Card::open(None).unwrap());
+    // a card that is quick enough for all rows of a picture in one work
+    let limits = Limits {
+        work: 1e6,
+        ..Limits::default()
+    };
+    let mut tracer = Tracer::new(&card, limits).unwrap();
+    let (view, size) = (look([3.0, -4.0, 2.0], [0.0; 3], 0.5), [320, 1200]);
+    let mut pane = Pane::new(&card, size).unwrap();
+    let into = Image::new(&card, size, Format::Color).unwrap();
+    let (mut before, mut few) = (0, u64::MAX);
+    for step in 0..12 {
+        let solid = trials::block([0.5 + 0.01 * f64::from(step), 0.5, 0.5]);
+        let subject = trials::subject(&[solid], &[(0, upright([0.0; 3], 1.0))], DAY);
+        let subject = Arc::new(subject);
+        let looks = Looks {
+            marked: Some(subject.clone()),
+            ..Looks::default()
+        };
+        let plainly = Plainly { subject, view, looks };
+        tracer.plain(&mut pane, &plainly, None, &into).unwrap();
+        let sent = card.works().unwrap()[0];
+        // the first ones learn how quick it is
+        few = few.min(sent - before);
+        before = sent;
+    }
+    assert!(few <= 8, "{few} works for a picture");
     assert_eq!(card.mistakes(), 0);
 }
 

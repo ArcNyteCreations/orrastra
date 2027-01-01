@@ -169,6 +169,8 @@ pub(crate) struct Rule {
     pub grain: Option<Grain>,
     pub grain_size: f64,
     pub cavity: f64,
+    /// It doesn't matter to it which way the surface faces.
+    pub all_around: bool,
     pub connected: bool,
     /// How fine its cells are.
     pub fine: i32,
@@ -317,6 +319,7 @@ impl Rule {
             grain: of("grain").text().and_then(Grain::read),
             grain_size: number("grain_size"),
             cavity: number("cavity"),
+            all_around: !brush.is("front_only"),
             connected: of("connected") == Value::Bool(true),
             fine: (fine as i32).clamp(FINES[0], FINES[1]),
         })
@@ -382,6 +385,8 @@ pub(crate) struct Press {
     pub slope: Turn,
     /// The way from the last dab to this one, in the shape's space.
     pub step: V3,
+    /// The same way in the brush's own space.
+    pub here: V3,
     pub plane: Plane,
     /// The box it stays in.
     pub reach: [V3; 2],
@@ -421,6 +426,7 @@ impl Press {
             through: through.is_some(),
             slope: flipped(&back),
             back,
+            here: way(&dab.frame, step),
             step,
             reach,
             dab,
@@ -451,7 +457,7 @@ impl Press {
     /// would leave waves as long as it is.
     pub fn passes(&self, p: V3) -> f64 {
         let dab = &self.dab;
-        let step = way(&dab.frame, self.step);
+        let step = self.here;
         let far = dot(step, step);
         if far == 0.0 || far > (0.5 * dab.radius).powi(2) {
             return dab.reaches(p);
@@ -475,14 +481,9 @@ impl Press {
         lengths(&self.back).into_iter().fold(f64::INFINITY, f64::min)
     }
 
-    /// The same way in the brush's own space.
-    pub fn step_here(&self) -> V3 {
-        way(&self.dab.frame, self.step)
-    }
-
     /// How far a place is from the solid of *Boolean* on its way here from the last dab, in the shape's space.
     pub fn solid(&self, solid: Solid, p: V3) -> f64 {
-        let step = self.step_here();
+        let step = self.here;
         let here = way(&self.dab.frame, minus(p, self.dab.at));
         let far = dot(step, step);
         let before = if !solid.slides() || far == 0.0 || far > self.dab.radius.powi(2) {

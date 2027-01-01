@@ -101,6 +101,8 @@ pub struct Clocks {
     waiting: VecDeque<(u64, Instant)>,
     last: Option<Instant>,
     worst: Speeds,
+    /// From the hand to the picture, for each since the last look.
+    lags: Vec<Duration>,
 }
 
 impl Clocks {
@@ -118,6 +120,7 @@ impl Clocks {
             waiting: VecDeque::new(),
             last: None,
             worst: Speeds::default(),
+            lags: vec![],
         }
     }
 
@@ -170,6 +173,9 @@ impl Clocks {
             (worst.gap, worst.lag) = (worst.gap.max(gap), worst.lag.max(lag));
         }
         drop(logged);
+        if asked.hand.is_some() {
+            self.lags.push(lag);
+        }
         if self.last.is_none() {
             // The window has only now appeared: nobody waited for an answer in it before.
             self.waiting.clear();
@@ -186,8 +192,17 @@ impl Clocks {
         self.last.is_some()
     }
 
+    /// How long the pictures that a hand waited for took since [`Clocks::take`]: the middle one, and 99 of 100.
+    pub fn waits(&self) -> [Duration; 2] {
+        let mut all = self.lags.clone();
+        all.sort_unstable();
+        let at = |share: f64| all.get((share * all.len().saturating_sub(1) as f64) as usize);
+        [0.5, 0.99].map(|share| at(share).copied().unwrap_or_default())
+    }
+
     /// The worst since the last call.
     pub fn take(&mut self) -> Speeds {
+        self.lags.clear();
         Speeds {
             stop: self.pulse.longest(),
             ..std::mem::take(&mut self.worst)

@@ -442,14 +442,11 @@ impl Written {
             .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 
-    /// Whether each ray takes long in it: it has parts of a smooth surface, a curve of hundreds of parts, or bevels. Bevels with a sculpt
-    /// over them don't count: only the picture engine shows a stroke at once and as it is.
+    /// Whether each ray takes long in it, as in bevels. Those with a sculpt over them don't count: only the picture engine shows a stroke at
+    /// once and as it is.
     pub fn is_slow(&self) -> bool {
-        let has = |is: &dyn Fn(u32) -> bool| self.steps.iter().any(|step| is(step[0][3].to_bits()));
-        let has_kind = |kind: Kind| has(&|bits| bits & 0xff == kind as u32);
-        has_kind(Kind::Sheets)
-            || has(&|bits| bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
-            || has_kind(Kind::Bevel) && !has_kind(Kind::Tiles)
+        let has = |kind: Kind| self.steps.iter().any(|step| step[0][3].to_bits() & 0xff == kind as u32);
+        has(Kind::Bevel) && !has(Kind::Tiles)
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
@@ -819,18 +816,38 @@ impl Writer<'_> {
         let made = tiles.on_card(f.by, None);
         let own = put(made.rows);
         let ends = tiles.ends.as_ref().filter(|ends| !ends.is_empty());
-        let end = ends.map_or(-1.0, |ends| put(ends.on_card(f.by, Some(made.low)).rows));
+        // the large cells of these are as large as a tile, and counted from the same place
+        let beside = match within {
+            Within::Laid => made.low.map(|x| x / Tiles::CELLS as i64),
+            _ => made.low,
+        };
+        let end = ends.map_or(-1.0, |ends| put(ends.on_card(f.by, Some(beside)).rows));
         ensure!(self.data.len() < MOST_DATA, "its tiles are too many");
         let steepest = |tiles: &Tiles| tiles.whole().map_or(0.0, |all| all.steep);
         // what is stretched most has axes of length 1, so nothing is farther there than here
         let most = tiles.stretch.into_iter().fold(0.0, f64::max);
         let cell = tiles.cell / most;
-        let steep = ends.map_or(0.0, |ends| steepest(ends)).max(steepest(tiles)) * tiles.times.abs() / cell;
+        // large cells say for themselves how steep they are
+        let of_ends = ends
+            .filter(|_| within != Within::Laid)
+            .map_or(0.0, |ends| steepest(ends));
+        let steep = of_ends.max(steepest(tiles)) * tiles.times.abs() / cell;
         let at = f.turned(
             std::array::from_fn(|k| made.low[k] as f64 * tiles.cell / tiles.stretch[k]),
             std::array::from_fn(|k| std::array::from_fn(|i| if i == k { tiles.stretch[k] / most } else { 0.0 })),
         );
-        let numbers = [own, 1.0 / (cell * f.by), steep, f64::from(within as u8), end];
+        // how far these reach, all of it filled
+        let all = ends.and_then(|ends| ends.reach()).unwrap_or([0; 3]).map(|x| x as f64);
+        let numbers = [
+            own,
+            1.0 / (cell * f.by),
+            steep,
+            f64::from(within as u8),
+            end,
+            all[0],
+            all[1],
+            all[2],
+        ];
         self.push(step(Kind::Tiles as u32, &at, &numbers, 0.0, deep), 4)
     }
 

@@ -3,11 +3,12 @@
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind};
+use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind, Tile};
 use orrastra_scene::{Turn, lengths, sized};
 use orrastra_strokes::Dab;
+use rustc_hash::FxHashMap;
 
 use crate::clay::{P3, Slot, cell};
 use crate::distances::{Distances, Measured, at};
@@ -22,6 +23,8 @@ pub struct Below {
     gauge: Gauge,
     /// Of a shape whose own numbers aren't good enough.
     distances: Option<Distances>,
+    /// Whether it has an edge in a tile.
+    edges: Mutex<HashMap<Slot, bool>>,
 }
 
 /// An object whose axes differ less than this, as a part of the longest, was scaled evenly.
@@ -57,6 +60,7 @@ impl Below {
             stretch,
             gauge,
             distances,
+            edges: Mutex::default(),
         }
     }
 
@@ -69,9 +73,21 @@ impl Below {
         Look {
             probe: self.probe(),
             distances: self.distances.as_ref(),
-            known: HashMap::new(),
+            known: FxHashMap::default(),
             last: None,
+            tile: None,
         }
+    }
+
+    /// Whether the shape bends so much somewhere in this tile that it doesn't lie on straight lines between the corners.
+    pub(crate) fn has_edge(&self, slot: Slot) -> bool {
+        let all = || self.edges.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = all().get(&slot) {
+            return *known;
+        }
+        let is = has_edge(&mut self.probe(), slot);
+        all().insert(slot, is);
+        is
     }
 
     /// What a value here is multiplied with to be one of the shape's.
@@ -108,8 +124,10 @@ impl Deref for Below {
 pub(crate) struct Look<'a> {
     probe: Probe<'a>,
     distances: Option<&'a Distances>,
-    known: HashMap<Slot, Measured>,
+    known: FxHashMap<Slot, Measured>,
     last: Option<(Slot, Measured)>,
+    /// What strokes before this one left there, where it was asked last.
+    pub(crate) tile: Option<(Slot, Arc<Tile>)>,
 }
 
 impl<'a> Deref for Look<'a> {
@@ -155,4 +173,29 @@ impl Look<'_> {
             None => self.probe.value(p),
         }
     }
+}
+
+fn has_edge(probe: &mut Probe, slot: Slot) -> bool {
+    /// Of a cell, from one corner to the one after the next.
+    const BENDS: f64 = 0.15;
+    /// An edge goes on beside the surface, so every other corner near that sees it.
+    const NEAR: f64 = 2.0;
+    let (low, cell) = (slot.low(), slot.cell());
+    if probe.value(slot.middle()).abs() > slot.size() {
+        return false;
+    }
+    let mut at = |on: P3| probe.value(std::array::from_fn(|k| low[k] + on[k] * cell));
+    (0..4_usize.pow(3)).any(|i| {
+        let on = [i / 16, i / 4 % 4, i % 4].map(|x| 0.5 + 2.0 * x as f64);
+        let v = at(on);
+        v.abs() < NEAR * cell
+            && (0..3).any(|k| {
+                let mut beside = |by: f64| {
+                    let mut on = on;
+                    on[k] += by;
+                    at(on)
+                };
+                (beside(-1.0) + beside(1.0) - 2.0 * v).abs() > BENDS * cell
+            })
+    })
 }

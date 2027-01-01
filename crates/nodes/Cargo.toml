@@ -14,6 +14,7 @@ harfrust = "0.16" # fonts
 i_triangle = "0.54" # flat areas
 image = { version = "0.25", default-features = false, features = ["bmp", "exr", "jpeg", "png", "tga", "tiff", "webp"] }
 libm = "0.2" # the same digits on every system
+orrastra-exchange = { path = "../exchange" }
 orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }

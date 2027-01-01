@@ -14,6 +14,9 @@ use crate::clay::{P3, Slot};
 const AROUND: usize = 4;
 /// The corners looked at along an axis.
 const WIDE: usize = Tiles::SIDE + 2 * AROUND;
+/// So many corners along an axis are asked about at once.
+const GROUP: usize = 4;
+const GROUPS: usize = WIDE / GROUP;
 const STEPS: [usize; 3] = [WIDE * WIDE, WIDE, 1];
 /// Numbers that grow less or more than this from one cell to the next, as a part of its size, aren't distances.
 const STEADY: [f64; 2] = [0.9, 1.1];
@@ -57,7 +60,7 @@ fn measured(probe: &mut Probe, slot: Slot) -> Measured {
     let cell = slot.cell();
     let most = AROUND as f64 * cell;
     // nothing near it
-    if probe.value(slot.middle()).abs() > 2.0 * (slot.size() + most) {
+    if probe.value(slot.middle()).abs() > 1.3 * (0.87 * slot.size() + most) {
         return None;
     }
     let low = slot.low();
@@ -66,10 +69,17 @@ fn measured(probe: &mut Probe, slot: Slot) -> Measured {
         let on = on(i);
         std::array::from_fn(|k| low[k] + (on[k] as f64 - AROUND as f64) * cell)
     };
+    // most places are far from the surface, and one question for some at once says so
+    let far = far(probe, low, cell);
+    let of = |i: usize| on(i).map(|x| x / GROUP).into_iter().fold(0, |all, x| all * GROUPS + x);
     // the tile and a corner around it say whether there is anything to do
     let near = |i: usize| on(i).iter().all(|x| (AROUND - 1..WIDE + 1 - AROUND).contains(x));
     let mut values: Vec<f64> = (0..WIDE.pow(3))
-        .map(|i| if near(i) { probe.value(place(i)) } else { 0.0 })
+        .map(|i| match far[of(i)] {
+            by if by.abs() > most => by,
+            _ if near(i) => probe.value(place(i)),
+            by => by,
+        })
         .collect();
     // how much the numbers grow away from the surface, by the nearer one on each axis
     let is_steady = |i: usize| {
@@ -84,8 +94,11 @@ fn measured(probe: &mut Probe, slot: Slot) -> Measured {
     if (0..values.len()).filter(own).all(is_steady) {
         return None;
     }
-    for i in (0..values.len()).filter(|i| !near(*i)) {
-        values[i] = probe.value(place(i));
+    for i in 0..values.len() {
+        let by = far[of(i)];
+        if own(&i) && by.abs() > most || !near(i) && by == 0.0 {
+            values[i] = probe.value(place(i));
+        }
     }
     let mut found: Vec<(P3, P3)> = vec![];
     for i in 0..values.len() {
@@ -116,6 +129,18 @@ fn measured(probe: &mut Probe, slot: Slot) -> Measured {
         (sign * nearer(probe, p, *q, *out, cell)) as f32
     };
     Some((0..MANY).map(one).collect())
+}
+
+/// For each group of corners, what none of them is nearer to the surface than: 0 where it may go through there or on the way to the next.
+fn far(probe: &mut Probe, low: P3, cell: f64) -> Vec<f64> {
+    let reach = 3f64.sqrt() * (0.5 * GROUP as f64 + 0.5) * cell;
+    let one = |i: usize| {
+        let on = [i / GROUPS.pow(2), i / GROUPS % GROUPS, i % GROUPS];
+        let middle = on.map(|x| (x * GROUP) as f64 + 0.5 * (GROUP - 1) as f64 - AROUND as f64);
+        let [least, most] = probe.look(std::array::from_fn(|k| low[k] + middle[k] * cell), reach);
+        if least > 0.0 { least } else { most.min(0.0) }
+    };
+    (0..GROUPS.pow(3)).map(one).collect()
 }
 
 /// Where the surface goes through between two places, and which way it faces there.
