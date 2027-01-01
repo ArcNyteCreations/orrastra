@@ -104,7 +104,7 @@ void show(uint2 at : SV_DispatchThreadID)
     pictures[e.picture][at] = float4(min(light / float(many), 65000.0), 1.0); // more does not fit its halves
 }
 
-struct Sees { Engine* engine; Grainy* into; };
+struct Sees { Engine* engine; float3* learned; Grainy* into; uint looks; };
 [[vk::push_constant]] Sees sees;
 
 // What is to be known of every pixel before its grain is taken out. Of pictures that are finished.
@@ -125,9 +125,7 @@ void see(uint3 group : SV_GroupID, uint at : SV_GroupIndex)
     uint many = p.samples[i];
     light /= float(max(many, 1));
     other /= float(max(many / 2, 1));
-    Given given = p.given[i];
-    // what is white both ways gives back no more than all
-    uint3 color = min((uint3(given.color) >> uint3(0, 8, 16) & 255) + (uint3(given.shine) >> uint3(0, 8, 16) & 255), 255);
     float off = many < 2 ? UNKNOWN : dot(other - light, float3(0.212671, 0.715160, 0.072169));
-    sees.into[i] = { light, off, given.thing == NONE ? NO_WAY : given.facing, color.x | (color.y << 8) | (color.z << 16) };
+    float3 up = sees.learned[2 * i] / sees.looks, color = sees.learned[2 * i + 1] / sees.looks;
+    sees.into[i] = { light, off, { pack_half(up.xy), pack_half(float2(up.z, color.r)), pack_half(color.gb) } };
 }

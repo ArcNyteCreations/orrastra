@@ -320,7 +320,7 @@ fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
     let fresh = Buffer::of(work.card(), all)?;
     let kept = Buffer::new(work.card(), fresh.bytes(), Memory::Card)?;
     work.copy(&fresh, 0, &kept, 0, fresh.bytes());
-    work.send()?;
+    work.keep()?;
     Ok(kept)
 }
 
