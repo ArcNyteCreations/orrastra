@@ -1103,7 +1103,10 @@ impl Ui {
 
     /// Where what is open was opened.
     pub fn anchor(&self) -> [f32; 2] {
-        self.popup.as_ref().map_or([0.0; 2], |p| [p.by.x, p.by.y])
+        let box_of_list = self.under.as_ref().filter(|_| self.layer == 0);
+        box_of_list
+            .or(self.popup.as_ref())
+            .map_or([0.0; 2], |p| [p.by.x, p.by.y])
     }
 
     /// The line of the open menu the mouse is on.

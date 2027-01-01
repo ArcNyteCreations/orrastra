@@ -90,7 +90,7 @@ impl Subjects {
                 geometries: std::mem::take(&mut geometries),
                 ..Default::default()
             };
-            let materials = Materials::new(results, std::mem::take(&mut coats), &self.coats);
+            let materials = Materials::new(lit.then_some(results), std::mem::take(&mut coats), &self.coats);
             let (subject, used);
             (subject, used, geometries) = match (parts.gathered(scene, materials, hidden, gathered, bench), before) {
                 (Err(e), Some(before)) if e.is::<TooLarge>() => {
@@ -134,7 +134,7 @@ impl Parts {
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
     pub fn subject(&self, scene: &Scene, results: &Results, bench: &Bench) -> Result<(Subject, Vec<String>)> {
         let (old, none) = (Coats::default(), HashSet::new());
-        let materials = Materials::new(results, Coats::default(), &old);
+        let materials = Materials::new(Some(results), Coats::default(), &old);
         let (subject, used, _) = self.gathered(scene, materials, &none, Gathered::default(), bench)?;
         Ok((subject, used.wrong.into_iter().collect()))
     }
