@@ -1293,19 +1293,28 @@ impl Inside {
         self.parts
             .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
                 let (results, bench) = (engine.results("view"), engine.bench(job));
-                let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
-                let parts = match ahead {
-                    Some(parts) => parts,
-                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
-                };
+                let plainly = |parts: Parts| parts.plainly(&scene, &views, &surfaces, &bench);
+                // what was there stays to be seen until this one can be
+                let seen = |parts: Parts| if old.before.is_some() { parts.after(old) } else { parts };
+                let ahead = |short: &sooner::Short| short.parts(old, shown, &results, &surfaces, &bench);
+                if let Some((short, parts)) = short.as_ref().and_then(|short| Some((short, ahead(short)?))) {
+                    let was = parts.is_by_rays();
+                    let parts = plainly(parts)?;
+                    let by_engine = parts.plain.has_all(&views);
+                    if (by_engine || !parts.by_steps) && (parts.is_by_rays() || !was) {
+                        return Ok(seen(parts));
+                    }
+                    short.ends();
+                }
+                let parts = Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?;
                 let was = parts.is_by_rays();
-                let parts = parts.plainly(&scene, &views, &surfaces, &bench)?;
+                let parts = plainly(parts)?;
                 if was && !parts.is_by_rays() {
                     // something came that the engine doesn't draw: now the meshes are needed
                     let all = Parts::of(&scene, shown, time, &results, &surfaces, &parts, &bench)?;
-                    return Ok(all.plainly(&scene, &views, &surfaces, &bench)?.after(old));
+                    return Ok(plainly(all)?.after(old));
                 }
-                Ok(if old.before.is_some() { parts.after(old) } else { parts })
+                Ok(seen(parts))
             });
         if drags {
             self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later

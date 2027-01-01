@@ -58,6 +58,8 @@ const WORK: u32 = 4 << 20;
 const AT_ONCE: usize = 4;
 /// Shapes of no more steps than this together are little work, and all of it goes to the card at once.
 const FEW: u32 = 64;
+/// For as many works as this at most, all that may be needed go to the card without a word from it in between.
+const SURELY: u64 = 16;
 /// Shapes are made ready together until they may need so many blocks of 64 cells.
 const BLOCKS: u32 = 1 << 16;
 /// Blocks for each step of a shape, and numbers in lists for each block. When a shape has no room left, cells stay larger than they should
@@ -133,7 +135,17 @@ const WAITING: u64 = size_of::<Waiting>() as u64;
 #[derive(Clone)]
 pub(crate) struct RecipeThere {
     pub address: u64,
+    /// Those that were made ready together share these.
     _held: Arc<[Buffer; 2]>,
+    /// This one's own, to tell who still has it.
+    used: Arc<()>,
+}
+
+impl RecipeThere {
+    /// Whether anyone but [`Recipes`] has it.
+    fn is_used(&self) -> bool {
+        Arc::strong_count(&self.used) > 1
+    }
 }
 
 /// Room to work in, kept for the next shapes.
@@ -178,7 +190,8 @@ impl Recipes {
                 }
             }
         }
-        drop(old); // first, or the card has to hold both
+        // first, or the card has to hold both. What is picked comes alone, and the others of its scene are still shown: they stay known
+        old.retain(|_, (_, there)| there.is_used());
         // a shape always goes through the same programs, whatever is beside it: two may round differently
         new.sort_by_key(|shape| shape.has_pieces());
         let mut left = &new[..];
@@ -195,6 +208,7 @@ impl Recipes {
             }
             left = rest;
         }
+        self.known.extend(old);
         Ok(all.iter().map(|shape| self.known[&key(shape)].1.clone()).collect())
     }
 
@@ -296,19 +310,25 @@ impl Recipes {
 
         let told = [scratch.waiting.address(), u64::from(WORK)];
         let [take, cut, share, settle] = self.programs.get(card, pieces)?;
-        let done = loop {
-            for i in 0..AT_ONCE {
+        let surely = little.then(|| works(shapes, notes_most)).flatten();
+        let at_once = surely.unwrap_or(AT_ONCE);
+        let (made, listed) = loop {
+            for i in 0..at_once {
                 let mut work = begun(turns)?;
-                work.part("shapes");
+                if i == 0 || !little {
+                    work.part("shapes");
+                }
                 work.compute(take, &told, [1; 3]);
                 let groups = std::mem::offset_of!(Waiting, groups) as u64;
                 work.compute_by(cut, &told, &scratch.waiting, groups);
                 work.compute(share, &told, [1; 3]);
                 work.compute_by(settle, &told, &scratch.waiting, groups);
-                if i + 1 == AT_ONCE {
+                if i + 1 == at_once && surely.is_none() {
                     work.copy(&scratch.waiting, 0, &scratch.counts, 0, WAITING);
                 }
-                work.part("end");
+                if i + 1 == at_once || !little {
+                    work.part("end");
+                }
                 // together they may take as long as one work otherwise does
                 if little {
                     work.keep()?;
@@ -316,16 +336,19 @@ impl Recipes {
                     work.send()?;
                 }
             }
+            if surely.is_some() {
+                break (cells_most, lists_most);
+            }
             turns.finish()?;
             let counts = scratch.counts.read::<Waiting>()[0];
             if counts.taken >= counts.made {
-                break counts;
+                break (counts.made, counts.lists);
             }
         };
 
-        // what came of it goes where it fits exactly
-        let cells = u64::from(done.made) * CELLS;
-        let lists = u64::from(done.lists) * 4;
+        // What came of it goes where it fits exactly, or where it surely fits when nobody asked how much that is
+        let cells = u64::from(made) * CELLS;
+        let lists = u64::from(listed) * 4;
         let sorted = Buffer::new(card, cells + lists, Memory::Card)?;
         for recipe in &mut recipes {
             recipe.cells = sorted.address();
@@ -347,6 +370,7 @@ impl Recipes {
         let there = |i: usize| RecipeThere {
             address: address + i as u64 * RECIPE,
             _held: held.clone(),
+            used: Arc::default(),
         };
         Ok((0..shapes.len()).map(there).collect())
     }
@@ -356,6 +380,27 @@ impl Recipes {
 fn key(shape: &Arc<Written>) -> usize {
     Arc::as_ptr(shape) as usize
 }
+
+/// So many works are surely enough for these shapes, however their steps lie, if that isn't too many. So the card needn't be waited for to
+/// hear whether all is done, which takes longer than a few works that find nothing left to do.
+///
+/// Cells have three levels, and a work that takes all that waits leaves only cells of a higher one. Any other work stops because the next
+/// block was too much for it, by what it costs or by the room for notes: `take` in cells.slang.
+fn works(shapes: &[&Arc<Written>], notes_most: u32) -> Option<usize> {
+    let notes = |s: &Written| 64 * s.steps.len() as u64; // of a block, at most
+    let cost = |s: &Written| notes(s) * u64::from(s.cost);
+    let most = |of: &dyn Fn(&Written) -> u64| shapes.iter().map(|s| of(s)).max().unwrap_or(0);
+    let all = |of: &dyn Fn(&Written) -> u64| shapes.iter().map(|s| u64::from(blocks(s)) * of(s)).sum::<u64>();
+    let stops =
+        |of: &dyn Fn(&Written) -> u64, room: u64| Some(all(of) / room.checked_sub(most(of)).filter(|r| *r > 0)?);
+    let blocks = shapes.iter().map(|s| u64::from(blocks(s))).sum::<u64>();
+    let many = LEVELS + stops(&cost, WORK.into())? + stops(&notes, notes_most.into())? + blocks / BLOCKS_A_WORK;
+    (many <= SURELY).then_some(many as usize)
+}
+
+/// `LEVELS` and `WORK_BLOCKS` in cells.slang.
+const LEVELS: u64 = 3;
+const BLOCKS_A_WORK: u64 = 4096;
 
 /// How many blocks its coarsest cells are.
 fn first_blocks(shape: &Written) -> u32 {
