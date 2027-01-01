@@ -360,7 +360,8 @@ impl Parts {
         );
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
-        let nodes = feeds.chain(paint.map(|p| &**p));
+        let outputs = scene.output_shaders().map(|node| &**node);
+        let nodes = feeds.chain(outputs).chain(paint.map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {

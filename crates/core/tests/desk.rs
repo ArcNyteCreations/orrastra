@@ -478,6 +478,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
                 ),
             ]),
         ),
+        ("object_from_nodes", args([("nodes", "Cube".into())])),
         (
             "add_materials",
             args([

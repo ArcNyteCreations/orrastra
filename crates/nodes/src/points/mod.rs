@@ -117,7 +117,7 @@ fn worked(call: &Call, geometry: &Geometry, domain: Domain, of: &Formula) -> Res
 }
 
 /// The rows where the value in `where` is yes, as a group. None when nothing is wired in, which means all.
-fn only(call: &Call, geometry: &Geometry, domain: Domain) -> Result<Option<Column>> {
+pub(crate) fn only(call: &Call, geometry: &Geometry, domain: Domain) -> Result<Option<Column>> {
     let Some(only) = call.wired("where", ValueKind::Yes) else {
         return Ok(None);
     };
