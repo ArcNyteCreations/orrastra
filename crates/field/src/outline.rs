@@ -130,27 +130,33 @@ pub fn sides(points: &[LinePoint]) -> impl Iterator<Item = usize> + Clone + '_ {
     (0..points.len()).filter(|i| !is_lifted(points[*i][2]))
 }
 
-/// The point that the line before it came from, and so the side that ends at a point.
+/// The point that the line before it came from, and so the side that ends at a point. Where an open line begins, none does: that one
+/// is lifted.
 pub fn before(points: &[LinePoint], i: usize) -> usize {
     let n = points.len();
     let k = (i + n - 1) % n;
     if !is_lifted(points[k][2]) {
         return k;
     }
-    // the first of its line, which the last point of that line is once more
-    (i..n)
-        .find(|k| is_lifted(points[*k][2]))
+    // the first of its line, which the last point of that line is once more, or the line is open
+    let end = (i..n).find(|k| is_lifted(points[*k][2]));
+    end.filter(|end| is_same(points, *end, i))
         .map_or(k, |end| (end + n - 1) % n)
 }
 
-/// The side after one, on the same line.
+fn is_same(points: &[LinePoint], a: usize, b: usize) -> bool {
+    points[a][..2] == points[b][..2]
+}
+
+/// The side after one, on the same line. After the last of an open line comes its end, which is lifted.
 pub fn after(points: &[LinePoint], i: usize) -> usize {
     let n = points.len();
     let k = (i + 1) % n;
     if !is_lifted(points[k][2]) {
         return k;
     }
-    (0..k).rev().find(|k| is_lifted(points[*k][2])).map_or(0, |end| end + 1)
+    let first = (0..k).rev().find(|k| is_lifted(points[*k][2])).map_or(0, |end| end + 1);
+    if is_same(points, k, first) { first } else { k }
 }
 
 /// How far a place is from one side, and how far it is on the right of that side when it goes on without an end: of a round one, the

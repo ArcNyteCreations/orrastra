@@ -436,6 +436,7 @@ impl Surface {
 fn thinnest(shape: &Shape, seen: &mut HashSet<*const Shape>) -> f64 {
     let own = match &shape.kind {
         ShapeKind::Lattice { thickness, .. } => *thickness,
+        ShapeKind::Thread(thread) => 0.5 * thread.pitch.abs(),
         ShapeKind::Pulled(pulled) if pulled.wall > 0.0 => pulled.wall,
         ShapeKind::Pulled(pulled) => 2.0 * pulled.half[0].min(pulled.half[1]).min(pulled.tall),
         ShapeKind::Torus { size, .. } => 2.0 * size[1],

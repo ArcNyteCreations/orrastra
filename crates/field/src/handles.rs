@@ -1480,10 +1480,7 @@ fn without_bevels(shape: &Arc<Shape>, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) ->
             // bevels of single edges are solids that their node joins on or cuts off
             let is_bevel = |b: &&Arc<Shape>| b.by == shape.by && is_edge(b);
             // these need no edge, or only mark a line
-            let stays = matches!(
-                seam.kind,
-                SeamKind::Sharp | SeamKind::Smooth | SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue
-            );
+            let stays = matches!(seam.kind, SeamKind::Sharp | SeamKind::Smooth) || seam.kind.marks();
             if same && stays && !b.iter().any(|b| is_bevel(&b)) {
                 return None;
             }

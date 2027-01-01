@@ -16,6 +16,7 @@ pub(crate) fn tool() -> Tool {
             key: None,
         }],
         always: vec![],
+        first: vec![],
         keys: vec![("F", "style", &["round", "flat"]), ("C", "held", &[])],
         keeps: vec!["style", "ratio", "held", "copies"],
         leaves: false,

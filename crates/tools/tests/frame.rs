@@ -79,6 +79,7 @@ fn put_block() -> Arc<Tool> {
         keys: vec![("C", "ends", &["flat", "round"]), ("M", "both", &[])],
         keeps: vec!["ends"],
         leaves: false,
+        first: vec![],
     })
 }
 
@@ -274,6 +275,7 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
         keys: vec![],
         keeps: vec![],
         leaves: false,
+        first: vec![],
     });
     let before = desk.now().scene.write();
     let use_it = |number: u64, end: Input| {

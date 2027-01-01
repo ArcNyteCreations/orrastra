@@ -291,7 +291,10 @@ pub(super) fn profile(call: &Call) -> Result<Vec<Data>> {
     };
     let (kind, axes) = if call.word("mode") == "revolve" {
         points.iter_mut().for_each(|p| p[0] = p[0].abs());
-        (ShapeKind::Revolved(points), [to(a), cross(to(b), to(a)), to(b)])
+        (
+            ShapeKind::Revolved(points, [0.0; 2]),
+            [to(a), cross(to(b), to(a)), to(b)],
+        )
     } else {
         let mut solid = straight(
             Contour::Drawn(straight_line(points)),

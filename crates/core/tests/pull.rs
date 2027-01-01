@@ -1261,3 +1261,90 @@ fn a_loop_cut_keeps_the_form_and_what_hangs_on_it() {
         assert!((floor(x) - z).abs() < 1e-6, "at {x} it is {} high, not {z}", floor(x));
     }
 }
+
+/// A line goes where it is held: near its end the end alone, in between the whole side with the corners at both of its ends.
+#[test]
+fn a_line_is_pulled_point_by_point() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 1, 0.4]}"#, [1.0; 3]);
+    for name in ["location", "rotation"] {
+        bench.sets_object(name, [0.0; 3].into());
+    }
+    let first = [[-0.3, 0.0], [0.1, 0.0], [0.1, 0.4]];
+    let points = r#"[[-0.3, 0, "a"], [0.1, 0, "b"], [0.1, 0.4, "c"]]"#;
+    for follow in [false, true] {
+        let mut bench = Bench {
+            works: Works::new(2, 1 << 30, &[]),
+            edit: Edit::new(bench.edit.state.clone()),
+            object: bench.object.clone(),
+        };
+        let all = [
+            ("location", [0.0, 0.0, 0.2].into()),
+            ("shape", "line".into()),
+            ("points", points.into()),
+            ("band", 0.04.into()),
+            ("depth", 0.03.into()),
+            ("follow", follow.into()),
+        ];
+        go(&mut bench.edit, "draw_cut", all);
+        let start = bench.edit.state.clone();
+        // the middle of the outline is its own
+        let middle = [-0.1, 0.2];
+        let side = handles(&bench.shape(), 30).into_iter().find(|held| {
+            let is_wall = held.handle.kind == HandleKind::Face && held.handle.of[0].side.starts_with('s');
+            is_wall && held.at[1] < 0.02 + 1e-6 && held.out[0][1].abs() > 0.999
+        });
+        let mut held = side.expect("a wall of the first side can be held");
+        for (x, goes) in [
+            (-0.28, [1.0, 0.0, 0.0]),
+            (-0.1, [1.0, 1.0, 0.0]),
+            (0.07, [0.0, 1.0, 0.0]),
+        ] {
+            held.rest[0] += x - held.at[0];
+            held.at[0] = x;
+            bench.edit = Edit::new(start.clone());
+            bench.pull(&[&held], ("distance", 0.02.into())).unwrap();
+            let text = bench.setting("points");
+            let now = Value::read(text.text().unwrap()).unwrap().outline().unwrap().remove(0);
+            for ((p, was), goes) in now.iter().zip(first).zip(goes) {
+                let far = (p.at[0] + middle[0] - was[0]).hypot(p.at[1] + middle[1] - was[1]);
+                assert!((far - 0.02 * goes).abs() < 1e-6, "held at {x}: {now:?}");
+            }
+        }
+    }
+}
+
+/// A screw is as large in the world as its size says, however the object is scaled, and the nut of a mirrored one is where it was put.
+#[test]
+fn hardware_is_as_large_in_any_object() {
+    for scale in [1.0, -0.5] {
+        let mut bench = Bench::new(
+            "field_box",
+            r#"{"size": [1, 1, 0.1]}"#,
+            [scale, scale.abs(), scale.abs()],
+        );
+        for name in ["location", "rotation"] {
+            bench.sets_object(name, [0.0; 3].into());
+        }
+        let all = [
+            ("location", [0.0, 0.0, 0.05 * scale.abs()].into()),
+            ("what", "screw".into()),
+            ("size", "M10".into()),
+            ("places", "[[0.1, 0.05], [-0.05, 0]]".into()),
+        ];
+        go(&mut bench.edit, "put_hardware", all);
+        let shape = bench.shape();
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let mut is = |x: f64, y: f64, over: f64| {
+            let world = [x, y, 0.05 * scale.abs() + over];
+            let own = [world[0] / scale, world[1] / scale.abs(), world[2] / scale.abs()];
+            probe.value(own) < 0.0
+        };
+        // the head is 16 mm across and 10 high
+        for (x, y) in [(0.1, 0.05), (-0.05, 0.0)] {
+            assert!(is(x + 0.0079, y, 0.004) && !is(x + 0.0081, y, 0.004));
+            assert!(is(x + 0.006, y, 0.0098) && !is(x + 0.006, y, 0.0102));
+        }
+        assert!(!is(-0.1, 0.05, 0.004));
+    }
+}
