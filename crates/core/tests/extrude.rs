@@ -485,3 +485,42 @@ fn a_bridge_is_one_step_that_goes_along() {
         assert!(said.contains(why), "{said}");
     }
 }
+
+#[test]
+fn dimensions_follow_a_side_that_is_pushed_or_pulled_as_a_whole() {
+    let dimensions = |edit: &Edit| {
+        let scene = &edit.state.scene;
+        let object = scene.objects().iter().next().unwrap().1;
+        scene.dimensions(object).unwrap().map(|x| (x * 1e5).round() / 1e5)
+    };
+    let mut edit = cube([2.0; 3], &["+z"]);
+    for (distance, tall) in [(-0.4, 1.6), (0.6, 2.2), (-0.2, 2.0)] {
+        go(&mut edit, "extrude", &[("distance", distance.into())]).unwrap();
+        assert_eq!(dimensions(&edit), [2.0, 2.0, tall]);
+    }
+    // a pocket leaves the box as big as it was
+    let mut edit = cube([1.0; 3], &["+z"]);
+    go(
+        &mut edit,
+        "inset_faces",
+        &[("width", 0.2.into()), ("depth", (-0.2).into())],
+    )
+    .unwrap();
+    assert_eq!(dimensions(&edit), [1.0; 3]);
+}
+
+/// A wall that stands on the top side of a box was called as the end of what was pulled. So the next pull of that end took the wall for
+/// one that is pulled too, and left a lip there.
+#[test]
+fn a_side_that_is_extruded_twice_stays_as_wide() {
+    for side in ["+x", "-y", "+z"] {
+        let mut edit = cube([1.0; 3], &[side]);
+        for _ in 0..2 {
+            go(&mut edit, "extrude", &[("distance", 0.5.into())]).unwrap();
+        }
+        let [low, high] = size(&edit);
+        let mut wide: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
+        wide.sort_by(f64::total_cmp);
+        assert_eq!(wide, [1.0, 1.0, 2.0], "{side}");
+    }
+}

@@ -125,6 +125,8 @@ pub struct Picture {
     /// What the frame shows at the places after the view's.
     thumbnails: Vec<Arc<thumbnail::Thumbnail>>,
     wanted: Option<Arc<thumbnail::Wanted>>,
+    /// A hand did something for it. Without, it is drawn because work came in or a clock went on.
+    hand: bool,
 }
 
 impl Picture {
@@ -271,6 +273,8 @@ struct Inside {
     view_area: Rect,
     /// What each part of the last picture took to make, for the performance log.
     took: Vec<(&'static str, std::time::Duration)>,
+    /// Where the mouse was at each window's last picture.
+    mouse: std::collections::HashMap<u32, Option<[f32; 2]>>,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
     /// The last number that shows among the settings.
@@ -734,6 +738,7 @@ impl Window {
                 drawn: vec![],
                 number_area: Rect::default(),
                 took: vec![],
+                mouse: Default::default(),
                 report: None,
                 form: None,
                 sent: None,
@@ -1101,12 +1106,19 @@ impl Window {
         let (ui, inside) = self.parts(window);
         inside.took.clear();
         ui.theme = theme;
+        let moved = inside.mouse.insert(window, input.mouse) != Some(input.mouse);
+        let hand = moved || !input.events.is_empty() || !input.down.is_empty() || input.push != [0.0; 6];
         ui.begin(input);
         if window == 0 {
             inside.number_area = Rect::default();
         }
         inside.window = window;
         let views = inside.show(ui);
+        // a button that is held still gives no events
+        let hand = hand
+            || [Button::Left, Button::Middle, Button::Right]
+                .into_iter()
+                .any(|b| ui.held(b));
         if let Some((color, on)) = ui.asks.swatch.take() {
             inside.desk.prefer([Preferences::keep_swatch(color, on)]);
         }
@@ -1119,6 +1131,7 @@ impl Window {
             views,
             thumbnails,
             wanted,
+            hand,
         };
         self.inside.took.push(("a picture", began.elapsed()));
         (picture, access)
