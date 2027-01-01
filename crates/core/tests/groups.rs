@@ -2,10 +2,14 @@
 //! Groups and assets only say how nodes are put together: whatever is grouped, made an asset, opened, moved out and saved, every
 //! object shows what it showed.
 
+#[path = "../../nodes/tests/works/mod.rs"]
+mod works;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use orrastra_core::{Args, Edit, State, change, command};
-use orrastra_nodes::{Time, at, places};
+use orrastra_field::ShapeKind;
+use orrastra_nodes::{Data, Time, at, places};
 use orrastra_scene::{Action, Name, Opened, Scene, Value, node_at};
 
 struct Chance(u64);
@@ -396,4 +400,108 @@ fn keys_on_an_asset_move_what_is_inside() {
 
 fn id_kind(scene: &Scene, id: &str) -> Name {
     scene.nodes().get(id).unwrap().kind.clone()
+}
+
+/// How many bevels each object shows.
+fn bevels(edit: &Edit) -> Vec<usize> {
+    let works = works::Works::new(2, 1 << 28, &[]);
+    let scene = &edit.state.scene;
+    let many = |node: &Name| {
+        let made = works.work(scene, [&**node]);
+        let data = made.all[&works::want(node)].data.clone();
+        let data = data.unwrap_or_else(|| panic!("{:?}", made.wrong));
+        let Data::Field(shape) = &data[0] else {
+            panic!("no shape")
+        };
+        let (mut left, mut many) = (vec![shape.clone()], 0);
+        while let Some(shape) = left.pop() {
+            many += usize::from(matches!(shape.kind, ShapeKind::Bevel(_)));
+            left.extend(shape.from().into_iter().cloned());
+        }
+        many
+    };
+    scene.objects().iter().filter_map(|(_, o)| o.node().map(many)).collect()
+}
+
+/// A bevel names its edge by what made the faces. Bevels were gone without a word when that went into an asset.
+#[test]
+fn bevels_stay_when_what_they_are_on_goes_into_an_asset() {
+    let all = |edit: &Edit, kind: &str| -> Vec<Name> {
+        let nodes = edit.state.scene.nodes().iter();
+        nodes
+            .filter(|(_, n)| n.kind.starts_with(kind))
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    let list = |all: &[&Name]| Value::List(all.iter().map(|n| Value::from(&***n)).collect());
+    for which in ["both", "cube", "bevel"] {
+        let mut edit = Edit::new(State::default());
+        go(&mut edit, "add_cube", &[]).unwrap();
+        let object = edit.state.scene.objects().iter().next().unwrap().0.clone();
+        let cube = all(&edit, "field_box").remove(0);
+        for (face, size) in [("+x", 0.1), ("-x", 0.05)] {
+            let edge = format!(
+                r#"{{"object": "{object}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "{face}"}}, {{"shape": "{cube}", "face": "+z"}}]}}"#
+            );
+            let edge = Value::List([Value::read(&edge).unwrap()].into());
+            go(&mut edit, "bevel", &[("parts", edge), ("size", size.into())]).unwrap();
+        }
+        let steps = all(&edit, "field_edge_bevel");
+        let has = bevels(&edit)[0];
+        assert!(has >= 2);
+        let picked: Vec<&Name> = match which {
+            "both" => steps.iter().chain([&cube]).collect(),
+            "cube" => vec![&cube],
+            _ => steps.iter().collect(),
+        };
+        go(&mut edit, "group_nodes", &[("nodes", list(&picked))]).unwrap();
+        assert_eq!(bevels(&edit), [has], "{which}, grouped");
+        go(&mut edit, "create_asset", &[("name", "Part".into())]).unwrap();
+        assert_eq!(bevels(&edit), [has], "{which}, an asset");
+        // an asset in an asset, and out again
+        let part = all(&edit, "asset").remove(0);
+        go(&mut edit, "group_nodes", &[("nodes", list(&[&part]))]).unwrap();
+        go(&mut edit, "create_asset", &[("name", "Whole".into())]).unwrap();
+        assert_eq!(bevels(&edit), [has], "{which}, in another asset");
+        let whole = all(&edit, "asset").remove(0);
+        go(&mut edit, "edit_asset", &[("node", (&*whole).into())]).unwrap();
+        assert_eq!(bevels(&edit), [has], "{which}, the outer one opened");
+        let group = edit.state.nodes[0].clone();
+        go(&mut edit, "ungroup_nodes", &[("nodes", list(&[&group]))]).unwrap();
+        assert_eq!(bevels(&edit), [has], "{which}, without the outer one");
+        // a second use
+        go(&mut edit, "select", &[("objects", list(&[&object]))]).unwrap();
+        go(&mut edit, "duplicate", &[]).unwrap();
+        assert_eq!(bevels(&edit), [has; 2], "{which}, twice");
+        let first = all(&edit, "asset.part").remove(0);
+        for back in [true, false] {
+            go(&mut edit, "edit_asset", &[("node", (&*first).into())]).unwrap();
+            assert_eq!(bevels(&edit), [has; 2], "{which}, opened");
+            let group = edit.state.nodes[0].clone();
+            go(
+                &mut edit,
+                "finish_asset_edit",
+                &[("group", (&*group).into()), ("back", back.into())],
+            )
+            .unwrap();
+            assert_eq!(bevels(&edit), [has; 2], "{which}, saved, as it was: {back}");
+        }
+        // and what is taken out of it while it is open
+        go(&mut edit, "edit_asset", &[("node", (&*first).into())]).unwrap();
+        let group = edit.state.nodes[0].clone();
+        let inside = edit.state.scene.nodes_within(&group);
+        if which == "both" {
+            let out = inside
+                .iter()
+                .find(|id| *edit.state.scene.nodes().get(id).unwrap().kind == *"field_box");
+            go(&mut edit, "separate_nodes", &[("nodes", list(&[out.unwrap()]))]).unwrap();
+            go(
+                &mut edit,
+                "finish_asset_edit",
+                &[("group", (&*group).into()), ("only", true.into())],
+            )
+            .unwrap();
+            assert_eq!(bevels(&edit), [has; 2], "{which}, the cube taken out");
+        }
+    }
 }
