@@ -360,6 +360,44 @@ fn shown(desk: &Desk, version: u64) {
     wait(&|| !desk.behind() && desk.jobs().now().is_empty());
 }
 
+/// A mirrored plate with a cut on the side that is an image, as the view has it. Gives the cut too.
+fn slab() -> (Desk, Name) {
+    let desk = Desk::open(|| {});
+    desk.run("add_object", [("type", "field_box".into())]);
+    shown(&desk, 1);
+    let now = desk.now();
+    let object = now.active.clone().unwrap();
+    let step = now.scene.objects().get(&object).unwrap().node().unwrap().clone();
+    let size = [
+        ("node", Value::Text(step)),
+        ("param", "size".into()),
+        ("value", [2.0, 1.2, 0.5].into()),
+    ];
+    desk.run("set_node_param", size);
+    desk.run(
+        "set_object_param",
+        [
+            ("object", Value::Text(object)),
+            ("param", "location".into()),
+            ("value", [0.0; 3].into()),
+        ],
+    );
+    desk.run("mirror_part", []);
+    shown(&desk, 2);
+    let edit = Edit::new(State::clone(&desk.now()));
+    let on = face(&edit, [-0.6, -0.4, 0.25]);
+    let cut = [
+        ("location", [-0.6, -0.4, 0.25].into()),
+        ("on", Value::List([on.write()].into())),
+        ("size", [0.12, 0.08].into()),
+        ("depth", 0.1.into()),
+    ];
+    desk.run("draw_cut", cut);
+    shown(&desk, 3);
+    let cut = desk.now().nodes[0].clone();
+    (desk, cut)
+}
+
 /// The mirror is the last step before and after, so the view's shape still had the copies that were just taken back: they were walked
 /// round, or left free, as if they were holes of the face.
 #[test]
@@ -372,39 +410,7 @@ fn a_line_goes_along_the_part_as_it_is_and_not_as_the_view_still_has_it() {
         ("pattern_along", true, ([8, 0], 1)),
     ];
     for (way, picks, wants) in all {
-        let desk = Desk::open(|| {});
-        desk.run("add_object", [("type", "field_box".into())]);
-        shown(&desk, 1);
-        let now = desk.now();
-        let object = now.active.clone().unwrap();
-        let step = now.scene.objects().get(&object).unwrap().node().unwrap().clone();
-        let size = [
-            ("node", Value::Text(step)),
-            ("param", "size".into()),
-            ("value", [2.0, 1.2, 0.5].into()),
-        ];
-        desk.run("set_node_param", size);
-        desk.run(
-            "set_object_param",
-            [
-                ("object", Value::Text(object)),
-                ("param", "location".into()),
-                ("value", [0.0; 3].into()),
-            ],
-        );
-        desk.run("mirror_part", []);
-        shown(&desk, 2);
-        let edit = Edit::new(State::clone(&desk.now()));
-        let on = face(&edit, [-0.6, -0.4, 0.25]);
-        let cut = [
-            ("location", [-0.6, -0.4, 0.25].into()),
-            ("on", Value::List([on.write()].into())),
-            ("size", [0.12, 0.08].into()),
-            ("depth", 0.1.into()),
-        ];
-        desk.run("draw_cut", cut);
-        shown(&desk, 3);
-        let cut = desk.now().nodes[0].clone();
+        let (desk, cut) = slab();
         desk.run("pattern", [("count", 2.into()), ("spacing", 0.25.into())]);
         shown(&desk, 4);
         desk.run("undo", []);
@@ -439,4 +445,34 @@ fn a_line_goes_along_the_part_as_it_is_and_not_as_the_view_still_has_it() {
         let column = holes(&|y| [-0.83, 0.59 * y, 0.22]);
         assert_eq!((rows, column), wants, "{way}, an edge is picked: {picks}");
     }
+}
+
+/// What is asked about a part that is changed before the view has it never comes, instead of much later and into another scene.
+#[test]
+fn copies_along_a_line_do_not_come_late_to_a_part_that_was_changed() {
+    let (desk, cut) = slab();
+    let deep = |by: f64| {
+        let node = ("node", Value::Text(cut.clone()));
+        desk.run(
+            "set_node_param",
+            [node, ("param", "depth".into()), ("value", by.into())],
+        );
+    };
+    deep(0.2);
+    desk.run(
+        "pattern_along",
+        [("nodes", Value::Text(cut.clone())), ("spacing", 0.25.into())],
+    );
+    deep(0.3);
+    let began = std::time::Instant::now();
+    while desk.behind() || !desk.jobs().now().is_empty() {
+        assert!(
+            began.elapsed().as_secs() < 10,
+            "it still waits for a shape that never comes"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(desk.now().scene.nodes().iter().all(|(_, n)| &*n.kind != "pattern"));
+    let said = desk.notice().unwrap();
+    assert!(said.bad && said.text.contains("was changed"), "{}", said.text);
 }

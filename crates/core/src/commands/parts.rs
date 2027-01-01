@@ -611,8 +611,7 @@ fn is_shown(desk: &Desk, state: &State, time: Time) -> bool {
     if results.version == 0 || results.done && results.scene.stamp() == state.scene.stamp() {
         return true; // nothing better comes
     }
-    let node = |object: &Name| state.scene.objects().get(object).and_then(|o| o.node().cloned());
-    state.picked.iter().filter_map(node).all(|node| {
+    picked_nodes(state).all(|node| {
         let want = Want {
             node: node.clone(),
             facts: false,
@@ -624,6 +623,19 @@ fn is_shown(desk: &Desk, state: &State, time: Time) -> bool {
         let key = |scene: &Scene| desk.engine().key(scene, time, &node);
         known && key(&results.scene) == key(&state.scene)
     })
+}
+
+/// The nodes that the picked objects are made by.
+fn picked_nodes(state: &State) -> impl Iterator<Item = Name> + '_ {
+    let node = |object: &Name| state.scene.objects().get(object).and_then(|o| o.node().cloned());
+    state.picked.iter().filter_map(node)
+}
+
+/// Whether what is picked was changed or taken back since, so that the view never gets to the shapes of this state.
+fn is_past(desk: &Desk, state: &State, time: Time) -> bool {
+    let now = desk.now();
+    let key = |scene: &Scene, node: &Name| desk.engine().key(scene, time, node);
+    !desk.behind() && picked_nodes(state).any(|node| key(&now.scene, &node) != key(&state.scene, &node))
 }
 
 /// How long it waits for shapes that are still being worked out.
@@ -651,7 +663,13 @@ where
         name,
         Urgency::Hand,
         move |job| {
-            if !is_shown(&here, &state, time) && began.elapsed() < PATIENCE {
+            if !is_shown(&here, &state, time) {
+                if is_past(&here, &state, time) {
+                    bail!("The part was changed before {name} could look at it. Do it again");
+                }
+                if began.elapsed() > PATIENCE {
+                    bail!("The part isn't worked out yet. Try {name} again in a moment");
+                }
                 std::thread::sleep(Duration::from_millis(3));
                 return Ok(Some((state, args, does))); // the worker may be needed for those shapes
             }
