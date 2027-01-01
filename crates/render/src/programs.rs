@@ -163,18 +163,26 @@ impl First {
 }
 
 impl Rest {
-    /// What a rendered view will want once a material reads something, as paint and worn edges do, or there are lamps or shapes of many
-    /// pieces.
+    /// What a rendered view will want once a material reads something, as paint and worn edges do, or there are lamps, glass or shapes of
+    /// many pieces.
     pub fn later(card: &Card, own: bool) -> Vec<(Code, &'static str)> {
-        let has = |asks, pieces| Has { asks, pieces };
+        let has = |asks, pieces| Has {
+            asks,
+            pieces,
+            glass: false,
+        };
         let plain = Has::default();
         let mut all = vec![(by(card, own, plain), "bounce_lamps")];
         for has in [
             has(Asks::Formulas, false),
             has(Asks::Probes, false),
             has(Asks::Numbers, true),
+            Has {
+                glass: true,
+                ..has(Asks::Formulas, false)
+            },
         ] {
-            let plainer = has.without_probes();
+            let plainer = has.plainer();
             all.push((by(card, own, has), "bounce"));
             all.push((by(card, own, has), "bounce_lamps"));
             if has == plainer {

@@ -198,6 +198,10 @@ impl SubjectThere {
         let marched = |t: &&Thing| matches!(subject.forms[t.form as usize].kind, Kind::Recipe(_));
         let by_list = subject.things.iter().filter(|t| !marched(t)).map(|t| t.material);
         let (ranks, clear) = ranks(&subject.materials, &by_list.collect());
+        let mut clear_nodes = Tree::pruned(&nodes, |thing| ranks[things[thing as usize].material as usize] > 0);
+        let clear_many = clear_nodes.len() as u32;
+        clear_nodes.push(nothing);
+        let clear_nodes_at = send(turns, bytemuck::cast_slice(&clear_nodes))?;
         let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
         let all = packed.iter().chain(packed.iter().flat_map(|m| &m.parts));
         pictures.ready(card, turns, all.flat_map(|m| &m.beside))?;
@@ -332,6 +336,8 @@ impl SubjectThere {
                     forms: forms_at,
                     things: things_at,
                     nodes: nodes_at,
+                    clear_nodes: clear_nodes_at,
+                    clear_many,
                     pages: pages_at,
                     pages_many,
                     nodes_many: nodes.len() as u32,

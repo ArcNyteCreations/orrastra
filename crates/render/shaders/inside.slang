@@ -67,10 +67,10 @@ uint2 around(Subject* subject, float3 at, float time, uint but, uint2 known)
     uint r[4] = ranks(known);
     uint2 there = 0;
     for (uint k = 0; k < 4; k++) if (r[k] != AIR && all.clear[r[k]].by_list != 0) there = with(there, r[k]);
-    for (uint i = 0, n = 0; n < s.nodes_many && i < BOXES_MOST; i++)
+    for (uint i = 0, n = 0; n < s.clear_many && i < BOXES_MOST; i++)
     {
         looks++;
-        Node* node = s.nodes + n;
+        Node* node = s.clear_nodes + n;
         bool outside = any(at < node.low) || any(at > node.high);
         n = !outside && node.thing == NONE ? n + 1 : node.past;
         if (outside || node.thing == NONE || node.thing == but) continue;
@@ -134,10 +134,12 @@ public bool meets_at_once(Subject* subject, Asked a, uint left, bool through, ui
     met = nothing(a.far);
     float3 from = a.from + a.way * a.near, to = a.from + a.way * a.far;
     float3 more = a.far - a.near, low = min(from, to) - more, high = max(from, to) + more;
-    for (uint i = 0, n = 0; n < s.nodes_many && i < BOXES_MOST; i++)
+    Node* nodes = through ? s.nodes : s.clear_nodes;
+    uint many = through ? s.nodes_many : s.clear_many;
+    for (uint i = 0, n = 0; n < many && i < BOXES_MOST; i++)
     {
         looks++;
-        Node* node = s.nodes + n;
+        Node* node = nodes + n;
         bool outside = any(high < node.low) || any(low > node.high);
         n = !outside && node.thing == NONE ? n + 1 : node.past;
         if (outside || node.thing == NONE || node.thing == left) continue;

@@ -60,7 +60,7 @@ public uint after(uint history, uint was)
 // What a ray met. `far` is as far as it was asked when it met nothing.
 public struct Met { public float far; public uint page, thing, box, step; };
 
-// 72 bytes.
+// 88 bytes.
 public struct ShadowRay
 {
     public uint pixel;

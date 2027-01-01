@@ -59,7 +59,8 @@ public struct Shapes
     public uint pages_many, nodes_many;          // there is always a node, and a page
     public float3 eye;                           // of the picture
     public float wire_wide, wire_grows;          // half of how thick lines are, and how much more with each meter from the eye
-    public uint spare;
+    public uint clear_many;
+    public Node* clear_nodes;                    // the same boxes, but only of things that are clear and have a rank: see inside.slang
 };
 
 public static const float ENDLESS = 1.0e30;
