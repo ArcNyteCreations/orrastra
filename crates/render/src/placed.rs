@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use bytemuck::Zeroable;
 use orrastra_field::V3;
 use orrastra_geometry::Dots;
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
@@ -218,7 +219,10 @@ impl SubjectThere {
             objects: send(turns, bytemuck::cast_slice(&objects))?,
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
+        // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
+        // one before it sees that no ray is left to ask for it.
         let lamps = Lamps::new(&subject.lamps, middle);
+        let lamps_all: Vec<_> = lamps.all.iter().copied().chain([Zeroable::zeroed()]).collect();
         let sun = lamps.strongest_sun();
         let lights = LightsOnCard {
             sun: sun.map_or([0.0, 0.0, 1.0], |s| s.at),
@@ -227,7 +231,7 @@ impl SubjectThere {
             lamps_many: lamps.all.len() as u32,
             sky: subject.sky,
             suns_many: lamps.suns,
-            lamps: send(turns, bytemuck::cast_slice(&lamps.all))?,
+            lamps: send(turns, bytemuck::cast_slice(&lamps_all))?,
             tree: send(turns, bytemuck::cast_slice(&lamps.tree))?,
             sun_number: sun.map_or(0, |s| s.number),
             ..Default::default()
@@ -283,6 +287,7 @@ impl SubjectThere {
             });
         }
         let pages_many = pages.len() as u32;
+        pages.push(Page::zeroed());
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
 
         Ok(SubjectThere {
