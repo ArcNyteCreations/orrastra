@@ -349,6 +349,11 @@ fn a_picked_edge_is_beveled_by_pulling() {
     s.write("0.1");
     s.key("Return");
     s.until(|n| bevels(n) == [(1, 0.1)]);
+    for _ in 0..40 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    photo(&mut s, &mut camera, "bevel-marked");
     assert!(s.find("Settings of Bevel Edges").is_some(), "the strip has it");
     // the same edge again goes on from there, and given up it stays as it was
     s.key("Ctrl+B");

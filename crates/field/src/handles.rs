@@ -231,6 +231,61 @@ impl Sight<'_> {
         self.twin.seen(&mut self.real, &mut self.sharp, eye, p)
     }
 
+    /// A place on an edge as the shape is drawn: in the middle of the bevel or the round that took the sharp edge away. `along` is which
+    /// way the edge goes there. None where that can't be told, as right at its end.
+    pub fn drawn(&mut self, p: P3, along: P3) -> Option<P3> {
+        let size = self.twin.real.long();
+        if self.twin.sharp.is_none() || self.real.value(p).abs() <= 1e-6 * size {
+            return Some(p);
+        }
+        // Halfway between both walls. The real shape can't be asked for that: so far off a bevel its value is only a guide.
+        let out = self.between_walls(p, along, 1e-5 * size)?;
+        // a bevel outside lies in the sharp shape, one that fills an inside edge lies out of it
+        let way = scale(out, -self.real.value(p).signum());
+        let (mut on, mut far) = (p, 0.0);
+        for _ in 0..64 {
+            let v = self.real.value(on);
+            if v.abs() <= 1e-9 * size {
+                return Some(on);
+            }
+            far += if dot(way, out) < 0.0 { v } else { -v };
+            on = add(p, scale(way, far));
+        }
+        None
+    }
+
+    /// The middle of the air around an edge of the sharp shape, looked at on a small ring around it. None where that isn't one piece.
+    fn between_walls(&mut self, p: P3, along: P3, near: f64) -> Option<P3> {
+        const PLACES: usize = 24;
+        let [one, other] = sizes::across(unit(along));
+        let at = |turn: f64| add(scale(one, turn.cos()), scale(other, turn.sin()));
+        let mut is_air = |turn: f64| self.sharp.value(add(p, scale(at(turn), near))) > 1e-3 * near;
+        let step = std::f64::consts::TAU / PLACES as f64;
+        let all: Vec<bool> = (0..PLACES).map(|i| is_air((i as f64 + 0.37) * step)).collect();
+        let (mut begins, mut ends) = (vec![], vec![]);
+        for i in 0..PLACES {
+            let next = all[(i + 1) % PLACES];
+            if next == all[i] {
+                continue;
+            }
+            let (mut before, mut after) = ((i as f64 + 0.37) * step, (i as f64 + 1.37) * step);
+            for _ in 0..12 {
+                let middle = 0.5 * (before + after);
+                if is_air(middle) == next {
+                    after = middle;
+                } else {
+                    before = middle;
+                }
+            }
+            if next { &mut begins } else { &mut ends }.push(after);
+        }
+        let ([from], [to]) = (&begins[..], &ends[..]) else {
+            return None;
+        };
+        let to = if to < from { to + std::f64::consts::TAU } else { *to };
+        Some(at(0.5 * (from + to)))
+    }
+
     /// The face that is seen at a pixel, and where.
     pub fn face(&mut self, eye: &Eye, at: P2) -> Option<(Face, P3)> {
         let [from, way] = eye.ray(at);

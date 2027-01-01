@@ -207,7 +207,7 @@ fn moves() -> Vec<Command> {
             "view_flat",
             "Perspective",
             &["Num 5"],
-            "orthographic",
+            "orthographic isometric parallel",
             2,
             "Turn perspective on or off",
             |l, _| {
@@ -250,6 +250,15 @@ fn moves() -> Vec<Command> {
             2,
             "Look from the active object, along its axis. Again: look from where it was before",
             |l, _| l.task = Some(Task::Through),
+        ),
+        (
+            "camera_to_view",
+            "Align Active Camera to View",
+            &["Ctrl+Alt+Num 0"],
+            "put move place set lock match current here",
+            2,
+            "Put the camera where you look from, and look through it: the picked one, or else the one in use",
+            |l, _| l.task = Some(Task::CameraToView),
         ),
         (
             "view_moves_object",
@@ -855,7 +864,6 @@ fn shown() -> Vec<Command> {
 fn align_to_view() -> Command {
     Command {
         at: Where::View,
-        keys: &["Ctrl+Alt+Num 0"],
         words: "camera lamp aim place object",
         refuses: |s| s.active.is_none().then_some("Nothing is picked"),
         inputs: vec![

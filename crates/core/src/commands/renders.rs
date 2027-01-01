@@ -109,7 +109,7 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "viewport opengl playblast picture image without camera",
+            words: "viewport opengl playblast picture image screenshot without camera",
             inputs: [eye(), frame(), anyway(), picked()]
                 .into_iter()
                 .chain(for_one())

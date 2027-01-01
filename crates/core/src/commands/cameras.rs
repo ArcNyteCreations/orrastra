@@ -88,7 +88,16 @@ pub(super) fn list() -> Vec<Command> {
                     }),
                 ],
                 aims(),
-                vec![used, new()],
+                vec![
+                    maybe(text(
+                        "around",
+                        "Around",
+                        "The box of what it films, its lowest and its highest corner: six numbers. Left out: as the settings of the nodes \
+                         tell it, which for a shape that is sculpted, bent or repeated they don't",
+                    )),
+                    used,
+                    new(),
+                ],
             ]
             .concat(),
             ..plain(
@@ -424,7 +433,14 @@ fn create(edit: &mut Edit, args: &Args) -> Result<()> {
         .find(|shot| *shot.id == *args.text("shot"))
         .ok_or_else(|| anyhow!("There is no ready shot {}", args.text("shot")))?;
     let of = args.0.text("object").filter(|id| !id.is_empty());
-    let (low, high) = subject(edit, of);
+    let (low, high) = match args.0.get("around").and_then(Value::numbers::<6>) {
+        Some([a, b, c, d, e, f]) => ([a, b, c], [d, e, f]),
+        None => subject(edit, of),
+    };
+    ensure!(
+        (0..3).all(|k| low[k] <= high[k]),
+        "The box it films has its lowest corner first"
+    );
     let none = Value::Int(0);
     let aspect = camera::aspect(&edit.state.scene, &none, &none);
     let mut nodes = shot.build(&Around {
