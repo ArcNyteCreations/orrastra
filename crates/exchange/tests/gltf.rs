@@ -305,15 +305,16 @@ fn a_material_comes_with_its_numbers_and_pictures() {
     views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": 4}));
     views.push(json!({"buffer": 0, "byteOffset": at + 9, "byteLength": 4}));
     made.json["images"] = json!([
-        {"bufferView": 2, "name": "Hull"}, {"bufferView": 3, "name": "Hull"}, {"uri": "normal%20map.png"}, {"uri": "../out.png"},
+        {"bufferView": 2, "name": "Hull"}, {"bufferView": 3, "name": " Hull "}, {"uri": "normal%20map.png"}, {"uri": "../out.png"},
     ]);
     made.json["samplers"] = json!([{"wrapS": 33071}]);
     made.json["textures"] = json!([{"source": 0}, {"source": 1, "sampler": 0}, {"source": 2}, {"source": 3}]);
     made.json["materials"] = json!([
-        {"name": "Hull", "alphaMode": "MASK", "emissiveFactor": [1, 0.5, 0], "normalTexture": {"index": 2, "scale": 0.5},
-            "emissiveTexture": {"index": 3}, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 8}},
+        {"name": "Hull", "alphaMode": "MASK", "emissiveFactor": [2, 1, 0], "normalTexture": {"index": 2, "scale": 0.5},
+            "emissiveTexture": {"index": 3}, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 4}},
             "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}, "roughnessFactor": 0.25}},
-        {"name": "Hull", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 0.5], "metallicFactor": 0}},
+        {"name": "Hull", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 0.5], "metallicFactor": 0},
+            "extensions": {"KHR_materials_ior": {"ior": 0}}},
     ]);
     let path = made.glb("hull.glb", folder.path());
     let model = Model::open(&path, 24.0).unwrap();
@@ -325,8 +326,8 @@ fn a_material_comes_with_its_numbers_and_pictures() {
     );
     assert_eq!((hull.metallic, hull.roughness, hull.bump), (1.0, 0.25, 0.5));
     assert_eq!(
-        (pane.see_through, pane.opacity, pane.metallic),
-        (SeeThrough::Mixed, 0.5, 0.0)
+        (pane.see_through, pane.opacity, pane.metallic, pane.ior),
+        (SeeThrough::Mixed, 0.5, 0.0, 1.5)
     );
 
     let inside = |shown: &Option<orrastra_exchange::Shown>| {

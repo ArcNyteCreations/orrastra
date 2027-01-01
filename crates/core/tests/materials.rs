@@ -744,3 +744,35 @@ fn a_model_brings_its_materials() {
     );
     assert_eq!(bench.many(), before + 2);
 }
+
+/// Files hold numbers that a setting doesn't take. That must never keep the model out.
+#[test]
+fn a_model_with_odd_numbers_comes_in() {
+    let bench = Bench::new();
+    let materials = r#"{"Odd": {"look": {"base_color": [1.2, -0.001, 1.0], "roughness": 1.01, "metallic": -1, "ior": 1e300,
+            "emission_color": [3, 0, 0], "emission_strength": 1e300, "alpha": 2}, "see_through": true, "cut": 1e300,
+        "pictures": {"color": {"image": "/m/a.png"}, "normal": {"image": "/m/b.png", "strength": -5000},
+            "rough": {"image": "/m/c.png", "roughness": 1e300, "metallic": -1e300}}}}"#;
+    let materials = Value::read(materials).unwrap();
+    bench.run("add_model", [("path", "/m/odd.glb".into()), ("materials", materials)]);
+    let now = bench.0.now();
+    let (_, _, slots) = now
+        .scene
+        .material_slots(now.scene.objects().get(&now.picked[0]).unwrap())
+        .remove(0);
+    let odd = now.scene.materials().get(slots.text("Odd").unwrap()).unwrap();
+    assert_eq!(odd.setting("principled.base_color").unwrap(), &[1.0, 0.0, 1.0].into());
+    assert_eq!(odd.setting("principled.roughness").unwrap().number(), Some(1.0));
+    // bumps the other way round are not flat
+    let of = |kind: &str| now.scene.nodes().iter().find(|(_, n)| *n.kind == *kind).unwrap();
+    assert_eq!(
+        of("look_normal_map").1.setting("strength").unwrap().number(),
+        Some(1000.0)
+    );
+    let (turns, _) = of("value_vector_math");
+    assert!(
+        now.scene
+            .wires_in(of("look_normal_map").0)
+            .any(|wire| wire.from == *turns)
+    );
+}

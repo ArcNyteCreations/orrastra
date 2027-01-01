@@ -103,6 +103,21 @@ pub struct Range {
 }
 
 impl Setting {
+    /// The value, with numbers that lie outside of what it takes brought to the end of that.
+    pub fn nearest(&self, value: Value) -> Value {
+        let (Kind::Number(r) | Kind::Numbers(r) | Kind::Color(r)) = &self.kind else {
+            return value;
+        };
+        let one = |v: &Value| match v.number() {
+            Some(x) if x < r.min || x > r.max => x.clamp(r.min, r.max).into(),
+            _ => v.clone(),
+        };
+        match &value {
+            Value::List(all) => Value::List(all.iter().map(one).collect()),
+            v => one(v),
+        }
+    }
+
     /// Why this value can't be taken, in words for the person.
     pub fn refuses(&self, value: &Value) -> Option<String> {
         let one = |r: &Range, v: &Value| -> Option<String> {

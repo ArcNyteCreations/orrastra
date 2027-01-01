@@ -300,6 +300,16 @@ fn materials_for(edit: &mut Edit, node: &Name, args: &Args) -> Result<()> {
     edit.set(node, SLOTS, Value::Map(slots))
 }
 
+/// Sets a number of a file, which may lie outside of what the setting takes: that must not keep the model out.
+fn near(edit: &mut Edit, node: &Name, id: &str, value: Value) -> Result<()> {
+    let kind = edit.state.scene.kind(&edit.node(node)?);
+    let value = match kind.as_ref().and_then(|kind| kind.setting(id)) {
+        Some(setting) => setting.nearest(value),
+        None => value,
+    };
+    edit.set(node, id, value)
+}
+
 fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
     let none = Map::default();
     let look = of.map("look").unwrap_or(&none);
@@ -316,7 +326,7 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
         let id = format!("principled.{name}");
         let setting = orrastra_scene::material_setting(&id);
         let setting = setting.ok_or_else(|| anyhow!("A material has no setting {id}"))?;
-        made.set(&id, checked(setting, value.clone())?);
+        made.set(&id, checked(setting, setting.nearest(value.clone()))?);
     }
     let id = edit.id()?;
     edit.put_material(&id, made);
@@ -334,7 +344,7 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
     let times = |edit: &mut Edit, from: &Name, out: &str, by: f64, y: f64| -> Result<(Name, &'static str)> {
         let math = edit.add_node("value_math", [-280.0, y])?;
         edit.set(&math, "operation", "multiply".into())?;
-        edit.set(&math, "b", by.into())?;
+        near(edit, &math, "b", by.into())?;
         edit.connect(from, out, &math, "a")?;
         Ok((math, "value"))
     };
@@ -364,7 +374,7 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
                     from = edit.add_node("value_mix", [-280.0, y])?;
                     edit.set(&from, "mode", "multiply".into())?;
                     edit.set(&from, "factor", 1.0.into())?;
-                    edit.set(&from, "colour_b", by)?;
+                    near(edit, &from, "colour_b", by)?;
                     edit.connect(&image, "colour", &from, "a")?;
                 }
                 let out = if from == image { "colour" } else { "value" };
@@ -378,7 +388,7 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
                     if let Some(least) = of.get("cut").and_then(Value::number) {
                         let cut = edit.add_node("value_math", [-280.0, y + 124.0])?;
                         edit.set(&cut, "operation", "greater_than".into())?;
-                        edit.set(&cut, "b", least.into())?;
+                        near(edit, &cut, "b", least.into())?;
                         edit.connect(&from, out, &cut, "a")?;
                         (from, out) = (cut, "value");
                     }
@@ -400,8 +410,19 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
             }
             "normal" => {
                 let normal = edit.add_node("look_normal_map", [-560.0, y])?;
-                edit.set(&normal, "strength", number(one, "strength", 1.0).into())?;
-                edit.connect(&image, "colour", &normal, "colour")?;
+                let strength = number(one, "strength", 1.0);
+                near(edit, &normal, "strength", strength.abs().into())?;
+                let (mut from, mut out) = (image.clone(), "colour");
+                if strength < 0.0 {
+                    // what stood out goes in: red and green the other way round
+                    from = edit.add_node("value_vector_math", [-700.0, y])?;
+                    edit.set(&from, "operation", "multiply_add".into())?;
+                    edit.set(&from, "b", [-1.0, -1.0, 1.0].into())?;
+                    edit.set(&from, "c", [1.0, 1.0, 0.0].into())?;
+                    edit.connect(&image, "colour", &from, "a")?;
+                    out = "value";
+                }
+                edit.connect(&from, out, &normal, "colour")?;
                 edit.connect(&normal, "normal", &surface, "normal")?;
             }
             _ => {}

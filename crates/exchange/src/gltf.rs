@@ -241,8 +241,16 @@ pub(crate) fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
 fn pictures(json: &Value) -> Vec<Arc<str>> {
     let mut known = BTreeSet::new();
     let all = list(json, "images").iter();
-    all.map(|image| free(&mut known, called(image).unwrap_or("picture")))
-        .collect()
+    all.map(|image| {
+        free(
+            &mut known,
+            called(image)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("picture"),
+        )
+    })
+    .collect()
 }
 
 /// The name, or one with a number behind it when it is taken.
@@ -382,6 +390,8 @@ fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>
         let surface = m.get("pbrMetallicRoughness").unwrap_or(none);
         let more = |name: &str| extension(m, name).unwrap_or(none);
         let coat = more("KHR_materials_clearcoat");
+        let glow = numbers(m, "emissiveFactor", [0.0; 3]);
+        let brighter = glow.into_iter().fold(1.0, f64::max); // what a color can't hold
         let [r, g, b, opacity] = numbers(surface, "baseColorFactor", [1.0; 4]);
         all.push(Material {
             name: free(&mut known, called(m).unwrap_or("material")),
@@ -394,12 +404,15 @@ fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>
             },
             metallic: number(surface, "metallicFactor", 1.0),
             roughness: number(surface, "roughnessFactor", 1.0),
-            ior: number(more("KHR_materials_ior"), "ior", 1.5),
+            // less than 1 is no glass there is: some write 0 for "mirrors everything"
+            ior: Some(number(more("KHR_materials_ior"), "ior", 1.5))
+                .filter(|x| *x >= 1.0)
+                .unwrap_or(1.5),
             clear: number(more("KHR_materials_transmission"), "transmissionFactor", 0.0),
             coat: number(coat, "clearcoatFactor", 0.0),
             coat_roughness: number(coat, "clearcoatRoughnessFactor", 0.0),
-            glow: numbers(m, "emissiveFactor", [0.0; 3]).map(|x| x as f32),
-            glow_strength: number(more("KHR_materials_emissive_strength"), "emissiveStrength", 1.0),
+            glow: glow.map(|x| (x / brighter) as f32),
+            glow_strength: brighter * number(more("KHR_materials_emissive_strength"), "emissiveStrength", 1.0),
             bump: m.get("normalTexture").map_or(1.0, |n| number(n, "scale", 1.0)),
             color_picture: shown(surface.get("baseColorTexture"))?,
             rough_picture: shown(surface.get("metallicRoughnessTexture"))?,
