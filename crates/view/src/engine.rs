@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use orrastra_color::Colors;
 use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::{Bench, Dots, Geometry, LightPicture, Picture};
@@ -17,13 +17,14 @@ use orrastra_nodes::light::{Light, Shines, light_of, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
 use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{
-    Crowd, CrowdPlaced, Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Slide, Strands,
-    Subject, Thing, View,
+    Crowd, CrowdPlaced, Doors, Form, Front, Kind, Lamp, LampKind, Large, Object, Point, Projection, Rows, Slide,
+    Strands, Subject, Thing, View,
 };
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
 use crate::coats::Coats;
 use crate::columns::{self, Known};
+use crate::deep::Deep;
 use crate::laid::{Laid, NotLaid, is_too_much};
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
@@ -360,6 +361,7 @@ impl Parts {
             forms: all.forms,
             things: all.things,
             crowds: all.crowds,
+            larges: all.larges,
             objects,
             materials: std::mem::take(&mut materials.all),
             strands: match scene.render_setting("curve_shape").text() {
@@ -671,6 +673,7 @@ struct Gathered {
     forms: Vec<Arc<Form>>,
     things: Vec<Thing>,
     crowds: Vec<CrowdPlaced>,
+    larges: Vec<Large>,
     recipes: HashMap<*const Bodies, u32>,
     /// Where in `forms` those of geometries are.
     known: HashMap<*const Form, u32>,
@@ -709,6 +712,8 @@ struct Geometries {
     laid: HashMap<(usize, bool), LaidShape>,
     /// By where what is in them lies.
     crowds: HashMap<Vec<usize>, (Inside, Arc<Crowd>)>,
+    /// Those that the engine gets as levels of detail, by the levels.
+    larges: HashMap<usize, (Arc<Levels>, Arc<Deep>)>,
 }
 
 /// What a crowd was made of.
@@ -787,8 +792,12 @@ const SAME: Rows = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 
 /// what is far away can only be plainer once the engine picks levels of detail (piece 10).
 const THINGS: u64 = 4 << 20;
 const CORNERS: u64 = 64 << 20;
-/// The same of corners for a plain view. With more, `Viewer` draws it, which takes levels of detail; that goes once the engine takes them too.
-const PLAIN_CORNERS: u64 = 1 << 18;
+/// The same of corners for a plain view. A geometry with more than `LARGE`, or with so many things, comes as levels of detail, and so do all
+/// for which no room is left. Each costs every ray a look: with more than `LARGES` the old `Viewer` draws the view.
+const PLAIN_CORNERS: u64 = 1 << 22;
+const LARGE: u64 = 1 << 18;
+const LARGE_THINGS: u64 = 1 << 19;
+const LARGES: usize = 1 << 9;
 
 /// There is no room for all of a scene.
 #[derive(Debug)]
@@ -975,11 +984,19 @@ impl Gathered {
         if place.back().is_none() {
             return Ok(());
         }
+        let deep = (self.laid.is_some() && !levels.patches.is_empty()).then(|| self.deep(levels));
+        let left = self.room.map_or(u64::MAX, |[_, corners]| corners.min(LARGE));
+        if let Some(deep) = deep.as_ref().filter(|deep| deep.corners() > left) {
+            return self.large(deep, place, id, of);
+        }
         let mut nests = Nests::default();
         let Some(whole) = self.nest(levels, from, of, &mut nests, bench)? else {
             return Ok(());
         };
         let many = nests.all[whole].many;
+        if let Some(deep) = deep.as_ref().filter(|_| many > LARGE_THINGS) {
+            return self.large(deep, place, id, of);
+        }
         self.takes(0, many)?;
         let mut drawn = nests.all.iter().flat_map(|nest| &nest.drawable.forms);
         if self.is_crowd(many) && !drawn.any(|(_, form)| form.kind.is_thickened()) {
@@ -1003,6 +1020,28 @@ impl Gathered {
                 object: id,
             };
             self.things.push(thing);
+        });
+        Ok(())
+    }
+
+    /// The levels of a geometry for the engine, the same as before.
+    fn deep(&mut self, levels: &Arc<Levels>) -> Arc<Deep> {
+        let key = Arc::as_ptr(levels).addr();
+        let known = self.geometries.larges.get(&key).or_else(|| self.old.larges.get(&key));
+        let deep = known.map_or_else(|| Arc::new(Deep::new(levels)), |(_, deep)| deep.clone());
+        self.geometries.larges.insert(key, (levels.clone(), deep.clone()));
+        deep
+    }
+
+    /// Has the engine take as much of a geometry as the eye needs. Its levels know nothing of what single faces are made of.
+    fn large(&mut self, deep: &Arc<Deep>, place: &Matrix, id: u32, of: &mut MadeOf) -> Result<()> {
+        ensure!(self.larges.len() < LARGES, TooLarge);
+        self.larges.push(Large {
+            detail: deep.clone(),
+            place: rows(place, &SAME),
+            material: (of.materials).with(of.scene, of.object, of.said, &[], false),
+            id,
+            object: id,
         });
         Ok(())
     }

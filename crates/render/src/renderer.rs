@@ -44,6 +44,10 @@ const FEW: u32 = 8;
 /// A plain view that rests this long gets smooth edges, as the mean of so many pictures.
 const RESTS: Duration = Duration::from_millis(150);
 const SMOOTH: u32 = 16;
+/// While something finer is on its way, it is looked for so often.
+const FINER: Duration = Duration::from_millis(4);
+/// Large geometries may always have this much of the card.
+const LEAST: u64 = 64 << 20;
 /// What only pictures need that follow light stays on the card for so long after the last one.
 const KEEPS: Duration = Duration::from_secs(10);
 
@@ -161,6 +165,9 @@ struct State {
     newest: Option<Shown>,
     /// What the thread has on the card, in bytes.
     bytes: u64,
+    /// What it may have, and how much coarser large geometries are for want of more.
+    room: Option<u64>,
+    coarse: f64,
     over: bool,
 }
 
@@ -180,6 +187,8 @@ impl Default for State {
             read: None,
             newest: None,
             bytes: 0,
+            room: None,
+            coarse: 0.0,
             over: false,
         }
     }
@@ -328,6 +337,16 @@ impl Renderer {
     pub fn memory(&self) -> u64 {
         lock(&self.shared).bytes
     }
+
+    /// It may have so many bytes there. Large geometries are as coarse as that asks for; all else takes what it needs.
+    pub fn room(&self, bytes: u64) {
+        lock(&self.shared).room = Some(bytes);
+    }
+
+    /// How many times farther from the real shapes large geometries are for want of room. 0 or 1: not at all.
+    pub fn coarse(&self) -> f64 {
+        lock(&self.shared).coarse
+    }
 }
 
 impl Drop for Renderer {
@@ -457,6 +476,7 @@ fn on_card(
             lit: None,
             later: Later::default(),
             ahead: Ahead::default(),
+            details: 0,
         };
         while making.step(&mut tracer, cards, kept)? {}
         Ok(())
@@ -531,6 +551,8 @@ struct Making<'a, 's, 'e> {
     lit: Option<Instant>,
     later: Later<'s>,
     ahead: Ahead,
+    /// Which state of large geometries the plain pictures are of.
+    details: u64,
 }
 
 /// A view on the card.
@@ -689,6 +711,7 @@ impl<'s> Making<'_, 's, '_> {
             }
             let long = Duration::from_millis(if self.rest.is_some() { 3 } else { 500 });
             let long = if steps { long.min(RESTS) } else { long };
+            let long = if tracer.details().0 { long.min(FINER) } else { long };
             state = self
                 .shared
                 .1
@@ -716,6 +739,7 @@ impl<'s> Making<'_, 's, '_> {
             }
             self.changed = Instant::now();
         }
+        let room = state.room;
         let newer = state
             .order
             .clone()
@@ -762,6 +786,19 @@ impl<'s> Making<'_, 's, '_> {
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => return Err(anyhow!("Making the programs broke")),
+            }
+        }
+        if let Some(room) = room {
+            let (all, own) = (tracer.memory().iter().sum::<u64>(), tracer.memory_of_details());
+            tracer.room(room.saturating_sub(all - own).max(LEAST));
+        }
+        let plain = self.views.values().filter_map(|v| v.wanted.as_ref());
+        let plain = plain.filter(|(_, w)| !w.lit).map(|(_, w)| (&w.plainly, w.size));
+        tracer.watch(plain)?;
+        let (_, details) = tracer.details();
+        if std::mem::replace(&mut self.details, details) != details {
+            for view in self.views.values_mut().filter(|v| v.light.is_none()) {
+                (view.drawn[1], view.before) = (0, None);
             }
         }
         // what one sees at once comes before light
@@ -942,7 +979,7 @@ impl<'s> Making<'_, 's, '_> {
         } else {
             tracer.plain(pane, plainly, Some(next), &image)?;
         }
-        let finished = pane.many() >= SMOOTH;
+        let finished = pane.many() >= SMOOTH && !tracer.details().0;
         there.drawn = [number; 2];
         Ok(Drawn {
             image,
@@ -976,7 +1013,9 @@ impl<'s> Making<'_, 's, '_> {
     /// Says what it has of the card's memory.
     fn counts(&self, tracer: &Tracer) {
         let bytes = tracer.memory().iter().sum::<u64>() + self.images.iter().map(|i| i.bytes()).sum::<u64>();
-        lock(self.shared).bytes = bytes + self.views.values().map(ViewThere::bytes).sum::<u64>();
+        let mut state = lock(self.shared);
+        state.bytes = bytes + self.views.values().map(ViewThere::bytes).sum::<u64>();
+        state.coarse = tracer.coarse();
     }
 
     fn begins(&mut self, tracer: &mut Tracer, number: u64, order: Order, kept: &mut Kept) -> Result<()> {

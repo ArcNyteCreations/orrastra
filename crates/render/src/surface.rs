@@ -1812,6 +1812,7 @@ mod tests {
             &mut plains,
             &mut pictures,
             &mut Default::default(),
+            None,
             &subject,
             [0.0; 3],
             64,

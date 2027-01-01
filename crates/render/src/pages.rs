@@ -11,7 +11,7 @@ use orrastra_gpu::{BoxTree, Buffer, Card, Placed, PlacedTree, TriangleTree, Turn
 
 use crate::paths::{FormOnCard, Page, ThingOnCard};
 use crate::placed::{box_of, box_of_all, counted_from, longest, rows_of, sent, turned_back};
-use crate::plain::{PlainThere, Wires};
+use crate::plain::PlainThere;
 use crate::recipes::RecipeThere;
 use crate::subject::{Crowd, CrowdPlaced, Form, Kind, Rows, Thing};
 use crate::tree::{NONE, Node, Tree};
@@ -30,10 +30,22 @@ const STRANDS: u32 = 5;
 /// The number of a thing among all has that of its page above so many bits: see shaders/shapes.slang.
 pub(crate) const IN_PAGE: u32 = 22;
 
+/// Where a form is on the card.
+#[derive(Clone)]
+pub(crate) struct FormThere {
+    /// Of its record.
+    at: u64,
+    /// Of one that is triangles, for the ray hardware.
+    tree: Option<Arc<TriangleTree>>,
+    pub low: V3,
+    pub high: V3,
+    /// Never thinner than some pixels, so how thick it is depends on where the eye is.
+    pub is_thickened: bool,
+}
+
 /// Forms on the card.
 pub(crate) struct FormsThere {
-    /// Where the record of each is, and the tree of one that is triangles the ray hardware knows.
-    all: Vec<(u64, Option<Arc<TriangleTree>>)>,
+    pub all: Vec<FormThere>,
     records: Buffer,
     _plain: Vec<Option<PlainThere>>,
     _recipes: Vec<RecipeThere>,
@@ -69,10 +81,15 @@ impl FormsThere {
         };
         let records: Vec<FormOnCard> = forms.iter().zip(&plain).map(record).collect();
         let records = sent(card, turns, bytemuck::cast_slice(&records))?;
-        let tree = |p: &Option<PlainThere>| p.as_ref().and_then(|p| p.tree.clone());
-        let at = |i: usize| records.address() + (i * size_of::<FormOnCard>()) as u64;
+        let there = |(i, (form, plain)): (usize, (&Arc<Form>, &Option<PlainThere>))| FormThere {
+            at: records.address() + (i * size_of::<FormOnCard>()) as u64,
+            tree: plain.as_ref().and_then(|p| p.tree.clone()),
+            low: form.low,
+            high: form.high,
+            is_thickened: form.kind.is_thickened(),
+        };
         Ok(FormsThere {
-            all: plain.iter().enumerate().map(|(i, p)| (at(i), tree(p))).collect(),
+            all: forms.iter().zip(&plain).enumerate().map(there).collect(),
             records,
             _plain: plain,
             _recipes: recipes,
@@ -84,12 +101,16 @@ impl FormsThere {
     }
 }
 
+/// What [`Standing::add`] gets for a thing that doesn't move.
+pub(crate) const STILL: (u32, &[Rows]) = (0, &[]);
+
 /// Things as the card has them, counted from `middle`, before they are in pages.
 pub(crate) struct Standing<'a> {
     pub things: Vec<ThingOnCard>,
-    forms: (&'a [Arc<Form>], &'a FormsThere),
+    forms: &'a [FormThere],
     middle: [f64; 3],
-    wires: Wires,
+    /// How thick lines and dots get at most in a box.
+    thick: &'a dyn Fn([V3; 2]) -> f32,
     boxes: Vec<[V3; 2]>,
     /// For the ray hardware: the rows that bring the box from 0 to 1 around it, or triangles to where they are.
     rows: Vec<[[f32; 4]; 3]>,
@@ -97,24 +118,21 @@ pub(crate) struct Standing<'a> {
 }
 
 impl<'a> Standing<'a> {
-    pub fn new(forms: &'a [Arc<Form>], there: &'a FormsThere, middle: [f64; 3], wires: Wires) -> Standing<'a> {
+    pub fn new(forms: &'a [FormThere], middle: [f64; 3], thick: &'a dyn Fn([V3; 2]) -> f32) -> Standing<'a> {
         Standing {
             things: vec![],
-            forms: (forms, there),
+            forms,
             middle,
-            wires,
+            thick,
             boxes: vec![],
             rows: vec![],
             trees: vec![],
         }
     }
 
-    /// `moves`: where its places lie in the list of all ways while the shutter is open, and those places. 0 and none if it stands still.
+    /// `moves`: where its places lie in the list of all ways while the shutter is open, and those places.
     pub fn add(&mut self, thing: &Thing, (moves, moments): (u32, &[Rows])) -> Result<()> {
-        let (forms, there) = self.forms;
-        let number = thing.form as usize;
-        let form = forms.get(number).context("a thing without a form")?;
-        let (address, tree) = &there.all[number];
+        let form = self.forms.get(thing.form as usize).context("a thing without a form")?;
         let Some((back, mut least)) = turned_back(&thing.place) else {
             return Ok(()); // it is flat or not there at all: nothing to see
         };
@@ -126,7 +144,7 @@ impl<'a> Standing<'a> {
             back,
             at: std::array::from_fn(|k| (thing.place[k][3] - middle[k]) as f32),
             least,
-            form: *address,
+            form: form.at,
             material: thing.material,
             id: thing.id,
             object: thing.object,
@@ -135,15 +153,15 @@ impl<'a> Standing<'a> {
         });
         if moves != 0 {
             // the hardware knows one place for each: what moves is a box that our own code looks into
-            let around = box_of_all(moments, middle, form, &self.wires);
+            let around = box_of_all(moments, middle, form, self.thick);
             self.boxes.push(around);
             self.rows.push(rows_of(around));
             self.trees.push(None);
             return Ok(());
         }
         let (mut around, mut rows) = box_of(&thing.place, middle, form.low, form.high);
-        if form.kind.is_thickened() {
-            let thick = self.wires.most(around);
+        if form.is_thickened {
+            let thick = (self.thick)(around);
             let wider = back.map(|row| thick * row.iter().map(|x| x * x).sum::<f32>().sqrt());
             let (low, high) = (0..3).fold((form.low, form.high), |(mut low, mut high), k| {
                 (low[k], high[k]) = (low[k] - wider[k], high[k] + wider[k]);
@@ -151,12 +169,12 @@ impl<'a> Standing<'a> {
             });
             (around, rows) = box_of(&thing.place, middle, low, high);
         }
-        if tree.is_some() {
+        if form.tree.is_some() {
             rows = counted_from(&thing.place, middle);
         }
         self.boxes.push(around);
         self.rows.push(rows);
-        self.trees.push(tree.as_deref());
+        self.trees.push(form.tree.as_deref());
         Ok(())
     }
 }
@@ -270,21 +288,23 @@ impl PagesThere {
 /// A crowd on the card.
 pub(crate) struct CrowdThere {
     /// In the crowd's space they count from here.
-    middle: [f64; 3],
-    pages: PagesThere,
-    forms: FormsThere,
+    pub middle: [f64; 3],
+    pub pages: PagesThere,
+    /// Several crowds may share some.
+    pub forms: Vec<Arc<FormsThere>>,
 }
 
 impl CrowdThere {
-    /// Its pages where it stands, counted from `middle`. `made_of` is where the numbers of its materials are. None of one that is flat.
-    pub fn in_place(&self, of: &CrowdPlaced, middle: [f64; 3], made_of: u64) -> Vec<Page> {
-        let Some((back, least)) = turned_back(&of.place) else {
+    /// Its pages where it stands, counted from `middle`. `made_of` is where the numbers of its materials are, and `id` and `object` come on
+    /// top of what its things say. None of one that is flat.
+    pub fn in_place(&self, place: &Rows, [id, object]: [u32; 2], middle: [f64; 3], made_of: u64) -> Vec<Page> {
+        let Some((back, least)) = turned_back(place) else {
             return vec![];
         };
-        let rows = of.place.map(|[x, y, z, _]| [x, y, z].map(|x| x as f32));
+        let rows = place.map(|[x, y, z, _]| [x, y, z].map(|x| x as f32));
         let at: V3 = std::array::from_fn(|r| {
-            let own = (0..3).map(|k| of.place[r][k] * self.middle[k]).sum::<f64>();
-            (own + of.place[r][3] - middle[r]) as f32
+            let own = (0..3).map(|k| place[r][k] * self.middle[k]).sum::<f64>();
+            (own + place[r][3] - middle[r]) as f32
         });
         let one = |page: &Page| {
             let (low, high) = (page.low, page.high);
@@ -306,8 +326,8 @@ impl CrowdThere {
                 at,
                 rows,
                 least,
-                id: of.id,
-                object: of.object,
+                id,
+                object,
                 ..*page
             }
         };
@@ -315,7 +335,7 @@ impl CrowdThere {
     }
 
     fn bytes(&self) -> u64 {
-        self.pages.bytes() + self.forms.bytes()
+        self.pages.bytes() + self.forms.iter().map(|forms| forms.bytes()).sum::<u64>()
     }
 }
 
@@ -394,11 +414,12 @@ fn crowd_there(
         [low, high] if low <= high => 0.5 * (low + high),
         _ => 0.0,
     });
-    let mut standing = Standing::new(&crowd.forms, &forms, middle, Wires::default());
-    crowd
-        .things
-        .iter()
-        .try_for_each(|thing| standing.add(thing, (0, &[])))?;
+    let mut standing = Standing::new(&forms.all, middle, &|_| 0.0);
+    crowd.things.iter().try_for_each(|thing| standing.add(thing, STILL))?;
     let pages = PagesThere::new(card, turns, standing, most, is_solid, &|_| false)?;
-    Ok(CrowdThere { middle, pages, forms })
+    Ok(CrowdThere {
+        middle,
+        pages,
+        forms: vec![Arc::new(forms)],
+    })
 }

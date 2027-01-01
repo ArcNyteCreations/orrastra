@@ -25,6 +25,8 @@ pub struct ViewPen {
     quiet: Instant,
     /// When a hand last did something in the window. Work that comes in draws the window anew too, and holds up nothing.
     hand: Instant,
+    /// When `viewer` drew last.
+    drew: Instant,
     /// The view whose edges were made smoother last.
     softer: Option<usize>,
 }
@@ -100,6 +102,9 @@ pub(crate) const RESTS: Duration = Duration::from_millis(150);
 /// While a hand goes on it gets its finer shapes only after so long: a value that is dragged soon shows the next shape.
 const FINER: Duration = Duration::from_secs(3);
 
+/// Stage 2's drawing keeps what it has on the card for so long after its last picture.
+const KEEPS: Duration = Duration::from_secs(3);
+
 /// So many pictures make one with smooth edges. Not fewer on a slow card: a view at rest looks the same each time.
 const SMOOTH: u32 = 16;
 
@@ -121,6 +126,7 @@ impl ViewPen {
             views: vec![],
             quiet: Instant::now(),
             hand: Instant::now(),
+            drew: Instant::now(),
             softer: None,
         })
     }
@@ -294,6 +300,11 @@ impl ViewPen {
             if let Some(engine) = self.engine.as_mut().filter(|_| self.viewer.is_whole(i)) {
                 engine.is_followed(i);
             }
+        }
+        if self.others().next().is_some() {
+            self.drew = Instant::now();
+        } else if self.drew.elapsed() > KEEPS {
+            self.viewer.rest();
         }
         Ok((0..views.len()).filter_map(|i| self.picture(i)).collect())
     }

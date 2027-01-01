@@ -12,6 +12,7 @@
 
 mod calm;
 mod camera;
+mod detail;
 pub mod judge;
 mod lights;
 mod masked;
@@ -40,6 +41,7 @@ pub mod trials;
 
 pub use calm::Calm;
 pub use camera::{Bend, Iris, Part, Projection, Ray, View};
+pub use detail::{Branch, Detail};
 pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use masked::{Masked, MaskedOnCard, MaskedThere};
 pub use matcap::{MATCAPS, MatCap};
@@ -51,6 +53,6 @@ pub use renderer::{Drawn, Follows, Heard, OnCard, Order, Renderer, Shown, Wanted
 pub use screen::{Lay, ToScreen};
 pub use shutter::{Exposure, Lines, Rolling};
 pub use solid::{Cavity, Looks, Pane, Seen, Shine};
-pub use subject::{Crowd, CrowdPlaced, Form, Kind, Moves, Object, Rows, Strands, Subject, Thing};
+pub use subject::{Crowd, CrowdPlaced, Form, Kind, Large, Moves, Object, Rows, Strands, Subject, Thing};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
 pub use tracer::{Done, Given, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};
