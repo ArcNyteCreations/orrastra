@@ -89,7 +89,7 @@ pub use orrastra_store::{CardMemory, CardShare, CardUse, Short, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
 pub use picks::{Among, Body, Item, Known, Nets, On, Sizes};
-pub use practice::hall;
+pub use practice::{hall, panel};
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script, wall_is_at};
@@ -106,7 +106,7 @@ pub use tools::{
     Axes, Base, CURSOR, Handling, MEASURE, Pivot, Pointer, SCULPT, SHAPE, Snapping, Target, Targets, round_to,
 };
 pub use town::{district, write as write_town};
-pub use trial::{Part, Trial};
+pub use trial::{Cutting, From, Part, Trial};
 pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};
 

@@ -2804,20 +2804,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "orrastra-cutting"
-version = "0.0.1"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "bytemuck",
- "orrastra-field",
- "orrastra-gpu",
- "orrastra-slang",
- "windows-sys 0.61.2",
- "winit",
-]
-
-[[package]]
 name = "orrastra-denoise"
 version = "0.0.1"
 dependencies = [
@@ -3080,7 +3066,6 @@ dependencies = [
  "bytemuck",
  "orrastra-color",
  "orrastra-core",
- "orrastra-cutting",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-gpu",

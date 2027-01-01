@@ -24,7 +24,6 @@ orrastra-store = { path = "../store" }
 
 [dev-dependencies]
 orrastra-core = { path = "../core" }
-orrastra-cutting = { path = "../cutting" }
 orrastra-strokes = { path = "../strokes" }
 tempfile = "3"
 

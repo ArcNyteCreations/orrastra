@@ -26,19 +26,17 @@ xdotool windowminimize "$window"
 sleep 0.5
 xdotool windowactivate --sync "$window" windowsize "$window" 900 600
 sleep 1
-if [ "$(basename "$1")" = orrastra ]; then # the cutting test has only one
-    xdotool mousemove --window "$window" 300 300 key F3
-    sleep 0.5
-    xdotool type "copy to new window"
-    sleep 0.5
-    xdotool key Return
-    other="3D View - Orrastra"
-    second=$(timeout 30 xdotool search --sync --onlyvisible --name "$other" | head -1)
-    for size in 900 300 700; do xdotool windowsize "$second" $size $size; sleep 0.3; done
-    wmctrl -c "$other"
-    for _ in $(seq 50); do wmctrl -l | grep -q "$other" || break; sleep 0.2; done
-    if wmctrl -l | grep "$other"; then echo "the second window did not close"; exit 1; fi
-fi
+xdotool mousemove --window "$window" 300 300 key F3
+sleep 0.5
+xdotool type "copy to new window"
+sleep 0.5
+xdotool key Return
+other="3D View - Orrastra"
+second=$(timeout 30 xdotool search --sync --onlyvisible --name "$other" | head -1)
+for size in 900 300 700; do xdotool windowsize "$second" $size $size; sleep 0.3; done
+wmctrl -c "$other"
+for _ in $(seq 50); do wmctrl -l | grep -q "$other" || break; sleep 0.2; done
+if wmctrl -l | grep "$other"; then echo "the second window did not close"; exit 1; fi
 wmctrl -c "Orrastra"
 for _ in $(seq 50); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if kill -0 $app 2>/dev/null; then echo "it did not close"; exit 1; fi

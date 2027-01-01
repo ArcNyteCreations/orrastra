@@ -19,6 +19,7 @@ mod form;
 mod gizmo;
 mod grab;
 mod layout;
+mod left;
 mod list;
 mod many;
 mod many_marks;
@@ -234,6 +235,7 @@ struct Inside {
     to: Destination,
     /// The tool that runs in the view.
     drag: Option<dragging::Running>,
+    left: left::Left,
     shorts: bevels::Shorts,
     picking: picking::Picking,
     grab: grab::Grab,
@@ -255,7 +257,7 @@ struct Inside {
     took: Vec<(&'static str, std::time::Duration)>,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
-    /// The last number among the settings.
+    /// The last number that shows among the settings.
     number_area: Rect,
     report: Option<String>,
     form: Option<Form>,
@@ -588,6 +590,7 @@ impl Window {
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
+                left: left::Left::default(),
                 shorts: bevels::Shorts::default(),
                 picking: picking::Picking::default(),
                 grab: grab::Grab::default(),
@@ -1085,6 +1088,7 @@ impl Inside {
         self.ai_goes_on(ui);
         self.keep_time(ui);
         self.keep_steps();
+        self.tells_what_is_left();
         let (scene, engine) = (self.canvases.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, self.time_asked());
         let mut nodes = self.nodes_shown();
@@ -1348,7 +1352,7 @@ impl Inside {
             ("render_view", _) => self.render_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) || self.steps_do(ui, id) => {}
-            ("new_scene" | "open_practice" | "make_town" | "run_trial" | "load_scene", _) => {
+            ("new_scene" | "open_practice" | "open_panel" | "make_town" | "run_trial" | "load_scene", _) => {
                 self.leave_for(ui, Then::Do(command.id));
             }
             _ => self.go_now(ui, command),

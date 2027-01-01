@@ -418,6 +418,7 @@ fn tie_to(edit: &mut Edit, main: &Name, others: &[Name], collection: Option<&Nam
             users.len()
         ));
     }
+    super::step_list::under_those_kept_last(edit, &step)?;
     Ok(Made { step, read })
 }
 

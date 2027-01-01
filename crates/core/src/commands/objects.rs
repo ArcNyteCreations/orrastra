@@ -723,6 +723,7 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
     if users > 1 {
         edit.say(format!("{users} objects share this shape, and all of them changed"));
     }
+    super::step_list::under_those_kept_last(edit, &both)?;
     edit.pick(vec![main]);
     Ok(())
 }
