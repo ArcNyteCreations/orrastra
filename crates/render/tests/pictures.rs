@@ -14,12 +14,12 @@ use std::time::{Duration, Instant};
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Bevels, Gauge, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
 use orrastra_geometry::{Dots, Formula, Picture, RowMath, ValueKind, Wrap};
-use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
+use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material, Mixed, Mixture, Order,
-    Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Thing,
-    ToScreen, Tracer, View,
+    Bend, Finder, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material, Mixed, Mixture,
+    Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Rows, Saved, Shown, Sight, Slot,
+    Subject, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -244,13 +244,13 @@ fn chance(from: u64, many: usize) -> Vec<Arc<Shape>> {
     shapes.filter(is_small).take(many).collect()
 }
 
-/// Twenty of them near each other. Not from 300 on: two of those are bent along a curve with sharp corners, which takes minutes here.
+/// Twenty of them near each other. Not from 300 or 400 on: some of those are bent along a curve with sharp corners, which takes minutes here.
 fn crowd() -> (Subject, View) {
     let at = |i: u32| [f64::from(i % 5) * 3.0 - 6.0, f64::from(i / 5) * 3.0 - 6.0, 0.0];
     let places: Vec<_> = (0..20).map(|i| (i, upright(at(i), 1.0))).collect();
     let sun = sun([0.5, -0.4, 0.8], [3.0; 3], 3.0);
     (
-        trials::subject(&chance(400, 20), &places, sun),
+        trials::subject(&chance(500, 20), &places, sun),
         look([4.0, -14.0, 11.0], [0.0; 3], 0.5),
     )
 }
@@ -1849,5 +1849,109 @@ fn a_tiny_thing_is_as_far_as_it_is() {
         there > 1000 && off < 10,
         "{off} of {there} are elsewhere in our own walk"
     );
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// What a pixel shows is found in another picture where that has it, far from the origin too, and not when its form is another one or
+/// something came before it.
+#[test]
+fn what_a_pixel_shows_is_found_in_another_picture() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    // turned about its Z
+    let place = |at: [f64; 3], angle: f64, size: f64| -> Rows {
+        let (s, c) = angle.sin_cos();
+        [
+            [c * size, -s * size, 0.0, 3000.0 + at[0]],
+            [s * size, c * size, 0.0, at[1]],
+            [0.0, 0.0, size, at[2]],
+        ]
+    };
+    let floor = trials::block([500.0, 500.0, 5.0]);
+    let brick = |hole| trials::cut(trials::block([300.0, 200.0, 300.0]), vec![trials::hole(hole, 300.0)]);
+    let eye = |at: [f64; 3]| trials::look([3000.0 + at[0], at[1], at[2]], [3000.0, 0.0, 0.0], 0.45);
+    let shapes = [floor, brick(120.0), brick(120.0)];
+    let still = (0, place([0.0, 0.0, -0.1], 0.0, 0.02));
+    let others = |k: f64| {
+        [
+            still,
+            (1, place([-1.0 + 0.3 * k, 0.0, 0.3], 0.4 * k, 0.001)),
+            (2, place([1.0, -0.5, 0.3], 0.0, 0.001)),
+        ]
+    };
+    let now = trials::subject(&shapes, &others(0.0), trials::NOON);
+    let then = trials::subject(
+        &[shapes[0].clone(), shapes[1].clone(), brick(90.0)],
+        &others(1.0),
+        trials::NOON,
+    );
+    // made anew, and still known for the same, but for the last
+    let known = then.places(Some(&now));
+    let same = |i: usize| Arc::ptr_eq(&known.forms[i], &now.forms[i]);
+    assert!(same(0) && same(1) && !same(2));
+    let size = [96, 64];
+    let views = [eye([3.0, -4.0, 2.5]), eye([3.4, -3.8, 2.4])];
+    let given = [(&now, &views[0]), (&then, &views[1])].map(|(subject, view)| {
+        let mut tracer = stage.tracer(SMALL);
+        tracer.begin(subject, false, view, size, quality(1), None).unwrap();
+        finish(&mut tracer);
+        tracer.given().unwrap()
+    });
+    let there = [0, 1].map(|i| Buffer::of(&stage.card, &given[i]).unwrap());
+    let sight = |i: usize, subject| Sight {
+        view: &views[i],
+        size,
+        subject,
+        given: &there[i],
+    };
+    let into = Buffer::new(&stage.card, u64::from(size[0] * size[1]) * 8, Memory::Card).unwrap();
+    let mut finder = Finder::new(&stage.card).unwrap();
+    let went = finder.find(&sight(0, &now), &sight(1, &known), &into, &mut || Ok(true));
+    assert!(went.unwrap());
+    // the card may still be at it
+    let here = Buffer::new(&stage.card, into.bytes(), Memory::Read).unwrap();
+    let mut turns = Turns::new(&stage.card).unwrap();
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    work.copy(&into, 0, &here, 0, into.bytes());
+    work.send().unwrap();
+    turns.finish().unwrap();
+    let axis = |view: &View| view.axes[2].map(|x| -x);
+    let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
+    let (mut found, mut all) = ([0; 3], [0; 3]);
+    for (i, to) in here.read::<[f32; 2]>().into_iter().enumerate() {
+        let pixel = [i as u32 % size[0], i as u32 / size[0]];
+        let g = &given[0][i];
+        if g.thing == u32::MAX {
+            assert!(to[0] < 0.0);
+            continue;
+        }
+        let thing = g.thing as usize;
+        all[thing] += 1;
+        if to[0] < 0.0 {
+            continue;
+        }
+        found[thing] += 1;
+        let inside = [g.rough_shift >> 16 & 255, g.rough_shift >> 24].map(|x| f64::from(x) / 255.0);
+        let ray = views[0]
+            .ray(size, [0, 1].map(|k| f64::from(pixel[k]) + inside[k]))
+            .unwrap();
+        let along = f64::from(g.depth) / dot(ray.way, axis(&views[0]));
+        let p: [f64; 3] = std::array::from_fn(|k| ray.from[k] + ray.way[k] * along);
+        let (from, to_place) = (others(0.0)[thing].1, others(1.0)[thing].1);
+        // into the thing's own space, whose axes have one length, and out of it there
+        let scale = (0..3).map(|k| from[k][2] * from[k][2]).sum::<f64>();
+        let own = [0, 1, 2].map(|c| (0..3).map(|k| from[k][c] * (p[k] - from[k][3])).sum::<f64>() / scale);
+        let p = to_place.map(|row| (0..3).map(|k| row[k] * own[k]).sum::<f64>() + row[3]);
+        let on = [0, 1].map(|k| f64::from(to[k]) + inside[k] - 0.5);
+        let ray = views[1].ray(size, on).unwrap();
+        let off: [f64; 3] = std::array::from_fn(|k| p[k] - ray.from[k]);
+        let long = dot(off, ray.way);
+        let beside = (dot(off, off) - long * long).max(0.0).sqrt() / long;
+        // half the picture's height is 32 pixels; what is told of a place in the pixel is as coarse as 1 / 255
+        assert!(beside < 0.01 * 0.45 / 32.0, "{pixel:?} of {thing}: {beside}");
+    }
+    println!("{found:?} of {all:?}");
+    assert!(found[0] * 10 > all[0] * 7 && found[0] < all[0]); // the brick stands before some of it
+    assert!(found[1] * 10 > all[1] * 7 && all[2] > 50 && found[2] == 0);
     assert_eq!(stage.card.mistakes(), 0);
 }

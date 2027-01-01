@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::bevel::{self, Bevel, Row};
+use crate::cage::Cage;
 use crate::nurbs::Smooth;
 use crate::outline::{self, LinePoint, after, before, drawn, from_side};
 use crate::shape::{Bend, Contour, Ends, Lean, Pattern, Pulled, Thread};
@@ -28,6 +29,7 @@ pub(crate) enum Leaf {
     Thread(Thread),
     Sweep(Swept),
     Surface(Smooth),
+    Cage(Arc<Cage>),
     Lattice(Pattern, f64, f64),
     Edge(Box<Along>),
     Rim {
@@ -178,6 +180,7 @@ impl Leaf {
             Leaf::Cone(_) => WALL,
             Leaf::Thread(t) if p[2].abs() - t.tall > self.side(WALL, p) => end(p[2]),
             Leaf::Revolved(points) => WALL + nearest([out, p[2]], points) as u32,
+            Leaf::Cage(cage) => cage.side_at(p),
             _ => WALL,
         }
     }
@@ -188,6 +191,7 @@ impl Leaf {
             return vec![];
         }
         let mut all = match self {
+            Leaf::Cage(cage) => return cage.sides(p, d),
             Leaf::Pulled(o) => o.sides(p, d),
             Leaf::Cone(_) | Leaf::Thread(_) => vec![LOW, HIGH, WALL],
             Leaf::Revolved(points) => (0..points.len() as u32)
@@ -204,6 +208,7 @@ impl Leaf {
     pub fn side(&self, side: u32, p: P3) -> f64 {
         let out = p[0].hypot(p[1]);
         match self {
+            Leaf::Cage(cage) => cage.side(side, p),
             Leaf::Pulled(o) => o.side(side, p),
             Leaf::Cone([.., tall]) if side < WALL => far_end(side, p, *tall),
             Leaf::Thread(t) if side < WALL => far_end(side, p, t.tall),
@@ -232,6 +237,7 @@ impl Leaf {
     pub fn side_name(&self, side: u32) -> String {
         match self {
             Leaf::Pulled(o) => o.side_name(side),
+            Leaf::Cage(cage) => cage.side_name(side).into(),
             _ if side == LOW => "-z".into(),
             _ if side == HIGH => "+z".into(),
             Leaf::Revolved(_) => format!("s{}", side - WALL),
@@ -247,9 +253,11 @@ impl Leaf {
         }
     }
 
-    /// The sides a name stands for: one, or the two at a point of a drawn outline. Empty when there is none.
-    pub fn named(&self, name: &str) -> Vec<u32> {
-        match self {
+    /// The sides a name stands for: one, or the two at a point of a drawn outline. Of a folded face each flat piece alone. Empty when
+    /// there is none.
+    pub fn named(&self, name: &str) -> Vec<Vec<u32>> {
+        let all = match self {
+            Leaf::Cage(cage) => return cage.named(name).into_iter().map(|side| vec![side]).collect(),
             Leaf::Pulled(o) => o.named(name),
             Leaf::Cone(_) | Leaf::Thread(_) => match name {
                 "-z" => vec![LOW],
@@ -266,10 +274,36 @@ impl Leaf {
             }
             _ if name == "wall" => vec![WALL],
             _ => vec![],
+        };
+        if all.is_empty() { vec![] } else { vec![all] }
+    }
+
+    /// Of what [`Leaf::named`] gives, the sides that a place belongs to. Of a folded face that is the piece it lies on.
+    pub fn meant(&self, sides: &[Vec<u32>], rest: P3) -> Vec<u32> {
+        let (Leaf::Cage(cage), true) = (self, sides.len() > 1) else {
+            return sides.concat();
+        };
+        let far = |side: &u32| cage.off(*side, rest);
+        let best = sides.iter().flatten().min_by(|a, b| far(a).total_cmp(&far(b)));
+        best.copied().into_iter().collect()
+    }
+
+    /// Whether sides can have a place in common where a point or an edge is.
+    pub fn meet(&self, sides: &[u32]) -> bool {
+        match self {
+            Leaf::Cage(cage) => match sides {
+                [a, b] => cage.beside(*a, *b),
+                _ => cage.meet(sides),
+            },
+            _ => true,
         }
     }
 
-    /// Whether two sides of it can meet at an edge. A few that can't may be said to.
+    /// Whether two sides are one face that is folded there.
+    pub fn is_fold(&self, a: u32, b: u32) -> bool {
+        matches!(self, Leaf::Cage(cage) if cage.beside(a, b) && cage.side_name(a) == cage.side_name(b))
+    }
+
     /// Where two walls of a drawn outline go on smoothly from one to the other at this height, and which way the line goes there.
     pub fn joint(&self, a: u32, b: u32, z: f64) -> Option<[[f64; 2]; 2]> {
         let (Leaf::Pulled(o), true) = (self, a.min(b) >= WALL && a % 2 == b % 2) else {
@@ -291,7 +325,11 @@ impl Leaf {
         })
     }
 
+    /// Whether two sides of it can meet at an edge. A few that can't may be said to.
     pub fn touch(&self, a: u32, b: u32) -> bool {
+        if let Leaf::Cage(cage) = self {
+            return cage.beside(a, b) && cage.side_name(a) != cage.side_name(b);
+        }
         let (Leaf::Pulled(o), true) = (self, a.min(b) >= WALL) else {
             return a != b;
         };
@@ -310,7 +348,7 @@ impl Leaf {
     pub fn is_flat(&self, side: u32) -> bool {
         match self {
             Leaf::Pulled(o) => side < WALL || o.round_wall(side).is_none(),
-            Leaf::HalfSpace(..) => true,
+            Leaf::HalfSpace(..) | Leaf::Cage(_) => true,
             Leaf::Cone(_) => side < WALL,
             _ => false,
         }
@@ -375,6 +413,7 @@ impl Leaf {
                 Some([p[0] - by * ahead[0], p[1] - by * ahead[1], p[2]])
             }
             Leaf::Pulled(o) => o.middle(side),
+            Leaf::Cage(cage) => cage.middle(side),
             Leaf::Cone([.., tall]) if side < WALL => Some(end(*tall)),
             Leaf::Thread(t) if side < WALL => Some(end(t.tall)),
             _ => None,
@@ -440,6 +479,7 @@ impl Leaf {
             }
             Leaf::Sweep(swept) => swept.bounds(),
             Leaf::Surface(smooth) => smooth.bounds(),
+            Leaf::Cage(cage) => cage.bounds(),
             Leaf::Lattice(..) => return ENDLESS.map(|far| even([far; 3])),
             Leaf::Edge(e) => {
                 let along = scale(e.axes[0], e.half[0]);
@@ -491,6 +531,7 @@ impl Leaf {
             Leaf::Revolved(points) => drawn([out(), z], points.iter().copied()),
             Leaf::Sweep(swept) => swept.value(p),
             Leaf::Surface(smooth) => smooth.value(p),
+            Leaf::Cage(cage) => cage.value(p),
             Leaf::Lattice(pattern, cell, thick) => lattice(*pattern, *cell, p) - 0.5 * thick,
             Leaf::Edge(e) => {
                 let to = sub(p, e.from);

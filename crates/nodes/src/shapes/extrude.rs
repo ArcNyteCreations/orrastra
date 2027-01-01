@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::{
-    Bend, Contour, Face, Gauge, Operation, Pulled, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long, outline,
-    scale, sub,
+    Bend, Contour, Ends, Face, Gauge, Operation, Pulled, Rim, RimSide, Rims, Seam, Shape, ShapeKind, dot, long,
+    outline, scale, sub,
 };
 
 use super::arcs::round;
-use super::cut::{OFF, OVER};
+use super::cut::{OFF, OVER, air, over};
 use super::outline::corner_limit;
 use super::{P3, shape, straight};
 use crate::{Anchor, Call, Data};
@@ -24,6 +24,8 @@ type Solids = Vec<Arc<Shape>>;
 
 /// What is left at the least of a part that is pushed away as a whole.
 const LEFT: f64 = 1e-3;
+/// Nothing stands over it.
+const FREE: f64 = f64::INFINITY;
 /// Two walls that face nearly this way count as square.
 pub(super) const SQUARE: f64 = 0.01;
 /// So many places around a face are looked at, or along a side as long as all of it.
@@ -187,7 +189,16 @@ impl One<'_> {
         };
         let floor = -far - more;
         let larger = self.inset < 0.0;
-        let mut all = self.bodies(&main, if larger { 0.0 } else { from }, floor, false);
+        let out = main.iter().flatten().filter(|_| more > 0.0);
+        let under = out.map(|rim| self.air(rim, floor, -1.0)).fold(f64::INFINITY, f64::min);
+        let down = |rims: &[Option<Rim>], from: f64, to: f64| {
+            let all = self.bodies(rims, from, to, false);
+            match to == floor && more > 0.0 {
+                true => all.iter().map(|solid| through(solid, under)).collect(),
+                false => all,
+            }
+        };
+        let mut all = down(&main, if larger { 0.0 } else { from }, floor);
         // a wall right in a side of the part would leave one there
         let open = |rim: &Rim, side: &RimSide| {
             let own = self.inset <= 0.0 || self.is_shared(side);
@@ -217,7 +228,7 @@ impl One<'_> {
                 let some: HashSet<*const RimSide> = some.iter().map(|s| std::ptr::from_ref(s.0)).collect();
                 let goes = |side: &RimSide| some.contains(&std::ptr::from_ref(side));
                 let grown = self.moved(&|_, side| if goes(side) { -grows } else { keeps(side) });
-                all.extend(self.bodies(&grown, from, floor, false));
+                all.extend(down(&grown, from, floor));
             }
         } else if larger {
             let own: Vec<_> = self.rims.all.iter().cloned().map(Some).collect();
@@ -236,7 +247,8 @@ impl One<'_> {
         for (i, (rim, was)) in rims.iter().zip(&self.rims.all).enumerate() {
             if !was.is_hole {
                 let Some(rim) = rim else { continue };
-                all.push((was, vec![self.solid(rim, from, to)], self.corners(was, out, to)));
+                let over = if out { 0.0 } else { self.air(rim, from, 1.0) };
+                all.push((was, vec![self.solid(rim, from, to, over)], self.corners(was, out, to)));
                 continue;
             }
             let Some(around) = all.iter().rposition(|(around, ..)| around.has(was.points[0])) else {
@@ -256,7 +268,7 @@ impl One<'_> {
             let lies_in = |side: &RimSide| self.inset <= 0.0 && side.rises == out;
             let some = was.sides.iter().any(lies_in);
             if !some && !is_closed {
-                body.push(self.solid(rim, start, end));
+                body.push(self.solid(rim, start, end, FREE));
                 continue;
             }
             let ends = || self.ends_at(was, out);
@@ -265,7 +277,7 @@ impl One<'_> {
                 Some(past) if (end - past) * way > 0.0 => (past, end),
                 _ => (end + way, end + 2.0 * way),
             };
-            body.push(self.solid(rim, begins, ends));
+            body.push(self.solid(rim, begins, ends, FREE));
             if !is_closed {
                 // what stands there can be a pipe, or a hole have a pin in it. Up to there it stands back from the walls it shares
                 let less = self.moved(&|rim, side| if rim.is_hole && lies_in(side) { -back } else { 0.0 });
@@ -275,7 +287,7 @@ impl One<'_> {
                     } else {
                         end
                     };
-                    more.push((around, self.solid(less, start, until)));
+                    more.push((around, self.solid(less, start, until, FREE)));
                 }
             }
         }
@@ -312,12 +324,28 @@ impl One<'_> {
         planes.collect()
     }
 
-    fn solid(&self, rim: &Rim, from: f64, to: f64) -> Arc<Shape> {
+    /// How much air there is over the outline at this height, or under it.
+    fn air(&self, rim: &Rim, at: f64, way: f64) -> f64 {
+        let around = match rim.circle {
+            Some(([x, y], r)) => (0..32)
+                .map(|i| libm::sincos(f64::from(i) * std::f64::consts::TAU / 32.0))
+                .map(|(sin, cos)| [x + r * cos, y + r * sin])
+                .collect(),
+            None => rim.points.clone(),
+        };
+        air(self.of, self.gauge, &|p| over(self.rims.at, p, at), &around, way)
+    }
+
+    /// `air` is how much there is over where it starts, if it goes down.
+    fn solid(&self, rim: &Rim, from: f64, to: f64, air: f64) -> Arc<Shape> {
         let (middle, tall) = (0.5 * (from + to), 0.5 * (to - from).abs());
         let none = Bend::default();
         let stands = |mut made: Pulled, [x, y]: P2, tall: f64| {
             let at = [x, y, middle];
             (made.at, made.off, made.tall) = (at, at, tall);
+            if to < from {
+                made.ends = Ends::Open([0.0, air]);
+            }
             let solid = shape(self.call, ShapeKind::Pulled(made));
             shape(self.call, ShapeKind::Placed(self.rims.at, solid))
         };
@@ -560,4 +588,27 @@ pub(super) fn is_all(of: &Arc<Shape>, rims: &Rims) -> bool {
 pub(super) fn deepest(of: &Arc<Shape>, rims: &Rims) -> f64 {
     let thick = -ends(of, rims, None).0;
     (thick - LEFT.min(0.01 * thick)).max(0.0)
+}
+
+/// The same solid, which comes out on the other side, where there is so much air.
+fn through(solid: &Arc<Shape>, air: f64) -> Arc<Shape> {
+    let through = |solid| through(solid, air);
+    let kind = match &solid.kind {
+        ShapeKind::Joined { a, b, how, seam } => ShapeKind::Joined {
+            a: through(a),
+            b: b.iter().map(&through).collect(),
+            how: *how,
+            seam: *seam,
+        },
+        ShapeKind::Placed(spot, of) => ShapeKind::Placed(*spot, through(of)),
+        ShapeKind::Pulled(pulled) => ShapeKind::Pulled(Pulled {
+            ends: match pulled.ends {
+                Ends::Open([_, high]) => Ends::Open([air, high]),
+                other => other,
+            },
+            ..pulled.clone()
+        }),
+        _ => return solid.clone(),
+    };
+    Shape::new(kind, &solid.by)
 }

@@ -68,7 +68,8 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
         let mut are_faces = kinds.filter_map(|p| Some(&**p.map()?.text("kind")? == "face"));
         return match &*setting.id {
             "distance" => are_faces.any(|is| is),
-            "by" => are_faces.any(|is| !is),
+            "by" | "alone" => are_faces.any(|is| !is),
+            "turn_fold" => now("alone") == Some(true.into()),
             _ => false,
         };
     }
@@ -108,6 +109,23 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
             "pitch" | "left" => is("thread", "real") && (screw || hole && is("fit", "tapped")),
             "length" | "nut" => screw && (*setting.id == *"length" || !blind),
             "turn" | "by_chance" => screw,
+            _ => true,
+        };
+    }
+    if of == "pattern" {
+        let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
+        let by_hand = now("by").is_some_and(|v| v != Value::Null);
+        let (ring, more) = (is("layout", "ring"), now("rows").and_then(|v| v.number()) > Some(1.0));
+        return match &*setting.id {
+            "angle" | "turns" => ring,
+            "fit" | "rows" => !ring,
+            // the hand says these
+            "turn" => !ring && !by_hand,
+            "spacing" => !ring && !is("fit", "length") && (!by_hand || is("fit", "fill")),
+            "length" => !ring && !is("fit", "spacing") && !by_hand,
+            "count" => ring || !is("fit", "fill"),
+            "row_spacing" | "stagger" => !ring && more,
+            "square_to" | "location" | "orientation" | "axes" => false,
             _ => true,
         };
     }

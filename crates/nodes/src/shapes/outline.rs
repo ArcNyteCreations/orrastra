@@ -168,7 +168,7 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
 
 /// One closed line of an outline: its points, what the side at each is called, and what the point itself is.
 #[derive(Clone, Default)]
-pub(super) struct Line {
+pub struct Line {
     pub points: Vec<LinePoint>,
     pub names: Vec<Arc<str>>,
     pub ids: Vec<Arc<str>>,
@@ -230,7 +230,7 @@ pub(super) fn joined(mut lines: Vec<Line>) -> Line {
 }
 
 /// An outline drawn by hand, each line the way round that has its inside on the left. Its points may have ids.
-pub(super) fn drawn(text: &str) -> Result<Vec<Line>> {
+pub fn drawn(text: &str) -> Result<Vec<Line>> {
     let (mut lines, has_ids) = called(text)?;
     if !has_ids {
         lines

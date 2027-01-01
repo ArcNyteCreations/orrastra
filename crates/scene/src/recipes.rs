@@ -227,13 +227,35 @@ pub(crate) trait Recipes {
                     (low, high)
                 }
             }
+            "cage" => {
+                let points = self
+                    .setting(node, "cage")
+                    .and_then(|cage| cage.map()?.get("points")?.list());
+                let points = points.unwrap_or_default().iter().filter_map(|p| {
+                    let [x, y, z, _] = p.list()? else { return None };
+                    Some([x.number()?, y.number()?, z.number()?])
+                });
+                let wide = |(low, high): (V3, V3), p: V3| {
+                    (
+                        std::array::from_fn(|i| low[i].min(p[i])),
+                        std::array::from_fn(|i| high[i].max(p[i])),
+                    )
+                };
+                points.fold(None, |all, p| Some(wide(all.unwrap_or((p, p)), p)))?
+            }
             _ => return None,
         };
         let own = Matrix {
             turn: turned(self.three(node, "rotation")),
             at: self.three(node, "center"),
         };
-        let own = own.of(&Matrix::moved(self.three(node, "off")));
+        // of a cage that is what was left of the solid it was made from
+        let off = if kind == "cage" {
+            [0.0; 3]
+        } else {
+            self.three(node, "off")
+        };
+        let own = own.of(&Matrix::moved(off));
         Some(round(&own, low, high))
     }
 }

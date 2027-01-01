@@ -83,7 +83,7 @@ struct Passes
     float* scale;
     uint* known;                 // the grid the network begins with: light, color, facing, and the strength of the grain in channel 9
     uint* made;                  // the one it ends with
-    float* into;                 // three numbers for each pixel of the picture
+    Cleaned* into;
     uint2 size;                  // of the picture
     uint2 from;                  // where in it the tile begins
     uint2 tile;                  // its size: with what was added to fill it
@@ -145,9 +145,11 @@ void leave(uint2 group : SV_DispatchThreadID)
     uint* of = p.made + (by.y * p.tile.x + by.x) * 8;
     float3 clean = uncurve(max(float3(unpack_half(of[0]), unpack_half(of[1]).x), 0.0) * CURVE_MOST) / *p.scale;
     uint place = at.y * p.size.x + at.x;
-    float3 plain = p.grainy[place].light;
-    float3 light = part == 0.0 ? plain : lerp(plain, clean, part);
-    for (uint i = 0; i < 3; i++) p.into[3 * place + i] = light[i];
+    Grainy g = p.grainy[place];
+    float3 light = part == 0.0 ? g.light : lerp(g.light, clean, part);
+    float scale = *p.scale, now = max(bright(light), 0.0) * scale;
+    float loose = part * (uncurve(curve(now) + grain) - now) / scale;
+    p.into[place] = { light, pack_half(float2(loose, unpack_half(g.guides[1]).y)), g.guides[2] };
 }
 
 // One convolution. --------------------------------------------------------------------------------------------------------------------

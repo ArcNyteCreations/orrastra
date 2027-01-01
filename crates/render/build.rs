@@ -27,10 +27,12 @@ pub fn main() {
                 &[],
                 &[
                     "shaders/look.slang",
+                    "shaders/moved.slang",
                     "shaders/queues.slang",
                     "shaders/screen.slang",
                     "shaders/solid.slang",
                     "shaders/sort.slang",
+                    "shaders/wires.slang",
                     "tests/there_and_back.slang",
                 ],
             ),

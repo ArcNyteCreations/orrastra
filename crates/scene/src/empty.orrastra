@@ -54,6 +54,7 @@
     "height": 1080,
     "spp": 64,
     "denoise": true,
+    "denoise_steady": true,
     "spectral": false,
     "max_bounces": 8,
     "seed": 0,

@@ -7,9 +7,9 @@ use std::time::Instant;
 
 use orrastra_field::outline::{self, straight_line};
 use orrastra_field::{
-    Bend, Change, Contour, Deform, Ends, Eye, Face, Gone, HandleKind, Kinds, Lean, Net, NetMaker, Operation, Pulled,
-    Reached, Seam, SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long, scale, stand, sub,
-    unit,
+    Bend, Cage, Change, Contour, Deform, Ends, Eye, Face, Gauge, Gone, HandleKind, Kinds, Lean, Net, NetMaker,
+    Operation, Pulled, Reached, Seam, SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long,
+    scale, stand, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -1025,6 +1025,66 @@ fn look_through(seed: u64) {
                 }
             }
         }
+    }
+}
+
+/// A box with one corner pulled, which folds its top.
+fn pulled_corner(to: P3) -> Arc<Shape> {
+    let (mut points, mut faces) = Cage::block([0.1; 3], [0.0; 3]);
+    points[7].at = to;
+    faces.iter_mut().for_each(|face| face.fold(&points, true));
+    shape(ShapeKind::Cage(Arc::new(Cage::new(points, faces))), "box")
+}
+
+/// A box becomes a cage when one corner is pulled: what was called by its sides is still called so, and goes along.
+#[test]
+fn names_stay_when_a_corner_is_pulled() {
+    let cube = block("box", [0.0; 3], [0.1; 3]);
+    let twin = Twin::new(&cube);
+    let to = [0.12, 0.13, 0.15];
+    let free = pulled_corner(to);
+    let corner = grab(&twin, HandleKind::Point, [0.1, -0.1, 0.1]);
+    is_at(&free, &corner, [0.1, -0.1, 0.1]);
+    for (kind, at) in [
+        (HandleKind::Edge, [0.0, -0.1, 0.1]),
+        (HandleKind::Face, [0.05, -0.1, 0.05]),
+    ] {
+        is_at(&free, &grab(&twin, kind, at), at);
+    }
+    // the corner itself is where it was pulled to, and has the same name from there
+    let far = [0.0999, 0.0999, 0.1];
+    let pulled = twin.under(&eye([0.5, 0.45, 0.6], far), [0.0; 2], 12.0, Kinds::ALL);
+    let pulled = pulled
+        .iter()
+        .find(|r| r.handle.kind == HandleKind::Point)
+        .expect("it is seen");
+    is_at(&free, pulled, to);
+
+    let net = net(&free);
+    assert_eq!((net.points.len(), net.edges.len()), (8, 12), "a fold is no edge");
+    for e in &net.edges {
+        let names: Vec<_> = e.is.handle.of.iter().map(|f| &f.side).collect();
+        assert!(names[0] != names[1] && e.ends.iter().all(Option::is_some), "{names:?}");
+    }
+    // three faces are folded, each into two that go on in each other
+    assert_eq!(net.faces.len(), 9);
+    assert_eq!(net.faces.iter().filter(|f| f.flush.len() == 1).count(), 6);
+
+    // a cut on the top lies on that half of it where it was made
+    let face = pulled
+        .handle
+        .of
+        .iter()
+        .find(|f| f.side == "+z")
+        .expect("it has a top")
+        .clone();
+    for on in [[0.05, -0.05, 0.1], [-0.05, 0.05, 0.1]] {
+        let stand = stand(&free, &face, on, on).expect("it is there");
+        assert!(
+            stand.flat && (stand.at[0] > stand.at[1]) == (on[0] > on[1]),
+            "{stand:?}"
+        );
+        assert!(Gauge::new(&free).probe().value(stand.at).abs() < 1e-9, "{stand:?}");
     }
 }
 

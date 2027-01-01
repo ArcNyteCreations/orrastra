@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::gauge::{Face, Gauge, Gone, Probe, Route};
 use crate::hang::Stand;
 use crate::outline::{area, moved};
-use crate::shape::{Bend, Change, Contour, Ends, Lean, Pulled, Seam, SeamKind, Shape, ShapeKind};
+use crate::shape::{Bend, Contour, Ends, Lean, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 pub use net::{FaceOutline, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Rim, RimSide, Rims, face_axes};
@@ -539,7 +539,14 @@ impl Twin {
         for (i, (routes, sides)) in parts.into_iter().enumerate() {
             let routes: Vec<_> = routes.into_iter().map(Arc::new).collect();
             let more = sets.iter().flat_map(|(first, set)| {
-                routes.iter().map(|route| {
+                let ways = routes.iter().flat_map(|route| {
+                    let all = match handle.kind {
+                        HandleKind::Face => vec![find.of.leaf(route).meant(&sides, rest)],
+                        _ => sides.clone(),
+                    };
+                    all.into_iter().map(move |sides| (route, sides))
+                });
+                ways.map(|(route, sides)| {
                     let side = |side: &u32| Side {
                         route: route.clone(),
                         side: *side,
@@ -547,9 +554,16 @@ impl Twin {
                     let first = if i == on { Some(route.clone()) } else { first.clone() };
                     (first, set.iter().cloned().chain(sides.iter().map(side)).collect())
                 })
+                .collect::<Vec<_>>()
             });
             sets = more.take(MOST_WAYS).collect();
         }
+        // flat pieces of a cage make a point or an edge only where they have one in common
+        let own = |set: &[Side], of: &Side| -> Vec<u32> {
+            let same = set.iter().filter(|s| s.route == of.route);
+            same.map(|s| s.side).collect()
+        };
+        sets.retain(|(_, set)| set.iter().all(|s| find.of.leaf(&s.route).meet(&own(set, s))));
         let mut all: Vec<(f64, P3, Option<Reached>)> = vec![];
         for (route, set) in sets {
             let start = route.and_then(|route| find.forth(&route, find.of.lies_at(&route, rest), None));
@@ -1090,8 +1104,11 @@ impl<'a> Finder<'a> {
         for i in 0..all.len() {
             for k in i + 1..all.len() {
                 for l in k + 1..all.len() {
+                    let folds = [(i, k), (k, l), (i, l)]
+                        .iter()
+                        .any(|(i, k)| self.is_fold(&all[*i].0, &all[*k].0));
                     let three = [i, k, l].map(|i| all[i].1);
-                    if dot(three[0], cross(three[1], three[2])).abs() > 1e-3 {
+                    if !folds && dot(three[0], cross(three[1], three[2])).abs() > 1e-3 {
                         let three = [i, k, l].map(|i| all[i].clone());
                         return Some(self.reached(HandleKind::Point, p, three.into()));
                     }
@@ -1109,7 +1126,15 @@ impl<'a> Finder<'a> {
             all.iter().find(|(_, m)| dot(n, *m).abs() > 1.0 - 1e-9).cloned()
         };
         let two = vec![own(a)?, own(b)?];
+        if self.is_fold(&two[0].0, &two[1].0) {
+            return None;
+        }
         (long(cross(two[0].1, two[1].1)) > LEVEL).then(|| self.reached(HandleKind::Edge, p, two))
+    }
+
+    /// Whether two sides are one and the same face, folded.
+    fn is_fold(&self, a: &Side, b: &Side) -> bool {
+        a.route == b.route && self.of.leaf(&a.route).is_fold(a.side, b.side)
     }
 
     fn side(&mut self, p: P3, s: &Side) -> Option<Reached> {
@@ -1391,19 +1416,7 @@ fn without_bevels(shape: &Arc<Shape>, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) ->
                 seam: if stays { *seam } else { Seam::SHARP },
             }
         }
-        _ if same => return None,
-        ShapeKind::Placed(spot, a) => ShapeKind::Placed(*spot, of(a)),
-        ShapeKind::Between { a, b, amount, grown } => ShapeKind::Between {
-            a: of(a),
-            b: of(b),
-            amount: *amount,
-            grown: *grown,
-        },
-        ShapeKind::Changed { of: a, change } => ShapeKind::Changed {
-            of: of(a),
-            change: Change::clone(change),
-        },
-        _ => return None,
+        _ => shape.made_of(of)?,
     };
     Some(match shape.partly {
         true => Shape::partly(kind, &shape.by),

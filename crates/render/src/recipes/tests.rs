@@ -723,6 +723,43 @@ fn smooth_surfaces_are_met() {
     assert_eq!(bench.card.mistakes(), 0);
 }
 
+/// Cages of chance, many of which go through themselves, alone and where they meet others.
+#[test]
+fn cages_are_met() {
+    let mut dice = Dice(31);
+    let mut shapes: Vec<Arc<Shape>> = vec![];
+    for i in 0..60 {
+        let half = [0; 3].map(|_| dice.roll(0.3, 1.0));
+        let cage = dice::shape(ShapeKind::Cage(Arc::new(dice.cage(half, [0.0; 3]))));
+        let (other, kind) = (dice.place(0.5), [SeamKind::Sharp, SeamKind::Round][i / 2 % 2]);
+        let other = dice::shape(ShapeKind::Pulled(Pulled {
+            at: other,
+            ..dice::block([0.2, 0.3, 1.5])
+        }));
+        let (a, b, how) = match i % 5 {
+            0 => (cage, other, Operation::Subtract),
+            1 => (other, cage, Operation::Subtract),
+            2 => (cage, other, Operation::Intersect),
+            _ => {
+                shapes.push(cage);
+                continue;
+            }
+        };
+        let (size, steps) = (0.05, 0);
+        let seam = Seam { kind, size, steps };
+        shapes.push(dice::shape(ShapeKind::Joined {
+            a,
+            b: vec![b],
+            how,
+            seam,
+        }));
+    }
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &shapes, 300, &mut dice);
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
 /// However often shapes are made ready, and whatever is made ready beside them, each is the same to the last bit. Most of these want more
 /// cells than they get: once chance said which did.
 #[test]
@@ -971,5 +1008,73 @@ fn a_long_curve_is_met() {
     let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut Dice(8));
     assert!(asked >= 1000, "only {asked} rays: it was left out");
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// Away from its faces, as with an offset, a free shape is round along its edges and corners, and faces that way. Beside a place where the
+/// way out jumps nothing is asked.
+#[test]
+fn round_edges_of_cages_face_the_right_way() {
+    let mut dice = Dice(77);
+    let mut shapes = vec![];
+    for i in 0..40 {
+        let mut cage = |half, at| shape(ShapeKind::Cage(Arc::new(dice.cage(half, at))));
+        let (of, other) = (cage([0.7, 0.5, 0.4], [0.0; 3]), cage([0.4, 0.5, 0.6], [0.3, 0.2, 0.1]));
+        let size = [0.1, 0.01][i / 5 % 2];
+        let (kind, steps) = (SeamKind::Round, 0);
+        shapes.push(shape(match i % 5 {
+            0 => ShapeKind::Changed {
+                of,
+                change: Change::Offset(size),
+            },
+            1 => ShapeKind::Changed {
+                of,
+                change: Change::Shell(size),
+            },
+            2 => ShapeKind::Between {
+                a: of,
+                b: other,
+                amount: 0.5,
+                grown: 0.0,
+            },
+            3 => ShapeKind::Joined {
+                a: of,
+                b: vec![other],
+                how: Operation::Union,
+                seam: Seam { kind, size, steps },
+            },
+            _ => ShapeKind::Placed(Spot::HERE, of),
+        }));
+    }
+    let mut bench = Bench::new();
+    let gauges: Vec<_> = shapes.iter().map(Gauge::new).collect();
+    let parts = bench.parts(&gauges);
+    let mut rays = vec![];
+    for (i, parts) in parts.iter().enumerate() {
+        for _ in 0..200 {
+            let from = scale(unit(dice.place(1.0)), 9.0);
+            let way = unit(sub(dice.place(0.9), from));
+            rays.push((i, from, way, parts.as_ref().unwrap()[0].ray(from, way)));
+        }
+    }
+    let hits = bench.meet(&rays.iter().map(|r| r.3.0).collect::<Vec<_>>());
+    let (mut asked, mut wrong) = ([0; 10], [0; 10]);
+    for ((i, from, way, (_, begins)), hit) in rays.iter().zip(hits) {
+        if hit.far < 0.0 {
+            continue;
+        }
+        let part = &parts[*i].as_ref().unwrap()[0];
+        let at = add(*from, scale(*way, (begins + f64::from(hit.far)) * part.unit()));
+        let mut probe = gauges[*i].probe();
+        let out = unit(probe.normal(at, 1e-5));
+        let up: P3 = std::array::from_fn(|r| (0..3).map(|c| part.rows[r][c] * f64::from(hit.up[c])).sum());
+        let mut same = |p| orrastra_field::dot(unit(probe.normal(p, 1e-5)), out) > 0.98;
+        if (0..12).all(|_| same(add(at, dice.place([0.01, 0.002][*i / 5 % 2])))) {
+            asked[i % 10] += 1;
+            wrong[i % 10] += usize::from(orrastra_field::dot(unit(up), out) < 0.98);
+        }
+    }
+    assert!(asked.iter().all(|n| *n > 100), "{asked:?}");
+    assert!(wrong.iter().sum::<usize>() == 0, "{wrong:?} of {asked:?}");
     assert_eq!(bench.card.mistakes(), 0);
 }

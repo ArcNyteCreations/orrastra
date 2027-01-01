@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Our own shapes that a material moves for real: no formula says where such a surface is, so its distances are worked out into tiles, and
-//! the shape keeps its steps below them. Nothing is cut into faces.
+//! the shape keeps its steps below them. Nothing is cut into faces. The same for shapes that are too much for a card as they are, which then
+//! are tiles and nothing else ([`alone`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind, Tiles, Within, dot, long};
+use orrastra_field::{Bend, Change, Contour, Ends, Gauge, Probe, Pulled, Shape, ShapeKind, Tiles, Within, dot, long};
 use orrastra_geometry::Bench;
 use orrastra_geometry::vector::{less, plus};
 
 use super::Moved;
+use crate::surfaces::SHOWN;
 
 pub(crate) type P3 = [f64; 3];
 pub(crate) type I3 = [i64; 3];
@@ -68,6 +70,8 @@ pub(crate) struct Moving {
     pub gauge: Arc<Gauge>,
     pub ways: Ways,
     pub cell: f64,
+    /// What the gauge says is how far off the surface is. In what is bent it can say less.
+    pub is_even: bool,
 }
 
 /// How large cells can be where a shape is thin, and whether it ends near there as a tip does.
@@ -84,13 +88,101 @@ pub(crate) enum Became {
 
 /// The shape as its materials move it.
 pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &Bench) -> Result<Became> {
-    let [low, high] = gauge.whole();
-    if gauge.is_endless() || (0..3).any(|k| high[k] <= low[k]) {
+    if gauge.is_endless() {
         return Ok(Became::Same);
+    }
+    let Filled { coarse, fine, room } = match filled(gauge, ways, false, bench)? {
+        Ok(filled) => filled,
+        Err(became) => return Ok(became),
+    };
+    let all = [coarse, fine].map(|tiles| (Within::Instead, Arc::new(tiles))).into();
+    let (of, change) = (shape.clone(), Change::Tiles { all, room });
+    Ok(Became::Moved(Shape::new(ShapeKind::Changed { of, change }, &shape.by)))
+}
+
+/// The same for a shape that is too much for a card as it is: made of tiles and nothing else, and all of one thing, that of its first part.
+/// However thin it is, it gets what there is room for, and of one without an end there is the middle. None: there is nothing of it.
+pub(crate) fn alone(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &Bench) -> Result<Option<Arc<Shape>>> {
+    let Ok(Filled { coarse, mut fine, room }) = filled(gauge, ways, true, bench)? else {
+        return Ok(None);
+    };
+    // where the tiles end with the room a ray would meet the box at its way out
+    let less = 0.25 * coarse.cell;
+    fine.ends = Some(coarse.into());
+    let none = Bend::default();
+    let half = [0, 1, 2].map(|k| 0.5 * (room[1][k] - room[0][k]));
+    let box_ = Pulled {
+        at: [0, 1, 2].map(|k| room[0][k] + half[k]),
+        degrees: [0.0; 3],
+        off: [0.0; 3],
+        along: 2,
+        outline: Contour::Box,
+        half: [half[0] - less, half[1] - less],
+        tall: half[2] - less,
+        corner: none,
+        low: none,
+        high: none,
+        turn: 0.0,
+        lean: Default::default(),
+        ends: Ends::Edged,
+        wall: 0.0,
+        names: vec![],
+        points: vec![],
+    };
+    let mut made = ShapeKind::Changed {
+        of: Shape::new(ShapeKind::Pulled(box_), &shape.by),
+        change: Change::Tiles {
+            all: vec![(Within::Laid, Arc::new(fine))],
+            room,
+        },
+    };
+    let mut part = shape;
+    loop {
+        part = match &part.kind {
+            ShapeKind::Changed {
+                change: Change::Material(material),
+                ..
+            } => {
+                made = ShapeKind::Changed {
+                    of: Shape::new(made, &shape.by),
+                    change: Change::Material(material.clone()),
+                };
+                break;
+            }
+            ShapeKind::Changed { of, .. } | ShapeKind::Placed(_, of) => of,
+            ShapeKind::Joined { a, .. } => a,
+            _ => break,
+        };
+    }
+    Ok(Some(Shape::new(made, &shape.by)))
+}
+
+/// How far off a surface is: in all the room around it, and finer along it.
+struct Filled {
+    coarse: Tiles,
+    fine: Tiles,
+    /// Where the surface is.
+    room: [P3; 2],
+}
+
+/// `anyway`: also when it is too thin for its size.
+fn filled(gauge: &Arc<Gauge>, ways: Ways, anyway: bool, bench: &Bench) -> Result<Result<Filled, Became>> {
+    let [low, high] = gauge.whole().map(|p| p.map(|x| x.clamp(-SHOWN, SHOWN)));
+    if (0..3).any(|k| high[k] <= low[k]) {
+        return Ok(Err(Became::Same));
     }
     let longest = (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max);
     let rough = longest / 24.0;
-    let seen = near(gauge, [low, high], rough, bench)?.len() as f64;
+    let seen = near(gauge, [low, high], rough, bench)?;
+    let is_even = {
+        let mut probe = gauge.probe();
+        let some = seen.iter().step_by(seen.len().div_ceil(512).max(1));
+        let all = some.map(|tile| slope(tile.map(|x| (x as f64 + 0.5) * rough), 0.02 * rough, &mut probe).1);
+        let (flat, many) = all.fold((0, 0), |(flat, many), much| (flat + usize::from(much < 0.97), many + 1));
+        probe.check()?;
+        flat * 100 <= many
+    };
+    let seen = seen.len() as f64;
     // four times as many of half the size
     let mut size = (rough * (seen / TILES).sqrt()).max(longest / ALONG);
     let (moving, there) = loop {
@@ -98,6 +190,7 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
             gauge: gauge.clone(),
             ways: ways.clone(),
             cell: size / CELLS as f64,
+            is_even,
         });
         // where the surface goes, and how far at most
         let some: Arc<[I3]> = near(gauge, [low, high], size, bench)?.into();
@@ -118,7 +211,9 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
             .iter()
             .filter(|(_, is_tip)| *is_tip)
             .nth((TIPS * some.len() as f64) as usize);
-        let Some(cell) = [sheet, tip].into_iter().flatten().map(|t| t.0).min_by(f64::total_cmp) else {
+        // what has no end gets the tiles it has: smaller ones would never be enough for all of it
+        let cell = [sheet, tip].into_iter().flatten().map(|t| t.0).min_by(f64::total_cmp);
+        let Some(cell) = cell.filter(|_| !gauge.is_endless()) else {
             break (moving, there);
         };
         // cells half as large as it is thick tell how thick it is, and those a little smaller than it still meet it everywhere
@@ -132,13 +227,25 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
             .map(|k| ((high[k] - low[k] + 4.0 * finer) / (finer * CELLS as f64)).ceil() + 1.0)
             .product();
         if finer < at_most(MANY_TILES) || blocks > MANY_BLOCKS {
-            return Ok(Became::TooThin);
+            if !anyway {
+                return Ok(Err(Became::TooThin));
+            }
+            let least = at_most(MANY_TILES).max(finer * (blocks / MANY_BLOCKS).cbrt());
+            if least > 0.95 * size {
+                break (moving, there);
+            }
+            size = least;
+            continue;
         }
         size = finer;
     };
     let mut farthest = 0.0f64;
     let (mut asked, mut wave) = (HashSet::new(), vec![]);
+    // the gauge can think it far larger than it is
+    let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
     for (at, by, _) in there.into_iter().flatten() {
+        low = [0, 1, 2].map(|k| low[k].min(at[k] - 0.5 * size));
+        high = [0, 1, 2].map(|k| high[k].max(at[k] + 0.5 * size));
         farthest = farthest.max(long(by));
         let tile = plus(at, by, 1.0).map(|x| (x / size).floor() as i64);
         if asked.insert(tile) {
@@ -146,11 +253,15 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
         }
     }
 
+    if wave.is_empty() {
+        return Ok(Err(Became::Same));
+    }
+
     // all the room in large cells, one for each tile: it says on which side a place is, wherever the surface went
     let room = farthest + 2.0 * size;
     let block = size * CELLS as f64;
-    let [from, to] = [low.map(|x| x - room), high.map(|x| x + room)].map(|p| p.map(|x| (x / block).floor() as i64));
-    let blocks: Arc<[I3]> = every(from, to).collect();
+    let [first, last] = [low.map(|x| x - room), high.map(|x| x + room)].map(|p| p.map(|x| (x / block).floor() as i64));
+    let blocks: Arc<[I3]> = every(first, last).collect();
     let (way, all) = (moving.clone(), blocks.clone());
     let filled = bench
         .job
@@ -193,7 +304,9 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
                 (from[axis], to[axis]) = (side * CELLS, side * CELLS);
                 let mut next = *tile;
                 next[axis] += 2 * side - 1;
-                if close(&mut every(from, to).map(|i| corners[index(i)])) && asked.insert(next) {
+                // what has no end is filled as far as it is shown
+                let is_in = next[axis].div_euclid(CELLS) >= first[axis] && next[axis].div_euclid(CELLS) <= last[axis];
+                if is_in && close(&mut every(from, to).map(|i| corners[index(i)])) && asked.insert(next) {
                     wave.push(next);
                 }
             }
@@ -201,7 +314,7 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
         }
     }
     let Some(first) = fine.keys().next() else {
-        return Ok(Became::Same);
+        return Ok(Err(Became::Same));
     };
     let around = fine.keys().fold([*first, *first], |[low, high], tile| {
         [0, 1].map(|end| [0, 1, 2].map(|k| [low[k].min(tile[k]), high[k].max(tile[k])][end]))
@@ -211,9 +324,22 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
     for (tile, corners) in fine {
         tiles.set(tile, corners);
     }
-    let all = [coarse, tiles].map(|tiles| (Within::Instead, Arc::new(tiles))).into();
-    let (of, change) = (shape.clone(), Change::Tiles { all, room });
-    Ok(Became::Moved(Shape::new(ShapeKind::Changed { of, change }, &shape.by)))
+    let fine = tiles;
+    Ok(Ok(Filled { coarse, fine, room }))
+}
+
+/// Which way the value of a gauge grows, and by how much on a meter: where two sides meet, on one of them.
+fn slope(p: P3, step: f64, probe: &mut Probe) -> (P3, f64) {
+    let here = probe.value(p);
+    let mut sides = [[0.0; 3]; 2];
+    for (k, by) in [(0, -step), (0, step), (1, -step), (1, step), (2, -step), (2, step)] {
+        let mut at = p;
+        at[k] += by;
+        sides[usize::from(by > 0.0)][k] = (probe.value(at) - here) / by;
+    }
+    let middle = plus(sides[0], sides[1], 1.0);
+    let most = long([0, 1, 2].map(|k| sides[0][k].abs().max(sides[1][k].abs())));
+    (middle.map(|x| x / long(middle).max(1e-30)), most.clamp(1e-3, 1.0))
 }
 
 /// The tiles of this size that the surface may go through.
@@ -278,8 +404,81 @@ impl Moving {
     }
 
     fn seen(&self, p: P3, probe: &mut Probe) -> Seen {
-        let (far, owner) = probe.owner(p);
-        (far, probe.normal(p, self.cell), owner.material)
+        if self.is_even {
+            let (far, owner) = probe.owner(p);
+            return (far, probe.normal(p, self.cell), owner.material);
+        }
+        self.down(p, probe)
+    }
+
+    /// How far off the surface is, and what it is made of.
+    fn far(&self, p: P3, probe: &mut Probe) -> (f64, Option<u32>) {
+        if self.is_even {
+            let (far, owner) = probe.owner(p);
+            return (far, owner.material);
+        }
+        let (far, _, of) = self.down(p, probe);
+        (far, of)
+    }
+
+    /// As `seen` where the gauge only tells on which side a place is: goes down to the surface.
+    fn down(&self, p: P3, probe: &mut Probe) -> Seen {
+        let (value, owner) = probe.owner(p);
+        let (mut up, mut much) = slope(p, 0.25 * self.cell, probe);
+        let mut best = (value / much, up);
+        // the first time as it slopes here, then as it does where that led to
+        for go in 0..3 {
+            let (mut far, mut last) = (value / much, (0.0, value));
+            let mut is_there = false;
+            for _ in 0..4 {
+                let left = probe.value(plus(p, up, -far));
+                is_there = left.abs() < 0.01 * self.cell * much;
+                let next = far + left * (far - last.0) / (last.1 - left);
+                if is_there || left.abs() > 0.9 * last.1.abs() || !next.is_finite() {
+                    break;
+                }
+                (far, last) = (next, (far, left));
+            }
+            // the steps are right about the side it is on, and a straight way down can miss what is bent
+            if far * value < 0.0 || !is_there {
+                if go == 0 {
+                    best = self.around(p, value, probe).unwrap_or(best);
+                }
+                break;
+            }
+            // past an edge the way of a side leads nowhere, and the one to the edge was right
+            if go > 0 && far.abs() >= best.0.abs() {
+                break;
+            }
+            best = (far, up);
+            // close to it there is no other way down
+            if far.abs() < 2.0 * self.cell {
+                break;
+            }
+            let (next, slopes) = slope(plus(p, up, -far), 0.25 * self.cell, probe);
+            if !(0.5..0.9999).contains(&dot(next, up)) {
+                break;
+            }
+            (up, much) = (next, slopes);
+        }
+        let (far, up) = best;
+        (far, up, owner.material)
+    }
+
+    /// The way down for a place where the slope turns on the way: a little at a time. None where that doesn't end at the surface.
+    fn around(&self, p: P3, value: f64, probe: &mut Probe) -> Option<(f64, P3)> {
+        let (mut at, mut left) = (p, value);
+        for _ in 0..16 {
+            let (up, much) = slope(at, 0.25 * self.cell, probe);
+            at = plus(at, up, -left / much);
+            left = probe.value(at);
+            if left.abs() < 0.01 * self.cell * much {
+                let way = less(p, at);
+                let far = long(way).copysign(value);
+                return (far != 0.0).then(|| (far, way.map(|x| x / far)));
+            }
+        }
+        None
     }
 
     /// As `seen` for many places close together, of which so many lie in the same tile that it is worked out as a whole.
@@ -325,6 +524,10 @@ impl Moving {
         let places: Vec<P3> = every([0; 3], [CELLS; 3]).map(|at| place(tile, at, cell)).collect();
         let mut probe = self.gauge.probe();
         let mut all: Vec<f64> = places.iter().map(|p| probe.value(*p)).collect();
+        if farthest == 0.0 {
+            probe.check()?;
+            return Ok(all.into_iter().map(|x| x as f32).collect());
+        }
         let close = |far: f64| far.abs() < 1.1 * farthest + 2.0 * cell;
         let some: Vec<usize> = (0..all.len()).filter(|i| close(all[*i])).collect();
         let near: Vec<P3> = some.iter().map(|i| places[*i]).collect();
@@ -356,8 +559,7 @@ impl Moving {
     pub fn bent(&self, tile: I3, probe: &mut Probe) -> Option<Bent> {
         let mut ask = |at: P3| {
             let at = [0, 1, 2].map(|k| ((tile[k] * CELLS) as f64 + at[k] * HALF) * self.cell);
-            let (far, owner) = probe.owner(at);
-            (far, owner.material)
+            self.far(at, probe)
         };
         let (_, of) = ask([1.0; 3]);
         let mut bent = Bent { far: [0.0; 27], of };
@@ -414,7 +616,7 @@ impl Moving {
 #[test]
 fn shapes_are_moved() {
     use super::Moves;
-    use orrastra_field::{nurbs, unit};
+    use orrastra_field::{Deform, nurbs, unit};
     use orrastra_geometry::{Formula, Math, ValueKind};
     use orrastra_render::Object;
     let (bench, _all) = super::bench();
@@ -425,22 +627,38 @@ fn shapes_are_moved() {
     let aside = Formula::vector([0.3, 0.0, 0.1]);
     let round = |at: P3| long(at) - (0.6 + 0.05 * (10.0 * unit(at)[0]).sin());
     let off = |at: P3| long(less(at, [0.3, 0.0, 0.1])) - 0.5;
+    let plain = ShapeKind::Torus {
+        at: [0.0; 3],
+        degrees: [0.0; 3],
+        size: [0.0, 0.5],
+    };
+    let plain = Shape::new(plain, &name);
+    // a ball that is twisted is one still, but its gauge says less than how far off it is
+    let change = Change::Deform(Deform::Twist { axis: 2, rate: 3.0 });
+    let twisted = Shape::new(
+        ShapeKind::Changed {
+            of: plain.clone(),
+            change,
+        },
+        &name,
+    );
     // the way goes along the axes of the world, however the object is turned and mirrored
     let off_turned = |at: P3| long(less(at, [0.0, -0.3, -0.1])) - 0.5;
     let turned = Object {
         place: [[0.0, -1.0, 0.0, 5.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0]],
         ..Object::default()
     };
-    for (by, object, truth) in [
-        (waves(&p), Object::default(), &round as &dyn Fn(P3) -> f64),
-        (waves(&own), turned, &round),
-        (aside.clone(), Object::default(), &off),
-        (aside, turned, &off_turned),
+    for (ball, by, object, truth) in [
+        (&ball, waves(&p), Object::default(), &round as &dyn Fn(P3) -> f64),
+        (&ball, waves(&own), turned, &round),
+        (&plain, aside.clone(), Object::default(), &off),
+        (&plain, aside, turned, &off_turned),
+        (&twisted, waves(&p), Object::default(), &round),
     ] {
         let moves = Moves { by, and_bumps: false };
         let how = Arc::new(Moved::new(moves, &object));
-        let gauge = Arc::new(Gauge::new(&ball));
-        let Became::Moved(made) = moved(&ball, &gauge, [Some(how)].into(), &bench).unwrap() else {
+        let gauge = Arc::new(Gauge::new(ball));
+        let Became::Moved(made) = moved(ball, &gauge, [Some(how)].into(), &bench).unwrap() else {
             panic!("it stays as it was")
         };
         let gauge = Gauge::new(&made);

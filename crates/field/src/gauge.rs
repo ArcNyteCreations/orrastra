@@ -488,6 +488,8 @@ impl Gauge {
             }
             ShapeKind::Cone { at, degrees, size, .. } => leaf(self, Leaf::Cone(*size), frame(at, degrees, 1.0), 1.0),
             ShapeKind::Torus { at, degrees, size } => leaf(self, Leaf::Torus(*size), frame(at, degrees, 1.0), 1.0),
+            ShapeKind::Cage(cage) if cage.is_empty() => self.nothing(),
+            ShapeKind::Cage(cage) => leaf(self, Leaf::Cage(cage.clone()), whole, 1.0),
             ShapeKind::HalfSpace { normal, offset } => leaf(self, Leaf::HalfSpace(unit(*normal), *offset), whole, 1.0),
             ShapeKind::Revolved(points) => {
                 leaf(self, Leaf::Revolved(straight_line(points.iter().copied())), whole, 1.0)
@@ -891,8 +893,11 @@ impl Gauge {
             Change::Tiles { all, room } => {
                 let mut hold = a.hold;
                 for (within, tiles) in all {
-                    if *within != Within::Cut {
-                        hold = round_both(hold, tiles.bounds());
+                    match within {
+                        Within::Cut => {}
+                        // the surface is in there, however far the tiles go on past it
+                        Within::Laid => hold = *room,
+                        _ => hold = round_both(hold, tiles.bounds()),
                     }
                 }
                 Known {
@@ -928,7 +933,7 @@ fn common(a: Box3, b: Box3) -> Box3 {
 }
 
 /// How long the longest vector gets that has length 1 before (the largest singular value), rounded up.
-fn longest(m: [P3; 3]) -> f64 {
+pub(crate) fn longest(m: [P3; 3]) -> f64 {
     let s: [P3; 3] = std::array::from_fn(|i| std::array::from_fn(|k| dot(m[i], m[k])));
     let q = (s[0][0] + s[1][1] + s[2][2]) / 3.0;
     let off = s[0][1] * s[0][1] + s[0][2] * s[0][2] + s[1][2] * s[1][2];
