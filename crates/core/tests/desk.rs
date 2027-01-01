@@ -465,7 +465,27 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("load", objects("Sphere")),
         ("link_scene", args([("path", "/tmp/district.orrastra".into())])),
-        ("add_model", args([("path", "/tmp/rock.glb".into())])),
+        (
+            "add_model",
+            args([
+                ("path", "/tmp/rock.glb".into()),
+                (
+                    "materials",
+                    Value::read(
+                        r#"{"Moss": {"look": {"roughness": 0.9}, "pictures": {"color": {"image": "/tmp/moss.png"}}}}"#,
+                    )
+                    .unwrap(),
+                ),
+            ]),
+        ),
+        ("object_from_nodes", args([("nodes", "Cube".into())])),
+        (
+            "add_materials",
+            args([
+                ("node", "rock".into()),
+                ("materials", Value::read(r#"{"Bark": {}}"#).unwrap()),
+            ]),
+        ),
         (
             "change_copy",
             args([("object", "district".into()), ("copy", "5/7".into())]),
@@ -2907,7 +2927,7 @@ fn every_tool_can_be_found_on_screen() {
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt tool, whose
-            // brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with add_model.
+            // brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with add_model, Import Materials of Models with add_materials.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -2919,6 +2939,7 @@ fn every_tool_can_be_found_on_screen() {
                     "add_step",
                     "add_object",
                     "add_model",
+                    "add_materials",
                     "render_final",
                     "add_ruler",
                     "change_ruler",

@@ -353,6 +353,13 @@ impl Gauge {
         self.nodes.iter().any(|node| matches!(node, Node::Inside(..)))
     }
 
+    /// Whether a part of it is a bevel: its numbers say how far the surface is only on the surface.
+    pub fn has_bevels(&self) -> bool {
+        let is_one = |leaf: &Leaf| matches!(leaf, Leaf::Edge(_) | Leaf::Rim { .. } | Leaf::Bevel(_));
+        let is_bevel = |node: &Node| matches!(node, Node::Leaf(_, leaf) if is_one(leaf));
+        self.nodes.iter().any(is_bevel)
+    }
+
     /// Whether there is anything.
     pub fn is_empty(&self) -> bool {
         matches!(self.nodes[self.root], Node::Nothing)

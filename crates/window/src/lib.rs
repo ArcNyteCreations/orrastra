@@ -292,6 +292,8 @@ struct Inside {
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
+    /// Which material of a model file is open in the settings: the node that reads it, and its name there.
+    slot: Option<(Name, Name)>,
     /// Those of what is picked, for Statistics.
     numbers: Worked<numbers::Numbers>,
     /// The objects a field that takes one offers, for a version and a query.
@@ -737,6 +739,7 @@ impl Window {
                 same: Worked::default(),
                 overruled: RefCell::default(),
                 weighed: Worked::default(),
+                slot: None,
                 numbers: Worked::default(),
                 same_for: (0, None),
                 named: Worked::default(),
@@ -1112,7 +1115,8 @@ impl Inside {
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
         let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
-        let of = version_of((results, surfaces, held, &self.wanted.preview, views));
+        let by_rays = self.parts.get().plain.by_rays.is_all();
+        let of = version_of((results, surfaces, held, &self.wanted.preview, views, by_rays));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -1283,16 +1287,28 @@ impl Inside {
         self.parts
             .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
                 let (results, bench) = (engine.results("view"), engine.bench(job));
+                let plainly = |parts: Parts| parts.plainly(&scene, &views, &surfaces, &bench);
+                // what was there stays to be seen until this one can be
+                let seen = |parts: Parts| if old.before.is_some() { parts.after(old) } else { parts };
                 let ahead = |short: &sooner::Short| short.parts(old, shown, &results, &surfaces, &bench);
                 if let Some((short, parts)) = short.as_ref().and_then(|short| Some((short, ahead(short)?))) {
-                    let parts = parts.plainly(&scene, &views, &surfaces, &bench)?;
-                    if !parts.by_steps || parts.plain.has_all(&views) {
-                        return Ok(parts);
+                    let was = parts.is_by_rays();
+                    let parts = plainly(parts)?;
+                    let by_engine = parts.plain.has_all(&views);
+                    if (by_engine || !parts.by_steps) && (parts.is_by_rays() || !was) {
+                        return Ok(seen(parts));
                     }
                     short.ends();
                 }
                 let parts = Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?;
-                parts.plainly(&scene, &views, &surfaces, &bench)
+                let was = parts.is_by_rays();
+                let parts = plainly(parts)?;
+                if was && !parts.is_by_rays() {
+                    // something came that the engine doesn't draw: now the meshes are needed
+                    let all = Parts::of(&scene, shown, time, &results, &surfaces, &parts, &bench)?;
+                    return Ok(plainly(all)?.after(old));
+                }
+                Ok(seen(parts))
             });
         if drags {
             self.parts.wait(sooner::WAITS); // or the hand sees each shape a picture later
