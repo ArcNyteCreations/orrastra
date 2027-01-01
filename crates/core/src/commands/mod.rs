@@ -22,6 +22,7 @@ mod hiding;
 mod history;
 mod keys;
 mod layers;
+mod lights;
 mod lines;
 mod loading;
 mod matching;
@@ -649,6 +650,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         bring::list(),
         matching::list(),
         cameras::list(),
+        lights::list(),
         history::list(),
         select::list(),
         parts::list(),

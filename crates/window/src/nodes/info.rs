@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::Result;
 use orrastra_core::{CardKind, Job, NodeCard};
 use orrastra_geometry::{Bench, Domain, First, Formula, Geometry, ValueKind};
+use orrastra_nodes::light::{Light, Shines};
 use orrastra_nodes::{Data, Facts, Outcome, Results, Want, Wrong};
 use orrastra_scene::{Name, Scene, Units, V3};
 use orrastra_ui::{Quad, Sheet, rect};
@@ -233,6 +234,16 @@ fn bytes(many: u64) -> String {
     format!("{x:.1} TB")
 }
 
+/// What a light gives.
+fn said(light: &Light) -> String {
+    let unit = if matches!(light.shape, Shines::Sun { .. }) {
+        "W/m²"
+    } else {
+        "W"
+    };
+    format!("A light of {} {unit}", (light.watts() * 1e3).round() / 1e3)
+}
+
 fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Option<[V3; 2]>, units: &Units) -> Info {
     let unit = shown_unit(units, "m");
     match data {
@@ -244,6 +255,7 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
             true => "A camera".into(),
             false => path.notes.join("\n"),
         }),
+        Data::Light(light) => brief(said(light)),
         Data::Facts(facts) => {
             let much = made_of(facts);
             let size = facts.bounds.map(|b| lengths_of(b.map(|p| p.map(f64::from)), &unit));

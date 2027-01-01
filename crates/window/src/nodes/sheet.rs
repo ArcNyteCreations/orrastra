@@ -77,6 +77,7 @@ pub fn carries(what: &str) -> Color {
         "objects" => 0xf2a254,
         "bundle" | "coupling" => 0x38b6c4,
         "zone" => 0x5c7cff,
+        "light" => 0xffd75e,
         "shader" | "texture" | "layers" | "skin" => 0xeb7582,
         "solver" => 0x7f95ff,
         _ => 0xd8c46a,

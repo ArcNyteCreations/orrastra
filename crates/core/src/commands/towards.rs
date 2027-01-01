@@ -24,7 +24,7 @@ pub(super) fn list() -> Vec<Command> {
                 one_of(
                     "front",
                     "Front",
-                    "Which of its axes points there. AUTO: a camera looks along its -Z, all else faces with its -Y",
+                    "Which of its axes points there. AUTO: a camera looks and a light shines along its -Z, all else faces with its -Y",
                     &FRONTS,
                 ),
             ],
@@ -99,13 +99,13 @@ fn turn_towards(edit: &mut Edit, args: &Args) -> Result<()> {
         let label = edit.label(&id);
         let there = unit(minus(at, edit.frame_of(&id).at));
         let there = there.ok_or_else(|| anyhow!("{label} stands there already, so it can't turn towards it"))?;
-        let looks = type_of(&edit.state.scene, &id) == "CAMERA";
+        let looks = ["CAMERA", "LIGHT"].contains(&type_of(&edit.state.scene, &id));
         let front = match (args.text("front"), looks) {
             ("AUTO", true) => axis("-Z"),
             ("AUTO", false) => axis("-Y"),
             (word, _) => axis(word),
         };
-        // a camera's top is its Y, and that of all else its Z, but for what looks along that itself
+        // the top of a camera and of a light is its Y, and that of all else its Z, but for what looks along that itself
         let top = if front[2] == 0.0 { STILL[2] } else { STILL[1] };
         let own = own_axes(edit, &id);
         let flat =
