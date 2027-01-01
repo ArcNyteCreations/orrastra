@@ -771,6 +771,31 @@ fn everyday_parts_are_quick() {
     }
 }
 
+/// The view, the scene and the panel ask the same bevels for each picture of a drag, and each worked them out again. What is kept has to
+/// go by all that was asked.
+#[test]
+fn what_was_asked_before_is_kept() {
+    let half = [0.05, 0.04, 0.03];
+    let shape = cube([0.0; 3], half, "block");
+    let twin = Twin::new(&shape);
+    let all: Vec<_> = edges([0.0; 3], half)
+        .iter()
+        .map(|(at, from)| edge(&twin, *at, *from))
+        .collect();
+    let names: Vec<_> = all.iter().map(|e| (&e.handle, e.on, e.rest)).collect();
+    let wide = Bevels {
+        ratio: 2.0,
+        ..flat(0.004)
+    };
+    for edges in [&names[..1], &names[..3], &names[1..3]] {
+        for want in [round(0.004), flat(0.004), wide, round(0.005)] {
+            let kept = shape.bevels(edges, want);
+            assert_eq!(kept.all, twin.bevels(edges, want).all);
+            assert!(Arc::ptr_eq(&kept, &shape.bevels(edges, want)));
+        }
+    }
+}
+
 /// An offset and a shell put the old corner back over each bevel. Where the surface was, the new one is as far out of it as was asked, also
 /// at the ends of a bevel, and nothing hangs in the air over it.
 #[test]

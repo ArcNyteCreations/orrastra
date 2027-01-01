@@ -28,6 +28,8 @@ pub struct Shape {
     hold: OnceLock<[[f64; 3]; 2]>,
     /// The lines around faces that were asked for, see [`Shape::rims`].
     rims: Mutex<Vec<Asked>>,
+    /// The bevels that it was asked for, see [`Shape::bevels`].
+    pub(crate) bevels: Mutex<Vec<Arc<crate::handles::AskedBevels>>>,
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
 }
@@ -487,7 +489,8 @@ impl Shape {
             partly,
             whole: OnceLock::new(),
             hold: OnceLock::new(),
-            rims: Mutex::new(vec![]),
+            rims: Mutex::default(),
+            bevels: Mutex::default(),
             holds: 0,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);

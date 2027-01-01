@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{
-    Bend, Bevel, Bevels, Contour, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Twin, add, cross, dot,
-    long, scale, sub, unit,
+    Bend, Bevel, Bevels, Contour, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, add, cross, dot, long,
+    scale, sub, unit,
 };
 use orrastra_scene::{Map, Value};
 
@@ -37,7 +37,7 @@ pub(super) fn bevels(call: &Call) -> Result<Vec<Data>> {
             held: call.on("held"),
         };
         let places: Vec<_> = edges.iter().map(Anchor::place).collect();
-        [fills, cuts] = solids(Twin::new(&of).bevels(&places, want).all, call.id());
+        [fills, cuts] = solids(of.bevels(&places, want).all.clone(), call.id());
     }
     // those of scenes of the old app
     for (i, edit) in list(call.word("edits"))?.iter().enumerate() {

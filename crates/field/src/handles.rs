@@ -25,6 +25,7 @@ pub use sizes::Bearing;
 type P3 = [f64; 3];
 type P2 = [f64; 2];
 
+pub(crate) use bevels::Asked as AskedBevels;
 pub use bevels::{Bevels, Made, Unbeveled};
 
 /// How many rays go out beside the pointer, on two rings.
