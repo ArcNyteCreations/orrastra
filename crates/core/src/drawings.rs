@@ -387,10 +387,9 @@ fn from_entities(
                 let (middle, r) = (one.place(10), one.number(40, 0.0).abs());
                 let is_arc = one.kind == "ARC";
                 let from = if is_arc { one.number(50, 0.0).to_radians() } else { 0.0 };
-                let turn = match (one.number(51, 360.0).to_radians() - from).rem_euclid(TAU) {
-                    _ if !is_arc => TAU,
-                    turn if turn < 1e-12 => TAU,
-                    turn => turn,
+                let turn = match is_arc {
+                    true => around(one.number(51, 360.0).to_radians() - from),
+                    false => TAU,
                 };
                 let at = |part: f64| {
                     let (sin, cos) = (from + part * turn).sin_cos();
@@ -422,12 +421,7 @@ fn from_entities(
             "ELLIPSE" => {
                 let (middle, long, ratio) = (one.place(10), one.place(11), one.number(40, 1.0));
                 let (from, to) = (one.number(41, 0.0), one.number(42, TAU));
-                let turn = if (to - from).abs() < 1e-12 {
-                    TAU
-                } else {
-                    (to - from).rem_euclid(TAU)
-                };
-                let turn = if turn < 1e-9 { TAU } else { turn };
+                let turn = around(to - from);
                 // its middle and its long axis are told in the drawing itself, also when it is seen from below. Then it goes round
                 // the other way
                 let ratio = if one.number(230, 1.0) < 0.0 { -ratio } else { ratio };
@@ -535,6 +529,12 @@ fn spline(one: &Entity, put: &Put, closed: bool) -> Option<Piece> {
 /// Two ends are one when they are this near, of the length of the line.
 const SLIGHT: f64 = 0.01;
 
+/// How far an arc goes round. All the way, when its end is written with so few digits that it lies beside where it begins.
+fn around(turn: f64) -> f64 {
+    let turn = turn.rem_euclid(TAU);
+    if turn.min(TAU - turn) < 1e-5 { TAU } else { turn }
+}
+
 /// Lines that end where another begins are one. In a drawing they often miss each other by a hair.
 fn joined(pieces: Vec<Piece>) -> Drawn {
     let mut drawn = Drawn::default();
@@ -547,10 +547,11 @@ fn joined(pieces: Vec<Piece>) -> Drawn {
         }
     }
     let begins = |p: &Piece| [p.line[0][0], p.line[0][1]];
-    let ends = || left.iter().flat_map(|p| [begins(p), p.end]);
-    let size = ends()
+    let all = || left.iter().flat_map(|p| &p.line).map(|p| [p[0], p[1]]);
+    let all = || all().chain(left.iter().map(|p| p.end));
+    let size = all()
         .next()
-        .map_or(0.0, |a| ends().map(|b| far(a, b)).fold(0.0, f64::max));
+        .map_or(0.0, |a| all().map(|b| far(a, b)).fold(0.0, f64::max));
     let hair = 1e-5 * size;
     // and never more than a small part of what would be joined
     let length = |p: &Piece| {
@@ -697,7 +698,6 @@ mod tests {
         assert!(slot.unwrap().len() == 6, "{slot:?}");
     }
 
-    /// A curve with knots bends where its handles say, and what can't be read is said.
     /// An ellipse that is seen from below, blocks with a place of their own, in a grid, a small ring of two arcs in a large plan, and blocks
     /// in blocks without an end.
     #[test]
@@ -715,6 +715,14 @@ mod tests {
         };
         let oval = "0 ELLIPSE 10 30 20 20 11 6 21 0 40 0.5 41 0 42 6.283185307179586 230 -1";
         assert_eq!(places("", oval).unwrap(), [[30, 20]]);
+        // its end is written with fewer digits in most files
+        for end in ["6.283185307", "6.28319"] {
+            let oval = format!("0 ELLIPSE 10 30 20 20 11 6 21 0 40 0.5 41 0 42 {end}");
+            assert_eq!(places("", &oval).unwrap(), [[30, 20]], "{end}");
+        }
+        // a line that comes back to a hair beside where it began
+        let ring = "0 LWPOLYLINE 90 4 70 0 10 0 20 0 10 20 20 0 10 20 20 40 10 0.00001 20 0.00001";
+        assert_eq!(places("", ring).unwrap(), [[10, 20]]);
         assert_eq!(places("", "0 CIRCLE 10 30 20 20 40 5 230 -1").unwrap(), [[-30, 20]]);
         assert_eq!(places(blocks, "0 INSERT 2 a 10 30 20 20 41 2").unwrap(), [[30, 20]]);
         let grid = places(blocks, "0 INSERT 2 a 10 30 20 20 50 90 70 3 71 2 44 10 45 20").unwrap();
@@ -733,6 +741,7 @@ mod tests {
         assert!(many.unwrap_err().to_string().contains("too many blocks"));
     }
 
+    /// A curve with knots bends where its handles say, and what can't be read is said.
     #[test]
     fn curves_and_broken_files() {
         // a parabola, closed by a line: two thirds of the box around it
