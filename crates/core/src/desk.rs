@@ -2187,6 +2187,19 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
 
 impl Now {
     fn ask(&mut self, desk: &Desk, ask: &Ask) -> Result<()> {
+        // Invert while parts are picked means the parts, as the same key does in Blender
+        let parts;
+        let ask = match *ask.id == *"select_invert" && !self.state.parts.is_empty() {
+            true => {
+                parts = Ask {
+                    id: "parts_invert".into(),
+                    args: Args::default(),
+                    drag: None,
+                };
+                &parts
+            }
+            false => ask,
+        };
         let command = command(&ask.id).ok_or_else(|| unknown(&ask.id))?;
         if self.waits(command, ask) {
             return Ok(());
