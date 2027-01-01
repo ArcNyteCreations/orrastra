@@ -712,6 +712,7 @@ fn a_corner_goes_alone_by_its_key() {
     s.write("0.25");
     s.step(vec![]);
     s.until(|n| !folds(n).is_empty());
+    s.step(vec![]);
     assert!(s.says("is now a free shape"));
     assert_eq!(folds(&s.now()), [true]); // the two sides stay flat
     photo(&mut s, &mut camera, "corner-alone");
