@@ -5,6 +5,6 @@
 set -euo pipefail
 cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
 mkdir -p licences
-for part in app mcp cutting; do
+for part in app mcp; do
   cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/$part/Cargo.toml ci/licences.hbs -o licences/$part.txt
 done

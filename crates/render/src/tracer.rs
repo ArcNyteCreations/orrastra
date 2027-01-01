@@ -781,7 +781,7 @@ impl Tracer {
         let mut strips = Strips::new(size, self.limits.work);
         while strips.from < size[1] {
             let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-            let (rows, groups) = strips.next(took(&work, "glance"));
+            let (rows, groups) = strips.next(took(work.times(), "glance"));
             work.part("glance");
             let mut told = told(&self.engine)?;
             told.rows = rows;
@@ -814,7 +814,9 @@ impl Tracer {
             // Bounces, with their shadow rays, and slow rays run side by side, so nobody knows how long each took alone. When there were
             // more slow rays than the work took, each has the part of the time that it cost, and so they keep to their shares. Else the work
             // may take all of its time: a few slow rays cost little, but a single one can take long.
-            let time = took(&work, "bounces").zip(took(&work, "shadows")).map(|(a, b)| a + b);
+            let time = took(work.times(), "bounces")
+                .zip(took(work.times(), "shadows"))
+                .map(|(a, b)| a + b);
             let cost = [
                 counts.spent as f32 + counts.shadow_spent as f32,
                 counts.slow_spent as f32,
@@ -992,7 +994,7 @@ impl Tracer {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let size = self.pixels.as_ref().context("no picture was begun")?.size;
         let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-        if let Some(took) = took(&work, "show") {
+        if let Some(took) = took(work.times(), "show") {
             self.show_took = took;
         }
         work.part("show");
@@ -1065,7 +1067,7 @@ impl Tracer {
                     return Ok(None);
                 }
                 let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-                let (rows, groups) = strips.next(took(&work, "learn"));
+                let (rows, groups) = strips.next(took(work.times(), "learn"));
                 work.part("learn");
                 work.compute(
                     learn,
@@ -1307,9 +1309,9 @@ fn begun(turns: &mut Turns) -> Result<Work<'_>> {
     turns.begin(Duration::MAX)?.context("the graphics card did not finish")
 }
 
-/// How long the part of this name took in the last work of the same turn.
-pub(crate) fn took(work: &Work, name: &str) -> Option<f32> {
-    let mut all = work.times().iter().filter(|t| t.0 == name).map(|t| t.1).peekable();
+/// How long the part of this name took, of these.
+pub(crate) fn took(times: &[(&'static str, f32)], name: &str) -> Option<f32> {
+    let mut all = times.iter().filter(|t| t.0 == name).map(|t| t.1).peekable();
     all.peek()?;
     Some(all.sum())
 }

@@ -86,6 +86,16 @@ fn a_dragged_number_is_seen_sooner_and_as_it_will_be() {
     let from = s.find("Radius").unwrap().1.middle();
     s.go(from);
     s.press();
+    ahead(&mut s, from, 30.0);
+    // from here on a move is in the very next picture
+    let mut late = 0;
+    for by in 0..20 {
+        s.go([from[0] + 20.0 + by as f32, from[1]]);
+        assert!(s.window.hand_is_ahead());
+        let parts = s.step(vec![]).shown().unwrap().parts.clone();
+        late += i32::from(parts.ahead != Some(s.window.desk().asked()));
+    }
+    assert!(late < 5, "{late} of 20 moves came later"); // a busy machine may be late
     let sooner = ahead(&mut s, from, 30.0);
     let sooner = hole(&mut camera, &sooner, &s);
     assert!(sooner != before, "the hole did not change");

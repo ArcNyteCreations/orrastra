@@ -9,8 +9,8 @@ use std::process::Command;
 use anyhow::Result;
 use orrastra_scene::data::{self, Data, clean_up};
 use orrastra_scene::{
-    FORMAT, How, Map, Moment, Name, Node, OLD_APP, Object, Places, Scene, Time, Value, Wire, color_settings, kind,
-    new_id, node_at, object_at, older, one_file, outside,
+    Collection, FORMAT, How, Map, Moment, Name, Node, OLD_APP, Object, Places, Scene, Time, Value, Wire,
+    color_settings, kind, new_id, node_at, object_at, older, one_file, outside,
 };
 
 fn open(path: &Path) -> Result<Scene> {
@@ -406,8 +406,30 @@ fn objects_are_found_as_they_are_now() {
     assert_eq!(scene.free_label("Leg.001"), "Leg.002");
     scene.remove_object(&ids[1]);
     assert_eq!(scene.children(&ids[0]).count() + scene.called("Leg.001").count(), 0);
+    // in a collection, and in one inside it, changed one by one and many at once
+    let mut inside = Collection::new("In");
+    inside.set("parent", "out".into());
+    scene.set_collection("out", Some(Collection::new("Out")));
+    scene.set_collection("in", Some(inside));
+    let among = |all: &[&str]| Value::List(all.iter().map(|c| Value::from(*c)).collect());
+    let put = |old: &Object, all: &[&str]| {
+        let mut new = old.clone();
+        new.set("collections", among(all));
+        new
+    };
+    let first = Object::clone(scene.objects().get(&ids[0]).unwrap());
+    scene.set_object(&ids[0], put(&first, &["in", "out"]));
+    scene.change_objects(&[ids[0].clone(), ids[2].clone()], |old| Some(put(old, &["in"])));
+    let members = |scene: &Scene, of: &str| scene.members(of).map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    assert_eq!(members(&scene, "out").len(), 2);
+    scene.change_objects(&ids[..1], |old| Some(put(old, &[])));
     let again = Scene::read(&scene.write()).unwrap();
-    assert_eq!(again.called("Leg").count(), 2);
+    for scene in [&scene, &again] {
+        assert_eq!(members(scene, "out"), ids[2..]);
+        assert_eq!(scene.called("Leg").count(), 2);
+    }
+    scene.remove_object(&ids[2]);
+    assert!(members(&scene, "in").is_empty());
 }
 
 #[test]

@@ -155,6 +155,30 @@ impl Camera {
         }
     }
 
+    /// The same for what is pulled out along an axis. It stays under the hand while that is easy to aim. The more the axis points to
+    /// the person, the more it would race ahead of the hand, so there it goes at most twice as far as the hand does. Nearly seen from
+    /// its end, up is out: which way it points in the picture then changes with the least turn of the view.
+    pub fn pulled_along(&self, at: V3, axis: V3, from: [f64; 2], to: [f64; 2]) -> f64 {
+        const MOST: f64 = 2.0;
+        const END_ON: f64 = 0.3; // 17 degrees
+        let free = self.moved(at, from, to);
+        let (ray, _) = self.held_by(at);
+        let slant = dot(axis, ray);
+        let long = (1.0 - slant * slant).max(0.0).sqrt();
+        if long < END_ON {
+            return dot(free, self.axes()[1]);
+        }
+        let far = self.moved_along(at, axis, from, to);
+        let goes = (dot(free, axis) - dot(free, ray) * slant) / long;
+        // from one to one up to there
+        let most = (1.0 + (MOST - 1.0) * (long - END_ON) / (1.0 / MOST - END_ON)).min(MOST);
+        if far * goes >= 0.0 && far.abs() <= most * goes.abs() {
+            far
+        } else {
+            most * goes
+        }
+    }
+
     /// The same when it can only go in the plane across an axis of length 1.
     pub fn moved_across(&self, at: V3, axis: V3, from: [f64; 2], to: [f64; 2]) -> V3 {
         let free = self.moved(at, from, to);

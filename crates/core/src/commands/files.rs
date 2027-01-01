@@ -70,6 +70,25 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "practice demo test cuts boxcutter",
+            inputs: vec![
+                count("cuts", "Cuts", [0.0, 50.0], 50),
+                switch("crowded", "Crowded", "Half of them into each other on one spot"),
+            ],
+            ..plain(
+                "open_panel",
+                "Practice Panel",
+                ("File", 0),
+                "Open a made-up block with up to 50 cuts of all kinds, to try cutting on",
+                outside(|d, s, a| {
+                    let (desk, over) = (d.clone(), s.version);
+                    let panel = crate::panel(a.number("cuts") as usize, a.is("crowded"));
+                    desk.put(Put::new(panel), over);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
             words: "practice demo test big hall",
             ..plain(
                 "open_practice",

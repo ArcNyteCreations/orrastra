@@ -2,6 +2,7 @@
 //! Plain views: what each pixel sees first, and how that looks by the light of a studio. No material is asked and no light followed, so all
 //! pixels of a 4K picture are there in time for a hand that moves something.
 
+use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, ensure};
@@ -26,6 +27,8 @@ const LEFT: u64 = 32;
 const HEAD: u64 = 16;
 /// Times that rays go on in one work, before anyone looks whether there are some left. One or two are enough for nearly every picture.
 const ROUNDS: usize = 4;
+/// Rows of the first work of a new pane.
+const ROWS: u32 = 128;
 /// In place of an image, where there is none.
 const NONE_MADE: u32 = u32::MAX;
 
@@ -222,6 +225,8 @@ pub struct Pane {
     color: Image,
     /// The light of all pictures of a view at rest together, each taken a part of a pixel beside the others.
     mean: Option<Image>,
+    /// Rows that fit the time of one work, as the last pictures had it.
+    rows: Cell<u32>,
     /// How many pictures that are, 0 for one that stands for itself, and how many of them have the line around what a click would pick now.
     many: u32,
     hovered: u32,
@@ -249,6 +254,7 @@ impl Pane {
             begins: Buffer::new(card, many(w.div_ceil(SIDE), h.div_ceil(SIDE), 4), Memory::Card)?,
             color: Image::new(card, size, Format::Color)?,
             mean: None,
+            rows: Cell::new(ROWS),
             many: 0,
             hovered: 0,
         })
@@ -256,6 +262,21 @@ impl Pane {
 
     pub fn size(&self) -> [u32; 2] {
         self.size
+    }
+
+    /// Fits the rows of a work to what the part of this name took, times `more`.
+    fn learns(&self, times: &[(&'static str, f32)], name: &str, more: f32, aim: &Aim) {
+        let Some(took) = took(times, name).map(|t| t * more) else {
+            return;
+        };
+        let rows = self.rows.get();
+        let fits = match took {
+            t if t < aim.work / 3.0 => rows * 2,
+            t if t > aim.work => rows / 2,
+            _ => rows,
+        };
+        let most = self.size[1].max(ROWS);
+        self.rows.set(fits.clamp(SIDE, most).next_multiple_of(SIDE));
     }
 
     /// How many pictures it is the mean of.
@@ -340,7 +361,7 @@ fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
     let fresh = Buffer::of(work.card(), all)?;
     let kept = Buffer::new(work.card(), fresh.bytes(), Memory::Card)?;
     work.copy(&fresh, 0, &kept, 0, fresh.bytes());
-    work.send()?;
+    work.keep()?;
     Ok(kept)
 }
 
@@ -521,15 +542,15 @@ impl Solid {
         again: bool,
     ) -> Result<bool> {
         let [w, h] = pane.size;
-        // in strips, as nobody knows yet how long this takes
-        let (mut rows, mut from) = (128, 0);
+        // in strips, as nobody knows how long this takes: it is another shape or view than the last time
+        let (mut strips, mut from, mut last) = (0, 0, 0);
         while from < h {
             let mut work = begun_beside(turns, load)?;
-            if let Some(took) = took(&work, name) {
-                rows = if took < aim.work / 3.0 { rows * 2 } else { rows };
-                rows = if took > aim.work { rows / 2 } else { rows };
-                rows = rows.max(SIDE);
+            // before that the times are of something else
+            if strips >= 2 {
+                pane.learns(work.times(), name, 1.0, aim);
             }
+            let rows = pane.rows.get();
             let told = Told {
                 subject: work.put(&[on_card])?,
                 view: work.put(&[view])?,
@@ -550,9 +571,14 @@ impl Solid {
                 let blocks = [w, h].map(|s| s.div_ceil(SIDE).div_ceil(8));
                 work.compute(begin, &told, [blocks[0], blocks[1], 1]);
             }
-            work.compute(program, &told, [w.div_ceil(8), rows.min(h - from).div_ceil(8), 1]);
-            work.send()?;
-            from += rows;
+            last = rows.min(h - from);
+            work.compute(program, &told, [w.div_ceil(8), last.div_ceil(8), 1]);
+            (strips, from) = (strips + 1, from + rows);
+            if from < h || matches!(way, Way::Through(_)) {
+                work.send()?;
+            } else {
+                work.keep()?; // the rays that go on go with it
+            }
         }
         if matches!(way, Way::Through(_)) {
             return Ok(false);
@@ -584,6 +610,10 @@ impl Solid {
             work.copy(&self.left[now], 0, &self.counts, 0, HEAD);
             work.send()?;
             turns.finish()?;
+            if last > 0 {
+                pane.learns(&turns.times()?, name, pane.rows.get() as f32 / last as f32, aim);
+                last = 0;
+            }
             let counts = self.counts.read::<u32>();
             if counts[3] == 0 {
                 return Ok(u64::from(counts[7]) > LEFTS);
