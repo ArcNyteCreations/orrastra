@@ -66,8 +66,8 @@ pub(super) fn filter(call: &Call) -> Result<Vec<Data>> {
         "This cell size needs {most} cells along the longest side, and {MOST} is the most: use a larger one"
     );
     let grid = Grid { first, many, cell };
+    let mut room = gauge.tight(); // a fillet and a bevel stay in the shape's own box
     let work = Work { call, gauge, sign: 1.0 };
-    let mut room = 0.0; // a fillet and a bevel stay in the shape's own box
     let tiles = match call.word("filter") {
         "fillet" => work.rounded(grid, radius)?,
         "round" => work.inside_out().rounded(grid, radius)?,
@@ -98,8 +98,9 @@ pub(super) fn filter(call: &Call) -> Result<Vec<Data>> {
             return joined(call, Operation::Subtract, of, cuts.collect());
         }
         kind => {
-            room = 2.0 * radius + 6.0 * cell;
-            work.blurred(grid, kind, radius, room)?
+            let by = 2.0 * radius + 6.0 * cell;
+            room = [room[0].map(|x| x - by), room[1].map(|x| x + by)];
+            work.blurred(grid, kind, radius, by)?
         }
     };
     if tiles.is_empty() {

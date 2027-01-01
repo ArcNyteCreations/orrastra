@@ -11,7 +11,7 @@ use crate::panels::LEAD;
 use crate::side::counted;
 
 /// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
-fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
+pub(crate) fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
     let ([mx, my], half) = (view.middle(), f64::from(view.h.max(1.0)) / 2.0); // a small window can leave it no height
     [f64::from(at[0] - mx) / half, f64::from(my - at[1]) / half]
 }
@@ -113,6 +113,7 @@ impl Inside {
                 self.puck(ui, *i, *area, parts);
                 let dragged = self.drag.is_some();
                 self.view_buttons(ui, *i, *area, top_of(whole, *area));
+                self.brush_row(ui, *area, top_of(whole, *area));
                 self.strip(ui, *area);
                 self.ruler_field(ui, *area);
                 self.fault_list(ui, *area, parts);
@@ -131,6 +132,9 @@ impl Inside {
                 let asks = asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10"));
                 if asks && menu && !dragged && self.dropper.is_none() {
                     self.menu_under(ui, *area, parts);
+                }
+                if !dragged && self.sculpt(ui, *area, &touch, parts) {
+                    return;
                 }
                 if !dragged && self.cuts(ui, *area, &touch, parts) {
                     return;
@@ -163,7 +167,16 @@ impl Inside {
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.mirror_marks(ui, i, *area, c);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
-                self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
+                let row = if i == self.look.at { self.sculpt.row } else { 0.0 };
+                self.words(
+                    ui,
+                    i,
+                    *area,
+                    top_of(whole, *area) + 4.0 + row,
+                    c,
+                    eye.grid(),
+                    parts.less,
+                );
                 self.handles(ui, i, *area, c, parts);
                 self.ruler_marks(ui, i, *area, c);
                 self.fault_marks(ui, i, *area, c);

@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use orrastra_field::V3;
-use orrastra_geometry::{Formula, Picture, ValueKind};
+use orrastra_geometry::{Formula, ValueKind};
 
+pub(crate) use formulas::Beside;
 pub use formulas::KNOWN;
 pub(crate) use formulas::at_a_surface;
 use formulas::{Constants, words};
@@ -386,7 +387,7 @@ pub(crate) struct Packed {
     pub words: Vec<u32>,
     /// Only what says how open it is.
     pub open: Vec<u32>,
-    pub pictures: Vec<Arc<Picture>>,
+    pub beside: Vec<Beside>,
     pub flags: u32,
     /// Of a mixture.
     pub parts: Vec<Packed>,

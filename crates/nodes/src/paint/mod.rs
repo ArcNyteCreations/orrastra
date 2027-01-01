@@ -23,6 +23,8 @@ pub(crate) const CODES: &[NodeCode] = &[
     layers::FILL,
     layers::FILTER,
     layers::FOLDER,
+    layers::PATH,
+    layers::STROKES,
     masks::AO,
     masks::CAVITY,
     masks::CAVITY_GRIME,
