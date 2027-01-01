@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::Look;
 use orrastra_scene::{Node, V3, Value};
-use orrastra_ui::{Rect, rect};
+use orrastra_ui::{Event, Rect, rect};
 use stage::{Camera, Stage};
 
 fn view(s: &Stage) -> Rect {
@@ -221,4 +221,132 @@ fn an_outline_by_clicks_and_one_given_up() {
     s.click(wall);
     s.until(|n| n.nodes.len() == 1);
     assert!(s.find("Settings of Cut").is_some());
+}
+
+/// Taking off a side, a cut like the one before with one click, one up to another face, and one begun beside the part.
+#[test]
+fn the_other_ways_to_cut() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    // a line across: what lies on its left goes, and with E the other side
+    run(&mut s, "tool_cut_side");
+    let [from, to] = [[-0.1, -0.4, 1.0], [-0.1, 0.4, 1.0]].map(|p| at(&mut s, p));
+    let middle = |s: &Stage| cuts(s)[0].setting("center").unwrap().numbers::<3>().unwrap()[0];
+    s.go(from);
+    s.until(|_| true);
+    s.press();
+    s.go(to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    assert!(middle(&s) < -0.6);
+    s.key("E");
+    s.until(|_| true);
+    assert!(middle(&s) > 0.6);
+    s.key("E");
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "cut-side");
+    s.release();
+    s.until(|n| n.nodes.len() == 1);
+    assert_eq!(cuts(&s)[0].setting("until").unwrap().text(), Some("through"));
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 1);
+
+    // a circle with a bevel and a band; then the same again with one click
+    run(&mut s, "tool_cut_circle");
+    let [from, to] = [[-0.25, -0.25, 1.0], [-0.1, -0.25, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.write("120mm");
+    for (key, number) in [("I", "30mm"), ("B", "10mm")] {
+        s.key(key);
+        s.write(number);
+    }
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "cut-band");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1 && n.scene.nodes().len() == 2);
+    run(&mut s, "tool_cut_again");
+    let to = at(&mut s, [0.25, 0.2, 1.0]);
+    s.go(to);
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "cut-again-before-the-click");
+    s.click(to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    let all = cuts(&s);
+    for name in ["shape", "size", "depth", "band", "bevel"] {
+        let [a, b] = [0, 1].map(|i| all[i].setting(name).unwrap());
+        assert_eq!(a, b, "{name}");
+    }
+    photo(&mut s, &mut camera, "cut-again");
+
+    // it can be kept, and is in the menu of shapes
+    s.window.desk().run("keep_cut_shape", [("name", "Ring hole".into())]);
+    s.until(|_| true);
+    run(&mut s, "cut_shapes");
+    photo(&mut s, &mut camera, "cut-shapes");
+    s.click_on("Ring hole");
+    assert_eq!(s.window.look().tool, Some("cut_again"));
+    assert!(s.window.look().cutter.is_some());
+
+    // up to a face that is pointed at: one beside it, so as deep as the middle of that
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[0.05, -0.4, 1.0], [0.4, -0.2, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 4);
+    let side = at(&mut s, [0.5, 0.1, 0.4]);
+    s.go(side);
+    s.key("U");
+    s.until(|n| {
+        let mut nodes = n.scene.nodes().iter();
+        nodes.any(|(_, n)| n.setting("until").and_then(Value::text) == Some("face"))
+    });
+    photo(&mut s, &mut camera, "cut-up-to-a-face");
+    s.key("Escape");
+    s.until(|n| n.scene.nodes().len() == 3);
+
+    // sides by the wheel, two notches at once, and told
+    run(&mut s, "tool_cut_sides");
+    let [from, to] = [[0.05, -0.3, 1.0], [0.2, -0.3, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 4);
+    s.step(vec![Event::Wheel([0.0, 2.0])]);
+    s.until(|_| true);
+    assert!(s.says("Sides 8"));
+    photo(&mut s, &mut camera, "cut-sides");
+    s.key("Escape");
+    s.until(|n| n.scene.nodes().len() == 3);
+    run(&mut s, "tool_cut_box");
+
+    // beside the part, on the plane of the face it was over last
+    let [on, from, to] = [[0.3, -0.3, 1.0], [-0.7, -0.1, 1.0], [-0.3, 0.1, 1.0]].map(|p| at(&mut s, p));
+    s.go(on);
+    s.until(|_| true);
+    s.go(from);
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "cut-beside");
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 4);
+    photo(&mut s, &mut camera, "cut-from-beside");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    let node = s.now().nodes[0].clone();
+    let node = s.now().scene.nodes().get(&node).unwrap().clone();
+    has(&node, "size", &[0.4, 0.2]);
+    has(&node, "center", &[-0.5, 0.0, 0.5]);
+
+    // sliced off with a gap: the piece is an object of its own
+    let [from, to] = [[0.5, 0.1, 0.25], [0.5, 0.35, 0.5]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 5);
+    s.write("300mm");
+    for key in ["S", "G"] {
+        s.key(key);
+    }
+    s.write("20mm");
+    let objects = s.now().scene.objects().len();
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    photo(&mut s, &mut camera, "cut-slice");
+    let now = s.now();
+    assert_eq!(now.scene.objects().len(), objects);
+    assert!(now.scene.label(&now.picked[0]).ends_with("Piece"));
 }

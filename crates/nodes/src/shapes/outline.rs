@@ -222,7 +222,7 @@ pub(super) fn corner_limit(points: &[P2], round: bool) -> f64 {
 }
 
 /// Whether the outline moved in by `r` is still that far from every side of the first.
-fn fits(points: &[P2], r: f64) -> bool {
+pub(super) fn fits(points: &[P2], r: f64) -> bool {
     let (moved, n) = (inset(points, r), points.len());
     let side = |all: &[P2], i: usize| {
         let (a, b) = (all[i], all[(i + 1) % n]);

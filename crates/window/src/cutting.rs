@@ -5,19 +5,28 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use orrastra_core::{Args, Camera, Target, Targets};
+use orrastra_core::{Args, Camera, Target, Targets, cutter_says};
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Map, Name, Rotation, Scene, Turn, V3, Value, minus, neat, unit};
-use orrastra_tools::{Follows, Hold, Input, Landing, tool};
-use orrastra_ui::{Button, Cursor, Rect, Touch, Ui};
+use orrastra_scene::{Map, Name, Rotation, Scene, Turn, Units, V3, Value, flipped, minus, neat, turned, unit};
+use orrastra_tools::{Drag, Follows, Hold, Input, Landing, column, dot, long, tool};
+use orrastra_ui::{Button, Cursor, Id, Item, Rect, Touch, Ui};
 use orrastra_view::Parts;
 
 use crate::Inside;
 use crate::dragging::Running;
 use crate::picking::{Spot, What};
+use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, axes_of, landing_mark, square_at};
 use crate::view::pointer;
+
+/// The one that cuts like the last time.
+const AGAIN: &str = "cut_again";
+const FACES: Kinds = Kinds {
+    points: false,
+    edges: false,
+    faces: true,
+};
 
 /// Whether this tool draws outlines to cut with.
 pub(crate) fn is_cutter(tool: &str) -> bool {
@@ -31,6 +40,8 @@ pub(crate) struct Cutter {
     under: Option<(Asked, Found)>,
     finds: Option<(Asked, Receiver<Found>)>,
     press: Option<Press>,
+    /// The face an outline could have begun on last: beside the part it goes on.
+    last: Option<Start>,
 }
 
 #[derive(Clone)]
@@ -38,11 +49,14 @@ struct Asked {
     spot: Spot,
     /// It begins on points and edges near the pointer.
     snaps: bool,
+    /// What an outline cuts that begins where nothing is, and the plane it was on last.
+    picked: Arc<[Name]>,
+    last: Option<(V3, Turn)>,
 }
 
 impl Asked {
     fn same(&self, o: &Asked) -> bool {
-        self.snaps == o.snaps && self.spot.same(&o.spot)
+        self.snaps == o.snaps && self.picked == o.picked && self.spot.same(&o.spot)
     }
 }
 
@@ -65,15 +79,17 @@ enum Nothing {
     Geometry(Name),
 }
 
-/// Where an outline begins: on a face, with X along it and Z out of it.
+/// Where an outline begins, with X along its plane and Z out of it.
 #[derive(Clone)]
 struct Start {
     at: V3,
     axes: Turn,
-    face: Anchor,
+    /// None: beside the part, where nothing is.
+    face: Option<Anchor>,
     object: Name,
-    /// From one corner of the box around it to the other.
+    /// From one corner of the box around what it cuts to the other, and how far that goes on below the plane.
     wide: f64,
+    deep: f64,
     /// What it snapped to.
     on: Option<Landing>,
 }
@@ -82,7 +98,7 @@ impl Asked {
     /// Not on the window's thread: it asks the shapes.
     fn start(&self, scene: &Scene) -> Found {
         let spot = &self.spot;
-        self.on_face(scene).ok_or_else(|| {
+        self.on_face(scene).or_else(|| self.beside(scene)).ok_or_else(|| {
             let [from, way] = spot.camera.ray(spot.at);
             let hits = spot.parts.hits(from, way, [0.0; 2], |p| spot.counts(p));
             let plain = hits.first().filter(|(_, p)| p.shape.shape().is_none());
@@ -92,16 +108,10 @@ impl Asked {
 
     fn on_face(&self, scene: &Scene) -> Option<Start> {
         let spot = &self.spot;
-        let faces = Kinds {
-            points: false,
-            edges: false,
-            faces: true,
-        };
-        let found = spot.handles(faces).into_iter().next()?;
+        let found = spot.handles(FACES).into_iter().next()?;
         let grip = found.grip.as_ref()?;
         let face = grip.anchor.clone();
         let part = spot.parts.all.get(*spot.parts.places.get(&found.object)? as usize)?;
-        let (low, high) = Parts::bounds(std::iter::once(part))?;
         let (faces, axes) = (grip.out?, face.axes?);
         // along the first own axis of the solid that lies in the face
         let lies = |way: &&V3| (0..3).map(|i| way[i] * faces[i]).sum::<f64>().abs() < 0.7;
@@ -141,14 +151,62 @@ impl Asked {
             let off: f64 = (0..3).map(|i| to[i] * out[i]).sum();
             at = std::array::from_fn(|i| at[i] + to[i] - out[i] * off);
         }
-        Some(Start {
+        let object = found.object;
+        Some(self.begins(at, axes, Some(face), object, on))
+    }
+
+    /// Where nothing is: on the work plane, else on the plane of the face it was over last, else across the view in front of what is
+    /// picked.
+    fn beside(&self, scene: &Scene) -> Option<Start> {
+        let spot = &self.spot;
+        let [from, way] = spot.camera.ray(spot.at);
+        if !spot.parts.hits(from, way, [0.0; 2], |p| spot.counts(p)).is_empty() {
+            return None; // geometry
+        }
+        let object = self.picked.last()?.clone();
+        let (low, high) = self.around(&object)?;
+        let across = || {
+            let axes = spot.camera.axes();
+            let middle: V3 = std::array::from_fn(|i| 0.5 * (low[i] + high[i]));
+            let near: f64 = (0..3).map(|i| (axes[2][i] * 0.5 * (high[i] - low[i])).abs()).sum();
+            (std::array::from_fn(|i| middle[i] + axes[2][i] * near), flipped(&axes))
+        };
+        let work = scene.plane().map(|(at, degrees)| (at, turned(degrees)));
+        let (on, axes) = work.or(self.last).unwrap_or_else(across);
+        let out = column(&axes, 2);
+        let falls = dot(way, out);
+        let far = dot(minus(on, from), out) / falls;
+        if falls.abs() < 0.05 || !far.is_finite() || !spot.camera.flat && far <= 0.0 {
+            return None; // the plane is seen from its edge
+        }
+        let at = std::array::from_fn(|i| from[i] + way[i] * far);
+        Some(self.begins(at, axes, None, object, None))
+    }
+
+    /// The box around what is cut: all that is picked, or this one.
+    fn around(&self, object: &Name) -> Option<(V3, V3)> {
+        let parts = &self.spot.parts;
+        let among = self.picked.contains(object);
+        let one = std::slice::from_ref(object);
+        let all = if among { &self.picked[..] } else { one };
+        let all = all.iter().filter(|o| !self.spot.is_hidden(o));
+        Parts::bounds(all.filter_map(|o| parts.all.get(*parts.places.get(o)? as usize)))
+    }
+
+    fn begins(&self, at: V3, axes: Turn, face: Option<Anchor>, object: Name, on: Option<Landing>) -> Start {
+        let (low, high) = self.around(&object).unwrap_or((at, at));
+        let (out, size) = (column(&axes, 2), minus(high, low));
+        // the corner that lies the deepest
+        let deepest: V3 = std::array::from_fn(|i| if out[i] > 0.0 { low[i] } else { high[i] });
+        Start {
             at,
             axes,
             face,
-            object: found.object,
-            wide: minus(high, low).iter().map(|x| x * x).sum::<f64>().sqrt(),
+            object,
+            wide: long(size),
+            deep: dot(minus(at, deepest), out).max(0.0),
             on,
-        })
+        }
     }
 }
 
@@ -216,7 +274,7 @@ impl Inside {
             }
         }
         // points are clicked, all else is dragged
-        let clicks = id == "cut_line";
+        let clicks = ["cut_line", AGAIN].contains(&id);
         if press.end.is_some() && !press.went && !clicks {
             self.click_with_cutter(ui, press.asked.spot);
             return true;
@@ -239,7 +297,7 @@ impl Inside {
             }
             _ => {
                 self.desk
-                    .note("Begin on a face of a shape: the cut goes into it from there");
+                    .note("Begin on a face of a shape, or pick one first and begin beside it");
                 return true;
             }
         };
@@ -251,6 +309,8 @@ impl Inside {
         Asked {
             spot: self.spot(ui, view, mouse, parts),
             snaps: self.look.handling.snapping.on != ui.input.ctrl,
+            picked: self.now.picked.clone(),
+            last: self.cutter.last.as_ref().map(|s| (s.at, s.axes)),
         }
     }
 
@@ -261,6 +321,11 @@ impl Inside {
                 Ok(start) => self.cutter.under = Some((of, start)),
                 Err(TryRecvError::Empty) => self.cutter.finds = Some((of, answer)),
                 Err(TryRecvError::Disconnected) => self.cutter.under = Some((of, Err(Nothing::Air))),
+            }
+            if let Some((_, Ok(start))) = &self.cutter.under
+                && start.face.is_some()
+            {
+                self.cutter.last = Some(start.clone());
             }
         }
         let known = self.cutter.under.as_ref().is_some_and(|(of, _)| of.same(&asked));
@@ -276,8 +341,8 @@ impl Inside {
     fn click_with_cutter(&mut self, ui: &mut Ui, spot: Spot) {
         let under = self.cutter.under.as_ref().and_then(|u| u.1.as_ref().ok());
         let on = under.filter(|s| self.is_picked.contains(&s.object) && !ui.input.shift);
-        if let Some(start) = on {
-            let by = &start.face.handle.of[start.face.on].by;
+        if let Some(face) = on.and_then(|s| s.face.as_ref()) {
+            let by = &face.handle.of[face.on].by;
             let is_cut = self.now.scene.nodes().get(by).is_some_and(|n| *n.kind == *"cut");
             let nodes = is_cut.then(|| Value::from(&**by)).into_iter().collect();
             self.desk.run("select_nodes", [("nodes", Value::List(nodes))]);
@@ -304,15 +369,9 @@ impl Inside {
             .get("new")
             .cloned()
             .unwrap_or(Value::Null);
-        let given = [
-            ("objects", Value::List(objects.into_iter().map(Value::Text).collect())),
-            ("location", start.at.map(neat).into()),
-            ("rotation", Rotation::of(&start.axes).map(neat).into()),
-            ("on", Value::List([start.face.write()].into())),
-            // the same step all the while it is drawn
-            ("new", new),
-        ];
-        let mut given: Map = given.into_iter().map(|(name, value)| (name.into(), value)).collect();
+        let mut given = self.stands_at(id, &start);
+        given.set("objects", Value::List(objects.into_iter().map(Value::Text).collect()));
+        given.set("new", new); // the same step all the while it is drawn
         if self.chosen.of_tool(tool.command.id).get("depth").is_none() {
             // the first one ever: it suits the part, a ring as well as a hull
             let deep = 0.05 * start.wide;
@@ -321,16 +380,21 @@ impl Inside {
         }
         let hold = Hold {
             given,
-            middle: start.at,
-            axes: start.axes,
             snapping: self.look.handling.snapping,
-            ..Hold::default()
+            ..hold(&start)
         };
         let camera = self.look.view().camera;
         let [x, y, _] = camera.place(start.at);
         let mouse = end.or(ui.mouse()).unwrap_or_default();
         let here = pointer(ui, view, mouse);
-        let mut run = self.starts(ui, tool, hold, orrastra_core::Pointer { at: [x, y], ..here });
+        let here_first = orrastra_core::Pointer { at: [x, y], ..here };
+        let mut run = match self.cutter_again(id) {
+            Some(cutter) => self.starts_with(ui, tool, hold, here_first, &cutter),
+            None => self.starts(ui, tool, hold, here_first),
+        };
+        if let Some(ask) = run.drag.first() {
+            self.desk.ask(ask);
+        }
         run.stands = Some(parts.clone());
         if end.is_some() {
             // it was let go of already
@@ -341,6 +405,118 @@ impl Inside {
             run.pressed = false;
         }
         self.drag = Some(run);
+    }
+
+    /// The settings that say where a cut is, and for one like the last what of it has a key.
+    fn stands_at(&self, id: &str, start: &Start) -> Map {
+        let mut given = Map::default();
+        given.set("location", start.at.map(neat).into());
+        given.set("rotation", Rotation::of(&start.axes).map(neat).into());
+        if let Some(face) = &start.face {
+            given.set("on", Value::List([face.write()].into()));
+        }
+        let cutter = self.cutter_again(id).unwrap_or_default();
+        let numbers = tool(id).into_iter().flat_map(|t| t.numbers.clone());
+        for name in numbers.filter(|n| n.key.is_some()).map(|n| n.input) {
+            if let Some(value) = cutter.get(name) {
+                given.set(name, value.clone());
+            }
+        }
+        given
+    }
+
+    /// What is cut with again: the one that was chosen, or the last.
+    fn cutter_again(&self, id: &str) -> Option<Map> {
+        let last = || self.chosen.last_cutters().into_iter().next();
+        (id == AGAIN).then(|| self.look.cutter.clone().or_else(last).unwrap_or_default())
+    }
+
+    /// The menu with the shapes to cut with: those that were kept, and the last ones.
+    pub(crate) fn cut_shapes(&mut self, ui: &mut Ui) {
+        let id = Id::of("cut shapes");
+        if !ui.is_open(id) {
+            return;
+        }
+        let kept: Vec<(String, Map)> = self
+            .chosen
+            .cutters()
+            .map(|(name, c)| (name.to_string(), c.clone()))
+            .collect();
+        let last = self.chosen.last_cutters().into_iter();
+        let last = last.map(|c| (cutter_says(&c, |x| length(&self.units, x)), c));
+        let many = kept.len();
+        let all: Vec<(String, Map)> = kept.into_iter().chain(last).collect();
+        let keep = orrastra_core::command("keep_cut_shape").expect("it is in the list");
+        let shape = |i: usize| Item {
+            text: &all[i].0,
+            help: if i < many {
+                "One you kept"
+            } else {
+                "What was cut with not long ago"
+            },
+            line: i == many && many > 0,
+            ..Item::default()
+        };
+        let mut items: Vec<Item> = (0..all.len()).map(shape).collect();
+        items.push(Item {
+            text: keep.name,
+            help: keep.help,
+            off: all.is_empty().then_some("Nothing was cut yet"),
+            line: !all.is_empty(),
+            ..Item::default()
+        });
+        match ui.menu(id, &items) {
+            Some(i) if i < all.len() => {
+                self.look.cutter = Some(all[i].1.clone());
+                (self.look.tool, self.look.cuts) = (Some(AGAIN), AGAIN);
+                ui.again(0.0);
+            }
+            Some(_) => self.go(ui, keep.id),
+            None => {}
+        }
+    }
+
+    /// A key: the cut goes up to the face under the mouse.
+    pub(crate) fn goes_up_to(&self, ui: &mut Ui, run: &mut Running, mouse: Option<(Rect, [f32; 2])>) {
+        if run.drag.tool().command.id != "draw_cut" || run.drag.draws() {
+            return;
+        }
+        if let Some((view, mouse)) = mouse
+            && self.is_free(run, "U")
+            && ui.key("U")
+            && let Some(parts) = run.stands.clone()
+        {
+            let spot = self.spot(ui, view, mouse, &parts);
+            run.up_to = Some(self.work_out(move |_| {
+                let found = spot.handles(FACES).into_iter().next();
+                let part = |f: crate::grab::Found| Some((f.object, Value::List([f.grip?.anchor.write()].into())));
+                Ok(found.and_then(part))
+            }));
+        }
+        let Some(answer) = run.up_to.as_ref().map(Receiver::try_recv) else {
+            return;
+        };
+        if answer != Err(TryRecvError::Empty) {
+            run.up_to = None;
+        }
+        let asked = run.drag.asked().and_then(|a| a.get("objects")).cloned();
+        let cuts = |object: &Name| {
+            let all = asked.as_ref().and_then(Value::list).unwrap_or_default();
+            all.iter().any(|o| o.text() == Some(object))
+        };
+        match &answer {
+            Ok(Some((object, _))) if !cuts(object) => self
+                .desk
+                .note("That face is of another part. Point at one of the part that is cut"),
+            Ok(Some((_, face))) => {
+                let camera = self.look.view().camera;
+                self.told(run, Input::Set("up_to".into(), face.clone()), &camera);
+                self.told(run, Input::Set("until".into(), "face".into()), &camera);
+                run.typing = Default::default();
+            }
+            Ok(None) => self.desk.note("Point at the face the cut is to go up to, then press U"),
+            Err(_) => {}
+        }
     }
 
     /// Where the next outline begins, before there is one.
@@ -355,6 +531,17 @@ impl Inside {
         };
         let size = 28.0 * 2.0 / f64::from(view.h.max(1.0)) * camera.half_at(start.at);
         square_at(ui, view, camera, start.at, &start.axes, size);
+        if let Some((id, cutter)) = self.look.tool.and_then(|id| Some((id, self.cutter_again(id)?)))
+            && let Some(tool) = tool(id)
+        {
+            // as it will be, in its own size
+            let hold = Hold {
+                given: self.stands_at(id, start),
+                ..hold(start)
+            };
+            let drag = Drag::new(tool, hold, &cutter, 0, camera, Default::default());
+            self.guides(ui, view, camera, drag.guides());
+        }
         if let Some(on) = &start.on {
             landing_mark(ui, view, camera, on);
         }
@@ -366,6 +553,8 @@ impl Inside {
         const PICKS: &str = "Click: pick a cut, or another object";
         let how = match id {
             "cut_line" => "Click the corners on a face".to_owned(),
+            "cut_side" => format!("Drag a line across a part: what lies on its left goes   {PICKS}"),
+            AGAIN => "Click on a face: a cut like this one".to_owned(),
             "cut_lasso" => format!("Draw on a face with the button held down   {PICKS}"),
             _ => format!("Drag on a face   {PICKS}"),
         };
@@ -374,7 +563,7 @@ impl Inside {
         Some([name(id).into(), keys])
     }
 
-    /// The same while one is drawn.
+    /// The same while one is drawn. Only what can be done now.
     pub(crate) fn cutter_says(&self, run: &Running, numbers: String) -> [String; 2] {
         let (drag, id) = (&run.drag, run.drag.tool().id);
         let keys = match drag.follows() {
@@ -386,6 +575,9 @@ impl Inside {
                  Escape: leave it"
                     .into()
             }
+            Some(Follows::Side) => "E: the other side   Shift: straight   Ctrl: snap   \
+                                    Escape: leave it"
+                .into(),
             Some(Follows::Drawn { free: true }) => "Let go: close it   Escape: leave it".into(),
             Some(Follows::Across) if id == "cut_box" => {
                 "Let go: how deep   Shift: square   Alt: from the middle   X Y: one side   Digits: exact   Ctrl: snap   \
@@ -393,19 +585,62 @@ impl Inside {
                     .into()
             }
             Some(Follows::Across) => {
-                "Let go: how deep   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
+                "Let go: how deep   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
             }
             _ => {
-                let corner = if id == "cut_circle" { "" } else { "   Q: corners" };
-                format!(
-                    "Click: keep   C: cut, add, keep inside   T: through   B: bevel   F: floor{corner}   R: turn   \
-                     Digits: exact   Ctrl: snap   Escape: leave it{}",
-                    wheel(id)
-                )
+                const SAYS: [(&str, &str); 12] = [
+                    ("E", "the other side"),
+                    ("C", "how it cuts"),
+                    ("S", "slice"),
+                    ("G", "gap"),
+                    ("T", "through"),
+                    ("D", "depth"),
+                    ("B", "bevel"),
+                    ("Q", "corners"),
+                    ("F", "floor"),
+                    ("I", "band"),
+                    ("R", "turn"),
+                    ("U", "up to the face here"),
+                ];
+                let mut all = vec!["Click: keep".to_owned()];
+                let can = drag.keys();
+                let said = SAYS.iter().filter(|(key, _)| *key == "U" || can.contains(key) && drag.key(key).is_some());
+                all.extend(said.map(|(key, does)| format!("{key}: {does}")));
+                all.extend(["Digits: exact".into(), "Ctrl: snap".into(), "Escape: leave it".into()]);
+                all.join("   ") + wheel(id)
             }
         };
-        [format!("{}   {numbers}", name(id)).trim_end().to_owned(), keys]
+        let word = |input: &str| {
+            let value = drag.asked().and_then(|a| a.text(input)).map_or("", |t| t);
+            let setting = drag.tool().command.inputs.iter().find(|s| *s.id == *input);
+            // the usual one says nothing
+            let usual = setting.and_then(|s| s.default.text()).unwrap_or_default();
+            if value.is_empty() || value == usual {
+                String::new()
+            } else {
+                let (first, rest) = value.split_at(1);
+                first.to_uppercase() + rest + "   "
+            }
+        };
+        let how = word("mode") + &word("until");
+        [format!("{}   {how}{numbers}", name(id)).trim_end().to_owned(), keys]
     }
+}
+
+fn hold(start: &Start) -> Hold {
+    Hold {
+        middle: start.at,
+        axes: start.axes,
+        wide: start.wide,
+        deep: start.deep,
+        ..Hold::default()
+    }
+}
+
+fn length(units: &Units, x: f64) -> String {
+    let unit = shown_unit(units, "m");
+    let shown = if unit.shown.is_empty() { unit.kept } else { unit.shown };
+    format!("{} {shown}", neat(unit.out(x)))
 }
 
 fn wheel(id: &str) -> &'static str {

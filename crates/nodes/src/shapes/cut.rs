@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use orrastra_field::{
-    Bend, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stand, add, cross, dot,
-    long, scale, stand, sub, unit,
+    Bend, Change, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stand, add, cross,
+    dot, long, scale, stand, sub, unit,
 };
 
-use super::outline::{corner_limit, cut_corners, drawn, inset};
-use super::{P3, ZERO, made, shape, straight};
+use super::outline::{corner_limit, cut_corners, drawn, fits, inset};
+use super::{P3, ZERO, shape, straight};
 use crate::{Anchor, Call, Data};
 
 type P2 = [f64; 2];
@@ -23,81 +23,38 @@ const OFF: f64 = 0.02;
 /// cuts would look filled.
 const OVER: f64 = 0.1;
 
+/// What comes in, changed, and the piece that is a solid of its own.
 pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
-    let as_it_is = || Ok(vec![Data::Field(of.clone())]);
-    let (how, adds) = match call.word("mode") {
-        "cut" => (Operation::Subtract, false),
-        "add" => (Operation::Union, true),
-        "intersect" => (Operation::Intersect, false),
-        other => bail!("A cut has no mode {other}"),
+    let nothing = || {
+        let change = Change::Copies(vec![]);
+        shape(call, ShapeKind::Changed { of: of.clone(), change })
     };
-    let Some(solid) = outline(call)? else { return as_it_is() };
-    let face = match call.on("stays") {
+    let both = |rest: Option<Arc<Shape>>, piece: Option<Arc<Shape>>| {
+        let (rest, piece) = (rest.unwrap_or_else(|| of.clone()), piece.unwrap_or_else(nothing));
+        Ok(vec![Data::Field(rest), Data::Field(piece)])
+    };
+    let mode = call.word("mode");
+    let gap = if mode == "slice" { 0.5 * call.number("gap") } else { 0.0 };
+    let Some(solid) = outline(call, gap)? else {
+        return both(None, None);
+    };
+    let on = match call.on("stays") {
         true => None,
-        false => face(call, &of)?,
+        false => face(call, &of, "on")?,
     };
-    let there = place(call, face.as_ref().map(|(anchor, now)| (anchor, now)));
-    let out = there.axes[2];
-    // how far the shape goes along the way out, from the place on the face
-    let ends = || {
-        let [low, high] = of.hold();
-        let corners = (0..8).map(|i| {
-            let p: P3 = std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] });
-            dot(sub(p, there.at), out)
-        });
-        corners.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)])
-    };
-    let wide = solid.wide;
-    let room = if !adds && ends()[1] < OFF * wide { OVER } else { OFF };
-    let mut off = (room * wide).max(2.0 * call.number("bevel"));
-    match face.as_ref().map(|(_, now)| now) {
-        _ if how == Operation::Intersect => off += ends()[1].max(0.0),
-        Some(Stand { radius: Some(r), .. }) => off += r - (r * r - wide * wide).max(0.0).sqrt(),
-        Some(Stand { flat: false, .. }) => off += ends()[1].max(0.0),
-        _ => {}
-    }
+    let there = place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
+    let now = on.as_ref().map(|(_, now)| now);
+    let below = (mode == "add").then(|| under(&of, &solid, there)).flatten();
+    let reach = reach(call, &of, &solid, there, now, below)?;
     let mut bevel = call.number("bevel");
     let mut behind = None;
-    if adds && let Some([sinks, ends]) = under(&of, &solid, there) {
-        // it holds on to a face by next to nothing, and never comes out on the other side of a thin part
-        off = sinks + (OFF * wide).min(OFF * ends);
-        if off >= ends {
-            behind = core(call, there, face.as_ref().map(|(_, now)| now), ends, wide);
-        }
+    // what is added never comes out on the other side of a thin part
+    if let Some([_, ends]) = below {
         bevel = bevel.min((1.0 - OFF) * ends);
-    }
-    off = (off + call.number("lift")).max(0.0);
-    let mut deep = call.number("depth");
-    if call.word("until") == "through" && !adds {
-        deep = off - ends()[0];
-    }
-    if deep <= 0.0 {
-        return as_it_is();
-    }
-    let floor = Bend {
-        size: call.number("floor").min(0.999 * deep).min(solid.most),
-        flat: call.word("floor_style") == "flat",
-    };
-    let (none, tall) = (Bend::default(), 0.5 * (deep + off));
-    let (middle, [low, high]) = match adds {
-        true => (0.5 * (deep - off), [none, floor]),
-        false => (0.5 * (off - deep), [floor, none]),
-    };
-    let solid = Pulled {
-        tall,
-        low,
-        high,
-        ..solid.of
-    };
-    let there = Spot {
-        at: add(there.at, scale(out, middle)),
-        ..there
-    };
-    let mut solid = shape(call, ShapeKind::Placed(there, shape(call, ShapeKind::Pulled(solid))));
-    if let Some(behind) = behind {
-        let (a, b, how, seam) = (solid, vec![behind], Operation::Subtract, Seam::SHARP);
-        solid = shape(call, ShapeKind::Joined { a, b, how, seam });
+        if -reach.from >= ends && call.word("until") != "both" {
+            behind = core(call, there, now, ends, solid.wide);
+        }
     }
     let seam = match call.word("bevel_style") {
         _ if bevel <= 0.0 => Seam::SHARP,
@@ -111,13 +68,180 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
             steps: 0,
         },
     };
-    let (a, b) = (of, vec![solid]);
-    made(call, ShapeKind::Joined { a, b, how, seam })
+    let joined = |solid: Option<Arc<Shape>>, how| {
+        let (a, b) = (of.clone(), vec![solid?]);
+        Some(shape(call, ShapeKind::Joined { a, b, how, seam }))
+    };
+    let whole = |more: f64| pulled(call, &solid, there, reach, more);
+    // a piece ends where the cut around it does, less the gap
+    let piece = || -> Result<_> {
+        let less = outline(call, -gap)?;
+        Ok(less.and_then(|less| pulled(call, &less, there, reach, -gap)))
+    };
+    use Operation::{Intersect, Subtract, Union};
+    match mode {
+        "cut" => both(joined(whole(0.0), Subtract), None),
+        "add" => {
+            let mut solid = whole(0.0);
+            if let (Some(a), Some(b)) = (solid.clone(), behind) {
+                let (b, how, seam) = (vec![b], Subtract, Seam::SHARP);
+                solid = Some(shape(call, ShapeKind::Joined { a, b, how, seam }));
+            }
+            both(joined(solid, Union), None)
+        }
+        "intersect" => both(joined(whole(0.0), Intersect), None),
+        "slice" => both(joined(whole(gap), Subtract), joined(piece()?, Intersect)),
+        "extract" => both(None, joined(piece()?, Intersect)),
+        "make" => both(None, whole(0.0)),
+        other => bail!("A cut has no mode {other}"),
+    }
 }
 
-/// The face it hangs on, as it was written down and as it is now. None when it hangs on none, or that is gone: it stays where it was.
-fn face(call: &Call, of: &Arc<Shape>) -> Result<Option<(Anchor, Stand)>> {
-    let Some(on) = call.setting("on").list().and_then(<[_]>::first) else {
+/// How far a solid goes along the way out of the face: where it starts, and where it has its floor.
+#[derive(Clone, Copy)]
+struct Reach {
+    /// Off the face. Below 0 in it.
+    from: f64,
+    floor: f64,
+}
+
+/// `below` is what lies under something that is added, see [`under`].
+fn reach(
+    call: &Call,
+    of: &Arc<Shape>,
+    solid: &Outlined,
+    there: Spot,
+    face: Option<&Stand>,
+    below: Option<[f64; 2]>,
+) -> Result<Reach> {
+    let (mode, until, out) = (call.word("mode"), call.word("until"), there.axes[2]);
+    let (depth, lift) = (call.number("depth"), call.number("lift"));
+    // how far the shape goes along the way out, from the place on the face
+    let ends = || {
+        let [low, high] = of.hold();
+        let corners = (0..8).map(|i| {
+            let p: P3 = std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] });
+            dot(sub(p, there.at), out)
+        });
+        corners.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)])
+    };
+    // where the face to go up to is, on the line through the middle, and whether a cut comes out there
+    let up_to = || -> Result<Option<(f64, bool)>> {
+        let Some((_, to)) = self::face(call, of, "up_to")? else {
+            return Ok(None);
+        };
+        let (away, square) = (sub(to.at, there.at), dot(out, to.out));
+        let at = match to.flat && square.abs() > 0.05 {
+            true => dot(away, to.out) / square,
+            false => dot(away, out),
+        };
+        Ok(Some((at, square < 0.0)))
+    };
+    let wide = solid.wide;
+    // on a round face it stands in the material until all of its outline does
+    let round = || match face {
+        Some(Stand { radius: Some(r), .. }) => r - (r * r - wide * wide).max(0.0).sqrt(),
+        Some(Stand { flat: false, .. }) => ends()[1].max(0.0),
+        _ => 0.0,
+    };
+    let past = call.number("past");
+    if let "add" | "make" = mode {
+        let foot = match below {
+            // it holds on to a face by next to nothing
+            Some([sinks, ends]) => sinks + (OFF * wide).min(OFF * ends),
+            None if mode == "add" => (OFF * wide).max(2.0 * call.number("bevel")) + round(),
+            None => round(),
+        };
+        let from = -(foot + lift).max(0.0);
+        return Ok(match until {
+            "both" => Reach {
+                from: -depth,
+                floor: depth,
+            },
+            "face" => Reach {
+                from,
+                floor: up_to()?.map_or(depth, |(at, _)| at + past),
+            },
+            _ => Reach { from, floor: depth },
+        });
+    }
+    let room = if ends()[1] < OFF * wide { OVER } else { OFF };
+    let mut from = (room * wide).max(2.0 * call.number("bevel"));
+    from += if mode == "intersect" {
+        ends()[1].max(0.0)
+    } else {
+        round()
+    };
+    from = (from + lift).max(0.0);
+    let floor = match until {
+        "through" => ends()[0] - from,
+        "both" => {
+            from = depth.max(if mode == "intersect" { from } else { 0.0 });
+            -depth
+        }
+        "wall" => first_wall(of, solid, there, from).unwrap_or(ends()[0] - from),
+        "face" => up_to()?.map_or(-depth, |(at, out)| {
+            at - past - if out && past >= 0.0 { OFF * wide } else { 0.0 }
+        }),
+        _ => -depth,
+    };
+    Ok(Reach { from, floor })
+}
+
+/// Where a cut has to end to be through the first wall everywhere, and in no other. None where nothing is behind it.
+fn first_wall(of: &Arc<Shape>, solid: &Outlined, there: Spot, from: f64) -> Option<f64> {
+    const LOOKS: usize = 16;
+    let gauge = Gauge::new(of);
+    let [low, high] = of.hold();
+    let far = long(sub(high, low)) + 2.0 * from;
+    let (sin, cos) = libm::sincos(solid.of.turn);
+    let every = solid.points.len().div_ceil(LOOKS).max(1);
+    let looks = solid.points.iter().step_by(every).map(|p| p.map(|x| 0.98 * x));
+    let (mut behind, mut next) = (0f64, f64::INFINITY);
+    for [x, y] in looks.chain([[0.0; 2]]) {
+        let start = there.outside([x * cos - y * sin, x * sin + y * cos, from]);
+        let mut probe = gauge.probe();
+        let met = probe.crossings(start, scale(there.axes[2], -1.0), far, 1e-6 * far);
+        behind = behind.max(met.get(1).copied().unwrap_or(0.0));
+        next = next.min(met.get(2).copied().unwrap_or(f64::INFINITY));
+    }
+    // a wall that is no plane can be behind another in one place and beside it in the next
+    let room = (next - behind).max(0.0);
+    (behind > 0.0).then(|| from - behind - (OFF * solid.wide).min(0.5 * room))
+}
+
+/// The outline from where it starts to its floor, which is this much deeper. None when nothing is left of it.
+fn pulled(call: &Call, solid: &Outlined, there: Spot, reach: Reach, more: f64) -> Option<Arc<Shape>> {
+    let Reach { from, floor } = reach;
+    let up = floor > from;
+    let floor = if up { floor + more } else { floor - more };
+    let deep = (floor - from).abs();
+    if deep <= 0.0 || up != (floor > from) || up != matches!(call.word("mode"), "add" | "make") {
+        return None;
+    }
+    let edge = Bend {
+        size: call.number("floor").min(0.999 * deep).min(solid.most),
+        flat: call.word("floor_style") == "flat",
+    };
+    let none = Bend::default();
+    let [low, high] = if up { [none, edge] } else { [edge, none] };
+    let of = Pulled {
+        tall: 0.5 * deep,
+        low,
+        high,
+        ..solid.of.clone()
+    };
+    let there = Spot {
+        at: add(there.at, scale(there.axes[2], 0.5 * (from + floor))),
+        ..there
+    };
+    let solid = shape(call, ShapeKind::Pulled(of));
+    Some(shape(call, ShapeKind::Placed(there, solid)))
+}
+
+/// A face that is given, as it was written down and as it is now. None when there is none, or that is gone.
+fn face(call: &Call, of: &Arc<Shape>, name: &str) -> Result<Option<(Anchor, Stand)>> {
+    let Some(on) = call.setting(name).list().and_then(<[_]>::first) else {
         return Ok(None);
     };
     let anchor = Anchor::read(on)?;
@@ -207,57 +331,85 @@ struct Outlined {
     most: f64,
 }
 
-/// None when there is nothing in it.
-fn outline(call: &Call) -> Result<Option<Outlined>> {
-    let half = call.numbers::<2>("size").map(|x| 0.5 * x);
-    let (corner, flat) = (call.number("corner"), call.word("corner_style") == "flat");
+/// Each side of it is moved out by `more`. None when there is nothing in it.
+fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
+    let band = call.number("band");
+    let grown = match call.word("band_side") {
+        "middle" => more + 0.5 * band,
+        "outside" => more + band,
+        _ => more,
+    };
+    let wall = if band > 0.0 { band + 2.0 * more } else { 0.0 };
+    let [x, y] = call.numbers("size").map(|x: f64| 0.5 * x + grown);
+    let (mut corner, flat) = (call.number("corner"), call.word("corner_style") == "flat");
+    if corner > 0.0 && !flat {
+        corner = (corner + grown).max(0.0);
+    }
+    let word = call.word("shape");
+    let is_gone = match word {
+        "circle" | "ngon" => x <= 0.0,
+        "drawn" => call.word("points").trim().is_empty(),
+        _ => x.min(y) <= 0.0,
+    };
+    if is_gone || band > 0.0 && wall <= 0.0 {
+        return Ok(None);
+    }
     let (mut names, mut ids) = (vec![], vec![]);
-    let (contour, points): (Contour, Vec<P2>) = match call.word("shape") {
-        "circle" => (Contour::Circle, vec![]),
+    let regular = |n: u32, far: f64| -> Vec<P2> {
+        let at = |i| {
+            let (sin, cos) = libm::sincos(std::f64::consts::TAU * f64::from(i) / f64::from(n));
+            // round to the left, the first at the top, as the field counts them
+            [-far * sin, far * cos]
+        };
+        (0..n).map(at).collect()
+    };
+    let mut half = [x, y];
+    let (contour, points): (Contour, Vec<P2>) = match word {
+        "circle" => (Contour::Circle, regular(16, x)),
         "ngon" => {
             let n = call.number("sides").max(3.0) as u32;
-            let at = |i| {
-                let (sin, cos) = libm::sincos(std::f64::consts::TAU * f64::from(i) / f64::from(n));
-                // round to the left, the first at the top, as the field counts them
-                [-half[0] * sin, half[0] * cos]
-            };
-            let points = (0..n).map(at).collect();
+            // to a corner it is farther than to a side
+            let far = x - grown + grown / libm::cos(std::f64::consts::PI / f64::from(n));
+            if far <= 0.0 {
+                return Ok(None);
+            }
+            half = [far; 2];
             // and it counts the sides the other way round
             names = (0..n).map(|i| (n - 1 - i).to_string().into()).collect();
             ids = names.clone();
             // the card has no more than 64 of these, and only round corners on them
             match n <= 64 && !(flat && corner > 0.0) {
-                true => (Contour::Sides(n), points),
-                false => (Contour::Drawn(vec![]), points),
+                true => (Contour::Sides(n), regular(n, far)),
+                false => (Contour::Drawn(vec![]), regular(n, far)),
             }
         }
-        "drawn" if call.word("points").trim().is_empty() => return Ok(None),
         "drawn" => {
             let points;
             (points, names, ids) = drawn(call.word("points"))?;
-            (Contour::Drawn(vec![]), points)
+            if grown < 0.0 && !fits(&points, -grown) {
+                return Ok(None);
+            }
+            (
+                Contour::Drawn(vec![]),
+                if grown == 0.0 { points } else { inset(&points, -grown) },
+            )
         }
-        _ => {
-            let [x, y] = half;
-            (Contour::Box, vec![[-x, -y], [x, -y], [x, y], [-x, y]])
-        }
+        _ => (Contour::Box, vec![[-x, -y], [x, -y], [x, y], [-x, y]]),
     };
     let far = |p: &P2| libm::hypot(p[0], p[1]);
-    let (wide, most) = match contour {
-        Contour::Circle => (half[0], 0.999 * half[0]),
-        _ => (points.iter().map(far).fold(0.0, f64::max), corner_limit(&points, true)),
+    let wide = points.iter().map(far).fold(0.0, f64::max);
+    let mut most = match contour {
+        Contour::Circle => 0.999 * x,
+        _ => corner_limit(&points, true),
     };
-    let around = match contour {
-        Contour::Circle => (0..16)
-            .map(|i| libm::sincos(std::f64::consts::TAU * f64::from(i) / 16.0))
-            .map(|(sin, cos)| [half[0] * cos, half[0] * sin])
-            .collect(),
-        _ => points.clone(),
-    };
+    let around = points.clone();
     let mut bend = Bend {
         size: corner.min(most),
         flat,
     };
+    if wall > 0.0 {
+        most = most.min(0.499 * wall);
+    }
     let contour = match contour {
         Contour::Drawn(_) => {
             let mut points = points;
@@ -284,12 +436,9 @@ fn outline(call: &Call) -> Result<Option<Outlined>> {
         ends: Ends::Edged,
         names,
         points: ids,
+        wall,
         ..straight(contour, half, 0.0, none)
     };
-    Ok((wide > 0.0).then_some(Outlined {
-        of,
-        points: around,
-        wide,
-        most,
-    }))
+    let points = around;
+    Ok((wide > 0.0).then_some(Outlined { of, points, wide, most }))
 }

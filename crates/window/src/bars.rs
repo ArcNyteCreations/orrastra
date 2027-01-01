@@ -100,6 +100,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "lock_pick" => look.locked_pick,
         "see_through" => look.see_through || look.view().xray,
         "toggle_keys" => look.keys,
+        "toggle_cut_body" => look.cut_body,
         "play" => look.plays,
         _ => return is_on_in_view(look, id),
     })
@@ -212,10 +213,10 @@ const PIES: [(Pie, [&str; 8]); 5] = [
             "tool_cut_circle",
             "tool_cut_line",
             "tool_cut_sides",
-            "",
+            "tool_cut_side",
             "tool_cut_lasso",
-            "",
-            "",
+            "tool_cut_again",
+            "cut_shapes",
         ],
     ),
 ];
@@ -462,6 +463,7 @@ impl Inside {
                 Opens::Report => self.copy_report(ui),
                 Opens::Add => ui.open_at_mouse(add),
                 Opens::Pie(pie) => ui.open_at_mouse(Id::of(pie)),
+                Opens::CutShapes => ui.open_at_mouse(Id::of("cut shapes")),
                 Opens::AddRing => ui.open_at_mouse(ring),
                 Opens::Menus => {}
                 Opens::Favorites if self.chosen.favorites().is_empty() => {
@@ -497,6 +499,7 @@ impl Inside {
             self.menu_with(ui, object, &on, false, false);
         }
         self.own_menu(ui);
+        self.cut_shapes(ui);
         for (pie, ids) in PIES {
             let all = ids.map(command);
             let item = |c: &Option<&'static Command>| Item {

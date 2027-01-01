@@ -14,6 +14,12 @@ type P3 = [f64; 3];
 
 /// A plate, 40 x 26 x 8 cm, whatever is done to it before the cut, and the cut on its top.
 fn cut(before: &[(&str, &str, Map)], settings: &str) -> Arc<Shape> {
+    let [rest, _] = both(before, settings);
+    rest
+}
+
+/// What is left, and the piece.
+fn both(before: &[(&str, &str, Map)], settings: &str) -> [Arc<Shape>; 2] {
     let mut scene = Scene::new();
     node(&mut scene, "plate", "field_box", [("size", [0.4, 0.26, 0.08].into())]);
     let mut last = "plate";
@@ -38,10 +44,10 @@ fn cut(before: &[(&str, &str, Map)], settings: &str) -> Arc<Shape> {
     let results = Works::new(2, 1 << 30, &[]).work(&scene, ["cut"]);
     let outcome = &results.all[&want("cut")];
     assert!(outcome.wrong.is_none(), "{:?}", outcome.wrong);
-    let Data::Field(shape) = &outcome.data.as_ref().unwrap()[0] else {
-        panic!("no shape")
-    };
-    shape.clone()
+    [0, 1].map(|i| match &outcome.data.as_ref().unwrap()[i] {
+        Data::Field(shape) => shape.clone(),
+        _ => panic!("no shape"),
+    })
 }
 
 fn with(settings: &str) -> Map {
@@ -277,4 +283,111 @@ fn on_a_round_wall_nothing_is_left_standing() {
             ([0.081, 0.0, 0.0], false),
         ],
     );
+}
+
+#[test]
+fn a_piece_is_what_the_cut_took_less_the_gap() {
+    let l = r#""shape": "drawn", "points": "[[-0.03, -0.03], [0.03, -0.03], [0.03, 0.0], [0.0, 0.0], [0.0, 0.03], [-0.03, 0.03]]""#;
+    for outline in [r#""shape": "box", "size": [0.06, 0.06]"#, l] {
+        let slice = |more: &str| {
+            both(
+                &[],
+                &format!(r#"{{"mode": "slice", "gap": 0.004, "depth": 0.03, {outline}{more}}}"#),
+            )
+        };
+        let [rest, piece] = slice("");
+        // half of the gap on each side of the line, and as much at the floor
+        let line = [0.0671, 0.0679, 0.0689, 0.0719, 0.0721].map(|x| [x, -0.01, 0.03]);
+        holds(
+            &rest,
+            &[(line[0], true), (line[1], true), (line[2], false), (line[4], false)],
+        );
+        holds(
+            &piece,
+            &[(line[1], false), (line[2], false), (line[3], false), (line[4], true)],
+        );
+        let down = [0.0079, 0.0081, 0.0119, 0.0121].map(|z| [0.08, -0.01, z]);
+        holds(&rest, &[(down[0], true), (down[1], false)]);
+        holds(&piece, &[(down[2], false), (down[3], true)]);
+        // it ends where the shape does
+        holds(&piece, &[([0.08, -0.01, 0.0399], true), ([0.08, -0.01, 0.0401], false)]);
+    }
+    let whole = ([0.1, 0.0, 0.03], true);
+    let [rest, piece] = both(&[], r#"{"mode": "extract", "depth": 0.03}"#);
+    holds(&rest, &[whole]);
+    holds(
+        &piece,
+        &[whole, ([0.1, 0.0, 0.009], false), ([0.1, 0.0, 0.0401], false)],
+    );
+    let [rest, piece] = both(&[], r#"{"mode": "make", "depth": 0.03}"#);
+    holds(&rest, &[whole, ([0.1, 0.0, 0.05], false)]);
+    holds(
+        &piece,
+        &[
+            ([0.1, 0.0, 0.0399], false),
+            ([0.1, 0.0, 0.0401], true),
+            ([0.1, 0.0, 0.069], true),
+        ],
+    );
+    let [_, piece] = both(&[], r#"{"depth": 0.03}"#);
+    assert!(Gauge::new(&piece).is_empty(), "a plain cut keeps no piece");
+}
+
+#[test]
+fn a_band_is_cut_along_the_line() {
+    let l = r#""shape": "drawn", "points": "[[-0.03, -0.03], [0.03, -0.03], [0.03, 0.03], [-0.03, 0.03]]""#;
+    for outline in [r#""size": [0.06, 0.06]"#, l] {
+        for (side, from) in [("inside", 0.126), ("middle", 0.128), ("outside", 0.13)] {
+            let ring = cut(
+                &[],
+                &format!(r#"{{"band": 0.004, "band_side": "{side}", "depth": 0.01, {outline}}}"#),
+            );
+            let at = |x: f64| [x, 0.0, 0.035];
+            let all = [(at(0.1), true), (at(from - 1e-4), true), (at(from + 1e-4), false)];
+            holds(&ring, &all);
+            holds(&ring, &[(at(from + 0.0039), false), (at(from + 0.0041), true)]);
+            // around the corner it is as wide
+            holds(&ring, &[([from + 0.003, 0.027, 0.035], false)]);
+        }
+    }
+}
+
+#[test]
+fn a_depth_can_be_a_word() {
+    let case = [("shell", "field_shell", with(r#"{"thickness": 0.01}"#))];
+    let first = cut(&case, r#"{"until": "wall"}"#);
+    holds(
+        &first,
+        &[
+            ([0.1, 0.0, 0.04], false),
+            ([0.1, 0.0, 0.036], false),
+            ([0.1, 0.0, -0.04], true),
+        ],
+    );
+    let all = cut(&case, r#"{"until": "through"}"#);
+    holds(&all, &[([0.1, 0.0, -0.04], false)]);
+
+    let both = cut(&[], r#"{"until": "both", "mode": "add", "depth": 0.06}"#);
+    holds(
+        &both,
+        &[
+            ([0.1, 0.0, 0.099], true),
+            ([0.1, 0.0, 0.101], false),
+            ([0.1, 0.0, -0.019], true),
+        ],
+    );
+
+    // up to the bottom, and that is where it goes when the plate gets thicker
+    let to = r#""up_to": [{"kind": "face", "of": [{"shape": "plate", "face": "-z"}], "rest": [0, 0, -0.04], "at": [0, 0, -0.04]}]"#;
+    let up_to = |past: f64| {
+        cut(
+            &[("plate", "field_box", with(r#"{"size": [0.4, 0.26, 0.2]}"#))],
+            &format!(r#"{{"until": "face", "past": {past}, {to}}}"#),
+        )
+    };
+    holds(
+        &up_to(-0.02),
+        &[([0.1, 0.0, -0.079], false), ([0.1, 0.0, -0.081], true)],
+    );
+    holds(&up_to(0.0), &[([0.1, 0.0, -0.1], false)]);
 }

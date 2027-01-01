@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Args, Ask, Axes, Base, Camera, Handling, Pivot, Pointer, Snapping, State, Targets, round_to};
+use orrastra_core::{
+    Args, Ask, Axes, Base, Camera, Handling, Pivot, Pointer, Snapping, State, Targets, round_to, way_of,
+};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{
     Delta, Kind, Map, Name, Order, Range, Rotation, STILL, Setting, Turn, V3, Value, after, flipped, minus, plus,
@@ -25,6 +27,7 @@ const FACING: &str = "facing";
 const BASE: &str = "base";
 /// Whether what is drawn has its middle where the hand began.
 const CENTERED: &str = "centered";
+const ACROSS: &str = "across";
 
 /// An axis is seen from beside when so little of it points to the person, and then the near side of what turns about it is so far
 /// out, as the camera counts.
@@ -62,6 +65,9 @@ pub struct Hold {
     /// The axes of the work plane, whose Z points out of it. A move without a lock stays in it.
     pub plane: Option<Turn>,
     pub snapping: Snapping,
+    /// How large the part is that is drawn on, and how far it goes on below the face.
+    pub wide: f64,
+    pub deep: f64,
     /// The places of it that can land on something. None: where it has hold of it.
     pub bases: Vec<V3>,
 }
@@ -77,6 +83,8 @@ impl Default for Hold {
             local: false,
             plane: None,
             snapping: Snapping::default(),
+            wide: 1.0,
+            deep: 1.0,
             bases: vec![],
         }
     }
@@ -176,6 +184,7 @@ impl Hold {
             plane: scene.plane().map(|(_, degrees)| turned(degrees)),
             snapping: handling.snapping,
             bases,
+            ..Hold::default()
         })
     }
 }
@@ -239,6 +248,8 @@ pub enum Input {
     Add,
     /// Turns like a ball under the hand, or no longer.
     Ball,
+    /// The other side of the line that is drawn.
+    Flip,
     /// The arrow keys: one step this way in the view, or a tenth of it.
     Nudge([f64; 2], bool),
     /// Takes the last click back, not a step of the scene.
@@ -271,6 +282,12 @@ pub enum End {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Guide {
     Line([V3; 2]),
+    /// Of what cuts, which does it in this way. The `far` ones are its walls and its floor.
+    Cutter {
+        ends: [V3; 2],
+        way: Name,
+        far: bool,
+    },
     /// A line without an end, along X, Y or Z.
     Axis {
         at: V3,
@@ -333,6 +350,8 @@ pub struct Drag {
     foot: V3,
     /// The outline, for a tool that draws one.
     drawing: Drawing,
+    /// What the wheel turned since its last whole notch.
+    wheeled: f64,
     /// Alt was down when the hand gave a size last.
     from_middle: bool,
     /// The number the hand had before it got one by its key.
@@ -387,6 +406,7 @@ impl Drag {
             grip: grip(camera, hold.middle, from.at),
             foot: hold.middle,
             drawing: Drawing::default(),
+            wheeled: 0.0,
             from_middle: false,
             before: None,
             kept: kept.clone(),
@@ -397,7 +417,10 @@ impl Drag {
             number,
         };
         drag.at = drag.next_by_hand(0);
-        if matches!(drag.follows(), Some(Follows::Drawn { .. })) {
+        if drag.follows() == Some(Follows::Side) {
+            drag.drawing.side = Some(2.0 * drag.hold.wide);
+        }
+        if drag.draws() {
             drag.drawing.goes([0.0; 2], Some(0.0)); // the press is its first point
         }
         drag
@@ -412,27 +435,33 @@ impl Drag {
         self.number
     }
 
+    /// The settings of its command as it asked for them last.
+    pub fn asked(&self) -> Option<&Map> {
+        self.asked.as_ref()
+    }
+
     /// Whether a click ends it: the hand has no number after this one.
     pub fn is_last(&self) -> bool {
         let at = self.before.unwrap_or(self.at);
-        let draws = self
-            .tool
-            .numbers
-            .get(at)
-            .is_some_and(|n| matches!(n.follows, Follows::Drawn { .. }));
+        let draws = self.tool.numbers.get(at).is_some_and(|n| n.follows.draws());
         !draws && self.next_by_hand((at + 1).min(self.moved.len())) >= self.moved.len()
+    }
+
+    /// Whether this number says anything with the settings as they are.
+    pub fn counts(&self, number: usize) -> bool {
+        let setting = self.setting(number);
+        setting.is_some_and(|s| crate::strip::counts(self.tool.command.id, s, |id| self.setting_now(id)))
     }
 
     /// Whether it is an outline without depth: that changes nothing.
     fn is_empty(&self) -> bool {
         let depth = (0..self.moved.len()).find(|i| self.follows_of(*i) == Some(Follows::In));
-        let through = self.setting_now("until").is_some_and(|v| v.text() == Some("through"));
-        depth.is_some_and(|i| self.numbers(i)[0] == 0.0) && !through
+        depth.is_some_and(|i| self.numbers(i)[0] == 0.0 && self.counts(i))
     }
 
     /// Whether the hand draws an outline, and there is no number yet.
     pub fn draws(&self) -> bool {
-        matches!(self.follows(), Some(Follows::Drawn { .. }))
+        self.follows().is_some_and(Follows::draws)
     }
 
     /// Whether it does so click by click.
@@ -440,9 +469,10 @@ impl Drag {
         self.follows() == Some(Follows::Drawn { free: false })
     }
 
-    /// What it does before the hand moves: only what it makes.
+    /// What it does before the hand moves: only what it makes, or cuts as it did before.
     pub fn first(&mut self) -> Option<Ask> {
-        self.tool.leaves.then(|| self.ask()).flatten()
+        let is_whole = self.at >= self.moved.len(); // the hand has nothing to give
+        (self.tool.leaves || is_whole).then(|| self.ask()).flatten()
     }
 
     /// The first number from here on that the pointer moves.
@@ -509,9 +539,15 @@ impl Drag {
                             ..self.take(Input::GiveUp, camera)
                         };
                     }
+                    Some(Follows::Side) if !self.drawing.close() => {
+                        return Told {
+                            refused: Some("Drag a line across what is to be cut".into()),
+                            ..self.take(Input::GiveUp, camera)
+                        };
+                    }
                     _ => {}
                 }
-                if matches!(self.follows(), Some(Follows::Across | Follows::Drawn { .. })) {
+                if self.draws() || self.follows() == Some(Follows::Across) {
                     let [x, y] = self.under_hand();
                     self.foot = along(along(self.hold.middle, self.hold.axis(0), x), self.hold.axis(1), y);
                 }
@@ -548,7 +584,11 @@ impl Drag {
                 let Some(i) = wheel else { return Told::default() };
                 let step = self.setting(i).and_then(range).map_or(1.0, |r| r.step);
                 self.moved[i].typed = [None; 3];
-                self.moved[i].before[0] = self.within(i, self.moved[i].before[0] + by * step);
+                // a finger on a pad gives a little of a notch at a time
+                self.wheeled += by;
+                let whole = self.wheeled.trunc();
+                self.wheeled -= whole;
+                self.moved[i].before[0] = self.within(i, self.moved[i].before[0] + whole * step);
             }
             Input::Lock(lock) => {
                 if !self.press(lock) {
@@ -635,6 +675,10 @@ impl Drag {
                 moved.ball = moved.ball.is_none().then_some(STILL);
                 (moved.lock, moved.typed, moved.before) = (Lock::Free, [None; 3], [0.0; 3]);
             }
+            Input::Flip => match &mut self.drawing.side {
+                Some(side) => *side = -*side,
+                None => return refused("There is no line to turn round"),
+            },
             Input::Back if matches!(self.follows(), Some(Follows::Drawn { free: false })) && self.drawing.back() => {}
             Input::Back => {
                 let before = (0..self.at).rev().find(|i| self.next_by_hand(*i) == *i);
@@ -654,7 +698,10 @@ impl Drag {
                 }
                 self.moved[before].done = None;
                 self.before = None;
-                if self.follows_of(before) == Some(Follows::Drawn { free: true }) {
+                if matches!(
+                    self.follows_of(before),
+                    Some(Follows::Drawn { free: true } | Follows::Side)
+                ) {
                     return self.take(Input::GiveUp, camera); // it was drawn in one go
                 }
                 if matches!(self.follows_of(before), Some(Follows::Drawn { .. })) {
@@ -740,9 +787,10 @@ impl Drag {
 
     /// The outline goes with the pointer.
     fn draw(&mut self) {
-        let Some(Follows::Drawn { free }) = self.follows() else {
+        if !self.draws() {
             return;
-        };
+        }
+        let free = self.follows() == Some(Follows::Drawn { free: true });
         let to = match self.lands_at() {
             Some(to) => {
                 let by = minus(to, self.hold.middle);
@@ -798,22 +846,33 @@ impl Drag {
     /// The keys it has of its own.
     pub fn keys(&self) -> Vec<&'static str> {
         let numbers = self.tool.numbers.iter().filter_map(|n| n.key);
-        numbers.chain(self.tool.keys.iter().map(|k| k.0)).collect()
+        let side = self.drawing.side.map(|_| "E");
+        numbers.chain(self.tool.keys.iter().map(|k| k.0)).chain(side).collect()
     }
 
     /// What this key turns on now: the setting's next choice, or on and off. Or the number it gives to the hand.
     pub fn key(&self, key: &str) -> Option<Input> {
-        if let Some(i) = self.tool.numbers.iter().position(|n| n.key == Some(key)) {
-            return Some(Input::Hand(i));
+        if key == "E" && self.drawing.side.is_some() {
+            return Some(Input::Flip);
         }
-        let (_, input) = self.tool.keys.iter().find(|(k, _)| *k == key)?;
-        let setting = self.tool.command.inputs.iter().find(|s| *s.id == **input)?;
+        let counts = |s: &&Setting| crate::strip::counts(self.tool.command.id, s, |id| self.setting_now(id));
+        if let Some(i) = self.tool.numbers.iter().position(|n| n.key == Some(key)) {
+            return self.setting(i).as_ref().filter(|s| counts(s)).map(|_| Input::Hand(i));
+        }
+        let (_, input, through) = self.tool.keys.iter().find(|(k, ..)| *k == key)?;
+        let setting = self
+            .tool
+            .command
+            .inputs
+            .iter()
+            .find(|s| *s.id == **input)
+            .filter(counts)?;
         let now = self.value(setting);
         let next = match &setting.kind {
             Kind::Switch => Value::Bool(now != Value::Bool(true)),
-            Kind::Choice(all) => {
-                let at = all.iter().position(|c| Some(&**c) == now.text()).map_or(0, |i| i + 1);
-                Value::Text(all.get(at % all.len().max(1))?.clone())
+            Kind::Choice(_) => {
+                let at = through.iter().position(|c| Some(*c) == now.text()).map_or(0, |i| i + 1);
+                (*through.get(at % through.len().max(1))?).into()
             }
             _ => return None,
         };
@@ -1033,7 +1092,7 @@ impl Drag {
                 std::array::from_fn(|i| if goes(i) { dot(by, hold.axis(i)) } else { 0.0 })
             }
             Follows::Away => [long(by), 0.0, 0.0],
-            Follows::Wheel | Follows::Drawn { .. } => return None,
+            Follows::Wheel | Follows::Drawn { .. } | Follows::Side => return None,
         })
     }
 
@@ -1140,7 +1199,7 @@ impl Drag {
                 let far = |p: [f64; 2]| (p[0] - x).hypot(p[1] - y);
                 [(far(to) - far(self.start)) * camera.half_at(at), 0.0, 0.0]
             }
-            Some(Follows::Wheel | Follows::Drawn { .. }) | None => [0.0; 3],
+            Some(Follows::Wheel | Follows::Drawn { .. } | Follows::Side) | None => [0.0; 3],
         }
     }
 
@@ -1322,11 +1381,18 @@ impl Drag {
         if let Some((_, always)) = self.tool.always.iter().find(|(name, _)| **name == *setting.id) {
             return (*always).into();
         }
-        if *setting.id == *CENTERED && self.tool.numbers.iter().any(|n| n.follows == Follows::Across) {
-            return self.from_middle.into();
+        if self.tool.numbers.iter().any(|n| n.follows == Follows::Across) {
+            // Alt turns it round: a box goes on from its middle, a circle from its rim
+            match &*setting.id {
+                CENTERED => return (self.from_middle && self.is_box()).into(),
+                ACROSS => return (self.from_middle && !self.is_box()).into(),
+                _ => {}
+            }
         }
         if let Some(i) = self.tool.numbers.iter().position(|n| *n.input == *setting.id) {
-            if let Follows::Drawn { free } = self.tool.numbers[i].follows {
+            let follows = self.tool.numbers[i].follows;
+            if follows.draws() {
+                let free = follows == Follows::Drawn { free: true };
                 return self.drawing.value(free).unwrap_or("".into());
             }
             let whole = range(setting).is_some_and(|r| r.whole);
@@ -1388,13 +1454,14 @@ impl Drag {
             Follows::Across if self.is_box() => self.numbers(i).iter().all(|x| *x != 0.0),
             Follows::Across => self.numbers(i).iter().any(|x| *x != 0.0),
             Follows::Drawn { free } => self.drawing.value(free).is_some(),
+            Follows::Side => self.drawing.value(false).is_some(),
             _ => true,
         })
     }
 
     fn ask(&mut self) -> Option<Ask> {
         if self.follows() == Some(Follows::Across) {
-            self.from_middle = self.last.middle && self.is_box();
+            self.from_middle = self.last.middle;
         }
         if !self.has_begun() {
             return None;
@@ -1425,6 +1492,7 @@ impl Drag {
             .iter()
             .filter(|s| self.hold.given.get(&s.id).is_none() || self.number_of(s).is_some())
             .filter(|s| ![AXES, FACING, BASE].contains(&&*s.id))
+            .filter(|s| self.drawing.side.is_none() || !["turn", "corner", "band", "lift"].contains(&&*s.id))
             .filter(|s| !self.tool.always.iter().any(|(id, _)| **id == *s.id));
         let control = |s: &Setting| {
             let number = self.number_of(s);
@@ -1435,8 +1503,8 @@ impl Drag {
                     .tool
                     .keys
                     .iter()
-                    .find(|(_, input)| **input == *s.id)
-                    .map(|(key, _)| *key)
+                    .find(|(_, input, _)| **input == *s.id)
+                    .map(|(key, ..)| *key)
                     .or(number.and_then(|i| self.tool.numbers[i].key)),
                 moves: number == Some(self.at),
                 typed: number.is_some_and(|i| self.moved[i].typed.iter().any(Option::is_some)),
@@ -1462,28 +1530,39 @@ impl Drag {
         self.tool.numbers.iter().position(|n| *n.input == *setting.id)
     }
 
-    /// The outline that is drawn, on its plane.
+    /// What cuts: its outline on the face, its walls and its floor.
     fn outline(&self) -> Vec<Guide> {
         const ROUND: u32 = 64;
+        const WALLS: usize = 12; // the most lines along its walls
         let named = |name: &str| self.setting_now(name);
         let number = |name: &str| named(name).and_then(|v| v.number()).unwrap_or_default();
-        let shape = named("shape");
-        let shape = shape.as_ref().and_then(Value::text).unwrap_or_default();
+        let is = |name: &str| named(name) == Some(true.into());
+        let text = |name: &str| named(name).and_then(|v| v.text().map(Name::from)).unwrap_or_default();
+        let shape = text("shape");
         let size = named("size").and_then(|v| v.numbers::<2>()).unwrap_or_default();
         let mut middle = [0.0; 2];
         let mut open = false;
-        let points: Vec<[f64; 2]> = match shape {
+        let points: Vec<[f64; 2]> = match &*shape {
             "circle" | "ngon" => {
-                let (r, n) = (
-                    size[0].hypot(size[1]),
-                    if shape == "ngon" { number("sides") as u32 } else { ROUND },
-                );
+                let r = match (is(ACROSS), is(CENTERED)) {
+                    (true, _) => {
+                        middle = size.map(|x| 0.5 * x);
+                        0.5 * size[0].hypot(size[1])
+                    }
+                    (_, true) => 0.5 * size[0],
+                    _ => size[0].hypot(size[1]),
+                };
+                let n = if *shape == *"ngon" {
+                    number("sides") as u32
+                } else {
+                    ROUND
+                };
                 let at = |i: u32| (f64::from(i) / f64::from(n.max(3)) * std::f64::consts::TAU).sin_cos();
                 (0..n.max(3)).map(at).map(|(sin, cos)| [-r * sin, r * cos]).collect()
             }
             "box" => {
                 let half = size.map(|x| 0.5 * x);
-                if !self.from_middle {
+                if !is(CENTERED) {
                     middle = half;
                 }
                 [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
@@ -1491,13 +1570,18 @@ impl Drag {
                     .into()
             }
             _ => {
-                let free = self
-                    .tool
-                    .numbers
-                    .iter()
-                    .any(|n| n.follows == Follows::Drawn { free: true });
-                open = !self.drawing.is_closed();
-                let points = self.drawing.points(free);
+                let drawn = self.tool.numbers.iter().find(|n| n.follows.draws());
+                let points = match drawn {
+                    Some(n) => {
+                        open = !self.drawing.is_closed() && n.follows != Follows::Side;
+                        self.drawing.points(n.follows == Follows::Drawn { free: true })
+                    }
+                    None => {
+                        let all = Value::read(&text("points")).ok();
+                        let all = all.as_ref().and_then(Value::list).unwrap_or_default();
+                        all.iter().filter_map(|p| Some(p.outline_point()?.0)).collect()
+                    }
+                };
                 let end = |k: usize, f: fn(f64, f64) -> f64| points.iter().map(|p| p[k]).reduce(f).unwrap_or(0.0);
                 middle = [0, 1].map(|k| 0.5 * (end(k, f64::min) + end(k, f64::max)));
                 points
@@ -1515,25 +1599,63 @@ impl Drag {
                 on[1],
             )
         };
+        let way = Name::from(way_of(&text("mode"), &text("until"), number("depth")));
+        let line = |ends: [V3; 2], far: bool| Guide::Cutter {
+            ends,
+            way: way.clone(),
+            far,
+        };
         let points: Vec<V3> = points.into_iter().map(place).collect();
-        let next = points.iter().cycle().skip(1);
-        let lines = points.iter().zip(next).map(|(a, b)| Guide::Line([*a, *b]));
-        let mut all: Vec<Guide> = lines.take(points.len() - usize::from(open).min(points.len())).collect();
+        let around = |points: &[V3], far: bool| -> Vec<Guide> {
+            let next = points.iter().cycle().skip(1);
+            let lines = points.iter().zip(next).map(|(a, b)| line([*a, *b], far));
+            lines.take(points.len() - usize::from(open).min(points.len())).collect()
+        };
+        let mut all = around(&points, false);
+        // drawn it has a floor. Above 0 it lies in the part
+        let depth = number("depth")
+            * if ["add", "make"].contains(&&*text("mode")) {
+                -1.0
+            } else {
+                1.0
+            };
+        let floor = match &*text("until") {
+            _ if self.draws() && self.follows() != Some(Follows::Side) => return all,
+            "through" => self.hold.deep,
+            "wall" | "face" => return all, // only the scene knows how deep that is
+            _ => depth,
+        };
+        let out = self.hold.axis(2);
+        let below: Vec<V3> = points.iter().map(|p| along(*p, out, -floor)).collect();
+        if *text("until") == *"both" {
+            let above: Vec<V3> = points.iter().map(|p| along(*p, out, floor)).collect();
+            all.extend(around(&above, true));
+        }
+        all.extend(around(&below, true));
+        let every = points.len().div_ceil(WALLS).max(1);
+        all.extend(
+            points
+                .iter()
+                .zip(&below)
+                .step_by(every)
+                .map(|(a, b)| line([*a, *b], true)),
+        );
         if self.follows() == Some(Follows::In) {
             let from = place([0.0; 2]);
-            all.push(Guide::Line([from, along(from, self.hold.axis(2), -number("depth"))]));
+            all.push(line([from, along(from, out, -floor)], false));
         }
         all
     }
 
     /// What helps to see what the hand does.
     pub fn guides(&self) -> Vec<Guide> {
+        let cuts = self.tool.command.id == "draw_cut";
         let Some(number) = self.tool.numbers.get(self.at) else {
-            return vec![];
+            return if cuts { self.outline() } else { vec![] };
         };
         let (by, middle) = (self.numbers(self.at), self.hold.middle);
         let mut all = match number.follows {
-            _ if !self.tool.always.is_empty() => self.outline(),
+            _ if cuts => self.outline(),
             Follows::Out => vec![Guide::Line([middle, along(middle, self.hold.axis(2), by[0])])],
             Follows::Along(i) => vec![Guide::Line([middle, along(middle, self.hold.axis(i.min(2)), by[0])])],
             Follows::Across => {

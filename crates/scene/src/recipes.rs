@@ -132,7 +132,7 @@ pub(crate) trait Recipes {
             return Some(round(&self.moved(node), low, high));
         }
         // a cut takes away, so the box of what it cuts is one around it
-        if kind == "cut" && self.word(node, "mode") != "add" {
+        if kind == "cut" && !["add", "make"].contains(&self.word(node, "mode")) {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         // it rounds edges, and leaves the faces where they are
