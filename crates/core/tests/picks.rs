@@ -234,6 +234,22 @@ fn a_rule_picks_what_is_there_on_a_chance_part() {
                 "{what}"
             );
 
+            // twice as big in the world
+            a.picked = [floor.clone(), end.clone()].concat();
+            let sizes = a.sizes();
+            let around = match t.sides {
+                0 => std::f64::consts::TAU * t.half[0],
+                4 => 4.0 * (t.half[0] + t.half[1]),
+                _ => 6.0 * t.half[0],
+            };
+            assert_eq!([sizes.edges, sizes.faces], [t.many(), 1], "{what}");
+            // a circle is followed by a line of many pieces
+            assert!((sizes.length / (2.0 * around) - 1.0).abs() < 1e-3, "{what}: {sizes:?}");
+            assert!(
+                (sizes.area.unwrap() / (4.0 * t.area()) - 1.0).abs() < 1e-3,
+                "{what}: {sizes:?}"
+            );
+
             let same = |o: &&Tool| near(o.area(), t.area());
             let found = rule(&mut a, &floor, "parts_similar", [("by", "AREA".into())]);
             assert_eq!(found.len(), tools.iter().filter(same).count(), "{what}: areas");

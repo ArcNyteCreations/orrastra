@@ -189,6 +189,17 @@ pub struct Item {
     pub i: u32,
 }
 
+/// How much there is of what is picked, in the world.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sizes {
+    pub edges: usize,
+    /// Of all these edges together.
+    pub length: f64,
+    pub faces: usize,
+    /// Of all these faces together. None when one of them can't be measured.
+    pub area: Option<f64>,
+}
+
 /// What a rule found.
 pub struct Made {
     pub parts: Vec<Item>,
@@ -273,6 +284,16 @@ impl Among {
             }
         }
         named
+    }
+
+    pub fn sizes(&self) -> Sizes {
+        let of = |kind| self.picked.iter().copied().filter(move |i| i.kind == kind);
+        Sizes {
+            edges: of(HandleKind::Edge).count(),
+            length: of(HandleKind::Edge).map(|i| self.length(i)).sum(),
+            faces: of(HandleKind::Face).count(),
+            area: of(HandleKind::Face).map(|i| self.area(i)).sum(),
+        }
     }
 
     /// The part an anchor names. Of several with one name the nearest.

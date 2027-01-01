@@ -2451,7 +2451,8 @@ fn every_tool_can_be_found_on_screen() {
                     "add_object",
                     "render_final",
                     "add_ruler",
-                    "change_ruler"
+                    "change_ruler",
+                    "set_ruler"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",
