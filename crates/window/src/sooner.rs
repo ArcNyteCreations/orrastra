@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Answers, Desk, Dragged, State, Urgency};
 use orrastra_geometry::Bench;
-use orrastra_nodes::{Ahead, Engine, Results, Time};
-use orrastra_scene::{Map, Name, Node, Scene};
+use orrastra_nodes::{Ahead, Engine, Results, Time, places};
+use orrastra_scene::{Map, Name, Node, Object, Scene};
 use orrastra_ui::{Button, Ui};
 use orrastra_view::{Parts, Surfaces};
 
@@ -58,11 +58,14 @@ struct Held {
     base: Scene,
     /// The drag makes the node.
     is_new: bool,
+    time: Time,
     node: Name,
     /// What the view shows of it, by node.
     shown: Vec<(Name, Ahead)>,
     /// A shape came that takes longer.
     ended: AtomicBool,
+    /// The drag makes something else by now: a cut that became a slice has a piece. Then a new way is looked for.
+    other: AtomicBool,
 }
 
 /// One move of the drag, for the job that makes what the view shows.
@@ -132,7 +135,12 @@ impl Inside {
         };
         let begins = match &self.sooner.way {
             Some(way) if way.drag == dragged.number && way.time == time => {
-                matches!(way.ready.get(), Some(Ready::NotYet)) && way.asked != dragged.asked
+                let over = match way.ready.get() {
+                    Some(Ready::NotYet) => true,
+                    Some(Ready::Yes(held)) => held.other.load(Ordering::Acquire),
+                    _ => false,
+                };
+                over && way.asked != dragged.asked
             }
             Some(way) if way.drag == dragged.number => return None, // the frame changed under it
             _ => true,
@@ -166,7 +174,7 @@ impl Inside {
         let Some(Ready::Yes(held)) = way.ready.get() else {
             return None;
         };
-        if held.ended.load(Ordering::Acquire) {
+        if [&held.ended, &held.other].iter().any(|is| is.load(Ordering::Acquire)) {
             return None;
         }
         let rested = moved.elapsed();
@@ -194,9 +202,16 @@ impl Held {
             .filter(|n| from.nodes().get(n).is_none())
             .cloned()
             .collect();
-        let (node, base) = if let [node] = &makes[..] {
-            // a new step: from now on only its settings change. Until the view has it, it comes the long way
-            if !parts.all.iter().any(|p| p.node == *node) {
+        let (node, base) = if !makes.is_empty() {
+            // a new step: from now on only its settings change, and what else is new hangs on it. Until the view has all, it comes the
+            // long way
+            let goes_in = |node: &Name| new.wires_in(node).any(|w| makes.contains(&w.from));
+            let mut first = makes.iter().filter(|n| !goes_in(n));
+            let (Some(node), None) = (first.next(), first.next()) else {
+                return Ready::Never;
+            };
+            let has = |node: &Name| parts.all.iter().any(|p| p.node == *node);
+            if !makes.iter().all(|n| new.objects_of(n).next().is_none() || has(n)) {
                 return Ready::NotYet;
             }
             (node.clone(), new)
@@ -232,13 +247,40 @@ impl Held {
             base,
             node,
             shown,
+            time,
             ended: AtomicBool::new(false),
+            other: AtomicBool::new(false),
         };
         // a card that is moved in the node editor changes no shape
         match held.change(dragged) {
             Some(change) if held.is_new || !change.is_empty() => Ready::Yes(Box::new(held)),
             _ => Ready::Never,
         }
+    }
+
+    /// Whether this object is the same in both, or only its origin moved: then its shape stands where it stood.
+    fn stands_still(&self, new: &Scene, id: &Name) -> bool {
+        let (Some(is), Some(was)) = (new.objects().get(id), self.base.objects().get(id)) else {
+            return false;
+        };
+        if is == was {
+            return true;
+        }
+        let mut moved = Object::clone(was);
+        moved.set_transform(&is.transform());
+        let [a, b] = [new, &self.base].map(|scene| places(scene, self.time).world_and_origin(id));
+        let (Some((a, _)), Some((b, _))) = (a, b) else {
+            return false;
+        };
+        let far = |a: f64, b: f64| (a - b).abs() > 1e-9 * (1.0 + a.abs());
+        let turns = a.turn.iter().flatten().zip(b.turn.iter().flatten());
+        moved == **is && !a.at.iter().zip(&b.at).chain(turns).any(|(a, b)| far(*a, *b))
+    }
+
+    /// Whether this node is the same in both with what goes into it. Made anew by each move, it always counts as another one.
+    fn says_the_same(&self, new: &Scene, id: &Name) -> bool {
+        let nodes = [new, &self.base].map(|scene| scene.nodes().get(id));
+        nodes[0] == nodes[1] && new.wires_in(id).eq(self.base.wires_in(id))
     }
 
     /// What is another one in the node with this command.
@@ -248,10 +290,13 @@ impl Held {
         // what makes a node may do more than that, and then it is not only settings that change
         let same = |new: &Scene| {
             let [objects, rest @ ..] = new.differs_beside(&self.base);
-            let same = |id: &Name| new.objects().get(id) == self.base.objects().get(id);
+            let same = |id: &Name| self.stands_still(new, id);
             objects.iter().all(same)
                 && rest.iter().all(|c| c.is_empty())
-                && new.differs(&self.base).iter().all(|n| *n == self.node)
+                && new
+                    .differs(&self.base)
+                    .iter()
+                    .all(|n| *n == self.node || self.says_the_same(new, n))
         };
         if self.is_new && !same(&new) {
             return None;
@@ -291,10 +336,12 @@ impl Short {
         if old.ahead == Some(number) {
             return Some(old.clone());
         }
-        let made = held.change(&self.dragged).and_then(|change| {
-            held.shown.iter().try_fold(old.clone(), |parts, (node, ahead)| {
-                parts.ahead(node, &ahead.shown(&change, bench)?, number, surfaces, bench)
-            })
+        let Some(change) = held.change(&self.dragged) else {
+            held.other.store(true, Ordering::Release);
+            return None;
+        };
+        let made = held.shown.iter().try_fold(old.clone(), |parts, (node, ahead)| {
+            parts.ahead(node, &ahead.shown(&change, bench)?, number, surfaces, bench)
         });
         held.ended.fetch_or(made.is_none(), Ordering::AcqRel);
         made

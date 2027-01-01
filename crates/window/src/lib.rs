@@ -41,6 +41,7 @@ mod renders;
 mod rules;
 mod same;
 mod script;
+mod sculpting;
 mod search;
 mod side;
 mod sight;
@@ -236,6 +237,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
+    sculpt: sculpting::Sculpt,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -587,6 +589,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
+                sculpt: sculpting::Sculpt::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),

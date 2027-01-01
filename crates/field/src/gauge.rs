@@ -883,18 +883,17 @@ impl Gauge {
                     farthest: a.farthest * most / least,
                 }
             }
-            Change::Tiles { all, room: by } => {
-                let mut room = a.hold;
+            Change::Tiles { all, room } => {
+                let mut hold = a.hold;
                 for (within, tiles) in all {
                     if *within != Within::Cut {
-                        room = round_both(room, tiles.bounds());
+                        hold = round_both(hold, tiles.bounds());
                     }
                 }
                 Known {
                     node: self.put(Node::Tiles(of, all.clone())),
-                    said: grown(a.said, *by),
-                    seams: grown(a.seams, *by),
-                    hold: room,
+                    said: round_both(a.said, *room),
+                    hold,
                     grows: 0.0,
                     ..a
                 }

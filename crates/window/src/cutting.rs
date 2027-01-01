@@ -14,7 +14,7 @@ use orrastra_ui::{Button, Cursor, Id, Item, Rect, Touch, Ui};
 use orrastra_view::Parts;
 
 use crate::Inside;
-use crate::dragging::Running;
+use crate::dragging::{Running, decimals};
 use crate::picking::{Spot, What};
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, axes_of, landing_mark, square_at};
@@ -90,6 +90,8 @@ struct Start {
     /// From one corner of the box around what it cuts to the other, and how far that goes on below the plane.
     wide: f64,
     deep: f64,
+    /// It lies across the view, as nothing says where else: then the cut goes through.
+    through: bool,
     /// What it snapped to.
     on: Option<Landing>,
 }
@@ -172,7 +174,8 @@ impl Asked {
             (std::array::from_fn(|i| middle[i] + axes[2][i] * near), flipped(&axes))
         };
         let work = scene.plane().map(|(at, degrees)| (at, turned(degrees)));
-        let (on, axes) = work.or(self.last).unwrap_or_else(across);
+        let known = work.or(self.last);
+        let (on, axes) = known.unwrap_or_else(across);
         let out = column(&axes, 2);
         let falls = dot(way, out);
         let far = dot(minus(on, from), out) / falls;
@@ -180,7 +183,11 @@ impl Asked {
             return None; // the plane is seen from its edge
         }
         let at = std::array::from_fn(|i| from[i] + way[i] * far);
-        Some(self.begins(at, axes, None, object, None))
+        let through = known.is_none();
+        Some(Start {
+            through,
+            ..self.begins(at, axes, None, object, None)
+        })
     }
 
     /// The box around what is cut: all that is picked, or this one.
@@ -205,6 +212,7 @@ impl Asked {
             object,
             wide: long(size),
             deep: dot(minus(at, deepest), out).max(0.0),
+            through: false,
             on,
         }
     }
@@ -633,14 +641,14 @@ fn hold(start: &Start) -> Hold {
         axes: start.axes,
         wide: start.wide,
         deep: start.deep,
+        through: start.through,
         ..Hold::default()
     }
 }
 
 fn length(units: &Units, x: f64) -> String {
     let unit = shown_unit(units, "m");
-    let shown = if unit.shown.is_empty() { unit.kept } else { unit.shown };
-    format!("{} {shown}", neat(unit.out(x)))
+    unit.write(x, decimals(&unit))
 }
 
 fn wheel(id: &str) -> &'static str {

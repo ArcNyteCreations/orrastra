@@ -2,8 +2,8 @@
 //! The finished tiles in a scene file, so that opening it plays nothing again and the shape is the same on every PC. The strokes
 //! say how they were made, and count when the shape below is another one.
 //!
-//! With them stand some distances of the shape below, also where a brush met nothing: so another shape is noticed wherever a stroke
-//! goes.
+//! With them stand some distances of the shape below, also where a brush met nothing: so another build, which may write the same shape
+//! down in other words, can see whether it is the same wherever a stroke goes. What is smaller than two cells can pass between them.
 //!
 //! One text for each page of tiles: a save writes only the pages that changed, into the packs beside the scene.
 
@@ -74,6 +74,7 @@ pub(crate) fn write(below: &Below, strokes: &Strokes, clay: &Clay) -> Result<Val
     all.set("strokes", (strokes.many() as i64).into());
     all.set("of", strokes.sum(strokes.many()).as_str().into());
     all.set("shape", shape_sum(&below.shape).as_str().into());
+    all.set("build", orrastra_field::BUILD.into());
     let mut probe = below.probe();
     let mut texts = Map::default();
     for ((fine, page), mut tiles) in pages {
@@ -145,6 +146,9 @@ pub(crate) fn read(
         return Ok(None);
     };
     let known = all.text("shape").is_some_and(|sum| **sum == *shape_sum(&below.shape));
+    if !known && all.text("build").is_some_and(|build| **build == *orrastra_field::BUILD) {
+        return Ok(None);
+    }
     let texts = all.map("pages").into_iter().flat_map(Map::iter);
     let texts: Arc<[(Name, Value)]> = texts.map(|(name, text)| (name.clone(), text.clone())).collect();
     if all.get("many").and_then(Value::number) != Some(texts.len() as f64) {

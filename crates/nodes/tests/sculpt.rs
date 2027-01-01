@@ -147,11 +147,15 @@ fn a_saved_sculpt_opens_as_it_was_and_plays_nothing() {
     };
     assert_eq!(look(&opened(&missing)).0, was);
     // another build may write the shape below down otherwise: then it is asked, and is the same
-    let from_another = |tiles: &mut Map| tiles.set("shape", "of another build".into());
+    let other_shape = |tiles: &mut Map| tiles.set("shape", "in other words".into());
+    let from_another = |tiles: &mut Map| (other_shape(tiles), tiles.set("build", "another".into())).0;
     let both = |tiles: &mut Map| (empty(tiles), from_another(tiles)).0;
     assert_eq!(look(&opened(&from_another)).0, was);
     assert!((look(&opened(&both)).0[0] - 0.5).abs() < 1e-9);
-    // and where it is another, the strokes count
+    // the same build does not, so there the strokes count, however little it is
+    let changed = |tiles: &mut Map| (empty(tiles), other_shape(tiles)).0;
+    assert_eq!(look(&opened(&changed)).0, was);
+    // and where it is another, they do too
     let mut scene = opened(&|_| {});
     node(&mut scene, "box", "field_box", [("size", [1.0, 1.0, 1.02].into())]);
     let now = look(&scene).0;
