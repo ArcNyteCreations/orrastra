@@ -267,10 +267,13 @@ impl Dice {
                 wide: self.roll(0.5, 3.0),
                 axis,
             }),
-            16 => Change::Tiles {
-                all: vec![self.tiles(&a)],
-                room: 0.2,
-            },
+            16 => {
+                let [low, high] = Gauge::new(&a).size();
+                Change::Tiles {
+                    all: vec![self.tiles(&a)],
+                    room: [low.map(|x| x - 0.2), high.map(|x| x + 0.2)],
+                }
+            }
             _ => Change::Matrix([self.place(1.5), self.place(1.5), self.place(1.5), self.place(1.0)]),
         };
         let made = shape(ShapeKind::Changed { of: a, change });

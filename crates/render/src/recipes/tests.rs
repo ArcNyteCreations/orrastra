@@ -716,7 +716,9 @@ fn tiles_are_met() {
     let ball = dice::shape(ShapeKind::Surface(orrastra_field::nurbs::Surface::sphere(1.0)));
     let with = |within, tiles| {
         let all = vec![(within, Arc::new(tiles))];
-        let change = Change::Tiles { all, room: 0.1 };
+        let [low, high] = Gauge::new(&ball).size();
+        let room = [low.map(|x| x - 0.1), high.map(|x| x + 0.1)];
+        let change = Change::Tiles { all, room };
         dice::shape(ShapeKind::Changed {
             of: ball.clone(),
             change,
