@@ -29,20 +29,22 @@ pub use windows::Eyedropper;
 #[cfg(windows)]
 mod windows {
     use std::ptr::null_mut;
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
     use orrastra_ui::Under;
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{CLR_INVALID, GetDC, GetPixel, ReleaseDC};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetCursorPos, HHOOK, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+        CallNextHookEx, GetCursorPos, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
     };
 
     // Windows gives the hook no place for data of our own. There is one eyedropper at a time.
     static HELD: AtomicBool = AtomicBool::new(false);
     static LET_GO: AtomicBool = AtomicBool::new(false);
     static GIVEN_UP: AtomicBool = AtomicBool::new(false);
+    /// Where it was let go. The mouse may be elsewhere at the next look.
+    static PLACE: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
 
     pub struct Eyedropper(HHOOK);
 
@@ -51,7 +53,13 @@ mod windows {
         if code >= 0 {
             match what as u32 {
                 WM_LBUTTONDOWN => HELD.store(true, Relaxed),
-                WM_LBUTTONUP if HELD.swap(false, Relaxed) => LET_GO.store(true, Relaxed),
+                WM_LBUTTONUP if HELD.swap(false, Relaxed) => {
+                    // SAFETY: for a mouse hook Windows gives one of these, which is there until we return.
+                    let at = unsafe { (*(more as *const MSLLHOOKSTRUCT)).pt };
+                    PLACE[0].store(at.x, Relaxed);
+                    PLACE[1].store(at.y, Relaxed);
+                    LET_GO.store(true, Relaxed);
+                }
                 WM_RBUTTONDOWN => {}
                 WM_RBUTTONUP => GIVEN_UP.store(true, Relaxed),
                 // SAFETY: handed on as it came.
@@ -76,11 +84,18 @@ mod windows {
 
         /// None where Windows shows nothing of the screen, as while it asks for a password.
         pub fn look(&self) -> Option<Under> {
+            let let_go = LET_GO.swap(false, Relaxed);
             let mut at = POINT { x: 0, y: 0 };
             // SAFETY: it only writes the point. The screen's own drawing place is given back.
             let color = unsafe {
                 if GetCursorPos(&mut at) == 0 {
                     return None;
+                }
+                if let_go {
+                    at = POINT {
+                        x: PLACE[0].load(Relaxed),
+                        y: PLACE[1].load(Relaxed),
+                    };
                 }
                 let screen = GetDC(null_mut());
                 if screen.is_null() {
@@ -94,7 +109,7 @@ mod windows {
             (color != CLR_INVALID).then(|| Under {
                 color: [0, 1, 2].map(part),
                 held: HELD.load(Relaxed),
-                let_go: LET_GO.swap(false, Relaxed),
+                let_go,
                 given_up: GIVEN_UP.swap(false, Relaxed),
             })
         }

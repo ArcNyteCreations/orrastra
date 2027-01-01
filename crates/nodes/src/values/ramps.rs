@@ -210,7 +210,8 @@ impl Curve {
             (2..=Curve::MOST).contains(&points.len()),
             "a curve has 2 to 64 points, like 0,0 0.5,0.8 1,1"
         );
-        points.sort_by(|a, b| a.at.partial_cmp(&b.at).expect("no odd numbers"));
+        // those at the same x stay as they were written, so a point that a hand holds keeps its number
+        points.sort_by(|a, b| a.at[0].total_cmp(&b.at[0]));
         Ok(Curve(points))
     }
 
@@ -350,6 +351,8 @@ mod tests {
             }
         }
         assert!(Curve::read("0,0 0.5,0.5,round 1,1").is_err());
+        let step = "0,0 0.5,1 0.5,0 1,1";
+        assert_eq!(Curve::read(step).unwrap().to_string(), step);
     }
 
     #[test]
