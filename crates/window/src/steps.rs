@@ -31,6 +31,15 @@ struct Carry {
     place: &'static str,
 }
 
+/// Steps are switched by going over their eyes.
+struct Switching {
+    off: bool,
+    met: HashSet<Name>,
+    turned: Vec<Name>,
+    /// Makes all of it one step to undo.
+    drag: u64,
+}
+
 /// What one step list remembers.
 #[derive(Default)]
 pub(crate) struct StepList {
@@ -46,8 +55,7 @@ pub(crate) struct StepList {
     from: Option<Name>,
     held: Option<Name>,
     carry: Option<Carry>,
-    /// Steps are switched by going over their eyes: to this, and those that were met.
-    sweep: Option<(bool, HashSet<Name>)>,
+    sweep: Option<Switching>,
     /// The step last gone to because the view said so.
     went: Option<Name>,
 }
@@ -157,11 +165,17 @@ impl Inside {
             self.layer_ways(ui, rest.top(2.0 * t::ROW + 6.0), &made);
         }
         let search = self.steps.search.to_lowercase();
+        let units = &self.units;
         let fits = |r: &&StepRow| {
-            let kind = || scene.nodes().get(&r.id).and_then(|n| scene.kind(n));
-            let named = || kind().is_some_and(|k| k.name.to_lowercase().contains(&search));
-            scene.nodes().get(&r.id).is_some()
-                && (search.is_empty() || scene.title(&r.id).to_lowercase().contains(&search) || named())
+            let Some(node) = scene.nodes().get(&r.id) else {
+                return false;
+            };
+            // by its name, by what sort of step it is, or by what the row says of it
+            let has = |text: &str| text.to_lowercase().contains(&search);
+            search.is_empty()
+                || has(&scene.title(&r.id))
+                || scene.kind(node).is_some_and(|k| has(&k.name))
+                || has(&about_step(&scene, node, units))
         };
         // what goes into a closed row is not shown; a search finds it all the same
         let mut under: Option<usize> = None;
@@ -328,6 +342,14 @@ impl Inside {
         }
         if !self.steps.search.is_empty() && ui.key("Escape") {
             self.steps.search.clear();
+        }
+        // all that the list shows, and none
+        if ["A", "Ctrl+A"].iter().any(|k| ui.key(k)) {
+            let all: Vec<Name> = rows.iter().rev().map(|r| r.id.clone()).collect();
+            self.select_nodes(&all, "new");
+        }
+        if ui.key("Alt+A") {
+            self.select_nodes(&[], "new");
         }
         let picked = self.steps_picked(rows);
         // over this list they mean its steps, never the object
@@ -578,21 +600,38 @@ impl Inside {
         let aloud = touch.clicked && self.steps.sweep.is_none() && !ui.held(Button::Left);
         if (began || aloud) && ui.input.alt && self.steps.layers {
             // and nothing more until the button is let go of
-            self.steps.sweep = Some((true, rows.iter().map(|r| r.id.clone()).collect()));
+            self.steps.sweep = Some(Switching {
+                off: true,
+                met: rows.iter().map(|r| r.id.clone()).collect(),
+                turned: vec![],
+                drag: 0,
+            });
             return self.only_layer(row, rows);
         }
         if began || aloud {
-            self.steps.sweep = Some((!is_muted, HashSet::new()));
+            ui.drag += 1;
+            self.steps.sweep = Some(Switching {
+                off: !is_muted,
+                met: HashSet::new(),
+                turned: vec![],
+                drag: (1 << 61) + ui.drag,
+            });
         }
         let over =
             began || aloud || ui.held(Button::Left) && ui.mouse().is_some_and(|m| (r.y..r.bottom()).contains(&m[1]));
-        let Some((off, met)) = self.steps.sweep.as_mut().filter(|_| over) else {
+        let Some(sweep) = self.steps.sweep.as_mut().filter(|_| over) else {
             return;
         };
-        if !met.insert(row.id.clone()) || *off == is_muted {
+        if !sweep.met.insert(row.id.clone()) || sweep.off == is_muted {
             return;
         }
-        self.do_steps("mute_nodes", std::slice::from_ref(&row.id), None);
+        // all of them again each time, from how it was when the hand went down
+        sweep.turned.push(row.id.clone());
+        self.desk.ask(Ask {
+            id: "mute_nodes".into(),
+            args: [("nodes".into(), names(&sweep.turned))].into_iter().collect(),
+            drag: Some(sweep.drag),
+        });
     }
 
     /// Switches the layers beside this one off, or those on again that this did.
@@ -829,6 +868,11 @@ fn about_step(scene: &Scene, node: &Node, units: &Units) -> String {
         return "not known here".into();
     };
     let value = |s: &orrastra_scene::Setting| node.setting(&s.id).unwrap_or(&s.default).clone();
+    // of a step that draws an outline, as a cut does
+    let outline = kind.setting("shape").and_then(|s| match &s.kind {
+        Kind::Choice(all) => Some(choice_name(all, value(s).text()?).replace('_', " ").to_lowercase()),
+        _ => None,
+    });
     let how = kind.settings.iter().find_map(|s| match &s.kind {
         Kind::Choice(all) if *s.id == *"mode" => Some(choice_name(all, value(s).text()?).replace('_', " ")),
         _ => None,
@@ -849,11 +893,27 @@ fn about_step(scene: &Scene, node: &Node, units: &Units) -> String {
         if value.number() == Some(0.0) {
             return None;
         }
-        match value.numbers::<3>() {
-            Some(all) => Some(all.map(one).join(" × ")),
-            None => value.number().map(one),
+        match (value.numbers::<3>(), value.numbers::<2>()) {
+            (Some(all), _) => Some(all.map(one).join(" × ")),
+            // a circle and equal sides go by the width
+            (_, Some([wide, _])) if outline.as_deref().is_some_and(|o| o != "box") => Some(one(wide)),
+            (_, Some(both)) => Some(both.map(one).join(" × ")),
+            _ => value.number().map(one),
         }
     });
+    let size = match &outline {
+        Some(outline) if outline == "drawn" => Some(outline.clone()),
+        Some(outline) => Some(
+            [Some(outline.clone()), size]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        None => size,
+    };
+    // a cut that cuts says no more of it than its outline
+    let how = how.filter(|how| outline.is_none() || !how.eq_ignore_ascii_case("cut"));
     let named = kind.settings.iter().filter(|s| *s.id != *"from").filter_map(|s| {
         let value = value(s);
         let id = &Name::from(value.text().filter(|t| !t.is_empty())?);
