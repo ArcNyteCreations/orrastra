@@ -881,6 +881,9 @@ A *final* is one render into files, of a still or an animation. The window's sid
   goes back to what the results say, as soon as they are there; the shape is the same, so nothing jumps. What goes along with a part of such a shape, its own origin too, goes in the same picture (`Scene::followers_of`, `Parts::standing`): its place comes from the scene the command leaves on that copy. Where another
   shape is made of one of them as it stands, all goes the long way. A step that the drag makes, or that it turns into another type, is shown from its first move on, before the view has it. A shape the
   `Viewer` draws as a mesh goes too, as long as the picture engine draws every plain view and has steps for all of it (`Parts::by_steps`); the mesh comes when the hand rests. The long way stays for all else: a node on show in the editor, playing, moved objects.
+- **A step that the drag doesn't come near is not worked out again** (`nodes/ahead.rs`). A cut and a piece of hardware look at the part only along lines through their outline (`shapes::Footprint`). When all that changed
+  before them lies beside those (`field::changed`), the face they hang on is where it was and the part goes as far as before, what they added is laid on the changed part as it is (`field::moved_onto`). Without that each of 56 screws
+  looked through the whole wall at every move of a pocket: 100 ms, now 2.
 - **What only tells about a shape waits for the hand**: weight, statistics, checks, slow marks and the fine surface ask `hand_works`
   (`window/sooner.rs`). With the mouse they wait until the button is let go, with a key (E, I, R hold no button) until the hand rests for
   0.3 s.

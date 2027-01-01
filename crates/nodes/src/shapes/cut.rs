@@ -13,7 +13,7 @@ use orrastra_field::{
 };
 
 use super::outline::{Line, along_lines, corner_limit, cut_corners, drawn, ends_apart, go_on, joined, open_lines};
-use super::{P3, ZERO, shape, straight};
+use super::{Footprint, P3, ZERO, shape, straight};
 use crate::{Anchor, Call, Data};
 
 type P2 = [f64; 2];
@@ -163,6 +163,38 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         }
         other => bail!("A cut has no mode {other}"),
     }
+}
+
+/// See [`Footprint`]. A cut that leans, goes up to a face or round a wall looks at more.
+pub(super) fn footprint(call: &Call) -> Option<Footprint> {
+    let whole = ["cut", "add", "slice", "mark"].contains(&call.word("mode")) && call.word("until") != "face";
+    if !whole || call.on("wrap") || rate(call) != 0.0 {
+        return None;
+    }
+    let of = call.shape("field").ok()?;
+    let gap = call.number("gap");
+    let solid = outline(call, gap).ok()??;
+    let on = match call.on("stays") {
+        true => None,
+        false => face(call, &of, "on").ok()?,
+    };
+    let there = place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
+    // what a seam of its own takes along
+    let sunk = sinks(call).map_or(0.0, |seam| 4.0 * seam.size);
+    let more = 0.05 * solid.wide + gap + 2.0 * call.number("bevel") + sunk;
+    let first = [[f64::MAX; 2], [f64::MIN; 2]];
+    let [low, high] = solid.around(call, 0.0).into_iter().fold(first, |[a, b], p| {
+        [[0, 1].map(|k| a[k].min(p[k])), [0, 1].map(|k| b[k].max(p[k]))]
+    });
+    let [x, y] = solid.aside;
+    Some(Footprint {
+        face: on.map(|(_, now)| now),
+        there,
+        within: vec![[
+            [low[0] + x - more, low[1] + y - more],
+            [high[0] + x + more, high[1] + y + more],
+        ]],
+    })
 }
 
 /// The seam of a line that is as deep below the surface wherever that goes. None for a cut whose floor is a plane.

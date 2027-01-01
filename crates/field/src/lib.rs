@@ -31,7 +31,7 @@ use std::collections::HashSet;
 
 use anyhow::{Result, ensure};
 
-pub use apart::changed;
+pub use apart::{changed, moved_onto};
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, off_line};
 pub use deform::{Deform, Heights};
