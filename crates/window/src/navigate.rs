@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
-use orrastra_core::{Alone, Args, Ask, Camera, Seen, Shading, Task, Through, Urgency, View, Ways, command};
+use orrastra_core::{
+    Alone, Args, Ask, Camera, Only, Seen, Shading, Task, Through, Urgency, View, Ways, command, shown_mask,
+};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, V3, Value, turned};
 use orrastra_tools::Input;
@@ -1258,6 +1260,14 @@ impl Inside {
             all.push(format!(
                 "Editing origins: shapes stay where they are. {key} or Escape ends it"
             ));
+        }
+        if let Some(only) = look.only {
+            let lacks = only == Only::Mask && shown_mask(&self.now).is_none();
+            let key = command("show_next_channel").map_or("", |c| self.chosen.key(c));
+            all.push(match lacks {
+                true => "Mask: pick a layer that has one. Escape shows all".into(),
+                false => format!("{} alone, without light. {key}: the next, Escape: all", only.named().1),
+            });
         }
         if look.xray && look.shading != Shading::Rendered {
             all.push(format!("X-ray, {:.0} % clear", look.clear * 100.0));
