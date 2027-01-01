@@ -1445,6 +1445,13 @@ impl Inside {
         {
             args.0.set("pivot", hold.middle.into());
         }
+        if command.inputs.iter().any(|i| *i.id == *"looks_at") {
+            let camera = &self.look.view().camera;
+            let axes = orrastra_scene::flipped(&camera.axes());
+            args.0.set("view_axes", orrastra_scene::Rotation::of(&axes).into());
+            args.0.set("looks_at", camera.target.into());
+            args.0.set("looks_wide", camera.half_at(camera.target).into());
+        }
         if command.inputs.iter().any(|i| *i.id == *"stands_along") {
             let axes = orrastra_scene::flipped(&self.look.view().camera.axes());
             args.0.set("view_axes", orrastra_scene::Rotation::of(&axes).into());
