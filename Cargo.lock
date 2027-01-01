@@ -481,6 +481,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2754,6 +2760,7 @@ dependencies = [
  "libc",
  "orrastra-color",
  "orrastra-core",
+ "orrastra-exchange",
  "orrastra-field",
  "orrastra-gpu",
  "orrastra-nodes",
@@ -2790,6 +2797,7 @@ dependencies = [
  "libc",
  "libm",
  "mimalloc",
+ "orrastra-exchange",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-jobs",
@@ -2812,6 +2820,16 @@ dependencies = [
  "half",
  "orrastra-gpu",
  "orrastra-slang",
+]
+
+[[package]]
+name = "orrastra-exchange"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "base64",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2908,6 +2926,7 @@ dependencies = [
  "i_triangle",
  "image",
  "libm",
+ "orrastra-exchange",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-jobs",
@@ -3089,6 +3108,7 @@ dependencies = [
  "anyhow",
  "orrastra-color",
  "orrastra-core",
+ "orrastra-exchange",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-gpu",
