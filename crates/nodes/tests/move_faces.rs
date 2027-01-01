@@ -398,3 +398,57 @@ fn a_bevel_beside_an_extruded_face_stays_round() {
         }
     }
 }
+
+/// Where a face tilts about its middle, one half of it is new and the other cut off, and a bevel over both was torn there.
+#[test]
+fn bevels_go_on_from_one_half_of_a_tilted_face_to_the_other() {
+    let bevels = |top: &str, tilt: f64, middle: f64| {
+        let (by, side) = top.split_once(' ').unwrap();
+        let (ways, steep) = (["+x", "-x", "+y", "-y"], libm::tan(tilt.to_radians()));
+        let edge = |(of, far): (&str, f64), i: usize| {
+            let far = [far, -far][i % 2];
+            let [x, y] = if i < 2 { [far, 0.0] } else { [0.0, far] };
+            let (z, way) = (0.5 - steep * x, ways[i]);
+            format!(
+                r#"{{"kind": "edge", "of": [{{"shape": "{by}", "face": "{side}"}}, {{"shape": "{of}", "face": "{way}"}}],
+                    "rest": [{x}, {y}, {}], "at": [{x}, {y}, {z}]}}"#,
+                z - middle
+            )
+        };
+        let all = [("cut", 0.2), ("block", 0.5)].map(|of| [0, 1, 2, 3].map(|i| edge(of, i)));
+        format!(r#"{{"edges": [{}], "size": 0.05}}"#, all.as_flattened().join(", "))
+    };
+    let top = face("block", "+z", [0.0, 0.4, 0.5]);
+    for tilt in [5.0, 15.0] {
+        let cut = |lift: f64| format!(r#"{{"center": [0, 0, 0.5], "size": [0.4, 0.4], "depth": 0.2, "lift": {lift}}}"#);
+        let lid = format!(
+            r#"{{"center": [0, 0, 0.5], "rotation": [0, {tilt}, 0], "size": [4, 4], "depth": 0, "lift": 0.5}}"#
+        );
+        let want = made(&[
+            (
+                "block",
+                "field_box",
+                r#"{"size": [1, 1, 1.5], "center": [0, 0, 0.25]}"#.into(),
+            ),
+            ("lid", "cut", lid),
+            ("cut", "cut", cut(0.3)),
+            ("bevel", "field_edge_bevel", bevels("lid -z", tilt, 0.25)),
+        ]);
+        let is = made(&[
+            ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
+            ("cut", "cut", cut(0.01)),
+            ("bevel", "field_edge_bevel", bevels("block +z", 0.0, 0.0)),
+            ("go", "move_faces", format!(r#"{{"tilt_y": {tilt}, "faces": [{top}]}}"#)),
+        ]);
+        let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+        for _ in 0..20_000 {
+            let p = [dice.roll(-0.51, 0.51), dice.roll(-0.51, 0.51), dice.roll(0.25, 0.65)];
+            let (a, b) = (is.value(p), want.value(p));
+            assert!(
+                (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                "{tilt}: {a}, not {b}, at {p:?}"
+            );
+        }
+    }
+}

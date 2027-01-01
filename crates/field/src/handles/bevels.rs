@@ -149,6 +149,8 @@ impl Shape {
 struct Piece {
     edge: usize,
     sides: [Side; 2],
+    /// Those its walls go on in, where other solids lie flush with the two.
+    more: Vec<Side>,
     walls: [Wall; 2],
     outside: bool,
     line: Vec<P3>,
@@ -261,6 +263,7 @@ impl Twin {
                 }
             }
         }
+        joined(&mut pieces, fine);
         Begun {
             many: edges.len(),
             pieces,
@@ -565,7 +568,7 @@ impl Twin {
         let mut level = find.near(at, 10.0 * find.fine);
         level.retain(|s| {
             let (v, g) = find.slope(s, at);
-            v.abs() <= 10.0 * find.fine && dot(unit(g), c).abs() > 1.0 - 1e-6 && !piece.sides.contains(s)
+            v.abs() <= 10.0 * find.fine && dot(unit(g), c).abs() > 1.0 - 1e-6 && !piece.has(s)
         });
         [0, 1].map(|i| {
             let way = piece.walls[i].look(at).1;
@@ -585,6 +588,21 @@ impl Twin {
                 bend(&self.real.shape, find, &piece.sides[i], own.unwrap_or(side))
             })
         })
+    }
+}
+
+/// What was filled in lies flush with what was there, but its faces have names of their own. Two picked edges that are one line there get one
+/// bevel: each alone would end in the open, in the middle of a wall.
+fn joined(pieces: &mut Vec<Piece>, fine: f64) {
+    let mut i = 0;
+    while i < pieces.len() {
+        match (i + 1..pieces.len()).find_map(|k| Some((k, pieces[i].with(&pieces[k], fine)?))) {
+            Some((k, one)) => {
+                pieces[i] = one;
+                pieces.remove(k);
+            }
+            None => i += 1,
+        }
     }
 }
 
@@ -712,6 +730,47 @@ impl Piece {
         let (at, next) = if which == 0 { (0, 1) } else { (n - 1, n - 2) };
         let at = self.line[at];
         (at, unit(sub(at, self.line[next])))
+    }
+
+    /// Whether a side is a part of its two walls.
+    fn has(&self, side: &Side) -> bool {
+        self.sides.contains(side) || self.more.contains(side)
+    }
+
+    /// The two in one, where they lie on one straight line, between the same planes.
+    fn with(&self, o: &Piece, fine: f64) -> Option<Piece> {
+        let is_straight = |p: &Piece| !p.closed && p.line.len() == 2 && p.walls.iter().all(Wall::is_flat);
+        if !is_straight(self) || !is_straight(o) || self.outside != o.outside || self.own != o.own {
+            return None;
+        }
+        let near = 100.0 * fine;
+        let [from, to] = [self.line[0], self.line[1]];
+        let (whole, along) = (long(sub(to, from)), unit(sub(to, from)));
+        // they may lie over each other for a part: what was filled in goes down into the rest
+        let on = [0, 1].map(|i| dot(sub(o.line[i], from), along));
+        let (low, high) = (on[0].min(on[1]), on[0].max(on[1]));
+        if low > whole + near || high < -near {
+            return None;
+        }
+        let same = |a: &Wall, b: &Wall| {
+            let is_on = |p: &P3| a.look(*p).0.abs() <= near;
+            o.line.iter().all(is_on) && dot(a.look(from).1, b.look(from).1) > 1.0 - 1e-9
+        };
+        let [a, b] = &self.walls;
+        let [c, d] = &o.walls;
+        if !(same(a, c) && same(b, d) || same(a, d) && same(b, c)) {
+            return None;
+        }
+        let mut one = self.clone();
+        for i in 0..2 {
+            if on[i] < 0.0 && on[i] == low {
+                one.line[0] = o.line[i];
+            } else if on[i] > whole && on[i] == high {
+                one.line[1] = o.line[i];
+            }
+        }
+        one.more.extend(o.sides.iter().chain(&o.more).cloned());
+        Some(one)
     }
 
     fn is_same(&self, o: &Piece, fine: f64) -> bool {
@@ -964,7 +1023,7 @@ impl Finder<'_> {
         let mut near: Vec<(Side, P3)> = self
             .near(at, 10.0 * self.fine)
             .into_iter()
-            .filter(|s| !piece.sides.contains(s) && self.value(s, at).abs() <= 10.0 * self.fine)
+            .filter(|s| !piece.has(s) && self.value(s, at).abs() <= 10.0 * self.fine)
             .map(|s| {
                 let g = unit(self.slope(&s, at).1);
                 (s, g)
@@ -1199,6 +1258,7 @@ impl Finder<'_> {
             all.push(Piece {
                 edge,
                 sides: two.map(Side::clone),
+                more: vec![],
                 walls: [turn(a, odd & 1 == 1), turn(b, odd & 2 == 2)],
                 outside,
                 line,
@@ -1417,7 +1477,7 @@ impl Finder<'_> {
             if want.held {
                 let reach = 0.5 * (to - from) + r * (1.0 + (1.0 + far * far).sqrt());
                 for s in self.near(middle, 1.01 * reach) {
-                    if straight && piece.sides.contains(&s) {
+                    if straight && piece.has(&s) {
                         continue;
                     }
                     let known = walls.iter().position(|(t, _)| *t == s);
@@ -1455,7 +1515,20 @@ impl Finder<'_> {
                 let far = along(ways);
                 let r = ball(far);
                 let mut least = r.min(tube);
+                // the edge goes on through it, as through the old top of what was filled up over it: nothing of it is there. Were it a
+                // wall, the edge would end there
+                let crossed = |one: &Across, find: &Finder| {
+                    let (v, n) = match one {
+                        Across::Wall(_, wall) => wall.look(p),
+                        Across::Any(s) => find.slope(s, p),
+                    };
+                    let way = unit(cross(ways[0], ways[1]));
+                    t > 0.0 && t < whole && v.abs() <= 2e-5 * piece.far && dot(way, n).abs() > 1e-6
+                };
                 for one in &across {
+                    if crossed(one, find) {
+                        continue;
+                    }
                     let (s, found) = match one {
                         Across::Wall(s, wall) => (s, room(piece, &|p| wall.look(p), p, ways, least)),
                         Across::Any(s) => {
@@ -1482,7 +1555,7 @@ impl Finder<'_> {
                 // where the ball touches a wall, that wall has to go on: past a foot nothing holds it
                 for one in &across {
                     let (Across::Wall(s, _) | Across::Any(s)) = one;
-                    if at_ends.contains(s) || piece.sides.contains(s) {
+                    if at_ends.contains(s) || piece.has(s) {
                         continue;
                     }
                     for i in 0..2 {
