@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the last strokes left, so that one more is played alone and undo plays none.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -74,9 +74,12 @@ impl Strokes {
 }
 
 /// So many states are kept, of all sculpts together: those of the last strokes, which share all tiles that a stroke left alone.
+/// The last one of each sculpt stays besides.
 const KEPT: usize = 48;
 
 struct Kept {
+    /// The node it is of.
+    node: Name,
     on: Arc<Shape>,
     gauge: Arc<Gauge>,
     strokes: Strokes,
@@ -91,27 +94,64 @@ fn all() -> std::sync::MutexGuard<'static, VecDeque<Kept>> {
     ALL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Says what these strokes left on this shape, for who laid the last of them by hand.
-pub fn keep(on: &Arc<Shape>, gauge: &Arc<Gauge>, strokes: &Strokes, clay: &Clay) {
+/// Lets go of the oldest states, but not of the last one of a sculpt that is still there.
+fn let_go(all: &mut VecDeque<Kept>, is_there: impl Fn(&Name) -> bool) {
+    let mut i = 0;
+    while all.len() > KEPT && i < all.len() {
+        let node = &all[i].node;
+        let last = !all.iter().skip(i + 1).any(|later| later.node == *node);
+        if last && is_there(node) {
+            i += 1;
+        } else {
+            all.remove(i);
+        }
+    }
+}
+
+/// Says what these strokes of a node left on this shape, for who laid the last of them by hand.
+pub fn keep(node: &Name, on: &Arc<Shape>, gauge: &Arc<Gauge>, strokes: &Strokes, clay: &Clay) {
     let mut all = all();
-    all.retain(|kept| !(Arc::ptr_eq(&kept.on, on) && kept.strokes == *strokes));
+    all.retain(|kept| !(kept.node == *node && Arc::ptr_eq(&kept.on, on) && kept.strokes == *strokes));
     all.push_back(Kept {
+        node: node.clone(),
         on: on.clone(),
         gauge: gauge.clone(),
         strokes: strokes.clone(),
         clay: clay.clone(),
         saved: None,
     });
-    while all.len() > KEPT {
-        all.pop_front();
-    }
+    let_go(&mut all, |_| true);
 }
 
-/// The tiles for the scene's file, when these strokes were laid lately.
-pub fn finished(strokes: &Strokes) -> Option<Value> {
+/// The tiles for the scene's file, for each of these nodes with their strokes and the tiles they have from a file. None for those
+/// whose strokes will be played when it is opened: they were not worked out.
+pub fn finished(nodes: &[(&Name, Strokes, &Value)]) -> Vec<Option<Value>> {
+    let each = nodes.iter().map(|(node, strokes, tiles)| {
+        one_finished(node, strokes).or_else(|| {
+            let fits = !strokes.is_empty() && saved::are_of(tiles, strokes).is_some();
+            fits.then(|| (*tiles).clone())
+        })
+    });
+    let each = each.collect();
+    let there: HashSet<&Name> = nodes.iter().map(|(node, ..)| *node).collect();
+    let_go(&mut all(), |node| there.contains(node));
+    each
+}
+
+fn one_finished(node: &Name, strokes: &Strokes) -> Option<Value> {
+    if strokes.is_empty() {
+        return None;
+    }
     let (on, gauge, clay) = {
         let all = all();
-        let kept = all.iter().rev().find(|kept| kept.strokes == *strokes)?;
+        let fits = || all.iter().rev().filter(|kept| kept.strokes == *strokes);
+        // Nodes with the same strokes on the same shape are worked out once, as one of them. When there are several shapes, this
+        // one's isn't known.
+        let only = || {
+            let kept = fits().next()?;
+            fits().all(|other| Arc::ptr_eq(&other.on, &kept.on)).then_some(kept)
+        };
+        let kept = fits().find(|kept| kept.node == *node).or_else(only)?;
         if kept.saved.is_some() {
             return kept.saved.clone();
         }
@@ -119,16 +159,22 @@ pub fn finished(strokes: &Strokes) -> Option<Value> {
     };
     let saved = saved::write(&on, &gauge, strokes, &clay).ok()?;
     let mut all = all();
-    let kept = all
+    let same = all
         .iter_mut()
-        .find(|kept| Arc::ptr_eq(&kept.on, &on) && kept.strokes == *strokes);
-    kept.into_iter().for_each(|kept| kept.saved = Some(saved.clone()));
+        .filter(|kept| Arc::ptr_eq(&kept.on, &on) && kept.strokes == *strokes);
+    same.for_each(|kept| kept.saved = Some(saved.clone()));
     Some(saved)
 }
 
-/// What these strokes leave on a shape. Plays only those that were not played on it lately, and are not in the tiles that came
+/// What these strokes of a node leave on a shape. Plays only those that were not played on it lately, and are not in the tiles that came
 /// with the file.
-pub fn clay(job: &Arc<Job>, on: &Arc<Shape>, strokes: &Strokes, tiles: &Value) -> Result<(Arc<Gauge>, Clay)> {
+pub fn clay(
+    job: &Arc<Job>,
+    node: &Name,
+    on: &Arc<Shape>,
+    strokes: &Strokes,
+    tiles: &Value,
+) -> Result<(Arc<Gauge>, Clay)> {
     let best = {
         let all = all();
         let here = all.iter().filter(|kept| Arc::ptr_eq(&kept.on, on));
@@ -141,7 +187,7 @@ pub fn clay(job: &Arc<Job>, on: &Arc<Shape>, strokes: &Strokes, tiles: &Value) -
         None => {
             let gauge = Arc::new(Gauge::new(on));
             if let Some((clay, many)) = saved::read(job, tiles, on, &gauge, strokes)? {
-                keep(on, &gauge, &strokes.first(many), &clay);
+                keep(node, on, &gauge, &strokes.first(many), &clay);
                 (gauge, clay, many)
             } else {
                 let mut clay = Clay::default();
@@ -166,11 +212,11 @@ pub fn clay(job: &Arc<Job>, on: &Arc<Shape>, strokes: &Strokes, tiles: &Value) -
         job.is_at((i + 1 - played) as f32 / (many - played) as f32)?;
         // a long sculpt that is stopped goes on from here
         if (i + 1) % 32 == 0 && i + 1 < many {
-            keep(on, &gauge, &strokes.first(i + 1), &clay);
+            keep(node, on, &gauge, &strokes.first(i + 1), &clay);
         }
     }
     if played < many || many == 0 {
-        keep(on, &gauge, strokes, &clay);
+        keep(node, on, &gauge, strokes, &clay);
     }
     Ok((gauge, clay))
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One stroke while it is laid: which tiles its dabs reach, and what they do to the distances there.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use orrastra_scene::way;
 use orrastra_strokes::{Dab, Stroke, has_size};
 
 use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border};
-use crate::clay::{Clay, Ground, P3, Slot, touching};
+use crate::clay::{Clay, Ground, P3, PAGE, Page, Slot, touching};
 use crate::rules::{Does, Plane, Press, Rule};
 use crate::settle;
 
@@ -30,6 +30,8 @@ pub struct Sculpting {
     parted: HashSet<Slot>,
     /// How far the middle of a tile that isn't there is from the shape below.
     seen: HashMap<Slot, f64>,
+    /// The pages its dabs were in.
+    reached: BTreeSet<Page>,
     /// The first and the last dab of each copy so far, and the plane of the first.
     copies: HashMap<usize, (Dab, Dab, Option<Plane>)>,
 }
@@ -58,6 +60,7 @@ impl Sculpting {
             rule: Rule::of(stroke)?,
             parted: HashSet::new(),
             seen: HashMap::new(),
+            reached: BTreeSet::new(),
             copies: HashMap::new(),
         })
     }
@@ -97,7 +100,22 @@ impl Sculpting {
 
     /// What is there now.
     pub fn clay(&self) -> Result<Clay> {
-        settle::settle(&self.job, &self.now)
+        let mut clay = settle::settle(&self.job, &self.now)?;
+        clay.reach(&self.reached);
+        Ok(clay)
+    }
+
+    /// The tiles that a dab may reach, in its own size.
+    fn slots_of(&mut self, press: &Press) -> [[i64; 3]; 2] {
+        let fine = self.rule.fine;
+        let [first, last] = press.reach.map(|p| Slot::of(p, fine).at);
+        let [low, high] = [first, last].map(|at| at.map(|x| x.div_euclid(PAGE)));
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                self.reached.extend((low[2]..=high[2]).map(|z| (fine, [x, y, z])));
+            }
+        }
+        [first, last]
     }
 
     /// The copies of one dab, laid together: where they lie over each other, as at a mirror, the place gets the most of them and
@@ -110,8 +128,7 @@ impl Sculpting {
         }
         let mut slots = vec![];
         for press in &all {
-            let first = Slot::of(press.reach[0], self.rule.fine).at;
-            let last = Slot::of(press.reach[1], self.rule.fine).at;
+            let [first, last] = self.slots_of(press);
             for x in first[0]..=last[0] {
                 for y in first[1]..=last[1] {
                     for z in first[2]..=last[2] {
@@ -436,10 +453,10 @@ impl Sculpting {
             pulls.push(press);
         }
         self.now = Now::new(&self.began, &Arc::default());
+        self.reached.clear();
         let mut slots = vec![];
         for press in &pulls {
-            let first = Slot::of(press.reach[0], self.rule.fine).at;
-            let last = Slot::of(press.reach[1], self.rule.fine).at;
+            let [first, last] = self.slots_of(press);
             for x in first[0]..=last[0] {
                 self.job.check()?;
                 for y in first[1]..=last[1] {

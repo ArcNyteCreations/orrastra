@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What strokes left on a shape, and what the shape is with it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use orrastra_field::{Change, Gauge, Probe, Tile, Tiles, Within};
@@ -81,11 +81,19 @@ pub(crate) fn ways() -> impl Iterator<Item = I3> {
     all.filter(|way| *way != [0; 3])
 }
 
+/// Tiles along a side of a page, which is what stands in a file as one.
+pub(crate) const PAGE: i64 = 8;
+
+/// How fine its tiles are, and where it lies, counted in pages.
+pub(crate) type Page = (i32, I3);
+
 /// What all strokes left. A copy costs nothing, and shares what stays the same.
 #[derive(Clone, Default, PartialEq)]
 pub struct Clay {
     /// By how fine they are, the coarsest first. No place has tiles of two kinds.
     levels: BTreeMap<i32, Arc<Tiles>>,
+    /// Where brushes were, also where they met nothing.
+    reached: Arc<BTreeSet<Page>>,
 }
 
 impl Clay {
@@ -133,6 +141,17 @@ impl Clay {
             let fine = *fine;
             tiles.iter().map(move |(at, tile)| (Slot { fine, at }, tile))
         })
+    }
+
+    pub(crate) fn reached(&self) -> &BTreeSet<Page> {
+        &self.reached
+    }
+
+    /// Brushes were in these pages too.
+    pub(crate) fn reach(&mut self, pages: &BTreeSet<Page>) {
+        if !pages.is_subset(&self.reached) {
+            Arc::make_mut(&mut self.reached).extend(pages);
+        }
     }
 
     pub(crate) fn kinds(&self) -> impl DoubleEndedIterator<Item = i32> {

@@ -5,7 +5,7 @@ mod works;
 
 use orrastra_field::Gauge;
 use orrastra_nodes::{Data, Results, with_tiles};
-use orrastra_scene::{Map, Scene, Value};
+use orrastra_scene::{Map, Name, Scene, Value};
 use orrastra_strokes::{Point, Stroke};
 use works::{Works, node, want, wire};
 
@@ -21,6 +21,10 @@ fn high<const N: usize>(results: &Results, node: &str, places: [[f64; 2]; N]) ->
 
 /// One along X on top of a box of 1 m, as a file has it.
 fn stroke(name: &str, y: f64) -> Value {
+    stroke_to(name, y, 10)
+}
+
+fn stroke_to(name: &str, y: f64, last: i32) -> Value {
     let brush = orrastra_sculpt::brushes()
         .iter()
         .find(|b| b.get("name").text() == Some(name));
@@ -35,7 +39,7 @@ fn stroke(name: &str, y: f64) -> Value {
         turn: 0.0,
         time: 0.0,
     };
-    stroke.points = (-10..=10).map(point).collect();
+    stroke.points = (-10..=last).map(point).collect();
     Value::Map(stroke.write()).write_short().as_str().into()
 }
 
@@ -109,7 +113,10 @@ fn a_saved_sculpt_opens_as_it_was_and_plays_nothing() {
     assert_eq!(look(&opened(&|_| {})).0, was, "to the last digit");
 
     // without its pages it is flat, which shows that no stroke is played
-    let empty = |tiles: &mut Map| tiles.set("pages", Value::Map(Map::default()));
+    let empty = |tiles: &mut Map| {
+        tiles.set("pages", Value::Map(Map::default()));
+        tiles.set("many", 0.into());
+    };
     assert!(look(&opened(&empty)).0.iter().all(|high| (high - 0.5).abs() < 1e-9));
     // but a damaged page is made again from the strokes
     let damaged = |tiles: &mut Map| {
@@ -118,6 +125,27 @@ fn a_saved_sculpt_opens_as_it_was_and_plays_nothing() {
         tiles.set("pages", Value::Map(pages.collect::<Map>()));
     };
     assert_eq!(look(&opened(&damaged)).0, was);
+    // also when it is one letter, or the whole page
+    for at in [20, 101, 1300] {
+        let letter = |tiles: &mut Map| {
+            let one = |(name, text): (&Name, &Value)| {
+                let mut text = text.text().unwrap().to_owned();
+                let at = at % text.len();
+                let other = if text.as_bytes()[at] == b'A' { "B" } else { "A" };
+                text.replace_range(at..at + 1, other);
+                (name.clone(), text.as_str().into())
+            };
+            let pages = tiles.map("pages").unwrap().iter().map(one).collect::<Map>();
+            tiles.set("pages", Value::Map(pages));
+        };
+        assert_eq!(look(&opened(&letter)).0, was);
+    }
+    let missing = |tiles: &mut Map| {
+        let pages = tiles.map("pages").unwrap().iter().skip(1);
+        let pages = pages.map(|(name, text)| (name.clone(), text.clone())).collect::<Map>();
+        tiles.set("pages", Value::Map(pages));
+    };
+    assert_eq!(look(&opened(&missing)).0, was);
     // another build may write the shape below down otherwise: then it is asked, and is the same
     let from_another = |tiles: &mut Map| tiles.set("shape", "of another build".into());
     let both = |tiles: &mut Map| (empty(tiles), from_another(tiles)).0;
@@ -128,6 +156,56 @@ fn a_saved_sculpt_opens_as_it_was_and_plays_nothing() {
     node(&mut scene, "box", "field_box", [("size", [1.0, 1.0, 1.02].into())]);
     let now = look(&scene).0;
     assert!((now[4] - 0.51).abs() < 1e-9 && now[0] > 0.512, "{now:?}");
+}
+
+/// A stroke that goes on past a box meets nothing there. When a second box is joined, it does.
+#[test]
+fn a_saved_sculpt_goes_by_the_shape_it_lies_on() {
+    let places = [[0.0, 0.0], [1.3, 0.0], [1.6, 0.0]];
+    let along = Value::Map(
+        [("one".into(), stroke_to("Draw", 0.0, 90))]
+            .into_iter()
+            .collect::<Map>(),
+    );
+    let mut scene = Scene::new();
+    node(&mut scene, "box", "field_box", []);
+    node(&mut scene, "second", "field_box", [("center", [1.5, 0.0, 0.0].into())]);
+    node(&mut scene, "both", "field_boolean", []);
+    wire(&mut scene, "box.field", "both.a");
+    wire(&mut scene, "second.field", "both.b");
+    for (id, on) in [("more", "both"), ("less", "box")] {
+        node(&mut scene, id, "sculpt_layer", [("strokes", along.clone())]);
+        wire(&mut scene, &format!("{on}.field"), &format!("{id}.field"));
+    }
+    let look = |scene: &Scene| {
+        let works = Works::new(4, 1 << 30, &[]);
+        let more = high(&works.work(scene, ["more"]), "more", places);
+        let less = high(&works.work(scene, ["less"]), "less", [places[0]]);
+        (more, less, works)
+    };
+    let (more, less, works) = look(&scene);
+    assert!(more.iter().all(|high| *high > 0.51), "{more:?}");
+    // two with the same strokes on other shapes
+    let saved = Scene::read(&with_tiles(&scene).write()).unwrap();
+    drop(works);
+    let (is_more, is_less, works) = look(&saved);
+    assert_eq!((is_more, is_less), (more, less));
+    drop(works);
+    // the one on the first box gets the second too
+    let mut joined = saved.clone();
+    let tiles = |scene: &Scene, id: &str| scene.nodes().get(id).unwrap().setting("tiles").unwrap().clone();
+    let mut node = orrastra_scene::Node::clone(joined.nodes().get("more").unwrap());
+    assert!(tiles(&saved, "less") != tiles(&saved, "more"));
+    node.set("tiles", tiles(&saved, "less"));
+    joined.set_node("more", node);
+    assert_eq!(look(&joined).0, more);
+    // and without strokes nothing is left of them in the file
+    let mut none = saved;
+    let mut node = orrastra_scene::Node::clone(none.nodes().get("more").unwrap());
+    node.set("strokes", Value::Map(Map::default()));
+    none.set_node("more", node);
+    let none = with_tiles(&none);
+    assert!(tiles(&none, "more").map().unwrap().iter().next().is_none());
 }
 
 /// A dab of the old app lifts the surface by 0.04 of its radius, times strength and falloff.
