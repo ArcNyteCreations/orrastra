@@ -267,6 +267,55 @@ fn grab_leaves_the_other_lip_alone() {
     );
 }
 
+/// A sheet thinner than the cells of the brush goes as one, and a stroke that says nothing of what is connected is from before there was
+/// such a thing: it takes all along.
+#[test]
+fn grab_takes_thin_parts_whole_and_old_strokes_as_they_were() {
+    let bend = Bend { size: 0.0, flat: false };
+    let sheet = shape(ShapeKind::Pulled(Pulled {
+        at: [0.0; 3],
+        degrees: [0.0, 45.0, 0.0],
+        off: [0.0; 3],
+        outline: Contour::Box,
+        half: [0.5, 0.5],
+        tall: 0.005,
+        corner: bend,
+        low: bend,
+        high: bend,
+        turn: 0.0,
+        ends: Ends::Edged,
+        wall: 0.0,
+        names: vec![],
+        points: vec![],
+    }));
+    let places = || (0..=10).map(|i| [[0.0, 0.0, 0.0035 + 0.005 * f64::from(i)], [0.0, 0.0, 1.0]]);
+    let [all, one] = [false, true].map(|connected| {
+        let settings = [no_pen(), ("connected", connected.into())];
+        with(&sheet, &laid(&sheet, vec![stroke("Grab", 0.1, &settings, places())]))
+    });
+    for i in -10..=10 {
+        let (x, y) = (0.01 * f64::from(i), 0.004 * f64::from(i));
+        same(high(&all, x, y), high(&one, x, y), 1e-6);
+    }
+
+    let lips = shape(ShapeKind::Joined {
+        a: block([0.5, 0.5], 1.0, 0.0),
+        b: vec![block([0.005, 0.6], 3.0, 0.0)],
+        how: Operation::Subtract,
+        seam: Seam::SHARP,
+    });
+    let places = (0..=10).map(|i| [[0.03, 0.0, 1.0 + 0.005 * f64::from(i)], [0.0, 0.0, 1.0]]);
+    let mut old = stroke("Grab", 0.1, &[no_pen()], places).write();
+    let Some(Value::Map(brush)) = old.get("brush").cloned() else {
+        panic!("a stroke has its brush")
+    };
+    let brush = brush.iter().filter(|(name, _)| ***name != *"connected");
+    let brush = brush.map(|(name, value)| (name.clone(), value.clone())).collect();
+    old.set("brush", Value::Map(brush));
+    let old = with(&lips, &laid(&lips, vec![Stroke::read(&old).unwrap()]));
+    assert!(high(&old, -0.01, 0.0) > 1.02);
+}
+
 /// Going on after each few points, as a hand does, gives the bits that playing it whole gives.
 #[test]
 fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {

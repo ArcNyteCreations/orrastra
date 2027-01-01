@@ -546,7 +546,8 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
-            let all = all.filter(|s| s.is_shown() && node.reads(&s.id)).collect();
+            let all = all.filter(|s| s.is_shown() && node.reads(&s.id) && !is_in_layers(node, &s.id));
+            let all = all.collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
             // what a camera is asked for most
@@ -2328,6 +2329,13 @@ fn range(s: &Setting) -> Option<&Range> {
         Kind::Number(r) | Kind::Numbers(r) | Kind::Color(r) => Some(r),
         _ => None,
     }
+}
+
+/// The name of a layer and whether it is on are said in its row of the list: these settings are the old app's. One that is off by its
+/// setting shows that, as nothing else does.
+fn is_in_layers(node: &Node, setting: &str) -> bool {
+    node.kind.starts_with("paint_")
+        && (setting == "name" || setting == "enabled" && node.setting(setting) != Some(&false.into()))
 }
 
 /// How a unit of a setting is shown in a scene with these units.

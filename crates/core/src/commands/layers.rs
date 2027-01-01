@@ -404,6 +404,34 @@ fn say_lost(edit: &mut Edit, before: &Scene, all: &[Name], at: &Name) {
             return edit.say_done(format!("{title} was shared and is gone from {one}{more}"));
         }
     }
+    say_changed(edit, before, all, at);
+}
+
+/// Says it when the paint of an object that isn't picked is another one now, as it has one of these layers too.
+fn say_changed(edit: &mut Edit, before: &Scene, all: &[Name], at: &Name) {
+    let now = edit.state.scene.clone();
+    let here = owners(before, at);
+    let picked = edit.state.picked.clone();
+    let any = here.iter().any(|o| picked.contains(o));
+    let is_meant = |o: &Name| if any { picked.contains(o) } else { here.contains(o) };
+    let had: HashSet<Name> = all.iter().chain([at]).flat_map(|id| owners(before, id)).collect();
+    let mut seen = HashMap::new(); // many can wear the same
+    let mut is_other = |o: &Name| {
+        let paint = |scene: &Scene| scene.objects().get(o)?.paint().cloned();
+        let both = (paint(before), paint(&now));
+        *seen.entry(both).or_insert_with_key(|(old, new)| {
+            let all = |scene: &Scene, top: &Option<Name>| top.as_ref().map(|t| scene.steps(t, usize::MAX));
+            all(before, old) != all(&now, new)
+        })
+    };
+    let mut others: Vec<Name> = had.into_iter().filter(|o| now.objects().get(o).is_some()).collect();
+    others.retain(|o| !is_meant(o) && is_other(o));
+    others.sort();
+    let Some(one) = others.first() else { return };
+    let shared = all.iter().find(|id| owners(before, id).contains(one)).unwrap_or(at);
+    let (title, more) = (now.title(shared), more_than(others.len() - 1));
+    let one = edit.label(one);
+    edit.say_done(format!("{title} is shared, so this changes {one}{more} too"));
 }
 
 /// Behind the name of one, when there are others.

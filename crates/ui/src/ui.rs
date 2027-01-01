@@ -227,7 +227,7 @@ struct Around {
     typing: bool,
 }
 
-const LAYERS: usize = 3; // the window, what is open over it, the tooltip
+const LAYERS: usize = 4; // the window, what is open over it, a list opened from that, the tooltip
 
 pub struct Ui {
     pub text: Text,
@@ -294,6 +294,8 @@ pub struct Ui {
     sheets: Vec<(usize, Draw)>,
     pub(crate) editors: HashMap<Id, Editing>,
     pub(crate) popup: Option<Popup>,
+    /// What the list that is open was opened from. It stays, and is used again when the list is gone.
+    under: Option<Popup>,
     pub(crate) scrolls: HashMap<Id, f32>,
     /// The parts that scroll around what is described now, the innermost last.
     pub(crate) scrollers: Vec<(Id, Rect)>,
@@ -365,6 +367,7 @@ impl Ui {
             sheets: vec![],
             editors: HashMap::new(),
             popup: None,
+            under: None,
             scrolls: HashMap::new(),
             scrollers: vec![],
             hover_since: None,
@@ -618,8 +621,12 @@ impl Ui {
     pub fn over(&self, r: Rect) -> bool {
         let Some(mouse) = self.input.mouse else { return false };
         let seen = self.clip.last().is_some_and(|c| c.has(mouse));
-        let covered = self.popup.is_some() && self.layer == 0;
-        seen && r.has(mouse) && !covered
+        seen && r.has(mouse) && !self.is_covered()
+    }
+
+    /// Whether something is open over what is drawn now.
+    fn is_covered(&self) -> bool {
+        self.layer < usize::from(self.popup.is_some()) + usize::from(self.under.is_some())
     }
 
     /// Follows the mouse on one thing.
@@ -653,7 +660,7 @@ impl Ui {
     pub fn press(&mut self, id: Id, r: Rect) -> Touch {
         let mut touch = self.touch(id, r);
         self.stop(id, r);
-        if touch.focus && (self.key("Return") || self.key("Space")) {
+        if touch.focus && !self.is_covered() && (self.key("Return") || self.key("Space")) {
             touch.clicked = true;
         }
         self.ring(id, r);
@@ -741,7 +748,7 @@ impl Ui {
 
     /// Tab stops here.
     pub fn stop(&mut self, id: Id, r: Rect) {
-        if self.popup.is_none() || self.layer > 0 {
+        if !self.is_covered() {
             let scroll = self.scrollers.last().copied();
             self.stops.push(Stop { id, r, scroll });
         }
@@ -813,7 +820,13 @@ impl Ui {
     /// Does `inside`, which draws `r`, and gives what it drew, to be drawn again by [`Ui::draw_kept`]. None while something goes on
     /// there: then it has to be asked anew for each picture. What lies wholly under one of `covers` is left out.
     pub fn kept(&mut self, r: Rect, covers: &[Rect], inside: impl FnOnce(&mut Ui)) -> Option<Kept> {
-        let many = |ui: &Ui| ([0, 1, 2].map(|i| ui.layers[i].len()), ui.sheets.len(), ui.stops.len());
+        let many = |ui: &Ui| {
+            (
+                std::array::from_fn::<_, LAYERS, _>(|i| ui.layers[i].len()),
+                ui.sheets.len(),
+                ui.stops.len(),
+            )
+        };
         let (rests, before, again) = (self.rests(r), many(self), self.asks.again);
         inside(self);
         if !covers.is_empty() {
@@ -1054,7 +1067,8 @@ impl Ui {
     /// Opens something over the window, for `by`. Whoever has this id shows it with [`Ui::above`] from now on.
     pub fn open(&mut self, id: Id, by: Rect) {
         let by = self.in_window(by);
-        let back = self.popup.take().map_or(self.focus, |p| p.back);
+        let before = self.under.take().or(self.popup.take());
+        let back = before.map_or(self.focus, |p| p.back);
         self.popup = Some(Popup {
             id,
             by,
@@ -1070,6 +1084,13 @@ impl Ui {
             by_key: true,
         });
         self.asks.again = Some(0.0);
+    }
+
+    /// The same for a list that belongs to a part of the window, or of what is open over it. That one stays.
+    pub(crate) fn open_list(&mut self, id: Id, by: Rect) {
+        let under = self.popup.take_if(|_| self.layer == 1);
+        self.open(id, by);
+        self.under = under;
     }
 
     /// What was typed to find a line in the list that is open.
@@ -1088,7 +1109,7 @@ impl Ui {
     }
 
     pub fn is_open(&self, id: Id) -> bool {
-        self.popup.as_ref().is_some_and(|p| p.id == id)
+        self.popup.iter().chain(&self.under).any(|p| p.id == id)
     }
 
     /// The line of the open menu that the mouse or the keys are on.
@@ -1112,6 +1133,7 @@ impl Ui {
         {
             self.focus = popup.back;
         }
+        self.popup = self.under.take();
         self.asks.again = Some(0.0);
     }
 
@@ -1123,10 +1145,16 @@ impl Ui {
         }
     }
 
-    /// Everything `inside` draws lies over the rest, on this part of the window.
+    /// Everything `inside` draws lies over the rest, on this part of the window. Inside another one: over that too.
     pub fn above<R>(&mut self, r: Rect, inside: impl FnOnce(&mut Ui) -> R) -> R {
-        let layer = std::mem::replace(&mut self.layer, 1);
-        if let Some(popup) = &mut self.popup {
+        let layer = self.layer;
+        self.layer = if layer == 0 { 1 } else { 2 };
+        // a list that was opened from it has a part of its own
+        let open = match self.layer {
+            1 if self.under.is_some() => &mut self.under,
+            _ => &mut self.popup,
+        };
+        if let Some(popup) = open {
             popup.area = r;
         }
         self.clip.push(rect(0.0, 0.0, self.input.size[0], self.input.size[1]));

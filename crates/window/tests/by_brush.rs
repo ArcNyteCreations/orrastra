@@ -239,6 +239,17 @@ fn a_click_draws_a_straight_stroke_from_the_last_one() {
     let raised = far(&mut s, &[places[1], halfway[0], places[2], halfway[1]]);
     assert!(raised[..3].iter().all(|d| *d < -5e-3), "not along the line: {raised:?}");
     assert!(raised[3].abs() < 1e-3, "{raised:?}");
+
+    // the line is undone, and the next one starts where it did
+    s.window.desk().run("undo", []);
+    rest(&mut s, &[2]);
+    let beside = at(&mut s, [-0.3, 0.3, 1.0]);
+    s.hold("Ctrl+Shift");
+    s.click(beside);
+    s.hold("");
+    rest(&mut s, &[3]);
+    let raised = far(&mut s, &[halfway[1], halfway[0]]);
+    assert!(raised[0] < -5e-3 && raised[1].abs() < 1e-3, "{raised:?}");
 }
 
 #[test]

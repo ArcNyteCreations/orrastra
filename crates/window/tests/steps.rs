@@ -193,7 +193,21 @@ fn layers_are_stacked_by_hand() {
     let rust = id(&s, "Rust");
     s.until(|n| *n.nodes == [rust.clone()]);
     s.click_on("Add a Mask");
+    // the list of a form opens over it, and Escape closes the list alone
+    s.click_on("Mask");
+    assert!(s.find("dust").is_some(), "the list is open");
     Camera::new(&s).save(&mut s, "layers-form");
+    s.key("Escape");
+    assert!(s.find("dust").is_none() && s.find("Mask").is_some());
+    for keys in [true, false] {
+        s.click_on("Mask");
+        match keys {
+            true => ["Down", "Down", "Return"].into_iter().for_each(|k| s.key(k)),
+            false => s.click_on("edge wear"),
+        }
+        let (mask, _) = s.find("Mask").expect("the form is still there");
+        assert_eq!(mask.value(), Some(if keys { "dust" } else { "edge wear" }));
+    }
     s.key("Return");
     s.until(|n| n.scene.nodes().len() == 6);
     assert_eq!(names(&s), ["Top", "Wear", "Rust", "Edge Wear", "Ground"]);

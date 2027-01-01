@@ -919,7 +919,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - A job lays dabs for some 25 ms, then hands the scene the stroke so far with the command `sculpt_stroke`, as a drag: one step of undo, and after a crash the scene has the part that was there. The next job goes on.
 - What a stroke left is given to `sculpt::keep` *before* the command, so the node finds it and plays nothing. Of a stroke that grows only the last three states stay.
 - A stroke goes over the surface as it was when it began, or Draw would climb its own hill. A brush that takes things along (`pulls`) follows the hand beside the screen instead, from where it took hold.
-- *Take the Sculpt Off* makes an object of the sculpted shape without the one below, by two ordinary steps, so both can still be changed. The one below is made a hundredth of the brush larger for it, or a skin without thickness would be left.
+- *Take the Sculpt Off* makes an object of the sculpted shape without the one below, by two ordinary steps, so both can still be changed. The one below is made larger for it, by a hundredth of the smallest brush, or a skin without thickness would be left.
 - *Ctrl+Shift* and a click draw a straight stroke from where the last one ended; *Shift* alone smooths. Where it ended is kept in the object's space, and forgotten with the tool or another object.
 - How the brushes are set is kept with the preferences (`Sculpts::keep`), not in the scene, so undo never changes it.
 - Strokes go into the object's last step while that is a *Sculpt*. An object that was scaled unevenly since then gets a new one.

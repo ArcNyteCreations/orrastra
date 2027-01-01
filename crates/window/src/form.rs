@@ -305,7 +305,7 @@ impl Inside {
                 over = Some(false);
             }
             // the button that stands out
-            if over.is_none() && !ui.is_typing() && ui.key("Return") {
+            if over.is_none() && !ui.is_typing() && !ui.menu_open() && ui.key("Return") {
                 over = Some(true);
             }
         });

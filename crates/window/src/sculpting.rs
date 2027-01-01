@@ -49,8 +49,8 @@ pub(crate) struct Sculpt {
     /// A press that isn't a stroke yet: nobody knows what it is on, or the last stroke isn't done.
     press: Option<Press>,
     stroke: Option<Arc<Drawn>>,
-    /// Where the last stroke ended, in the space of its object: a straight one goes on from there.
-    end: Option<(Name, V3)>,
+    /// Where the last strokes ended: a straight one goes on from there.
+    ends: Vec<End>,
     /// The size or the strength follows the mouse.
     turns: Option<Turns>,
     /// The brushes as they were kept last.
@@ -108,6 +108,17 @@ struct Press {
     /// A straight one, done with the click.
     line: bool,
 }
+
+/// Where a stroke ended, in the space of its object, and where it is kept.
+struct End {
+    object: Name,
+    node: Name,
+    id: Name,
+    at: V3,
+}
+
+/// So many are known: more than that is never undone to draw a line again.
+const ENDS: usize = 64;
 
 /// A stroke that is being drawn.
 struct Drawn {
@@ -451,7 +462,7 @@ impl Inside {
         self.stroke_goes_on(ui, view);
         self.keep_brushes(ui);
         if !self.sculpts() {
-            self.sculpt.end = None;
+            self.sculpt.ends.clear();
             return self.sculpt.stroke.is_some();
         }
         if self.turns_brush(ui, view) {
@@ -494,7 +505,7 @@ impl Inside {
         let known = self.sculpt.under.as_ref().filter(|(of, _)| of.same(&asked));
         if touch.pressed && ui.held(Button::Left) && self.sculpt.press.is_none() {
             let (at, time) = (mouse, ui.input.time);
-            let line = lines && (self.sculpt.end.is_some() || self.sculpt.stroke.is_some());
+            let line = lines && (self.last_end().is_some() || self.sculpt.stroke.is_some());
             self.sculpt.press = Some(Press {
                 answer: known.is_none().then(|| self.finds(&asked)),
                 under: known.map(|(_, under)| under.clone()),
@@ -519,10 +530,21 @@ impl Inside {
         true
     }
 
+    /// Where the last stroke ended that wasn't undone.
+    fn last_end(&self) -> Option<&End> {
+        let behind = self.desk.behind(); // the last one may not be in the scene yet
+        let is_there = |end: &&End| {
+            let node = self.now.scene.nodes().get(&end.node);
+            let strokes = node.and_then(|n| n.setting("strokes")?.map());
+            behind || strokes.is_some_and(|all| all.get(&end.id).is_some())
+        };
+        self.sculpt.ends.iter().rev().find(is_there)
+    }
+
     /// A straight stroke, with Ctrl and Shift: from where the last stroke ended to the mouse, in the view. Nearly level, upright or halfway between is
     /// quite so.
     fn line_to(&self, sight: &Sight, mouse: [f32; 2], parts: &Parts) -> Option<[[f32; 2]; 2]> {
-        let (object, end) = self.sculpt.end.as_ref()?;
+        let End { object, at, .. } = self.last_end()?;
         if self.now.active.as_ref() != Some(object) {
             return None;
         }
@@ -530,7 +552,7 @@ impl Inside {
         if pulls(&brush) || !brush.has("method", "space") {
             return None;
         }
-        let end = part_of(parts, object)?.place.point(*end);
+        let end = part_of(parts, object)?.place.point(*at);
         let from = on_screen(&sight.camera, sight.view, end)?;
         let to: [f32; 2] = std::array::from_fn(|k| mouse[k] - from[k]);
         let eighth = std::f32::consts::FRAC_PI_4;
@@ -735,7 +757,10 @@ impl Inside {
             let end = lock(&stroke.laid)
                 .as_ref()
                 .and_then(|l| Some(l.stroke.points.last()?.at));
-            self.sculpt.end = end.map(|at| (stroke.object.clone(), at));
+            let (object, node, id) = (stroke.object.clone(), stroke.node.clone(), stroke.id.clone());
+            self.sculpt.ends.extend(end.map(|at| End { object, node, id, at }));
+            let many = self.sculpt.ends.len().saturating_sub(ENDS);
+            self.sculpt.ends.drain(..many);
             self.sculpt.stroke = None;
         } else if stroke.more.swap(false, Ordering::AcqRel) {
             self.stroke_job();

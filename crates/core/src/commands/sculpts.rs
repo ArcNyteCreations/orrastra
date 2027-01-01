@@ -143,7 +143,7 @@ pub fn sculpted_by(scene: &Scene, object: &str, world: &Turn) -> Option<Name> {
     fits.then(|| id.clone())
 }
 
-/// What is left between two skins that lie on each other is no part: less than this part of the first brush's radius.
+/// What is left between two skins that lie on each other is no part: less than this part of the smallest brush's radius.
 const SKIN: f64 = 0.01;
 
 fn take_off(edit: &mut Edit, args: &Args) -> Result<()> {
@@ -159,8 +159,13 @@ fn take_off(edit: &mut Edit, args: &Args) -> Result<()> {
         .and_then(Value::map)
         .into_iter()
         .flat_map(Map::iter);
-    let first = strokes.filter_map(|(_, text)| read(text.text()?).ok()).next();
-    let first = first.ok_or_else(|| anyhow!("No brush has worked on {label} yet"))?;
+    let radius = |stroke: Stroke| {
+        let long = lengths(&stroke.world).into_iter().fold(0.0, f64::max);
+        Some(stroke.points.first()?.radius / long)
+    };
+    let radii = strokes.filter_map(|(_, text)| radius(read(text.text()?).ok()?));
+    let least = radii.reduce(f64::min);
+    let least = least.ok_or_else(|| anyhow!("No brush has worked on {label} yet"))?;
     let below = edit.state.scene.wires_in(&sculpt).next().cloned();
     let below = below.ok_or_else(|| anyhow!("The sculpt of {label} lies on nothing"))?;
 
@@ -171,9 +176,8 @@ fn take_off(edit: &mut Edit, args: &Args) -> Result<()> {
     for node in [&skin, &off] {
         edit.put_into(node, group.as_ref())?;
     }
-    let long = lengths(&first.world).into_iter().fold(0.0, f64::max);
-    let radius = first.points.first().map_or(0.0, |p| p.radius);
-    edit.set(&skin, "amount", (SKIN * radius / long).into())?;
+    // the smallest brush leaves the smallest things
+    edit.set(&skin, "amount", (SKIN * least).into())?;
     edit.set(&off, "mode", "subtract".into())?;
     edit.connect(&below.from, &below.out, &skin, "field")?;
     edit.connect(&sculpt, "field", &off, "a")?;

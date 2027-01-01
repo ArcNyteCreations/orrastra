@@ -86,14 +86,39 @@ impl Apart {
                 }
             }
         }
-        let mut front: Vec<usize> = all.iter().copied().filter(|i| parts[*i] == 0).collect();
-        // crumbs smaller than a cell are no other part
-        if front.len() < 8 {
+        // what is thinner than the cells falls into crumbs on the grid, so nobody can say what it is one with
+        let is_thick = |of: &[usize]| of.iter().any(|i| f64::from(values[*i]) < -cell);
+        let held: Vec<usize> = all.iter().copied().filter(|i| parts[*i] == HELD).collect();
+        if !is_thick(&held) {
             return Ok(None);
         }
-        front.iter().for_each(|i| parts[*i] = OTHER);
+        let mut others = false;
+        for &i in &all {
+            if parts[i] != 0 {
+                continue;
+            }
+            let (mut one, mut next) = (vec![i], vec![i]);
+            parts[i] = OTHER;
+            while let Some(i) = next.pop() {
+                for j in beside(size, i).filter(under) {
+                    if parts[j] == 0 {
+                        parts[j] = OTHER;
+                        one.push(j);
+                        next.push(j);
+                    }
+                }
+            }
+            if is_thick(&one) {
+                others = true;
+            } else {
+                one.iter().for_each(|i| parts[*i] = HELD);
+            }
+        }
+        if !others {
+            return Ok(None);
+        }
         // from there both grow through the rest of the shape
-        front = all;
+        let mut front = all;
         while !front.is_empty() {
             let mut more = vec![];
             for i in front {
