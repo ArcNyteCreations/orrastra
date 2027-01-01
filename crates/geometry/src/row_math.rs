@@ -57,8 +57,8 @@ pub enum RowMath {
     /// Of how much is left to chance, and a place.
     Spots(SpotPart, u32),
     /// Of how many there are, how far they sway, length, width, a place that is across, across and down, and which way the wall
-    /// faces across.
-    Drips(u32),
+    /// faces across. Either down is how far it is below an edge where all of them start, or they start anywhere.
+    Drips(bool, u32),
     /// The color that something glows in, by kelvin.
     Heat,
     /// Straight lines between numbers at even steps from 0 to 1.
@@ -215,12 +215,13 @@ impl RowMath {
             RowMath::PointCurl => three(noise::curl([x[3], x[4], x[5]], x[0], x[1], x[2])),
             RowMath::Grain(seed) => one(grain::grain([x[0], x[1], x[2]], *seed)),
             RowMath::Spots(gives, seed) => one(grain::spots([x[1], x[2], x[3]], x[0], *seed, *gives)),
-            RowMath::Drips(seed) => {
+            RowMath::Drips(from_edges, seed) => {
                 let runs = Runs {
                     amount: x[0],
                     wander: x[1],
                     length: x[2],
                     width: x[3],
+                    from_edges: *from_edges,
                 };
                 one(grain::drips([x[4], x[5], x[6]], [x[7], x[8]], &runs, *seed))
             }

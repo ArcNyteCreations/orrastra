@@ -13,18 +13,12 @@ impl Scene {
     /// is new and changes with time belongs in one of the two.
     pub fn movers(&self) -> HashSet<Name> {
         let mut movers = HashSet::new();
-        // by what an object goes by: those that do. Most of a scene goes by nothing
-        let mut after: HashMap<&Name, Vec<&Name>> = HashMap::new();
         for (id, object) in self.objects().iter() {
             if self.moves_itself(object) {
                 movers.insert(id.clone());
             }
-            if object.goes_by_others() {
-                self.goes_by(object)
-                    .into_iter()
-                    .for_each(|by| after.entry(by).or_default().push(id));
-            }
         }
+        let mut after = self.after();
         // what goes along with a shape follows the nodes that move it, though its object stands still
         let carries = |id: &&Name| {
             let node = self.objects().get(id).and_then(|o| o.node());
@@ -42,6 +36,39 @@ impl Scene {
             }
         }
         movers
+    }
+
+    /// By what an object goes by: those that do. Most of a scene goes by nothing.
+    fn after(&self) -> HashMap<&Name, Vec<&Name>> {
+        let mut after: HashMap<&Name, Vec<&Name>> = HashMap::new();
+        for (id, object) in self.objects().iter().filter(|(_, o)| o.goes_by_others()) {
+            let by = self.goes_by(object).into_iter();
+            by.for_each(|by| after.entry(by).or_default().push(id));
+        }
+        after
+    }
+
+    /// The objects that can stand elsewhere when the shapes of these nodes change: what follows a part of one, an origin that does, and
+    /// all that goes by those.
+    pub fn followers_of(&self, nodes: &HashSet<Name>) -> HashSet<Name> {
+        let is_of = |object: Option<&Object>| object.and_then(|o| o.node()).is_some_and(|n| nodes.contains(n));
+        let follows = |id: &&Name| {
+            self.objects().get(id).is_some_and(|o| {
+                let parent = o.parent().and_then(|p| self.objects().get(p));
+                o.origin_part().is_some() && is_of(Some(o))
+                    || o.followed_part().is_some() && is_of(parent.map(|p| &**p))
+            })
+        };
+        let mut left: Vec<&Name> = self.followers().filter(follows).collect();
+        let mut all: HashSet<Name> = left.iter().map(|id| (*id).clone()).collect();
+        if !left.is_empty() {
+            let after = self.after();
+            while let Some(id) = left.pop() {
+                let others = after.get(id).into_iter().flatten().copied();
+                left.extend(others.filter(|other| all.insert((*other).clone())));
+            }
+        }
+        all
     }
 
     fn moves_itself(&self, object: &Object) -> bool {

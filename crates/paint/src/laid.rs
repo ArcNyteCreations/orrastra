@@ -10,7 +10,7 @@ use orrastra_scene::{Matrix, V3, Value, back};
 use orrastra_strokes::{Brush, Dab, Stroke};
 
 /// What a brush can paint, and how many numbers each has. A brush has them in its setting `paint`, and only those it changes.
-pub const CHANNELS: [(&str, usize); 9] = [
+pub const CHANNELS: [(&str, usize); 10] = [
     ("albedo", 3),
     ("roughness", 1),
     ("metal", 1),
@@ -20,7 +20,10 @@ pub const CHANNELS: [(&str, usize); 9] = [
     ("opacity", 1),
     ("coat", 1),
     ("anisotropy", 1),
+    (MASK, 1),
 ];
+/// What is painted on a mask in place of all others: how much shows.
+pub const MASK: &str = "mask";
 
 /// The brushes that Orrastra comes with, those in sight first.
 pub fn brushes() -> &'static [Brush] {

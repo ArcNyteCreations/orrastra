@@ -439,7 +439,7 @@ impl Inside {
                 view,
             },
             at: mouse,
-            wide: wide(&self.look.brushes().brush(other)),
+            wide: wide(&self.brush_now(other)),
         };
         let sight = asked.sight;
         if let Some((of, answer)) = &self.brushing.finds {
@@ -627,7 +627,7 @@ impl Inside {
         }
         let brushes = self.look.brushes();
         let sight = press.asked.sight;
-        let mut brush = brushes.brush(press.other);
+        let mut brush = self.brush_now(press.other);
         if press.line {
             // a hand that is steadied would stop before the end
             for (id, none) in [("string", 0.0), ("samples", 1.0)] {
@@ -958,7 +958,7 @@ impl Inside {
             return None;
         }
         let brushes = self.look.brushes();
-        let brush = brushes.brush(false);
+        let brush = self.brush_now(false);
         let (size, _) = brushes.size();
         let control = |setting: &Setting, value| Control {
             setting: setting.clone(),

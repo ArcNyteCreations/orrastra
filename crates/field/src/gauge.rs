@@ -383,6 +383,11 @@ impl Gauge {
         with_room(self.said)
     }
 
+    /// The same without that room.
+    pub fn said(&self) -> Box3 {
+        self.said
+    }
+
     /// [`Gauge::bounds`], larger where the surface is past it: a seam that bulges, or something bent and then made thicker. For
     /// whoever goes through all of the shape: what is outside is cut off.
     /// The first time it can take half a second for a large shape, so not on the window's thread.
