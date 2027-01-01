@@ -6,3 +6,4 @@ tests/old-app/answers/** linguist-generated
 *.pack binary
 *.bin binary
 *.exr binary
+*.tza binary

@@ -603,9 +603,13 @@ Each helper is measured alone and gets in only if it pays: learned directions, a
 
 *A person can* work in a moving view that is smooth, see the raw picture with one key, and render an animation that does not flicker.
 
-The slot; Open Image Denoise 2.5 behind it (to check first: what its card parts need on a PC besides the driver, and that all of it may ship under `about.toml`); our own reuse of earlier frames; raw wins at rest; finals over neighboring frames, never across a cut, raw and guides always kept. Test 6 first.
+The slot; Open Image Denoise 2.5 behind it; our own reuse of earlier frames; raw wins at rest; finals over neighboring frames, never across a cut, raw and guides always kept. Test 6 first.
 
 *Passes if* switched off gives the raw picture bit for bit; cleaning never slows the adding up, and no picture goes through main memory on its way to it; depth, ids and the like are never cleaned; a big still has no seams; where no motion is known nothing is borrowed; a moving final of the hall is under the flicker limit of piece 2. Test 6's pairs are sent; until the owner has answered, raw wins at rest and finals are cleaned last and little. The clip with hair and smoke is shown at the stage's end (piece 28).
+
+*So far* (DESIGN.md, "Taking out grain"): finished renders, each picture by itself. Intel's own library would run through CUDA beside Vulkan and bring a part for each maker's cards, so only its network is taken (Apache 2.0) and run by programs of ours. On our own pictures at 320 x 240, as sRGB from 0 to 1: a room at 16 samples is off by 0.0036 on average, where the plain mean is off by 0.0364, and by 0.0084 at 256 samples. A cube with a fine scratch is the other way round: at 256 samples the plain mean is right and the network off by 0.0088 at its worst hundredth.
+So the plain mean comes back pixel by pixel as its grain goes, which brought that to 0.0008, the same as plain. At under about 100 pixels across the network leaves grain that it takes out of the same picture when it is larger; Intel's program does too.
+*Left:* facing and color as the mean of more than one sample, also through mirrors and glass, which keeps edges and scratches better still; frames beside each other, which needs to know how things moved; cleaning a folder that is rendered; each lamp group by itself; then the moving view, where a network with memory (version 3 of the same library, whose weights are out, or NVIDIA's `vk_oidn` as a model for speed) is to be tried against this one.
 
 ### 22. Light to screen
 

@@ -23,6 +23,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `sculpt` | What a brush does to a shape, and what it leaves there | nodes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
+| `denoise` | Takes the grain out of a picture on the card | who made the picture, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
 | `ui` | Our own toolkit | scenes |
 | `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
@@ -651,6 +652,17 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   `newest` hands out the last one that is done, which it never writes into while someone holds it; nobody waits for anybody. At a lost card the painter drops its hold and lends the next card, and the engine goes on from the sums it last brought down, which it does about every 10 seconds.
 - **At the start** the three small programs of a first look come first, and the ones that follow paths are made meanwhile on another thread. So there is a picture before the last program is there.
 - **In the performance log** a render has columns of its own (`PerformanceLog::rendered`): paths and rays a second, its time on the card, the longest work, how long it waited for the card to take the next, and what was in line. A second in which it had the card for less than half of the time says so.
+
+## Taking out grain
+
+`crates/denoise`, piece 21 of [STAGE3.md](STAGE3.md). So far it cleans finished renders, one picture at a time; the moving view and frames beside each other come later.
+
+- **The network is Open Image Denoise 2.5's, the programs are ours** (`denoise.slang`, `network.rs`). So it runs on any card the engine runs on, also without one, needs nothing installed and shares the card's memory with the engine: no picture goes through main memory on its way in. A test holds it to what Intel's own program answers.
+- **What it gets** is one record a pixel, `Grainy` in `render/shaders/grainy.slang`, which `Tracer::grainy` makes of the sums: light, which way the surface faces, how much light it gives back, and how far the mean of every second sample is from the mean of all. The sums stay as they are.
+- **It only has a say where there is grain.** A network guesses: it smears a fine scratch that the samples show well. So that last number tells how strong the grain still is, and as it goes, the plain mean comes back, until nothing else is left (`SEEN_FROM`, `SEEN_ALL`). With more samples a picture always ends at the true one.
+- **Tiles leave no seams.** They share twice as much as the network looks around itself, and one brightness is measured for the whole picture, so tiles give the same as one piece, to the bit. How large they are goes by the memory that is free.
+- **In a final** (*Denoise*) it comes after the last sample, in short works, and waits for a moving hand as the paths do. When it can't be done the picture keeps its grain and the render says why. An EXR also has the picture as it was and what the network was told (*Denoising Data*), under the names Blender gives them; with that, depth and ids are never touched.
+  A region is cleaned as if nothing was around it, so at its edge it can differ a little from the whole picture.
 
 ## The views and the engine
 

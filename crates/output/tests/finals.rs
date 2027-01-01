@@ -51,7 +51,7 @@ fn main() -> ExitCode {
         }
     }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 7] = [
+    let all: [Test; 8] = [
         ("cuts_and_takes", cameras),
         ("a_region_and_more_around", region),
         ("large_geometry_and_a_time_limit", large),
@@ -59,6 +59,7 @@ fn main() -> ExitCode {
         ("killed_again_and_again_it_comes_to_the_same_picture", killed),
         ("pause_stop_and_go_on", paused),
         ("a_simulation_is_waited_for", simulated),
+        ("its_grain_goes_and_stays_in_the_file", grain),
     ];
     // the programs for the card are made once: on a processor that takes longer than all the rest
     let programs = tempfile::tempdir().unwrap();
@@ -413,10 +414,52 @@ fn cameras(home: &Path) {
     desk.close();
 }
 
+/// The red, green and blue of an EXR, of the picture or one beside it.
+fn lights(file: &Path, of: &str) -> Vec<[f32; 3]> {
+    let read = exr::prelude::read_all_flat_layers_from_file(file).unwrap();
+    let all = &read.layer_data[0].channel_data.list;
+    let one = |color: &str| -> Vec<f32> {
+        let name = format!("{of}{color}");
+        let found = all.iter().find(|c| c.name == *name);
+        let found = found.unwrap_or_else(|| panic!("no {name}"));
+        found.sample_data.values_as_f32().collect()
+    };
+    let [r, g, b] = ["R", "G", "B"].map(one);
+    r.into_iter().zip(g).zip(b).map(|((r, g), b)| [r, g, b]).collect()
+}
+
+/// A picture without its grain is nearer to one of many more samples, and its file also has what came of the samples, to the bit.
+fn grain(home: &Path) {
+    let one = |name: &str, samples: i64, denoise: bool| {
+        let settings = [("width", 256), ("height", 144), ("spp", samples)];
+        let mut scene = scene(&settings.map(|(id, value)| (id, value.into())));
+        scene.set_render("denoise", denoise.into());
+        ask(home, name, &scene, &[1], &format!("{name}.exr"), 300.0)
+    };
+    let finals = one("clean", 8, true);
+    one("raw", 8, false);
+    one("long", 128, false);
+    start(&finals).wait().unwrap();
+    for name in ["clean", "raw", "long"] {
+        wait(&finals, name);
+    }
+    assert!(finals.progress("clean").unwrap().why.is_empty(), "{}", told(home));
+    let light = |name: &str| lights(&home.join(format!("{name}.exr")), "");
+    let [clean, raw, long] = ["clean", "raw", "long"].map(light);
+    assert!(lights(&home.join("clean.exr"), "ViewLayer.Noisy Image.") == raw);
+    let off = |from: &[[f32; 3]]| -> f32 {
+        let all = from.iter().flatten().zip(long.iter().flatten());
+        all.map(|(a, b)| (a.sqrt() - b.sqrt()).powi(2)).sum::<f32>()
+    };
+    let (clean, raw) = (off(&clean), off(&raw));
+    assert!(clean < raw * 0.6, "{clean} {raw}");
+}
+
 /// Renders one scene as a view sees it, with other settings each time.
 fn one_region(home: &Path, change: impl Fn(&Desk)) -> ([usize; 2], Vec<u8>) {
     fs::create_dir(home).unwrap();
     let scene = scene(&[
+        ("denoise", false.into()), // grain is taken out of a region as if nothing was around it
         ("width", 64.into()),
         ("height", 36.into()),
         ("spp", 4.into()),
