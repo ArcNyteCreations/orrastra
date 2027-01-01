@@ -11,6 +11,7 @@ use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, U
 
 use crate::Inside;
 use crate::messages::wrapped;
+use crate::side::shown_unit;
 use crate::strip::turned;
 
 pub struct Form {
@@ -113,7 +114,7 @@ impl Form {
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
             // a place on the canvas, where one looks from and a part of a shape are for scripts and the hand
-            "new" | "among" | "at" | "seen_from" | "seen_along" | "parts" | "follow" => false,
+            "new" | "among" | "at" | "seen_from" | "seen_along" | "parts" | "follow" | "around" => false,
             "render" => false, // the list of renders has buttons for that
             id if self.given.contains(&id) => false,
             // it is about what is picked, but for the commands that pick by name
@@ -267,7 +268,14 @@ impl Inside {
                 }
                 match &input.kind {
                     Kind::Switch | Kind::Number(_) | Kind::Numbers(_) => {
-                        if let Some(turn) = turned(ui, me, row, input, form.values.get(&input.id), &units) {
+                        if let Some(turn) = turned(
+                            ui,
+                            me,
+                            row,
+                            input,
+                            form.values.get(&input.id),
+                            shown_unit(&units, &input.unit),
+                        ) {
                             form.values.set(&input.id, turn.value);
                         }
                     }
@@ -338,9 +346,18 @@ impl Inside {
                     return;
                 }
                 drop(self.desk.take_refused());
+                let mut args = self.in_this_view(form.command, args);
+                if form.command.id == "create_camera"
+                    && let Some((low, high)) = self.filmed(args.0.text("object"))
+                {
+                    args.0.set(
+                        "around",
+                        Value::List([low, high].concat().into_iter().map(Value::from).collect()),
+                    );
+                }
                 self.desk.ask(Ask {
                     id: form.command.id.into(),
-                    args: self.in_this_view(form.command, args),
+                    args,
                     drag: None,
                 });
                 self.sent = Some(form);

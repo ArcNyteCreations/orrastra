@@ -34,6 +34,8 @@ pub struct Stage {
     pub size: [f32; 2],
     pub scale: f32,
     pub mouse: [f32; 2],
+    /// The mouse is a pen, held like this.
+    pub pen: Option<orrastra_ui::Pen>,
     pub held: [bool; 3], // Ctrl, Shift, Alt
     pub down: Vec<String>,
     pub push: [f32; 6],
@@ -75,6 +77,7 @@ impl Stage {
             size: [1440.0, 810.0],
             scale: 1.0,
             mouse: [-1.0; 2],
+            pen: None,
             held: [false; 3],
             down: vec![],
             push: [0.0; 6],
@@ -97,6 +100,7 @@ impl Stage {
             alt: self.held[2],
             down: self.down.clone(),
             push: self.push,
+            pen: self.pen,
             path: vec![],
             events,
             under: self.under,
@@ -139,7 +143,7 @@ impl Stage {
 
     pub fn hall(&mut self) {
         self.window.desk().run("open_practice", []);
-        self.until(|s| s.scene.objects().len() == 2406);
+        self.until(|s| s.scene.objects().len() == 2442);
     }
 
     pub fn go(&mut self, to: [f32; 2]) {

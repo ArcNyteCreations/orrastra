@@ -881,6 +881,65 @@ fn a_view_through_a_camera_shows_its_picture_and_cuts_with_it() {
     s.until(|n| *n.scene.render_setting("region") == false.into());
 }
 
+/// The key moved whatever was picked to the eye, and people lost their part.
+#[test]
+fn the_camera_comes_to_the_view_and_the_picked_part_stays() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    s.key("Ctrl+Alt+Num 0");
+    s.until(|_| true);
+    let stands = at(&s, 0);
+    assert_eq!(stands, [0.0, 0.0, 0.5], "without a camera nothing moves");
+    // one that is shaken stands elsewhere than its object
+    s.window.desk().run("create_camera", [("shot", "portrait".into())]);
+    s.until(|n| n.scene.objects().len() == 2);
+    s.window.desk().run("select", [("objects", "Cube".into())]);
+    s.until(|n| n.scene.label(n.active.as_ref().unwrap()) == &"Cube".into());
+    s.key("Num 3");
+    rest(&mut s);
+    let eye = s.window.look().view().camera.eye();
+    s.key("Ctrl+Alt+Num 0");
+    let began = std::time::Instant::now();
+    while s.window.look().view().through.is_none() {
+        assert!(began.elapsed() < stage::PATIENCE, "it never looks through the camera");
+        s.step(vec![]);
+        std::thread::yield_now();
+    }
+    s.until(|_| true);
+    let now = s.window.look().view().camera.eye();
+    assert!((0..3).all(|k| (now[k] - eye[k]).abs() < 1e-3), "{now:?} is not {eye:?}");
+    assert_eq!(of(&s, "Cube"), stands);
+}
+
+/// Where the object of this name stands.
+fn of(s: &Stage, name: &str) -> [f64; 3] {
+    let now = s.now();
+    let mut all = now.scene.objects().iter();
+    at(s, all.position(|(id, _)| **now.scene.label(id) == *name).unwrap())
+}
+
+/// What the settings of its nodes don't tell the size of was filmed as if it were a meter large and stood in the middle.
+#[test]
+fn a_new_camera_shows_what_is_there() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.window.desk().run("add_step", [("type", "field_array".into())]);
+    s.window.desk().run("move", [("by", [40.0, 0.0, 0.0].into())]);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.go(middle(&s));
+    s.key("F3");
+    s.write("camera");
+    s.key("Return");
+    s.until(|_| true);
+    s.key("Return");
+    s.until(|n| n.scene.objects().len() == 2);
+    let eye = of(&s, "Camera");
+    assert!((eye[0] - 40.0).abs() < 15.0, "{eye:?} is not before what stands at 40");
+}
+
 #[test]
 fn a_camera_is_picked_by_its_lines_and_shows_its_numbers_and_guides() {
     let mut s = Stage::new();

@@ -181,8 +181,8 @@ impl Scene {
             "temperature" => {
                 driven.contains(&"use_temperature") || node.setting("use_temperature") == Some(&Value::Bool(true))
             }
-            "strength" | "angle" => of(&["sun"]),
-            "power" | "normalize" => of(&["point", "spot", "area"]),
+            "strength" | "strength_unit" | "angle" => of(&["sun"]),
+            "power" | "power_unit" | "normalize" => of(&["point", "spot", "area"]),
             "radius" => of(&["point", "spot"]),
             "spot_angle" | "spot_blend" => of(&["spot"]),
             "shape" | "size" | "spread" => of(&["area"]),
@@ -251,6 +251,9 @@ static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(||
     all.append(&mut own);
     for kind in all.iter_mut().filter(|k| PULLED.contains(&&*k.id)) {
         kind.settings.push(off());
+        if *kind.id == *"field_outline" {
+            kind.settings.push(along());
+        }
     }
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
     (all, places)
@@ -264,6 +267,17 @@ const PULLED: [&str; 5] = [
     "field_cylinder",
     "field_outline",
 ];
+
+fn along() -> Setting {
+    Setting {
+        id: "along".into(),
+        name: "Along".into(),
+        help: "Which of its own axes the outline is pulled along. It lies in the two after that: along X it is drawn in Y and Z".into(),
+        unit: "".into(),
+        kind: Kind::Choice(["x", "y", "z"].map(Name::from).to_vec()),
+        default: "z".into(),
+    }
+}
 
 fn off() -> Setting {
     Setting {

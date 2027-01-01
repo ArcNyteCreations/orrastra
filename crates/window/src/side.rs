@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use orrastra_core::{
     Addon, Args, Ask, BEVEL, Command, PanelRow, STEPS, Viewing, command, custom_values, is_left_over, line, link,
-    output_now, shown_settings, view_settings, with_ids, with_labels,
+    shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
-use orrastra_nodes::light::light_of;
+use orrastra_nodes::light::{Measure, light_of};
 use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
@@ -466,7 +466,7 @@ impl Inside {
                 let is_file = |l: &Line| matches!(l, Line::Set(_, s, _) if *s.id == *"output");
                 if let Some(i) = lines.all[before..].iter().position(is_file) {
                     // where that is, or what is wrong with it, while it is typed
-                    let said = output_now(&self.now, self.time().frame);
+                    let said = self.desk.output_now(&self.now, self.time().frame);
                     let text = said.as_ref().map_or_else(|e| format!("{e:#}"), |file| file.clone());
                     let text = fitted(ui, &text, side.w - 36.0).into_iter().map(|line| match &said {
                         Ok(_) => Line::Note(line),
@@ -1507,7 +1507,14 @@ impl Inside {
         let differs = |i: usize| compares && same.differs(step, &s.channel(i));
         let any = (0..s.wide()).any(differs);
         let units = self.units.clone();
-        let unit = shown_unit(&units, &s.unit);
+        let measure = match of {
+            Of::Node(node, _, object) => Measure::of(&self.now.scene, node, object, &s.id, self.time()),
+            _ => None,
+        };
+        let unit = match &measure {
+            Some(measure) => light_unit(measure, &s.unit),
+            None => shown_unit(&units, &s.unit),
+        };
         // a number that something else has a say in
         let edge = |i: usize| match self.keys_of(of, s, (s.wide() > 1).then_some(i)) {
             _ if self.overruled(of, &of.channel(s, i)).is_some() => Some(t::OVERRULED),
@@ -2435,12 +2442,22 @@ pub fn shown_unit<'a>(units: &'a Units, unit: &'a str) -> Unit<'a> {
             shown: &units.length,
             scale: units.scale,
             split: units.separate,
+            more: &[],
         },
         "°" => Unit {
             shown: &units.angle,
             ..Unit::plain("°")
         },
         _ => Unit::plain(unit),
+    }
+}
+
+/// How the strength of a light is shown.
+pub fn light_unit<'a>(measure: &'a Measure, unit: &'a str) -> Unit<'a> {
+    Unit {
+        shown: &measure.shown,
+        more: &measure.units,
+        ..Unit::plain(unit)
     }
 }
 

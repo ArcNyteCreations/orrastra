@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
+use orrastra_nodes::light::light_of;
 use orrastra_nodes::{Time, at, places};
 use orrastra_scene::{Collection, Name, Object, Scene, Table, Value};
 
@@ -16,7 +17,7 @@ use crate::{Job, State};
 pub struct Outliner {
     tree: Arc<Tree>,
     pub rows: Arc<[Row]>,
-    /// How many objects and lights the filter lets through, and how many there are.
+    /// How many objects the filter lets through, and how many there are.
     pub fits: usize,
     pub of: usize,
 }
@@ -25,7 +26,7 @@ pub struct Outliner {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub kind: RowKind,
-    /// Its id; for a light its name, for the scene nothing.
+    /// Its id; for the scene nothing.
     pub id: Name,
     /// The collection this row stands in; nothing for the scene itself.
     pub inside: Name,
@@ -44,6 +45,7 @@ pub enum RowKind {
     Object,
     /// An object without a shape.
     Empty,
+    /// An object that shows a light.
     Light,
 }
 
@@ -160,7 +162,7 @@ impl Filter {
 
 impl RowKind {
     pub fn is_object(self) -> bool {
-        matches!(self, RowKind::Object | RowKind::Empty)
+        !matches!(self, RowKind::Scene | RowKind::Collection)
     }
 }
 
@@ -180,7 +182,6 @@ struct Tree {
     /// What it was made from, to see whether it is still right.
     objects: Table<Object>,
     collections: Vec<(Name, Arc<Collection>)>,
-    lights: Vec<Name>,
 }
 
 struct Line {
@@ -209,12 +210,11 @@ impl Outliner {
                 lines: old.tree.lines.iter().map(Line::again).collect(),
                 objects: state.scene.objects().clone(),
                 collections: of_collections(&state.scene),
-                lights: old.tree.lights.clone(),
             }),
             None => Arc::new(Tree::of(&state.scene, filter.sort, &stop)?),
         };
         let lines = &tree.lines;
-        let things = |l: &Line| l.first && !matches!(l.kind, RowKind::Scene | RowKind::Collection);
+        let things = |l: &Line| l.first && l.kind.is_object();
         let of = lines.iter().filter(|l| things(l)).count();
         let mut new = Outliner {
             rows: Arc::default(),
@@ -306,16 +306,13 @@ fn of_collections(scene: &Scene) -> Vec<(Name, Arc<Collection>)> {
     all.into_iter().map(|(id, c)| (id.clone(), c.clone())).collect()
 }
 
-pub fn of_lights(scene: &Scene) -> Vec<Name> {
-    let lights = scene.top("lighting").and_then(|l| match l {
-        Value::Map(l) => l.get("lights")?.list(),
-        _ => None,
-    });
-    let name = |l: &Value| match l {
-        Value::Map(l) => Some(l.text("name").cloned().unwrap_or_default()),
-        _ => None,
-    };
-    lights.unwrap_or_default().iter().filter_map(name).collect()
+/// What its row is.
+fn kind_of(scene: &Scene, object: &Object) -> RowKind {
+    match object.node() {
+        None => RowKind::Empty,
+        Some(_) if light_of(scene, object).is_some() => RowKind::Light,
+        Some(_) => RowKind::Object,
+    }
 }
 
 impl Line {
@@ -337,7 +334,7 @@ impl Tree {
             && self.objects.len() == scene.objects().len()
             && self.collections.len() == scene.collections().len()
             && (sort != Sort::ByHand || self.objects.same_order(scene.objects()));
-        if !same || of_lights(scene) != self.lights {
+        if !same {
             return None;
         }
         let mut whole = true;
@@ -348,7 +345,7 @@ impl Tree {
             whole = false;
             let moved = old.label() != new.label()
                 || old.parent() != new.parent()
-                || old.node().is_some() != new.node().is_some()
+                || old.node() != new.node()
                 || !old.collections().eq(new.collections());
             if id != new_id || moved {
                 return None;
@@ -366,7 +363,6 @@ impl Tree {
     fn of(scene: &Scene, sort: Sort, stop: &impl Fn() -> Result<()>) -> Result<Tree> {
         let objects = of_objects(scene);
         let collections = of_collections(scene);
-        let lights = of_lights(scene);
         let numbers: HashMap<&Name, u32> = collections.iter().map(|(id, _)| id).zip(1..).collect();
         let name = |c: u32| {
             c.checked_sub(1)
@@ -379,7 +375,7 @@ impl Tree {
         };
         stop()?;
         if sort != Sort::ByHand {
-            let kind = |o: &Object| sort == Sort::Kind && o.node().is_none();
+            let kind = |o: &Object| (sort == Sort::Kind).then(|| kind_of(scene, o));
             order.sort_by_cached_key(|(id, o)| (kind(o), natural(o.label().unwrap_or(id))));
         }
         stop()?;
@@ -421,7 +417,7 @@ impl Tree {
             One(u32, u32),
             End(usize),
         }
-        let mut lines: Vec<Line> = Vec::with_capacity(objects.len() + collections.len() + lights.len() + 1);
+        let mut lines: Vec<Line> = Vec::with_capacity(objects.len() + collections.len() + 1);
         let mut seen = vec![false; order.len()];
         let mut depth = 0;
         let mut next = vec![Next::Set(0)];
@@ -459,10 +455,7 @@ impl Tree {
                 }
                 Next::One(set, i) => {
                     let (id, object) = order[i as usize];
-                    let kind = match object.node() {
-                        Some(_) => RowKind::Object,
-                        None => RowKind::Empty,
-                    };
+                    let kind = kind_of(scene, object);
                     let first = !std::mem::replace(&mut seen[i as usize], true);
                     (kind, id.clone(), name(set), first)
                 }
@@ -489,23 +482,12 @@ impl Tree {
                 next.extend(all.into_iter().rev().map(Next::Set));
             }
         }
-        for light in &lights {
-            lines.push(Line {
-                kind: RowKind::Light,
-                id: light.clone(),
-                inside: "".into(),
-                depth: 1,
-                end: lines.len() + 1,
-                first: true,
-            });
-        }
         lines[0].end = lines.len(); // all of it is in the scene
         Ok(Tree {
             sort,
             lines,
             objects: scene.objects().clone(),
             collections,
-            lights,
         })
     }
 }

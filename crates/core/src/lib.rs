@@ -75,7 +75,7 @@ pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
     Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
-    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step, unfinished,
+    encoder, file_of, frames_in, is_full, long, now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
@@ -87,7 +87,7 @@ pub use look::{
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::{CardMemory, CardShare, CardUse, Short, size};
-pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
+pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
 pub use picks::{Among, Body, Item, Known, Nets, On, Sizes};
 pub use practice::hall;
