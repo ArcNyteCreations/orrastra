@@ -227,7 +227,9 @@ impl Twin {
                 for piece in all {
                     let which = solids.iter().position(|r| *r == piece.beside.route).unwrap_or(0);
                     let side = &piece.side.beside.side;
-                    piece.side.name = if which == 0 {
+                    // what is made out of a face calls its own ends -z and +z
+                    let is_end = matches!(side.as_str(), "-z" | "+z");
+                    piece.side.name = if which == 0 && !is_end {
                         side.as_str().into()
                     } else {
                         format!("{side}.{which}").into()

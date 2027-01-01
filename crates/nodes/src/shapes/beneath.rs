@@ -80,6 +80,25 @@ impl<'a> Beneath<'a> {
         Some(Beneath { base, seam, steps })
     }
 
+    /// Whether something that stands on a face is lower than that goes up.
+    pub fn buries(&self, faces: &[Moved]) -> bool {
+        let solids = self.steps.iter().filter_map(|step| match step {
+            Step::Solids(step) => match &step.kind {
+                ShapeKind::Joined { b, how, .. } if *how == Operation::Union => Some(b),
+                _ => None,
+            },
+            Step::Bevels(..) => None,
+        });
+        solids.flatten().any(|solid| {
+            let [low, high] = solid.hold();
+            beside(solid, faces).any(|(face, _)| {
+                let (at, way) = (&face.rims.at, face.rims.at.axes[2]);
+                let far: P3 = std::array::from_fn(|k| if way[k] > 0.0 { high[k] } else { low[k] });
+                dot(way, sub(far, at.at)) <= highest(&face.plane, face.rims.all.iter(), 1.0)
+            })
+        })
+    }
+
     /// The steps on a shape whose faces have moved.
     pub fn again(&self, moved: Arc<Shape>, faces: &[Moved]) -> Arc<Shape> {
         self.steps.iter().rev().fold(moved, |made, step| match step {

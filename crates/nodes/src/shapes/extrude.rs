@@ -13,7 +13,9 @@ use orrastra_field::{
 };
 
 use super::arcs::round;
+use super::beneath::Beneath;
 use super::cut::{OFF, OVER, air};
+use super::move_faces::{Hinge, planes};
 use super::outline::{corner_limit, inset};
 use super::{P3, shape, straight};
 use crate::{Anchor, Call, Data};
@@ -52,12 +54,36 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
             all.push((rims, &anchor.handle.of[0]));
         }
     }
+    if call.number("inset") == 0.0
+        && let Some(made) = with_bevels(call, &of, &picked, all.len(), far)
+    {
+        return Ok(vec![Data::Field(made)]);
+    }
+    Ok(vec![Data::Field(extruded(call, &of, &all, far))])
+}
+
+/// The bevels around faces that go out or in as a whole are where the faces are then, or a round corner would end in a square one. None
+/// when there are none, or what stands on a face would be buried.
+fn with_bevels(call: &Call, of: &Arc<Shape>, picked: &[Anchor], many: usize, far: f64) -> Option<Arc<Shape>> {
+    let all = planes(of, picked, far, [0.0; 2], Hinge::Middle);
+    let beneath = Beneath::of(of, &all)?;
+    let sides = all.iter().flat_map(|face| &face.rims.all).flat_map(|rim| &rim.sides);
+    if all.len() < many || sides.into_iter().any(|side| side.leans.abs() > SQUARE) || beneath.buries(&all) {
+        return None;
+    }
+    let lower: Option<Vec<_>> = all.iter().map(|face| face.beneath(beneath.base)).collect();
+    let lower = lower?;
+    let faces: Vec<_> = lower.iter().map(|face| (face.rims.clone(), &face.face)).collect();
+    Some(beneath.again(extruded(call, beneath.base, &faces, far), &all))
+}
+
+fn extruded(call: &Call, of: &Arc<Shape>, all: &[(Arc<Rims>, &Face)], far: f64) -> Arc<Shape> {
     let faces: Vec<&Face> = all.iter().map(|(_, face)| *face).collect();
     let gauge = OnceCell::new();
     let bodies = all.iter().flat_map(|(rims, _)| {
         let one = One {
             call,
-            of: &of,
+            of,
             gauge: &gauge,
             rims,
             beside: if call.on("together") { &faces } else { &[] },
@@ -73,10 +99,10 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
     } else {
         Operation::Subtract
     };
-    Ok(vec![Data::Field(match b.is_empty() {
-        true => of,
-        false => joined(call, of, b, how),
-    })])
+    match b.is_empty() {
+        true => of.clone(),
+        false => joined(call, of.clone(), b, how),
+    }
 }
 
 /// How far these faces of a shape let themselves be taken: the widest rim before its lines cross, when they go together, and how deep a

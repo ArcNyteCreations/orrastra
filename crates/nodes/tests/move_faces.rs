@@ -324,3 +324,77 @@ fn bevels_go_along_with_a_face() {
         }
     }
 }
+
+/// A face pushed out or in beside a beveled edge once left a square corner. It is the block that had that size from the start, beveled.
+#[test]
+fn a_bevel_beside_an_extruded_face_stays_round() {
+    // the upright edge and two at the top, of a block whose far side and top are there
+    let bevels = |x: f64, top: f64, half: P3| {
+        let edge = |a: &str, b: &str, at: P3, rest: P3| {
+            let of = [a, b].map(|side| format!(r#"{{"shape": "block", "face": "{side}"}}"#));
+            let of = of.join(", ");
+            format!(r#"{{"kind": "edge", "of": [{of}], "rest": {rest:?}, "at": {at:?}}}"#)
+        };
+        let [u, v, w] = half;
+        let all = [
+            edge("+x", "-y", [x, -0.13, top - w], [u, -v, 0.0]),
+            edge("+z", "-y", [x - u, -0.13, top], [0.0, -v, w]),
+            edge("+z", "+x", [x, 0.0, top], [u, 0.0, w]),
+        ];
+        format!(r#"{{"edges": [{}], "size": 0.02}}"#, all.join(", "))
+    };
+    let side = face("block", "+x", [0.2, 0.05, 0.0]);
+    let top = face("block", "+z", [0.0, 0.1, 0.04]);
+    for (far, up) in [
+        (0.05, 0.0),
+        (-0.05, 0.0),
+        (0.0, 0.05),
+        (0.0, -0.03),
+        (0.005, 0.0),
+        (0.03, 0.03),
+    ] {
+        let (wide, tall) = (0.4 + far, 0.08 + up);
+        let size = format!(
+            r#"{{"size": [{wide}, 0.26, {tall}], "center": [{}, 0, {}]}}"#,
+            0.5 * far,
+            0.5 * up
+        );
+        let want = bevels(0.2 + far, 0.04 + up, [0.5 * wide, 0.13, 0.5 * tall]);
+        let want = made(&[("block", "field_box", size), ("bevel", "field_edge_bevel", want)]);
+        let (faces, out) = match (far == 0.0, up == 0.0) {
+            (false, true) => (side.clone(), far),
+            (true, _) => (top.clone(), up),
+            _ => (format!("{side}, {top}"), up),
+        };
+        let is = made(&[
+            ("block", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            ("bevel", "field_edge_bevel", bevels(0.2, 0.04, [0.2, 0.13, 0.04])),
+            (
+                "go",
+                "extrude_faces",
+                format!(r#"{{"distance": {out}, "faces": [{faces}], "together": true}}"#),
+            ),
+        ]);
+        let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+        for i in 0..20_000 {
+            // half of them around the edge
+            let x = if i % 2 == 0 {
+                dice.roll(-0.21, 0.26)
+            } else {
+                dice.roll(0.12, 0.26)
+            };
+            let y = if i % 2 == 0 {
+                dice.roll(-0.14, 0.14)
+            } else {
+                dice.roll(-0.14, -0.1)
+            };
+            let p = [x, y, dice.roll(-0.05, 0.1)];
+            let (a, b) = (is.value(p), want.value(p));
+            assert!(
+                (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                "{far} {up}: {a}, not {b}, at {p:?}"
+            );
+        }
+    }
+}

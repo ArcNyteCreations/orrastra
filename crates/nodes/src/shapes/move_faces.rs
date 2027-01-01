@@ -29,7 +29,7 @@ pub(super) struct Moved {
 
 impl Moved {
     /// The same in the shape as it was before some of its steps. None when the face isn't there, or has an outline there that can't go.
-    fn beneath(&self, base: &Arc<Shape>) -> Option<Moved> {
+    pub fn beneath(&self, base: &Arc<Shape>) -> Option<Moved> {
         let rims = base
             .rims(&self.face, self.at[0], self.at[1])
             .filter(|rims| carries(rims))?;
@@ -120,7 +120,7 @@ pub fn can_move(of: &Arc<Shape>, face: &Anchor) -> Result<(), &'static str> {
 }
 
 /// The faces that go, each once, with their planes.
-fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f64; 2], hinge: Hinge) -> Vec<Moved> {
+pub(super) fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f64; 2], hinge: Hinge) -> Vec<Moved> {
     let mut all: Vec<Moved> = vec![];
     if distance == 0.0 && tilt == [0.0; 2] {
         return all;
