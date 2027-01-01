@@ -138,7 +138,13 @@ impl Inside {
             (unread > 0).then(|| format!("{unread} not shown: what a node made can't be drawn")),
             (partly > 0).then(|| format!("{partly} shown in part: too much for the view, or not here yet")),
         ];
-        let failed = failed.into_iter().flatten().map(|line| (line, t::WARNING));
+        let late = self.rendered_late(ui, i);
+        if !late.is_empty() {
+            ui.say(Id::of(("rendered late", i)), Role::Status, "Rendered", area, |n| {
+                n.set_value(late.join(". "))
+            });
+        }
+        let failed = failed.into_iter().flatten().chain(late).map(|line| (line, t::WARNING));
         for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {
             let y = area.y + top + i as f32 * 17.0;
             ui.write(area.x + 19.0, y + 1.0, &line, Face::Plain, t::SMALL, t::APP.thin(0.8));

@@ -343,6 +343,7 @@ pub enum Task {
     /// Leaves out what is picked.
     Without,
     Through,
+    CameraToView,
     Follow,
     /// Looks straight onto the work plane.
     OntoPlane,

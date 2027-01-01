@@ -4,7 +4,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use ash::prelude::VkResult;
@@ -18,6 +18,9 @@ pub(crate) struct Kept {
     inner: RwLock<Inner>,
     /// Something was made since it was written down last.
     has_new: AtomicBool,
+    /// How many were made, and how many were begun.
+    made: AtomicU32,
+    begun: AtomicU32,
 }
 
 #[derive(Default)]
@@ -33,8 +36,10 @@ struct Inner {
 impl Kept {
     /// Runs `make` with what is kept, and keeps what it makes.
     pub(crate) fn with<T>(&self, make: impl FnOnce(vk::PipelineCache) -> T) -> T {
+        self.begun.fetch_add(1, Ordering::AcqRel);
         let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
         let made = make(inner.cache);
+        self.made.fetch_add(1, Ordering::AcqRel);
         self.has_new.store(true, Ordering::Release); // while `save_programs` can't be at it
         made
     }
@@ -83,6 +88,13 @@ impl Card {
         );
         // SAFETY: the lock says that nobody makes programs with it.
         unsafe { self.device.destroy_pipeline_cache(old.cache, None) };
+    }
+
+    /// How many programs were made with this card so far, and how many were begun. The first ones of a kind can take a driver long.
+    pub fn programs(&self) -> [u32; 2] {
+        // in this order there are never more made than begun
+        let made = self.kept.made.load(Ordering::Acquire);
+        [made, self.kept.begun.load(Ordering::Acquire)]
     }
 
     /// Whether [`Card::save_programs`] has something to do. Asking takes no time.

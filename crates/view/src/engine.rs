@@ -2,12 +2,14 @@
 //! What the picture engine gets of what the view shows.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use anyhow::Result;
 use orrastra_color::Colors;
 use orrastra_field::Written;
 use orrastra_geometry::{Bench, Geometry};
+use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
 use orrastra_nodes::light::{Light, Shines, light_of};
 use orrastra_nodes::{Results, Time, Want};
@@ -31,6 +33,47 @@ pub struct Rendering {
     pub parts: Parts,
     /// It follows light, and that is shown so. None for a plain view.
     pub colors: Option<Arc<Colors>>,
+    /// Where whoever draws it says how long it lags behind.
+    pub lag: Arc<Lag>,
+}
+
+/// How long a picture that follows light has been on its way. The window says so to the person.
+#[derive(Debug, Default)]
+pub struct Lag(Mutex<Option<Late>>);
+
+/// A picture that is not there yet.
+#[derive(Clone, Copy, Debug)]
+pub struct Late {
+    pub since: Instant,
+    /// How many programs the card's driver makes for it first, and how many of them it has made.
+    pub programs: Option<[u32; 2]>,
+    /// What [`Card::programs`] said when it began.
+    had: Option<u32>,
+}
+
+impl Lag {
+    /// It is not there. `card`: what it is drawn with, once there is something to draw.
+    pub fn waits(&self, card: Option<&Card>) {
+        let mut late = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let late = late.get_or_insert_with(|| Late {
+            since: Instant::now(),
+            programs: None,
+            had: None,
+        });
+        if let Some([made, begun]) = card.map(Card::programs) {
+            let had = *late.had.get_or_insert(made);
+            late.programs = (made < begun).then(|| [made - had, begun - had]);
+        }
+    }
+
+    /// A new one came.
+    pub fn came(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    pub fn now(&self) -> Option<Late> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Eye {
