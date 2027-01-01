@@ -327,3 +327,26 @@ fn the_face_inside_an_inset_stays_picked_when_the_click_was_where_the_rim_came_t
         there.at
     );
 }
+
+#[test]
+fn dimensions_follow_a_side_that_is_pushed_or_pulled_as_a_whole() {
+    let dimensions = |edit: &Edit| {
+        let scene = &edit.state.scene;
+        let object = scene.objects().iter().next().unwrap().1;
+        scene.dimensions(object).unwrap().map(|x| (x * 1e5).round() / 1e5)
+    };
+    let mut edit = cube([2.0; 3], &["+z"]);
+    for (distance, tall) in [(-0.4, 1.6), (0.6, 2.2), (-0.2, 2.0)] {
+        go(&mut edit, "extrude", &[("distance", distance.into())]).unwrap();
+        assert_eq!(dimensions(&edit), [2.0, 2.0, tall]);
+    }
+    // a pocket leaves the box as big as it was
+    let mut edit = cube([1.0; 3], &["+z"]);
+    go(
+        &mut edit,
+        "inset_faces",
+        &[("width", 0.2.into()), ("depth", (-0.2).into())],
+    )
+    .unwrap();
+    assert_eq!(dimensions(&edit), [1.0; 3]);
+}
