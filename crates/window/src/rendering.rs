@@ -8,16 +8,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_color::{Check, Colors, Output};
-use orrastra_core::{CardShare, CardUse, Desk, Rendered, Shading, Urgency};
+use orrastra_color::{Check, Colors, Grade, Output};
+use orrastra_core::{CardShare, CardUse, Desk, Only, Rendered, Shading, Urgency, shown_mask};
 use orrastra_gpu::{Card, Image};
-use orrastra_nodes::Time;
+use orrastra_nodes::{Time, Want};
 use orrastra_render::{
     Drawn, Follows, Heard, Limits, OnCard, Order, Plainly, Quality, Renderer, Shown as Made, Subject, View, Wanted,
 };
 use orrastra_scene::Name;
 use orrastra_ui::Ui;
-use orrastra_view::{ByRays, Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
+use orrastra_view::{ByRays, Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces, Tells};
 
 use crate::view_pen::RESTS;
 use crate::{Inside, Worked, version_of};
@@ -608,9 +608,11 @@ impl RenderPen {
 #[derive(Default)]
 pub(crate) struct Prepared {
     subjects: Worked<(Parts, Subjects)>,
-    /// The version of the scene and the moment for which the nodes of its materials are worked out.
-    looks: Option<(u64, Time)>,
+    /// The version of the scene and the moment for which the nodes of its materials are worked out, and the masks that are shown alone.
+    looks: Option<(u64, Time, Vec<Name>)>,
     colors: Worked<Option<Arc<Colors>>>,
+    /// For what is shown alone: as it is.
+    flat: Worked<Option<Arc<Colors>>>,
     /// Of a view that shows no shapes.
     nothing: Arc<Subject>,
     /// Of each view, how long its rendered picture is on its way.
@@ -620,10 +622,9 @@ pub(crate) struct Prepared {
 }
 
 impl Inside {
-    /// What each view leaves out, of all or only of those that are rendered.
-    pub(crate) fn leave_out(&self, rendered: bool) -> Vec<Arc<HashSet<Name>>> {
-        let views = self.look.views.iter().enumerate();
-        let views = views.filter(|(_, v)| v.shows.shapes && (v.shading == Shading::Rendered || !rendered));
+    /// What each view leaves out.
+    pub(crate) fn leave_out(&self) -> Vec<Arc<HashSet<Name>>> {
+        let views = self.look.views.iter().enumerate().filter(|(_, v)| v.shows.shapes);
         let mut all: Vec<Arc<HashSet<Name>>> = vec![];
         for hidden in views.map(|(i, _)| self.leaves_out(i)) {
             if !all.iter().any(|h| Arc::ptr_eq(h, hidden)) {
@@ -633,9 +634,26 @@ impl Inside {
         all
     }
 
+    /// What a view that is rendered tells of surfaces.
+    fn tells(&self, only: Option<Only>) -> Tells {
+        match only {
+            Some(Only::Channel(channel)) => Tells::Channel(channel),
+            Some(Only::Mask) => shown_mask(&self.now).map_or(Tells::Lit, Tells::Mask),
+            None => Tells::Lit,
+        }
+    }
+
     /// Has it worked out what the engine needs for the views that are rendered.
     pub(crate) fn render(&mut self) {
-        let views: Vec<Left> = self.leave_out(true).into_iter().map(|hidden| (hidden, true)).collect();
+        let mut views: Vec<Left> = vec![];
+        for (i, look) in self.look.views.iter().enumerate() {
+            let (hidden, tells) = (self.leaves_out(i), self.tells(look.only));
+            // by where it lies, as `Subjects::get` finds it
+            let is_there = views.iter().any(|(h, t)| Arc::ptr_eq(h, hidden) && *t == tells);
+            if look.shading == Shading::Rendered && look.shows.shapes && !is_there {
+                views.push((hidden.clone(), tells));
+            }
+        }
         if views.is_empty() {
             if self.rendering.looks.is_some() {
                 let (scene, time) = (&self.now.scene, self.wanted.time);
@@ -652,10 +670,16 @@ impl Inside {
             }
         }
         let (parts, scene) = (self.parts.get(), self.now.scene.clone());
-        let hidden: Vec<_> = views.iter().map(|(h, _)| Arc::as_ptr(h).addr()).collect();
+        let all: Vec<_> = views.iter().map(|(h, t)| (Arc::as_ptr(h).addr(), t.clone())).collect();
+        let masks = views.iter().filter_map(|(_, tells)| match tells {
+            Tells::Mask(mask) => Some(mask.clone()),
+            _ => None,
+        });
+        let masks: Vec<Name> = masks.collect();
         // How materials look is asked of nodes only where a view shows it.
         let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
-        let fed = match self.rendering.looks == Some((number, time)) {
+        let looks = Some((number, time, masks.clone()));
+        let fed = match self.rendering.looks == looks {
             true => self.rendering.fed,
             false => {
                 scene.has_paint()
@@ -663,16 +687,21 @@ impl Inside {
                     || scene.output_shaders().next().is_some()
             }
         };
-        if fed && self.rendering.looks != Some((number, time)) {
+        if fed && self.rendering.looks != looks {
             engine.want(WHO, number, &scene, time, Urgency::View, move |scene| {
-                Parts::default().looks(scene, time)
+                let masks = masks.iter().map(|node| Want {
+                    node: node.clone(),
+                    facts: false,
+                });
+                Parts::default().looks(scene, time).into_iter().chain(masks).collect()
             });
         }
-        self.rendering.looks = Some((number, time));
+        self.rendering.looks = looks;
         self.rendering.fed = fed;
         let news = if fed { engine.number() } else { 0 };
-        let of = version_of((self.parts.version, Arc::as_ptr(&parts).addr(), hidden, news));
+        let of = version_of((self.parts.version, Arc::as_ptr(&parts).addr(), all, news));
         let version = (self.now.version, of, 0);
+        let views_alone = views.iter().any(|(_, tells)| *tells != Tells::Lit);
         let (grade, desk) = (scene.grade(), self.desk.clone());
         let none = Surfaces::default(); // light follows what is exact
         self.rendering
@@ -691,6 +720,12 @@ impl Inside {
                 }
                 Ok((parts.as_ref().clone(), next))
             });
+        if views_alone {
+            self.rendering.flat.keep_up(&self.desk, "Colors", (0, 0, 2), |_, _| {
+                let colors = Colors::new(&Grade::default(), Output::Srgb, Check::None, None);
+                Ok(Some(Arc::new(colors)))
+            });
+        }
         let version = (self.now.version, 0, 1);
         self.rendering
             .colors
@@ -740,24 +775,31 @@ impl Inside {
             .lags
             .get(view)
             .filter(|_| look.shading == Shading::Rendered);
-        let (made, colors) = (self.rendering.subjects.get(), self.rendering.colors.get());
+        let tells = self.tells(look.only);
+        let graded = match tells {
+            Tells::Lit => &self.rendering.colors,
+            _ => &self.rendering.flat,
+        };
+        let (made, colors) = (self.rendering.subjects.get(), graded.get());
+        // what is shown alone has no grain
+        let denoise = look.denoise && tells == Tells::Lit;
         if let (true, Some(subject), Some(colors)) = (
             look.shading == Shading::Rendered,
-            made.1.get(&(hidden.clone(), true)),
+            made.1.get(&(hidden.clone(), tells)),
             &*colors,
         ) {
             return Some(Rendering {
                 subject: subject.clone(),
                 parts: made.0.clone(),
                 colors: Some(colors.clone()),
-                denoise: look.denoise,
+                denoise,
                 lag: lag.cloned().unwrap_or_default(),
             });
         }
         if let Some(lag) = lag {
             let subjects = &self.rendering.subjects;
             // it failed, for example because the scene is too large, and that is said
-            let colored = colors.is_some() && self.rendering.colors.is_done(self.rendering.colors.version);
+            let colored = colors.is_some() && graded.is_done(graded.version);
             let is_over = colored
                 && subjects.is_done(subjects.version)
                 && (!self.rendering.fed || self.desk.engine().results(WHO).done);
@@ -767,7 +809,7 @@ impl Inside {
                 lag.waits(None);
             }
         }
-        let left = (hidden.clone(), false);
+        let left = (hidden.clone(), Tells::Plain);
         let before = || {
             let before = parts.before.as_ref()?;
             Some(Rendering {

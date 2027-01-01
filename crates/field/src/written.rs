@@ -88,6 +88,7 @@ enum Kind {
     Leaned,
     /// A triangle of a cage.
     Facet,
+    Thread,
     /// Joins what was put aside with what is in hand.
     Join = 32,
     Shell,
@@ -164,7 +165,8 @@ impl Joint {
             SeamKind::Round => m.max(r),
             SeamKind::Chamfer => m.max(1.7072 * r),
             SeamKind::Smooth | SeamKind::Columns | SeamKind::Stairs | SeamKind::Pipe => m + r,
-            SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue => 2.0 * (m + r),
+            kind if kind.marks() => 2.0 * (m + r),
+            _ => unreachable!("all others are above"),
         }
     }
 
@@ -1166,6 +1168,10 @@ impl Writer<'_> {
                 let (first, many, near) = self.outline(&points, joint.deep_in());
                 cost += if near < 0.0 { points.len() as u32 / 4 } else { 1 };
                 (Kind::Revolved, vec![first, many, 0.0, 0.0, 0.0, 0.0, 0.0, near])
+            }
+            Leaf::Thread(t) => {
+                let of = [t.radius, t.core(), t.pitch, t.tall].map(|x| x * k);
+                (Kind::Thread, [of.to_vec(), vec![1.0 / t.steep()]].concat())
             }
             Leaf::Sweep(swept) => return self.sweep(swept, f, joint),
             Leaf::Surface(smooth) => return self.smooth(smooth, f, joint),

@@ -15,7 +15,7 @@ use orrastra_strokes::{Dab, Stroke, has_size};
 use crate::Below;
 use crate::apart::Apart;
 use crate::below::Look;
-use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border};
+use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border, inward};
 use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
 use crate::rules::{Does, POSE, Plane, Press, Rule, SOLID};
@@ -119,7 +119,7 @@ impl Sculpting {
         if self.now.ground.below.is_empty() {
             return Ok(());
         }
-        let through = stroke.brush.has("reach", "through").then_some(self.room);
+        let through = self.through(stroke);
         if self.rule.does.whole() {
             let last = points.end.min(stroke.points.len());
             if self.copies.is_empty() && !points.is_empty() {
@@ -227,9 +227,32 @@ impl Sculpting {
         })
     }
 
-    /// The copies of one dab, laid together: where they lie over each other, as at a mirror, the place gets the most of them and
-    /// not all, so there is no ridge.
-    fn press(&mut self, dabs: &[Dab], through: Option<[P3; 2]>) -> Result<()> {
+    /// Works out what the first dab of a stroke will ask about the shape below, and lays nothing. A stroke that begins there on the same
+    /// [`Below`] doesn't wait for that any more.
+    pub fn look_ahead(mut self, stroke: &Stroke) -> Result<()> {
+        if self.now.ground.below.is_empty() {
+            return Ok(());
+        }
+        let dabs = self.dabs(stroke, 0..1);
+        let through = self.through(stroke);
+        let (_, slots) = self.reaches(&dabs, through)?;
+        let ground = self.now.ground.clone();
+        let many = slots.len();
+        let ready = self.job.share(many, move |i| {
+            let mut look = ground.below.look();
+            let base = look.base(slots[i]);
+            look.off(slots[i], &base.all);
+            look.check()
+        });
+        ready.map(|_| ())
+    }
+
+    fn through(&self, stroke: &Stroke) -> Option<[P3; 2]> {
+        stroke.brush.has("reach", "through").then_some(self.room)
+    }
+
+    /// How these copies of one dab press, and the tiles they reach.
+    fn reaches(&mut self, dabs: &[Dab], through: Option<[P3; 2]>) -> Result<(Vec<Press>, Vec<Slot>)> {
         let mut all = vec![];
         for dab in dabs {
             let before = self.copies.get(&dab.copy).map_or(dab.at, |(_, last, _)| last.at);
@@ -246,6 +269,13 @@ impl Sculpting {
         }
         slots.sort_unstable();
         slots.dedup();
+        Ok((all, slots))
+    }
+
+    /// The copies of one dab, laid together: where they lie over each other, as at a mirror, the place gets the most of them and
+    /// not all, so there is no ridge.
+    fn press(&mut self, dabs: &[Dab], through: Option<[P3; 2]>) -> Result<()> {
+        let (mut all, slots) = self.reaches(dabs, through)?;
         self.begin(&slots)?;
         if self.rule.does.levels() {
             self.find_planes(&slots, &mut all)?;
@@ -1187,7 +1217,7 @@ impl Block {
     /// As it is when the stroke begins, or comes here. Says whether something beside it went on into it.
     fn new(now: &Now, slot: Slot, probe: &mut Look, rule: &Rule) -> (Block, bool) {
         let does = rule.does;
-        let base: Arc<[f32]> = (0..MANY).map(|i| probe.value(slot.corner(i)) as f32).collect();
+        let base = probe.base(slot).all;
         let tile = now.ground.clay.get(slot);
         let part = |w: &u16| (f64::from(*w) / f64::from(orrastra_field::Tile::ALL)) as f32;
         let whole: Vec<f32> = tile
@@ -1197,14 +1227,8 @@ impl Block {
             .map(part)
             .collect();
         // what strokes left stands on the shape below, or on distances where that has none
-        let mut off = vec![];
-        if now.ground.below.has_distances() {
-            let of = |i: usize| {
-                let more = probe.distance(slot.corner(i), slot.fine, 0.0) - f64::from(base[i]);
-                more as f32 * (1.0 - whole.get(i).unwrap_or(&0.0))
-            };
-            off = (0..MANY).map(of).collect();
-        }
+        let mut off = probe.off(slot, &base);
+        off.iter_mut().zip(&whole).for_each(|(off, whole)| *off *= 1.0 - whole);
         let value = |i: usize| {
             let left = 1.0 - f64::from(*whole.get(i).unwrap_or(&0.0));
             let laid = tile.map_or(0.0, |t| f64::from(t.corners()[i]));
@@ -1227,7 +1251,7 @@ impl Block {
                 _ => vec![],
             },
         };
-        if tile.is_some() {
+        if tile.is_some() || !now.any(slot.fine, [slot.at; 2]) {
             return (block, false);
         }
         // Beside what strokes left, the shape below says nothing of the surface that is there now. How far that is from it goes on
@@ -1237,7 +1261,7 @@ impl Block {
         for i in border() {
             let p = slot.corner(i);
             let base = f64::from(block.start[i]);
-            if let Some(is) = now.worked(p, &|b| &b.now) {
+            known.push(if let Some(is) = now.worked(p, &|b| &b.now) {
                 let was = now.worked(p, &|b| &b.start).unwrap_or(is);
                 let laid = now.worked(p, &|b| &b.laid).unwrap_or_default();
                 let (way, added) = if does.moves() {
@@ -1245,43 +1269,34 @@ impl Block {
                 } else {
                     ([0.0; 3], 0.0)
                 };
-                known.push((i, [was - base, is - base, laid, added, way[0], way[1], way[2]]));
+                Some([was - base, is - base, laid, added, way[0], way[1], way[2]].map(|x| x as f32))
             } else if now.ground.clay.over(p).is_some() {
-                let by = now.ground.value(probe, p, slot.fine, 0.0) - base;
-                known.push((i, [by, by, 0.0, 0.0, 0.0, 0.0, 0.0]));
-            }
+                let by = (now.ground.value(probe, p, slot.fine, 0.0) - base) as f32;
+                Some([by, by, 0.0, 0.0, 0.0, 0.0, 0.0])
+            } else {
+                None
+            });
         }
-        if known.iter().all(|(_, all)| *all == [0.0; 7]) {
+        let Some(all) = inward(&known) else {
             return (block, false);
-        }
-        let places: Vec<[i32; 3]> = (0..MANY).map(|i| crate::blocks::on(i).map(|x| x as i32)).collect();
-        // by the square of how far they are, which is a whole number
-        const FARTHEST: usize = 3 * 7 * 7;
-        let near: [f64; FARTHEST + 1] = std::array::from_fn(|by| 1.0 / (by as f64).max(1e-6).powi(2));
+        };
         if rule.reads_last() {
             block.unread = vec![true; MANY];
         }
         let mut start = block.start.to_vec();
-        for i in 0..MANY {
-            let (mut sum, mut all) = ([0.0; 7], 0.0);
-            for (j, values) in &known {
-                let by = |k: usize| (places[i][k] - places[*j][k]).pow(2);
-                let near = near[(by(0) + by(1) + by(2)) as usize];
-                (0..7).for_each(|k| sum[k] += near * values[k]);
-                all += near;
-            }
-            let [was, is, laid, added, way @ ..] = sum.map(|x| x / all);
-            block.laid[i] = laid as f32;
+        for (i, [was, is, laid, added, way @ ..]) in all.into_iter().enumerate() {
+            block.laid[i] = laid;
             if does.moves() {
                 // it reads what was there, and only its way goes on
                 if block.unread.is_empty() {
-                    block.now[i] = (now.ground.moved(probe, slot, slot.corner(i), way) + added) as f32;
+                    let moved = now.ground.moved(probe, slot, slot.corner(i), way.map(f64::from));
+                    block.now[i] = (moved + f64::from(added)) as f32;
                 }
-                block.moved[i] = way.map(|x| x as f32);
-                block.added[i] = added as f32;
+                block.moved[i] = way;
+                block.added[i] = added;
             } else {
-                start[i] += was as f32;
-                block.now[i] += is as f32;
+                start[i] += was;
+                block.now[i] += is;
             }
         }
         block.start = start.into();

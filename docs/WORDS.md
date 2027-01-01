@@ -63,6 +63,7 @@ wrong way costs a reader more than no name at all.
 | pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
 | piece | What a cut took out, as an object of its own | |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
+| hardware, `hardware` | Holes, screws, rivets, vents, panels and handles by standard sizes: one step on a face | The graphics card and other parts of a computer |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
@@ -72,6 +73,7 @@ wrong way costs a reader more than no name at all.
 | paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
 | mask | Where a layer of paint shows, 0 to 1. A value like any other | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
+| only, `core::Only` | The one channel of paint, or the mask, that a view shows without light. `view::Tells` is what that view asks of the engine | *alone*: only some of the objects are shown |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
 | ground, `paint/ground.rs` | The surface in the object's own axes, with real lengths: what paint lies on | |
 | laid stroke, `paint::Laid` | A stroke with all its dabs worked out, ready to be put on a surface | `strokes::Stroke`, which is what is saved |

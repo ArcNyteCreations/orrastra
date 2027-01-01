@@ -195,6 +195,9 @@ pub(crate) trait Recipes {
         if kind == "cut" && self.word(node, "mode") != "add" {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
+        if kind == "hardware" && ["hole", "vent"].contains(&self.word(node, "what")) {
+            return self.bounds(self.first(node)?, deep + 1, left);
+        }
         let tilts = |id| self.number(node, id) != 0.0;
         // a side of a box pushed or pulled as a whole takes the box with it
         if matches!(kind, "extrude_faces" | "move_faces")
@@ -217,6 +220,7 @@ pub(crate) trait Recipes {
             let taken = |from: Option<&str>| match from.map(|from| (from, self.kind(from))) {
                 Some((from, "cut")) => self.word(from, "mode") != "add",
                 Some((from, "extrude_faces")) => self.number(from, "distance") <= 0.0,
+                Some((from, "hardware")) => ["hole", "vent"].contains(&self.word(from, "what")),
                 Some((from, "field_boolean")) => self.word(from, "mode") == "subtract",
                 _ => false,
             };

@@ -197,7 +197,7 @@ fn shapes_have_the_color_of_their_material() {
         Pane::new(&card, size).unwrap(),
         Image::new(&card, size, Format::Color).unwrap(),
     );
-    let subject = parts.plain.get(&(hidden, false)).unwrap();
+    let subject = parts.plain.get(&(hidden, orrastra_view::Tells::Plain)).unwrap();
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     tracer.plain(&mut pane, &shown.plainly(subject), None, &into).unwrap();
     let dots = into.read(&mut turns).unwrap();
