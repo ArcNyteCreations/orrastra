@@ -879,6 +879,35 @@ fn many_get_new_names_by_a_rule() {
     }
 }
 
+/// Numbers go down the scene list, however it was picked, or in the order of the picks when asked.
+#[test]
+fn many_are_numbered_as_the_list_has_them() {
+    let mut edit = Edit::new(State::default());
+    for name in ["D", "B 10", "A", "C", "B 9"] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
+    }
+    let named = ["A", "B 9", "B 10", "C", "D"];
+    let by_hand = ["D", "B 10", "A", "C", "B 9"];
+    let picked = ["C", "A", "D", "B 10", "B 9"];
+    for (order, names) in [(None, named), (Some("BY_HAND"), by_hand), (Some("PICKED"), picked)] {
+        let mut edit = Edit::new(State::clone(&edit.state));
+        let ids = names.map(|l| edit.state.scene.called(l).next().unwrap().clone());
+        go(
+            &mut edit,
+            "select",
+            args([("objects", picked.join(",").as_str().into())]),
+        );
+        let mut all = args([("new_name", "Leg".into()), ("number_all", true.into())]);
+        if let Some(order) = order {
+            all.0.set("order", order.into());
+        }
+        go(&mut edit, "rename_many", all);
+        let found = ids.map(|id| edit.state.scene.label(&id).to_string());
+        assert_eq!(found, ["Leg 1", "Leg 2", "Leg 3", "Leg 4", "Leg 5"], "{order:?}");
+    }
+}
+
 /// What goes along is copied too when asked, and among the copies it is as among the originals. Deleting says who went by it.
 #[test]
 fn a_family_is_copied_whole_and_nobody_is_left_without_a_word() {

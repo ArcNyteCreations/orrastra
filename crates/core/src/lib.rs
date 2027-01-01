@@ -6,6 +6,7 @@ mod addons;
 pub mod ai;
 mod camera;
 mod canvas;
+mod check;
 mod clocks;
 mod commands;
 mod complete;
@@ -54,6 +55,7 @@ pub use canvas::{
     CARD_WIDTH, CARD_WIDTHS, Canvas, CanvasNote, CardKind, CardRow, CardWire, LINE, NodeCard, NodeFrame, Plug, ROW,
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
+pub use check::{Checked, Fault, FaultKind, Limits, Report, check};
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{

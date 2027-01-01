@@ -188,6 +188,52 @@ fn xray_shows_what_is_behind() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// Faces are blue from the front and red from the back, also of what is mirrored. Stripes are dark and bright on what is round.
+#[test]
+fn a_surface_shows_its_sides_and_its_stripes() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let size = [160, 90];
+    let mut look = |kind: &str, place: &str, distance: f64, stripes: bool| {
+        let mut camera = Camera::FIRST;
+        (camera.target, camera.distance) = ([0.0; 3], distance);
+        let shown = Shown {
+            stripes,
+            sides: !stripes,
+            ..seen(
+                &made(&desk, &scene(shape(kind, "{}"), &[place]), &Parts::default()).0,
+                &camera,
+            )
+        };
+        let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
+        let pixels = pixels(1, &mut turns, &mut viewer, &shown, size);
+        let row = (size[1] / 2 * size[0]) as usize;
+        let row = (0..size[0] as usize).map(|x| [0, 1, 2].map(|c| i32::from(pixels[(row + x) * 4 + c])));
+        row.collect::<Vec<_>>()
+    };
+    let (there, mirrored) = (r#"{"location": [0, 0, 0]}"#, r#"{"scale": [-1, 1, 1]}"#);
+    for (kind, place, distance, front) in [
+        ("field_box", there, 4.0, true),
+        ("box_mesh", there, 4.0, true),
+        ("box_mesh", mirrored, 4.0, true),
+        ("box_mesh", there, 0.1, false),
+        ("box_mesh", mirrored, 0.1, false),
+    ] {
+        let [red, _, blue] = look(kind, place, distance, false)[80];
+        assert_eq!(blue > red + 40, front, "{kind} {place} from {distance} m: {red} {blue}");
+        assert_eq!(
+            red > blue + 40,
+            !front,
+            "{kind} {place} from {distance} m: {red} {blue}"
+        );
+    }
+    let row = look("field_sphere", there, 2.0, true);
+    let bright: Vec<bool> = row[40..120].iter().map(|c| c[1] > 110).collect();
+    let turns = bright.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!(turns >= 2, "{row:?}");
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// In numbers of the card, 100 km from the origin is no place for a part of 2 mm.
 #[test]
 fn a_tiny_part_far_away_is_drawn_as_well() {

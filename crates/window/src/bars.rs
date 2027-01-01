@@ -128,6 +128,8 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "toggle_names" => view.names,
         "toggle_counts" => view.counts,
         "toggle_sizes" => view.sizes,
+        "toggle_stripes" => view.stripes,
+        "toggle_sides" => view.sides,
         "toggle_xray" => view.xray,
         "show_shapes" => view.shows.shapes,
         "show_empties" => view.shows.empties,

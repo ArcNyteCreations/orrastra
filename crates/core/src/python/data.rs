@@ -290,7 +290,7 @@ fn still(scene: &Scene, node: &Name, time: Time) -> Scene {
     still
 }
 
-fn measured(args: &Args) -> Result<Vec<Name>> {
+pub(crate) fn measured(args: &Args) -> Result<Vec<Name>> {
     let all = args.0.get("objects").and_then(Value::list).unwrap_or_default();
     ensure!(!all.is_empty(), "Which objects? Give them as objects=[...]");
     Ok(all.iter().filter_map(|v| Some(v.text()?.into())).collect())
@@ -400,7 +400,7 @@ pub(crate) fn sum(desk: &Desk, scene: &Scene, args: &Args) -> Result<u64> {
 }
 
 /// The frame that is asked about.
-fn time(scene: &Scene, args: &Args) -> Time {
+pub(crate) fn time(scene: &Scene, args: &Args) -> Time {
     let first = Time::first(scene);
     Time {
         frame: args.frame().unwrap_or(first.frame),
@@ -427,7 +427,7 @@ fn share(desk: &Desk, host: &Host, long: u64, blocks: &[Block]) -> Result<Arc<Sh
 }
 
 /// Has a job do this and waits for it, as long as the script isn't stopped.
-fn waited<T: Send + 'static>(
+pub(crate) fn waited<T: Send + 'static>(
     desk: &Desk,
     host: &Host,
     key: &str,
