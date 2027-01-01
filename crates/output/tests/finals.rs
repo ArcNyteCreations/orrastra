@@ -496,7 +496,7 @@ fn steady(home: &Path) {
     let folder = |name: &str| home.join(name).to_str().unwrap().to_owned();
     // side by side, each process with a folder of its own for its renders: they make the card's programs anew
     let long = home.join("one");
-    let finals = one("steady", "steady", &all, &[on.clone()]);
+    let finals = one("steady", "steady", &all, std::slice::from_ref(&on));
     one("alone", "alone", &all, &off);
     let many = [&off[..], &[("spp", 64.into())]].concat();
     let long = of(&long, "long", &folder("long"), &all, &many);

@@ -33,6 +33,8 @@ use crate::words::About;
 const SAVES: Duration = Duration::from_secs(10);
 /// How far it is, is said so often.
 const SAYS: Duration = Duration::from_millis(500);
+/// Whoever stops or pauses it waits this long at most for the paths under way to end. If they take longer it goes on from the last sums later.
+const ENDS: Duration = Duration::from_secs(3);
 /// Whether somebody wants something of it is looked at so often, and whether a hand moves.
 const LOOKS: Duration = Duration::from_millis(200);
 const HANDS: Duration = Duration::from_millis(20);
@@ -800,7 +802,16 @@ impl Work<'_> {
         let mut last = Instant::now();
         let mut coming = Duration::ZERO; // how long it had worked when the sums on their way were asked for
         let mut ending: Option<Option<Break>> = None;
+        let mut ends = None;
         loop {
+            if let Some(Some(why)) = ending
+                && ends.get_or_insert_with(Instant::now).elapsed() > ENDS
+            {
+                if let Some(saved) = saved {
+                    self.sums.write_now(of, saved, *spent);
+                }
+                return Ok(Err(why));
+            }
             if ending.is_none() && hands.elapsed() > HANDS {
                 hands = Instant::now();
                 while self.finals.hand_moved(HAND_RESTS) && ending.is_none() {

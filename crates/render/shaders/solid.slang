@@ -48,7 +48,7 @@ uint step_of(Met met)
     Shapes* s = &told.subject.shapes;
     Thing* t = s.things + met.thing;
     uint kind = s.forms[t.form].kind, made_of = min(t.material, MADE_OF_MOST) << MADE_OF;
-    return made_of | (kind != RECIPE && kind != TRIANGLES ? WIRE : min(met.step, STEP_MOST));
+    return made_of | (is_wire(kind) ? WIRE : min(met.step, STEP_MOST));
 }
 
 uint2 blocks() { return (told.size + SIDE - 1) / SIDE; }

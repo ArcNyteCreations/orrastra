@@ -138,10 +138,8 @@ impl Steadier {
 /// The parts of a list of frames that are gone through one after the other. PCs that share the work take blocks of it, so that few pictures
 /// beside them have to be made twice.
 pub fn parts(frames: usize, shared: bool) -> Vec<Range<usize>> {
-    if !shared {
-        return vec![0..frames];
-    }
-    (0..frames).step_by(BLOCK).map(|i| i..(i + BLOCK).min(frames)).collect()
+    let block = if shared { BLOCK } else { frames.max(1) };
+    (0..frames).step_by(block).map(|i| i..(i + block).min(frames)).collect()
 }
 
 #[cfg(test)]

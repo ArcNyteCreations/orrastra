@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Triangles, lines and dots, as they come: what has no recipe. shaders/plain.slang is the other half.
+//! Triangles, lines, dots and balls, as they come: what has no recipe. shaders/plain.slang is the other half.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -27,7 +27,7 @@ const TOGETHER: usize = 1 << 20;
 #[repr(C)]
 pub struct Point {
     pub at: V3,
-    /// Which way a round surface faces there: `pack_way16` in shaders/paths.slang.
+    /// Which way a round surface faces there: `pack_way16` in shaders/paths.slang. Of a ball its radius.
     up: u32,
 }
 
@@ -45,6 +45,14 @@ impl Point {
         Point {
             at,
             up: packed.unwrap_or(0x8000_8000),
+        }
+    }
+
+    /// The middle of one of [`Kind::Balls`], and how far it is from there to its surface.
+    pub fn ball(at: V3, radius: f32) -> Point {
+        Point {
+            at,
+            up: radius.to_bits(),
         }
     }
 }
@@ -67,7 +75,7 @@ pub(crate) struct Inside {
 #[derive(Clone, Debug)]
 pub struct Plain {
     pub(crate) points: Arc<[Point]>,
-    /// Three for a triangle, two for a line, one for a dot, in the order of the boxes.
+    /// Three for a triangle, two for a line, one for a dot or a ball, in the order of the boxes.
     pub(crate) corners: Arc<[u32]>,
     pub(crate) boxes: Arc<[Inside]>,
     /// Three numbers of each column for each of `corners`, one corner after the other: what its material can read there.
@@ -86,7 +94,7 @@ impl Kind {
     /// What it is made of, unless it is marched.
     fn plain(&self) -> Option<&Plain> {
         match self {
-            Kind::Triangles(p) | Kind::Lines(p) | Kind::Dots(p) => Some(p),
+            Kind::Triangles(p) | Kind::Lines(p) | Kind::Dots(p) | Kind::Balls(p) => Some(p),
             _ => None,
         }
     }
@@ -97,7 +105,7 @@ impl Kind {
 }
 
 impl Form {
-    /// Triangles, lines or dots between points, by the points of each. `kind` is the one of [`Kind`] it is to be. `None` when there is
+    /// Triangles, lines, dots or balls between points, by the points of each. `kind` is the one of [`Kind`] it is to be. `None` when there is
     /// nothing of it.
     pub fn plain<const EACH: usize>(
         kind: fn(Plain) -> Kind,
@@ -123,12 +131,20 @@ impl Form {
             "a corner is at a point that isn't there"
         );
         ensure!(corners.len() < 1 << 29, "it is too much for one form");
+        let nothing = Plain {
+            points: Arc::default(),
+            corners: Arc::default(),
+            boxes: Arc::default(),
+            columns: Arc::default(),
+        };
+        let are_balls = matches!(kind(nothing), Kind::Balls(_));
         let around = corners.iter().map(|all| {
-            let all = all.iter().map(|c| points[*c as usize].at);
+            let all = all.iter().map(|c| &points[*c as usize]);
             all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
+                let wide = if are_balls { f32::from_bits(p.up) } else { 0.0 };
                 [
-                    std::array::from_fn(|k| low[k].min(p[k])),
-                    std::array::from_fn(|k| high[k].max(p[k])),
+                    std::array::from_fn(|k| low[k].min(p.at[k] - wide)),
+                    std::array::from_fn(|k| high[k].max(p.at[k] + wide)),
                 ]
             })
         });
@@ -166,7 +182,8 @@ impl Form {
             two.iter().for_each(|two| inside[*two].outer |= (i as u32) << 2);
         }
         let sorted: Vec<u32> = tree.items().iter().flat_map(|i| corners[*i as usize]).collect();
-        if EACH < 3 {
+        // a ball stands for no other, as it has a size that is its own
+        if EACH < 3 && !are_balls {
             let place = |i: u32| {
                 let all = &sorted[i as usize * EACH..][..EACH];
                 [points[all[0] as usize].at, points[all[EACH - 1] as usize].at]
@@ -212,7 +229,7 @@ impl Form {
         let right = match kind {
             Kind::Triangles(_) => 3,
             Kind::Lines(_) => 2,
-            Kind::Dots(_) => 1,
+            Kind::Dots(_) | Kind::Balls(_) => 1,
             _ => 0,
         };
         ensure!(EACH == right, "one of this kind has {right} corners, not {EACH}");

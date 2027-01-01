@@ -624,6 +624,61 @@ fn faces_are_extruded_and_inset_by_their_keys() {
     s.until(|n| n.scene.write() == before);
 }
 
+/// The keys that turn objects and take back their size do it with faces: a tilt, and an offset.
+#[test]
+fn faces_tilt_and_move_by_their_keys() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    s.key("Tab");
+    let before = s.now().scene.write();
+    let top = at(&mut s, [0.35, -0.35, 1.0]);
+    s.go(top);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    s.click(top);
+    s.until(|n| n.parts.len() == 1);
+    s.key("R");
+    s.step(vec![]);
+    assert!(s.says("Y: the other way"));
+    let beside = at(&mut s, [0.35, 0.45, 1.3]);
+    s.go(beside);
+    s.until(|n| n.scene.write() != before);
+    s.key("Escape");
+    s.until(|n| n.scene.write() == before);
+
+    s.key("R");
+    s.write("12");
+    s.key("Return");
+    s.until(|n| n.scene.write() != before);
+    photo(&mut s, &mut camera, "tilt");
+    let now = s.now();
+    let nodes = now.scene.nodes().iter().filter(|(_, n)| *n.kind == *"move_faces");
+    let tilts: Vec<[f64; 2]> = nodes
+        .map(|(_, n)| ["tilt_x", "tilt_y"].map(|id| n.setting(id).and_then(|v| v.number()).unwrap_or_default()))
+        .collect();
+    assert!(tilts == [[12.0, 0.0]] || tilts == [[0.0, 12.0]], "{tilts:?}");
+
+    // the tilted face is picked and goes on
+    let first = now.scene.write();
+    s.key("Alt+S");
+    s.write("0.2");
+    s.key("Return");
+    s.until(|n| n.scene.write() != first);
+    let now = s.now();
+    let mut nodes = now.scene.nodes().iter();
+    assert!(nodes.any(|(_, n)| n.setting("distance").and_then(|v| v.number()) == Some(0.2)));
+    photo(&mut s, &mut camera, "tilt-and-offset");
+
+    // Delete takes away the step that made the picked face, never the object
+    s.key("Delete");
+    s.until(|n| n.scene.write() == first);
+    for _ in 0..2 {
+        s.key("Ctrl+Z");
+    }
+    s.until(|n| n.scene.write() == first);
+}
+
 /// A second press in the same place means what lies behind only for a click. A drag holds what the first one picked, whether that was
 /// long ago or a moment.
 #[test]
