@@ -998,6 +998,35 @@ fn what_waited_for_its_shape_goes_to_its_new_place() {
     assert_eq!(of(&late).all[0].place.at[0], 5.0);
 }
 
+/// What stands on a face is not seen at the new place of that before the face is there.
+#[test]
+fn what_follows_a_part_waits_for_its_shape() {
+    let desk = Desk::open(|| {});
+    let of_size = |tall: f64| {
+        let mut scene = Scene::new();
+        let size = format!(r#"{{"size": [1, 1, {tall}], "center": [0, 0, 0]}}"#);
+        scene.set_node("box", shape("field_box", &size));
+        scene.set_object("plate", Object::new("plate", Some("box")));
+        let mut pin = Object::new("pin", None);
+        pin.set("parent", "plate".into());
+        pin.set("parent_type", "PART".into());
+        let top = Matrix::moved([0.0, 0.0, 0.5 * tall]).value();
+        pin.set("parent_part", Value::Map([("frame".into(), top)].into_iter().collect()));
+        scene.set_object("pin", pin);
+        scene
+    };
+    let low = of_size(1.0);
+    let first = made(&desk, &low, &Parts::default()).0;
+    let tall = of_size(3.0);
+    let (engine, time) = (desk.engine(), Time::first(&tall));
+    let (version, results) = (1 << 40, engine.results("view"));
+    let next = of(&desk, &tall, version, time, &results, &Arc::default(), &first);
+    assert!(next.waits.is_some());
+    assert_eq!(next.empties[0].frame.at[2], 0.5, "it left without the face");
+    let last = made(&desk, &tall, &next).0;
+    assert!(last.waits.is_none() && last.empties[0].frame.at[2] == 1.5);
+}
+
 /// A step that is not here yet is left out, and the rest still shows.
 #[test]
 fn a_shape_goes_through_what_is_not_here_yet() {

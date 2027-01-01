@@ -421,6 +421,22 @@ pub(crate) struct Drawn {
     too_much: Vec<Arc<Shape>>,
 }
 
+impl Subjects {
+    /// Whether the engine draws each of the plain views that leave these out.
+    pub fn has_all(&self, views: &[Arc<HashSet<Name>>]) -> bool {
+        views.iter().all(|hidden| self.get(&(hidden.clone(), false)).is_some())
+    }
+}
+
+impl Drawn {
+    /// A shape without any mesh. None when the engine has no steps for a part of it.
+    pub(crate) fn by_steps(gauge: &Gauge) -> Option<Drawn> {
+        let (recipes, is_all) = Form::all_in(gauge);
+        let too_much = vec![];
+        is_all.then_some(Drawn { recipes, too_much })
+    }
+}
+
 impl Bodies {
     fn drawn(&self) -> &Drawn {
         self.drawn.get_or_init(|| {
