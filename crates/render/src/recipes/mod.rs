@@ -3,25 +3,54 @@
 //! in works that are all short however long a recipe is.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use orrastra_field::{V3, Written};
-use orrastra_gpu::{Buffer, Card, Compute, Memory, Turns};
+use orrastra_gpu::{Buffer, Card, Code, Compute, Memory, Turns};
 
 use crate::placed::put;
-
-const CODE: orrastra_gpu::Code = orrastra_gpu::code!("sort");
+use crate::programs::side_by_side;
 
 /// The programs that make shapes ready, in the order they run.
-pub(crate) const PROGRAMS: [(orrastra_gpu::Code, &str); 4] = [
-    (CODE, "take_blocks"),
-    (CODE, "cut_up"),
-    (CODE, "share_room"),
-    (CODE, "settle_cells"),
-];
+pub(crate) const fn programs(pieces: bool) -> [(Code, &'static str); 4] {
+    let code = match pieces {
+        true => orrastra_gpu::code!("sort_pieces"),
+        false => orrastra_gpu::code!("sort"),
+    };
+    [
+        (code, "take_blocks"),
+        (code, "cut_up"),
+        (code, "share_room"),
+        (code, "settle_cells"),
+    ]
+}
+
+/// Those for shapes without steps of many pieces, and for shapes with: made only once there is one.
+pub(crate) struct Sorting {
+    plain: [Compute; 4],
+    pieces: OnceLock<[Compute; 4]>,
+}
+
+impl Sorting {
+    pub fn new(plain: [Compute; 4]) -> Sorting {
+        let pieces = OnceLock::new();
+        Sorting { plain, pieces }
+    }
+
+    fn get(&self, card: &Arc<Card>, pieces: bool) -> Result<&[Compute; 4]> {
+        if !pieces {
+            return Ok(&self.plain);
+        }
+        if let Some(made) = self.pieces.get() {
+            return Ok(made);
+        }
+        let made = side_by_side(card, programs(true))?;
+        Ok(self.pieces.get_or_init(|| made))
+    }
+}
 
 /// What one work may cost: steps looked at, times what the hardest one of the shape costs.
 const WORK: u32 = 4 << 20;
@@ -116,14 +145,14 @@ struct Scratch {
 
 /// All recipes that are on the card.
 pub(crate) struct Recipes {
-    programs: Arc<[Compute; 4]>,
+    programs: Arc<Sorting>,
     scratch: Option<Scratch>,
     /// By where each is kept, see [`key`].
     known: HashMap<usize, (Arc<Written>, RecipeThere)>,
 }
 
 impl Recipes {
-    pub fn new(programs: Arc<[Compute; 4]>) -> Recipes {
+    pub fn new(programs: Arc<Sorting>) -> Recipes {
         Recipes {
             programs,
             scratch: None,
@@ -148,15 +177,17 @@ impl Recipes {
             }
         }
         drop(old); // first, or the card has to hold both
+        // a shape always goes through the same programs, whatever is beside it: two may round differently
+        new.sort_by_key(|shape| shape.has_pieces());
         let mut left = &new[..];
         while !left.is_empty() {
-            let mut much = 0;
+            let (mut much, pieces) = (0, left[0].has_pieces());
             let fit = left.iter().take_while(|shape| {
                 much += blocks(shape);
-                much <= BLOCKS
+                much <= BLOCKS && shape.has_pieces() == pieces
             });
             let (now, rest) = left.split_at(fit.count().max(1));
-            let there = self.sort(card, turns, now).context("making recipes ready")?;
+            let there = self.sort(card, turns, now, pieces).context("making recipes ready")?;
             for (shape, there) in now.iter().zip(there) {
                 self.known.insert(key(shape), (Arc::clone(shape), there));
             }
@@ -174,7 +205,13 @@ impl Recipes {
         shapes + self.scratch.as_ref().map_or(0, Scratch::bytes)
     }
 
-    fn sort(&mut self, card: &Arc<Card>, turns: &mut Turns, shapes: &[&Arc<Written>]) -> Result<Vec<RecipeThere>> {
+    fn sort(
+        &mut self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        shapes: &[&Arc<Written>],
+        pieces: bool,
+    ) -> Result<Vec<RecipeThere>> {
         let cells_most = shapes.iter().map(|s| blocks(s)).sum::<u32>();
         let steps: u32 = shapes.iter().map(|s| s.steps.len() as u32).sum();
         let longest = shapes.iter().map(|s| s.steps.len() as u32).max().unwrap_or(0);
@@ -255,7 +292,7 @@ impl Recipes {
         put(card, turns, &first, &scratch.waiting)?;
 
         let told = [scratch.waiting.address(), u64::from(WORK)];
-        let [take, cut, share, settle] = &*self.programs;
+        let [take, cut, share, settle] = self.programs.get(card, pieces)?;
         let done = loop {
             for i in 0..AT_ONCE {
                 let mut work = begun(turns)?;

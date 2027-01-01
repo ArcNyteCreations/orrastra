@@ -56,6 +56,9 @@ wrong way costs a reader more than no name at all.
 | follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
 | cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
+| band | A cut only along its outline, so wide | |
+| piece | What a cut took out, as an object of its own | |
+| cutter | What was cut with, without its place: outline, size, depth, edges | |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
@@ -186,6 +189,7 @@ wrong way costs a reader more than no name at all.
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
 | levels, `levels::Levels` | A geometry in many degrees of detail, as a tree of patches | |
 | patch, `levels::Patch` | One branch of that tree: a box, a mesh, and how far it is from the real surface | A part of a shape: that is a face |
+| sheet, `nurbs::Sheet` | A part of a smooth surface that is one formula and only a little bent | A flat piece of cloth or metal |
 | hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |

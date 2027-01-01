@@ -11,6 +11,8 @@ pub(crate) struct Drawing {
     /// Where the pointer is: the next point, if a click comes.
     now: P2,
     closed: bool,
+    /// The outline is all that lies on the left of a line, as far as this. Below 0: on its right.
+    pub side: Option<f64>,
 }
 
 fn far(a: P2, b: P2) -> f64 {
@@ -49,6 +51,11 @@ impl Drawing {
 
     /// False when there is too little to close.
     pub fn close(&mut self) -> bool {
+        if self.side.is_some() {
+            self.points.push(self.now);
+            self.closed = far(self.points[0], self.now) > 0.0;
+            return self.closed;
+        }
         self.closed = area(&self.points).abs() > 0.0;
         self.closed
     }
@@ -82,6 +89,17 @@ impl Drawing {
 
     /// As it would be if it were closed now.
     pub fn points(&self, free: bool) -> Vec<P2> {
+        if let (Some(goes), Some(a)) = (self.side, self.points.first()) {
+            let b = if self.closed { self.points[1] } else { self.now };
+            let long = far(*a, b);
+            if long <= 0.0 {
+                return vec![];
+            }
+            let [x, y] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+            let most = goes.abs();
+            let at = |on: f64, off: f64| [a[0] + on * x - off * y, a[1] + on * y + off * x];
+            return vec![at(-most, 0.0), at(most, 0.0), at(most, goes), at(-most, goes)];
+        }
         let mut all = self.points.clone();
         if !self.closed && !free && !all.contains(&self.now) {
             all.push(self.now);

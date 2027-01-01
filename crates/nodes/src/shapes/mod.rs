@@ -74,13 +74,13 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 2,
+        version: 3,
         ..quick("cut", cut::cut)
     },
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
-        version: 7,
+        version: 8,
         ..rows("field_to_mesh", to_mesh::to_mesh)
     },
     rows("shape_bounds", meshes::around),
@@ -152,7 +152,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     quick("field_edge_bevel", edges::bevels),
     NodeCode {
         sort: Sort::Whole(filter::needs),
-        version: 8,
+        version: 9,
         ..quick("field_filter", filter::filter)
     },
     quick("field_half_space", |call| {

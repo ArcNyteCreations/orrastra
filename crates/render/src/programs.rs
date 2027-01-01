@@ -6,35 +6,54 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute};
 
-use crate::recipes;
+use crate::recipes::{self, Sorting};
 use crate::screen::SCREEN;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
 
-/// How first rays are asked on this card, for pictures without formulas or for all.
-fn by(card: &Card, own: bool, formulas: bool) -> Code {
-    match (card.asks_rays() && !own, formulas) {
-        (true, false) => orrastra_gpu::code!("by_rays"),
-        (true, true) => orrastra_gpu::code!("by_rays_formulas"),
-        (false, false) => orrastra_gpu::code!("by_own"),
-        (false, true) => orrastra_gpu::code!("by_own_formulas"),
+/// What a picture has that not all have. It takes much code, which would slow down the ones without.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Has {
+    /// Some of its materials have formulas.
+    pub formulas: bool,
+    /// Some of its shapes are of many pieces (`PIECES` in recipe.slang).
+    pub pieces: bool,
+}
+
+/// How first rays are asked on this card, for pictures that have at most this.
+fn by(card: &Card, own: bool, has: Has) -> Code {
+    match (card.asks_rays() && !own, has.formulas, has.pieces) {
+        (true, false, false) => orrastra_gpu::code!("by_rays"),
+        (true, true, false) => orrastra_gpu::code!("by_rays_formulas"),
+        (true, false, true) => orrastra_gpu::code!("by_rays_pieces"),
+        (true, true, true) => orrastra_gpu::code!("by_rays_formulas_pieces"),
+        (false, false, false) => orrastra_gpu::code!("by_own"),
+        (false, true, false) => orrastra_gpu::code!("by_own_formulas"),
+        (false, false, true) => orrastra_gpu::code!("by_own_pieces"),
+        (false, true, true) => orrastra_gpu::code!("by_own_formulas_pieces"),
     }
 }
 
-fn slow(formulas: bool) -> Code {
-    match formulas {
-        true => orrastra_gpu::code!("slow_formulas"),
-        false => orrastra_gpu::code!("slow"),
+fn slow(has: Has) -> Code {
+    match (has.formulas, has.pieces) {
+        (false, false) => orrastra_gpu::code!("slow"),
+        (true, false) => orrastra_gpu::code!("slow_formulas"),
+        (false, true) => orrastra_gpu::code!("slow_pieces"),
+        (true, true) => orrastra_gpu::code!("slow_formulas_pieces"),
     }
 }
 
-/// Those that ask materials come twice: for pictures without formulas, and for all. The second is several times as long, so it is made only
-/// once there is a picture that needs it.
-struct Twice<T>([OnceLock<T>; 2]);
+/// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
+struct Each<T>([OnceLock<T>; 4]);
 
-impl<T> Twice<T> {
-    fn get(&self, formulas: bool, make: impl FnOnce() -> Result<T>) -> Result<&T> {
-        let place = &self.0[usize::from(formulas)];
+impl<T> Each<T> {
+    /// With that of the plainest pictures.
+    fn new(plain: T) -> Each<T> {
+        Each([plain.into(), OnceLock::new(), OnceLock::new(), OnceLock::new()])
+    }
+
+    fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
+        let place = &self.0[usize::from(has.formulas) + 2 * usize::from(has.pieces)];
         if let Some(made) = place.get() {
             return Ok(made);
         }
@@ -46,8 +65,8 @@ impl<T> Twice<T> {
 /// Enough for a picture of one step from the eye.
 pub(crate) struct First {
     /// For the shapes, see [`crate::recipes::Recipes`].
-    pub sorting: Arc<[Compute; 4]>,
-    glance: Twice<Compute>,
+    pub sorting: Arc<Sorting>,
+    glance: Each<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
 }
@@ -56,17 +75,17 @@ pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
     pub show: Compute,
-    follow: Twice<[Compute; 3]>,
+    follow: Each<[Compute; 3]>,
 }
 
 impl First {
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
-        let [take, cut, share, settle] = recipes::PROGRAMS;
+        let [take, cut, share, settle] = recipes::programs(false);
         let [glance, screen, take, cut, share, settle] = side_by_side(
             card,
             [
-                (by(card, own, false), "glance"),
+                (by(card, own, Has::default()), "glance"),
                 (SCREEN, "screen"),
                 take,
                 cut,
@@ -75,15 +94,15 @@ impl First {
             ],
         )?;
         Ok(First {
-            sorting: Arc::new([take, cut, share, settle]),
-            glance: Twice([glance.into(), OnceLock::new()]),
+            sorting: Arc::new(Sorting::new([take, cut, share, settle])),
+            glance: Each::new(glance),
             screen: Arc::new(screen),
         })
     }
 
-    pub fn glance(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&Compute> {
-        let make = || Compute::new(card, by(card, own, formulas), "glance");
-        self.glance.get(formulas, make)
+    pub fn glance(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+        let make = || Compute::new(card, by(card, own, has), "glance");
+        self.glance.get(has, make)
     }
 }
 
@@ -92,9 +111,9 @@ impl Rest {
         let [bounce, shadows, slow, plan, make, show] = side_by_side(
             card,
             [
-                (by(card, own, false), "bounce"),
-                (by(card, own, false), "shadows"),
-                (slow(false), "slow"),
+                (by(card, own, Has::default()), "bounce"),
+                (by(card, own, Has::default()), "shadows"),
+                (slow(Has::default()), "slow"),
                 (QUEUES, "plan"),
                 (QUEUES, "make"),
                 (QUEUES, "show"),
@@ -104,15 +123,15 @@ impl Rest {
             plan,
             make,
             show,
-            follow: Twice([[bounce, shadows, slow].into(), OnceLock::new()]),
+            follow: Each::new([bounce, shadows, slow]),
         })
     }
 
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays.
-    pub fn follow(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&[Compute; 3]> {
-        let by = by(card, own, formulas);
-        let all = [(by, "bounce"), (by, "shadows"), (slow(formulas), "slow")];
-        self.follow.get(formulas, || side_by_side(card, all))
+    pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&[Compute; 3]> {
+        let by = by(card, own, has);
+        let all = [(by, "bounce"), (by, "shadows"), (slow(has), "slow")];
+        self.follow.get(has, || side_by_side(card, all))
     }
 }
 

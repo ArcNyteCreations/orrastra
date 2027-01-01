@@ -44,7 +44,7 @@ fn seen(p: V3) -> Pointer {
     }
 }
 
-fn begin(id: &str, node: &Name, object: &Name, number: u64, kept: &Map) -> Hand {
+fn hold(node: &Name, object: &Name) -> Hold {
     let on = format!(
         r#"{{"object": "{object}", "kind": "face", "of": [{{"shape": "{node}", "face": "+z"}}], "rest": [0.2, 0.1, 1],
         "at": [0.2, 0.1, 1], "axes": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}}"#
@@ -55,11 +55,15 @@ fn begin(id: &str, node: &Name, object: &Name, number: u64, kept: &Map) -> Hand 
         ("location".into(), ON.into()),
         ("rotation".into(), [0.0; 3].into()),
     ];
-    let hold = Hold {
+    Hold {
         given: given.into_iter().collect(),
         middle: ON,
         ..Hold::default()
-    };
+    }
+}
+
+fn begin(id: &str, node: &Name, object: &Name, number: u64, kept: &Map) -> Hand {
+    let hold = hold(node, object);
     let camera = camera();
     Hand {
         drag: Drag::new(tool(id).unwrap(), hold, kept, number, &camera, seen(ON)),
@@ -160,6 +164,15 @@ fn a_cut_is_where_the_hand_drew_it() {
         Some(End::Kept(all)) => kept = all,
         other => panic!("{other:?}"),
     }
+    // up to a face, which the next one doesn't know
+    let mut up = hand("cut_box", &kept);
+    up.to([0.3, -0.3, 0.0]);
+    up.does(Input::Next);
+    up.does(Input::Set("until".into(), "face".into()));
+    match up.does(Input::Next).end {
+        Some(End::Kept(all)) => assert_eq!(all.get("until"), None),
+        other => panic!("{other:?}"),
+    }
     let mut next = hand("cut_circle", &kept);
     next.to([0.3, 0.0, 0.0]);
     next.has("depth", &[0.13]);
@@ -225,6 +238,81 @@ fn a_cut_is_where_the_hand_drew_it() {
     assert!((4..=6).contains(&all.len()), "{all:?}");
 }
 
+/// A line across the part cuts off all on one side of it, and a cutter used before is placed again with one press, as it was.
+#[test]
+fn a_side_is_cut_off_and_a_cutter_is_placed_again() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", []);
+    let start = done(&desk);
+    let object = start.picked[0].clone();
+    let node = start.scene.objects().get(&object).unwrap().node().unwrap().clone();
+    let begin = |id: &str, kept: &Map, given: &[(&str, Value)]| {
+        let mut hand = begin(id, &node, &object, 1, kept);
+        let mut hold = hold(&node, &object);
+        (hold.wide, hold.deep) = (3.0, 3.0);
+        given
+            .iter()
+            .for_each(|(name, value)| hold.given.set(name, value.clone()));
+        hand.drag = Drag::new(tool(id).unwrap(), hold, kept, 1, &hand.camera, seen(ON));
+        hand
+    };
+    let works = |hand: &Hand| {
+        let mut edit = orrastra_core::Edit::new(State::clone(&start));
+        let args = command("draw_cut").unwrap().ready(&hand.asked.as_ref().unwrap().args);
+        change(&mut edit, "draw_cut", &args).unwrap();
+        let made = edit.state.nodes[0].clone();
+        edit.state.scene.nodes().get(&made).unwrap().clone()
+    };
+    // toward +y, so all on its left is what lies at -x: the box there goes far past the part
+    let mut side = begin("cut_side", &Map::default(), &[]);
+    side.to([0.0, 0.3, 0.0]);
+    let node_of = works(&side);
+    let middle = |node: &orrastra_scene::Node| node.setting("center").unwrap().numbers::<3>().unwrap()[0];
+    assert!(middle(&node_of) < -2.0, "{node_of:?}");
+    assert_eq!(node_of.setting("until").unwrap().text(), Some("through"));
+    side.key("E");
+    assert!(middle(&works(&side)) > 2.0, "E turns it round");
+    assert!(side.drag.key("I").is_none(), "a band of it makes no sense");
+    // let go, and it can still be turned round; the next click keeps it
+    assert!(side.does(Input::Next).end.is_none());
+    side.key("E");
+    assert!(side.does(Input::Next).end.is_some(), "it has no depth to set");
+
+    // what was drawn once comes back whole, and one press is all it takes
+    let mut first = begin("cut_line", &Map::default(), &[]);
+    for p in [[0.4, 0.0, 0.0], [0.4, 0.2, 0.0]] {
+        first.to(p);
+        first.does(Input::Next);
+    }
+    first.does(Input::Keep);
+    first.does(Input::Typed(0, Some(0.07)));
+    for key in ["C", "C", "C", "S", "I"] {
+        first.key(key);
+    }
+    first.does(Input::Typed(0, Some(0.03)));
+    let first = first.asked.unwrap().args.0;
+    assert_eq!(first.get("mode"), None, "S puts slice back to the usual");
+    let cutter = orrastra_core::cutter_of(&first, 1.0);
+    let band = [("band", 0.03.into()), ("depth", 0.07.into())];
+    let mut again = begin("cut_again", &cutter, &band);
+    again.asked = again.drag.first();
+    let node = works(&again);
+    has_all(&node, &[("depth", 0.07), ("band", 0.03)]);
+    assert_eq!(node.setting("shape").unwrap().text(), Some("drawn"));
+    let points = Value::read(node.setting("points").unwrap().text().unwrap()).unwrap();
+    assert_eq!(points.list().unwrap().len(), 3);
+    assert!(!again.drag.guides().is_empty(), "it shows what it cuts");
+    assert!(again.does(Input::Next).end.is_some());
+}
+
+#[track_caller]
+fn has_all(node: &orrastra_scene::Node, want: &[(&str, f64)]) {
+    for (name, want) in want {
+        let is = node.setting(name).unwrap().number().unwrap();
+        assert!((is - want).abs() < 1e-9, "{name} is {is}, not {want}");
+    }
+}
+
 /// Fifty cuts by the hand are the same scene as fifty commands, each is one step to undo, and one that is given up after ten changes
 /// leaves the scene as it was.
 #[test]
@@ -279,7 +367,19 @@ fn fifty_cuts_by_hand_are_fifty_commands() {
         let told = hand.to([0.05 * f64::from(i), 0.3, 0.0]);
         told.ask.into_iter().for_each(|ask| desk.ask(ask));
     }
-    done(&desk);
+    assert_eq!(done(&desk).scene.nodes().len(), 52);
+    // off the part it cuts nothing, and what it cut before doesn't stay either
+    let mut off = Ask {
+        drag: Some(900),
+        ..hand.asked.clone().unwrap()
+    };
+    off.args.0.set("location", [40.0, 0.0, 0.0].into());
+    off.args.0.take("on"); // begun beside it
+    desk.ask(off);
+    assert_eq!(done(&desk).scene.nodes().len(), 51);
+    assert!(desk.notice().is_some_and(|n| n.note), "it says so once");
+    desk.ask(hand.asked.clone().unwrap());
+    assert_eq!(done(&desk).scene.nodes().len(), 52);
     match hand.does(Input::GiveUp).end {
         Some(End::GivenUp(number)) => desk.take_back(number),
         other => panic!("{other:?}"),

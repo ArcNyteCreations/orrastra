@@ -15,6 +15,7 @@ use crate::deform::{Deform, Deformed};
 use crate::gauge::{Box3, Copied, Gauge, Group, Joined, Node, grown};
 use crate::grid::grid;
 use crate::leaf::{Along, Leaf, Outline, Outlined};
+use crate::nurbs::Smooth;
 use crate::shape::{Ends, Operation, Pattern, Relief, SeamKind, Spot};
 use crate::sweep::{Profile, Swept};
 use crate::vec3::{add, cross, dot, long, scale, sub};
@@ -72,6 +73,7 @@ enum Kind {
     Cubic,
     Edge,
     Rim,
+    Sheets,
     /// Joins what was put aside with what is in hand.
     Join = 32,
     Shell,
@@ -102,6 +104,8 @@ enum How {
     Subtract,
     Intersect,
     Between,
+    /// The one nearer to 0: parts of one surface, each with a side of its own that is inside.
+    Nearest,
 }
 
 const SWAPPED: u32 = 1 << 15;
@@ -179,6 +183,11 @@ impl Frame {
 
     fn out(&self, p: P3) -> P3 {
         (0..3).fold([0.0; 3], |all, k| add(all, scale(self.axes[k], p[k])))
+    }
+
+    fn inside(&self, p: P3) -> P3 {
+        let to = sub(p, self.at);
+        self.rows.map(|row| dot(row, to))
     }
 
     /// Of a node whose places are `back` times what is counted from `at` here.
@@ -413,6 +422,13 @@ impl Written {
             unit,
             made_of: None,
         })
+    }
+
+    /// Whether it has steps that read many pieces: only programs with `PIECES` in recipe.slang know them.
+    pub fn has_pieces(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step[0][3].to_bits() & 0xff == Kind::Sheets as u32)
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.
@@ -1017,7 +1033,7 @@ impl Writer<'_> {
                             }
                             _ => unreachable!("done above"),
                         };
-                        let edges = n[3].max(n[4]).max(n[5]);
+                        let edges = n[3].abs().max(n[4]).max(n[5]);
                         let (first, many, near) = self.outline(&points, 1.75 * edges + n[6] + joint.deep_in());
                         cost += if near < 0.0 { points.len() as u32 / 4 } else { 1 };
                         (n[0], n[1], last) = (first, many, near);
@@ -1037,7 +1053,7 @@ impl Writer<'_> {
                 (Kind::Revolved, vec![first, many, 0.0, 0.0, 0.0, 0.0, 0.0, near])
             }
             Leaf::Sweep(swept) => return self.sweep(swept, f, joint),
-            Leaf::Surface(_) => bail!("it has a smooth surface, which has no formula"),
+            Leaf::Surface(smooth) => return self.smooth(smooth, f, joint),
             Leaf::Lattice(pattern, cell, thick) => {
                 let kind = match pattern {
                     Pattern::Gyroid => Kind::Gyroid,
@@ -1105,6 +1121,81 @@ impl Writer<'_> {
         let near = near.map_or(-1.0, |rows| self.data(rows));
         let many = points.len() as f64;
         (self.data(points), many, near)
+    }
+
+    /// Its sheets, some that lie beside each other in one step, so a ray asks only for the near ones.
+    fn smooth(&mut self, of: &Smooth, f: &Frame, joint: &Joint) -> Result<()> {
+        let k = f.by;
+        let half = of.half();
+        // several are one solid first, and that is joined: the cells look at them together, and only the nearest knows what is inside
+        let groups = of.groups();
+        let joins = groups.len() == 1;
+        let begins = joint.how == How::Begins;
+        let how = if half.is_ok() { How::Union } else { How::Nearest };
+        let each = if joins {
+            *joint
+        } else {
+            Joint::sharp(how, joint.deep_in())
+        };
+        let mut joint_of = if joins {
+            each
+        } else {
+            Joint {
+                how: How::Begins,
+                ..each
+            }
+        };
+        for sheets in groups {
+            let [u, v] = sheets[0].order;
+            let balls: Vec<_> = sheets.iter().map(|sheet| sheet.ball()).collect();
+            let middle = scale(
+                balls.iter().fold([0.0; 3], |a, b| add(a, b.0)),
+                1.0 / balls.len() as f64,
+            );
+            let around = balls
+                .iter()
+                .map(|(at, around)| long(sub(*at, middle)) + around)
+                .fold(0.0, f64::max);
+            // The card keeps fewer digits of where it is. The points go by those it has, or two sheets would not meet at their edge
+            let mut at = f.turned(middle, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+            at.at = at.at.map(|x| f64::from(x as f32));
+            let from = f.inside(at.at);
+            let roomy = |around: f64| around * k * (1.0 + 1e-5) + 1e-3;
+            let balls = balls.iter().map(|(at, around)| {
+                let p = scale(sub(*at, from), k);
+                [p[0], p[1], p[2], roomy(*around)]
+            });
+            // each one's points, and of a solid which way its corners face
+            let points = sheets.iter().flat_map(|sheet| {
+                let points = sheet.points.iter().map(|[x, y, z, w]| {
+                    let p = scale(sub([*x, *y, *z], scale(from, *w)), k);
+                    [p[0], p[1], p[2], *w]
+                });
+                let corners = sheet.corners.iter().filter(|_| half.is_err());
+                points.chain(corners.map(|[x, y, z]| [*x, *y, *z, 0.0]))
+            });
+            let first = self.data(balls.chain(points).map(|row| row.map(|x| x as f32)).collect());
+            let (half, out) = match half {
+                Ok(half) => (half * k, 0.0),
+                Err(out) => (0.0, out),
+            };
+            let many = sheets.len();
+            let numbers = [first, u as f64, v as f64, half, out, roomy(around) + half, many as f64];
+            let made = step(
+                Kind::Sheets as u32 | joint_of.bits(),
+                &at,
+                &numbers,
+                joint_of.size,
+                joint_of.deep,
+            );
+            // two or three of them are looked at closely, the others only passed
+            self.push(made, 4 + (u * v) as u32 + many as u32 / 4)?;
+            joint_of = each;
+        }
+        match joins || begins {
+            true => Ok(()),
+            false => self.joins(joint),
+        }
     }
 
     /// Each leg is a solid of its own, so a ray asks only for the near ones.
