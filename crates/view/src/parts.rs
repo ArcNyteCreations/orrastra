@@ -1164,7 +1164,7 @@ fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Res
 /// keeps it when others come and go.
 fn color_apart(all: &mut [Arc<Part>]) {
     const HUES: [f32; 9] = [0.0, 26.0, 50.0, 98.0, 160.0, 192.0, 222.0, 272.0, 322.0];
-    const TONES: [[f32; 2]; 3] = [[0.5, 0.86], [0.68, 0.56], [0.24, 0.9]]; // how much of its hue, and how bright
+    const TONES: [[f32; 2]; 3] = [[0.5, 0.86], [0.68, 0.64], [0.24, 0.9]]; // how much of its hue, and how bright
     const MANY: u32 = (HUES.len() * TONES.len()) as u32;
     let mut taken = 0u32;
     for part in all {

@@ -79,8 +79,8 @@ float3 of_ball(Look* v, float3 up, float3 way)
     return lerp(lerp(dot_of(v, at), dot_of(v, at + int2(1, 0)), beside.x), lerp(dot_of(v, at + int2(0, 1)), dot_of(v, at + int2(1, 1)), beside.x), beside.y);
 }
 
-// How much of a light gets to a side that faces it so far. It ends beyond the side and without a kink, which would look like one of the surface.
-float soft(float straight) { float x = saturate((straight + 0.4) / 1.4); return x * x; }
+// How much of a light gets to a side that faces it so far. It ends softly: a sudden end looks like a crease of the surface.
+float soft(float straight) { float x = max(straight + 0.3, 0.0); return straight < 0.3 ? x * x / 1.2 : straight; }
 
 // By the studio: one light from the upper left, a soft one from the right, and sky from above.
 float4 lit(Look* v, float3 own, uint flags, float3 up, float3 way)

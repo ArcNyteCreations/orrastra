@@ -18,7 +18,7 @@ use orrastra_nodes::Results;
 use orrastra_render::judge::{Limits, Picture, flip, write_png};
 use orrastra_render::{Limits as Works, Pane, Tracer};
 use orrastra_scene::Scene;
-use orrastra_view::Shown;
+use orrastra_view::{Part, Shown};
 use stage::{parts, seen};
 
 const SIZE: [u32; 2] = [640, 360];
@@ -129,8 +129,8 @@ fn camera(tool: &Tool) -> Camera {
     }
 }
 
-/// As it is drawn while a hand moves, and once it rests.
-fn drawn(desk: &Desk, turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> [Vec<u8>; 2] {
+/// As it is drawn while a hand moves, once it rests, and four times as wide and high, made small again.
+fn drawn(desk: &Desk, turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> [Vec<u8>; 3] {
     let subject = stage::subject(desk, &shown.parts, &Scene::new(), &Arc::new(Results::default())).0;
     let plainly = shown.plainly(&Arc::new(subject));
     let mut pane = Pane::new(tracer.card(), SIZE).unwrap();
@@ -138,11 +138,23 @@ fn drawn(desk: &Desk, turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> 
     tracer.plain(&mut pane, &plainly, None, &into).unwrap();
     let moving = into.read(turns).unwrap();
     (0..16).for_each(|n| tracer.plain(&mut pane, &plainly, Some(n), &into).unwrap());
-    [moving, into.read(turns).unwrap()]
+    let rest = into.read(turns).unwrap();
+    let wide = SIZE.map(|s| s * 4);
+    let mut pane = Pane::new(tracer.card(), wide).unwrap();
+    let into = Image::new(tracer.card(), wide, Format::Color).unwrap();
+    tracer.plain(&mut pane, &plainly, None, &into).unwrap();
+    let dots = into.read(turns).unwrap();
+    let row = wide[0] as usize * 4;
+    let large = (0..(SIZE[0] * SIZE[1] * 4) as usize).map(|i| {
+        let (x, y) = (i / 4 % SIZE[0] as usize * 4, i / 4 / SIZE[0] as usize * 4);
+        let all = (0..16).map(|k| u32::from(dots[(y + k / 4) * row + (x + k % 4) * 4 + i % 4]));
+        (all.sum::<u32>() / 16) as u8
+    });
+    [moving, rest, large.collect()]
 }
 
 /// Draws some of the cases into this folder, and gives for each what it is called, as it moves and as it rests.
-fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture; 2])> {
+fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture; 3])> {
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut tracer = Tracer::new(&card, Works::default()).unwrap();
@@ -154,8 +166,13 @@ fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture;
         let shape = &parts.all[0].shape;
         assert!(!shape.partly && shape.bodies.iter().all(|b| b.levels().is_none()));
         let name = case.name.trim().replace(", ", "-").replace(' ', "-");
-        let both = drawn(&desk, &mut turns, &mut tracer, &seen(&parts, &camera(&case.tool)));
-        for (bytes, file) in both.iter().zip(files(folder, &name)) {
+        // the color it has in the pictures that are kept
+        let mut part = Part::clone(&parts.all[0]);
+        part.color = [0.8, 0.59052, 0.42];
+        let mut shown = seen(&parts, &camera(&case.tool));
+        shown.parts.all = [Arc::new(part)].into();
+        let drawn = drawn(&desk, &mut turns, &mut tracer, &shown);
+        for (bytes, file) in drawn.iter().zip(files(folder, &name)) {
             let shown: Vec<[u8; 3]> = bytes.chunks(4).map(|p| [p[0], p[1], p[2]]).collect();
             write_png(&file, SIZE.map(|s| s as usize), &shown).unwrap();
         }
@@ -166,16 +183,17 @@ fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture;
     all
 }
 
-fn files(folder: &Path, name: &str) -> [PathBuf; 2] {
-    ["moving", "rest"].map(|how| folder.join(format!("{name}-{how}.png")))
+fn files(folder: &Path, name: &str) -> [PathBuf; 3] {
+    ["moving", "rest", "large"].map(|how| folder.join(format!("{name}-{how}.png")))
 }
 
-fn read(folder: &Path, name: &str) -> [Picture; 2] {
+fn read(folder: &Path, name: &str) -> [Picture; 3] {
     files(folder, name).map(|file| Picture::read(&file).unwrap())
 }
 
 /// The view's edges are no worse than those of stage 2, whose pictures are kept here, while the hand moves and at rest. `-large` is stage 2's
-/// drawing too, taken four times as wide and high and made small again: it says what there is to see, and both are held against it. A few of
+/// drawing too, taken four times as wide and high and made small again: it says what there is to see. Each is held against its own, as the
+/// light has changed since, and the two of them are roughly the same. A few of
 /// the cases, from all parts of the list; on a real card, and before the view is drawn in another way, set `ORRASTRA_ALL_CASES`.
 #[test]
 fn edges_are_no_worse_than_they_were() {
@@ -187,21 +205,29 @@ fn edges_are_no_worse_than_they_were() {
     let now = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let mut worse = vec![];
     for (name, is) in draw(&now, |i| i % every == every / 2) {
-        let truth = Picture::read(&kept().join(format!("{name}-large.png"))).unwrap();
+        let before = read(&kept(), &name);
+        let light = flip(&before[2], &is[2]).unwrap().score();
+        println!("{name}: the light {light:?}");
+        if light.mean > 0.05 {
+            worse.push(format!("{name} shows something else: {light:?}"));
+        }
         // With one ray for each pixel a line thinner than a pixel comes out as dashes, in any drawing. Where they fall is chance, and decides
         // the worst tile of a moving picture.
+        let large = &is[2];
         for (how, is, was, chance) in is
             .iter()
-            .zip(&read(&kept(), &name))
+            .zip(&before)
             .zip([("moving", 0.02), ("rest", 0.0)])
             .map(|((is, was), (how, chance))| (how, is, was, chance))
         {
-            let [is, was] = [is, was].map(|p| flip(&truth, p).unwrap().score());
+            let is = flip(large, is).unwrap().score();
+            let was = flip(&before[2], was).unwrap().score();
             println!("{name}, {how}: {is:?}, was {was:?}");
+            // Stage 2 took its two pictures from the same places in a pixel, so they are alike by a little more than they are right.
             let most = Limits {
-                mean: was.mean,
-                p99: was.p99 + 0.5 * chance,
-                worst_tile: was.worst_tile + chance,
+                mean: was.mean + 0.0006,
+                p99: was.p99 + 0.03 + 0.5 * chance,
+                worst_tile: was.worst_tile + 0.006 + chance,
             };
             let broken = most.broken_by(&is);
             if !broken.is_empty() {
