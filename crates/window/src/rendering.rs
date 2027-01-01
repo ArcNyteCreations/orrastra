@@ -3,8 +3,8 @@
 //! with as many pixels as it gets done in time, then all that rest, in turns. What it is given is worked out in jobs.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -12,9 +12,11 @@ use orrastra_color::{Check, Colors, Output};
 use orrastra_core::{CardShare, CardUse, Desk, Rendered, Shading, Urgency};
 use orrastra_gpu::{Card, Image};
 use orrastra_nodes::Time;
-use orrastra_render::{Follows, Heard, Limits, OnCard, Order, Quality, Renderer, Shown as Made, Subject, View};
+use orrastra_render::{
+    Drawn, Follows, Heard, Limits, OnCard, Order, Plainly, Quality, Renderer, Shown as Made, Subject, View, Wanted,
+};
 use orrastra_scene::Name;
-use orrastra_view::{Parts, Rendering, Shown, Subjects};
+use orrastra_view::{Left, Parts, Rendering, Shown, Subjects};
 
 use crate::view_pen::RESTS;
 use crate::{Inside, Worked, version_of};
@@ -36,15 +38,16 @@ const WHO: &str = "rendered";
 /// A picture that gets cleaner is looked at so often, and once it is a few seconds old, so often.
 const LOOKS: Duration = Duration::from_millis(16);
 const LOOKS_LATER: Duration = Duration::from_millis(100);
-/// With no view that needs it, it lets go of the card's memory after so long. It can't while its programs are made, so then it is asked
-/// again this often.
-const KEEPS: Duration = Duration::from_secs(10);
-const ASKS: Duration = Duration::from_secs(1);
+/// A plain view that moves is waited for so long, so that it goes with all else in the window. And then it is looked for so often.
+const WAITS: Duration = Duration::from_millis(12);
+const LOOKS_NOW: Duration = Duration::from_millis(2);
 
-/// Has the views made that are rendered. Lives on the thread that draws.
+/// Has the views made. Lives on the thread that draws.
 pub struct RenderPen {
     // in the order they have to go
     views: Vec<Seen>,
+    plain: Vec<Option<Plain>>,
+    quiet: Instant,
     _on_card: OnCard,
     renderer: Renderer,
     share: CardShare,
@@ -60,8 +63,6 @@ pub struct RenderPen {
     fewer: u32,
     /// When a view moved last.
     moved: Instant,
-    /// When one was last there that needs it.
-    needed: Instant,
     colors: Option<Arc<Colors>>,
     told: Arc<Told>,
 }
@@ -69,10 +70,21 @@ pub struct RenderPen {
 /// What it said of itself.
 #[derive(Default)]
 struct Told {
-    /// Its programs are made, or can't be.
-    ready: AtomicBool,
     /// The last order that can't be made.
     failed: AtomicU64,
+    /// Numbers of views that can't be drawn.
+    not_drawn: Mutex<Vec<u64>>,
+}
+
+/// How a view is drawn without light, or the lines around things in one with it.
+struct Plain {
+    shown: Shown,
+    wanted: Wanted,
+    /// What the engine calls it.
+    number: u64,
+    /// The newest picture, also of what was wanted before.
+    drawn: Option<Drawn>,
+    failed: bool,
 }
 
 /// What the picture of a view depends on.
@@ -164,7 +176,16 @@ impl RenderPen {
         let (loose, told) = (desk.loose(), Arc::<Told>::default());
         let tells = told.clone();
         let tell = move |heard| match (heard, loose.desk()) {
-            (Heard::Ready(_), _) => tells.ready.store(true, Ordering::Release),
+            (Heard::NotDrawn(_, number, why), desk) => {
+                tells
+                    .not_drawn
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(number);
+                if let Some(desk) = desk {
+                    desk.note(&format!("The engine could not draw a view: {why:#}"));
+                }
+            }
             (Heard::Did(done, load, _), Some(desk)) => desk.performance().rendered(Rendered {
                 paths: done.samples,
                 rays: done.samples + done.bounces + done.shadows,
@@ -177,7 +198,6 @@ impl RenderPen {
             }),
             (Heard::Failed(order, why), desk) => {
                 tells.failed.store(order, Ordering::Release);
-                tells.ready.store(true, Ordering::Release);
                 if let Some(desk) = desk {
                     desk.tell(&format!("The rendered view could not be made: {why:#}"), true);
                 }
@@ -187,6 +207,8 @@ impl RenderPen {
         let renderer = Renderer::start(Limits::default(), tell)?;
         let pen = RenderPen {
             views: vec![],
+            plain: vec![],
+            quiet: Instant::now(),
             _on_card: renderer.use_card(card),
             renderer,
             share: desk.card_memory().share(),
@@ -196,7 +218,6 @@ impl RenderPen {
             speed: 0.0,
             fewer: FEWEST,
             moved: Instant::now(),
-            needed: Instant::now(),
             colors: None,
             told,
         };
@@ -205,16 +226,22 @@ impl RenderPen {
     }
 
     /// Asks for what these views show, and takes what is there.
-    pub fn draw(&mut self, views: &[(Shown, [u32; 2])]) {
+    /// `quiet`: since when the window has shown nothing new.
+    pub fn draw(&mut self, views: &[(Shown, [u32; 2])], quiet: Instant) {
+        if quiet > self.quiet {
+            self.quiet = quiet;
+            self.renderer.stir();
+        }
+        self.plainly(views);
         self.views.resize_with(views.len(), Seen::default);
         self.colors = None;
         let mut moves = false;
         for (seen, (shown, size)) in self.views.iter_mut().zip(views) {
-            let Some(rendering) = &shown.rendering else {
+            let Some((rendering, colors)) = shown.rendering.as_ref().and_then(|r| Some((r, r.colors.as_ref()?))) else {
                 *seen = Seen::default();
                 continue;
             };
-            self.colors = Some(rendering.colors.clone());
+            self.colors = Some(colors.clone());
             let asked = Asked {
                 subject: rendering.subject.clone(),
                 view: shown.eye.view(),
@@ -230,7 +257,6 @@ impl RenderPen {
             }
         }
         if let Some(colors) = &self.colors {
-            self.needed = Instant::now();
             self.renderer.colors(colors.clone());
         }
         self.says();
@@ -243,6 +269,77 @@ impl RenderPen {
             self.moved = Instant::now();
         }
         self.asks(moves);
+    }
+
+    /// Has the plain views drawn, and the lines in the others.
+    fn plainly(&mut self, views: &[(Shown, [u32; 2])]) {
+        for i in views.len()..self.plain.len() {
+            self.renderer.view(i, None);
+        }
+        self.plain.resize_with(views.len(), || None);
+        let not_drawn = std::mem::take(&mut *self.told.not_drawn.lock().unwrap_or_else(PoisonError::into_inner));
+        let began = Instant::now();
+        let mut new = vec![];
+        for (i, (held, (shown, size))) in self.plain.iter_mut().zip(views).enumerate() {
+            let Some(rendering) = &shown.rendering else {
+                if held.take().is_some() {
+                    self.renderer.view(i, None);
+                }
+                continue;
+            };
+            // the engine can be a step behind, and draws the colors of what it has
+            let shown = Shown {
+                parts: rendering.parts.clone(),
+                ..shown.clone()
+            };
+            let failed = self.views.get(i).is_some_and(|s| s.failed == Some(s.change));
+            let lit = rendering.colors.is_some() && !failed;
+            let subject = &rendering.subject;
+            let same = |p: &Plain| {
+                let of = &p.wanted;
+                p.shown.same(&shown) && Arc::ptr_eq(&of.plainly.subject, subject) && (of.size, of.lit) == (*size, lit)
+            };
+            if !held.as_ref().is_some_and(same) {
+                let mut looks = shown.looks(subject);
+                let drawn = held.take().and_then(|old| {
+                    let tints = old.wanted.plainly.looks.tints;
+                    if tints == looks.tints {
+                        looks.tints = tints;
+                    }
+                    old.drawn
+                });
+                let wanted = Wanted {
+                    plainly: Plainly {
+                        subject: subject.clone(),
+                        view: shown.eye.view(),
+                        looks,
+                    },
+                    size: *size,
+                    lit,
+                };
+                let number = self.renderer.view(i, Some(wanted.clone()));
+                if drawn.is_some() && !lit {
+                    new.push((i, number));
+                }
+                *held = Some(Plain {
+                    shown,
+                    wanted,
+                    number,
+                    drawn,
+                    failed: false,
+                });
+            }
+        }
+        for (i, number) in new {
+            self.renderer.wait(i, number, WAITS.saturating_sub(began.elapsed()));
+        }
+        for (i, held) in self.plain.iter_mut().enumerate() {
+            let Some(held) = held else { continue };
+            held.drawn = self.renderer.drawn(i).or(held.drawn.take());
+            if not_drawn.contains(&held.number) {
+                (held.failed, held.drawn) = (true, None);
+            }
+        }
     }
 
     /// Gives the engine what is wanted most, unless it works on that.
@@ -289,19 +386,22 @@ impl RenderPen {
             self.fewer = FEWEST;
         }
         let fewer = if whole.is_some() { 1 } else { self.fewer };
-        let number = self.renderer.render(Order {
-            subject: asked.subject.clone(),
-            view: asked.view,
-            size: asked.size.map(|s| s.div_ceil(fewer)),
-            quality: Quality {
-                samples: whole.unwrap_or(SAMPLES),
-                ..Default::default()
+        let number = self.renderer.render_in(
+            i,
+            Order {
+                subject: asked.subject.clone(),
+                view: asked.view,
+                size: asked.size.map(|s| s.div_ceil(fewer)),
+                quality: Quality {
+                    samples: whole.unwrap_or(SAMPLES),
+                    ..Default::default()
+                },
+                follows: match whole {
+                    Some(_) => Follows::Resting,
+                    None => Follows::Moving,
+                },
             },
-            follows: match whole {
-                Some(_) => Follows::Resting,
-                None => Follows::Moving,
-            },
-        });
+        );
         self.orders.push_back(Ordered {
             number,
             view: i,
@@ -339,8 +439,18 @@ impl RenderPen {
     }
 
     fn takes_newest(&mut self) {
-        let Some(made) = self.renderer.newest() else { return };
+        for i in 0..self.views.len() {
+            self.takes_newest_in(i);
+        }
+    }
+
+    fn takes_newest_in(&mut self, i: usize) {
+        let Some(made) = self.renderer.newest_in(i) else { return };
         let Some(of) = self.orders.iter().find(|o| o.number == made.order).copied() else {
+            // it is an old one, but the lines around things may be others
+            if let Some((old, _)) = self.views[i].made.as_mut().filter(|(old, _)| old.order == made.order) {
+                *old = made;
+            }
             return;
         };
         let mine = |s: &&mut Seen| s.asked.is_some() && of.change >= s.first;
@@ -351,7 +461,7 @@ impl RenderPen {
         seen.came = seen.came.max(of.number);
         if is_first && of.whole.is_none() && made.took > 0.0 {
             self.waits = None;
-            let pixels = made.image.size().iter().map(|s| *s as f32).product::<f32>();
+            let pixels = made.size.iter().map(|s| *s as f32).product::<f32>();
             self.speed = made.samples * pixels / made.took;
             let all = seen.asked.as_ref().map_or([0; 2], |a| a.size);
             let all = all.iter().map(|s| *s as f32).product::<f32>();
@@ -369,44 +479,55 @@ impl RenderPen {
         }
     }
 
-    /// The newest picture of a view. It may be of a moment before.
+    /// The newest picture of a view. It may be of a moment before, or of another size. None: the engine can't draw it, or not yet.
     pub fn picture(&self, view: usize) -> Option<&Image> {
-        let (made, _) = self.views.get(view)?.made.as_ref()?;
-        Some(&made.image)
+        let plain = self.plain.get(view)?.as_ref()?;
+        let made = self.views.get(view).and_then(|s| s.made.as_ref());
+        let drawn = plain.drawn.as_ref().map(|d| &*d.image);
+        made.map(|(made, _)| &*made.image).or(drawn)
+    }
+
+    /// Whether that picture is of what the view shows now, with all its pixels.
+    pub fn is_rough(&self, view: usize) -> bool {
+        let Some(Some(plain)) = self.plain.get(view) else {
+            return false;
+        };
+        let drawn = plain
+            .drawn
+            .as_ref()
+            .is_some_and(|d| d.number == plain.number && d.image.size() == plain.wanted.size);
+        !drawn && !plain.failed && self.views.get(view).is_none_or(|s| s.made.is_none())
     }
 
     /// When to draw again, for what is on its way.
     pub fn again(&self) -> Option<Duration> {
-        if self.views.iter().all(|s| s.asked.is_none()) {
-            let ready = self.told.ready.load(Ordering::Acquire);
-            let left = KEEPS.saturating_sub(self.needed.elapsed());
-            return Some(if ready { left } else { left.max(ASKS) });
-        }
+        let rough = (0..self.plain.len()).any(|i| self.is_rough(i)).then_some(LOOKS_NOW);
+        let steps = |p: &Plain| !p.wanted.lit && !p.failed && !p.drawn.as_ref().is_some_and(|d| d.finished);
+        let smooth = self.plain.iter().flatten().any(steps);
+        let smooth = smooth.then(|| RESTS.saturating_sub(self.quiet.elapsed()).max(LOOKS));
         let young = self.views.iter().filter_map(|s| s.since).any(|s| s.elapsed() < ASLEEP);
         let waits = self.views.iter().any(|s| !s.is_done(&self.colors));
-        waits.then_some(if young { LOOKS } else { LOOKS_LATER })
-    }
-
-    /// Nothing has needed it for a while. It can't stop while its programs are made.
-    pub fn is_over(&self) -> bool {
-        self.needed.elapsed() >= KEEPS && self.told.ready.load(Ordering::Acquire)
+        let light = waits.then_some(if young { LOOKS } else { LOOKS_LATER });
+        [rough, smooth, light].into_iter().flatten().min()
     }
 }
 
 /// What the engine is given, as far as it is worked out.
 #[derive(Default)]
 pub(crate) struct Prepared {
-    subjects: Worked<Subjects>,
+    subjects: Worked<(Parts, Subjects)>,
     /// The version of the scene and the moment for which the nodes of its materials are worked out.
     looks: Option<(u64, Time)>,
     colors: Worked<Option<Arc<Colors>>>,
+    /// Of a view that shows no shapes.
+    nothing: Arc<Subject>,
 }
 
 impl Inside {
-    /// What each view leaves out that is rendered.
-    fn renders(&self) -> Vec<Arc<HashSet<Name>>> {
+    /// What each view leaves out, of all or only of those that are rendered.
+    pub(crate) fn leave_out(&self, rendered: bool) -> Vec<Arc<HashSet<Name>>> {
         let views = self.look.views.iter().enumerate();
-        let views = views.filter(|(_, v)| v.shading == Shading::Rendered && v.shows.shapes);
+        let views = views.filter(|(_, v)| v.shows.shapes && (v.shading == Shading::Rendered || !rendered));
         let mut all: Vec<Arc<HashSet<Name>>> = vec![];
         for hidden in views.map(|(i, _)| self.leaves_out(i)) {
             if !all.iter().any(|h| Arc::ptr_eq(h, hidden)) {
@@ -418,7 +539,7 @@ impl Inside {
 
     /// Has it worked out what the engine needs for the views that are rendered.
     pub(crate) fn render(&mut self) {
-        let views = self.renders();
+        let views: Vec<Left> = self.leave_out(true).into_iter().map(|hidden| (hidden, true)).collect();
         if views.is_empty() {
             if self.rendering.looks.is_some() {
                 let (scene, time) = (&self.now.scene, self.wanted.time);
@@ -429,7 +550,7 @@ impl Inside {
             return;
         }
         let (parts, scene) = (self.parts.get(), self.now.scene.clone());
-        let hidden: Vec<_> = views.iter().map(|h| Arc::as_ptr(h).addr()).collect();
+        let hidden: Vec<_> = views.iter().map(|(h, _)| Arc::as_ptr(h).addr()).collect();
         // How materials look is asked of nodes only where a view shows it.
         let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
         let fed = scene.has_paint() || scene.materials().iter().any(|(_, m)| m.feeds().next().is_some());
@@ -445,16 +566,17 @@ impl Inside {
         let (grade, desk) = (scene.grade(), self.desk.clone());
         self.rendering
             .subjects
-            .keep_up(&self.desk, "Rendered view", version, move |old, job| {
+            .keep_up(&self.desk, "Rendered view", version, move |before, job| {
+                let (_, old) = before;
                 let results = engine.results(WHO);
                 if fed && !results.done {
-                    return Ok(old.clone()); // they come, and until then the last ones are better than none
+                    return Ok(before.clone()); // they come, and until then the last ones are better than none
                 }
                 let next = old.next(&parts, &scene, &results, &views, &engine.bench(job))?;
                 for wrong in next.wrong.iter().filter(|w| !old.wrong.contains(w)) {
                     desk.tell(wrong, true);
                 }
-                Ok(next)
+                Ok((parts.as_ref().clone(), next))
             });
         let version = (self.now.version, 0, 1);
         self.rendering
@@ -467,15 +589,29 @@ impl Inside {
             });
     }
 
-    /// What the engine draws a view from, if that is rendered and it is there.
-    pub(crate) fn rendering(&self, view: usize, hidden: &Arc<HashSet<Name>>) -> Option<Rendering> {
+    /// What the engine draws a view from, if that is there. `parts`: see [`Inside::drawn_in`].
+    pub(crate) fn rendering(&self, view: usize, hidden: &Arc<HashSet<Name>>, parts: &Parts) -> Option<Rendering> {
         let look = &self.look.views[view];
-        if look.shading != Shading::Rendered || !look.shows.shapes {
-            return None;
+        let plain = |subject: &Arc<Subject>| Rendering {
+            subject: subject.clone(),
+            parts: parts.clone(),
+            colors: None,
+        };
+        if !look.shows.shapes {
+            return Some(plain(&self.rendering.nothing));
         }
-        Some(Rendering {
-            subject: self.rendering.subjects.get().get(hidden)?.clone(),
-            colors: Option::clone(&self.rendering.colors.get())?,
-        })
+        let (made, colors) = (self.rendering.subjects.get(), self.rendering.colors.get());
+        if let (true, Some(subject), Some(colors)) = (
+            look.shading == Shading::Rendered,
+            made.1.get(&(hidden.clone(), true)),
+            &*colors,
+        ) {
+            return Some(Rendering {
+                subject: subject.clone(),
+                parts: made.0.clone(),
+                colors: Some(colors.clone()),
+            });
+        }
+        parts.plain.get(&(hidden.clone(), false)).map(plain)
     }
 }

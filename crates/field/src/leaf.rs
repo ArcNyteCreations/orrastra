@@ -270,6 +270,14 @@ impl Leaf {
         }
     }
 
+    /// How the upright corners of an outline are taken off.
+    pub fn corner(&self) -> Option<Bend> {
+        match self {
+            Leaf::Pulled(o) => Some(o.corner),
+            _ => None,
+        }
+    }
+
     /// What a round wall goes round, from end to end, and the straight line on the wall through a place on it, where it has one.
     pub fn axis(&self, side: u32, p: P3) -> Option<([P3; 2], Option<[P3; 2]>)> {
         let radii = match self {

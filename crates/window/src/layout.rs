@@ -147,16 +147,17 @@ impl Side {
 /// A panel can't be made smaller by hand: its button and a few lines are always there to reach, and numbers can be read.
 fn least(editor: Editor) -> [f32; 2] {
     match editor {
-        Editor::Objects | Editor::Settings | Editor::Steps => [260.0, 100.0],
+        Editor::Objects | Editor::Settings | Editor::Steps | Editor::Layers => [260.0, 100.0],
         _ => [180.0, 100.0],
     }
 }
 
-const NAMES: [(Editor, &str); 8] = [
+const NAMES: [(Editor, &str); 9] = [
     (Editor::View, "view"),
     (Editor::Objects, "objects"),
     (Editor::Settings, "settings"),
     (Editor::Steps, "steps"),
+    (Editor::Layers, "layers"),
     (Editor::Nodes, "nodes"),
     (Editor::Python, "python"),
     (Editor::Addons, "addons"),
@@ -619,10 +620,11 @@ impl Layout {
                     .map(|(p, _)| p);
                 let largest = placed.max_by(|a, b| (a.1.w * a.1.h).total_cmp(&(b.1.w * b.1.h)));
                 let Some((beside, _)) = largest else { return false };
-                // the steps go with the settings of the one that is picked
-                let beside = placed_settings.filter(|_| *editor == Editor::Steps).unwrap_or(beside);
+                // steps and layers go with the settings of the one that is picked
+                let is_list = matches!(editor, Editor::Steps | Editor::Layers);
+                let beside = placed_settings.filter(|_| is_list).unwrap_or(beside);
                 let (side, share) = match editor {
-                    Editor::Steps => (Side::Top, 0.4),
+                    Editor::Steps | Editor::Layers => (Side::Top, 0.4),
                     Editor::Objects | Editor::Settings => (Side::Right, 0.25),
                     _ => (Side::Bottom, 0.5),
                 };

@@ -143,6 +143,10 @@ pub(crate) trait Recipes {
         if kind == "cut" && self.word(node, "mode") != "add" {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
+        // faces that go in leave less
+        if kind == "extrude_faces" && self.number(node, "distance") <= 0.0 {
+            return self.bounds(self.first(node)?, deep + 1, left);
+        }
         // it rounds edges, and leaves the faces where they are
         if kind == "field_edge_bevel" {
             return self.bounds(self.first(node)?, deep + 1, left);

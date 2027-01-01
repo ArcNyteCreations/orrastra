@@ -7,6 +7,7 @@ mod broke;
 mod clipboard;
 mod devices;
 mod hands;
+mod leave;
 mod lost;
 mod open;
 mod outside;
@@ -52,9 +53,9 @@ fn main() -> ExitCode {
     orrastra_gpu::go_first();
     if let Err(e) = run() {
         trouble::tell(&format!("{e:#}"));
-        return ExitCode::FAILURE;
+        leave::now(1);
     }
-    ExitCode::SUCCESS
+    leave::now(0)
 }
 
 fn run() -> Result<()> {
@@ -134,7 +135,7 @@ fn run() -> Result<()> {
     }
     ran?;
     if app.trial_failed {
-        std::process::exit(1); // it said why; a box would keep whoever started it waiting
+        leave::now(1); // it said why; a box would keep whoever started it waiting
     }
     let Some(why) = app.failed else { return Ok(()) };
     if !desk.now().changed() {

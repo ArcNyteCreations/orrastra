@@ -36,8 +36,7 @@ struct View
     float2 shift;               // the picture is taken so far beside, in pixels: see `mean`
     float share, hover_share;   // how much of `mean` this picture is, and its line around what a click would pick
     uint mean;                  // the light of all pictures of this view at rest, each with another `shift`; alpha: how much
-    uint rendered;              // of a pixel that line covers. ALONE: there is only this one picture
-    uint2 rendered_size;        // `rendered`: what the picture engine makes of the view, ALONE without one
+    uint spare;                 // of a pixel that line covers. ALONE: there is only this one picture
 };
 static const uint ALONE = 0xffffffff; // every smaller number can be an image, 0 as well
 // The rough picture has this much fewer pixels each way.
@@ -521,18 +520,6 @@ float4 behind(float4 at: SV_Position): SV_Target
     return float4(ground(at.xy, lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255), v.clear > 0 ? 1 : NOTHING);
 }
 
-// What the picture engine has there. While the view moves its picture has fewer pixels.
-float3 rendered(View* v, int2 at)
-{
-    Texture2D<float4> from = images[v.rendered];
-    if (all(v.rendered_size == uint2(v.size))) return from[at].rgb;
-    float2 there = (float2(at) + 0.5) / v.size * float2(v.rendered_size) - 0.5;
-    int2 low = int2(floor(there)), last = int2(v.rendered_size) - 1;
-    float2 part = there - float2(low);
-    int2 a = clamp(low, 0, last), b = clamp(low + 1, 0, last);
-    return lerp(lerp(from[a].rgb, from[int2(b.x, a.y)].rgb, part.x), lerp(from[int2(a.x, b.y)].rgb, from[b].rgb, part.x), part.y);
-}
-
 // Puts a line around what is picked, a white one twice as thick around the active object, a thin blue one around what a click
 // would pick, and a faint one where what is picked is behind something. Softens the steps along edges, or adds the picture to
 // the others of a view at rest, which leaves no steps.
@@ -570,12 +557,7 @@ void finish(uint3 id: SV_DispatchThreadID)
         }
     }
     float3 color = here.rgb;
-    if (v.rendered != ALONE)
-    {
-        color = rendered(v, at);
-        if (abs(here.a - NOTHING) < 0.01) color = ground(float2(at) + 0.5, color);
-    }
-    else if (most - least > 0.06 && (v.mean == ALONE || v.share == 1))
+    if (most - least > 0.06 && (v.mean == ALONE || v.share == 1))
     {
         // along the edge, not across it
         float across = abs(dot(near[0].rgb - near[2].rgb, float3(0.33))), up = abs(dot(near[1].rgb - near[3].rgb, float3(0.33)));

@@ -404,6 +404,7 @@ impl Inside {
     /// there, and the keyboard stays with it until the mouse is pressed in the view.
     pub(crate) fn run_tool(&mut self, ui: &mut Ui, view: Option<(Rect, &Parts)>) {
         let Some(mut run) = self.drag.take() else { return };
+        self.face_room_comes();
         let (view, parts) = view.unzip();
         ui.keys
             .retain(|k| !k.again || ["Left", "Right", "Up", "Down", "Backspace"].contains(&&*k.key));
@@ -836,9 +837,11 @@ impl Inside {
             let decimals = decimals(&as_shown);
             let typed = typing.all.get(at).filter(|n| !n.is_empty());
             let caret = if at == typing.at && !typing.is_empty() { "|" } else { "" };
+            let input = drag.tool().numbers[*i].input;
             let value = match typed {
                 None => {
-                    let long = format!("{:.decimals$}", as_shown.out(drag.went(*i)[*k]) + 0.0);
+                    let went = self.up_to_its_stop(drag, input, drag.went(*i)[*k]);
+                    let long = format!("{:.decimals$}", as_shown.out(went) + 0.0);
                     let short = match decimals {
                         0 => &long,
                         _ => long.trim_end_matches('0').trim_end_matches('.'),
@@ -847,7 +850,6 @@ impl Inside {
                 }
                 Some(number) => format!("[{}{caret}] {unit}", number.shown()),
             };
-            let input = drag.tool().numbers[*i].input;
             let name = match follows(*i) {
                 Follows::Place | Follows::Turn | Follows::Times | Follows::Across if !same => LETTERS[*k],
                 Follows::Place | Follows::Turn | Follows::Times | Follows::Across => "",
@@ -917,6 +919,8 @@ impl Inside {
             false => "Ctrl: snap, steps",
         };
         let keys = if let Some(keys) = self.pull_says(&run.drag, run.pressed, !run.typing.is_empty()) {
+            keys
+        } else if let Some(keys) = self.extrude_says(&run.drag, run.pressed, !run.typing.is_empty()) {
             keys
         } else if let Some(chooses) = run.chooses {
             match chooses {

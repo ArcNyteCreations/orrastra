@@ -126,6 +126,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **A scene packed into one file goes without its simulated frames** (stage 2), baked ones too, and packing says so. They can be many times the size of the rest.
 - **A camera is an object that shows a camera node** (stage 3). The object says where it hangs, the nodes what it sees. The one marked *in use*, and the cuts
   on the timeline, say which camera a frame is seen through (`nodes::camera::in_use`).
+- **A light is an object that shows a light node** (stage 3, piece 9), one node type for all four types of light, so a light changes its type and keeps its place, its name and its values. Not a list beside the objects, as the old app had.
 - **The view draws every lens straight** (stage 3) and says so where the camera's lens bends. The picture engine draws them all. It ends when the view is the engine (piece 4).
 - **Points, edges and faces are handles on a solid that stays a field** (stage 4). The owner agreed to six choices about pulling them (December 31, 2026, from pictures and words; to be felt again in the first build): a face that is no longer flat
   folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points

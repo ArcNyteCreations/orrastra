@@ -16,8 +16,9 @@ use orrastra_geometry::{Dots, Formula, Picture, RowMath, ValueKind, Wrap};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Material, Mixed, Mixture, Order, Part,
-    Principled, Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Thing, ToScreen, Tracer, View,
+    Bend, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material, Mixed, Mixture, Order,
+    Pane, Part, Plainly, Principled, Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Thing, ToScreen,
+    Tracer, View,
 };
 
 use exact::Exact;
@@ -256,6 +257,46 @@ fn crowd() -> (Subject, View) {
     )
 }
 
+/// Where on the picture the first sample of this pixel lies, with seed 0: shaders/random.slang once more.
+fn first_place(pixel: [u32; 2]) -> [f64; 2] {
+    let mix = |mut x: u32| {
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7feb_352d);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x846c_a68b);
+        x ^ x >> 16
+    };
+    let mix2 = |a: u32, b: u32| mix(a ^ b.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15));
+    let scramble = |x: u32, seed: u32| {
+        let mut x = x.reverse_bits();
+        x ^= x.wrapping_mul(0x3d20_adea);
+        x = x.wrapping_add(seed);
+        x = x.wrapping_mul((seed >> 16) | 1);
+        x ^= x.wrapping_mul(0x0552_6c56);
+        x ^= x.wrapping_mul(0x53a2_2864);
+        x.reverse_bits()
+    };
+    let purpose = mix2(0, 0);
+    let mut curve = 0;
+    for bit in 0..16 {
+        curve |= (pixel[0] >> bit & 1) << (2 * bit) | (pixel[1] >> bit & 1) << (2 * bit + 1);
+    }
+    let i = scramble(curve, purpose);
+    // the second row of Sobol's numbers, one bit after the other
+    let (mut y, mut column) = (0u32, 1u32 << 31);
+    for bit in 0..32 {
+        if i >> bit & 1 != 0 {
+            y ^= column;
+        }
+        column ^= column >> 1;
+    }
+    let inside = [
+        scramble(i.reverse_bits(), mix2(purpose, 1)),
+        scramble(y, mix2(purpose, 2)),
+    ];
+    std::array::from_fn(|k| f64::from(pixel[k]) + f64::from(inside[k]) / 4_294_967_296.0)
+}
+
 /// How many pixels meet something else first. Our own walk is another program than the one with the ray hardware, and a card may round
 /// differently in the two: a hit may be off by as much as a march is exact, and at an edge the next thing met.
 fn meet_else([one, two]: [&[Given]; 2], view: &View, high: u32) -> usize {
@@ -424,6 +465,49 @@ fn old_meshes_and_pictures_leave_the_card() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// A plain view of another scene that is drawn meanwhile takes nothing from the card that light still reads.
+#[test]
+fn light_keeps_its_pictures_beside_a_plain_view() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let (mut subject, view) = trials::yard();
+    let dots = Dots::Bytes {
+        all: Arc::new(
+            (0..1usize << 20)
+                .map(|i| [[200, 40, 10, 255], [10, 60, 240, 255]][i / 64 % 2])
+                .collect(),
+        ),
+        screen: false,
+    };
+    let place = Formula::attribute("P", ValueKind::Vector, [0.0; 3]);
+    let how = RowMath::picture(Arc::new(Picture::new(1 << 10, dots)), Wrap::Repeat, false);
+    for made in &mut subject.materials {
+        let color = Formula::rows(how.clone(), &[&place], ValueKind::Several(4)).sized(3);
+        made.set(Slot::BASE_COLOR, color);
+    }
+    let size = [60, 40];
+    let mut made = [false, true].map(|beside| {
+        let mut tracer = stage.tracer(SMALL);
+        tracer.begin(&subject, false, &view, size, quality(4), None).unwrap();
+        if beside {
+            let (other, view) = trials::corridor();
+            let plainly = Plainly {
+                subject: Arc::new(other),
+                view,
+                looks: Looks::default(),
+            };
+            let mut pane = Pane::new(&stage.card, size).unwrap();
+            let into = Image::new(&stage.card, size, Format::Color).unwrap();
+            tracer.plain(&mut pane, &plainly, None, &into).unwrap();
+        }
+        finish(&mut tracer);
+        light(&mut tracer)
+    });
+    let [alone, beside] = &mut made;
+    assert!(alone == beside, "the light is another");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// Scenes that are bad for rays: along a wall, low over a floor, through many boxes in line, thin things. Every ray ends, and meets what
 /// is there.
 #[test]
@@ -453,7 +537,7 @@ fn every_ray_ends_and_meets_what_is_there() {
                 );
                 continue;
             }
-            let wrong = Exact::of(&scene.0).wrong(&scene.1, size, &given);
+            let wrong = Exact::of(&scene.0).wrong(&scene.1, size, &given, first_place);
             first = Some(given);
             assert!(
                 wrong.is_empty(),
@@ -591,7 +675,7 @@ fn every_kind_of_camera_shows_what_is_there() {
         let given = tracer.given().unwrap();
         let shows = given.iter().filter(|g| g.thing != u32::MAX).count();
         assert!(shows > 200, "{view:?} shows only {shows}");
-        let wrong = Exact::of(&subject).wrong(&view, size, &given);
+        let wrong = Exact::of(&subject).wrong(&view, size, &given, first_place);
         assert!(
             wrong.is_empty(),
             "{view:?}: {} pixels are wrong: {:?}",
@@ -607,7 +691,7 @@ fn every_kind_of_camera_shows_what_is_there() {
         tracer.begin(&nothing, false, &view, size, quality(1), None).unwrap();
         for (i, got) in light(&mut tracer).into_iter().enumerate() {
             let pixel = [i as u32 % size[0], i as u32 / size[0]];
-            let wants = view.ray(size, exact::first_place(pixel)).map_or(0.0, |r| r.share);
+            let wants = view.ray(size, first_place(pixel)).map_or(0.0, |r| r.share);
             assert!(
                 (f64::from(got[0]) - wants).abs() < 1e-3,
                 "{view:?} {pixel:?}: {got:?}, not {wants}"
@@ -707,7 +791,7 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
             let clip = [6.0 + 0.7 * f64::from(step), 1000.0];
             let kind = Projection::Flat { half: 4.0, before: 3.0 };
             for view in [View { clip, ..eye }, View { clip, kind, ..eye }] {
-                let wrong = Exact::of(&yard).wrong(&view, size, &given(&yard, &view));
+                let wrong = Exact::of(&yard).wrong(&view, size, &given(&yard, &view), first_place);
                 assert!(
                     wrong.is_empty(),
                     "{view:?}, own walk {own_walk}: {} pixels are wrong: {:?}",
@@ -1319,6 +1403,7 @@ fn the_thread_shows_what_moves() {
             follows: Follows::Moving,
         })
     };
+    moves(); // the programs are made for the first one
     while !matches!(heard.recv_timeout(Duration::from_secs(180)).unwrap(), Heard::Ready(_)) {}
     let one = moves();
     while renderer.newest().is_none_or(|s| s.order != one) {

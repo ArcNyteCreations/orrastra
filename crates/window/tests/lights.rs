@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Lights by hand: added from the menu, seen and picked by their lines, turned to a place, and changed in the panel.
+
+mod stage;
+
+use orrastra_nodes::light::{Light, Shines};
+use orrastra_nodes::{Time, places};
+use orrastra_scene::{Value, across, dot, minus};
+use orrastra_ui::Rect;
+use stage::{Camera, Stage};
+
+fn view(s: &Stage) -> Rect {
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let is_view = |n: &&(_, orrastra_ui::accesskit::Node)| n.1.label().is_some_and(|l| l.starts_with("3D view"));
+    let r = nodes.iter().find(is_view).unwrap().1.bounds().unwrap();
+    // the tree counts in pixels, the mouse in points
+    let [x, y, w, h] = [r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0].map(|x| x as f32 / s.scale);
+    orrastra_ui::rect(x, y, w, h)
+}
+
+const TIME: Time = Time { frame: 0.0, fps: 24.0 };
+
+#[test]
+fn a_light_is_added_picked_turned_and_changed() {
+    let mut s = Stage::new();
+    if std::env::var_os("ORRASTRA_PICTURES").is_some() {
+        s.scale = 2.0;
+    }
+    s.size = [1440.0, 1250.0]; // high enough for all settings of a light
+    let mut camera = Camera::new(&s);
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    for (name, label) in [
+        ("Point Light", "Point"),
+        ("Sun Light", "Sun"),
+        ("Spot Light", "Spot"),
+        ("Area Light", "Area"),
+    ] {
+        s.click_on("Add");
+        s.click_on(name);
+        s.until(|n| n.active.as_ref().is_some_and(|id| &**n.scene.label(id) == label));
+        s.key("Home");
+        (0..30).for_each(|_| drop(s.step(vec![])));
+        camera.save(&mut s, &format!("light-{label}"));
+        if label != "Area" {
+            s.window.desk().run("delete", []);
+            s.until(|n| n.scene.objects().len() == 1);
+            s.window.desk().run("select_all", []);
+            s.until(|n| n.picked.len() == 1);
+        }
+    }
+    let area = s.now().active.clone().unwrap();
+    // only what acts is in the panel
+    assert!(s.find("Size").is_some() && s.find("Blend").is_none() && s.find("Kelvin").is_none());
+
+    // its lines are what a click is for
+    let stands = |s: &Stage| {
+        let frame = places(&s.now().scene, TIME).frame(&area).unwrap();
+        let light = Light::at(&s.now().scene, s.now().scene.objects().get(&area).unwrap(), TIME).unwrap();
+        light.stands(&frame)
+    };
+    let (light, at) = stands(&s);
+    let Shines::Area { size: [x, y], .. } = light.shape else {
+        panic!()
+    };
+    let seen = s.window.look().view().camera;
+    let on_screen = |p: [f64; 3]| {
+        let (view, [x, y, _]) = (view(&s), seen.place(p));
+        let ([mx, my], half) = (view.middle(), view.h / 2.0);
+        [mx + x as f32 * half, my - y as f32 * half]
+    };
+    let edge = on_screen(at.point([x / 2.0, y / 6.0, 0.0]));
+    let top = on_screen([0.0, 0.0, 1.0]);
+    s.key("Alt+A");
+    s.until(|n| n.picked.is_empty());
+    s.click(edge);
+    s.until(|n| n.picked[..] == [area.clone()]);
+
+    // turned to the place that is clicked
+    s.go(top);
+    s.key("Shift+T");
+    s.click(top);
+    let before = at.turn;
+    s.until(|n| places(&n.scene, TIME).frame(&area).unwrap().turn != before);
+    let (_, at) = stands(&s);
+    let (ahead, to) = (at.turn.map(|row| -row[2]), minus([0.0, 0.0, 1.0], at.at));
+    let aside = across(ahead, to);
+    assert!(
+        dot(aside, aside).sqrt() < 0.05,
+        "it shines past the place that was clicked"
+    );
+
+    // another type shows what that has, and its light shows at once
+    s.window.desk().run(
+        "set_node_param",
+        [
+            ("node", Value::Text(area.clone())),
+            ("param", "kind".into()),
+            ("value", "spot".into()),
+        ],
+    );
+    s.until(|n| {
+        matches!(
+            Light::at(&n.scene, n.scene.objects().get(&area).unwrap(), TIME)
+                .unwrap()
+                .shape,
+            Shines::Spot { .. }
+        )
+    });
+    s.step(vec![]);
+    assert!(s.find("Blend").is_some() && s.find("Size").is_none());
+    camera.save(&mut s, "light-changed");
+}

@@ -73,6 +73,8 @@ uint toward_of(Step* s) { return (s.bits >> 18) & 3; }
 
 // What was looked at so far, for whoever counts and for whoever must stop in time.
 public static uint looks = 0, solids = 0;
+// No ray starts inside of anything, or it doesn't matter: a program that says so is shorter and quicker.
+public static bool outside_only = false;
 
 public float3 own(Step* s, float3 p) { p -= s.at; return float3(dot(p, s.x), dot(p, s.y), dot(p, s.z)); }
 
@@ -1207,6 +1209,7 @@ public struct Marched { public uint how; public float far; public uint step; };
 // `asks`, when it is more than 0: nobody knows yet whether it starts inside, and it does when it starts deeper than this.
 public Marched march(Recipe* r, float3 from, float3 way, float begin, float most, float wide, float cone, float asks, inout bool inside, uint looks_most, uint solids_most)
 {
+    if (outside_only) { inside = false; asks = 0.0; }
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     uint before = solids;
     float3 over = 1.0 / way, high = r.low + r.size * float3(r.count);
@@ -1404,4 +1407,19 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
     // the last step may have reached farther than was free, and nobody looked there yet
     far += last - step;
     return { far < leave ? PAUSED : PASSED, far, 0 };
+}
+
+// How far a bundle of rays round this one surely meets nothing: it is `wide` to each side where it starts and gets `grows` wider with each
+// unit. By all steps, so for shapes of not too many.
+public float clear_way(Recipe* r, float3 from, float3 way, float most, float wide, float grows)
+{
+    float far = 0.0;
+    for (uint i = 0; i < 24 && far < most; i++)
+    {
+        uint owner;
+        float room = wide + grows * far, free = value(r, r.first, r.many, from + way * far, owner).clear - room;
+        if (free < 0.3 * room) break;
+        far += free / (1.0 + grows);
+    }
+    return min(far, most);
 }

@@ -61,7 +61,7 @@ pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, bevel_of, beveled_by, chance,
     command, commands, count_pattern, custom_values, help, hidden_as_written, hidden_parts, is_left_over, kept_planes,
-    link, names_things, read_hidden, saved, sculpted_by, unused, with_ids, with_labels,
+    layers_stay, link, names_things, read_hidden, saved, sculpted_by, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use cutters::{cutter_of, cutter_says, way_of};

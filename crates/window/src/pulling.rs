@@ -7,7 +7,7 @@ use orrastra_core::{Args, Ask, Camera};
 use orrastra_field::HandleKind;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Turn, V3, Value, flipped, unit, way};
-use orrastra_tools::{Drag, Follows, Hold, Speaks, tool};
+use orrastra_tools::{Drag, Follows, Hold, Speaks, Tool, tool};
 use orrastra_ui::Ui;
 use orrastra_view::Part;
 
@@ -37,7 +37,7 @@ fn square(z: V3, along: V3) -> Option<Turn> {
 }
 
 /// What a part is held by in the world.
-struct Held {
+pub(crate) struct Held {
     at: V3,
     axes: Turn,
     /// A pull without a lock stays in this plane.
@@ -45,7 +45,19 @@ struct Held {
 }
 
 impl Held {
-    fn of(part: &Part, grip: &Grip, camera: &Camera) -> Option<Held> {
+    /// The hand has it by its own axes.
+    pub(crate) fn hold(&self) -> Hold {
+        Hold {
+            middle: self.at,
+            axes: self.axes,
+            speaks: Speaks::These(Rotation::of(&self.axes)),
+            local: true,
+            plane: self.plane,
+            ..Hold::default()
+        }
+    }
+
+    pub(crate) fn of(part: &Part, grip: &Grip, camera: &Camera) -> Option<Held> {
         let anchor = &grip.anchor;
         let at = part.place.point(anchor.at);
         let own = anchor.axes?.map(|axis| part.place.way(axis));
@@ -78,7 +90,7 @@ impl Held {
     }
 }
 
-fn is_face(part: &Anchor) -> bool {
+pub(crate) fn is_face(part: &Anchor) -> bool {
     part.handle.kind == HandleKind::Face
 }
 
@@ -92,7 +104,7 @@ impl Inside {
         let Some(on) = part_of(&parts, &held.object) else {
             return false;
         };
-        let Some(Held { at, axes, plane }) = Held::of(on, &grip, &camera) else {
+        let Some(held) = Held::of(on, &grip, &camera) else {
             return false;
         };
         let picked = self.now.parts.iter().any(|p| p.name() == grip.anchor.name());
@@ -115,21 +127,43 @@ impl Inside {
             "pull_part"
         };
         let Some(tool) = tool(id) else { return false };
-        // what can't go is said now, not at each move of the hand
-        let mut tries = Map::default();
-        tries.set("parts", Value::List(all.iter().map(Anchor::write).collect()));
-        let given = tries.clone();
+        let mut given = Map::default();
+        given.set("parts", Value::List(all.iter().map(Anchor::write).collect()));
+        let hold = Hold {
+            given,
+            snapping: self.look.handling.snapping,
+            ..held.hold()
+        };
+        self.takes(ui, tool, hold, &all, from);
+        true
+    }
+
+    /// Begins a tool on these parts, of which the last is held. False when they can't go: that is said now, not at each move of the hand.
+    pub(crate) fn takes(
+        &mut self,
+        ui: &mut Ui,
+        tool: Arc<Tool>,
+        hold: Hold,
+        all: &[Anchor],
+        from: Option<[f32; 2]>,
+    ) -> bool {
+        let mut tries = hold.given.clone();
         if all.len() > TRIED {
-            tries.set("parts", Value::List([grip.anchor.write()].into()));
+            tries.set(
+                "parts",
+                Value::List(all.iter().rev().take(1).map(Anchor::write).collect()),
+            );
         }
         const LITTLE: f64 = 1e-6;
-        let far: Value = match tool.numbers[0].follows {
-            Follows::Out => LITTLE.into(),
-            _ => plane
+        let first = tool.numbers[0];
+        let far: Value = match first.follows {
+            Follows::Place => hold
+                .plane
                 .map_or([LITTLE; 3], |p| [0, 1, 2].map(|i| LITTLE * (p[i][0] + p[i][1])))
                 .into(),
+            _ => LITTLE.into(),
         };
-        tries.set(tool.numbers[0].input, far);
+        tries.set(first.input, far);
         let ask = Ask {
             id: tool.command.id.into(),
             args: Args(tries),
@@ -137,19 +171,9 @@ impl Inside {
         };
         if let Err(why) = ask.on(&self.now) {
             self.desk.tell(&format!("{why:#}"), true);
-            return true;
+            return false;
         }
         let objects: Vec<Name> = all.iter().filter_map(|p| p.object.clone()).collect();
-        let hold = Hold {
-            given,
-            middle: at,
-            axes,
-            speaks: Speaks::These(Rotation::of(&axes)),
-            local: true,
-            plane,
-            snapping: self.look.handling.snapping,
-            ..Hold::default()
-        };
         let here = self.view_is_here();
         let inside = from.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let start = pointer(ui, self.view_area, inside.unwrap_or(self.view_area.middle()));

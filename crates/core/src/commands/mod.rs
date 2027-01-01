@@ -13,6 +13,7 @@ mod custom;
 mod cut;
 pub(crate) mod drops;
 mod expressions;
+mod extrude;
 mod facing;
 mod files;
 mod fit;
@@ -22,6 +23,8 @@ mod help;
 mod hiding;
 mod history;
 mod keys;
+mod layers;
+mod lights;
 mod lines;
 mod loading;
 mod matching;
@@ -56,6 +59,7 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
+pub use layers::layers_stay;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
 pub use planes::kept_planes;
@@ -650,6 +654,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         bring::list(),
         matching::list(),
         cameras::list(),
+        lights::list(),
         history::list(),
         select::list(),
         parts::list(),
@@ -675,6 +680,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         expressions::list(),
         materials::list(),
         paint::list(),
+        layers::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),
@@ -682,6 +688,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         steps::list(),
         cut::list(),
         pull::list(),
+        extrude::list(),
         frames::list(),
         groups::list(),
         custom::list(),

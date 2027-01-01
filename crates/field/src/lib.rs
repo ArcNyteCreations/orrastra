@@ -12,6 +12,7 @@ mod gauge;
 mod grid;
 mod handles;
 mod hang;
+mod inset;
 mod leaf;
 mod mesh;
 pub mod nurbs;
@@ -31,7 +32,7 @@ pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
     Bearing, Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint,
-    Reached, Sight, Standing, Twin, Unbeveled,
+    Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
 };
 pub use hang::{Stand, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
