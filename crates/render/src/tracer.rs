@@ -1089,6 +1089,12 @@ impl Tracer {
 }
 
 impl Given {
+    /// How much of white light its surface gives back, in whatever way.
+    pub fn gives_back(&self) -> [f32; 3] {
+        let of = |bits: u32, k: usize| (bits >> (8 * k) & 255) as f32 / 255.0;
+        [0, 1, 2].map(|k| (of(self.color, k) + of(self.shine, k)).min(1.0))
+    }
+
     /// Which way the surface faces, in the world. Length 1; all 0 where nothing is.
     pub fn normal(&self) -> [f32; 3] {
         if self.thing == u32::MAX {

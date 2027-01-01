@@ -51,7 +51,7 @@ fn main() -> ExitCode {
         }
     }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 8] = [
+    let all: [Test; 9] = [
         ("cuts_and_takes", cameras),
         ("a_region_and_more_around", region),
         ("large_geometry_and_a_time_limit", large),
@@ -59,6 +59,7 @@ fn main() -> ExitCode {
         ("killed_again_and_again_it_comes_to_the_same_picture", killed),
         ("pause_stop_and_go_on", paused),
         ("a_simulation_is_waited_for", simulated),
+        ("an_animation_is_steady_however_it_is_made", steady),
         ("its_grain_goes_and_stays_in_the_file", grain),
     ];
     // the programs for the card are made once: on a processor that takes longer than all the rest
@@ -464,6 +465,103 @@ fn grain(home: &Path) {
     };
     let (clean, raw) = (off(&clean), off(&raw));
     assert!(clean < raw * 0.85, "{clean} {raw}");
+}
+
+/// An animation flickers much less when each frame goes by those beside it, and is no farther from the truth. However its frames come to be
+/// made, they are the same: in one go, after it was ended by force, one alone that was missing, or by two PCs.
+fn steady(home: &Path) {
+    let of = |home: &Path, id: &str, folder: &str, frames: &[i64], settings: &[(&str, Value)]| {
+        let size = [("width", 128.into()), ("height", 72.into()), ("spp", 4.into())];
+        let mut scene = scene(&size);
+        for (id, value) in [("denoise", true.into()), ("metadata", false.into())]
+            .iter()
+            .chain(settings)
+        {
+            scene.set_render(id, value.clone());
+        }
+        let mut ball = Object::clone(scene.objects().get("object ball").unwrap());
+        let moves = [("location.x".into(), "F * 0.04 - 0.1".into())];
+        ball.set("expr", Value::Map(moves.into_iter().collect()));
+        scene.set_object("object ball", ball);
+        ask(home, id, &scene, frames, &format!("{folder}/####.exr"), 0.0)
+    };
+    let one =
+        |id: &str, folder: &str, frames: &[i64], settings: &[(&str, Value)]| of(home, id, folder, frames, settings);
+    for folder in ["steady", "alone", "long", "killed", "shared", "one", "other"] {
+        fs::create_dir(home.join(folder)).unwrap();
+    }
+    let on = ("denoise_steady", Value::from(true));
+    let off = [("denoise_steady", Value::from(false)), ("animate_seed", true.into())];
+    let all: Vec<i64> = (1..=7).collect();
+    let folder = |name: &str| home.join(name).to_str().unwrap().to_owned();
+    // side by side, each process with a folder of its own for its renders: they make the card's programs anew
+    let long = home.join("one");
+    let finals = one("steady", "steady", &all, &[on.clone()]);
+    one("alone", "alone", &all, &off);
+    let many = [&off[..], &[("spp", 64.into())]].concat();
+    let long = of(&long, "long", &folder("long"), &all, &many);
+    let mut making = start(&long);
+    start(&finals).wait().unwrap();
+    making.wait().unwrap();
+    for (finals, id) in [(&finals, "steady"), (&finals, "alone"), (&long, "long")] {
+        wait(finals, id);
+    }
+    let file = |folder: &str, frame: i64| home.join(format!("{folder}/{frame:04}.exr"));
+    let picture = |folder: &str, frame| {
+        let light = lights(&file(folder, frame), "");
+        orrastra_render::judge::Picture::new([128, 72], light).unwrap()
+    };
+    let flickers = |folder: &str| {
+        let pairs = all.iter().map(|f| Ok((picture("long", *f), picture(folder, *f))));
+        orrastra_render::judge::flicker(pairs).unwrap().mean
+    };
+    let off = |folder: &str| -> f32 {
+        let one = |f: &i64| orrastra_render::judge::flip(&picture("long", *f), &picture(folder, *f)).unwrap();
+        all.iter().map(|f| one(f).score().mean).sum()
+    };
+    let (now, before) = (flickers("steady"), flickers("alone"));
+    println!(
+        "flickers {now}, by themselves {before}; off {} and {}",
+        off("steady"),
+        off("alone")
+    );
+    // what the many samples of "long" left flickers too, so this is less than a person sees
+    assert!(now < before * 0.88, "{now} {before} {}", told(home));
+    assert!(off("steady") < off("alone"));
+
+    let whole: Vec<Vec<u8>> = all.iter().map(|f| read(file("steady", *f))).collect();
+    fs::remove_file(file("steady", 4)).unwrap();
+    // two PCs for the pictures of one folder, and what makes the missing one as a third process beside them
+    let keeps = ("overwrite", Value::from(false));
+    let pcs = ["one", "other"].map(|pc| {
+        let shares = [on.clone(), ("placeholders", true.into()), keeps.clone()];
+        let finals = of(&home.join(pc), pc, &folder("shared"), &all, &shares);
+        (start(&finals), finals)
+    });
+    let missing = one("missing", "steady", &all, &[on.clone(), keeps.clone()]);
+    let making = start(&missing);
+    for (mut process, finals) in pcs.into_iter().chain([(making, missing)]) {
+        process.wait().unwrap();
+        finals.ids().iter().for_each(|id| wait(&finals, id));
+    }
+    let same = |folder: &str| {
+        for (frame, whole) in all.iter().zip(&whole) {
+            assert!(read(file(folder, *frame)) == *whole, "{folder} {frame}: {}", told(home));
+        }
+    };
+    same("steady");
+    same("shared");
+
+    let finals = one("killed", "killed", &all, &[on]);
+    let mut first = start(&finals);
+    until(home, "the first files", || finals.made("killed").len() >= 2);
+    first.kill().unwrap();
+    first.wait().unwrap();
+    start(&finals).wait().unwrap();
+    wait(&finals, "killed");
+    let log = fs::read_to_string(finals.log_file("killed")).unwrap();
+    assert!(log.contains("goes on after"), "{log}");
+    same("killed");
 }
 
 /// Renders one scene as a view sees it, with other settings each time.

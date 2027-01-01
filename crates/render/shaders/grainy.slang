@@ -21,4 +21,15 @@ public uint pack_half(float2 v)
 }
 public float2 unpack_half(uint two) { return spirv_asm { OpExtInst $$float2 result glsl450 UnpackHalf2x16 $two }; }
 
-void sizes() { static_assert(sizeof(Grainy) == 28, "crates/denoise counts on it"); }
+// A pixel without its grain: 20 bytes, as `Cleaned` in crates/denoise.
+public struct Cleaned
+{
+    public float3 light;
+    public uint loose_red, green_blue;    // how much brighter its light could be and its grain still be the reason; then what it gives back
+};
+
+void sizes()
+{
+    static_assert(sizeof(Grainy) == 28, "crates/denoise counts on it");
+    static_assert(sizeof(Cleaned) == 20, "crates/denoise counts on it");
+}

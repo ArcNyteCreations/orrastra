@@ -2,6 +2,7 @@
 //! Renders one final, from its scene to its last file. It can be ended at any moment, by force too: another one goes on from what is on
 //! the disk, and comes to the same pictures.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,13 +16,14 @@ use orrastra_core::{
     Desk, Final, Finals, Folders, Format, HAND_RESTS, Progress, Rendered, Stage, Start, Wanted, long, now_in_words,
     scripts_of_render, size,
 };
-use orrastra_denoise::{Denoiser, Grainy};
+use orrastra_denoise::{Cleaned, Denoiser, Grainy};
 use orrastra_gpu::Card;
 use orrastra_nodes::camera::Shot;
 use orrastra_render::{Done, Limits, Part, Projection, Quality, Saved, Tracer, View};
 use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Meshes, Ready};
+use crate::beside::{AROUND, Beside, Steadier, parts, step};
 use crate::pictures::{How, Picture, is_other, is_whole};
 use crate::sums::{Kept, Pace, SumsFiles};
 use crate::video::Video;
@@ -87,8 +89,12 @@ struct Work<'a> {
     looked: Instant,
     /// How long the pictures took that were made here, all together, and how many they are.
     took: (Duration, u32),
-    /// How many pictures there were when this process began.
+    /// How many pictures there were when this process began, and how many it handed to the writer.
     there: usize,
+    handed: usize,
+    /// So many frames before and after each are looked at to keep it steady. 0: each is by itself.
+    around: usize,
+    row: Row,
     writer: Writer,
     sums: SumsWriter,
     saves: Duration,
@@ -98,11 +104,25 @@ struct Work<'a> {
     video: Option<PathBuf>,
 }
 
+/// The pictures of an animation that wait for those beside them, by their place in the list of frames, and those that others still look at.
+#[derive(Default)]
+struct Row {
+    beside: BTreeMap<usize, Beside>,
+    /// What is needed to write their files, until that is done.
+    waits: BTreeMap<usize, Made>,
+    /// Those that are on the disk to go on from, as sums.
+    kept: Vec<i64>,
+    /// When some were put there last, and how many bytes they were.
+    last: Option<(Instant, u64)>,
+}
+
 /// What is under way on the card.
 struct OnCard {
     tracer: Tracer,
     /// Once a picture wants its grain taken out.
     denoiser: Option<Denoiser>,
+    /// Once one has others beside it.
+    steadier: Option<Steadier>,
     card: Arc<Card>,
 }
 
@@ -154,16 +174,19 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
             finals,
             one: Arc::new(one.clone()),
             desk: desk.clone(),
-            scene,
             before: now.spent,
             began: Instant::now(),
             said: Instant::now(),
             looked: Instant::now(),
             took: (Duration::ZERO, 0),
             there: made.len(),
+            handed: 0,
+            around: if steadies(&scene, &one) { AROUND } else { 0 },
+            row: Row::default(),
             notes: vec![],
             video: None,
             now: now.clone(),
+            scene,
         };
         for name in failed {
             work.note(format!("The script {name} failed"));
@@ -298,15 +321,34 @@ fn make_video(finals: &Finals, one: &Final, scene: &Scene, says: &mut dyn FnMut(
 
 impl Work<'_> {
     fn run(&mut self, made: Vec<i64>) -> Result<Option<Break>> {
+        let did = self.frames(made);
+        let ends = match &did {
+            Ok(ends) => ends.is_some(),
+            Err(e) => e.is::<Break>(),
+        };
+        if ends {
+            self.keeps_row(); // before the process ends
+        }
+        if !matches!(did, Ok(None)) {
+            return did;
+        }
+        // stops can still come while the last ones are written
+        while self.writer.is_at_it() {
+            self.does("Writing files");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.writer.finish()?;
+        self.video()?;
+        Ok(None)
+    }
+
+    /// Goes through all frames until each is handed to the writer.
+    fn frames(&mut self, made: Vec<i64>) -> Result<Option<Break>> {
         let frames = self.one.frames.clone();
         let skips = self.scene.render_setting("overwrite") != &true.into();
         let shares = self.scene.render_setting("placeholders") == &true.into();
         let given_up: Vec<i64> = self.now.failed.iter().map(|(f, _)| *f).collect(); // until a person says Go On
-        let left: Vec<i64> = frames
-            .iter()
-            .copied()
-            .filter(|f| !made.contains(f) && !given_up.contains(f))
-            .collect();
+        let left = |f: i64| !made.contains(&f) && !given_up.contains(&f);
         // Programs take a second or two to make, so the card is opened while the scene is worked out
         let opens = {
             let (name, programs) = (self.one.card.clone(), self.programs());
@@ -315,80 +357,286 @@ impl Work<'_> {
         let mut opens = Some(opens);
         let mut on_card: Option<OnCard> = None;
         let mut coming: Option<Coming> = None;
+        let mut turn = 0;
         let meshes = Meshes::default();
-        for (i, frame) in left.iter().copied().enumerate() {
-            let place = self.one.file(frame);
-            if !self.is_mine(&place, frame, skips, shares)? {
-                self.now.skipped += 1;
+        let (around, step) = (self.around, step(&frames));
+        let near = |i: usize, j: usize| frames[i].abs_diff(frames[j]) <= step.unsigned_abs() * i.abs_diff(j) as u64;
+        let first = parts(frames.len(), shares && around > 0);
+        let many = first.len();
+        // where another PC is at work already, this one helps only once there is nothing else
+        let mut parts: std::collections::VecDeque<_> = first.into_iter().collect();
+        let mut gone = 0;
+        while let Some(part) = parts.pop_front() {
+            gone += 1;
+            let is_taken = |i: usize| left(frames[i]) && self.is_taken(&self.one.file(frames[i]), frames[i]);
+            if gone <= many && many > 1 && part.clone().any(is_taken) {
+                parts.push_back(part);
                 continue;
             }
-            self.now.frame = Some(frame);
-            (self.now.part, self.now.samples) = (0.0, 0.0);
-            let next = coming.take().filter(|c| c.frame == frame);
-            let next = next.unwrap_or_else(|| Coming::begin(&self.desk, &self.one, frame, i, &meshes));
-            let ready = loop {
-                if let Some(ready) = next.look() {
-                    break ready;
-                }
-                let does = if next.waits() {
-                    "Waits for a simulation"
-                } else {
-                    "Working out the scene"
-                };
-                if let Some(ends) = self.looks(does)? {
-                    return Ok(Some(ends));
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            };
-            let ready = match ready {
-                Ok(ready) => ready,
-                Err(e) => {
-                    self.fails(frame, &e);
-                    continue;
-                }
-            };
-            for wrong in &ready.wrong {
-                self.note(format!("Frame {frame} is without {wrong}"));
-            }
-            if let Some(opens) = opens.take() {
-                self.does("Opening the graphics card");
-                let began = Instant::now();
-                while !opens.is_finished() {
-                    if began.elapsed() > PATIENT {
-                        self.does("Getting the graphics card ready, which takes long only this once");
-                        break;
+            self.row
+                .leave(|i| i + 2 * around >= part.start && i < part.end, self.finals, &self.one);
+            let mut mine = HashMap::<usize, bool>::new();
+            for i in part.start.saturating_sub(around)..part.end + around {
+                for j in i.max(part.start)..(i + around + 1).min(part.end) {
+                    if mine.contains_key(&j) {
+                        continue;
                     }
-                    std::thread::sleep(Duration::from_millis(5));
+                    let is = left(frames[j]) && {
+                        let is = self.is_mine(&self.one.file(frames[j]), frames[j], skips, shares)?;
+                        self.now.skipped += usize::from(!is);
+                        is
+                    };
+                    mine.insert(j, is);
                 }
-                on_card = Some(opens.join().map_err(|_| anyhow!("Opening the graphics card broke"))??);
-            }
-            // the one after next would only take up memory
-            let after = left[i + 1..]
-                .iter()
-                .copied()
-                .find(|f| !skips || !is_whole(&self.one.file(*f)));
-            coming = after.map(|f| Coming::begin(&self.desk, &self.one, f, i + 1, &meshes));
-            match self.trace(frame, &ready, &mut on_card) {
-                Ok(Ok(picture)) => self.writes(frame, place, picture)?,
-                Ok(Err(ends)) => return Ok(Some(ends)),
-                Err(e) => {
-                    if on_card.is_none() {
-                        return Err(e); // no card, no pictures
+                let is_mine = |j: usize| mine.get(&j) == Some(&true);
+                let failed = |f: i64| self.now.failed.iter().any(|(of, _)| *of == f);
+                let wanted = i < frames.len()
+                    && !self.row.beside.contains_key(&i)
+                    && !failed(frames[i])
+                    && (i.saturating_sub(around)..=i + around).any(|j| is_mine(j) && near(i, j));
+                if wanted {
+                    let frame = frames[i];
+                    self.now.frame = Some(frame);
+                    (self.now.part, self.now.samples) = (0.0, 0.0);
+                    let next = coming.take().filter(|c| c.frame == frame);
+                    let next = next.unwrap_or_else(|| self.comes(frame, &mut turn, &meshes));
+                    let ready = match self.worked_out(&next)? {
+                        Ok(ready) => ready,
+                        Err(ends) => return Ok(Some(ends)),
+                    };
+                    let did = match ready {
+                        Err(e) => Err((e, true)),
+                        Ok(ready) => {
+                            for wrong in &ready.wrong {
+                                self.note(format!("Frame {frame} is without {wrong}"));
+                            }
+                            if let Some(opens) = opens.take() {
+                                on_card = Some(self.opened(opens)?);
+                            }
+                            // the one after next would only take up memory
+                            let after = (i + 1..frames.len().min(part.end + around)).find(|k| {
+                                let all = k.saturating_sub(around).max(part.start)..(k + around + 1).min(part.end);
+                                let comes =
+                                    |j: usize| left(frames[j]) && !(skips && is_whole(&self.one.file(frames[j])));
+                                !self.row.beside.contains_key(k)
+                                    && all
+                                        .into_iter()
+                                        .any(|j| near(*k, j) && *mine.get(&j).unwrap_or(&comes(j)))
+                            });
+                            coming = after.map(|k| self.comes(frames[k], &mut turn, &meshes));
+                            match self.trace(frame, &ready, &mut on_card) {
+                                Ok(Ok(made)) => Ok((ready, made)),
+                                Ok(Err(ends)) => return Ok(Some(ends)),
+                                Err(e) => Err((e, on_card.is_some())),
+                            }
+                        }
+                    };
+                    match did {
+                        Ok((_, made)) if around == 0 => self.writes(frame, made)?,
+                        Ok((ready, made)) => self.waits(i, &ready, made),
+                        Err((e, false)) => return Err(e), // no card, no pictures
+                        Err((e, true)) => {
+                            self.writer.check()?; // without files there is nothing to go on for
+                            if mine.get(&i) == Some(&true) {
+                                self.fails(frame, &e);
+                            } else {
+                                self.finals.log(&self.one.id, &format!("Frame {frame} failed: {e:#}"));
+                            }
+                        }
                     }
-                    self.writer.check()?; // without files there is nothing to go on for
-                    self.fails(frame, &e);
+                }
+                if let Some(j) = i.checked_sub(around).filter(|_| around > 0) {
+                    if mine.get(&j) == Some(&true) && self.row.waits.contains_key(&j) {
+                        match self.steadied(j, step, &mut on_card)? {
+                            Ok(made) => self.writes(frames[j], made)?,
+                            Err(ends) => return Ok(Some(ends)),
+                        }
+                    }
+                    self.row.leave(|k| k + around > j, self.finals, &self.one);
                 }
             }
         }
-        // stops can still come while the last ones are written
-        while self.writer.is_at_it() {
-            self.does("Writing files");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        self.writer.finish()?;
-        drop(on_card); // its memory is of no use to a video
-        self.video()?;
         Ok(None)
+    }
+
+    /// Has the scene worked out at this frame, beside the paths.
+    fn comes(&self, frame: i64, turn: &mut usize, meshes: &Meshes) -> Coming {
+        *turn += 1;
+        Coming::begin(&self.desk, &self.one, frame, *turn, meshes)
+    }
+
+    fn worked_out(&mut self, next: &Coming) -> Result<Result<Result<Ready>, Break>> {
+        loop {
+            if let Some(ready) = next.look() {
+                return Ok(Ok(ready));
+            }
+            let does = if next.waits() {
+                "Waits for a simulation"
+            } else {
+                "Working out the scene"
+            };
+            if let Some(ends) = self.looks(does)? {
+                return Ok(Err(ends));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn opened(&mut self, opens: JoinHandle<Result<OnCard>>) -> Result<OnCard> {
+        self.does("Opening the graphics card");
+        let began = Instant::now();
+        while !opens.is_finished() {
+            if began.elapsed() > PATIENT {
+                self.does("Getting the graphics card ready, which takes long only this once");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        opens.join().map_err(|_| anyhow!("Opening the graphics card broke"))?
+    }
+
+    /// Puts a picture into the row.
+    fn waits(&mut self, at: usize, ready: &Ready, mut made: Made) {
+        let before = self.row.beside.values().next_back().map(|b| &b.subject);
+        let beside = Beside {
+            frame: made.frame,
+            view: made.view,
+            camera: ready
+                .shot
+                .as_ref()
+                .map_or_else(String::new, |(_, name)| name.to_string()),
+            size: made.saved.size(),
+            subject: ready.subject.places(before),
+            given: made.saved.given(),
+            clean: made.clean.as_mut().map(|c| std::mem::take(&mut c.all)),
+        };
+        self.row.beside.insert(at, beside);
+        let bytes = made.saved.parts().iter().map(Vec::len).sum::<usize>() as u64 / 2; // packed, about
+        self.row.waits.insert(at, made);
+        let pace = Pace::new(Duration::from_secs_f64(self.one.every.max(0.0)));
+        let (since, last) = self.row.last.unwrap_or((self.began, 0));
+        if pace.is_due(since.elapsed(), Some(last.max(bytes))) {
+            // all of them: one alone is of little use without those beside it
+            let many = self.keeps_row();
+            self.row.last = Some((Instant::now(), bytes * many));
+        }
+    }
+
+    /// Puts what waits on the disk, as far as it isn't there. Gives how many that were.
+    fn keeps_row(&mut self) -> u64 {
+        let all: Vec<_> = self
+            .row
+            .waits
+            .values()
+            .map(|m| (m.frame, m.of, m.saved.clone(), m.spent))
+            .collect();
+        let mut many = 0;
+        for (frame, of, saved, spent) in all {
+            if !self.row.kept.contains(&frame) {
+                self.sums
+                    .keep(self.finals.waits_file(&self.one.id, frame), of, &saved, spent);
+                self.row.kept.push(frame);
+                many += 1;
+            }
+        }
+        many
+    }
+
+    /// A picture that waited, steady by what is beside it. What goes wrong leaves it as it was by itself.
+    fn steadied(&mut self, at: usize, step: i64, on_card: &mut Option<OnCard>) -> Result<Result<Made, Break>> {
+        let mut made = self.row.waits.remove(&at).expect("the caller looked");
+        let (frame, began) = (made.frame, Instant::now());
+        let (mut losses, mut tries) = (0, 0);
+        let row = std::mem::take(&mut self.row.beside);
+        let did = loop {
+            let there = match on_card {
+                Some(there) => there,
+                None => on_card.insert(open(&self.one.card, &self.programs())?),
+            };
+            let mut ends = None;
+            let mut all = || -> Result<Option<Vec<[f32; 3]>>> {
+                if there.steadier.is_none() {
+                    there.steadier = Some(Steadier::new(&there.card)?);
+                    there.card.save_programs();
+                }
+                let steadier = there.steadier.as_mut().expect("just made");
+                let mut hands = Instant::now();
+                steadier.light(&row, at, step, &made.saved, &mut || {
+                    self.goes_on(&mut hands, &mut ends, "Keeps the animation steady")
+                })
+            };
+            match all() {
+                Ok(_) if ends.is_some() => break Err(ends.expect("just seen")),
+                Ok(light) => break Ok(light),
+                Err(e) if there.card.is_lost() => {
+                    *on_card = None;
+                    losses += 1;
+                    if losses > LOSSES {
+                        self.row.beside = row;
+                        return Err(e.context("The graphics card was lost again and again"));
+                    }
+                    std::thread::sleep(Duration::from_millis(300 * losses as u64)); // its driver starts anew
+                }
+                Err(_) if tries == 0 => {
+                    tries = 1;
+                    std::thread::sleep(AGAIN);
+                }
+                Err(e) => {
+                    self.note(format!(
+                        "Frame {frame} may flicker, as those beside it could not be used: {}",
+                        words(&e)
+                    ));
+                    break Ok(None);
+                }
+            }
+        };
+        self.row.beside = row;
+        match did {
+            Err(ends) => {
+                self.row.waits.insert(at, made); // to be kept
+                Ok(Err(ends))
+            }
+            Ok(light) => {
+                let alone = self.row.beside[&at].clean.as_ref();
+                let how = match (&light, alone) {
+                    (None, None) => ", but has its grain",
+                    (None, Some(_)) => " by itself",
+                    (Some(_), None) => " without its own light, as its grain could not be taken out",
+                    (Some(_), Some(_)) => "",
+                };
+                let took = began.elapsed().as_secs_f64();
+                self.finals
+                    .log(&self.one.id, &format!("Frame {frame} is steady{how}, in {took:.2} s"));
+                if alone.is_none() {
+                    self.note(match light {
+                        Some(_) => format!(
+                            "The grain of frame {frame} could not be taken out, so it is made of the frames beside it"
+                        ),
+                        None => format!("Frame {frame} has its grain, as it could not be taken out"),
+                    });
+                }
+                let alone = self.row.beside[&at].clean.as_ref();
+                made.steady = light.or_else(|| Some(alone?.iter().map(|c| c.light).collect()));
+                Ok(Ok(made))
+            }
+        }
+    }
+
+    /// Whether a work beside the paths may go on. It waits for a moving hand, and `ends` says what somebody wants.
+    fn goes_on(&mut self, hands: &mut Instant, ends: &mut Option<Break>, does: &str) -> Result<bool> {
+        let mut moves = hands.elapsed() > HANDS && self.finals.hand_moved(HAND_RESTS);
+        while moves && ends.is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+            *ends = self.looks("Makes room while you work")?;
+            moves = self.finals.hand_moved(HAND_RESTS);
+        }
+        if hands.elapsed() > HANDS {
+            *hands = Instant::now();
+        }
+        if ends.is_none() {
+            *ends = self.looks(does)?;
+        }
+        Ok(ends.is_none())
     }
 
     /// Of all its pictures, when one is wanted.
@@ -438,6 +686,12 @@ impl Work<'_> {
         self.finals.folder().with_file_name("programs")
     }
 
+    /// Whether another PC is at this frame.
+    fn is_taken(&self, place: &Path, frame: i64) -> bool {
+        let claimed = self.finals.folder_of(&self.one.id).join(format!("claimed {frame}"));
+        !claimed.exists() && fs::metadata(place).is_ok_and(|m| m.len() == 0)
+    }
+
     /// Whether this frame is still to be made here. Takes its place on the disk when others share the work.
     fn is_mine(&mut self, place: &Path, frame: i64, skips: bool, shares: bool) -> Result<bool> {
         let claimed = self.finals.folder_of(&self.one.id).join(format!("claimed {frame}"));
@@ -450,9 +704,8 @@ impl Work<'_> {
                 self.note(format!("{place} is no such picture and stays, as Overwrite is off"));
                 return Ok(false);
             }
-            let taken = shares && !claimed.exists() && fs::metadata(place).is_ok_and(|m| m.len() == 0);
-            if taken {
-                return Ok(false); // another PC is at it
+            if shares && self.is_taken(place, frame) {
+                return Ok(false);
             }
         }
         if shares && !place.exists() {
@@ -473,7 +726,7 @@ impl Work<'_> {
     fn trace(&mut self, frame: i64, ready: &Ready, on_card: &mut Option<OnCard>) -> Result<Result<Made, Break>> {
         let (view, picture, quality) = self.asked(frame, ready)?;
         let of = self.print(frame, &view, picture, quality);
-        let kept = self.sums.read(of);
+        let kept = self.sums.read(of, self.finals.waits_file(&self.one.id, frame));
         let mut spent = kept.as_ref().map_or(Duration::ZERO, |k| k.spent);
         if kept.is_some() {
             self.finals.log(
@@ -583,8 +836,11 @@ impl Work<'_> {
                         };
                         self.took = (self.took.0 + working + began.elapsed(), self.took.1 + 1);
                         return Ok(Ok(Made {
+                            frame,
+                            of,
                             saved: new,
                             clean,
+                            steady: None,
                             spent: time,
                             done,
                             view: *view,
@@ -635,21 +891,7 @@ impl Work<'_> {
         let (mut ends, began) = (None, Instant::now());
         let keeps = self.keeps()?;
         let mut hands = Instant::now();
-        let mut goes = || -> Result<bool> {
-            let mut moves = hands.elapsed() > HANDS && self.finals.hand_moved(HAND_RESTS);
-            while moves && ends.is_none() {
-                std::thread::sleep(Duration::from_millis(5));
-                ends = self.looks("Makes room while you work")?;
-                moves = self.finals.hand_moved(HAND_RESTS);
-            }
-            if hands.elapsed() > HANDS {
-                hands = Instant::now();
-            }
-            if ends.is_none() {
-                ends = self.looks("Takes out the grain")?;
-            }
-            Ok(ends.is_none())
-        };
+        let mut goes = || self.goes_on(&mut hands, &mut ends, "Takes out the grain");
         let mut all = || -> Result<Option<Clean>> {
             let Some(seen) = there.tracer.grainy(&mut goes)? else {
                 return Ok(None);
@@ -659,14 +901,14 @@ impl Work<'_> {
                 there.card.save_programs();
             }
             let denoiser = there.denoiser.as_mut().expect("just made");
-            let Some(light) = denoiser.clean(&seen, size, |_| goes())? else {
+            let Some(all) = denoiser.clean(&seen, size, |_| goes())? else {
                 return Ok(None);
             };
             let seen = match keeps {
                 true => denoiser.bring_down(&seen, &mut |_| goes())?,
                 false => Some(vec![]),
             };
-            Ok(seen.map(|seen| Clean { light, seen }))
+            Ok(seen.map(|seen| Clean { all, seen }))
         };
         let mut did = all();
         if did.is_err() && !there.card.is_lost() {
@@ -694,10 +936,14 @@ impl Work<'_> {
             Err(e) if there.card.is_lost() => Err(e),
             Err(e) => {
                 self.writer.check()?;
-                self.note(format!(
+                let why = format!(
                     "Frame {frame} has its grain, as it could not be taken out: {}",
                     words(&e)
-                ));
+                );
+                match self.around {
+                    0 => self.note(why),
+                    _ => self.finals.log(&self.one.id, &why), // those beside it may still help
+                }
                 Ok(Ok(None))
             }
         }
@@ -718,7 +964,7 @@ impl Work<'_> {
             (Some(one), None) => Some(one * (1.0 - part)),
             (None, _) => None,
         };
-        let over = self.now.done + self.now.skipped + self.now.failed.len() + 1;
+        let over = self.now.done + self.row.waits.len() + self.now.skipped + self.now.failed.len() + 1;
         let more = self.one.frames.len().saturating_sub(over) as f64;
         let each = match self.took {
             (_, 0) => one,
@@ -774,7 +1020,8 @@ impl Work<'_> {
             [0, 1].map(|k| whole[k] + 2 * more[k])
         };
         let seed = number("seed") as u32;
-        let own = self.scene.render_setting("animate_seed") == &true.into();
+        // what differs from frame to frame can only go in their mean when it does differ
+        let own = self.scene.render_setting("animate_seed") == &true.into() || self.around > 0;
         let quality = Quality {
             samples: number("spp") as u32,
             bounces: (number("max_bounces") as u32).clamp(1, 63),
@@ -800,7 +1047,8 @@ impl Work<'_> {
         *blake3::hash(all.as_bytes()).as_bytes()
     }
 
-    fn writes(&mut self, frame: i64, place: PathBuf, made: Made) -> Result<()> {
+    fn writes(&mut self, frame: i64, made: Made) -> Result<()> {
+        let place = self.one.file(frame);
         if made.done.bad > 0 {
             self.note(format!(
                 "Frame {frame}: {} paths gave light that is no number, and count as dark",
@@ -843,6 +1091,7 @@ impl Work<'_> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        self.handed += 1;
         self.now.done += 1;
         self.now.part = 0.0;
         Ok(())
@@ -858,7 +1107,15 @@ impl Work<'_> {
             ("Frame", frame.to_string()),
             ("Size", format!("{width} x {height}")),
             ("Samples", made.samples().to_string()),
-            ("Denoised", if made.clean.is_some() { "yes" } else { "no" }.into()),
+            (
+                "Denoised",
+                if made.clean.is_some() || made.steady.is_some() {
+                    "yes"
+                } else {
+                    "no"
+                }
+                .into(),
+            ),
             ("RenderTime", long(made.spent.as_secs_f64())),
             ("Date", date),
             ("Time", time),
@@ -956,7 +1213,7 @@ impl Work<'_> {
         if !matches!(did, Ok(Some(Break::Paused))) {
             self.leave_places();
         }
-        let lost = (self.there + self.took.1 as usize).saturating_sub(self.now.done);
+        let lost = (self.there + self.handed).saturating_sub(self.now.done);
         match did {
             Ok(Some(ends)) if lost > 0 => {
                 let after = match ends {
@@ -1007,15 +1264,43 @@ fn open(name: &str, programs: &Path) -> Result<OnCard> {
     Ok(OnCard {
         tracer,
         denoiser: None,
+        steadier: None,
         card,
     })
 }
 
+/// Whether the pictures of this final go by those beside them too.
+fn steadies(scene: &Scene, one: &Final) -> bool {
+    let is = |id| scene.render_setting(id) == &true.into();
+    one.frames.len() > 1 && is("denoise") && is("denoise_steady")
+}
+
+impl Row {
+    /// Lets go of all pictures but these.
+    fn leave(&mut self, stay: impl Fn(usize) -> bool, finals: &Finals, one: &Final) {
+        self.beside.retain(|i, _| stay(*i));
+        self.waits.retain(|i, _| stay(*i));
+        let stays: Vec<i64> = self.beside.values().map(|b| b.frame).collect();
+        self.kept.retain(|frame| {
+            let stays = stays.contains(frame);
+            if !stays {
+                let _ = fs::remove_file(finals.waits_file(&one.id, *frame)); // all of them go at the end
+            }
+            stays
+        });
+    }
+}
+
 /// A picture whose samples are all in.
 struct Made {
+    frame: i64,
+    /// Everything it depends on, in one sum.
+    of: [u8; 32],
     saved: Arc<Saved>,
-    /// Its light without the grain, when that was taken out.
+    /// It without its grain, when that was taken out. In the row [`Beside`] has the pixels of it.
     clean: Option<Clean>,
+    /// Its light, when it goes by the pictures beside it too.
+    steady: Option<Vec<[f32; 3]>>,
     spent: Duration,
     done: Done,
     view: View,
@@ -1024,7 +1309,7 @@ struct Made {
 }
 
 struct Clean {
-    light: Vec<[f32; 3]>,
+    all: Vec<Cleaned>,
     /// Empty unless the file is to have it.
     seen: Vec<Grainy>,
 }
@@ -1200,10 +1485,12 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
     } = next;
     let size = made.saved.size();
     let noisy = made.saved.light(0..(size[0] * size[1]) as usize);
-    let (light, noisy, seen) = match made.clean {
-        Some(Clean { light, seen }) if seen.is_empty() => (light, vec![], seen),
-        Some(Clean { light, seen }) => (light, noisy, seen),
-        None => (noisy, vec![], vec![]),
+    let (clean, seen) = made.clean.map_or((None, vec![]), |c| (Some(c.all), c.seen));
+    let clean = clean.map(|all| all.into_iter().map(|c| c.light).collect());
+    let (light, noisy) = match made.steady.or(clean) {
+        Some(light) if seen.is_empty() => (light, vec![]),
+        Some(light) => (light, noisy),
+        None => (noisy, vec![]),
     };
     let dark = light.iter().all(|l| *l == [0.0; 3]);
     let part = made.view.part.unwrap_or(Part {
@@ -1235,7 +1522,8 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
     Ok(())
 }
 
-type Sums = ([u8; 32], Arc<Saved>, Duration);
+/// The last is a file of its own for it, instead of the two that take turns.
+type Sums = ([u8; 32], Arc<Saved>, Duration, Option<PathBuf>);
 
 /// Puts sums on the disk, on a thread of its own: the paths go on meanwhile.
 struct SumsWriter {
@@ -1252,6 +1540,11 @@ struct SumsWriter {
     wrote: Arc<AtomicU64>,
 }
 
+/// The sums of one finished picture in a file of their own.
+fn alone(place: &Path) -> SumsFiles {
+    SumsFiles::new([place.into(), place.into()])
+}
+
 impl SumsWriter {
     fn start(finals: Finals, id: &str, every: Duration) -> Result<SumsWriter> {
         let (to, from) = sync_channel::<Sums>(0);
@@ -1262,14 +1555,19 @@ impl SumsWriter {
         let wrote = Arc::<AtomicU64>::default();
         let mine = wrote.clone();
         let run = move || {
-            for (of, saved, spent) in from {
-                let did = lock(&writes).write(of, &saved, spent);
+            for (of, saved, spent, place) in from {
+                let did = match &place {
+                    Some(place) => alone(place).write(of, &saved, spent),
+                    None => lock(&writes).write(of, &saved, spent),
+                };
                 match &did {
                     Ok(bytes) => drop(mine.fetch_add(*bytes, Ordering::Relaxed)),
                     // the picture goes on, only a crash would cost more now
                     Err(e) => finals.log(&id, &format!("How far it is could not be written down: {e:#}")),
                 }
-                let _ = done.send(did.ok());
+                if place.is_none() {
+                    let _ = done.send(did.ok());
+                }
             }
         };
         let thread = std::thread::Builder::new().name("saves".into()).spawn(run)?;
@@ -1287,10 +1585,21 @@ impl SumsWriter {
         })
     }
 
-    /// What is there of this picture, from a process before.
-    fn read(&mut self, of: [u8; 32]) -> Option<Kept> {
+    /// What is there of this picture, from a process before. `place`: where it is when it waited.
+    fn read(&mut self, of: [u8; 32], place: PathBuf) -> Option<Kept> {
         (self.since, self.last) = (Instant::now(), None);
-        std::mem::take(&mut self.first).then(|| lock(&self.files).read(of))?
+        alone(&place).read(of).or_else(|| {
+            let kept = self.first.then(|| lock(&self.files).read(of))?;
+            self.first = false;
+            kept
+        })
+    }
+
+    /// Has a finished picture written into a file of its own.
+    fn keep(&mut self, place: PathBuf, of: [u8; 32], saved: &Arc<Saved>, spent: Duration) {
+        if let Some(to) = &self.to {
+            let _ = to.send((of, saved.clone(), spent, Some(place))); // as below
+        }
     }
 
     fn heard(&mut self) {
@@ -1307,14 +1616,14 @@ impl SumsWriter {
             return;
         }
         let to = self.to.as_ref().expect("it has not ended");
-        if to.try_send((of, saved.clone(), spent)).is_ok() {
+        if to.try_send((of, saved.clone(), spent, None)).is_ok() {
             (self.busy, self.since) = (true, Instant::now());
         }
     }
 
     fn write_now(&mut self, of: [u8; 32], saved: &Arc<Saved>, spent: Duration) {
         if let Some(to) = &self.to {
-            let _ = to.send((of, saved.clone(), spent)); // if its thread broke, a crash costs more
+            let _ = to.send((of, saved.clone(), spent, None)); // if its thread broke, a crash costs more
         }
     }
 

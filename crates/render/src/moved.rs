@@ -278,7 +278,6 @@ impl Finder {
             work.compute(&self.find, &told, groups);
             work.send()?;
         }
-        self.turns.finish()?; // what it read goes now
         Ok(true)
     }
 }
