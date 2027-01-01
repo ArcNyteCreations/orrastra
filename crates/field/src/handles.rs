@@ -18,7 +18,7 @@ use crate::leaf::area;
 use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
-pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint};
+pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Rim, RimSide, Rims, face_axes};
 pub use sizes::Bearing;
 
 type P3 = [f64; 3];
@@ -97,7 +97,13 @@ pub struct Reached {
     pub axes: [P3; 3],
     /// Of a round wall. The solid's own, before anything sized it.
     pub radius: Option<f64>,
+    /// Each side there is a plane, all of it.
+    pub flat: bool,
     sides: Vec<Side>,
+}
+
+fn is_plane(of: &Gauge, side: &Side) -> bool {
+    of.is_straight(&side.route) && of.leaf(&side.route).is_flat(side.side)
 }
 
 /// An edge as a whole, with the places on it and beside it that mean something.
@@ -277,6 +283,10 @@ impl Twin {
     }
 
     /// The face at a place on the shape as it is drawn, or no farther than `fine` from it.
+    pub fn face_at(&self, p: P3, fine: f64) -> Option<Reached> {
+        self.face(&mut self.real.probe(), p, fine)
+    }
+
     fn face(&self, real: &mut Probe, p: P3, fine: f64) -> Option<Reached> {
         // onto the surface: whose it is beside it says little where two are near
         let normal = real.normal(p, 0.1 * fine);
@@ -310,6 +320,7 @@ impl Twin {
             out: vec![normal],
             axes: axes(&self.real, &side.route, p, 0.1 * fine),
             radius: self.real.leaf(&side.route).radius(side.side),
+            flat: is_plane(&self.real, &side),
             sides: vec![side],
         })
     }
@@ -1115,6 +1126,7 @@ impl<'a> Finder<'a> {
             rest: self.of.rest(route, self.of.back(route, at).at),
             axes: axes(self.of, route, at, self.fine),
             radius: sides.iter().find_map(|(s, _)| radius(s)),
+            flat: sides.iter().all(|(s, _)| is_plane(self.of, s)),
             handle: Handle {
                 kind,
                 of: parts.into_iter().map(|(face, _)| face).collect(),

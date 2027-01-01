@@ -413,7 +413,7 @@ fn painted(strokes: &Strokes, coat: &Arc<Coat>, ways: &[&'static str; MANY]) -> 
 
 pub(super) const STROKES: NodeCode = quick("paint_strokes", |call| {
     let ways = ways(call, call.word("blend"))?;
-    let strokes = Strokes::read(call.setting("strokes"), call.number("detail"))?;
+    let strokes = Strokes::read(call.setting("strokes"), call.setting("on"), call.number("detail"))?;
     on_top(call, Does::Strokes(strokes, ways))
 });
 

@@ -55,6 +55,10 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     if matches!(setting.kind, Kind::Parts) || *setting.id == *"off" {
         return false;
     }
+    if ["extrude", "inset_faces"].contains(&of) && *setting.id == *"together" {
+        let parts = now("parts");
+        return parts.as_ref().and_then(Value::list).is_some_and(|all| all.len() > 1);
+    }
     if of == "pull" {
         let parts = now("parts");
         let kinds = parts.as_ref().and_then(Value::list).unwrap_or_default().iter();

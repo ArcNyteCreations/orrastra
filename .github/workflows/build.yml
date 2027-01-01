@@ -200,6 +200,8 @@ jobs:
           cp assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
           cp assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
           cp crates/color/LICENCES.md dist/COLOR_LICENCES.md
+          mkdir -p dist/DENOISER_LICENCE
+          cp crates/denoise/weights/LICENSE crates/denoise/weights/README.md dist/DENOISER_LICENCE/
           # Python for scripts, a process beside the app; its own licence lies in its folder
           curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
           echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c

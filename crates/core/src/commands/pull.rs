@@ -11,6 +11,7 @@ use orrastra_scene::{
     Kind, Name, Node, NodeKind, Setting, V3, Value, after, back, flipped, minus, neat, turned, unit, way,
 };
 
+use super::extrude::{EXTRUDE, pulled};
 use super::settings::free;
 use super::{Args, Command, Run, expressions::is_said, places, plain, three};
 use crate::Edit;
@@ -164,6 +165,8 @@ struct Solid<'a> {
     handle: HandleKind,
     /// Where it is held, in its own axes.
     rest: V3,
+    /// Of a face, the way out of the shape, in its own axes.
+    out: Option<V3>,
     /// The settings that have keys, or that an expression says.
     driven: Vec<String>,
     /// It would have got smaller than it can be.
@@ -197,6 +200,7 @@ impl<'a> Solid<'a> {
             title,
             handle: part.handle.kind,
             rest: part.rest,
+            out: part.axes.zip(part.out).map(|(axes, out)| way(&axes, out)),
             stopped: false,
         })
     }
@@ -309,6 +313,9 @@ impl<'a> Solid<'a> {
     fn faces(&self, side: &str) -> Result<V3> {
         if let Some(outer) = side.strip_suffix(INSIDE) {
             return Ok(self.faces(outer)?.map(|x| -x));
+        }
+        if *self.node.kind == *EXTRUDE {
+            return Ok(self.out.unwrap_or([0.0, 0.0, 1.0]));
         }
         if let Some((axis, sign)) = along(side) {
             return Ok(std::array::from_fn(|i| if i == axis { sign } else { 0.0 }));
@@ -439,6 +446,17 @@ impl<'a> Solid<'a> {
             let side = side.to_string();
             let far = |solid: &Solid| Ok::<f64, anyhow::Error>(dot(solid.faces(&side)?, goes));
             match (&*kind, along(&side)) {
+                (EXTRUDE, _) => {
+                    let found = self.out.and_then(|out| pulled(self.node.all(), &side, goes, out));
+                    let (name, by) = found.ok_or_else(|| {
+                        anyhow!(
+                            "This part of {} has no number of its own. Pull one of its faces",
+                            self.title
+                        )
+                    })?;
+                    let new = self.within(name, self.number(name) + by);
+                    self.set(name, new.into())?;
+                }
                 ("field_box", Some((axis, sign))) => {
                     let went = self.grow_one("size", axis, sign * goes[axis])?;
                     self.shift("size", axis, sign * went)?;
@@ -657,7 +675,7 @@ impl Points {
         };
         // coming in at a slant, less than that is left between them
         let (mut fits, mut most) = (0.0, most.max(0.0));
-        let enough = APART.min(narrowest(was));
+        let enough = APART.min(narrowest(was) * (1.0 - 1e-6)); // rounding is no narrowing
         if narrowest(&there(most)) < enough {
             for _ in 0..40 {
                 let half = 0.5 * (fits + most);

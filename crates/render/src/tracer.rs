@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_color::Colors;
-use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns, Work};
+use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::camera::View;
 use crate::pace::Pace;
@@ -19,7 +19,7 @@ use crate::paths::{
 };
 use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
-use crate::programs::{First, Rest};
+use crate::programs::{First, QUEUES, Rest};
 use crate::recipes::Recipes;
 use crate::screen::ToScreen;
 use crate::solid::{Aim, Looks, Pane, Placed, Seen, Solid, shift};
@@ -28,6 +28,8 @@ use crate::subject::Subject;
 /// Where the groups of each step lie in [`Counts`], for the card to read.
 const GROUPS: u64 = std::mem::offset_of!(Counts, groups) as u64;
 const COUNTS: u64 = size_of::<Counts>() as u64;
+/// Bytes of a pixel in shaders/grainy.slang.
+const GRAINY: u64 = 24;
 
 /// What 1 of light is in a sum: `ONE` in shaders/engine.slang.
 const ONE: f64 = 1_048_576.0;
@@ -422,6 +424,8 @@ pub struct Tracer {
     once: bool,
     /// What the last picture that was shown took on the card, in milliseconds.
     show_took: f32,
+    /// For [`Tracer::grainy`], once somebody asked.
+    see: Option<Compute>,
 }
 
 impl Tracer {
@@ -480,6 +484,7 @@ impl Tracer {
             once: false,
             still: false,
             show_took: 0.0,
+            see: None,
             card: card.clone(),
             limits,
             turns,
@@ -845,7 +850,7 @@ impl Tracer {
         [told.most, told.most_slow] = most;
         // much more than was expected: a part of the picture that costs far more than the last. The rest of it waits.
         // Never more than a fast card gets through in time, whatever was measured, and little as long as nothing was.
-        let much = |speed: f32| (speed * self.limits.work * 2.0).clamp(1e5, SPENT_MOST * self.limits.work);
+        let much = |speed: f32| (speed * self.limits.work * 1.25).clamp(1e5, SPENT_MOST * self.limits.work);
         told.spent_most = match self.limits.fixed {
             Some(_) => u32::MAX,
             None => self.speed.map_or(SPENT_FIRST, much) as u32,
@@ -1015,6 +1020,28 @@ impl Tracer {
         Ok(all.map(|(light, given)| Pixel { light, given }).collect())
     }
 
+    /// What has to be known of each pixel to take the grain out of a picture that is finished: as shaders/grainy.slang says, row by row. Any
+    /// work begun after this one finds it there.
+    pub fn grainy(&mut self) -> Result<Buffer> {
+        ensure!(self.is_finished(), "the picture is not finished");
+        let many = self.pixels.as_ref().context("no picture was begun")?.many();
+        let engine = self.engine.as_ref().context("no picture was begun")?.address();
+        let into = Buffer::new(&self.card, many * GRAINY, Memory::Card)?;
+        if self.see.is_none() {
+            self.see = Some(Compute::new(&self.card, QUEUES, "see")?);
+        }
+        let groups = u32::try_from(many.div_ceil(64))?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+        work.part("see");
+        work.compute(
+            self.see.as_ref().expect("just made"),
+            &[engine, into.address()],
+            [groups.min(1024), groups.div_ceil(1024), 1],
+        );
+        work.send()?;
+        Ok(into)
+    }
+
     /// What the pixels give out beside their light, row by row. Waits for the card.
     pub fn given(&mut self) -> Result<Vec<Given>> {
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
@@ -1029,6 +1056,12 @@ impl Tracer {
 }
 
 impl Given {
+    /// How much of white light from all sides the surface gives back. All 0 where nothing is.
+    pub fn albedo(&self) -> [f32; 3] {
+        let [a, b] = [self.color, self.shine].map(u32::to_le_bytes);
+        [0, 1, 2].map(|k| f32::from(a[k].saturating_add(b[k])) / 255.0)
+    }
+
     /// Which way the surface faces, in the world. Length 1; all 0 where nothing is.
     pub fn normal(&self) -> [f32; 3] {
         if self.thing == u32::MAX {

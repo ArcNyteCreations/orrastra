@@ -11,6 +11,7 @@ mod cutting;
 mod dragging;
 mod drawn;
 pub mod drops;
+mod extruding;
 mod faults;
 mod files;
 mod form;
@@ -235,6 +236,7 @@ struct Inside {
     grab: grab::Grab,
     strips: strip::Strips,
     sooner: sooner::Sooner,
+    face_room: extruding::FaceRoom,
     sculpt: sculpting::Sculpt,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
@@ -586,6 +588,7 @@ impl Window {
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
+                face_room: Default::default(),
                 sculpt: sculpting::Sculpt::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
@@ -1321,6 +1324,11 @@ impl Inside {
         }
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
+            ("extrude" | "inset_faces", _) => self.extrudes(ui, command.id),
+            // Blender has I for both: with faces in the hand it is about them
+            ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
+                self.extrudes(ui, "inset_faces");
+            }
             // with points, edges and faces in the hand its key takes those
             ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),

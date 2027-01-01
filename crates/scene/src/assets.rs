@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use crate::scene::apart;
-use crate::{Action, Map, Name, Node, NodeKind, Scene, Setting, Socket, Value, Wire, kind};
+use crate::{Action, Kind, Map, Name, Node, NodeKind, Scene, Setting, Socket, Value, Wire, kind};
 
 /// What the ids of all such types begin with.
 pub const ASSET: &str = "asset.";
@@ -237,7 +237,9 @@ impl Asset {
         // before it gets what is said outside, which names other nodes
         let (mut one, mut own) = (one.with_ids(names), own.map(|own| own.with_ids(names)));
         for ((of, setting), shown) in self.settings.iter().zip(&self.kind.settings) {
-            if **of == *id {
+            // parts that the asset's own node says nothing of are those that are picked inside, by the names they have there
+            let says = !matches!(shown.kind, Kind::Parts) || node.setting(&shown.id).is_some();
+            if **of == *id && says {
                 one.take_setting(setting, node, &shown.id, &shown.default);
                 own = Action::with_setting(own, setting, keys, &shown.id);
             }

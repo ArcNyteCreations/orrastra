@@ -12,6 +12,7 @@ mod custom;
 mod cut;
 pub(crate) mod drops;
 mod expressions;
+mod extrude;
 mod facing;
 mod files;
 mod fit;
@@ -684,6 +685,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         steps::list(),
         cut::list(),
         pull::list(),
+        extrude::list(),
         frames::list(),
         groups::list(),
         custom::list(),

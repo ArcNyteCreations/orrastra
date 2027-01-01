@@ -7,7 +7,8 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::{Thing, looked_at, never_a_shape};
 use orrastra_scene::{
-    ASSET, Action, GROUP, Map, Name, Node, Object, Scene, Socket, User, Value, Wire, replace_names, setting_of,
+    ASSET, Action, GROUP, Kind, Map, Name, Node, Object, Scene, Setting, Socket, User, Value, Wire, replace_names,
+    setting_of,
 };
 
 use super::frames::open_group;
@@ -181,7 +182,7 @@ pub(super) fn list() -> Vec<Command> {
                         name,
                         help: a.text("help"),
                     };
-                    close(e, &group, asset, &node, true)?;
+                    close(e, &group, asset, &node, None)?;
                     e.say_done(format!(
                         "{name} is a type of node of this scene now. The Add menus have it"
                     ));
@@ -881,7 +882,9 @@ fn holds<'a>(scene: &Scene, kinds: impl Iterator<Item = &'a Name>, id: &str) -> 
 }
 
 /// Puts one node of an asset in the place of a group. With `write`, what is in the group becomes this version of the asset.
-fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) -> Result<()> {
+/// `old` says what the nodes are called in the asset, when it goes back to what it was.
+fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, old: Option<&HashMap<Name, Name>>) -> Result<()> {
+    let write = old.is_none();
     let of = edit.group(group)?;
     let scene = edit.state.scene.clone();
     let nodes = scene.nodes_within(group);
@@ -918,6 +921,7 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
         let name = one.text("name").cloned().unwrap_or(setting.clone());
         if let Some(is) = is
             && nodes.contains(&inner)
+            && !names_only(&scene, &inner, is, &nodes)
             && taken.insert(name.clone())
         {
             shown.push((name, inner, setting, one.text("label").unwrap_or(&is.name).clone()));
@@ -1061,8 +1065,9 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     });
     rename_parts(edit, |id, inner| {
         let slash = if inner.is_empty() { "" } else { "/" };
-        let is_inside = nodes.iter().any(|n| **n == *id);
-        is_inside.then(|| format!("{node}/{id}{slash}{inner}").into())
+        let id = nodes.iter().find(|n| ***n == *id)?;
+        let id = old.and_then(|old| old.get(id)).unwrap_or(id);
+        Some(format!("{node}/{id}{slash}{inner}").into())
     });
     // the wires across the edge end at the new node, each in its place among the others
     let of_asset = edit.state.scene.kind_of(asset.id);
@@ -1127,6 +1132,20 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     Ok(())
 }
 
+/// Whether all parts that this setting names are of these nodes. In an asset that is nothing to choose on its card, and the nodes of
+/// its type all have it.
+fn names_only(scene: &Scene, id: &Name, setting: &Setting, nodes: &[Name]) -> bool {
+    matches!(setting.kind, Kind::Parts) && !names_others(scene, id, setting, nodes)
+}
+
+fn names_others(scene: &Scene, id: &Name, setting: &Setting, nodes: &[Name]) -> bool {
+    let makers = scene.nodes().get(id).map(|n| n.makers(&setting.id)).unwrap_or_default();
+    makers.iter().any(|by| {
+        let by = by.split_once('/').map_or(&**by, |(asset, _)| asset);
+        !nodes.iter().any(|n| **n == *by)
+    })
+}
+
 /// The names of settings in the expressions that a thing has, all of them or those of one setting.
 fn read_by(all: &Map, setting: Option<&str>) -> Vec<String> {
     let mut names = vec![];
@@ -1164,6 +1183,12 @@ fn shows_what_is_read(scene: &Scene, mut group: Map, nodes: &[Name]) -> Map {
         user.is_ok_and(|user| !matches!(user, User::Node(id) if own.contains(&id)))
     };
     for (id, node) in nodes.iter().filter_map(|id| scene.nodes().full(id)) {
+        // parts of what stays outside: copies of the asset go by other names for them
+        for setting in scene.kind(node).iter().flat_map(|k| &k.settings) {
+            if matches!(setting.kind, Kind::Parts) && names_others(scene, id, setting, nodes) {
+                left.push(format!("{id}.{}", setting.id));
+            }
+        }
         for (channel, _) in node.all().map("expr").into_iter().flat_map(Map::iter) {
             if read_by(node.all(), Some(setting_of(channel))).iter().any(is_outside) {
                 left.push(format!("{id}.{channel}"));
@@ -1227,7 +1252,7 @@ fn point_to(edit: &mut Edit, scene: &Scene, how: impl Fn(&Name, &str) -> Option<
     }
 }
 
-/// Has picked and hidden parts, and rulers, go by the new ids of nodes. `new` gets the part of an id before the first `/`, which is
+/// Has picked and hidden parts, rulers, and the parts that steps name, go by the new ids of nodes. `new` gets the part of an id before the first `/`, which is
 /// how a node inside of an asset is called from outside, and what comes after it.
 fn rename_parts(edit: &mut Edit, new: impl Fn(&str, &str) -> Option<Name>) {
     let new = |id: &str| {
@@ -1243,6 +1268,15 @@ fn rename_parts(edit: &mut Edit, new: impl Fn(&str, &str) -> Option<Name>) {
     edit.state.parts = picked;
     super::parts::rename_hidden(edit, new);
     crate::rulers::rename(edit, new);
+    let scene = edit.state.scene.clone();
+    for (id, node) in scene.nodes().iter() {
+        let settings = scene.kind(node).map_or(&[][..], |k| &k.settings);
+        if settings.iter().any(|s| matches!(s.kind, Kind::Parts))
+            && let Some(node) = node.with_makers(new)
+        {
+            edit.put_bare_node(id, node);
+        }
+    }
 }
 
 /// Puts in a node, and keys of its own that it has.
@@ -1482,6 +1516,13 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
         name: &name,
         help: &help,
     };
+    // what those inside are called in the version that was opened, and here
+    let inner = |a: &orrastra_scene::Asset| a.nodes.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    let mut opened = Node::new(&kind, Map::default(), [0.0; 2]);
+    opened.put("version", old.into());
+    let before = scene.asset(&opened).map(inner).unwrap_or_default();
+    let here = of.map("asset").map(|a| names(a, "nodes")).unwrap_or_default();
+    let called: HashMap<Name, Name> = here.iter().cloned().zip(before.iter().cloned()).collect();
     if let (true, Some(came)) = (back, of.map("asset").filter(|a| a.get("nodes").is_some())) {
         let came = names(came, "nodes");
         let added = scene.nodes_within(&group).iter().filter(|n| !came.contains(n)).count();
@@ -1492,7 +1533,7 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
             ));
         }
     }
-    close(edit, &group, saved, &id, !back)?;
+    close(edit, &group, saved, &id, back.then_some(&called))?;
     // what the group didn't know of the node: its name, color and comment, and its settings when it goes back
     let mut node = edit.bare_node(&id)?;
     for (what, value) in was.iter() {
@@ -1518,7 +1559,16 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
             .nodes()
             .iter()
             .filter(|(_, n)| n.kind == kind && n.version() != version);
-        let others: Vec<Name> = others.map(|(id, _)| id.clone()).collect();
+        let others: Vec<(Name, bool)> = others.map(|(id, n)| (id.clone(), n.version() == old)).collect();
+        let same: HashSet<Name> = others.iter().filter(|o| o.1).map(|o| o.0.clone()).collect();
+        let others: Vec<Name> = others.into_iter().map(|o| o.0).collect();
+        rename_parts(edit, |id, inside| {
+            same.get(id)?;
+            let (inner, deeper) = inside.split_once('/').unwrap_or((inside, ""));
+            let slash = if deeper.is_empty() { "" } else { "/" };
+            let now = &here[before.iter().position(|b| **b == *inner)?];
+            Some(format!("{id}/{now}{slash}{deeper}").into())
+        });
         for other in &others {
             let mut node = edit.bare_node(other)?;
             node.put("version", version.into());
