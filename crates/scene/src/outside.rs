@@ -115,6 +115,33 @@ pub fn has_frames(path: &str) -> bool {
     hashes(path).is_some()
 }
 
+/// Stands in a name for the number of a tile.
+pub const TILE: &str = "<UDIM>";
+
+pub fn has_tiles(path: &str) -> bool {
+    file_name(path).contains(TILE)
+}
+
+/// Whether a path stands for a row of numbered files.
+pub fn is_row(path: &str) -> bool {
+    has_frames(path) || has_tiles(path)
+}
+
+/// The path around the number that a row of files has.
+fn around(path: &str) -> Option<(&str, &str)> {
+    let hashes = hashes(path).map(|(before, _, after)| (before, after));
+    hashes.or_else(|| has_tiles(path).then(|| path.rsplit_once(TILE)).flatten())
+}
+
+/// The tiles that are there of a path with [`TILE`] in it, by number.
+pub fn tiles(path: &str) -> Vec<(u32, PathBuf)> {
+    let Some((before, after)) = path.rsplit_once(TILE).filter(|_| waits(path).is_none()) else {
+        return vec![];
+    };
+    let place = |n: u32| (n, PathBuf::from(format!("{before}{n}{after}")));
+    (1001..=1100).map(place).filter(|(_, path)| path.is_file()).collect()
+}
+
 /// The path around the last `#`s of its name, and how many there are.
 fn hashes(path: &str) -> Option<(&str, usize, &str)> {
     let end = path.rfind('#')? + 1;
@@ -240,16 +267,16 @@ impl Looker {
         if !folder.is_empty() && !self.folder(folder) {
             return None;
         }
-        if has_frames(path) {
+        if is_row(path) {
             return row(path).into_iter().next();
         }
         Path::new(path).is_file().then(|| path.into())
     }
 }
 
-/// All numbered files that a path with `####` stands for, in their order.
+/// All numbered files that a path with `####` or [`TILE`] stands for, in their order.
 pub(crate) fn row(path: &str) -> Vec<PathBuf> {
-    let Some((before, _, after)) = hashes(path).filter(|_| waits(path).is_none()) else {
+    let Some((before, after)) = around(path).filter(|_| waits(path).is_none()) else {
         return vec![];
     };
     let before = file_name(before);
@@ -540,8 +567,8 @@ pub fn search(
     let mut wanted: HashMap<String, Vec<&Name>> = HashMap::new();
     let mut rows = vec![];
     for path in missing {
-        match hashes(path) {
-            Some((before, _, after)) => rows.push((simple(file_name(before)), simple(after), path)),
+        match around(path) {
+            Some((before, after)) => rows.push((simple(file_name(before)), simple(after), path)),
             None => wanted.entry(simple(file_name(path))).or_default().push(path),
         }
     }
@@ -582,7 +609,7 @@ pub fn search(
     let mut found = HashMap::new();
     for (path, mut places) in all {
         places.sort();
-        let print = scene.print_of(&path).filter(|_| !has_frames(&path));
+        let print = scene.print_of(&path).filter(|_| !is_row(&path));
         let mut sure = places.len() == 1 && print.is_none();
         if let Some(print) = print {
             goes_on()?;
@@ -607,8 +634,11 @@ pub fn in_place_of(old: &str, new: &str) -> String {
     };
     let end = start + end + 1;
     let first = new[start..end].trim_end_matches(|c: char| c.is_ascii_digit()).len() + start;
-    if !has_frames(old) || has_frames(new) {
+    if !is_row(old) || is_row(new) {
         return new.into();
+    }
+    if has_tiles(old) {
+        return format!("{}{TILE}{}", &new[..first], &new[end..]);
     }
     format!("{}{}{}", &new[..first], "#".repeat(end - first), &new[end..])
 }

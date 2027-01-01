@@ -70,6 +70,8 @@ pub struct Plain {
     /// Three for a triangle, two for a line, one for a dot, in the order of the boxes.
     pub(crate) corners: Arc<[u32]>,
     pub(crate) boxes: Arc<[Inside]>,
+    /// Three numbers of each column for each of `corners`, one corner after the other: what its material can read there.
+    pub(crate) columns: Arc<[V3]>,
 }
 
 impl Kind {
@@ -94,6 +96,20 @@ impl Form {
         points: &[Point],
         corners: &[[u32; EACH]],
     ) -> Result<Option<Form>> {
+        Form::with_columns(kind, points, corners, &[])
+    }
+
+    /// The same with numbers at each corner, in the order that [`crate::Material::reads_columns`] was told. Between corners they are mixed.
+    pub fn with_columns<const EACH: usize>(
+        kind: fn(Plain) -> Kind,
+        points: &[Point],
+        corners: &[[u32; EACH]],
+        columns: &[Vec<V3>],
+    ) -> Result<Option<Form>> {
+        ensure!(
+            columns.iter().all(|c| c.len() == EACH * corners.len()),
+            "a column has another number of corners"
+        );
         ensure!(
             corners.as_flattened().iter().all(|c| (*c as usize) < points.len()),
             "a corner is at a point that isn't there"
@@ -174,10 +190,16 @@ impl Form {
                 (inside[i].one, inside[i].apart) = best;
             }
         }
+        let order = tree
+            .items()
+            .iter()
+            .flat_map(|i| (0..EACH).map(|k| *i as usize * EACH + k));
+        let columns_there = order.flat_map(|at| columns.iter().map(move |c| c[at]));
         let kind = kind(Plain {
             points: points.into(),
             corners: sorted.into(),
             boxes: inside.into(),
+            columns: columns_there.collect(),
         });
         let right = match kind {
             Kind::Triangles(_) => 3,
@@ -209,7 +231,7 @@ pub(crate) struct PlainThere {
     /// If it is triangles that the ray hardware knows.
     pub tree: Option<Arc<TriangleTree>>,
     /// Small ones that came with it share these.
-    _held: Arc<[Buffer; 4]>,
+    _held: Arc<[Buffer; 5]>,
 }
 
 /// All plain forms that are on the card.
@@ -273,7 +295,9 @@ fn key(form: &Arc<Form>) -> usize {
 }
 
 fn bytes(form: &Form) -> usize {
-    let of = |p: &Plain| size_of_val(&*p.points) + size_of_val(&*p.corners) + size_of_val(&*p.boxes);
+    let of = |p: &Plain| {
+        size_of_val(&*p.points) + size_of_val(&*p.corners) + size_of_val(&*p.boxes) + size_of_val(&*p.columns)
+    };
     form.kind.plain().map_or(0, of)
 }
 
@@ -283,21 +307,24 @@ fn sent_there(card: &Arc<Card>, turns: &mut Turns, forms: &[&Arc<Form>]) -> Resu
     let points: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.points)).collect();
     let corners: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.corners)).collect();
     let boxes: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.boxes)).collect();
-    let [points, corners, boxes] = [&points, &corners, &boxes].map(|all| sent_all(card, turns, all));
-    let (points, corners, boxes) = (points?, corners?, boxes?);
-    let mut next = [points.address(), corners.address(), boxes.address()];
+    let columns: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.columns)).collect();
+    let [points, corners, boxes, columns] = [&points, &corners, &boxes, &columns].map(|all| sent_all(card, turns, all));
+    let (points, corners, boxes, columns) = (points?, corners?, boxes?, columns?);
+    let mut next = [&points, &corners, &boxes, &columns].map(|b| b.address());
     let mut tables = Vec::with_capacity(plain.len());
     for p in &plain {
         tables.push(PlainOnCard {
             points: next[0],
             corners: next[1],
             boxes: next[2],
+            columns: next[3],
             boxes_many: p.boxes.len() as u32,
-            spare: 0,
+            columns_many: (p.columns.len() / p.corners.len().max(1)) as u32,
         });
         next[0] += size_of_val(&*p.points) as u64;
         next[1] += size_of_val(&*p.corners) as u64;
         next[2] += size_of_val(&*p.boxes) as u64;
+        next[3] += size_of_val(&*p.columns) as u64;
     }
     let records = sent(card, turns, bytemuck::cast_slice(&tables))?;
     let mut trees: Vec<Option<Arc<TriangleTree>>> = vec![None; plain.len()];
@@ -335,7 +362,7 @@ fn sent_there(card: &Arc<Card>, turns: &mut Turns, forms: &[&Arc<Form>]) -> Resu
         left = rest;
     }
     let first = records.address();
-    let held = Arc::new([points, corners, boxes, records]);
+    let held = Arc::new([points, corners, boxes, columns, records]);
     let there = |(i, tree)| PlainThere {
         at: first + (i * size_of::<PlainOnCard>()) as u64,
         tree,

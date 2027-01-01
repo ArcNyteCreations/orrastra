@@ -10,51 +10,13 @@ import shapes;
 import camera;
 import paths;
 import formulas;
+import records;
+import probes;
 import textures;
 
-// What a material is on the card.
-public struct Material
-{
-    public float* values;        // the look's numbers, then the constants and tables of its formulas
-    public uint* words;          // the formulas: see formulas.slang
-    public uint* open;           // only those that say how open it is
-    public Picture* pictures;
-    public uint words_many, open_many;
-    public uint flags;           // in the top half how many parts it has
-    public uint first;           // of its parts, which come after all the materials
-
-    public uint parts() { return flags >> 16; }
-};
-
-// What the nodes of a material may ask of the object that a thing belongs to.
-public struct Object
-{
-    public float4 back[3];       // from the world, counted from the subject's middle, to the object's own space
-    public float4 rows[3];       // and from there to the world itself
-    public float3 low; public float index;       // the corner of its box, in its own space
-    public float3 size; public float random;
-    public float4 color;
-};
-
-// Whether materials here have formulas at all. Programs for pictures without any are made without what works them out, which is most of
-// their length: src/programs.rs.
-#ifdef FORMULAS
-public static const bool THERE_ARE_FORMULAS = true;
-#else
-public static const bool THERE_ARE_FORMULAS = false;
-#endif
-
 static const uint OCTAVES_MOST = 8;
-
-public static const uint OPEN_PBR = 1;
-public static const uint THIN = 2;
-public static const uint HIDDEN_BACK = 4;
-public static const uint OPEN_SHADOWS = 8;           // light may go straight through: a shadow ray that meets it has to ask
-public static const uint HIDDEN_BACK_SHADOWS = 16;
-public static const uint MIXED = 32;                 // not a look itself: its formulas say how much there is of each part
-public static const uint TOON = 64;                  // scattered light comes in steps, as in a drawing
-public static const uint TOON_SHINE = 128;           // the same around the way a mirror would send it
-public static const uint NO_REFLECTION = 256;        // clear, and all light goes through
+static const uint WAYS = 16;
+static const uint COLUMNS = 128;           // from here on what a model's own points and faces say
 
 // Where the look's numbers are.
 public static const uint BASE_COLOR = 0;
@@ -97,23 +59,9 @@ static const uint LOOK_SLOTS = 78;
 public static const uint MIXED_GLOW = 72;
 public static const uint MIXED_OPEN = 75;
 
-// The place that is asked.
-public struct Here
-{
-    public float3 place, up, eye;        // along the form's own axes, in meters
-    public float wide;
-    public float3 at, faces, back;       // the same in the world: the place, off the surface, to the eye
-    public float far;                    // how long the ray was
-    public bool inside, shadow;
-    public uint bounce, history;         // of the path: see paths.slang
-    public Object* object;
-};
-
-// The camera of the picture in the making: set where a program begins.
-public static View* seen_by = nullptr;
-
 // Works out all of the material's numbers there, or only what says how open it is. Then `number` has them.
-public void work_out(Material* m, Here here, bool only_open)
+// `SENDS`: with the rays that it sends. A shadow's material sends none.
+public void work_out<let SENDS : bool>(Material* m, Here here, bool only_open)
 {
     uint many = only_open ? m.open_many : m.words_many;
     if (!THERE_ARE_FORMULAS || many == 0) return;
@@ -127,6 +75,14 @@ public void work_out(Material* m, Here here, bool only_open)
         if (s.does == SET) v[s.kind & (REGISTERS - 1)] = x[0];
         else if (s.does == KNOWN) made.x = known(here, s.kind);
         else if (s.does == RELIEF) relief(here);
+        else if (s.does == RAYS)
+        {
+            // which question, how many, and two times yes or no
+            uint which = s.kind & 7, much = (s.kind >> 3) & 127;
+            bool yes = (s.kind & 1024) != 0, other = (s.kind & 2048) != 0;
+            if (SENDS) made = scene_there == nullptr ? unsent(which, other, x) : sent(here, which, much, yes, other, x);
+            else made = unsent(which, other, x);
+        }
         else work(s, words + at + 1 + (s.gives + s.gets + 1) / 2, m.values, m.pictures);
         put(words + at, s);
         at += words_of(s);
@@ -153,6 +109,7 @@ public float sane(float x, float low, float high) { return (asuint(x) & 0x7fffff
 float known(Here h, uint which)
 {
     Object* o = h.object;
+    if (which >= COLUMNS) return column(h, (which - COLUMNS) >> 2)[which & 3];
     float3 a;
     switch (which >> 2)
     {
@@ -175,9 +132,31 @@ float known(Here h, uint which)
     case 14: a = float3(o.color.w, o.index, o.random); break;
     case 15: case 16: case 17: a = o.back[(which >> 2) - 15].xyz; break;
     case 18: case 19: case 20: a = o.rows[(which >> 2) - 18].xyz; break;
+    case 26: case 27: case 28:
+        a = scene_there == nullptr ? 0.0 : (which >> 2) == 26 ? scene_there.lights.sun : (which >> 2) == 27 ? scene_there.lights.sunlight : float3(any(scene_there.lights.sunlight > 0.0) ? 1.0 : 0.0);
+        break;
     default: a = by_camera(h, (which >> 2) - 21); break;
     }
     return a[which & 3];
+}
+
+// What the corners say of column `which`, mixed. From `WAYS` on they are ways along the surface, which turn with the thing.
+float3 column(Here h, uint which)
+{
+    uint i = which % WAYS;
+    float3 sum = 0.0;
+    if (i >= h.columns_many) return sum;
+    for (uint k = 0; k < 3; k++)
+    {
+        // a corner of a line or a dot that isn't there counts nothing, so it must not be read either
+        if (h.part[k] == 0.0) continue;
+        float* at = h.columns + 3 * (k * h.columns_many + i);
+        sum += h.part[k] * float3(at[0], at[1], at[2]);
+    }
+    if (which < WAYS || scene_there == nullptr) return sum;
+    Thing t = thing_at(&scene_there->shapes, h.thing, h.time);
+    float3 x = cross(t.back[1], t.back[2]), y = cross(t.back[2], t.back[0]), z = cross(t.back[0], t.back[1]);
+    return (x * sum.x + y * sum.y + z * sum.z) / dot(t.back[0], x);
 }
 
 float3 own_of(Here h)

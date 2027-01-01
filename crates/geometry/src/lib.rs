@@ -44,10 +44,10 @@ pub use held::{Edges, Held};
 pub use lines::{Between, Lines};
 pub use look::{First, Here, Loaded, Look};
 pub use one_copy::CopyChange;
-pub use picture::{Dots, Picture, Wrap, light};
+pub use picture::{Dots, MISSING, Picture, Tiles, Wrap, light};
 pub use reader::Reader;
 pub use record::MOST_LEVELS;
-pub use row_math::{BitMath, RowMath, Stretch, VoronoiPart};
+pub use row_math::{BitMath, Rays, RowMath, Stretch, VoronoiPart};
 pub use rows::{Ids, Rows, mixed_id};
 pub use textures::{Feature, Fractal, Metric};
 
