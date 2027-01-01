@@ -78,7 +78,7 @@ struct Asked {
     answer: Option<Receiver<Vec<Found>>>,
 }
 
-enum What {
+pub(crate) enum What {
     Click,
     /// All that is there, to choose from.
     List,
@@ -111,11 +111,21 @@ pub(crate) struct Spot {
 }
 
 impl Spot {
+    /// The same place, for these kinds of parts of one object.
+    pub fn only_on(&self, object: &Name, kinds: Kinds) -> Spot {
+        Spot {
+            kinds: Some(kinds),
+            on: Some([object.clone()].into()),
+            away: Arc::default(),
+            ..self.clone()
+        }
+    }
+
     pub fn same_place(&self, o: &Spot) -> bool {
         (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
     }
 
-    fn same(&self, o: &Spot) -> bool {
+    pub fn same(&self, o: &Spot) -> bool {
         self.same_place(o)
             && Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
@@ -358,7 +368,7 @@ impl Inside {
         self.picking.copy = Some((object, answer));
     }
 
-    fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
+    pub(crate) fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
         self.picking.asked.push_back(Asked {
             what,
             window: self.window,
@@ -498,6 +508,9 @@ impl Inside {
             self.picking.deep = Some((spot.clone(), at));
         } else {
             self.picking.deep = None; // the next plain click begins in front again
+        }
+        if let Some(found) = found.get(at).filter(|f| how == "new" && f.grip.is_none()) {
+            self.find_step(&spot, &found.object);
         }
         self.picking.under = Some((spot, found.clone()));
         // beside the shape: first the parts are let go, then the objects
@@ -646,7 +659,12 @@ impl Inside {
             Some(outline) => outline == Outline::Lasso,
             None => self.picking.by_ctrl && self.hand.boxes.is_none(),
         };
-        if went && self.look.outline.is_none() && self.hand.boxes.is_none() && self.pulls() {
+        if went
+            && self.look.outline.is_none()
+            && self.hand.boxes.is_none()
+            && let Some(held) = self.grab.under_hand.take_if(|f| f.grip.is_some())
+            && self.pulls(ui, &held, Some(start))
+        {
             self.picking.start = None;
             return;
         }

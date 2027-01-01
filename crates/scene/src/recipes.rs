@@ -131,6 +131,10 @@ pub(crate) trait Recipes {
             let (low, high) = self.bounds(self.first(node)?, deep + 1, left)?;
             return Some(round(&self.moved(node), low, high));
         }
+        // a cut takes away, so the box of what it cuts is one around it
+        if kind == "cut" && self.word(node, "mode") != "add" {
+            return self.bounds(self.first(node)?, deep + 1, left);
+        }
         // it rounds edges, and leaves the faces where they are
         if kind == "field_edge_bevel" {
             return self.bounds(self.first(node)?, deep + 1, left);
@@ -189,6 +193,7 @@ pub(crate) trait Recipes {
             turn: turned(self.three(node, "rotation")),
             at: self.three(node, "center"),
         };
+        let own = own.of(&Matrix::moved(self.three(node, "off")));
         Some(round(&own, low, high))
     }
 }

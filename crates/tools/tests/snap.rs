@@ -34,6 +34,7 @@ fn plate() -> Arc<Shape> {
     let plate = Pulled {
         at: [0.0; 3],
         degrees: [0.0; 3],
+        off: [0.0; 3],
         outline: Contour::Box,
         half: [HALF[0], HALF[1]],
         tall: HALF[2],
@@ -123,6 +124,17 @@ fn corners(state: &State) -> Vec<V3> {
     (0..8).map(|i| frame.point(corner(i))).collect()
 }
 
+/// Places that go along with what the tool moves: corners of the thing, or the ends of the axes of its origin, which has no size.
+fn carried(tool: &Tool, state: &State) -> Vec<V3> {
+    if !tool.command.id.ends_with("_origin") {
+        return corners(state);
+    }
+    let frame = places(&state.scene, Time::default()).frame(&state.picked[0]).unwrap();
+    let axes = frame.apart().unwrap().0;
+    let end = |i: usize| std::array::from_fn(|k| frame.at[k] + 0.4 * axes[k][i]);
+    (0..3).map(end).collect()
+}
+
 /// Every tool with this look at its axes, held where the first corner is.
 fn begin(tool: &Arc<Tool>, state: &State, camera: &Camera, set: impl Fn(&mut orrastra_core::Handling)) -> Use {
     let mut handling = orrastra_core::Handling::default();
@@ -131,11 +143,11 @@ fn begin(tool: &Arc<Tool>, state: &State, camera: &Camera, set: impl Fn(&mut orr
     set(&mut handling);
     let around = Around {
         view: flipped(&camera.axes()),
-        corners: corners(state),
+        corners: carried(tool, state),
         ..Around::default()
     };
     let hold = Hold::of_objects(state, Time::default(), &state.picked, tool, handling, around).unwrap();
-    let from = pointer(camera, corners(state)[0], 0.0);
+    let from = pointer(camera, carried(tool, state)[0], 0.0);
     let mut drag = Drag::new(tool.clone(), hold, &Default::default(), 1, camera, from);
     let ask = drag.first();
     Use { drag, ask }
@@ -160,7 +172,7 @@ impl Use {
         let mut edit = Edit::new(state.clone());
         let args = command(&ask.id).unwrap().ready(&ask.args);
         change(&mut edit, &ask.id, &args).unwrap_or_else(|e| panic!("{}: {e:#}", ask.id));
-        corners(&edit.state)[0]
+        carried(self.drag.tool(), &edit.state)[0]
     }
 }
 
@@ -187,7 +199,7 @@ fn every_tool_lands_where_the_dot_is() {
             );
         }
         let mut drag = begin(&tool, &state, &camera, |_| {});
-        let held = corners(&state)[0];
+        let held = carried(&tool, &state)[0];
         let middle = drag.drag.seeks().unwrap_or_else(|| panic!("{name} does not snap")).1;
         drag.take(Input::Base(held), &camera);
         let shown = |drag: &Use| {
@@ -380,4 +392,56 @@ fn places_go_along_the_axis_and_sizes_along_each_own() {
         .collect();
     stand.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(stand, [(-2.0, [2.0, 1.0, 1.0]), (2.0, [2.0, 1.0, 1.0])]);
+}
+
+/// The center of a rim lies in the plane of the rim, also when the pointer is on the wall below it, and in a slanted family.
+#[test]
+fn the_center_of_a_rim_faces_along_the_axis() {
+    let round = Shape::new(
+        ShapeKind::Pulled(Pulled {
+            off: [0.0; 3],
+            at: [0.0; 3],
+            degrees: [0.0; 3],
+            outline: Contour::Circle,
+            half: [0.5, 0.5],
+            tall: 0.4,
+            corner: Bend::default(),
+            low: Bend::default(),
+            high: Bend::default(),
+            turn: 0.0,
+            ends: Ends::Edged,
+            wall: 0.0,
+            names: vec![],
+            points: vec![],
+        }),
+        &"round".into(),
+    );
+    let (place, camera) = (place(), camera());
+    let square = |v: V3| orrastra_scene::unit(orrastra_scene::way(&flipped(&place.back().unwrap().turn), v)).unwrap();
+    let mut seen = 0;
+    for i in 0..24 {
+        let (sin, cos) = (f64::from(i) * 0.2618).sin_cos();
+        for (top, off) in [(0.4, 0.05), (0.4, -0.05), (-0.4, 0.05), (-0.4, -0.05)] {
+            // a little above or below the rim
+            let on = place.point([0.5 * cos, 0.5 * sin, top + off]);
+            let point = 2.0 / 900.0;
+            let search = Search {
+                camera: &camera,
+                at: pointer(&camera, on, 0.0).at,
+                point,
+                reach: 40.0,
+                to: Targets::of(&[Target::Center]),
+                from: None,
+                planes: &[],
+            };
+            let found = search.of_shape(&Twin::new(&round), &place, &"round".into());
+            let rims = [[0.0, 0.0, 0.4], [0.0, 0.0, -0.4]].map(|p| place.point(p));
+            for center in found.known.iter().filter(|c| rims.iter().any(|r| far(*r, c.at) < 1e-6)) {
+                seen += 1;
+                let along = dot(center.out.unwrap(), square([0.0, 0.0, 1.0])).abs();
+                assert!((along - 1.0).abs() < 1e-9, "{center:?}: {along}");
+            }
+        }
+    }
+    assert!(seen > 20, "{seen}");
 }

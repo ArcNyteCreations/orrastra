@@ -131,14 +131,14 @@ fn draw(stroke: &Stroke, hand: &[Sample], pictures: f64, mut on: impl Surface) -
         assert_eq!(before[..same], laying.stroke().points[..same], "it said these stay");
         assert!(laying.ready() >= laid, "what is laid can't be taken back");
         let ready = laying.ready();
-        dabs.extend(laying.stroke().dabs(laid).into_iter().filter(|d| d.point < ready));
+        dabs.extend(laying.stroke().dabs(laid..ready));
         laid = ready;
         if next == hand.len() {
             break;
         }
     }
     let stroke = laying.let_go(&mut on);
-    dabs.extend(stroke.dabs(laid));
+    dabs.extend(stroke.dabs(laid..));
     (stroke, dabs)
 }
 
@@ -182,10 +182,10 @@ fn how_quick_pictures_are_makes_no_difference_and_a_file_gives_back_the_same() {
             );
         }
         // what a person sees while drawing is what the finished stroke gives
-        assert!(slow.dabs(0) == dabs, "case {case}");
+        assert!(slow.dabs(..) == dabs, "case {case}");
         let text = Value::Map(slow.write()).write();
         let back = Stroke::read(Value::read(&text).unwrap().map().unwrap()).unwrap();
-        assert!(back.dabs(0) == dabs && back.points == slow.points, "case {case}");
+        assert!(back.dabs(..) == dabs && back.points == slow.points, "case {case}");
         assert_eq!(back.write(), slow.write());
         assert!(
             ["eye", "symmetry"]
@@ -263,7 +263,7 @@ fn copies_are_mirrors_to_the_last_digit() {
             around: (2, count),
             origin: [0.0; 3],
         };
-        stroke.dabs(0).len()
+        stroke.dabs(..).len()
     };
     assert_eq!((many([true, false, false], 6), many([true, true, false], 2)), (12, 4));
 }
@@ -274,7 +274,7 @@ fn a_brush_changed_later_changes_no_old_stroke() {
     let (stroke, dabs) = draw(&Stroke::new(own.clone()), &straight(300.0), 60.0, ground);
     let saved = stroke.write();
     own.set("radius", 0.2.into()).unwrap();
-    assert!(stroke.dabs(0) == dabs);
+    assert!(stroke.dabs(..) == dabs);
     let brush = saved.map("brush").unwrap();
     // in full, also what the person never touched, and what only others know
     assert!(brush_settings().iter().all(|s| brush.get(&s.id).is_some()));
@@ -298,7 +298,7 @@ fn spacing_does_not_change_how_much_a_stroke_does() {
                 &straight(400.0),
                 ground,
             );
-            let dabs = stroke.dabs(0);
+            let dabs = stroke.dabs(..);
             for x in [0.2, 0.2031, 0.2077] {
                 let whole: f64 = dabs.iter().map(|d| d.share * d.reaches([x, 0.0, 0.0])).sum();
                 // a sharp peak or a hard rim is met by a dab or it isn't
@@ -315,7 +315,7 @@ fn spacing_does_not_change_how_much_a_stroke_does() {
 fn a_brush_small_on_the_screen_does_as_much() {
     for (pixels, spacing) in [10.0, 2.0, 1.0].into_iter().flat_map(|p| [0.2, 0.02].map(|s| (p, s))) {
         let settings = [("radius", (pixels * PIXEL).into()), ("spacing", spacing.into())];
-        let dabs = drawn(&settings, &straight(60.0), ground).dabs(0);
+        let dabs = drawn(&settings, &straight(60.0), ground).dabs(..);
         let whole: f64 = dabs.iter().map(|d| d.share * d.reaches([0.03, 0.0, 0.0])).sum();
         assert!((whole - 1.0).abs() < 0.03, "{pixels} {spacing}: {whole}");
     }
@@ -345,7 +345,7 @@ fn a_brush_is_round_in_the_world_on_a_stretched_object() {
 fn tips_have_the_shape_that_was_set() {
     let one = |settings: &[(&str, Value)]| {
         let settings = [settings, &[("radius", 1.0.into()), ("falloff", "constant".into())]].concat();
-        drawn(&settings, &[mouse([0.0, 0.0], 0.0)], ground).dabs(0).remove(0)
+        drawn(&settings, &[mouse([0.0, 0.0], 0.0)], ground).dabs(..).remove(0)
     };
     let in_it = |dab: &Dab, x: f64, y: f64| dab.reaches([x, y, 0.0]) > 0.0;
     let square = one(&[("roundness", 0.0.into())]);
@@ -359,7 +359,7 @@ fn tips_have_the_shape_that_was_set() {
     assert!(in_it(&chisel, 0.0, 0.9) && in_it(&chisel, 0.19, 0.0) && !in_it(&chisel, 0.21, 0.0));
     // a dash too short for a whole dab
     let short = [("dash", 4.into()), ("dash_share", 0.1.into())];
-    let dabs = drawn(&short, &straight(400.0), ground).dabs(0);
+    let dabs = drawn(&short, &straight(400.0), ground).dabs(..);
     assert!(dabs.len() > 5 && dabs.iter().all(|d| d.point % 4 == 0));
     let deep = |reach: &str| one(&[("reach", reach.into())]).reaches([0.5, 0.0, -3.0]);
     assert_eq!((deep("ball"), deep("through")), (0.0, 1.0));
@@ -378,7 +378,7 @@ fn a_tip_goes_with_the_stroke_or_the_pen() {
             ..mouse([0.0, -20.0 * f64::from(i)], f64::from(i) * 0.01)
         })
         .collect();
-    let along = |turns: &str| drawn(&[("turns", turns.into())], &up, ground).dabs(0)[0].frame[0];
+    let along = |turns: &str| drawn(&[("turns", turns.into())], &up, ground).dabs(..)[0].frame[0];
     let near = |a: V3, b: V3| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
     assert!(near(along("stroke"), [0.0, 1.0, 0.0]), "{:?}", along("stroke"));
     assert!(near(along("view"), [1.0, 0.0, 0.0]) && near(along("tilt"), [1.0, 0.0, 0.0]));
@@ -497,6 +497,18 @@ fn what_is_wrong_in_a_file_is_said() {
     );
     let flat = Value::List([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0; 3]].map(Value::from).into());
     assert_eq!(with("world", flat), "The stroke lies on an object without a size");
+    // one that some turn of the brush would find flat
+    let sheet = Value::List(
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1e-10]]
+            .map(Value::from)
+            .into(),
+    );
+    assert_eq!(with("world", sheet), "The stroke lies on an object without a size");
+    let mirror = |value: Value| Value::Map([("mirror".into(), value)].into_iter().collect());
+    for bad in [true.into(), Value::List([true.into()].into()), "xyz".into()] {
+        let says = with("symmetry", mirror(bad));
+        assert_eq!(says, "The mirror of a stroke is on or off for X, Y and Z");
+    }
     let mut wide = Map::default();
     wide.set("strength", 3.0.into());
     assert_eq!(with("brush", Value::Map(wide)), "Strength is at most 1");

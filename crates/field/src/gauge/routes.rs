@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::{Face, Gauge, Group, Node, P3, Probe, Which};
 use crate::leaf::Leaf;
-use crate::vec3::{dot, sub};
+use crate::vec3::{add, dot, sub};
 
 /// More solids at one place are not looked at. Only a shape made of itself again and again comes there.
 const MOST: usize = 4096;
@@ -203,6 +203,17 @@ impl Gauge {
         Back { at, by, plus, here }
     }
 
+    /// Whether something on a way makes planes round.
+    pub(crate) fn bends(&self, route: &Route) -> bool {
+        let bends = |node: &Node| {
+            matches!(
+                node,
+                Node::Deform(..) | Node::Relief(..) | Node::Tiles(..) | Node::Between(..)
+            )
+        };
+        route.way.iter().any(|(node, _)| bends(&self.nodes[*node as usize]))
+    }
+
     /// Which of a group a way takes. None for what the group is cut from.
     fn item<'a>(&self, node: u32, choice: u32, group: &'a Group) -> Option<&'a super::Item> {
         let first = u32::from(matches!(self.nodes[node as usize], Node::Without(..)));
@@ -238,6 +249,16 @@ impl Gauge {
             Node::Leaf(_, leaf) => leaf,
             _ => unreachable!("a solid stays where it was put"),
         }
+    }
+
+    /// A place as the solid on a way has it, told from the solid's own axes.
+    pub(crate) fn rest(&self, route: &Route, at: P3) -> P3 {
+        add(at, self.offs[route.leaf as usize])
+    }
+
+    /// The other way round.
+    pub(crate) fn lies_at(&self, route: &Route, rest: P3) -> P3 {
+        sub(rest, self.offs[route.leaf as usize])
     }
 
     /// Which of the solids of its node a solid is.

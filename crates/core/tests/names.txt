@@ -161,6 +161,10 @@ copy_material.objects - None
 copy_nodes
 copy_nodes.nodes - None
 copy_report
+copy_steps
+copy_steps.nodes - None
+copy_steps.object - None
+copy_steps.objects - None
 create_asset
 create_asset.group - None
 create_asset.help - ""
@@ -212,6 +216,9 @@ delete_setting_key.node - None
 delete_setting_key.object - None
 delete_setting_key.param - ""
 delete_simulated_frames
+delete_steps
+delete_steps.nodes - None
+delete_steps.object - None
 delete_workspace
 describe_asset
 describe_asset.type - ""
@@ -248,6 +255,9 @@ duplicate_nodes
 duplicate_nodes.by How far from the old ones; a little when left out None
 duplicate_nodes.keep - False
 duplicate_nodes.nodes - None
+duplicate_steps
+duplicate_steps.nodes - None
+duplicate_steps.object - None
 edit_asset
 edit_asset.node - None
 extend_keys
@@ -447,6 +457,10 @@ move_constraint.way - "up"
 move_nodes
 move_nodes.by - [0.0, 0.0, 0.0]
 move_nodes.nodes - None
+move_steps
+move_steps.after - ""
+move_steps.nodes - None
+move_steps.object - None
 move_to_collection
 move_to_collection.before - None
 move_to_collection.collection - ""
@@ -528,6 +542,7 @@ panel_objects
 panel_pin
 panel_python
 panel_settings
+panel_steps
 panel_to_window
 panel_view
 parent
@@ -928,6 +943,7 @@ set_work_plane
 set_work_plane.location m [0.0, 0.0, 0.0]
 set_work_plane.rotation ° [0.0, 0.0, 0.0]
 shade_color
+shade_rendered
 shade_solid
 shape_edges
 shape_faces
@@ -1025,6 +1041,7 @@ toggle_render.objects - None
 toggle_script_names
 toggle_sidebar
 toggle_snap
+toggle_steps
 toggle_still
 toggle_tools
 toggle_view

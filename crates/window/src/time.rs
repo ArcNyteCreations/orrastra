@@ -512,7 +512,7 @@ impl Inside {
     /// What a setting belongs to, and the action in use. None where a key makes no sense.
     fn keyable(&self, of: Of, s: &Setting) -> Option<(&'static str, Name, Option<Name>)> {
         let fixed = ["parent_takes", "rotation_mode", &DIMENSIONS.id].contains(&&*s.id);
-        if fixed || matches!(s.kind, Kind::Text | Kind::Switches | Kind::Object) {
+        if fixed || matches!(s.kind, Kind::Text | Kind::Switches | Kind::Object | Kind::Parts) {
             return None;
         }
         match of {

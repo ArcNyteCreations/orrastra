@@ -16,6 +16,7 @@ pub enum Editor {
     View,
     Objects,
     Settings,
+    Steps,
     Nodes,
     Python,
     Addons,
@@ -95,6 +96,8 @@ pub enum Shading {
     Solid,
     /// Each object in a color of its own.
     Color,
+    /// As a render shows it, from the picture engine.
+    Rendered,
 }
 
 /// A line drawn in the view to pick what is in it.
@@ -121,13 +124,18 @@ pub struct Look {
     pub navigation: Navigation,
     /// The tool the hand holds, by its command or [`crate::SHAPE`]: what a drag in a view does. None picks.
     pub tool: Option<&'static str>,
+    /// Which of the cutter's tools comes when it is asked for.
+    pub cuts: &'static str,
     /// With Shape only these light up. None: points, edges and faces.
     pub only: Option<HandleKind>,
     pub handling: Handling,
     /// The next click says where this is.
     pub aim: Option<Aim>,
-    /// The point a click gave to turn about. Another pivot or another selection ends it.
+    /// The point a click gave to turn about. Another pivot ends it, and another selection, unless it is pinned.
     pub pivot_at: Option<orrastra_scene::V3>,
+    pub pivot_pinned: bool,
+    /// Move and Rotate, and their arrows, take the origins of what is picked and leave the shapes.
+    pub only_origins: bool,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -196,6 +204,8 @@ pub enum Pie {
     Snap,
     Axes,
     Pivot,
+    /// The outlines of the cutter.
+    Cut,
 }
 
 /// What the next click in the view gives a place to.
@@ -205,6 +215,8 @@ pub enum Aim {
     Pivot,
     /// The work plane.
     Plane,
+    /// The origins of what is picked, or of what is clicked.
+    Origin,
     /// The work plane, which then faces the view.
     PlaneFacing,
 }
@@ -531,6 +543,7 @@ impl View {
         all.set("panel", (self.panel as i64).into());
         all.set("clear", self.clear.into());
         all.set("colors", (self.shading == Shading::Color).into());
+        all.set("rendered", (self.shading == Shading::Rendered).into());
         let on = [
             ("overlays", self.overlays),
             ("grid", self.grid),
@@ -553,11 +566,15 @@ impl View {
             Some(Value::Bool(on)) => *on,
             _ => usual,
         };
-        let color = is("colors", false);
+        let shading = match (is("rendered", false), is("colors", false)) {
+            (true, _) => Shading::Rendered,
+            (_, true) => Shading::Color,
+            _ => Shading::Solid,
+        };
         Some(View {
             panel: all.get("panel").and_then(Value::number).unwrap_or(0.0) as u64,
             camera: Camera::read(all)?,
-            shading: if color { Shading::Color } else { Shading::Solid },
+            shading,
             overlays: is("overlays", true),
             grid: is("grid", true),
             axes: is("axes", true),
@@ -589,10 +606,13 @@ impl Default for Look {
             at: 0,
             navigation: Navigation::of(&Preferences::default()),
             tool: None,
+            cuts: "cut_box",
             only: None,
             handling: Handling::default(),
             aim: None,
             pivot_at: None,
+            pivot_pinned: false,
+            only_origins: false,
             outline: None,
             wholly: false,
             see_through: false,

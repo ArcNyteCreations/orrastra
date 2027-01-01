@@ -7,11 +7,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use orrastra_core::{Aim, Ask, CURSOR, Camera, Target, Targets};
+use orrastra_core::{Aim, Args, Ask, CURSOR, Camera, Target, Targets};
 use orrastra_field::{Shape, Standing};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Name, Rotation, Scene, Turn, V3, across, dot, flipped, minus, neat, plus, turned, unit, way};
-use orrastra_tools::plane::{Side, axes, by_parts};
+use orrastra_scene::{
+    Name, Rotation, Scene, Turn, V3, Value, across, dot, flipped, minus, neat, plus, standing, turned, unit, way,
+};
+use orrastra_tools::plane::{Side, by_parts};
 use orrastra_tools::{Found, Landing, Plane, Search};
 use orrastra_ui::{Button, Color, Cursor, Face, Quad, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
@@ -48,6 +50,15 @@ pub(crate) enum Among {
     /// Only the held ones, also those that nothing else snaps to.
     Held,
     All,
+    /// All, but not the origins of the held ones: those move while their shapes stay.
+    Shapes,
+}
+
+impl Among {
+    /// Nothing that counts moves while a tool runs.
+    fn stays(self) -> bool {
+        matches!(self, Among::Others | Among::Shapes)
+    }
 }
 
 /// What is known of the places near the pointer.
@@ -87,11 +98,12 @@ enum Placed {
     Cursor,
     Pivot,
     Plane,
+    Origin,
     PlaneFacing,
 }
 
-struct Answer {
-    landing: Option<Landing>,
+pub(crate) struct Answer {
+    pub landing: Option<Landing>,
     known: Vec<Landing>,
 }
 
@@ -107,13 +119,13 @@ impl Asked {
     fn same(&self, o: &Asked) -> bool {
         (self.to, self.from, self.among) == (o.to, o.from, o.among)
             && self.spot.same_place(&o.spot)
-            && (self.among == Among::Others || Arc::ptr_eq(&self.spot.parts.all, &o.spot.parts.all))
+            && (self.among.stays() || Arc::ptr_eq(&self.spot.parts.all, &o.spot.parts.all))
     }
 }
 
 impl Spot {
     /// What the pointer could land on, the likeliest first, and the places to remember.
-    fn lands(&self, scene: &Scene, seeks: &Seeks, known: Vec<Landing>) -> Answer {
+    pub fn lands(&self, scene: &Scene, seeks: &Seeks, known: Vec<Landing>) -> Answer {
         let search = Search {
             camera: &self.camera,
             at: self.at,
@@ -152,7 +164,7 @@ impl Spot {
             let counts = match seeks.among {
                 Among::Others => !held && lets(),
                 Among::Held => held,
-                Among::All => held || lets(),
+                Among::All | Among::Shapes => held || lets(),
             };
             counts && !self.is_hidden(id)
         };
@@ -206,7 +218,8 @@ impl Spot {
             let near = shapes
                 .chain(empties)
                 .filter(|(_, at)| search.off(*at).is_some_and(|off| off <= REACH));
-            all.extend(near.filter(|(id, _)| counts(id)).map(|(id, at)| Landing {
+            let stays = |id: &Name| counts(id) && !(seeks.among == Among::Shapes && seeks.held.contains(id));
+            all.extend(near.filter(|(id, _)| stays(id)).map(|(id, at)| Landing {
                 object: Some(id.clone()),
                 ..Landing::new(Target::Origin, at)
             }));
@@ -256,7 +269,7 @@ impl Inside {
         };
         // what was shown a while ago can stand elsewhere now. While a tool runs only what it holds does
         let stands = |of: &Asked| Arc::ptr_eq(&of.spot.parts.all, &asked.spot.parts.all);
-        let still = seeks.among == Among::Others && !seeks.held.is_empty();
+        let still = seeks.among.stays() && !seeks.held.is_empty();
         if !still && self.snaps.have.as_ref().is_some_and(|(of, _)| !stands(of)) {
             (self.snaps.have, self.snaps.finds) = (None, None);
             self.snaps.known.clear();
@@ -287,8 +300,7 @@ impl Inside {
             }
         }
         let have = self.snaps.have.as_ref();
-        let fresh =
-            have.is_some_and(|(of, _)| of.same(&asked)) && (seeks.among == Among::Others || !self.desk.behind());
+        let fresh = have.is_some_and(|(of, _)| of.same(&asked)) && (seeks.among.stays() || !self.desk.behind());
         if !fresh && self.snaps.finds.is_none() {
             let (spot, known) = (asked.spot.clone(), self.snaps.known.clone());
             let scene = self.now.scene.clone();
@@ -297,6 +309,11 @@ impl Inside {
         }
         let landing = self.snaps.have.as_ref().and_then(|(_, l)| l.clone());
         (landing, fresh)
+    }
+
+    /// A press gives something its place.
+    pub(crate) fn is_placing(&self) -> bool {
+        self.snaps.placing.is_some()
     }
 
     /// What was found where it lies in the work plane, when places are to land there.
@@ -328,6 +345,7 @@ impl Inside {
             _ if by_key => Some(Placed::Cursor),
             (_, Some(Aim::Pivot)) => Some(Placed::Pivot),
             (_, Some(Aim::Plane)) => Some(Placed::Plane),
+            (_, Some(Aim::Origin)) => Some(Placed::Origin),
             (_, Some(Aim::PlaneFacing)) => Some(Placed::PlaneFacing),
             _ if self.look.tool == Some(CURSOR) => Some(Placed::Cursor),
             _ => None,
@@ -434,6 +452,7 @@ impl Inside {
                 self.look.pivot_at = Some(landing.at);
                 return;
             }
+            Placed::Origin => return self.put_origin(placing, landing),
             Placed::Plane | Placed::PlaneFacing => ("set_work_plane", scene.plane()),
             Placed::Cursor => ("set_cursor", scene.cursor()),
         };
@@ -471,6 +490,31 @@ impl Inside {
         self.desk.ask(Ask {
             id: id.into(),
             args: args.into_iter().map(|(n, v)| (n.into(), v.into())).collect(),
+            drag: Some(placing.drag),
+        });
+    }
+
+    /// The origins of what is picked go there, or that of what was clicked when nothing is picked.
+    fn put_origin(&mut self, placing: &Placing, landing: Option<Landing>) {
+        let Some(landing) = landing else {
+            return self
+                .desk
+                .note("Click a point, an edge, a face or a hole: the origin goes there");
+        };
+        let mut args = Args::default();
+        if self.now.picked.is_empty() {
+            let Some(object) = landing.object.clone() else { return };
+            args.0.set("objects", Value::List([Value::Text(object)].into()));
+        }
+        args.0.set("at", landing.at.map(neat).into());
+        // a corner has no side of its own, so the axes stay
+        let turn = axes_of(&landing).filter(|_| landing.target != Target::Point);
+        if let Some(turn) = turn {
+            args.0.set("rotation", Rotation::of(&turn).into());
+        }
+        self.desk.ask(Ask {
+            id: "set_origin".into(),
+            args,
             drag: Some(placing.drag),
         });
     }
@@ -528,7 +572,7 @@ impl Inside {
         }
         if let Some(landing) = &self.snaps.shown {
             let turn = match self.look.aim {
-                Some(Aim::Plane) => axes_of(landing),
+                Some(Aim::Plane | Aim::Origin) => axes_of(landing),
                 Some(Aim::PlaneFacing) => Some(flipped(&camera.axes())),
                 _ => None,
             };
@@ -545,6 +589,7 @@ impl Inside {
         let what = match self.look.aim {
             Some(Aim::Pivot) => "Pivot",
             Some(Aim::Plane | Aim::PlaneFacing) => "Work plane",
+            Some(Aim::Origin) => "Origin",
             None if self.look.tool == Some(CURSOR) => "3D cursor",
             None => return None,
         };
@@ -559,7 +604,7 @@ impl Inside {
 
 /// The axes of a place that lies on something, by columns: Z out of it, X along its edge or side. None in the air.
 pub(crate) fn axes_of(landing: &Landing) -> Option<Turn> {
-    axes(landing.out?, landing.along)
+    standing(landing.out?, landing.along)
 }
 
 fn degrees_of(turn: &Turn) -> V3 {
@@ -578,7 +623,10 @@ fn stands(one: &Anchor, part: &Part, twins: &Twins) -> Option<Side> {
     let sum = reached.out.iter().fold([0.0; 3], |sum, n| plus(sum, *n));
     let along = match reached.out[..] {
         [a, b] => Some(across(a, b)),
-        [n] => reached.axes.into_iter().find(|v| dot(*v, n).abs() < 0.5),
+        [n] => reached
+            .axes
+            .into_iter()
+            .find(|v| dot(*v, n).abs() < 0.5 * dot(*v, *v).sqrt()),
         _ => None,
     };
     Some(Side {
@@ -723,7 +771,7 @@ fn plane_lines(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, st
 }
 
 /// A square where the work plane would lie, and the way out of it.
-fn square_at(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, size: f64) {
+pub(crate) fn square_at(ui: &mut Ui, view: Rect, camera: &Camera, at: V3, turn: &Turn, size: f64) {
     let place = |p: V3| -> V3 {
         let to = way(turn, p.map(|x| x * size));
         std::array::from_fn(|i| at[i] + to[i])

@@ -61,8 +61,15 @@ fn put_block() -> Arc<Tool> {
         refuses: |_| None,
         run: Run::Change(|_, _| Ok(())),
     };
-    let number = |input, follows, from| Number { input, follows, from };
+    let number = |input, follows, from| Number {
+        input,
+        follows,
+        from,
+        key: None,
+    };
     Arc::new(Tool {
+        id: "put_block",
+        always: vec![],
         command: Box::leak(Box::new(command)),
         numbers: vec![
             number("size", Follows::Across, 0.0),
@@ -250,11 +257,14 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     until(&desk, |s| s.picked.len() == 1);
     let camera = Camera::FIRST;
     let scale = Arc::new(Tool {
+        id: "set_units",
+        always: vec![],
         command: command("set_units").unwrap(),
         numbers: vec![Number {
             input: "unit_scale",
             follows: Follows::Away,
             from: 1.0,
+            key: None,
         }],
         keys: vec![],
         keeps: vec![],
@@ -284,6 +294,7 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     let done = desk.history().done.len();
 
     use_it(2, Input::Keep);
+    until(&desk, |_| !desk.behind()); // the moves before the last one say other numbers
     let now = until(&desk, |s| s.last.as_ref().is_some_and(|l| l.command.id == "set_units"));
     assert_eq!(desk.history().done.len(), done + 1, "one step");
     let strip = Strip::of_last(&now).unwrap();
@@ -369,6 +380,24 @@ fn what_is_dragged_stays_under_the_pointer() {
     }
 }
 
+/// From above, a way that points to the person isn't seen: the hand's way up goes along it.
+#[test]
+fn what_is_seen_from_its_end_goes_up_with_the_hand() {
+    let camera = Camera {
+        tilt: 90f64.to_radians(),
+        ..Camera::FIRST
+    };
+    let mut drag = of_object("move", camera.target, [0.0, 0.0]);
+    drag.take(Input::Lock(Lock::Axis(2)), &camera);
+    drag.take(Input::Pointer(at([0.3, 0.2])), &camera);
+    let by = drag.numbers(0)[2];
+    let across = camera.moved(camera.target, [0.0, 0.0], [0.0, 0.2]);
+    assert!(
+        (by - far(&across, &[0.0; 3])).abs() < 1e-2 * by && by > 0.1,
+        "{by} {across:?}"
+    );
+}
+
 /// The keys of a drag: axes, steps, typed numbers, and a hand that goes on finer.
 #[test]
 fn move_rotate_and_scale_go_where_keys_and_numbers_say() {
@@ -395,7 +424,7 @@ fn move_rotate_and_scale_go_where_keys_and_numbers_say() {
         Input::Pointer(Pointer {
             at: [x + by, y],
             fine: true,
-            steps: false,
+            ..Pointer::default()
         })
     };
     drag.take(fine(0.4), &camera);
@@ -416,7 +445,7 @@ fn move_rotate_and_scale_go_where_keys_and_numbers_say() {
         let steps = Pointer {
             at: [x + 0.2 * cos, y + 0.2 * sin],
             steps: true,
-            fine: false,
+            ..Pointer::default()
         };
         turn.take(Input::Pointer(steps), &camera);
     }

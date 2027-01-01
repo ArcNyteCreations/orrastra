@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
     Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, STILL, Scene, Setting, Socket, Transform, Turn, V3,
-    Value, after, flipped, neat, onto, plus, sized, stretch_of, turned, unit, way,
+    Value, after, flipped, neat, onto, plus, sized, stretch_of, turned, unit, volume, way,
 };
 
 use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
@@ -15,13 +15,6 @@ use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
     let change = Run::Change;
-    let about = || {
-        let help = "The point it goes about; each one's own origin when left out";
-        maybe(Setting {
-            help: help.into(),
-            ..three("about", "About", "m", 10.0)
-        })
-    };
     let clear = |id, name, keys, help, run| Command {
         keys,
         at: Where::View,
@@ -250,6 +243,14 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
+pub(super) fn about() -> Setting {
+    let help = "The point it goes about; each one's own origin when left out";
+    maybe(Setting {
+        help: help.into(),
+        ..three("about", "About", "m", 10.0)
+    })
+}
+
 /// Along which axes the numbers of a tool go.
 pub(super) fn orientation(all: &[&str]) -> Setting {
     let help = "Global: along the world's axes. Local: each object along its own. Axes: along those given as axes. Gimbal: the \
@@ -280,7 +281,7 @@ pub(super) fn base() -> Setting {
 }
 
 /// The axes the numbers go along, the same ones for all objects. None: each its own.
-fn axes_of(args: &Args) -> Option<Turn> {
+pub(super) fn axes_of(args: &Args) -> Option<Turn> {
     match args.text("orientation") {
         "GLOBAL" => Some(Matrix::NONE.turn),
         "AXES" => Some(
@@ -314,7 +315,7 @@ fn factor(id: &str, name: &str) -> Setting {
 }
 
 /// Does it with each, or with none: then it says which ones are in the way.
-fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<()>) -> Result<()> {
+pub(super) fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<()>) -> Result<()> {
     let mut why: Vec<String> = vec![];
     for id in args.objects(&edit.state)? {
         if let Err(e) = run(edit, &id) {
@@ -416,7 +417,7 @@ pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<(
 }
 
 /// The axes an object's own numbers go along, in the world.
-fn own_axes(edit: &Edit, id: &Name) -> Turn {
+pub(super) fn own_axes(edit: &Edit, id: &Name) -> Turn {
     let apart = edit.frame_of(id).apart();
     apart.map_or(Matrix::NONE.turn, |a| a.0)
 }
@@ -653,14 +654,19 @@ pub(super) fn degrees(turn: &Turn, near: V3) -> V3 {
 
 /// The middle of the box around a shape, in the shape's own space.
 fn middle(edit: &Edit, id: &Name) -> Result<V3> {
+    let (low, high) = bounds(edit, id)?;
+    Ok(std::array::from_fn(|i| neat((low[i] + high[i]) / 2.0)))
+}
+
+/// The box around a shape, in the shape's own space.
+pub(super) fn bounds(edit: &Edit, id: &Name) -> Result<(V3, V3)> {
     let (label, object) = (edit.label(id), edit.object(id)?);
     let node = object.node().ok_or_else(|| anyhow!("{label} has no shape"))?;
-    let (low, high) = edit.state.scene.bounds(node).ok_or_else(|| {
+    edit.state.scene.bounds(node).ok_or_else(|| {
         anyhow!(
             "The box around {label} isn't known before its shape is worked out. Use Origin to Center of Mass (Volume)"
         )
-    })?;
-    Ok(std::array::from_fn(|i| neat((low[i] + high[i]) / 2.0)))
+    })
 }
 
 /// Puts the origin at this point of the shape, with its axes turned so. Nothing moves.
@@ -693,7 +699,7 @@ pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3, every
 }
 
 /// The same for a point and axes of the world.
-fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: bool) -> Result<()> {
+pub(super) fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: bool) -> Result<()> {
     let was = edit.object(id)?.transform();
     let world = edit.world(id);
     let back = world.back();
@@ -703,19 +709,58 @@ fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: boo
             edit.label(id)
         )
     })?;
-    let turn = axes.and_then(|axes| {
-        let seen = Matrix {
-            turn: after(&back.turn, axes),
-            at: [0.0; 3],
-        };
-        Some(degrees(&seen.apart()?.0, was.origin_rotation))
-    });
-    set_origin(
-        edit,
-        id,
-        back.point(at).map(neat),
-        turn.unwrap_or(was.origin_rotation),
-        every,
+    let turn = axes.and_then(|axes| seen_from(&world, axes, was.origin_rotation));
+    let (turn, there) = turn.unwrap_or((was.origin_rotation, true));
+    set_origin(edit, id, back.point(at).map(neat), turn, every)?;
+    if !there {
+        let label = edit.label(id);
+        edit.say(only_nearly(&label));
+    }
+    Ok(())
+}
+
+/// How the axes of an origin are turned in the space of a shape that stands so, for them to point along these in the world, and whether they
+/// then do: where uneven sizes meet a turned parent, some ways can't be reached. None when the shape is flat.
+pub(super) fn seen_from(world: &Matrix, axes: &Turn, near: V3) -> Option<(V3, bool)> {
+    let of = |turn: Turn| Matrix { turn, at: [0.0; 3] }.apart().map(|a| a.0);
+    let mirrored = volume(&world.turn) < 0.0;
+    // from what is seen to what is meant, and how much that is
+    let off = |turn: &Turn| -> Option<(Turn, f64)> {
+        let mut off = after(&flipped(&of(after(&world.turn, turn))?), axes);
+        let much = (0..9).map(|i| (off[i / 3][i % 3] - STILL[i / 3][i % 3]).abs()).sum();
+        if mirrored {
+            // the X axis is the one that shows it, see `Matrix::apart`
+            for (r, c) in [(0, 1), (0, 2), (1, 0), (2, 0)] {
+                off[r][c] = -off[r][c];
+            }
+        }
+        Some((off, much))
+    };
+    let mut turn = of(after(&world.back()?.turn, axes))?;
+    let (mut way, mut much) = off(&turn)?;
+    // Uneven sizes bend a right angle, so what is seen isn't at once what was meant. A whole step can go too far, then less is taken.
+    let mut step = 1.0;
+    for _ in 0..400 {
+        if much < 1e-13 || step < 1e-9 {
+            break;
+        }
+        let part = std::array::from_fn(|r| std::array::from_fn(|c| STILL[r][c] + step * (way[r][c] - STILL[r][c])));
+        let next = of(after(&turn, &part)).and_then(|next| Some((next, off(&next)?)));
+        match next.filter(|(_, (_, now))| *now < much) {
+            Some((next, now)) => {
+                (turn, (way, much)) = (next, now);
+                step = f64::min(1.0, 1.5 * step);
+            }
+            None => step /= 2.0,
+        }
+    }
+    Some((degrees(&turn, near), much < 1e-4))
+}
+
+/// For one whose axes stand only near to where they were wanted.
+pub(super) fn only_nearly(label: &str) -> String {
+    format!(
+        "The uneven sizes of {label} and its parents bend its axes, so they point only nearly there. Apply Scale first"
     )
 }
 
@@ -898,6 +943,9 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
     let Some((rotation, scale, slant)) = whole.apart() else {
         return Ok(false);
     };
+    // the solid looks the same from both sides, but where its middle lies from its axes does not
+    let off = three("off");
+    let off: V3 = std::array::from_fn(|i| neat(off[i] * scale[i]));
     let scale = scale.map(f64::abs);
     let fits = is_straight(&slant)
         && (across.is_empty() || (scale[0] - scale[1]).abs() <= 1e-9 * scale[0])
@@ -914,6 +962,9 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
         let size = three("size");
         let size: V3 = std::array::from_fn(|i| neat(size[i] * scale[i]));
         edit.set(node, "size", size.into())?;
+    }
+    if off != [0.0; 3] {
+        edit.set(node, "off", off.into())?;
     }
     edit.set(node, "rotation", degrees(&rotation, was).into())?;
     edit.set(node, "center", way.point(three("center")).map(neat).into())?;

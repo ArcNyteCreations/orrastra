@@ -11,10 +11,11 @@ use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_geometry::copies::{Copy, DEEPEST, LOST, Turn, for_normals, turned, volume};
 use orrastra_geometry::{Bench, Column, ColumnKind, Geometry, Reader};
-use orrastra_store::{Block, Store};
+use orrastra_store::{Block, Lost, Store};
 
+use crate::moved::{self, Base};
 use crate::record;
-use crate::soup::{KINDS, MeshPoint, Soup, V3, morton, sub};
+use crate::soup::{KINDS, MeshPoint, Soup, Traced, V3, morton, sub};
 use crate::spill::{HEAP, Heap, heaps, read};
 use crate::{Group, Levels, Patch, Spot};
 
@@ -35,6 +36,8 @@ const ORDERED: u64 = 1 << 23;
 const HOLDS: u64 = 24 << 20;
 /// So many orders are known at most.
 const ORDERS: usize = 4;
+/// So many geometries are kept at most for others to be made from.
+const BASES: usize = 8;
 
 /// Makes levels, and knows those that someone still has.
 #[derive(Default)]
@@ -44,6 +47,12 @@ pub struct Maker {
     unkept: Mutex<Vec<([u8; 32], Weak<Levels>)>>,
     /// Of the last crowds: a hand that drags changes how copies look far more often than where they are.
     orders: Mutex<Vec<([u8; 32], Order)>>,
+    /// By the faces of a geometry, see [`moved::faces`]: the last one with these that was made as fine as can be.
+    made: Mutex<HashMap<[u8; 32], Known>>,
+    /// What others with the same faces were made from, the last one used at the end.
+    bases: Mutex<Vec<([u8; 32], Arc<Base>)>>,
+    /// Those that were moved, by their geometry, as long as someone has them.
+    moved: Mutex<HashMap<usize, Known>>,
 }
 
 /// Which copies lie together: the rows of each heap, those of one leaf after the other.
@@ -53,9 +62,9 @@ type Order = Arc<Vec<Block>>;
 type Known = (Weak<Geometry>, Weak<Levels>);
 
 /// A branch that is made, with all patches it stands for.
-struct Node {
-    patch: Patch,
-    block: Block,
+pub(crate) struct Node {
+    pub patch: Patch,
+    pub block: Block,
     finer: Vec<Node>,
 }
 
@@ -104,6 +113,13 @@ struct RowAt {
     row: u64,
 }
 
+fn is_known(known: &Mutex<HashMap<usize, Known>>, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
+    let known = known.lock().unwrap_or_else(PoisonError::into_inner);
+    let (of, levels) = known.get(&Arc::as_ptr(geometry).addr())?;
+    let levels = of.ptr_eq(&Arc::downgrade(geometry)).then(|| levels.upgrade())??;
+    (!levels.is_lost()).then_some(levels)
+}
+
 impl Maker {
     pub fn new() -> Maker {
         Maker::default()
@@ -111,15 +127,101 @@ impl Maker {
 
     /// Whether they are there without any work.
     pub fn has(&self, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
-        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let (of, levels) = known.get(&Arc::as_ptr(geometry).addr())?;
-        let levels = of.ptr_eq(&Arc::downgrade(geometry)).then(|| levels.upgrade())??;
-        (!levels.is_lost()).then_some(levels)
+        is_known(&self.known, geometry)
+    }
+
+    /// Whether they are there, though maybe only moved.
+    pub fn has_soon(&self, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
+        self.has(geometry).or_else(|| is_known(&self.moved, geometry))
     }
 
     /// The levels of a geometry and of all that it has copies of. From the disk when they were made before.
     pub fn make(&self, bench: &Bench, geometry: &Arc<Geometry>) -> Result<Arc<Levels>> {
         self.of(bench, geometry, DEEPEST)
+    }
+
+    /// Levels that are there soon, for a geometry that others follow at once: when one with the same faces was there before, its
+    /// patches with their points moved. See [`Levels::moved`].
+    pub fn soon(&self, bench: &Bench, geometry: &Arc<Geometry>) -> Result<Arc<Levels>> {
+        match self.moved(bench, geometry, true)? {
+            Some(moved) => Ok(moved),
+            None => self.make(bench, geometry),
+        }
+    }
+
+    /// The same when it takes no longer than to move them. None when there is nothing yet to move them from.
+    pub fn at_once(&self, bench: &Bench, geometry: &Arc<Geometry>) -> Result<Option<Arc<Levels>>> {
+        self.moved(bench, geometry, false)
+    }
+
+    /// `may_begin`: also with a base that has to be made first.
+    fn moved(&self, bench: &Bench, geometry: &Arc<Geometry>, may_begin: bool) -> Result<Option<Arc<Levels>>> {
+        if let Some(known) = self.has_soon(geometry) {
+            return Ok(Some(known));
+        }
+        let Some(faces) = moved::faces(geometry) else {
+            return Ok(None);
+        };
+        let base = match self.base_there(&faces) {
+            None if may_begin => self.base(bench, &faces),
+            there => Ok(there),
+        };
+        let moved = base.and_then(|base| match base {
+            Some(base) => base.moved(bench, geometry),
+            None => Ok(None),
+        });
+        match moved {
+            Ok(Some(new)) => {
+                let new = Arc::new(new);
+                let mut moved = self.moved.lock().unwrap_or_else(PoisonError::into_inner);
+                moved.retain(|_, (of, levels)| of.strong_count() > 0 && levels.strong_count() > 0);
+                let of = (Arc::downgrade(geometry), Arc::downgrade(&new));
+                moved.insert(Arc::as_ptr(geometry).addr(), of);
+                Ok(Some(new))
+            }
+            Ok(None) => Ok(None),
+            // nobody makes the old one again, so it can't stand in the way of the new one
+            Err(e) if e.chain().any(|e| e.is::<Lost>()) => {
+                self.forget(&faces);
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Nothing is made from what is known of these faces any more.
+    fn forget(&self, faces: &[u8; 32]) {
+        let mut bases = self.bases.lock().unwrap_or_else(PoisonError::into_inner);
+        bases.retain(|(of, _)| of != faces);
+        self.made.lock().unwrap_or_else(PoisonError::into_inner).remove(faces);
+    }
+
+    fn base_there(&self, faces: &[u8; 32]) -> Option<Arc<Base>> {
+        let mut bases = self.bases.lock().unwrap_or_else(PoisonError::into_inner);
+        let i = bases.iter().position(|(of, base)| of == faces && !base.is_lost())?;
+        bases[i..].rotate_left(1);
+        bases.last().map(|(_, base)| base.clone())
+    }
+
+    fn base(&self, bench: &Bench, faces: &[u8; 32]) -> Result<Option<Arc<Base>>> {
+        // let go of at once: whoever makes levels of anything needs it too
+        let made = {
+            let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+            made.get(faces).map(|(of, levels)| (of.upgrade(), levels.upgrade()))
+        };
+        let Some((Some(of), Some(levels))) = made else {
+            return Ok(None);
+        };
+        let Some(base) = Base::new(bench, of, levels)?.map(Arc::new) else {
+            return Ok(None);
+        };
+        let mut bases = self.bases.lock().unwrap_or_else(PoisonError::into_inner);
+        bases.retain(|(of, _)| of != faces);
+        if bases.len() == BASES {
+            bases.remove(0);
+        }
+        bases.push((*faces, base.clone()));
+        Ok(Some(base))
     }
 
     /// Whether [`Maker::keep`] has something to do.
@@ -172,7 +274,21 @@ impl Maker {
             known.retain(|_, (of, levels)| of.strong_count() > 0 && levels.strong_count() > 0);
         }
         let of = (Arc::downgrade(geometry), Arc::downgrade(&levels));
-        known.insert(Arc::as_ptr(geometry).addr(), of);
+        known.insert(Arc::as_ptr(geometry).addr(), of.clone());
+        drop(known);
+        if let Some(faces) = moved::faces(geometry) {
+            // the newest one is the best to move on from
+            let is_old = |(of, _): &([u8; 32], _)| *of == faces;
+            self.bases
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|base| !is_old(base));
+            let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+            if made.len() > 1000 && made.len() == made.capacity() {
+                made.retain(|_, (of, levels)| of.strong_count() > 0 && levels.strong_count() > 0);
+            }
+            made.insert(faces, of);
+        }
         Ok(levels)
     }
 
@@ -212,7 +328,7 @@ impl Maker {
                 .sum()
         {
             let (of, used) = (geometry.clone(), faces.used.clone());
-            let loose = move |i: usize, with: &mut dyn FnMut([MeshPoint; 1])| {
+            let loose = move |i: usize, with: &mut dyn FnMut([Traced; 1])| {
                 let first = of.points.cuts.of(i).start;
                 let mut dot = |k: usize, at: V3| {
                     let row = first as usize + k;
@@ -220,7 +336,11 @@ impl Maker {
                         .get(row / 64)
                         .is_some_and(|w| w.load(Ordering::Relaxed) >> (row % 64) & 1 == 1);
                     if !used {
-                        with([MeshPoint::new(at, None)]);
+                        let point = MeshPoint::new(at, None);
+                        with([Traced {
+                            point,
+                            from: row as u32,
+                        }]);
                     }
                 };
                 if copies {
@@ -257,7 +377,11 @@ impl Maker {
 
     /// The levels of a mesh: its points in meters, and three of them for each triangle.
     pub fn of_mesh(bench: &Bench, points: &[MeshPoint], triangles: &[[u32; 3]]) -> Result<Levels> {
-        let all: Vec<[MeshPoint; 3]> = triangles.iter().map(|t| t.map(|p| points[p as usize])).collect();
+        let traced = |from: u32| Traced {
+            point: points[from as usize],
+            from,
+        };
+        let all: Vec<[Traced; 3]> = triangles.iter().map(|t| t.map(traced)).collect();
         let heaps = all.chunks(HEAP as usize).count();
         let root = if heaps > 1 {
             let mut bounds = [[f32::MAX; 3], [f32::MIN; 3]];
@@ -307,6 +431,7 @@ impl Levels {
             lost: vec![],
             partly,
             far: Default::default(),
+            moved: false,
         }
     }
 
@@ -369,7 +494,7 @@ impl Faces {
     }
 
     /// Goes through faces that are `closed`, or curves: gives the points of each.
-    fn each(&self, i: usize, closed: bool, with: &mut dyn FnMut(&[MeshPoint])) -> Result<()> {
+    fn each(&self, i: usize, closed: bool, with: &mut dyn FnMut(&[Traced])) -> Result<()> {
         let of = &self.of;
         let faces = &of.faces.cuts;
         let mut starts = of.build.start.block(i, |rows: &[i64]| rows.to_vec())?;
@@ -382,9 +507,7 @@ impl Faces {
             false => of.corners.many() as i64,
         });
         let is_closed = of.build.closed.block(i, |rows: &[u8]| rows.to_vec())?;
-        let real3 = |c: &&Column| c.kind == ColumnKind::Real(3);
-        let by_corner = of.corners.get("N").filter(real3);
-        let by_point = of.points.get("N").filter(real3);
+        let [by_corner, by_point] = normals(of);
         let mut point = Reader::new(&of.build.point, &of.corners.cuts);
         let place = of.points.get("P").context("points without a place")?;
         let mut place = Reader::new(place, &of.points.cuts);
@@ -404,8 +527,10 @@ impl Faces {
                     Some((of, by_corner)) => Some(of.row::<V3>(if *by_corner { corner } else { row })?),
                     None => None,
                 };
-                let normal = normal.filter(|n| n.iter().any(|x| *x != 0.0) && n.iter().all(|x| x.is_finite()));
-                points.push(MeshPoint::new(at, normal));
+                points.push(Traced {
+                    point: MeshPoint::new(at, normal.filter(is_normal)),
+                    from: row as u32,
+                });
                 // a curve of one point is a point
                 if closed || to - from > 1 {
                     self.used[row as usize / 64].fetch_or(1 << (row % 64), Ordering::Relaxed);
@@ -416,13 +541,13 @@ impl Faces {
         Ok(())
     }
 
-    fn triangles(&self, i: usize, with: &mut dyn FnMut([MeshPoint; 3])) -> Result<()> {
+    fn triangles(&self, i: usize, with: &mut dyn FnMut([Traced; 3])) -> Result<()> {
         self.each(i, true, &mut |points| match points.len() {
             0..3 => {}
             3 => with([points[0], points[1], points[2]]),
             _ => {
                 let face = orrastra_geometry::Held {
-                    place: points.iter().map(|p| p.at.map(f64::from)).collect(),
+                    place: points.iter().map(|p| p.point.at.map(f64::from)).collect(),
                     point: (0..points.len()).collect(),
                     start: vec![0, points.len()],
                     closed: vec![true],
@@ -433,7 +558,7 @@ impl Faces {
         Ok(())
     }
 
-    fn lines(&self, i: usize, with: &mut dyn FnMut([MeshPoint; 2])) -> Result<()> {
+    fn lines(&self, i: usize, with: &mut dyn FnMut([Traced; 2])) -> Result<()> {
         self.each(i, false, &mut |points| {
             points.windows(2).for_each(|w| with([w[0], w[1]]))
         })?;
@@ -446,7 +571,16 @@ impl Faces {
     }
 }
 
-fn is_there(at: V3) -> bool {
+/// The normals of a geometry by corner, and by point for where it has none of those.
+pub(crate) fn normals(of: &Geometry) -> [Option<&Column>; 2] {
+    [&of.corners, &of.points].map(|rows| rows.get("N").filter(|c| c.kind == ColumnKind::Real(3)))
+}
+
+pub(crate) fn is_normal(n: &V3) -> bool {
+    n.iter().any(|x| *x != 0.0) && is_there(*n)
+}
+
+pub(crate) fn is_there(at: V3) -> bool {
     at.iter().all(|x| x.is_finite())
 }
 
@@ -456,10 +590,10 @@ fn primitives<const N: usize>(
     blocks: usize,
     many: u64,
     bounds: [V3; 2],
-    each: impl Fn(usize, &mut dyn FnMut([MeshPoint; N])) -> Result<()> + Send + Sync + 'static,
+    each: impl Fn(usize, &mut dyn FnMut([Traced; N])) -> Result<()> + Send + Sync + 'static,
 ) -> Result<Option<Branch>>
 where
-    [MeshPoint; N]: Pod,
+    [Traced; N]: Pod,
 {
     let store = bench.store.clone();
     let check = || bench.job.check();
@@ -468,7 +602,7 @@ where
         for i in 0..blocks {
             check()?;
             each(i, &mut |one| {
-                if one.iter().all(|p| is_there(p.at)) {
+                if one.iter().all(|p| is_there(p.point.at)) {
                     all.push(one);
                 }
             })?;
@@ -479,9 +613,9 @@ where
         };
     }
     let heaps = heaps(bench, blocks, bounds, HEAP, move |i, with| {
-        each(i, &mut |one: [MeshPoint; N]| {
-            if one.iter().all(|p| is_there(p.at)) {
-                let middle = std::array::from_fn(|k| one.iter().map(|p| p.at[k] / N as f32).sum());
+        each(i, &mut |one: [Traced; N]| {
+            if one.iter().all(|p| is_there(p.point.at)) {
+                let middle = std::array::from_fn(|k| one.iter().map(|p| p.point.at[k] / N as f32).sum());
                 with(middle, one);
             }
         })
@@ -548,6 +682,16 @@ impl Branch {
         error: f32,
         more: More,
     ) -> Result<Branch> {
+        let mut drawn = soup.clone();
+        crowd.iter().for_each(|one| drawn.add(&one.soup()));
+        let node = Node::new(store, drawn, bounds, error, more)?;
+        Ok(Branch { node, soup, crowd })
+    }
+}
+
+impl Node {
+    /// See [`Branch::new`].
+    pub fn new(store: &Store, mut drawn: Soup, bounds: [[f64; 3]; 2], error: f32, more: More) -> Result<Node> {
         let [low, high] = bounds;
         let middle: [f64; 3] = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
         // a hair wider than it is as 64 bits have it
@@ -557,8 +701,6 @@ impl Branch {
                 if up { x.next_up() } else { x.next_down() }
             })
         };
-        let mut drawn = soup.clone();
-        crowd.iter().for_each(|one| drawn.add(&one.soup()));
         for p in drawn.parts.iter_mut().flat_map(|part| &mut part.points) {
             p.at = std::array::from_fn(|k| (f64::from(p.at[k]) - middle[k]) as f32);
         }
@@ -571,9 +713,14 @@ impl Branch {
             hem,
             copies: more.copies.len() as u32,
             groups: more.groups.len() as u32,
+            merged: more.merged.len() as u32,
             ..Patch::zeroed()
         };
-        let mut bytes: Vec<u8> = vec![];
+        let points = drawn
+            .parts
+            .iter()
+            .map(|part| 21 * part.points.len() + 4 * part.corners.len() + 16);
+        let mut bytes: Vec<u8> = Vec::with_capacity(points.sum());
         for (part, counts) in drawn.parts.iter().zip(&mut patch.counts) {
             *counts = [part.points.len() as u32, part.corners.len() as u32];
             bytes.extend_from_slice(bytemuck::cast_slice(&part.points));
@@ -592,24 +739,29 @@ impl Branch {
             .for_each(|copy| bytes.extend_from_slice(&copy.0.to_le_bytes()));
         bytes.extend_from_slice(bytemuck::cast_slice(&more.groups));
         for part in &drawn.parts {
+            bytes.extend_from_slice(bytemuck::cast_slice(&part.from));
+        }
+        bytes.extend_from_slice(bytemuck::cast_slice(&more.merged));
+        for part in &drawn.parts {
             bytes.extend(part.cut.iter().map(|c| u8::from(*c)));
         }
-        let node = Node {
+        Ok(Node {
             patch,
             block: store.put(&bytes)?,
             finer: more.finer,
-        };
-        Ok(Branch { node, soup, crowd })
+        })
     }
 }
 
 /// What a patch holds beside its mesh: the patches it stands for, or copies, each with its id, its turn and where the middle of its
 /// thing stands.
 #[derive(Default)]
-struct More {
+pub(crate) struct More {
     finer: Vec<Node>,
     copies: Vec<(i64, Turn, [f64; 3])>,
     groups: Vec<Group>,
+    /// See [`crate::Held::merged`].
+    pub merged: Vec<[u32; 2]>,
 }
 
 impl Stand {
@@ -902,12 +1054,12 @@ fn halves(range: Range<usize>, parts: usize, cut: &mut dyn FnMut(Range<usize>, u
 /// The tree of these triangles, lines or dots. With `is_part` there are others beside them.
 fn grown<const N: usize>(
     store: &Store,
-    all: Vec<[MeshPoint; N]>,
+    all: Vec<[Traced; N]>,
     is_part: bool,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<Branch> {
     let kind = KINDS.len() - N;
-    let middle = |one: &[MeshPoint; N]| std::array::from_fn(|k| one.iter().map(|p| p.at[k] / N as f32).sum());
+    let middle = |one: &[Traced; N]| std::array::from_fn(|k| one.iter().map(|p| p.point.at[k] / N as f32).sum());
     let middles: Vec<V3> = all.iter().map(middle).collect();
     let mut soup = Soup::default();
     all.iter().for_each(|one| soup.push(kind, one));
@@ -919,6 +1071,8 @@ fn grown<const N: usize>(
     }
     if N > 1 {
         soup.tidy();
+        soup.parts[kind].merged.sort_unstable();
+        soup.parts[kind].merged.dedup();
     }
     let mut order: Vec<u32> = (0..middles.len() as u32).collect();
     let tree = split(&mut order, &middles, MESH);
@@ -990,12 +1144,16 @@ impl Growing<'_> {
         let mut soup = Soup::default();
         let part = &mut soup.parts[self.kind];
         let many = KINDS[self.kind];
-        let mut now = HashMap::with_capacity(leaf.len());
+        let (mut now, mut merged) = (HashMap::with_capacity(leaf.len()), vec![]);
         for one in leaf {
             for corner in &from.corners[many * *one as usize..][..many] {
                 let i = *corner as usize;
                 part.corners.push(*now.entry(i).or_insert_with(|| {
+                    let gone = &from.merged[from.merged.partition_point(|[to, _]| *to < *corner)..];
+                    let gone = gone.iter().take_while(|[to, _]| to == corner);
+                    merged.extend(gone.map(|[_, gone]| [from.from[i], *gone]));
                     part.points.push(from.points[i]);
+                    part.from.push(from.from[i]);
                     part.cut.push(from.cut[i]);
                     part.points.len() as u32 - 1
                 }));
@@ -1003,7 +1161,11 @@ impl Growing<'_> {
         }
         let bounds = soup.bounds().expect("a leaf is not empty");
         let bounds = bounds.map(|end| end.map(f64::from));
-        Branch::new(self.store, soup, vec![], bounds, 0.0, More::default())
+        let more = More {
+            merged,
+            ..More::default()
+        };
+        Branch::new(self.store, soup, vec![], bounds, 0.0, more)
     }
 }
 
