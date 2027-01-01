@@ -37,6 +37,7 @@ mod renders;
 mod rules;
 mod same;
 mod script;
+mod sculpting;
 mod search;
 mod side;
 mod sight;
@@ -231,6 +232,7 @@ struct Inside {
     grab: grab::Grab,
     strips: strip::Strips,
     sooner: sooner::Sooner,
+    sculpt: sculpting::Sculpt,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     cutter: cutting::Cutter,
@@ -576,6 +578,7 @@ impl Window {
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
+                sculpt: sculpting::Sculpt::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 cutter: Default::default(),

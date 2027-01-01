@@ -8,7 +8,7 @@ use std::sync::Arc;
 use orrastra_field::HandleKind;
 use orrastra_scene::{Map, Name, Turn, V3, Value, flipped};
 
-use crate::{Camera, Handling, PreferenceChange, Preferences};
+use crate::{Camera, Handling, PreferenceChange, Preferences, Sculpts};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,7 +154,8 @@ pub struct Look {
     pub stays: bool,
     /// No click and no box changes what is picked.
     pub locked_pick: bool,
-    /// How far the brush reaches, in points.
+    pub sculpts: Sculpts,
+    /// How far the brush that picks reaches, in points.
     pub brush: f32,
     /// Pressed keys are shown in the view.
     pub keys: bool,
@@ -645,6 +646,7 @@ impl Default for Look {
             see_through: false,
             stays: true,
             locked_pick: false,
+            sculpts: Sculpts::default(),
             brush: 25.0,
             keys: false,
             task: None,

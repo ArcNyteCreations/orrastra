@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Sculpting in the 3D view, by a hand.
+
+mod stage;
+
+use std::time::{Duration, Instant};
+
+use orrastra_core::Look;
+use orrastra_field::Gauge;
+use orrastra_scene::{Node, V3, Value};
+use orrastra_ui::{Button, Event, Rect, rect};
+use stage::{Camera, Stage};
+
+fn view(s: &Stage) -> Rect {
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let is_view = |n: &&(_, orrastra_ui::accesskit::Node)| n.1.label().is_some_and(|l| l.starts_with("3D view"));
+    let r = nodes.iter().find(is_view).unwrap().1.bounds().unwrap();
+    rect(r.x0 as f32, r.y0 as f32, (r.x1 - r.x0) as f32, (r.y1 - r.y0) as f32)
+}
+
+/// Where a point of the scene is in the window.
+fn at(s: &mut Stage, p: V3) -> [f32; 2] {
+    let v = view(s);
+    let [x, y, _] = s.window.look().view().camera.place(p);
+    [
+        v.middle()[0] + x as f32 * v.h / 2.0,
+        v.middle()[1] - y as f32 * v.h / 2.0,
+    ]
+}
+
+fn camera(l: &mut Look) -> orrastra_core::Camera {
+    l.view().camera
+}
+
+/// A cube of 1 m on the ground, as big as the view, and the Sculpt tool in the hand.
+fn cube() -> Stage {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    s.go(view(&s).middle());
+    s.key("Home");
+    let mut was = camera(s.window.look());
+    loop {
+        std::thread::sleep(Duration::from_millis(30));
+        s.step(vec![]);
+        if std::mem::replace(&mut was, camera(s.window.look())) == was {
+            break;
+        }
+    }
+    s.window.look().tool = Some(orrastra_core::SCULPT);
+    s.step(vec![]);
+    s
+}
+
+fn sculpts(s: &Stage) -> Vec<std::sync::Arc<Node>> {
+    let now = s.now();
+    let all = now.scene.nodes().iter().filter(|(_, n)| *n.kind == *"sculpt_layer");
+    all.map(|(_, n)| n.clone()).collect()
+}
+
+fn strokes(node: &Node) -> usize {
+    node.setting("strokes")
+        .and_then(Value::map)
+        .map_or(0, |all| all.iter().count())
+}
+
+/// How far these places are from the surface of the shape that the view shows.
+fn far(s: &mut Stage, places: &[V3]) -> Vec<f64> {
+    let picture = s.step(vec![]);
+    let part = picture.shown().unwrap().parts.all[0].clone();
+    let gauge = Gauge::new(part.shape.shape().expect("a solid"));
+    let mut probe = gauge.probe();
+    places.iter().map(|p| probe.distance(part.back.point(*p))).collect()
+}
+
+/// Waits until the view shows what is in the scene.
+#[track_caller]
+fn rest(s: &mut Stage, strokes_of: &[usize]) {
+    s.until(|n| {
+        let all = n.scene.nodes().iter().filter(|(_, n)| *n.kind == *"sculpt_layer");
+        all.map(|(_, n)| strokes(n)).eq(strokes_of.iter().copied())
+    });
+}
+
+fn photo(s: &mut Stage, camera: &mut Camera, name: &str) {
+    if std::env::var_os("ORRASTRA_PICTURES").is_some() {
+        let picture = s.step(vec![]);
+        camera.whole(&picture, s.size);
+        camera.save(s, name);
+    }
+}
+
+const TOP: [V3; 3] = [[-0.25, 0.0, 1.0], [0.0, 0.0, 1.0], [0.25, 0.0, 1.0]];
+
+#[test]
+fn a_hand_sculpts_a_cube() {
+    let mut s = cube();
+    let mut pictures = Camera::new(&s);
+    let [from, middle, to] = TOP.map(|p| at(&mut s, p));
+    photo(&mut s, &mut pictures, "brush-row");
+
+    // a stroke raises the face along its way, as one step of undo
+    s.drag(from, to);
+    let began = Instant::now();
+    rest(&mut s, &[1]);
+    println!("one stroke at rest after {:?}", began.elapsed());
+    photo(&mut s, &mut pictures, "one-stroke");
+    let raised = far(&mut s, &TOP);
+    assert!(raised.iter().all(|d| *d < -5e-3), "the face was not raised: {raised:?}");
+    let beside = far(&mut s, &[[0.0, 0.45, 1.0], [0.5, 0.0, 0.5]]);
+    assert!(beside.iter().all(|d| d.abs() < 1e-3), "it reached too far: {beside:?}");
+    // and the box around it is larger on that side only, and not by much
+    let picture = s.step(vec![]);
+    let [low, high] = Gauge::new(picture.shown().unwrap().parts.all[0].shape.shape().unwrap()).tight();
+    assert!((high[0] - low[0] - 1.0).abs() < 1e-3 && (high[1] - low[1] - 1.0).abs() < 1e-3);
+    let top = -raised.iter().copied().fold(0.0, f64::min);
+    let more = high[2] - low[2] - 1.0;
+    assert!(top <= more && more < 3.0 * top, "{low:?} {high:?}, {top} high");
+    s.key("Ctrl+Z");
+    rest(&mut s, &[]);
+    assert!(far(&mut s, &TOP).iter().all(|d| d.abs() < 1e-9));
+    s.key("Ctrl+Shift+Z");
+    rest(&mut s, &[1]);
+    assert_eq!(far(&mut s, &TOP), raised);
+
+    // the next one goes into the same step; with Ctrl it digs
+    s.hold("Ctrl");
+    s.drag(from, to);
+    s.hold("");
+    rest(&mut s, &[2]);
+    let dug = far(&mut s, &TOP);
+    assert!(
+        dug.iter().zip(&raised).all(|(now, was)| now > was),
+        "{dug:?} after {raised:?}"
+    );
+
+    // Grab takes hold of the shape and brings it where the hand goes, also where nothing was
+    s.click_on("Grab");
+    let [_, up, _] = camera(s.window.look()).axes();
+    let over = |by: f64| [by * up[0], by * up[1], 1.0 + by * up[2]];
+    let high = at(&mut s, over(0.2));
+    s.drag(middle, high);
+    rest(&mut s, &[3]);
+    let pulled = far(&mut s, &[over(0.15)]);
+    assert!(pulled[0] < 0.0, "it was not pulled: {pulled:?}");
+    s.key("Ctrl+Z");
+    rest(&mut s, &[2]);
+    s.click_on("Draw");
+
+    // Escape in the middle of a stroke leaves nothing of it, and neither an undo step
+    let before = s.now().scene.write();
+    s.go(from);
+    s.press();
+    for _ in 0..20 {
+        s.go(middle);
+        s.go(to);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    s.key("Escape");
+    s.release();
+    rest(&mut s, &[2]);
+    assert_eq!(s.now().scene.write(), before);
+    assert_eq!(far(&mut s, &TOP), dug);
+}
+
+#[test]
+fn a_press_beside_the_shape_turns_the_view_and_one_on_another_object_takes_that() {
+    let mut s = cube();
+    let was = camera(s.window.look());
+    let corner = [view(&s).x + 90.0, view(&s).bottom() - 60.0];
+    s.go(corner);
+    s.press();
+    // what it is on is found beside the window
+    for i in 0..200 {
+        s.go([corner[0] + i as f32, corner[1]]);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    s.release();
+    assert_ne!(camera(s.window.look()).eye(), was.eye());
+    assert!(sculpts(&s).is_empty());
+
+    let first = s.now().active.clone();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    let other = s.now().active.clone();
+    s.window.desk().run("move", [("by", [5.0, 0.0, 0.0].into())]);
+    s.until(|n| !n.picked.is_empty());
+    let top = at(&mut s, TOP[1]);
+    let around = at(&mut s, TOP[0]);
+    assert_ne!(first, other);
+    s.drag(top, around);
+    s.until(|n| n.active == first);
+    assert!(sculpts(&s).is_empty(), "the first click only says which one is meant");
+    s.drag(top, around);
+    rest(&mut s, &[1]);
+}
+
+#[test]
+fn keys_change_the_brush() {
+    let mut s = cube();
+    let middle = at(&mut s, TOP[1]);
+    s.go(middle);
+    let size = |s: &mut Stage| s.window.look().sculpts.size().1;
+    let was = size(&mut s);
+    s.key("]");
+    assert!((size(&mut s) - was * 1.1).abs() < 1e-9);
+    // F: the rim follows the mouse, a click keeps it and lays nothing
+    s.key("F");
+    s.go([middle[0] + 30.0, middle[1]]);
+    s.step(vec![Event::Press(Button::Left, 1)]);
+    s.release();
+    assert!((size(&mut s) - (was * 1.1 + 30.0)).abs() < 1e-3, "{}", size(&mut s));
+    s.key("Shift+F");
+    s.write("0.25");
+    for key in ["0", ".", "2", "5"] {
+        s.key(key);
+    }
+    s.key("Return");
+    assert_eq!(s.window.look().sculpts.brush(false).number("strength"), 0.25);
+    s.key("F");
+    s.go(middle);
+    s.key("Escape");
+    assert!((size(&mut s) - (was * 1.1 + 30.0)).abs() < 1e-3);
+    s.click_on("Grab");
+    assert_eq!(&**s.window.look().sculpts.name(), "Grab");
+    s.until(|_| true);
+    assert!(sculpts(&s).is_empty());
+}

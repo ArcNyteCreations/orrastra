@@ -94,6 +94,7 @@ impl Stage {
             alt: self.held[2],
             down: self.down.clone(),
             push: self.push,
+            path: vec![],
             events,
         };
         self.window.ui_of(self.at).access_on = self.listens;
