@@ -19,8 +19,9 @@ const STEEPEST: f64 = 80.0;
 
 /// A face, and where its plane goes.
 pub(super) struct Moved {
-    pub face: Face,
-    /// Where the face was picked: in its solid's own axes, and in the shape.
+    /// It, and those that go with it as one.
+    pub faces: Vec<Face>,
+    /// Where the first was picked: in its solid's own axes, and in the shape.
     at: [P3; 2],
     pub rims: Arc<Rims>,
     /// How high over the face the new plane is, at its middle and for each meter along X and Y.
@@ -31,7 +32,7 @@ impl Moved {
     /// The same in the shape as it was before some of its steps. None when the face isn't there, or has an outline there that can't go.
     pub fn beneath(&self, base: &Arc<Shape>) -> Option<Moved> {
         let rims = base
-            .rims(&self.face, self.at[0], self.at[1])
+            .rims(&self.faces[0], self.at[0], self.at[1], &self.faces)
             .filter(|rims| carries(rims))?;
         let high = |p: P3| {
             let [x, y, z] = self.rims.at.inside(rims.at.outside(p));
@@ -39,7 +40,7 @@ impl Moved {
         };
         let middle = high([0.0; 3]);
         Some(Moved {
-            face: self.face.clone(),
+            faces: self.faces.clone(),
             at: self.at,
             plane: [middle, high([1.0, 0.0, 0.0]) - middle, high([0.0, 1.0, 0.0]) - middle],
             rims,
@@ -105,9 +106,9 @@ fn made(call: &Call, of: &Arc<Shape>, all: &[Moved], seam: f64) -> Arc<Shape> {
     made
 }
 
-/// Whether these faces can go at all, each with the reason when not.
-pub fn can_move(of: &Arc<Shape>, face: &Anchor) -> Result<(), &'static str> {
-    let Some(rims) = of.rims(&face.handle.of[0], face.rest, face.at) else {
+/// Whether a face can go at all, together with these, or the reason when not.
+pub fn can_move(of: &Arc<Shape>, face: &Anchor, with: &[Face]) -> Result<(), &'static str> {
+    let Some(rims) = of.rims(&face.handle.of[0], face.rest, face.at, with) else {
         return Err("The outline of this face can't be read, so it can't be moved");
     };
     match carries(&rims) {
@@ -125,11 +126,16 @@ pub(super) fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f
         return all;
     }
     let [about_x, about_y] = tilt.map(|t| libm::tan(t.clamp(-STEEPEST, STEEPEST).to_radians()));
+    let with: Vec<Face> = picked.iter().map(|p| p.handle.of[0].clone()).collect();
     for face in picked {
-        let Some(rims) = of.rims(&face.handle.of[0], face.rest, face.at) else {
+        let Some(rims) = of.rims(&face.handle.of[0], face.rest, face.at, &with) else {
             continue;
         };
-        if !carries(&rims) || all.iter().any(|known| is_same(&known.rims, &rims)) {
+        if let Some(known) = all.iter_mut().find(|known| is_same(&known.rims, &rims)) {
+            known.faces.push(face.handle.of[0].clone());
+            continue;
+        }
+        if !carries(&rims) {
             continue;
         }
         // about X the side of +Y goes up, about Y that of -X
@@ -150,7 +156,7 @@ pub(super) fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f
             plane[0] += (-deepest(of, &rims) - most).max(0.0);
         }
         all.push(Moved {
-            face: face.handle.of[0].clone(),
+            faces: vec![face.handle.of[0].clone()],
             at: [face.rest, face.at],
             rims,
             plane,
@@ -168,8 +174,16 @@ pub(super) fn highest<'a>(plane: &P3, rims: impl Iterator<Item = &'a Rim>, way: 
 
 /// How much the wall beside a face takes it in as it goes up. Below 0 the face gets larger.
 fn narrows(side: &RimSide) -> f64 {
+    if is_flush(side) {
+        return 0.0;
+    }
     let up = if side.rises { -side.leans } else { side.leans };
     up / (1.0 - up * up).max(1e-12).sqrt()
+}
+
+/// Another face goes on in the same plane there, as beside a loop cut: no wall is carried on, and a new one stands straight.
+fn is_flush(side: &RimSide) -> bool {
+    side.leans > 1.0 - 1e-9
 }
 
 fn is_square(side: &RimSide) -> bool {
@@ -183,7 +197,7 @@ fn carries(rims: &Rims) -> bool {
         let size = wide(rim);
         (0..n).all(|i| {
             let side = &rim.sides[i];
-            if side.leans.abs() < 1e-9 {
+            if side.leans.abs() < 1e-9 || is_flush(side) {
                 return true;
             }
             let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
@@ -269,7 +283,7 @@ impl Tilted<'_> {
     /// Of the faces that go, the one beside this side.
     fn beside(&self, side: &RimSide) -> Option<&Moved> {
         let mut others = self.all.iter().filter(|other| !std::ptr::eq(*other, self.face));
-        others.find(|other| other.face == *side.beside)
+        others.find(|other| other.faces.contains(&side.beside))
     }
 
     /// How far a side has to go out for a plane that is so high over the face, or so far under it.
@@ -323,8 +337,8 @@ impl Tilted<'_> {
         let mut all = self.leaning(rims, if comes { 0.0 } else { past });
         let mut known: Vec<&Face> = vec![];
         for side in rims.all.iter().filter(|r| comes && !r.is_hole).flat_map(|r| &r.sides) {
-            if let Some(other) = self.beside(side).filter(|other| !known.contains(&&other.face)) {
-                known.push(&other.face);
+            if let Some(other) = self.beside(side).filter(|other| !known.contains(&&other.faces[0])) {
+                known.push(&other.faces[0]);
                 all.push(self.under(&other.plane, &other.rims, 1.0, 0.0));
                 all.extend(self.leaning(&other.rims, 0.0));
             }
@@ -342,8 +356,12 @@ impl Tilted<'_> {
         for rim in rims.all.iter().filter(|r| !r.is_hole) {
             let n = rim.points.len();
             for (i, side) in rim.sides.iter().enumerate() {
-                let goes = self.all.iter().any(|m| m.face == *side.beside);
-                if (goes && (past == 0.0 || other)) || (side.leans.abs() < 1e-9 && !other) || known.contains(&side) {
+                let goes = self.all.iter().any(|m| m.faces.contains(&side.beside));
+                if is_flush(side)
+                    || (goes && (past == 0.0 || other))
+                    || (side.leans.abs() < 1e-9 && !other)
+                    || known.contains(&side)
+                {
                     continue;
                 }
                 known.push(side);

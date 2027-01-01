@@ -14,7 +14,7 @@ use orrastra_nodes::hang;
 use orrastra_render::{Limits, Quality, Slot, Subject, Tracer, trials};
 use orrastra_scene::{Map, Name, Node, Object, Scene, V3, Value, Wire};
 use orrastra_strokes::{Brush, Point, Stroke};
-use orrastra_view::{Parts, Subjects};
+use orrastra_view::{Parts, Subjects, Tells};
 
 const RED: V3 = [0.8, 0.1, 0.05];
 
@@ -138,7 +138,7 @@ fn strokes_lie_on_each_shape_and_are_soon_laid() {
     let mut show = |scene: &Scene| {
         parts = stage::made(&desk, scene, &parts).0;
         let results = stage::with_looks(&desk, scene, &parts).2;
-        let all = (Arc::default(), true);
+        let all = (Arc::default(), Tells::Lit);
         let began = Instant::now();
         subjects = stage::next(&desk, &subjects, &parts, scene, &results, std::slice::from_ref(&all));
         let took = began.elapsed().as_millis();
@@ -237,7 +237,7 @@ fn strokes_go_with_their_face() {
     let mut show = |scene: &Scene| {
         parts = stage::made(&desk, scene, &parts).0;
         let results = stage::with_looks(&desk, scene, &parts).2;
-        let all = (Arc::default(), true);
+        let all = (Arc::default(), Tells::Lit);
         subjects = stage::next(&desk, &subjects, &parts, scene, &results, std::slice::from_ref(&all));
         assert!(subjects.wrong.is_empty(), "{:?}", subjects.wrong);
         (parts.clone(), subjects.get(&all).unwrap().clone())
@@ -449,8 +449,9 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
         scene.set_object(paint, object);
     }
     let (mut parts, mut subjects) = (Parts::default(), Subjects::default());
-    let all = (Arc::default(), true);
-    let mut show = |scene: &Scene| {
+    let hidden = Arc::default();
+    let mut show = |scene: &Scene, tells: Tells| {
+        let all = (Arc::clone(&hidden), tells);
         parts = stage::made(&desk, scene, &parts).0;
         let results = stage::with_looks(&desk, scene, &parts).2;
         subjects = stage::next(&desk, &subjects, &parts, scene, &results, std::slice::from_ref(&all));
@@ -461,7 +462,7 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
             ..Subject::clone(subjects.get(&all).unwrap())
         }
     };
-    let first = show(&scene);
+    let first = show(&scene, Tells::Lit);
     let card = Arc::new(Card::open(None).unwrap());
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     tracer.ready().unwrap();
@@ -524,5 +525,12 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
     // one more goes into what the card has
     let two = [("one".into(), glowing(-0.05)), ("two".into(), glowing(0.05))];
     scene.set_node("red", strokes(&two));
-    near(glows(&show(&scene), 4, places), [1.0, 0.0, 0.0, 1.0], 0.02);
+    near(glows(&show(&scene, Tells::Lit), 4, places), [1.0, 0.0, 0.0, 1.0], 0.02);
+
+    // one thing alone is as bright as its number in a picture, also where nothing is painted
+    let roughness = show(&scene, Tells::Channel(1));
+    near(glows(&roughness, 4, places), [0.5f64.powf(2.2); 4], 0.01);
+    let mask = show(&scene, Tells::Mask("half".into()));
+    near(glows(&mask, 7, places), [1.0, 1.0, 0.0, 0.0], 0.01);
+    near(glows(&mask, 4, places), [0.0; 4], 0.01); // it wears another
 }

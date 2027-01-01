@@ -4,6 +4,7 @@
 
 mod bevels;
 mod bring;
+mod cables;
 pub(crate) mod cameras;
 mod checks;
 mod collections;
@@ -78,6 +79,7 @@ pub(crate) use patterns::forget;
 pub use patterns::{Repeats, copies_now, repeats};
 pub(crate) use places::set_origin;
 pub use planes::kept_planes;
+pub use pull::{LoopLines, MOST_CUTS, loop_lines};
 pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
@@ -697,6 +699,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         keys::list(),
         expressions::list(),
         materials::list(),
+        cables::list(),
         paint::list(),
         layers::list(),
         collections::list(),

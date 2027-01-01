@@ -1281,8 +1281,8 @@ fn rename_parts(edit: &mut Edit, new: impl Fn(&str, &str) -> Option<Name>) {
         .map(|p| p.renamed(new).unwrap_or_else(|| p.clone()));
     let picked: std::sync::Arc<[_]> = picked.collect();
     edit.state.parts = picked;
-    super::parts::rename_hidden(edit, new);
-    crate::rulers::rename(edit, new);
+    super::parts::change_hidden(edit, |was| orrastra_nodes::Anchor::rename_written(was, new));
+    crate::rulers::change_parts(edit, |was| orrastra_nodes::Anchor::rename_written(was, new));
     let scene = edit.state.scene.clone();
     for (id, node) in scene.nodes().iter() {
         let settings = scene.kind(node).map_or(&[][..], |k| &k.settings);

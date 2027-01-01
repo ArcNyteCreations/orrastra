@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use super::{Finder, Handle, Reached, Side, Standing, Twin, meet};
+use super::{Finder, Handle, LEVEL, Reached, Side, Standing, Twin, meet};
 use crate::bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall, on_around, triangle};
 use crate::gauge::{Face, Gauge, Gone, Probe, Which};
 use crate::shape::{Bend, SeamKind, Shape, ShapeKind};
@@ -224,14 +224,24 @@ impl Twin {
         self.fit(&self.begin(edges), want)
     }
 
+    /// What looks along edges: pieces of a flat face that a loop cut parted are one wall there.
+    fn along(&self, fine: f64) -> Finder<'_> {
+        let mut find = self.finder(fine);
+        find.whole = true;
+        find
+    }
+
     /// What is the same for bevels of any size.
     fn begin(&self, edges: &[(&Handle, usize, P3)]) -> Begun {
         let (mut pieces, mut without): (Vec<Piece>, Vec<(usize, Unbeveled)>) = (vec![], vec![]);
         let fine = 1e-6 * self.real.long();
-        let found = shared(edges.len(), &|| self.finder(fine), &|find, i| {
+        let found = shared(edges.len(), &|| self.along(fine), &|find, i| {
             let (handle, on, rest) = edges[i];
             let all = self.edges(handle, on, rest)?;
             let each = all.iter().map(|edge| {
+                if matches!(&edge.out[..], [a, b] if long(cross(*a, *b)) <= LEVEL) {
+                    return Some(vec![]);
+                }
                 let mut pieces = find.pieces(i, edge)?;
                 for piece in &mut pieces {
                     piece.own = bend(&self.real.shape, find, &piece.sides[0], &piece.sides[1]);
@@ -281,7 +291,7 @@ impl Twin {
         }
         let mut pieces = begun.pieces.clone();
         let fine = 1e-6 * self.real.long();
-        let mut find = self.finder(fine);
+        let mut find = self.along(fine);
         let mut already = vec![];
         pieces.retain(|p| {
             let stop = BevelStop {
@@ -315,7 +325,7 @@ impl Twin {
             }
         }
         let all: Vec<Mutex<&mut Piece>> = pieces.iter_mut().map(Mutex::new).collect();
-        shared(all.len(), &|| self.finder(fine), &|find, i| {
+        shared(all.len(), &|| self.along(fine), &|find, i| {
             let piece = &mut **all[i].lock().expect("each is done by one thread");
             if !piece.closed {
                 piece.third = [0, 1].map(|i| find.third(piece, i));

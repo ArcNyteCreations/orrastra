@@ -208,7 +208,7 @@ fn beside<'f>(solid: &'f Shape, faces: &'f [Moved]) -> impl Iterator<Item = (&'f
 
 /// Whether a solid stands on a face that moves, or is a cut in one. None when it can't be done again after that.
 fn goes_along(solid: &Shape, how: Operation, faces: &[Moved], into: bool) -> Option<bool> {
-    if how == Operation::Intersect || faces.iter().any(|face| face.face.by == solid.by) {
+    if how == Operation::Intersect || faces.iter().any(|face| face.faces.iter().any(|f| f.by == solid.by)) {
         return None;
     }
     if into && how == Operation::Subtract {
@@ -325,7 +325,12 @@ fn find(twin: &Twin, bevel: &Bevel, faces: &[Moved]) -> Vec<Reached> {
             faces: false,
         };
         // where a face tilts about its middle the old one still touches the new
-        let old = |r: &Reached| r.handle.of.iter().any(|of| faces.iter().any(|face| face.face == *of));
+        let old = |r: &Reached| {
+            r.handle
+                .of
+                .iter()
+                .any(|of| faces.iter().any(|face| face.faces.contains(of)))
+        };
         let far = |r: &Reached| long(sub(r.at, p));
         let all = twin.under(&eye, [0.0; 2], 4.0, kinds).into_iter();
         let all = all.filter(|r| r.handle.kind == HandleKind::Edge && !old(r) && far(r) < 0.05 * bevel.asked);

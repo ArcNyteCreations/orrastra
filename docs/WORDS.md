@@ -73,6 +73,7 @@ wrong way costs a reader more than no name at all.
 | paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
 | mask | Where a layer of paint shows, 0 to 1. A value like any other | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
+| only, `core::Only` | The one channel of paint, or the mask, that a view shows without light. `view::Tells` is what that view asks of the engine | *alone*: only some of the objects are shown |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
 | ground, `paint/ground.rs` | The surface in the object's own axes, with real lengths: what paint lies on | |
 | laid stroke, `paint::Laid` | A stroke with all its dabs worked out, ready to be put on a surface | `strokes::Stroke`, which is what is saved |
@@ -185,6 +186,9 @@ wrong way costs a reader more than no name at all.
 | cage, `field::Cage` | A solid given by points and the flat faces between them. On screen *Free Shape* | The old app's soft one (`field_cage`), and `Deform::Cage`, which bends space |
 | fold | The line across a face of a cage that is not flat any more. The face stays one, in flat pieces (`flats`) | |
 | crossing | A line where the surface of a cage goes through itself | |
+| parting, `field::cage::Parting` | The edge between two faces of a cage that lie in one plane | A seam: that is of recipes |
+| belt, `field::Belt` | The faces of four corners that a loop cut goes through, one after the other | The ring of commands round the pointer |
+| parted, `field::Parted` | The points and faces of a cage while its faces are cut apart, and which piece came from which face | |
 | rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |

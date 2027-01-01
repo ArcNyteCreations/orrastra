@@ -101,7 +101,7 @@ fn the_sides_beside_it_are_carried_on() {
                 side: name,
                 copies: vec![],
             };
-            let rims = Twin::new(&whole).rims(&handle, on, on).unwrap().unwrap();
+            let rims = Twin::new(&whole).rims(&handle, on, on, &[]).unwrap().unwrap();
             let all = || rims.all[0].points.iter();
             let middle = [0, 1].map(|k| {
                 let (low, high) = all().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[k]), b.max(p[k])));
@@ -210,7 +210,7 @@ fn a_face_beside_moved_ones_goes_however_the_steps_are_called() {
             copies: vec![],
         };
         let at = [0.0, -0.5, 0.0];
-        let rims = made(&steps).rims(&handle, at, at).expect("its line closes");
+        let rims = made(&steps).rims(&handle, at, at, &[]).expect("its line closes");
         let [[x, y], [u, v]] = [f64::min, f64::max].map(|least| {
             let own = |k: usize| rims.all[0].points.iter().map(|p| p[k]).reduce(least).unwrap();
             [own(0), own(1)]

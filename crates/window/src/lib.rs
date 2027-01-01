@@ -22,6 +22,7 @@ mod grab;
 mod layout;
 mod left;
 mod list;
+mod looping;
 mod many;
 mod many_marks;
 mod material;
@@ -129,7 +130,12 @@ pub struct Picture {
 impl Picture {
     /// What the first 3D view shows, for tests.
     pub fn shown(&self) -> Option<&Shown> {
-        self.views.first().map(|(shown, _)| shown)
+        self.all_shown().next()
+    }
+
+    /// What each 3D view shows, for tests.
+    pub fn all_shown(&self) -> impl Iterator<Item = &Shown> {
+        self.views.iter().map(|(shown, _)| shown)
     }
 
     /// What is drawn around the 3D views, for tests.
@@ -251,6 +257,8 @@ struct Inside {
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
     brushing: brushing::Brushing,
+    /// Looks for the edge that loops are cut across.
+    loops: Option<looping::Looping>,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -701,6 +709,7 @@ impl Window {
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
                 brushing: brushing::Brushing::default(),
+                loops: None,
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),
@@ -1120,7 +1129,7 @@ impl Inside {
     /// What the 3D view is worked out for: the scene, these results and meshes, whether shapes were held back long
     /// enough, the node on show, and the frame.
     fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
-        let views: Vec<_> = self.leave_out(false).iter().map(|h| Arc::as_ptr(h).addr()).collect();
+        let views: Vec<_> = self.leave_out().iter().map(|h| Arc::as_ptr(h).addr()).collect();
         let by_rays = self.parts.get().plain.by_rays.is_all();
         let of = version_of((results, surfaces, held, &self.wanted.preview, views, by_rays));
         (self.now.version, of, self.wanted.time.frame.to_bits())
@@ -1289,7 +1298,7 @@ impl Inside {
         } else {
             Urgency::Window
         };
-        let views = self.leave_out(false);
+        let views = self.leave_out();
         self.parts
             .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
                 let (results, bench) = (engine.results("view"), engine.bench(job));
@@ -1478,6 +1487,7 @@ impl Inside {
         }
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
+            ("loop_cut", _) => self.begins_loops(ui),
             ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
             ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
@@ -1664,6 +1674,9 @@ impl Inside {
         ui.keys
             .retain(|k| !k.again || k.ctrl && k.key == "Z" || AGAIN.contains(&&*k.key) || k.key.starts_with("Num "));
         let drags = self.drag.is_some();
+        if !drags {
+            self.loop_keys(ui);
+        }
         let at = match self.here(ui) {
             Some((_, Editor::Nodes)) => Where::Nodes,
             Some((_, Editor::View)) => Where::View,
@@ -1710,7 +1723,11 @@ impl Inside {
                 None => self.go(ui, command.id),
             }
         }
-        // Nothing else wanted it: it stops what runs, the newest first.
+        // Nothing else wanted it: all is shown again, or what runs stops, the newest first.
+        if self.look.view().only.is_some() && ui.key("Escape") {
+            self.look.view_mut().show_only(None);
+            ui.again(0.0);
+        }
         if ui.key("Escape") {
             let jobs = self.desk.jobs().now();
             let job = jobs.iter().rfind(|j| !j.must && j.since() > Duration::from_millis(300));

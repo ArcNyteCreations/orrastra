@@ -314,7 +314,7 @@ command	graph_status	2	Node editor
 command	groom_clear	5	Hair
 command	groom_stroke	5	Hair
 command	group_objects	2	Arranging the scene
-command	hang_cable	5	Arranging the scene
+command	hang_cable	4	Arranging the scene
 command	hang_on_cable	5	Arranging the scene
 command	hide_info	5	Creatures, feathers, armor, stone hide, straps and buckles
 command	hide_stone	5	Creatures, feathers, armor, stone hide, straps and buckles
@@ -947,7 +947,7 @@ node	hair_scales	5	Hair
 node	hair_sim	5	Hair
 node	hair_solver	5	Water, fire, smoke, sand
 node	hang_along	5	Arranging the scene
-node	hanging_cable	5	Arranging the scene
+node	hanging_cable	4	Arranging the scene
 node	hits	5	Particles, flocks and forces
 node	hold_frames	2	Keys and timeline
 node	instance_info	2	Math, value and text nodes

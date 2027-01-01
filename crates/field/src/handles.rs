@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use crate::gauge::{Face, Gauge, Gone, Probe, Route};
 use crate::hang::Stand;
+use crate::leaf::Leaf;
 use crate::outline::{area, moved};
 use crate::shape::{Bend, Contour, Ends, Lean, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
@@ -181,6 +182,8 @@ pub(crate) struct Finder<'a> {
     asked: Cell<usize>,
     /// Of sides that lie in one plane, the one of the earlier solid comes first, not the one whose node's id comes first.
     by_step: bool,
+    /// Faces of a cage that are one plane count as one, as for what runs along an edge of both.
+    whole: bool,
 }
 
 impl Eye {
@@ -648,7 +651,7 @@ impl Twin {
     pub fn line(&self, edge: &Reached, fine: f64) -> Vec<P3> {
         let [a, b] = &edge.sides[..] else { return vec![edge.at] };
         let mut find = self.finder(1e-3 * fine);
-        let along = unit(cross(edge.out[0], edge.out[1]));
+        let along = find.along([a, b], edge.at);
         let (ahead, round) = find.follow([a, b], edge.at, along, fine);
         if round {
             return ahead;
@@ -659,13 +662,45 @@ impl Twin {
         all
     }
 
+    /// A place of the plane that all of a flat face lies in, and which way that faces. None for a round one, and where its name means
+    /// several sides.
+    pub fn plane(&self, face: &Reached) -> Option<[P3; 2]> {
+        let own = &face.sides.first()?.route;
+        let (ways, sides) = self.real.find(&face.handle.of[0]).ok()?;
+        // it can come in more than one step of the shape, mostly at the same place
+        let goes_there = |way: &Route| {
+            let same =
+                |p: P3| long(sub(self.real.back(way, p).at, self.real.back(own, p).at)) < 1e-9 * self.real.long();
+            let beside = |k: usize| std::array::from_fn(|i| face.at[i] + if i == k { self.real.long() } else { 0.0 });
+            self.real.is_straight(way) && same(face.at) && (0..3).all(|k| same(beside(k)))
+        };
+        let is_one = matches!(&sides[..], [one] if one.len() == 1) && ways.iter().all(goes_there);
+        (is_one && face.flat).then(|| [face.at, face.out[0]])
+    }
+
     /// Where a face is seen along a straight line over the view, looked at every `apart` pixels: places on the shape as it is
-    /// drawn, piece by piece.
-    pub fn stripe(&self, eye: &Eye, [a, b]: [P2; 2], apart: f64, face: &Face) -> Vec<Vec<P3>> {
+    /// drawn, piece by piece. With its plane only rays that meet the face there are followed, which saves most of the work. What is
+    /// rounded off at its rim is left out then.
+    pub fn stripe(&self, eye: &Eye, [a, b]: [P2; 2], apart: f64, face: &Face, plane: Option<[P3; 2]>) -> Vec<Vec<P3>> {
+        const CLOSE: f64 = 0.05;
         let mut real = self.real.probe();
         let mut seen = |part: f64| {
             let [from, way] = eye.ray([a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part]);
-            let p = add(from, scale(way, walk(&mut real, eye, from, way, 0.05, f64::INFINITY)?));
+            if let Some([at, out]) = plane {
+                let far = dot(sub(at, from), out) / dot(way, out);
+                let p = add(from, scale(way, far));
+                let is_ahead = dot(way, out) < 0.0 && (eye.flat || far > 0.0);
+                let is_on =
+                    is_ahead && real.value(p).abs() < CLOSE * eye.pixel(p) && real.face(p).as_ref() == Some(face);
+                if !is_on {
+                    return None; // also beside it, where the numbers are no numbers
+                }
+                // with nothing in front of it up to the last pixel it is seen
+                if walk(&mut real, eye, from, way, CLOSE, far - eye.pixel(p)).is_none() {
+                    return Some(p);
+                }
+            }
+            let p = add(from, scale(way, walk(&mut real, eye, from, way, CLOSE, f64::INFINITY)?));
             (real.face(p).as_ref() == Some(face)).then_some(p)
         };
         let many = ((b[0] - a[0]).hypot(b[1] - a[1]) / apart).ceil().max(1.0);
@@ -924,6 +959,7 @@ impl<'a> Finder<'a> {
             fine: fine.max(1e-9 * of.long()),
             asked: Cell::new(0),
             by_step: false,
+            whole: false,
         }
     }
 
@@ -1007,7 +1043,7 @@ impl<'a> Finder<'a> {
                 let facing = dot(g, *h);
                 facing.abs() > 1.0 - 1e-9 && (far - w * facing.signum()).abs() <= 0.01 * self.fine
             };
-            if !all.iter().any(same) {
+            if self.is_level(s) || !all.iter().any(same) {
                 all.push((s, far, g));
             }
         }
@@ -1017,6 +1053,15 @@ impl<'a> Finder<'a> {
 
     /// The nearest place where one to three sides are all 0, by going straight at it again and again.
     fn meet(&self, sides: &[&Side], from: P3, most: f64) -> Option<P3> {
+        let apart = self.apart(sides, from);
+        let others: Vec<&Side>;
+        let sides = match &apart {
+            Some(all) => {
+                others = all.iter().collect();
+                &others[..]
+            }
+            None => sides,
+        };
         let mut p = from;
         for _ in 0..30 {
             let all: Vec<(f64, P3)> = sides.iter().map(|s| self.slope(s, p)).collect();
@@ -1043,6 +1088,32 @@ impl<'a> Finder<'a> {
         None
     }
 
+    /// Whether another face of its cage goes on in the plane of a side.
+    fn is_level(&self, s: &Side) -> bool {
+        !self.whole && matches!(self.of.leaf(&s.route), Leaf::Cage(cage) if cage.is_level(s.side))
+    }
+
+    /// What to ask instead of these sides for where they meet near a place, when some of them are faces of a cage in one plane.
+    fn apart(&self, sides: &[&Side], near: P3) -> Option<Vec<Side>> {
+        let first = *sides.iter().find(|s| self.is_level(s))?;
+        let own: Vec<usize> = (0..sides.len()).filter(|i| sides[*i].route == first.route).collect();
+        let (Leaf::Cage(cage), true) = (self.of.leaf(&first.route), own.len() > 1) else {
+            return None;
+        };
+        let flats: Vec<u32> = own.iter().map(|i| sides[*i].side).collect();
+        let mut all: Vec<Side> = sides.iter().map(|s| (*s).clone()).collect();
+        let others = cage.apart(&flats, self.of.back(&first.route, near).at);
+        own.iter().zip(others).for_each(|(i, side)| all[*i].side = side);
+        Some(all)
+    }
+
+    /// Which way the edge of two sides goes at a place.
+    fn along(&self, two: [&Side; 2], p: P3) -> P3 {
+        let apart = self.apart(&two, p);
+        let [a, b] = apart.as_ref().map_or(two, |all| [&all[0], &all[1]]);
+        unit(cross(unit(self.slope(a, p).1), unit(self.slope(b, p).1)))
+    }
+
     /// Which of these sides go through a place and have surface there, and which way each faces. Sorted by their names, never by
     /// their place in the list of steps, which can be dragged.
     fn showing(&mut self, p: P3, among: &[Side]) -> Vec<(Side, P3)> {
@@ -1066,8 +1137,10 @@ impl<'a> Finder<'a> {
             ));
             let y = cross(*n, x);
             let mut turns: Vec<f64> = vec![];
-            for (_, m) in &through {
-                let line = cross(*n, *m);
+            for (t, m) in &through {
+                let apart = self.apart(&[s, t], p).filter(|_| s != t);
+                let m = apart.map_or(*m, |two| unit(self.slope(&two[1], p).1));
+                let line = cross(*n, m);
                 if long(line) > 0.1 * LEVEL {
                     let turn = dot(line, y).atan2(dot(line, x));
                     turns.extend([turn, turn + std::f64::consts::PI * if turn > 0.0 { -1.0 } else { 1.0 }]);
@@ -1115,6 +1188,12 @@ impl<'a> Finder<'a> {
         if !back.here || own.abs() > step || self.probe.value(p).abs() > 0.05 * step {
             return None;
         }
+        if self.is_level(s)
+            && let Leaf::Cage(cage) = self.of.leaf(&s.route)
+            && cage.off(s.side, back.at) * back.by.abs() > step
+        {
+            return None; // that is the face beside it
+        }
         let [a, b] = [step, -step].map(|by| self.probe.value(add(p, scale(n, by))));
         match (a > 0.0, b > 0.0) {
             (true, false) => Some(n),
@@ -1132,7 +1211,10 @@ impl<'a> Finder<'a> {
                     let folds = [(i, k), (k, l), (i, l)]
                         .iter()
                         .any(|(i, k)| self.is_fold(&all[*i].0, &all[*k].0));
-                    let three = [i, k, l].map(|i| all[i].1);
+                    let mut three = [i, k, l].map(|i| all[i].1);
+                    if let Some(apart) = self.apart(&[i, k, l].map(|i| &all[i].0), p) {
+                        three = [0, 1, 2].map(|i| unit(self.slope(&apart[i], p).1));
+                    }
                     if !folds && dot(three[0], cross(three[1], three[2])).abs() > 1e-3 {
                         let three = [i, k, l].map(|i| all[i].clone());
                         return Some(self.reached(HandleKind::Point, p, three.into()));
@@ -1147,6 +1229,9 @@ impl<'a> Finder<'a> {
     fn edge(&mut self, p: P3, near: &[Side], [a, b]: [&Side; 2]) -> Option<Reached> {
         let all = self.showing(p, near);
         let own = |s: &Side| {
+            if self.is_level(s) {
+                return all.iter().find(|(t, _)| t == s).cloned();
+            }
             let n = unit(self.slope(s, p).1);
             all.iter().find(|(_, m)| dot(n, *m).abs() > 1.0 - 1e-9).cloned()
         };
@@ -1154,7 +1239,9 @@ impl<'a> Finder<'a> {
         if self.is_fold(&two[0].0, &two[1].0) {
             return None;
         }
-        (long(cross(two[0].1, two[1].1)) > LEVEL).then(|| self.reached(HandleKind::Edge, p, two))
+        let apart = self.apart(&[&two[0].0, &two[1].0], p);
+        let parts = apart.is_some_and(|all| all[1] != two[1].0);
+        (parts || long(cross(two[0].1, two[1].1)) > LEVEL).then(|| self.reached(HandleKind::Edge, p, two))
     }
 
     /// Whether two sides are one and the same face, folded.
@@ -1201,7 +1288,7 @@ impl<'a> Finder<'a> {
         seen: &mut dyn FnMut(&mut Probe, P3) -> bool,
     ) -> Option<Reached> {
         let mut p = self.meet(&two, middle, 4.0 * wide)?;
-        let along = |find: &Finder, p: P3| unit(cross(find.slope(two[0], p).1, find.slope(two[1], p).1));
+        let along = |find: &Finder, p: P3| find.along(two, p);
         let px = wide / reach;
         for _ in 0..8 {
             let u = along(self, p);
