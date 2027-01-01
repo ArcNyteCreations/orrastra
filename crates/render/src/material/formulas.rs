@@ -318,6 +318,9 @@ impl Writer<'_> {
                  or use a Noise Texture"
                     .into(),
             ),
+            RowMath::Grain(_) | RowMath::Spots(..) | RowMath::Drips(_) => {
+                Err("The picture engine can't draw the noise of paint yet, only points can use it. Use a Noise Texture for now".into())
+            }
         }
     }
 }

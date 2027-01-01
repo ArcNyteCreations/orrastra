@@ -26,6 +26,8 @@ use orrastra_geometry::{Compare, Formula, ValueKind};
 
 use crate::{Call, Data, NodeCode, Reads, Sort};
 
+pub(crate) use colors::blend;
+pub(crate) use pictures::{file as reads_file, read as read_picture, typed as typed_file};
 pub(crate) use rotations::{identity, taken_apart};
 
 pub(crate) const CODES: &[&[NodeCode]] = &[
@@ -94,7 +96,7 @@ fn cut(x: &Formula) -> Formula {
 }
 
 /// The same done to each of three numbers.
-fn each<const N: usize>(of: [&Formula; N], with: impl Fn([Formula; N]) -> Formula) -> Formula {
+pub(crate) fn each<const N: usize>(of: [&Formula; N], with: impl Fn([Formula; N]) -> Formula) -> Formula {
     let of = of.map(|f| f.sized(3));
     Formula::join(std::array::from_fn(|i| with(of.each_ref().map(|f| f.pick(i)))))
 }

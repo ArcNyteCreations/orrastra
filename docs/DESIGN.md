@@ -707,7 +707,9 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **When the view moves under a tool** the window says so: `Input::Pointer` with the camera from before, for how far it came, then `Input::Here` with the new one.
 - **The Shape tool** (`window/grab.rs`, Tab over the view) is the one tool without a command. With it points, edges and faces come first in the list of what is under the pointer, so hover, click and the next one behind need nothing of their own. *Alt+click* and *Ctrl+Alt+click* pick a loop and a ring there.
   They are named by `field::Twin`; a twin is made in a job, one for each shape, and the last 16 are kept. How a pick is drawn is worked out in a job too (`Mark`), in the space of the shape, so it stays on the shape while the view turns:
-  the whole edge, also where something hides it; a face as slanted lines where it is seen, made anew when the view rests. A pick that is no longer there is a gray ring where it was.
+  the whole edge, faint where its own shape hides it; a face as slanted lines where it is seen, made anew when the view rests. A pick that is no longer there is a gray ring where it was.
+  With more than 200 parts picked, only the active one is drawn so; the rest get plain lines and dots in one go (`window/many_marks.rs`), up to 60,000 of them (about 10 ms a picture), evenly left out beyond that, and the corner of the view says so.
+- **With parts picked, a click stays on their object** only while something of that object is under the pointer. Else it goes on with the object that is.
 - **Many parts at once** (`core/picks.rs`, `window/many.rs`). `field::Net` is all points, edges and faces of a shape with their neighbors. It is worked out in a job the first time something asks for it (about a second for 2,070 pockets in a plate),
   and the last ones are kept, up to 32 shapes and 400,000 parts (`core::Nets`). A rule is a function over them (`picks::Rule`): it gets what is picked and gives what is to be picked, on several objects at once. A command that is a rule (`Run::Picks`) makes no step to undo.
   By hand it runs in a job, a script waits for it. Rules by hand go one after the other, so a key pressed twice counts twice, and one that was overtaken by another pick, an undo or another scene changes nothing, nor does what was to go on from it. A click takes the place of a rule at once, unless Hide or another step waits for that rule: then it waits after them. Its settings stay in the strip until something else is picked or done, and each change begins again with what was picked before the rule.
@@ -793,6 +795,20 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
 - **In a file** a stroke is a map: `made` (the version of the code that makes its dabs, which it keeps; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
 - `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
+
+## Paint
+
+`crates/nodes/src/paint`. The nodes are there; that an object carries paint, and strokes as a layer, come next (docs/STAGE4.md, piece 20).
+
+- **A layer is a node, and a stack is a row of them.** A layer paints some channels (color, roughness, metal and so on) and leaves the others. What a stack does is asked with the look below it, `Layers::over`, and is that look's formulas with more around them. So nothing is baked: a layer far below can be changed at any time, and no layer loses what is under it.
+- **A mask is one number, 0 to 1,** which each mask node puts together with the one before it. Rules such as edge wear are masks made of what was measured of the surface and of chance.
+- **A texture knows what it is for** (`nodes::Texture`): marks of a tool are a height for roughness, a bend for the normal, a direction for the brushing. A picture is a color for the color and plain numbers for the rest. As a mask it counts by how bright it is.
+- **Everything is measured on the ground** (`paint/ground.rs`): the object's own axes with real lengths. Paint moves and turns with its object, and 2 cm stay 2 cm when that is made larger or when a layer is copied to an object of another size.
+- **Folders:** *Pass Through* lays its layers on what is below and shows the outcome in part. Any other blend puts the folder together by itself first and blends it as one layer, by the W3C's *Compositing and Blending*, so holes in it stay holes.
+- **Blend modes** are those of the Mix node, one code for both, and Detail, which adds what is above the middle and takes away what is below. Ways along the surface have no sign, so they are turned to the nearer side first.
+- **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is read as the attributes `sh_curvature`, `sh_cavity`, `sh_open` and `sh_thick`. Nothing measures them yet; without them a surface counts as flat, open and thick, and rules that need them show nothing.
+- **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. The picture engine doesn't have it yet, and says so.
+- Blur and Sharpen need the paint around a place, which formulas can't read. They say so.
 
 ## Measuring the window
 
