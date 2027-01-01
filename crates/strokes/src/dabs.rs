@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From the points of a stroke to its dabs: how big, how strong and turned which way each is, and where its copies lie.
 
-use std::f64::consts::{FRAC_PI_4, TAU};
+use std::f64::consts::{FRAC_PI_4, SQRT_2, TAU};
 use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
@@ -118,8 +118,17 @@ impl Dab {
     /// How much of it reaches this place of the shape, from 0 to 1. Programs for the card are held to this.
     pub fn reaches(&self, at: V3) -> f64 {
         let [x, y, z] = way(&self.frame, minus(at, self.at)).map(|x| x / self.radius);
-        let flat = self.tip.out([x, y]);
-        let far = if self.tip.through { flat } else { flat.hypot(z) };
+        let z = if self.tip.through { 0.0 } else { z };
+        let round = x * x + y * y + z * z;
+        // no tip reaches beyond its own corner
+        if round > 2.0 {
+            return 0.0;
+        }
+        let far = if self.tip.roundness == 1.0 && self.tip.width == 1.0 {
+            round.sqrt()
+        } else {
+            self.tip.out([x, y]).hypot(z)
+        };
         if far <= self.hardness {
             1.0
         } else if far >= 1.0 {
@@ -127,6 +136,14 @@ impl Dab {
         } else {
             self.tip.falloff.at((far - self.hardness) / (1.0 - self.hardness))
         }
+    }
+
+    /// Whether it can reach anything at most this far from a place, in the shape's own space. Sometimes it says so where it can't.
+    pub fn reaches_near(&self, at: V3, far: f64) -> bool {
+        let wide = self.frame.iter().flatten().map(|x| x * x).sum::<f64>().sqrt();
+        let [x, y, z] = way(&self.frame, minus(at, self.at));
+        let most = self.radius * if self.tip.roundness < 1.0 { SQRT_2 } else { 1.0 } + far * wide;
+        x * x + y * y <= most * most && (self.tip.through || z.abs() <= most)
     }
 
     /// How much of it counts where the shape faces this way, because of *Front Faces Only*.

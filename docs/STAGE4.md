@@ -723,7 +723,7 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 ### 20. Paint layers and rules
 
-**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers; objects that carry their paint, drawn by the picture engine over any material. **Left:** measuring curvature, cracks, openness and thickness, which rules go by; strokes and paths as a layer; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the panel; test 6. No crate `paint` yet: it comes with the strokes.
+**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers; objects that carry their paint, drawn by the picture engine over any material; strokes and paths as layers, the old app's too; rules that find edges, cracks, what is open and what is thin. **Left:** strokes that go with their face when it is pulled, resized or mirrored; many objects with paint of their own (1,000 of them take 0.75 s a change, because their materials are made anew); the widths that rules measure by as settings; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the old app's Smudge, Soften and Clone; the panel; test 6.
 
 *A person can* stack layers of paint, pictures and rules such as edge wear, dust and drips, with masks, and change any of them later.
 

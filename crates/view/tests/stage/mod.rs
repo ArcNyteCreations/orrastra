@@ -69,6 +69,25 @@ pub fn subject(desk: &Desk, parts: &Parts, scene: &Scene, results: &Arc<Results>
     in_a_job(desk, move |bench| parts.subject(&scene, &results, bench))
 }
 
+/// What the engine gets once the nodes that say how things look are worked out too.
+pub fn with_looks(desk: &Desk, scene: &Scene, parts: &Parts) -> (Subject, Vec<String>, Arc<Results>) {
+    static VERSION: AtomicU64 = AtomicU64::new(1);
+    let version = VERSION.fetch_add(1, Ordering::Relaxed);
+    let (engine, time) = (desk.engine(), Time::first(scene));
+    engine.want("picture", version, scene, time, Urgency::View, move |scene| {
+        Parts::default().looks(scene, time)
+    });
+    let results = loop {
+        let results = engine.results("picture");
+        if results.done && results.version == version {
+            break results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let (subject, wrong) = subject(desk, parts, scene, &results);
+    (subject, wrong, results)
+}
+
 /// [`Subjects::next`] in a job.
 pub fn next(
     desk: &Desk,

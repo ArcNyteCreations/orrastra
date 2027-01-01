@@ -5,6 +5,7 @@
 //! working the steps out at that point. `shaders/field.slang` does the same on the graphics card, where a grid of
 //! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
 
+mod apart;
 mod deform;
 mod gauge;
 mod grid;
@@ -23,6 +24,7 @@ mod written;
 
 use anyhow::{Result, ensure};
 
+pub use apart::changed;
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{

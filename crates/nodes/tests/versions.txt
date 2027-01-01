@@ -167,6 +167,8 @@ near_uv 1 5f5a27866c37bdd0
 paint_fill 1 46ba3d7b30753d04
 paint_filter 1 53beeb194adc5c84
 paint_folder 1 4cbbbe86963cb3f5
+paint_path 1 7d1e8f914403b938
+paint_strokes 1 5590671c6c1868f7
 particle_step 1 6e1f6f3ba262d89e
 point_code 1 cddc52dc54ce5748
 point_math 1 55c0a9576335e2b5
